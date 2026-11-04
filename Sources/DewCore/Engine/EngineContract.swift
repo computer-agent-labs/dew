@@ -521,6 +521,9 @@ public enum ActivationReason: Sendable, Equatable {
   /// A raw DevTools protocol call on the page (`Input.dispatchKeyEvent`, `Page.captureScreenshot`…): the result
   /// object's JSON. The `dew` command line tool's page input and screenshots.
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String
+  /// DevTools protocol events on that same session (`Network.requestWillBeSent` once `Network.enable` was called through
+  /// `devToolsMethod`), for as long as the returned token is kept: `dew`'s `--settled`. Nil when the engine has none.
+  func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject?
 
   /// Frees the hidden page in place (`BrowserEngine.canDiscardPages`): its document and, when nothing else uses it,
   /// its renderer go; the browser keeps its history and each entry's page state (scroll position, typed form fields)

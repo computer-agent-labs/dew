@@ -24,7 +24,9 @@ final class DewCommands {
   struct Failure: Error {
     var message: String
     var code: Int32 = 1
-    init(_ message: String, code: Int32 = 1) { self.message = message; self.code = code }
+    /// What `--json` prints as well as the message (a `--settled` that ran out: what was done and what was still going on).
+    var data: Any?
+    init(_ message: String, code: Int32 = 1, data: Any? = nil) { self.message = message; self.code = code; self.data = data }
   }
 
   typealias Handler = @MainActor (DewCommands, DewArguments) async throws -> Output
@@ -63,7 +65,7 @@ final class DewCommands {
       }
       if command.name == "batch" { return await batch(request, args) }
       // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
-      let window = try DewOutputWindow(args)
+      let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
       let output = try await command.handler(self, args)
       if let window { return try windowed(output, window, json: request.json, command: name) }
       if request.json {
@@ -73,7 +75,7 @@ final class DewCommands {
     } catch let problem as DewOutputWindow.Problem {
       return DewResponse(exitCode: problem.isUsage ? 2 : 1, stderr: "dew \(name): \(problem)")
     } catch let failure as Failure {
-      return DewResponse(exitCode: failure.code, stderr: "dew \(name): \(failure.message)")
+      return DewResponse(exitCode: failure.code, stdout: request.json ? failure.data.map(Self.json) ?? "" : "", stderr: "dew \(name): \(failure.message)")
     } catch let error as DewArguments.ParseError {
       return DewResponse(exitCode: 2, stderr: "dew \(name): \(error)\nusage: dew \(command.usage)")
     } catch {
@@ -84,12 +86,34 @@ final class DewCommands {
   /// Pages kept awake for input, and what will let them sleep (`wake`).
   var awakePages: [UUID: Task<Void, Never>] = [:]
 
+  /// The refs given so far, in every page (`DewRefBook`): one count for the app, so a ref from one page is stale in any
+  /// other. And each page's last `dew snapshot` for `--diff`, by the page's id.
+  var refBook = DewRefBook()
+  /// The page call giving out refs now (`givingRefs`), which the next waits for.
+  var refsBeingGiven: Task<Void, Never>?
+  var lastSnapshots: [UUID: DewSnapshot] = [:]
+  /// Pages whose DevTools `Network` events are on for `--settled`, and how many waits want them (`watchNetwork`).
+  var networkWatches: [ObjectIdentifier: Int] = [:]
+
   /// The shell's working directory, for relative paths.
   var cwd = URL(fileURLWithPath: NSHomeDirectory())
 
   func path(_ argument: String) -> URL {
     let expanded = (argument as NSString).expandingTildeInPath
     return expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : cwd.appendingPathComponent(expanded)
+  }
+
+  /// Commands that fit their output to `--max-chars` themselves, a whole line at a time and what matters most first
+  /// (`snapshot`: what's on screen, then controls before text), so `DewOutputWindow` doesn't cut them mid-line.
+  static let commandsWithOwnBudget: Set<String> = ["snapshot"]
+
+  /// Whether `command` keeps its own `--max-chars`; such a command has no parts to read on, so `--offset` is refused.
+  func ownBudget(_ command: String, _ args: DewArguments) throws -> Bool {
+    guard Self.commandsWithOwnBudget.contains(command) else { return false }
+    if args[option: DewOutputWindow.offsetOption] != nil {
+      throw Failure("no --offset: \(command) fits what matters most into --max-chars (--diff gives only what changed)", code: 2)
+    }
+    return true
   }
 
   /// `--max-chars` / `--offset` (`DewOutputWindow`), for every command. Text: that part of what it prints, and a note on
@@ -366,8 +390,8 @@ extension DewCommands {
   static let aliases: [String: String] = [
     "ls": "tabs", "pages": "tabs", "page": "tab", "goto": "navigate", "nav": "navigate", "eval": "js", "shot": "screenshot",
     "screen": "screenshot", "setting": "settings", "shortcut": "shortcuts", "ws": "workspaces", "workspace": "workspaces",
-    "dialogs": "dialog", "snapshot": "elements", "--help": "help", "-h": "help",
-  ]
+    "dialogs": "dialog", "--help": "help", "-h": "help",
+  ].merging(AppExtras.commandLine?.aliases ?? [:]) { $1 }
 
   /// Every command: these, and in Dew's own build those for agents in Dew (`CommandLineExtras.commands`: `session`, `say`…).
   static let commands: [Command] = AppExtras.commandLine?.commands(ownCommands) ?? ownCommands
@@ -383,16 +407,17 @@ extension DewCommands {
             summary: "Lists the workspaces, or makes, opens, renames, archives or deletes one.") { dew, args in try dew.workspaces(args) },
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
     Command(name: "tab", usage: "tab [<page>]", summary: "One page: its title, URL, state.") { dew, args in try dew.tabInfo(args) },
-    Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--timeout s]",
+    Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
             summary: "Opens a new page (in the split screen with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
-    Command(name: "go", usage: "go <page>", summary: "Switches to a page (and its workspace).") { dew, args in try dew.go(args) },
-    Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--wait] [--timeout s]",
+    Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace).") { dew, args in try await dew.go(args) },
+    Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--wait] [--settled] [--timeout s]",
             summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
-    Command(name: "back", usage: "back [--tab <page>] [--wait]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
-    Command(name: "forward", usage: "forward [--tab <page>] [--wait]", summary: "Goes forward in a page's history.") { dew, args in try await dew.history(args, forward: true) },
-    Command(name: "reload", usage: "reload [--tab <page>] [--hard] [--wait]", summary: "Reloads a page.") { dew, args in try await dew.reload(args) },
-    Command(name: "wait", usage: "wait [--tab <page>] [--timeout s]",
-            summary: "Waits until a page is done loading. It can't see a navigation that hasn't begun: click, type and key take --wait for that.") { dew, args in
+    Command(name: "back", usage: "back [--tab <page>] [--wait] [--settled]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
+    Command(name: "forward", usage: "forward [--tab <page>] [--wait] [--settled]", summary: "Goes forward in a page's history.") { dew, args in try await dew.history(args, forward: true) },
+    Command(name: "reload", usage: "reload [--tab <page>] [--hard] [--wait] [--settled]", summary: "Reloads a page.") { dew, args in try await dew.reload(args) },
+    Command(name: "wait", usage: "wait [--tab <page>] [--settled] [--timeout s]",
+            summary: "Waits until a page is done loading. It can't see a navigation that hasn't begun: click, type and key take --wait for that. --settled: until it's quiet too (no requests, the DOM still, a frame drawn; 10 s by default).") { dew, args in
+      if args.has("settled") { return try await dew.waitSettled(args) }
       let page = try await dew.waitForLoad(dew.tab(args[option: "tab"]), timeout: dew.timeout(args))
       return Output("loaded: \(page.url?.absoluteString ?? "")", data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])
     },
@@ -415,14 +440,16 @@ extension DewCommands {
     Command(name: "js", usage: "js <script | -> [--tab <page>] [--max-chars n] [--offset n]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
     Command(name: "text", usage: "text [--tab <page>] [--selector css] [--max-chars n] [--offset n]", summary: "A page's text (or one element's).") { dew, args in try await dew.text(args, html: false) },
     Command(name: "html", usage: "html [--tab <page>] [--selector css] [--max-chars n] [--offset n]", summary: "A page's HTML (or one element's).") { dew, args in try await dew.text(args, html: true) },
+    Command(name: "snapshot", usage: "snapshot [--tab <page>] [--all] [--diff] [--max-chars n]",
+            summary: "A compact page model for agents: what's on screen (--all: the whole page) in order, its links, buttons and fields with refs for click / type (@3) and their values and states, headings, landmarks, text, and which frames it could see into. --diff: only what changed since the page's last snapshot.") { dew, args in try await dew.snapshot(args) },
     Command(name: "elements", usage: "elements [--tab <page>] [--all] [--max-chars n] [--offset n]",
-            summary: "The links, buttons and fields on screen in a page, numbered for click / type (@3).") { dew, args in try await dew.elements(args) },
-    Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--timeout s]",
-            summary: "Clicks in a page: an element from `dew elements`, a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to.") { dew, args in try await dew.click(args) },
-    Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--submit] [--wait] [--timeout s]",
-            summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to.") { dew, args in try await dew.type(args) },
-    Command(name: "key", usage: "key <keys> [--tab <page>] [--wait] [--timeout s]",
-            summary: "Presses keys in a page (enter, escape, tab, cmd+a, down…). --wait: and waits for the page it leads to.") { dew, args in try await dew.key(args) },
+            summary: "The links, buttons and fields on screen in a page, with the refs dew snapshot gives them, for click / type (@3).") { dew, args in try await dew.elements(args) },
+    Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--settled] [--timeout s]",
+            summary: "Clicks in a page: a ref from `dew snapshot` (refused if stale or covered), a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.click(args) },
+    Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--submit] [--wait] [--settled] [--timeout s]",
+            summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.type(args) },
+    Command(name: "key", usage: "key <keys> [--tab <page>] [--wait] [--settled] [--timeout s]",
+            summary: "Presses keys in a page (enter, escape, tab, cmd+a, down…). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.key(args) },
     Command(name: "scroll", usage: "scroll [<dy> | top | bottom] [--tab <page>] [--selector css]",
             summary: "Scrolls a page (CSS pixels; negative is up).") { dew, args in try await dew.scroll(args) },
     Command(name: "dialog", usage: "dialog [accept [<text>] | dismiss | button <title>]",
@@ -649,18 +676,22 @@ extension DewCommands {
     guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background"),
                                                                  createLast: true, workspaceID: workspaceID)),
           var summary = app.tab(id) else { throw Failure("couldn't open the page") }
-    if args.has("wait") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
-    return Output("opened \(Self.shortID(id)) \(url.absoluteString)", data: ["id": id.uuidString, "url": summary.url?.absoluteString ?? url.absoluteString])
+    if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
+    return try await settleAfter(args, summary, began: asked, Output("opened \(Self.shortID(id)) \(url.absoluteString)",
+                                                       data: ["id": id.uuidString, "url": summary.url?.absoluteString ?? url.absoluteString]))
   }
 
-  func go(_ args: DewArguments) throws -> Output {
+  func go(_ args: DewArguments) async throws -> Output {
+    let began = Date()
     try requireBrowser()
-    let t = try tab(args.positionals.first)
+    var t = try tab(args.positionals.first)
     try app.goToTab(t.id)
-    return Output("now on \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])
+    if args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args)) }
+    return try await settleAfter(args, t, began: began, Output("now on \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString]))
   }
 
   func navigate(_ args: DewArguments) async throws -> Output {
+    let began = Date()
     try requireBrowser()
     let app = try app
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew navigate <url or search>", code: 2) }
@@ -678,11 +709,12 @@ extension DewCommands {
       mark = try navigationMark(summary)
       app.navigate(tabID: summary.id, to: url)
     }
-    if args.has("wait") { summary = try await waitForLoad(summary, timeout: timeout(args), since: mark) }
-    return Output("\(Self.shortID(summary.id)) → \(url.absoluteString)", data: ["id": summary.id.uuidString, "url": url.absoluteString])
+    if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: mark) }
+    return try await settleAfter(args, summary, began: began, Output("\(Self.shortID(summary.id)) → \(url.absoluteString)", data: ["id": summary.id.uuidString, "url": url.absoluteString]))
   }
 
   func history(_ args: DewArguments, forward: Bool) async throws -> Output {
+    let began = Date()
     try requireBrowser()
     let app = try app
     var t = try tab(args[option: "tab"] ?? args.positionals.first)
@@ -690,17 +722,18 @@ extension DewCommands {
     guard forward ? state.canGoForward : state.canGoBack else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
     let mark = try navigationMark(t)
     if forward { app.goForward(t.id) } else { app.goBack(t.id) }
-    if args.has("wait") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
-    return Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString])
+    if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
+    return try await settleAfter(args, t, began: began, Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString]))
   }
 
   func reload(_ args: DewArguments) async throws -> Output {
+    let began = Date()
     try requireBrowser()
     var t = try tab(args[option: "tab"] ?? args.positionals.first)
     let mark = try navigationMark(t)
     try app.reload(t.id, ignoringCache: args.has("hard"))
-    if args.has("wait") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
-    return Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])
+    if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
+    return try await settleAfter(args, t, began: began, Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString]))
   }
 
   func close(_ args: DewArguments) throws -> Output {

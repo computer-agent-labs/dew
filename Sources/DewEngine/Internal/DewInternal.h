@@ -385,8 +385,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
                               transition:(NSString*)transition;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
-/// Page DevTools events (after Runtime.enable etc.) for engine-internal consumers.
-- (void)setDevToolsEventHandler:(void (^_Nullable)(NSString* method, NSString* params))handler;
 /// Internal pages: the next file chooser is answered with `path` instead of prompting.
 - (void)setPendingFileChooserPath:(nullable NSString*)path;
 /// Per-extension action overrides reported for this tab (title/badge), keyed by extension id.

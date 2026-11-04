@@ -128,6 +128,14 @@ extension DewCommands {
       throw Failure("no command \"\(argv[0])\" (dew help lists them)")
     }
     let args = try DewArguments(parsing: Array(argv.dropFirst()))
+    let command = Self.aliases[name] ?? name
+    if try ownBudget(command, args) {
+      // Its own budget, given the batch's when it has none (at least what it takes).
+      guard args[option: DewOutputWindow.maxCharsOption] == nil, let maxChars else { return PreparedStep(argv: argv, ownMaxChars: true) }
+      var withCap = argv
+      withCap.insert(contentsOf: ["--\(DewOutputWindow.maxCharsOption)", String(max(maxChars, Self.snapshotMinChars))], at: 1)
+      return PreparedStep(argv: withCap, ownMaxChars: true)
+    }
     guard let window = try DewOutputWindow(args) else { return PreparedStep(argv: argv, ownMaxChars: false) }
     guard window.maxChars == nil, let maxChars else { return PreparedStep(argv: argv, ownMaxChars: true) }
     var withCap = argv

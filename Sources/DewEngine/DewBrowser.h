@@ -191,6 +191,9 @@ NS_SWIFT_UI_ACTOR
 - (void)executeDevToolsMethod:(NSString*)method
                    paramsJSON:(nullable NSString*)paramsJSON
                    completion:(void (^)(NSString* _Nullable resultJSON, NSString* _Nullable error))completion;
+/// DevTools protocol events on that same session (once their domain is enabled), on the main thread. One handler per
+/// browser; nil removes it.
+- (void)setDevToolsEventHandler:(void (^_Nullable)(NSString* method, NSString* params))handler;
 
 - (void)showDevTools;
 - (void)printPage;

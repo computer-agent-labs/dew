@@ -438,6 +438,190 @@ extension UISuites {
       try await ctx.waitUntil("the socket listens again", timeout: 5) { delegate.services?.commandLine?.isListening == true }
       ctx.expectEqual(await dew("js", "window.__n", "--tab", id).json as? Int, 0, "the step after it didn't run")
     }
+
+    s.test("dew cli: snapshot, its diff, refs bound to their document, and --settled",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, scratch) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew snapshot")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/snapshot.html").absoluteString, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      try await ctx.waitUntil("the frames are in", timeout: 10) { await dew("js", "document.readyState", "--tab", id).json as? String == "complete" }
+
+      // What's on screen, in order, with refs; what's hidden isn't there, and frames say whether they were seen into.
+      let first = await dew("snapshot", "--tab", id)
+      try ctx.require(first.status == 0, "dew snapshot", first.stderr)
+      let snap = try ctx.unwrap(first.json as? [String: Any], "the snapshot")
+      let items = snap["items"] as? [[String: Any]] ?? []
+      func item(_ name: String, _ kind: String = "control", in list: [[String: Any]] = items) -> [String: Any]? {
+        list.first { $0["kind"] as? String == kind && $0["name"] as? String == name }
+      }
+      @MainActor func ref(_ name: String) throws -> Int { try ctx.unwrap(item(name)?["ref"] as? Int, "a ref for \(name)") }
+      ctx.expect(item("Snapshot fixture", "heading")?["level"] as? Int == 1, "the heading", "\(items.prefix(12))")
+      ctx.expect(item("Visible paragraph text.", "text") != nil, "visible text")
+      ctx.expect(items.contains { $0["kind"] as? String == "landmark" && $0["role"] as? String == "navigation" && $0["name"] as? String == "Primary" }, "the nav landmark")
+      ctx.expect(item("Email")?["role"] as? String == "textbox" && (item("Email")?["states"] as? [String])?.contains("required") == true, "the email field, required")
+      ctx.expect(item("Remember me")?["role"] as? String == "checkbox", "the checkbox, named by its label")
+      ctx.expect((item("Later")?["states"] as? [String])?.contains("disabled") == true, "the disabled button")
+      let hidden = items.filter { ($0["name"] as? String ?? "").contains("Hidden") }
+      ctx.expect(hidden.isEmpty, "no hidden text", "\(hidden)")
+      let frames = items.filter { $0["kind"] as? String == "frame" }
+      ctx.expectEqual(frames.compactMap { $0["seenInto"] as? Bool }.sorted { !$0 && $1 }, [false, true], "one frame seen into, one not: \(frames)")
+      ctx.expect(item("Inner button") != nil, "the same-origin frame's button is in it")
+      ctx.expect(item("Far below") == nil && (snap["moreControls"] as? Int ?? 0) > 0, "what's below the viewport isn't, and it says there's more")
+      ctx.expect(item("Chat") != nil, "a fixed button inside a box that's off screen is on screen, so it's there")
+      ctx.expect(item("Far below", in: (await dew("snapshot", "--all", "--tab", id).json as? [String: Any])?["items"] as? [[String: Any]] ?? []) != nil,
+                 "--all has it")
+
+      // Its own --max-chars, not the central cut: whole lines and the snapshot's data, not {content}; no --offset. A
+      // batch's --max-chars reaches a snapshot step the same way.
+      let small = await dew("snapshot", "--tab", id, "--max-chars", "400")
+      let smallData = small.json as? [String: Any]
+      ctx.expect(small.status == 0 && smallData?["items"] != nil && smallData?["content"] == nil, "--max-chars fits the snapshot itself", small.stderr)
+      let offset = await dew("snapshot", "--tab", id, "--offset", "10")
+      ctx.expect(offset.status == 2 && offset.stderr.contains("no --offset"), "--offset is refused", offset.stderr)
+      let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
+      let profile = delegate.options.resolvedUserDataDirectory.path
+      let batched = await Self.runDew(tool, ["--profile", profile, "--no-launch", "batch", "--max-chars", "300"], in: scratch,
+                                      stdin: "snapshot --tab \(id)\n")
+      let batchedLines = batched.stdout.split(separator: "\n", omittingEmptySubsequences: false)
+      ctx.expect(batched.status == 0 && !batched.stdout.contains("truncated:") && batchedLines.allSatisfy { $0.count <= 300 },
+                 "a batch's --max-chars fits a snapshot step by lines", batched.stdout + batched.stderr)
+      let offsetStep = await Self.runDew(tool, ["--profile", profile, "--no-launch", "batch"], in: scratch, stdin: "snapshot --tab \(id) --offset 5\n")
+      ctx.expect(offsetStep.status == 2 && offsetStep.stderr.contains("nothing was run"), "a batch refuses a snapshot step's --offset", offsetStep.stderr)
+
+      // One ref system: dew elements gives the same refs, and they stay the same across snapshots of the document.
+      let save = try ref("Save"), email = try ref("Email"), remember = try ref("Remember me"), later = try ref("Later")
+      let listed = ((await dew("elements", "--tab", id)).json as? [String: Any])?["elements"] as? [[String: Any]] ?? []
+      ctx.expectEqual(listed.first { $0["name"] as? String == "Save" }?["ref"] as? Int, save, "dew elements' ref for Save")
+      let again = ((await dew("snapshot", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      ctx.expectEqual(again.first { $0["name"] as? String == "Save" }?["ref"] as? Int, save, "the next snapshot's too")
+
+      // An action, then only what changed.
+      ctx.expectEqual(await dew("type", "a@b.c", "--into", "@\(email)", "--tab", id).status, 0, "dew type --into a ref")
+      ctx.expectEqual(await dew("click", "@\(remember)", "--tab", id).status, 0, "dew click a ref")
+      let diff = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
+      let changed = diff?["changed"] as? [[String: Any]] ?? []
+      ctx.expect(changed.contains { $0["ref"] as? Int == email && ($0["to"] as? [String: Any])?["value"] as? String == "a@b.c" }, "the diff has the typed value", "\(diff ?? [:])")
+      ctx.expect(changed.contains { $0["ref"] as? Int == remember && (($0["to"] as? [String: Any])?["states"] as? [String])?.contains("checked") == true },
+                 "and the checked box", "\(changed)")
+      ctx.expect((diff?["added"] as? [Any])?.isEmpty == true, "and nothing new", "\(diff ?? [:])")
+
+      // --settled waits for what the click started: a pause, then a slow request, then the page changing.
+      let settledClick = await dew("click", "@\(save)", "--settled", "--tab", id)
+      ctx.expect(settledClick.status == 0, "dew click --settled", settledClick.stderr)
+      let report = (settledClick.json as? [String: Any])?["settled"] as? [String: Any]
+      ctx.expect((report?["ms"] as? Int ?? 0) >= 1000 && (report?["requests"] as? Int ?? 0) >= 1, "it waited through the request", "\(report ?? [:])")
+      ctx.expectEqual(await dew("js", "document.getElementById('status').textContent", "--tab", id).json as? String, "Saved after the request",
+                      "the page had changed when it returned")
+      let after = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
+      ctx.expect((after?["appeared"] as? [[String: Any]])?.contains { $0["name"] as? String == "Saved after the request" } == true, "the diff has the new text", "\(after ?? [:])")
+      let quiet = await dew("wait", "--settled", "--tab", id)
+      ctx.expect(quiet.status == 0 && (quiet.json as? [String: Any])?["settled"] as? Bool == true, "dew wait --settled on a quiet page", quiet.stderr)
+
+      // A ref is checked before it's used: covered, gone, or from before a navigation, nothing is clicked.
+      _ = await dew("js", "window.__clicks = 0; document.getElementById('save').onclick = () => window.__clicks++; document.body.insertAdjacentHTML('beforeend', '<div id=cover style=\"position:fixed;inset:0;background:rgba(0,0,0,.1)\">Cover</div>'); 1", "--tab", id)
+      let covered = await dew("click", "@\(save)", "--tab", id)
+      ctx.expect(covered.status == 1 && covered.stderr.contains("covered by div#cover"), "a covered ref is refused", covered.stderr)
+      _ = await dew("js", "document.getElementById('cover').remove(); document.getElementById('later').remove(); 1", "--tab", id)
+      let gone = await dew("click", "@\(later)", "--tab", id)
+      ctx.expect(gone.status == 1 && gone.stderr.contains("gone from the page"), "a ref to a node that went is refused", gone.stderr)
+      ctx.expectEqual(await dew("js", "window.__clicks", "--tab", id).json as? Int, 0, "nothing was clicked")
+      _ = await dew("navigate", try ctx.fixture("/dew/snapshot.html").absoluteString, "--tab", id, "--wait", "--timeout", "15")
+      let stale = await dew("click", "@\(save)", "--tab", id)
+      ctx.expect(stale.status == 1 && stale.stderr.contains("stale ref") && stale.stderr.contains("dew snapshot"), "a ref from before the navigation is refused", stale.stderr)
+      let fresh = await dew("snapshot", "--tab", id)
+      let renumbered = ((fresh.json as? [String: Any])?["items"] as? [[String: Any]])?.first { $0["name"] as? String == "Save" }?["ref"] as? Int ?? 0
+      ctx.expect(renumbered > save, "the new document's refs don't reuse the old ones", "\(renumbered) after \(save)")
+      let refused = await dew("click", "@\(save)", "--tab", id)
+      ctx.expect(refused.status == 1 && refused.stderr.contains("stale ref"), "and the old ref is still refused after a new snapshot", refused.stderr)
+      ctx.expectEqual(await dew("click", "@\(renumbered)", "--tab", id).status, 0, "the new ref works")
+
+      // --timeout covers the whole command once: a slow load after a click leaves the rest of it to settle in.
+      let slow = try ctx.fixture("/slow", ["ms": "3500", "title": "Slow settle"]).absoluteString
+      _ = await dew("js", "document.body.insertAdjacentHTML('afterbegin', `<a id=slowlink style=\"display:block\" href=\"\(slow)\">Slow</a>`); 1", "--tab", id)
+      let started = Date()
+      // Counting the load twice, as it once did, left nothing of a 6 s --timeout after a 3.5 s load.
+      let slowClick = await dew("click", "#slowlink", "--wait", "--settled", "--timeout", "6", "--tab", id)
+      ctx.expect(slowClick.status == 0, "click --wait --settled --timeout on a 3.5 s load settles in what's left", slowClick.stderr)
+      ctx.expect(Date().timeIntervalSince(started) < 7, "within the timeout", "\(Date().timeIntervalSince(started)) s")
+      ctx.expectEqual(await dew("js", "document.title", "--tab", id).json as? String, "Slow settle", "on the page it led to")
+    }
+
+    s.test("dew cli: refs stay their document's across the back-forward cache",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew back-forward")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      // Pages the back-forward cache can keep, each given buttons; a click on one is counted in the page.
+      let add = { (names: [String]) in
+        "window.__clicked = window.__clicked || []; " + names.map {
+          "document.body.insertAdjacentHTML('beforeend', '<button style=\"display:block\" onclick=\"__clicked.push(\\'\($0)\\')\">\($0)</button>'); "
+        }.joined() + "1"
+      }
+      @MainActor func refs(_ id: String) async -> [String: Int] {
+        let items = ((await dew("snapshot", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+        return Dictionary(items.compactMap { item in (item["ref"] as? Int).map { (item["name"] as? String ?? "", $0) } }, uniquingKeysWith: { a, _ in a })
+      }
+      let opened = await dew("open", try ctx.fixture("/bfcache", ["color": "305080"]).absoluteString, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      _ = await dew("js", add(["A one", "A two"]), "--tab", id)
+      let a = await refs(id)
+      _ = await dew("navigate", try ctx.fixture("/bfcache", ["color": "503080"]).absoluteString, "--tab", id, "--wait", "--timeout", "15")
+      _ = await dew("js", add(["B one", "B two", "B three"]), "--tab", id)
+      let b = await refs(id)
+      ctx.expect(b.values.min() ?? 0 > a.values.max() ?? 0, "the second document numbers on", "\(a) then \(b)")
+
+      _ = await dew("back", "--tab", id, "--wait", "--timeout", "15")
+      try await ctx.waitUntil("the first page came back from the back-forward cache", timeout: 5) {
+        await dew("js", "window.__persisted === true && (window.__clicked || []).length === 0 && document.body.innerText.includes('A one')", "--tab", id).json as? Bool == true
+      }
+      _ = await dew("js", add(["A new"]), "--tab", id)
+      let back = await refs(id)
+      ctx.expectEqual(back["A one"], a["A one"], "the restored document keeps its refs")
+      let added = try ctx.unwrap(back["A new"], "a ref for the new button")
+      ctx.expect(added > b.values.max() ?? 0, "and what it numbers now doesn't reuse the other document's numbers", "\(added) after \(b)")
+      ctx.expectEqual(await dew("click", "@\(a["A one"] ?? 0)", "--tab", id).status, 0, "its own old ref works")
+
+      _ = await dew("forward", "--tab", id, "--wait", "--timeout", "15")
+      try await ctx.waitUntil("the second page came back too", timeout: 5) {
+        await dew("js", "window.__persisted === true && document.body.innerText.includes('B one')", "--tab", id).json as? Bool == true
+      }
+      for (name, ref) in [("A new", added), ("A two", a["A two"] ?? 0)] {
+        let stale = await dew("click", "@\(ref)", "--tab", id)
+        ctx.expect(stale.status == 1 && stale.stderr.contains("stale ref"), "the first page's \(name) is refused here", stale.stderr)
+      }
+      ctx.expectEqual(await dew("click", "@\(b["B two"] ?? 0)", "--tab", id).status, 0, "this page's own ref works")
+      ctx.expectEqual(await dew("js", "JSON.stringify(window.__clicked)", "--tab", id).json as? String, "[\"B two\"]", "only that click landed here")
+
+      // Refs are numbered across the app: one from this page used on another page is stale there, not its @n.
+      let other = await dew("open", try ctx.fixture("/bfcache", ["color": "308050"]).absoluteString, "--background", "--wait", "--timeout", "15")
+      let otherID = try ctx.unwrap((other.json as? [String: Any])?["id"] as? String, "another page's id")
+      _ = await dew("js", add(["C one", "C two", "C three", "C four"]), "--tab", otherID)
+      let c = await refs(otherID)
+      ctx.expect(c.values.min() ?? 0 > added, "another page numbers on from this one", "\(c) after \(added)")
+      let elsewhere = await dew("click", "@\(b["B two"] ?? 0)", "--tab", otherID)
+      ctx.expect(elsewhere.status == 1 && elsewhere.stderr.contains("stale ref"), "this page's ref is refused on the other page", elsewhere.stderr)
+      ctx.expectEqual(await dew("js", "(window.__clicked || []).length", "--tab", otherID).json as? Int, 0, "nothing was clicked there")
+
+      // Two snapshots at once on two pages, each with new buttons to number: no number is given twice.
+      _ = await dew("js", add(["B four", "B five"]), "--tab", id)
+      _ = await dew("js", add(["C five", "C six"]), "--tab", otherID)
+      async let first = refs(id)
+      async let second = refs(otherID)
+      let (one, two) = await (first, second)
+      let shared = Set(one.filter { $0.key.contains("four") || $0.key.contains("five") }.values)
+        .intersection(two.filter { $0.key.contains("five") || $0.key.contains("six") }.values)
+      ctx.expect(shared.isEmpty && one["B four"] != nil && two["C six"] != nil, "pages numbered at once don't share numbers", "\(one) \(two)")
+    }
   }
 
   typealias DewResult = (status: Int32, json: Any?, stderr: String)

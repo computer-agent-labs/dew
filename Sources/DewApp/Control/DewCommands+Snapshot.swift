@@ -1,0 +1,776 @@
+import AppKit
+import DewCore
+
+/// `dew snapshot`, the refs it shares with `dew elements`, `click` and `type --into`, and `--settled`.
+/// The page scripts run in Dew's own isolated world: they see the page's DOM, the page can't see them or what they keep
+/// (the refs), and what they keep lasts exactly as long as the document. Nothing here asks for the accessibility tree:
+/// building it froze a 55k-node page for about a second.
+extension DewCommands {
+  // MARK: Dew's world
+
+  /// Runs `script` in Dew's isolated world in the page's main frame; the result, decoded from JSON (nil for undefined).
+  func evaluateInDewWorld(_ browser: any BrowserHandle, _ script: String) async throws -> Any? {
+    let tree = Self.object(try await browser.devToolsMethod("Page.getFrameTree", params: [:]))
+    guard let frame = ((tree["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String else {
+      throw Failure("the page has no document yet")
+    }
+    // The same world each time (DevTools keeps one per name and frame); a new document gets a fresh context in it.
+    let world = Self.object(try await browser.devToolsMethod("Page.createIsolatedWorld", params: ["frameId": frame, "worldName": "dew"]))
+    guard let context = (world["executionContextId"] as? NSNumber)?.intValue else { throw Failure("the page has no document yet") }
+    let answer = Self.object(try await browser.devToolsMethod("Runtime.evaluate", params: [
+      "expression": script, "contextId": context, "returnByValue": true, "awaitPromise": true,
+    ]))
+    if let exception = answer["exceptionDetails"] as? [String: Any] {
+      let message = (exception["exception"] as? [String: Any])?["description"] as? String ?? exception["text"] as? String ?? "an exception"
+      throw Failure("the page script failed: \(Self.clip(message, 200))")
+    }
+    return (answer["result"] as? [String: Any])?["value"]
+  }
+
+  static func object(_ json: String) -> [String: Any] {
+    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+  }
+
+  // MARK: Refs
+
+  /// The document's refs, made on first use. Numbers go on from `start`, the highest the page has given (`DewRefBook`):
+  /// checked on every use, not just the first, because a document back from the back-forward cache still has its own
+  /// registry and would otherwise give out numbers another document had meanwhile. Each node keeps its number for as long
+  /// as the document lives; `spans` are the numbers this document gave, so a ref can be told apart from another's.
+  static func refRegistry(start: Int) -> String {
+    #"""
+    const R = self.__dew || (self.__dew = { doc: Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
+      next: \#(start), spans: [], refs: new Map(), nodes: new WeakMap() });
+    if (R.next < \#(start)) R.next = \#(start);
+    const refOf = el => {
+      let n = R.nodes.get(el);
+      if (n === undefined) {
+        n = R.next++;
+        const last = R.spans[R.spans.length - 1];
+        if (last && last[1] === n) last[1] = n + 1; else R.spans.push([n, n + 1]);
+        R.nodes.set(el, n);
+        R.refs.set(n, new WeakRef(el));
+      }
+      return n;
+    };
+    """#
+  }
+
+  /// What the page scripts share: roles, names, values and states the way the accessibility tree would give them (near
+  /// enough), and points through frames and shadow roots.
+  static let pageHelpers = #"""
+    const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+    const textOf = el => el.innerText !== undefined ? el.innerText : el.textContent;
+    const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
+    const INPUT_ROLES = { button: 'button', submit: 'button', reset: 'button', image: 'button', file: 'button', color: 'button',
+      checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox' };
+    const CONTROL_ROLES = new Set(['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
+      'option', 'switch', 'combobox', 'listbox', 'textbox', 'searchbox', 'slider', 'spinbutton', 'treeitem']);
+    const roleOf = el => {
+      const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0];
+      if (explicit) return explicit;
+      switch (el.tagName) {
+        case 'A': case 'AREA': return el.hasAttribute('href') ? 'link' : '';
+        case 'BUTTON': case 'SUMMARY': return 'button';
+        case 'INPUT': return INPUT_ROLES[(el.type || 'text').toLowerCase()] || 'textbox';
+        case 'TEXTAREA': return 'textbox';
+        case 'SELECT': return el.multiple || el.size > 1 ? 'listbox' : 'combobox';
+        case 'OPTION': return 'option';
+      }
+      if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return 'textbox';
+      return '';
+    };
+    const nameOf = (el, role) => {
+      const doc = el.ownerDocument, tag = el.tagName;
+      const by = el.getAttribute('aria-labelledby');
+      let n = by ? by.split(/\s+/).map(id => { const t = doc.getElementById(id); return t ? textOf(t) : ''; }).join(' ') : '';
+      n = n || el.getAttribute('aria-label') || '';
+      const field = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (!n.trim() && field && el.labels && el.labels.length) n = [...el.labels].map(textOf).join(' ');
+      if (!n.trim() && tag === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) n = el.value || (el.type === 'submit' ? 'Submit' : el.type === 'reset' ? 'Reset' : '');
+      if (!n.trim() && ((tag === 'INPUT' && el.type === 'image') || tag === 'IMG' || tag === 'AREA')) n = el.alt || '';
+      if (!n.trim() && !field && role !== 'textbox') n = textOf(el) || '';
+      if (!n.trim() && !field) {
+        const inner = el.querySelector && el.querySelector('img[alt], [aria-label], svg title');
+        if (inner) n = inner.getAttribute('alt') || inner.getAttribute('aria-label') || inner.textContent || '';
+      }
+      return clip(n.trim() ? n : (el.getAttribute('title') || el.getAttribute('placeholder') || ''), 80);
+    };
+    const valueOf = (el, role) => {
+      const tag = el.tagName;
+      if (tag === 'INPUT') {
+        const t = (el.type || 'text').toLowerCase();
+        if (['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'hidden'].includes(t)) return undefined;
+        if (t === 'password') return el.value ? '••••' : '';
+        if (t === 'file') return clip([...(el.files || [])].map(f => f.name).join(', '), 80);
+        return clip(el.value, 80);
+      }
+      if (tag === 'TEXTAREA') return clip(el.value, 120);
+      if (tag === 'SELECT') return clip([...el.selectedOptions].map(o => o.label || o.text).join(', '), 80);
+      if (role === 'textbox' && el.isContentEditable) return clip(textOf(el), 120);
+      const v = el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow');
+      return v === null ? undefined : clip(v, 40);
+    };
+    const statesOf = (el, active) => {
+      const s = [], a = n => el.getAttribute(n), tag = el.tagName;
+      if (el.checked === true || a('aria-checked') === 'true') s.push('checked');
+      else if (el.indeterminate === true || a('aria-checked') === 'mixed') s.push('mixed');
+      if (el.disabled === true || a('aria-disabled') === 'true') s.push('disabled');
+      const expanded = a('aria-expanded');
+      if (expanded === 'true') s.push('expanded');
+      else if (expanded === 'false') s.push('collapsed');
+      else if (tag === 'SUMMARY' && el.parentElement && el.parentElement.tagName === 'DETAILS') s.push(el.parentElement.open ? 'expanded' : 'collapsed');
+      if ((tag === 'OPTION' && el.selected) || a('aria-selected') === 'true') s.push('selected');
+      if (a('aria-pressed') === 'true') s.push('pressed');
+      if (el.required === true || a('aria-required') === 'true') s.push('required');
+      if (el.readOnly === true && (tag === 'INPUT' || tag === 'TEXTAREA')) s.push('readonly');
+      if (el === active) s.push('focused');
+      return s;
+    };
+    const deepActive = () => {
+      let a = document.activeElement;
+      for (let i = 0; a && i < 20; i++) {
+        if (a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+        else if ((a.tagName === 'IFRAME' || a.tagName === 'FRAME') && a.contentDocument && a.contentDocument.activeElement) a = a.contentDocument.activeElement;
+        else break;
+      }
+      return a;
+    };
+    // Where a frame's content starts, in its parent's viewport.
+    const contentOrigin = fe => {
+      const r = fe.getBoundingClientRect(), cs = styleOf(fe);
+      return { x: r.left + fe.clientLeft + parseFloat(cs.paddingLeft), y: r.top + fe.clientTop + parseFloat(cs.paddingTop) };
+    };
+    // How far an element's document is from the page's viewport; null when its document isn't in the page any more.
+    const frameOffset = el => {
+      let x = 0, y = 0, win = el.ownerDocument.defaultView;
+      for (let i = 0; win && win !== window && i < 20; i++) {
+        const fe = win.frameElement;
+        if (!fe || !fe.isConnected) return null;
+        const o = contentOrigin(fe);
+        x += o.x; y += o.y;
+        win = fe.ownerDocument.defaultView;
+      }
+      return win === window ? { x, y } : null;
+    };
+    // What a click at a viewport point lands on: into open shadow roots and frames Dew can see into.
+    const deepHit = (x, y) => {
+      let el = document.elementFromPoint(x, y), ox = 0, oy = 0;
+      for (let i = 0; el && i < 30; i++) {
+        if (el.shadowRoot) {
+          const inner = el.shadowRoot.elementFromPoint(x - ox, y - oy);
+          if (inner && inner !== el) { el = inner; continue; }
+        }
+        if ((el.tagName === 'IFRAME' || el.tagName === 'FRAME') && el.contentDocument) {
+          const o = contentOrigin(el);
+          ox += o.x; oy += o.y;
+          const inner = el.contentDocument.elementFromPoint(x - ox, y - oy);
+          if (inner) { el = inner; continue; }
+        }
+        break;
+      }
+      return el;
+    };
+    const composedContains = (el, node) => {
+      for (let n = node; n; n = n.parentNode || n.host) if (n === el) return true;
+      return false;
+    };
+    const describe = el => {
+      if (!el) return 'something';
+      let d = el.tagName.toLowerCase();
+      if (el.id) d += '#' + el.id;
+      else if (typeof el.className === 'string' && el.className.trim()) d += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
+      const t = clip(el.getAttribute('aria-label') || textOf(el), 40);
+      return t ? d + ' ' + JSON.stringify(t) : d;
+    };
+    const labelOf = el => { const role = roleOf(el) || el.tagName.toLowerCase(); const name = nameOf(el, role); return name ? role + ' ' + JSON.stringify(name) : role; };
+    const shortURL = href => {
+      try {
+        const u = new URL(href, location.href);
+        if (u.protocol === 'javascript:') return '';
+        // A place in this document is its #fragment; elsewhere on this site, its path.
+        if (u.href.split('#')[0] === location.href.split('#')[0] && u.hash) return clip(u.hash, 60);
+        return clip(u.origin === location.origin && u.origin !== 'null' ? u.pathname + u.search + u.hash : u.href, 60);
+      } catch (e) { return clip(href, 80); }
+    };
+    """#
+
+  /// The page model `DewSnapshot` reads: what's shown, in document order, with landmarks and frames holding what's in
+  /// them. One walk over the DOM, flat tree (open shadow roots, slots) and frames Dew can see into, reading each element's
+  /// computed style and box once; hidden text (`display:none`, `visibility:hidden`, transparent, zero-size or clipped
+  /// away, off the page) is left out. `prev`: refs whose fate `--diff` asks about.
+  static func snapshotScript(start: Int, all: Bool, previous: [Int]) -> String {
+    #"""
+    ((all, prev) => {
+      const t0 = performance.now();
+      \#(refRegistry(start: start))
+      \#(pageHelpers)
+      const items = [], vw = innerWidth, vh = innerHeight, active = deepActive();
+      let visited = 0, texts = 0, topControls = 0;
+      // Off-screen boxes skipped without looking inside (viewport only): what's in them is off screen too, unless it's
+      // positioned out of them, which the hit tests at the end find.
+      const pruned = new Set();
+      const MAX_TEXTS = 3000;
+      const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE']);
+      const LANDMARKS = new Set(['banner', 'navigation', 'main', 'complementary', 'contentinfo', 'search', 'region', 'form', 'dialog', 'alertdialog']);
+      const SECTIONING = new Set(['ARTICLE', 'ASIDE', 'MAIN', 'NAV', 'SECTION']);
+      const landmarkOf = el => {
+        let role = (el.getAttribute('role') || '').trim().split(/\s+/)[0];
+        const tag = el.tagName, named = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby');
+        if (!role) {
+          if (tag === 'MAIN') role = 'main';
+          else if (tag === 'NAV') role = 'navigation';
+          else if (tag === 'ASIDE') role = 'complementary';
+          else if (tag === 'SEARCH') role = 'search';
+          else if (tag === 'DIALOG') role = el.open ? 'dialog' : '';
+          else if (tag === 'HEADER' || tag === 'FOOTER') {
+            let scoped = false;
+            for (let p = el.parentElement; p; p = p.parentElement) if (SECTIONING.has(p.tagName)) { scoped = true; break; }
+            role = scoped ? '' : tag === 'HEADER' ? 'banner' : 'contentinfo';
+          } else if ((tag === 'SECTION' || tag === 'FORM') && named) role = tag === 'SECTION' ? 'region' : 'form';
+        }
+        if (!LANDMARKS.has(role) || ((role === 'region' || role === 'form') && !named)) return null;
+        return { role, name: named ? nameOf(el, role) : '' };
+      };
+      let pending = '', pendingDepth = 0;
+      const flush = () => {
+        const t = clip(pending, 200);
+        pending = '';
+        if (t && texts < MAX_TEXTS) { texts++; items.push({ k: 't', d: pendingDepth, name: t }); }
+      };
+      const kids = node => {
+        if (node.shadowRoot) return node.shadowRoot.childNodes;
+        if (node.tagName === 'SLOT') { const a = node.assignedNodes({ flatten: true }); if (a.length) return a; }
+        return node.childNodes;
+      };
+      // c: depth, clip box (viewport coordinates), frame offset, mode (0 all, 1 inside a control: no text or headings,
+      // 2 inside a heading: no text), whether the parent's text shows, whether the parent has a pointer cursor.
+      const walkKids = (node, c) => {
+        for (const k of kids(node)) {
+          if (k.nodeType === 1) visit(k, c);
+          else if (k.nodeType === 3 && c.mode === 0 && c.textShows) {
+            const data = k.data;
+            if (/^\s*$/.test(data)) { if (pending) pending += ' '; }
+            else { if (!pending) pendingDepth = c.depth; pending += data; }
+          }
+        }
+      };
+      const visit = (el, c) => {
+        visited++;
+        const tag = el.tagName;
+        if (SKIP.has(tag)) return;
+        const style = styleOf(el), display = style.display;
+        if (display === 'none' || style.contentVisibility === 'hidden') return;
+        if (display === 'contents') return walkKids(el, c);
+        // Transparent: so is everything in it.
+        if (parseFloat(style.opacity) === 0) return;
+        const r = el.getBoundingClientRect();
+        const x0 = r.left + c.ox, y0 = r.top + c.oy, x1 = x0 + r.width, y1 = y0 + r.height;
+        const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
+        // Clipped away: screen-reader-only text, a collapsed box.
+        if (clips && (r.width <= 1 || r.height <= 1)) return;
+        const inView = x1 > c.clip.l && y1 > c.clip.t && x0 < c.clip.r && y0 < c.clip.b;
+        if (!all && !inView && r.width > 0 && r.height > 0 && style.position !== 'fixed' && style.position !== 'sticky') {
+          flush();
+          pruned.add(el);
+          return;
+        }
+        const offPage = x1 + scrollX <= 0 || y1 + scrollY <= 0;
+        const shows = style.visibility === 'visible' && r.width > 1 && r.height > 1 && !offPage && (all || inView);
+        const block = !display.startsWith('inline');
+        if (block || tag === 'BR') flush();
+        const pointer = style.cursor === 'pointer';
+        if (tag === 'IFRAME' || tag === 'FRAME') {
+          if (!shows) return;
+          flush();
+          let doc = null;
+          try { doc = el.contentDocument; } catch (e) {}
+          const src = el.src || (doc && doc.URL) || 'about:blank';
+          if (!doc || !doc.documentElement) {
+            let origin = src;
+            try { origin = new URL(src, location.href).origin; } catch (e) {}
+            items.push({ k: 'f', d: c.depth, url: origin, in: false, why: 'cross-origin', off: !inView || undefined });
+            return;
+          }
+          items.push({ k: 'f', d: c.depth, url: shortURL(src), in: true, off: !inView || undefined });
+          const o = contentOrigin(el);
+          const fx = c.ox + o.x, fy = c.oy + o.y;
+          const clipBox = { l: Math.max(c.clip.l, fx), t: Math.max(c.clip.t, fy), r: Math.min(c.clip.r, fx + el.clientWidth), b: Math.min(c.clip.b, fy + el.clientHeight) };
+          visit(doc.body || doc.documentElement, { depth: c.depth + 1, clip: clipBox, ox: fx, oy: fy, mode: c.mode, textShows: false, pointer: false });
+          flush();
+          return;
+        }
+        const role = roleOf(el);
+        const generic = !role && tag !== 'LABEL' && tag !== 'BODY' && tag !== 'HTML' &&
+          (el.hasAttribute('onclick') || (el.tabIndex >= 0 && el.hasAttribute('tabindex')) || (pointer && !c.pointer));
+        const control = !(tag === 'INPUT' && el.type === 'hidden') && (CONTROL_ROLES.has(role) || generic);
+        const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer };
+        if (control) {
+          if (shows) {
+            flush();
+            if (el.ownerDocument === document) topControls++;
+            const item = { k: 'c', d: c.depth, ref: refOf(el), role: role || 'clickable', name: nameOf(el, role), st: statesOf(el, active) };
+            const value = valueOf(el, role);
+            if (value !== undefined) item.value = value;
+            if (role === 'link' && el.href) { const u = shortURL(el.href); if (u) item.url = u; }
+            if (!inView) item.off = true;
+            items.push(item);
+          }
+          // What's in a button or link is its name; what's in a big clickable box still shows.
+          if (!generic || clip(textOf(el), 81).length <= 80) next.mode = 1;
+          walkKids(el, next);
+          flush();
+          return;
+        }
+        if (c.mode === 0 && (/^H[1-6]$/.test(tag) || role === 'heading')) {
+          if (shows) {
+            flush();
+            const level = tag[0] === 'H' && tag.length === 2 ? +tag[1] : (+el.getAttribute('aria-level') || 2);
+            items.push({ k: 'h', d: c.depth, lvl: level, name: clip(textOf(el), 120), off: !inView || undefined });
+          }
+          next.mode = 2;
+          walkKids(el, next);
+          flush();
+          return;
+        }
+        const landmark = c.mode === 0 ? landmarkOf(el) : null;
+        if (landmark) {
+          flush();
+          const at = items.length;
+          items.push({ k: 'l', d: c.depth, role: landmark.role, name: landmark.name });
+          next.depth = c.depth + 1;
+          walkKids(el, next);
+          flush();
+          if (items.length === at + 1) items.pop();
+          return;
+        }
+        walkKids(el, next);
+        if (block) flush();
+      };
+      const top = { depth: 0, clip: { l: 0, t: 0, r: vw, b: vh }, ox: 0, oy: 0, mode: 0, textShows: false, pointer: false };
+      visit(document.body || document.documentElement, top);
+      flush();
+      // Something on screen inside a skipped box (a fixed banner in an off-screen footer): its outermost box on screen
+      // below the skipped one, added at the end.
+      if (pruned.size) {
+        const rescued = new Set();
+        // Edges included: that's where fixed widgets sit.
+        const at = [0.02, 0.2, 0.4, 0.6, 0.8, 0.98];
+        for (const fx of at) for (const fy of at) {
+          let below = null;
+          for (let p = document.elementFromPoint(fx * vw, fy * vh); p; p = p.parentElement) {
+            if (pruned.has(p)) { if (below) rescued.add(below); break; }
+            const b = p.getBoundingClientRect();
+            if (b.right > 0 && b.bottom > 0 && b.left < vw && b.top < vh) below = p;
+          }
+        }
+        for (const el of rescued) { visit(el, top); flush(); }
+      }
+      const selector = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [contenteditable=""], [contenteditable="true"], '
+        + '[role=button], [role=link], [role=checkbox], [role=radio], [role=tab], [role=menuitem], [role=option], [role=switch], '
+        + '[role=combobox], [role=textbox], [role=searchbox], [role=slider]';
+      const more = all ? 0 : Math.max(0, document.querySelectorAll(selector).length - topControls);
+      const alive = prev.filter(n => { const r = R.refs.get(n), el = r && r.deref(); return !!el && el.isConnected && !!frameOffset(el); });
+      // Nodes the page has let go of: their numbers stay this document's (`spans`), their entries go.
+      for (const [n, r] of R.refs) if (!r.deref()) R.refs.delete(n);
+      return { doc: R.doc, next: R.next, url: location.href, title: document.title, viewport: [vw, vh],
+               scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive,
+               visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
+    })(\#(all), \#(previous))
+    """#
+  }
+
+  /// What the page says about ref `n` (`DewRefCheck.Facts`), scrolled into view first if it isn't: is it still in this
+  /// document, shown, and what a click at its middle (or, if that's covered, another point of it) would land on. Makes
+  /// no registry: a document that never numbered anything has no refs.
+  static func refLookupScript(_ n: Int) -> String {
+    #"""
+    ((n) => {
+      const R = self.__dew;
+      if (!R) return { doc: null };
+      \#(pageHelpers)
+      const out = { doc: R.doc, next: R.next, owned: R.spans.some(s => n >= s[0] && n < s[1]) };
+      const ref = R.refs.get(n), el = ref && ref.deref();
+      if (!el) return out;
+      out.label = labelOf(el);
+      let off = el.isConnected ? frameOffset(el) : null;
+      if (!off) return out;
+      out.connected = true;
+      let r = el.getBoundingClientRect();
+      const shown = el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
+      if (!shown || r.width < 1 || r.height < 1) return out;
+      out.visible = true;
+      const x = r.left + off.x, y = r.top + off.y;
+      if (x < 0 || y < 0 || x + r.width > innerWidth || y + r.height > innerHeight) {
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        r = el.getBoundingClientRect();
+        off = frameOffset(el) || off;
+      }
+      let cover = null, coverAt = null;
+      for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.15, 0.15], [0.85, 0.85], [0.15, 0.85], [0.85, 0.15]]) {
+        const px = off.x + r.left + r.width * fx, py = off.y + r.top + r.height * fy;
+        if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) continue;
+        const hit = deepHit(px, py);
+        const label = hit && hit.closest ? hit.closest('label') : null;
+        if (hit && (composedContains(el, hit) || hit.control === el || (label && label.control === el))) { out.x = px; out.y = py; return out; }
+        if (!cover) { cover = hit; coverAt = Math.round(px) + ',' + Math.round(py); }
+      }
+      out.cover = describe(cover) + (coverAt ? ' at ' + coverAt : '');
+      // What's hit holds it: it lets clicks through to what's around it.
+      if (cover && composedContains(cover, el)) out.through = true;
+      return out;
+    })(\#(n))
+    """#
+  }
+
+  /// Runs a page call that gives out refs (`snapshot`, `elements`) with the number to start from, and notes where it
+  /// stopped, one at a time across the app: two at once on different pages would both start from the same number. One
+  /// whose page doesn't answer isn't waited on past `refsWait`: the next starts `refsSkip` further on, past anything it
+  /// could give.
+  func givingRefs(_ call: @escaping @MainActor (_ start: Int) async throws -> Any?) async throws -> Any? {
+    while let busy = refsBeingGiven {
+      guard await within(Self.refsWait, { await busy.value; return true }) != nil else {
+        refBook.saw(next: refBook.nextStart + Self.refsSkip)
+        break
+      }
+      if refsBeingGiven == busy { refsBeingGiven = nil }
+    }
+    let start = refBook.nextStart
+    let answer = AnswerBox()
+    // Noted inside the call, so whoever waits on it reads the new count.
+    let work = Task { @MainActor [self] in
+      answer.value = try await call(start)
+      if let next = ((answer.value as? [String: Any])?["next"] as? NSNumber)?.intValue { refBook.saw(next: next) }
+    }
+    let mine = Task { @MainActor in _ = try? await work.value }
+    refsBeingGiven = mine
+    defer { if refsBeingGiven == mine { refsBeingGiven = nil } }
+    try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    return answer.value
+  }
+
+  @MainActor final class AnswerBox { var value: Any? }
+
+  static let refsWait: Double = 3
+  static let refsSkip = 100_000
+
+  /// Where ref `@n` is, checked: refused when it's stale (another document, gone, hidden) or covered (`DewRefCheck`).
+  func refPoint(_ n: Int, page: TabSummary, browser: any BrowserHandle) async throws -> (x: Double, y: Double, label: String) {
+    let answer = try await evaluateInDewWorld(browser, Self.refLookupScript(n)) as? [String: Any] ?? [:]
+    let facts = DewRefCheck.Facts(json: answer)
+    if facts.document != nil { refBook.saw(next: facts.next) }
+    switch DewRefCheck.verdict(ref: n, facts: facts, book: refBook) {
+    case .target(let x, let y, let label): return (x, y, label)
+    case .refused(let message): throw Failure(message)
+    }
+  }
+
+  // MARK: Snapshot
+
+  static let defaultMaxChars = 20_000
+  static let snapshotMinChars = 100
+
+  func snapshot(_ args: DewArguments) async throws -> Output {
+    let page = try tab(args[option: "tab"])
+    let browser = try await browser(page)
+    var maxChars = Self.defaultMaxChars
+    if let text = args[option: "max-chars"] {
+      guard let number = DewArguments.number(text), number >= Double(Self.snapshotMinChars) else {
+        throw Failure("--max-chars needs a number of characters, \(Self.snapshotMinChars) or more", code: 2)
+      }
+      maxChars = Int(number)
+    }
+    let previous = lastSnapshots[page.id]
+    let asked = previous.map { $0.items.compactMap(\.ref) } ?? []
+    return try await answering(page) { [self] in
+      let answer = try await givingRefs { [self] start in
+        try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, all: args.has("all"), previous: asked))
+      }
+      guard let json = answer as? [String: Any], let snapshot = DewSnapshot(json: json) else { throw Failure("the page has no document yet") }
+      // What's kept for closed pages goes (a big page's snapshot isn't small).
+      if let app = try? app {
+        lastSnapshots = lastSnapshots.filter { app.tab($0.key) != nil }
+      }
+      lastSnapshots[page.id] = snapshot
+      if args.has("diff") {
+        let (text, diff) = snapshot.diffText(against: previous, maxChars: maxChars)
+        if let diff {
+          var data = snapshot.data(kept: [], dropped: 0)
+          data["items"] = nil
+          data["diff"] = DewSnapshot.data(diff)
+          return Output(text, data: data)
+        }
+        let full = snapshot.text(maxChars: maxChars)
+        var data = snapshot.data(kept: full.kept, dropped: full.dropped)
+        data["diff"] = NSNull()
+        return Output(text, data: data)
+      }
+      let full = snapshot.text(maxChars: maxChars)
+      return Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
+    }
+  }
+
+  // MARK: Settled
+
+  /// Waits for a page to go quiet after a command (`--settled`). Begun before the command's input, so the requests it
+  /// starts are seen; `finish` waits. `ScriptedSettling` watches with DevTools events and page observers; an engine signal
+  /// (Chrome's `PageStabilityMonitor` and a visual-state callback, through a CEF patch) could stand in for it here without
+  /// the commands or `DewSettle.Report` changing.
+  @MainActor protocol PageSettling: AnyObject {
+    /// When the watch began (what the report's time counts from, and the default limit's start).
+    var started: Date { get }
+    /// Waits until the page is quiet or `deadline` passes, looking at least once.
+    func finish(by deadline: Date) async throws -> DewSettle.Report
+    /// Stops watching without waiting (the command failed before there was anything to wait for). `finish` does this too.
+    func cancel()
+  }
+
+  func beginSettling(_ summary: TabSummary, _ browser: any BrowserHandle) async throws -> any PageSettling {
+    try await ScriptedSettling.begin(self, browser)
+  }
+
+  /// `output` with how the page settled, or exit 6 saying what was still going on (what the command did, it did; with
+  /// `--json`, the command's data and the report as on success).
+  func settled(_ output: Output, _ watch: any PageSettling, _ args: DewArguments, began: Date) async throws -> Output {
+    let report = try await watch.finish(by: settleDeadline(args, began: began, watch: watch))
+    guard report.settled else {
+      var data = output.data as? [String: Any] ?? [:]
+      data["settled"] = report.data
+      throw Failure("\(output.text), but \(report.text)", code: 6, data: data)
+    }
+    var output = output
+    output.text += "; " + report.text
+    if var data = output.data as? [String: Any] {
+      data["settled"] = report.data
+      output.data = data
+    }
+    return output
+  }
+
+  /// `--settled` on a command that's done its part (and with navigation, waited for the load): watches from now. A
+  /// `--timeout` covers the whole command from `began`, the load included (`DewSettle.deadline`).
+  func settleAfter(_ args: DewArguments, _ summary: TabSummary, began: Date, _ output: Output) async throws -> Output {
+    guard args.has("settled") else { return output }
+    let browser = try await browser(summary)
+    return try await answering(summary) { [self] in
+      await wakeForSettling(summary, browser)
+      return try await settled(output, try await beginSettling(summary, browser), args, began: began)
+    }
+  }
+
+  /// When `--settled` gives up: the end of `--timeout` from the command's start, or 10 s after the watch began.
+  func settleDeadline(_ args: DewArguments, began: Date, watch: any PageSettling) throws -> Date {
+    DewSettle.deadline(timeout: args[option: "timeout"] == nil ? nil : try timeout(args), commandBegan: began,
+                       watchBegan: watch.started, limit: Self.settleLimit)
+  }
+
+  /// Wakes a page before a wait on it, so its timers run at their pace and it draws, but never for long: a page whose
+  /// main thread is stuck doesn't answer, and the wait's own looks will say so.
+  func wakeForSettling(_ summary: TabSummary, _ browser: any BrowserHandle) async {
+    _ = await within(3) { [self] in try await wake(summary, browser) }
+  }
+
+  static let settleLimit: TimeInterval = 10
+  /// How long one look at the page may take before it counts as not answering.
+  static let sampleDeadline: Double = 1
+
+  /// `dew wait --settled`.
+  func waitSettled(_ args: DewArguments) async throws -> Output {
+    let began = Date()
+    let page = try tab(args[option: "tab"])
+    _ = try timeout(args)
+    let browser = try await browser(page)
+    return try await answering(page) { [self] in
+      // Awake, so its timers run at their pace and it draws: a hidden page could look quiet too soon.
+      await wakeForSettling(page, browser)
+      let watch = try await beginSettling(page, browser)
+      let report = try await watch.finish(by: settleDeadline(args, began: began, watch: watch))
+      guard report.settled else { throw Failure(report.text, code: 6, data: report.data) }
+      return Output(report.text, data: report.data)
+    }
+  }
+
+  /// DevTools `Network` events on for a page while any `--settled` wait wants them; off again after the last.
+  func watchNetwork(_ browser: any BrowserHandle, _ on: Bool) async {
+    let key = ObjectIdentifier(browser)
+    let count = (networkWatches[key] ?? 0) + (on ? 1 : -1)
+    networkWatches[key] = count > 0 ? count : nil
+    if on && count == 1 {
+      // Small buffers: nothing reads the bodies.
+      _ = try? await browser.devToolsMethod("Network.enable", params: ["maxTotalBufferSize": 1_000_000, "maxResourceBufferSize": 100_000])
+    } else if !on && count == 0 {
+      _ = try? await browser.devToolsMethod("Network.disable", params: [:])
+    }
+  }
+
+  /// The page side of `--settled`: DOM changes, layout shifts, resources that finished and frames drawn, kept in Dew's
+  /// world until the last wait on the page ends (`users`). Answers how long ago each happened (ms), so no clocks are compared.
+  static func settleSampleScript(begin: Bool, window: TimeInterval) -> String {
+    #"""
+    ((begin, windowMs) => {
+      let S = self.__dewSettle;
+      if (!S) {
+        const t = performance.now();
+        S = self.__dewSettle = { muts: [], total: 0, last: t, shift: null, res: null, frame: null, raf: false, until: 0, users: 0, observers: [] };
+        const mo = new MutationObserver(list => {
+          const now = performance.now();
+          S.last = now; S.total += list.length;
+          for (let i = 0; i < list.length && i < 50; i++) S.muts.push(now);
+          if (S.muts.length > 300) S.muts.splice(0, S.muts.length - 300);
+        });
+        mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        S.observers.push(mo);
+        try { const po = new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) S.shift = performance.now(); }); po.observe({ type: 'layout-shift' }); S.observers.push(po); } catch (e) {}
+        try { const ro = new PerformanceObserver(() => { S.res = performance.now(); }); ro.observe({ type: 'resource' }); S.observers.push(ro); } catch (e) {}
+      }
+      if (begin) S.users++;
+      // Gone by itself if no one asks for a while (a wait that never ended).
+      clearTimeout(S.expiry);
+      S.expiry = setTimeout(() => {
+        if (self.__dewSettle !== S) return;
+        S.observers.forEach(o => o.disconnect());
+        delete self.__dewSettle;
+      }, 15000);
+      const now = performance.now();
+      S.until = now + 2000;
+      if (!S.raf) {
+        S.raf = true;
+        const tick = () => { S.frame = performance.now(); if (performance.now() < S.until) requestAnimationFrame(tick); else S.raf = false; };
+        requestAnimationFrame(tick);
+      }
+      const ago = t => t === null ? -1 : now - t;
+      return { hidden: document.hidden, total: S.total, recent: S.muts.filter(t => now - t <= windowMs).length,
+               mutation: ago(S.last), shift: ago(S.shift), resource: ago(S.res), frame: ago(S.frame) };
+    })(\#(begin), \#(Int(window * 1000)))
+    """#
+  }
+
+  /// `body`'s answer, or nil when it fails or takes over `seconds`: a page whose main thread is stuck answers DevTools only
+  /// when it's free, and a wait mustn't run past its limit for that. What's left carries on and is dropped.
+  func within<T>(_ seconds: Double, _ body: @escaping @MainActor () async throws -> T) async -> T? {
+    let race = Race<T?>()
+    return (try? await withCheckedThrowingContinuation { continuation in
+      race.continuation = continuation
+      Task { @MainActor in
+        do { race.finish(.success(try await body())) } catch { race.finish(.success(nil)) }
+      }
+      Task { @MainActor in
+        try? await Task.sleep(for: .seconds(seconds))
+        race.finish(.success(nil))
+      }
+    }) ?? nil
+  }
+
+  static let settleEndScript = """
+    (() => { const S = self.__dewSettle; if (S && --S.users <= 0) { S.observers.forEach(o => o.disconnect()); clearTimeout(S.expiry); S.until = 0; delete self.__dewSettle; } })()
+    """
+}
+
+/// `PageSettling` from what JavaScript and DevTools can see: the page's `Network` events (from before the input on), and
+/// observers in Dew's world for DOM changes, layout shifts and frames. Sampled every 50 ms until `DewSettle.pending` is
+/// empty or the limit passes.
+@MainActor final class ScriptedSettling: DewCommands.PageSettling {
+  let commands: DewCommands
+  let browser: any BrowserHandle
+  let started = Date()
+  var requests = DewSettle.Requests()
+  var events: AnyObject?
+  var networkOn = false
+  var ended = false
+  /// A sample still waiting on the page: the next one isn't asked for until it answers.
+  var sampling = false
+  var mutations = 0
+  let rules = DewSettle.Rules()
+
+  private init(_ commands: DewCommands, _ browser: any BrowserHandle) {
+    self.commands = commands
+    self.browser = browser
+  }
+
+  static func begin(_ commands: DewCommands, _ browser: any BrowserHandle) async throws -> ScriptedSettling {
+    let watch = ScriptedSettling(commands, browser)
+    watch.events = browser.observeDevToolsEvents { [weak watch] method, params in
+      guard let watch else { return }
+      watch.requests.event(method, params, at: watch.elapsed)
+    }
+    if watch.events != nil {
+      watch.networkOn = true
+      // Counted at once; a page too busy to answer the enable doesn't hold the wait up.
+      _ = await commands.within(DewCommands.sampleDeadline) { await commands.watchNetwork(browser, true); return true }
+    }
+    let rules = watch.rules
+    _ = await commands.within(DewCommands.sampleDeadline) {
+      try await commands.evaluateInDewWorld(browser, DewCommands.settleSampleScript(begin: true, window: rules.domWindow))
+    }
+    return watch
+  }
+
+  var elapsed: TimeInterval { Date().timeIntervalSince(started) }
+
+  func finish(by deadline: Date) async throws -> DewSettle.Report {
+    defer { end() }
+    var mutationsAtStart: Int?
+    while true {
+      try Task.checkCancellation()
+      let now = elapsed
+      var sample = DewSettle.Sample(at: now, loading: browser.state.isLoading)
+      if sampling {
+        sample.unresponsive = true
+      } else if let page = await sampleOnce() {
+        func ago(_ key: String) -> TimeInterval? {
+          guard let ms = (page[key] as? NSNumber)?.doubleValue, ms >= 0 else { return nil }
+          return now - ms / 1000
+        }
+        let total = (page["total"] as? NSNumber)?.intValue ?? 0
+        if mutationsAtStart == nil { mutationsAtStart = total }
+        // A new document starts its count again.
+        if total < (mutationsAtStart ?? 0) { mutationsAtStart = 0 }
+        mutations = total - (mutationsAtStart ?? 0)
+        sample.recentMutations = (page["recent"] as? NSNumber)?.intValue ?? 0
+        sample.lastMutation = ago("mutation")
+        sample.lastShift = ago("shift")
+        sample.lastFrame = ago("frame")
+        sample.hidden = page["hidden"] as? Bool ?? false
+        if let resource = ago("resource"), resource > 0 { requests.activity(at: resource) }
+      } else if sampling {
+        sample.unresponsive = true
+      } else {
+        // Between documents: something is still happening.
+        sample.lastMutation = now
+      }
+      sample.requests = Array(requests.running.values)
+      sample.lastNetwork = requests.lastActivity
+      let pending = DewSettle.pending(sample, rules: rules)
+      if pending.isEmpty || Date() >= deadline {
+        return DewSettle.Report(settled: pending.isEmpty, waited: now, requests: requests.seen, mutations: mutations, pending: pending,
+                                longRequests: requests.longRunning(at: now, rules: rules), hidden: sample.hidden, rules: rules)
+      }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+  }
+
+  /// One look at the page, given `sampleDeadline` to answer; nil when it didn't (`sampling` stays set until it does).
+  private func sampleOnce() async -> [String: Any]? {
+    sampling = true
+    let commands = commands, browser = browser, window = rules.domWindow
+    let answer = await commands.within(DewCommands.sampleDeadline) { [weak self] () -> [String: Any]? in
+      defer { self?.sampling = false }
+      return try await commands.evaluateInDewWorld(browser, DewCommands.settleSampleScript(begin: false, window: window)) as? [String: Any]
+    }
+    return answer ?? nil
+  }
+
+  func cancel() { end() }
+
+  private func end() {
+    guard !ended else { return }
+    ended = true
+    let watching = networkOn
+    events = nil
+    let commands = commands, browser = browser
+    Task { @MainActor in
+      if watching { await commands.watchNetwork(browser, false) }
+      _ = await commands.within(DewCommands.sampleDeadline) { try await commands.evaluateInDewWorld(browser, DewCommands.settleEndScript) }
+    }
+  }
+}

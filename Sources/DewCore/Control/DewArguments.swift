@@ -15,7 +15,7 @@ public struct DewArguments: Sendable, Equatable {
   /// Options that take none. Anything else is refused rather than dropped: `dew type --hello` or a misspelt `--sumbit` mustn't
   /// quietly do something else. Text that starts with `--` goes after a `--`.
   public static let switchOptions: Set<String> = ["help", "h", "all", "side", "background", "wait", "hard", "private", "temporary",
-                                                  "right", "double", "submit", "page", "full", "keep-going"]
+                                                  "right", "double", "submit", "page", "full", "keep-going", "diff", "settled"]
 
   public enum ParseError: Error, Equatable, CustomStringConvertible {
     case missingValue(String)

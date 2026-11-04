@@ -10,6 +10,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   /// `core.topEdge` converted once per measurement (state is read on every engine notification).
   private var topEdgeCache: (source: DewTopEdge, edge: PageTopEdge?)?
   weak var delegate: (any BrowserHandleDelegate)?
+  /// `observeDevToolsEvents`' handlers, by their token.
+  private var devToolsObservers: [ObjectIdentifier: @MainActor (String, [String: Any]) -> Void] = [:]
 
   init(core: DewBrowser, engine: CEFBrowserEngine) {
     self.core = core
@@ -170,6 +172,28 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
     if let error { throw EngineError.failed("\(method): \(error)") }
     return json ?? "{}"
+  }
+
+  /// Keeps one handler on the core while anyone observes; events are parsed once for all of them.
+  func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? {
+    if devToolsObservers.isEmpty {
+      core.setDevToolsEventHandler { [weak self] method, params in
+        MainActor.assumeIsolated {
+          guard let self, !self.devToolsObservers.isEmpty else { return }
+          let parsed = (try? JSONSerialization.jsonObject(with: Data(params.utf8))) as? [String: Any] ?? [:]
+          for observer in Array(self.devToolsObservers.values) { observer(method, parsed) }
+        }
+      }
+    }
+    let token = DevToolsObservation()
+    let key = ObjectIdentifier(token)
+    devToolsObservers[key] = handler
+    token.end = { [weak self] in
+      guard let self else { return }
+      devToolsObservers[key] = nil
+      if devToolsObservers.isEmpty { core.setDevToolsEventHandler(nil) }
+    }
+    return token
   }
 
   /// CDP `Emulation.setUserAgentOverride` on the page's own DevTools session (kept for the browser's life, so it holds
@@ -381,5 +405,14 @@ public enum EngineError: Error, CustomStringConvertible {
     case .unsupported(let m): return "Unsupported: \(m)"
     case .failed(let m): return m
     }
+  }
+}
+
+/// Held by whoever observes a page's DevTools events; letting it go ends the observation.
+private final class DevToolsObservation: @unchecked Sendable {
+  var end: (@MainActor @Sendable () -> Void)?
+  deinit {
+    guard let end else { return }
+    if Thread.isMainThread { MainActor.assumeIsolated { end() } } else { Task { @MainActor in end() } }
   }
 }

@@ -48,53 +48,64 @@ extension DewCommands {
     }
   }
 
-  /// Numbers what can be clicked or typed into (on screen, or everywhere with `all`) as `data-dew-ref`, and lists it.
-  static let elementsScript = """
+  /// What can be clicked or typed into (on screen, or everywhere with `all`), with the refs `dew snapshot` gives them:
+  /// the same registry in Dew's world (`refRegistry`), so `@3` is one thing whichever listed it. A few cheap queries, not
+  /// the snapshot's walk.
+  static func elementsScript(start: Int, all: Bool) -> String {
+    #"""
     ((all) => {
-      document.querySelectorAll('[data-dew-ref]').forEach(e => e.removeAttribute('data-dew-ref'));
+      const t0 = performance.now();
+      \#(refRegistry(start: start))
+      \#(pageHelpers)
       const selector = 'a[href], button, input, textarea, select, summary, [contenteditable=""], [contenteditable="true"], '
         + '[role=button], [role=link], [role=checkbox], [role=radio], [role=tab], [role=menuitem], [role=option], '
         + '[role=switch], [role=combobox], [role=textbox], [role=searchbox], [onclick], [tabindex]:not([tabindex="-1"])';
-      const out = [];
-      let n = 0;
+      const out = [], chosen = new Set(), active = deepActive();
       for (const el of document.querySelectorAll(selector)) {
+        if (el.tagName === 'INPUT' && el.type === 'hidden') continue;
         const r = el.getBoundingClientRect();
         if (r.width < 2 || r.height < 2) continue;
         const style = getComputedStyle(el);
         if (style.visibility === 'hidden' || style.display === 'none' || parseFloat(style.opacity) === 0) continue;
         const onScreen = r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
         if (!all && !onScreen) continue;
-        if (el.closest('[data-dew-ref]') && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(el.tagName)) continue;
-        const tag = el.tagName.toLowerCase();
-        const type = el.getAttribute('type') || '';
-        const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (type || 'text') : tag);
-        let name = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt')
-          || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.innerText || el.value || '';
-        name = String(name).replace(/\\s+/g, ' ').trim().slice(0, 80);
-        n += 1;
-        el.setAttribute('data-dew-ref', String(n));
-        const item = { ref: n, role, name, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
+        if (!['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(el.tagName)) {
+          let nested = false;
+          for (let p = el.parentElement; p && !nested; p = p.parentElement) nested = chosen.has(p);
+          if (nested) continue;
+        }
+        chosen.add(el);
+        const role = roleOf(el) || 'clickable';
+        const item = { ref: refOf(el), role, name: nameOf(el, role), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
                        width: Math.round(r.width), height: Math.round(r.height), onScreen };
-        if (tag === 'a') item.href = el.href;
-        if ('value' in el && tag !== 'button' && tag !== 'a' && type !== 'submit') item.value = type === 'password' ? (el.value ? '••••' : '') : String(el.value).slice(0, 80);
-        if (el.disabled) item.disabled = true;
-        if (el.checked) item.checked = true;
-        if (document.activeElement === el) item.focused = true;
+        if (el.tagName === 'A' && el.href) item.href = el.href;
+        const value = valueOf(el, role);
+        if (value !== undefined) item.value = value;
+        const states = statesOf(el, active);
+        if (states.length) item.states = states;
+        if (states.includes('disabled')) item.disabled = true;
+        if (states.includes('checked')) item.checked = true;
+        if (states.includes('focused')) item.focused = true;
         out.push(item);
       }
-      return { url: location.href, title: document.title, scrollY: Math.round(scrollY),
-               scrollHeight: document.documentElement.scrollHeight, viewport: [innerWidth, innerHeight], elements: out };
-    })
-    """
+      return { doc: R.doc, next: R.next, url: location.href, title: document.title, scrollY: Math.round(scrollY),
+               scrollHeight: document.documentElement.scrollHeight, viewport: [innerWidth, innerHeight], elements: out,
+               ms: Math.round((performance.now() - t0) * 10) / 10 };
+    })(\#(all))
+    """#
+  }
 
   func elements(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
     let browser = try await browser(page)
-    return try await answering(page) { [self] in try await listElements(browser, all: args.has("all")) }
+    return try await answering(page) { [self] in
+      let answer = try await givingRefs { [self] start in try await evaluateInDewWorld(browser, Self.elementsScript(start: start, all: args.has("all"))) }
+      return try listElements(answer)
+    }
   }
 
-  private func listElements(_ browser: any BrowserHandle, all: Bool) async throws -> Output {
-    guard let result = try await evaluate(browser, "\(Self.elementsScript)(\(all))") as? [String: Any],
+  private func listElements(_ answer: Any?) throws -> Output {
+    guard let result = answer as? [String: Any],
           let elements = result["elements"] as? [[String: Any]] else { throw Failure("the page has no document yet") }
     var rows: [[String]] = []
     for e in elements {
@@ -104,12 +115,15 @@ extension DewCommands {
       if e["focused"] as? Bool == true { flags.append("focused") }
       if e["disabled"] as? Bool == true { flags.append("disabled") }
       if e["checked"] as? Bool == true { flags.append("checked") }
+      for state in e["states"] as? [String] ?? [] where !["focused", "disabled", "checked"].contains(state) { flags.append(state) }
       if e["onScreen"] as? Bool == false { flags.append("off screen") }
       rows.append(["@\(e["ref"] ?? "")", "\(e["role"] ?? "")", Self.clip("\(e["name"] ?? "")", 50), detail, flags.joined(separator: ",")])
     }
     let header = "\(result["title"] as? String ?? "") — \(result["url"] as? String ?? "")\n"
       + "scrolled \(result["scrollY"] ?? 0) of \(result["scrollHeight"] ?? 0)px; viewport \((result["viewport"] as? [Int])?.map(String.init).joined(separator: "×") ?? "")\n"
-    return Output(header + (rows.isEmpty ? "nothing to click on screen (dew elements --all, dew scroll)" : Self.table(rows)), data: result)
+    var data = result
+    data["untrusted"] = "names and values are the page's own words"
+    return Output(header + (rows.isEmpty ? "nothing to click on screen (dew elements --all, dew scroll)" : Self.table(rows)), data: data)
   }
 
   // MARK: Input
@@ -166,6 +180,9 @@ extension DewCommands {
   @MainActor final class InputProgress {
     var started = false
     var output: Output?
+    /// `--settled`: starts the watch just before the first event goes, so a target that's refused costs nothing.
+    var settling: (@MainActor () async throws -> any PageSettling)?
+    var watch: (any PageSettling)?
   }
 
   /// Runs a command that needs the page's answer, without waiting on a page that can't give one: one with an alert open
@@ -234,23 +251,33 @@ extension DewCommands {
   /// One DevTools input event, unless the command has given up by now.
   func send(_ browser: any BrowserHandle, _ method: String, _ params: [String: any Sendable], progress: InputProgress) async throws {
     try Task.checkCancellation()
+    if !progress.started, let settling = progress.settling {
+      progress.settling = nil
+      let watch = try await settling()
+      progress.watch = watch
+      // Given up on meanwhile: the command's own cleanup may already have run.
+      if Task.isCancelled { watch.cancel(); throw CancellationError() }
+    }
     progress.started = true
     _ = try await browser.devToolsMethod(method, params: params)
   }
 
   // MARK: Pointing
 
-  /// The viewport point (CSS pixels) of `target`: `@3`, `x,y`, `text=Sign in`, or a CSS selector; scrolled into view.
-  func point(of target: String, in browser: any BrowserHandle) async throws -> (x: Double, y: Double, label: String) {
+  /// The viewport point (CSS pixels) of `target`: `@3`, `x,y`, `text=Sign in`, or a CSS selector; scrolled into view. A
+  /// ref is checked first (`refPoint`): one that's stale or covered is refused rather than clicking what's there now.
+  func point(of target: String, in browser: any BrowserHandle, page: TabSummary) async throws -> (x: Double, y: Double, label: String) {
     switch DewArguments.coordinates(target) {
     case .point(let x, let y): return (x, y, "\(Int(x)),\(Int(y))")
     case .unusable: throw Failure("\(target) isn't a usable point", code: 2)
     case .none: break
     }
+    if target.hasPrefix("@") {
+      guard let n = Int(target.dropFirst()), n > 0 else { throw Failure("\(target) isn't a ref: refs are @1, @2… from dew snapshot", code: 2) }
+      return try await refPoint(n, page: page, browser: browser)
+    }
     let find: String
-    if target.hasPrefix("@"), let n = Int(target.dropFirst()) {
-      find = "document.querySelector('[data-dew-ref=\"\(n)\"]')"
-    } else if target.lowercased().hasPrefix("text=") {
+    if target.lowercased().hasPrefix("text=") {
       let text = Self.jsString(String(target.dropFirst(5)).lowercased())
       // What can be clicked before anything else, and the smallest match: a wrapper holds its children's text too, and
       // clicking the middle of one would click whatever is there.
@@ -281,29 +308,38 @@ extension DewCommands {
       })()
       """
     guard let found = try await evaluate(browser, script) as? [String: Any], let x = found["x"] as? Double, let y = found["y"] as? Double else {
-      throw Failure(target.hasPrefix("@") ? "no \(target) on the page (dew elements numbers them again)" : "nothing on the page matches \(target)")
+      throw Failure("nothing on the page matches \(target)")
     }
     return (x, y, found["name"] as? String ?? target)
   }
 
-  /// What click, type and key share: the page awake, what stops them (`answering`), `--wait` after.
-  func pageInput(_ args: DewArguments, _ send: @escaping @MainActor (any BrowserHandle, InputProgress) async throws -> Output) async throws -> Output {
+  /// What click, type and key share: the page awake, what stops them (`answering`), `--wait` and `--settled` after. The
+  /// settle watch starts just before the first event (`send`), so it sees the requests the input starts, and a target that's
+  /// refused never starts one; whatever fails after that ends it.
+  func pageInput(_ args: DewArguments, _ send: @escaping @MainActor (any BrowserHandle, TabSummary, InputProgress) async throws -> Output) async throws -> Output {
     let page = try tab(args[option: "tab"])
     let browser = try await browser(page)
     let wait = try inputWait(args, page)
+    let began = Date()
+    let settles = args.has("settled")
+    // A bad --timeout is refused before anything is sent.
+    _ = try timeout(args)
     let progress = InputProgress()
+    if settles { progress.settling = { [self] in try await beginSettling(page, browser) } }
+    defer { progress.watch?.cancel() }
     return try await answering(page, input: progress) { [self] in
       try await wake(page, browser)
-      let output = try await send(browser, progress)
+      let output = try await send(browser, page, progress)
       try await wait()
+      if let watch = progress.watch { return try await settled(output, watch, args, began: began) }
       return output
     }
   }
 
   func click(_ args: DewArguments) async throws -> Output {
     guard let target = args.rest(from: 0) else { throw Failure("usage: dew click <@n | css | text=… | x,y>", code: 2) }
-    return try await pageInput(args) { [self] browser, progress in
-      let point = try await point(of: target, in: browser)
+    return try await pageInput(args) { [self] browser, page, progress in
+      let point = try await point(of: target, in: browser, page: page)
       let output = Output("clicked \(point.label) at \(Int(point.x)),\(Int(point.y))", data: ["x": point.x, "y": point.y, "target": point.label])
       let button = args.has("right") ? "right" : "left"
       let count = args.has("double") ? 2 : 1
@@ -321,9 +357,9 @@ extension DewCommands {
   func type(_ args: DewArguments) async throws -> Output {
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew type <text> [--into <@n | css>]", code: 2) }
     let output = Output("typed \(text.count) characters" + (args.has("submit") ? " and pressed Return" : ""), data: ["typed": text.count])
-    return try await pageInput(args) { [self] browser, progress in
+    return try await pageInput(args) { [self] browser, page, progress in
       if let into = args[option: "into"] {
-        let point = try await point(of: into, in: browser)
+        let point = try await point(of: into, in: browser, page: page)
         let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": "left", "clickCount": 1]
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased"]) { $1 }, progress: progress)
@@ -346,7 +382,7 @@ extension DewCommands {
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }
     let names = shortcuts.map(\.dewDescription)
     let output = Output("pressed \(names.joined(separator: " ")) in the page", data: ["keys": names])
-    return try await pageInput(args) { [self] browser, progress in
+    return try await pageInput(args) { [self] browser, _, progress in
       for (index, shortcut) in shortcuts.enumerated() {
         if index == shortcuts.count - 1 { progress.output = output }
         try await sendKey(shortcut, to: browser, progress: progress)
@@ -423,7 +459,7 @@ extension DewCommands {
         try await wake(page, browser)
         var x = 0.0, y = 0.0
         if let selector {
-          (x, y, _) = try await point(of: selector, in: browser)
+          (x, y, _) = try await point(of: selector, in: browser, page: page)
         } else if let size = try await evaluate(browser, "[innerWidth / 2, innerHeight / 2]") as? [Double], size.count == 2 {
           (x, y) = (size[0], size[1])
         }
@@ -446,7 +482,7 @@ extension DewCommands {
         }
       } else {
         if let selector {
-          let (x, y, _) = try await point(of: selector, in: browser)
+          let (x, y, _) = try await point(of: selector, in: browser, page: page)
           scroller = try await evaluate(browser, Self.scrollerScript(x: x, y: y, dy: 0)) as? String ?? "page"
           if scroller == "frame" { throw Failure("\(selector) is a frame: dew scroll top and bottom can't reach inside one") }
         }

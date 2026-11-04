@@ -1,0 +1,46 @@
+<!doctype html>
+<html data-fixture="dew.snapshot">
+<head>
+<meta charset="utf-8">
+<title>Dew snapshot</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+iframe { display: block; width: 300px; height: 70px; }
+#below { margin-top: 3000px; }
+</style>
+</head>
+<body>
+<header><nav aria-label="Primary"><a id="home" href="/nav/a.html">Home</a> <a href="/nav/b.html">Docs</a></nav></header>
+<main>
+<h1>Snapshot fixture</h1>
+<p>Visible paragraph text.</p>
+<p style="display:none">Hidden by display</p>
+<p style="visibility:hidden">Hidden by visibility</p>
+<p style="position:absolute;left:-9999px">Hidden off the page</p>
+<span class="sr">Hidden for screen readers</span>
+<p style="opacity:0">Hidden by opacity</p>
+<form aria-label="Sign in" onsubmit="return false">
+<label>Email <input id="email" type="email" required></label>
+<label><input id="remember" type="checkbox"> Remember me</label>
+<button id="save" type="button">Save</button>
+<button id="later" type="button" disabled>Later</button>
+</form>
+<p id="status">Not saved</p>
+<iframe id="same" srcdoc="<button>Inner button</button><p>Inner text</p>"></iframe>
+<iframe id="cross"></iframe>
+</main>
+<div id="below"><button id="far" type="button">Far below</button>
+<button id="chat" type="button" style="position:fixed;right:8px;bottom:8px">Chat</button></div>
+<script>
+document.getElementById('cross').src = FIXTURE.altOrigin + '/nav/c.html';
+// A click whose effect comes after a pause and a slow request: what --settled is for.
+document.getElementById('save').onclick = () => setTimeout(() => fetch('/slow?ms=800').then(r => r.text()).then(() => {
+  document.getElementById('status').textContent = 'Saved after the request';
+}), 300);
+F.ready();
+</script>
+</body>
+</html>
