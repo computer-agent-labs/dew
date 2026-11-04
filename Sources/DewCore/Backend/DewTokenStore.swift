@@ -9,19 +9,37 @@ public protocol DewTokenStore: Sendable {
 }
 
 /// Generic-password item, service `com.dewbrowser.macos.dew-account`, account = the profile's key (so profiles, and
-/// private test clones of a profile, never share a session). Data-protection keychain first; builds without a keychain
-/// entitlement fall back to the login keychain (as `KeychainPasswordStore` does).
+/// private test clones of a profile, never share a session). The data-protection keychain when the build can use it,
+/// else the login keychain, chosen up front from the app's entitlements (`KeychainItems.hasDataProtectionKeychain`, as
+/// `KeychainPasswordStore` does): without one, a data-protection read answers "not found", not "missing entitlement".
+/// An entitled build still reads the login keychain after its own, where unentitled builds kept it.
+///
+/// A login-keychain item belongs to the app that made it, at its path: Dew at another path (its bundle renamed,
+/// moved, or another build with the same team) can read it without a prompt but not delete it (-25244),
+/// and its add then finds the item there (-25299). 0.0.42 signed out two testers that way, and every sign-in
+/// after it failed.
+/// So when the item at the profile's key is another app's, Dew keeps its own next to it (`ownAccount`), which reads
+/// first, and a Log out marks that one signed out. Dew updates an item in place only when it can remove neither (say Dew
+/// moved since it wrote its own): reading one Dew updated can ask for the Keychain password.
 public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
   public static let service = "com.dewbrowser.macos.dew-account"
+  /// What Dew's own item holds after a Log out that couldn't remove another app's item: signed out, whatever that one holds.
+  static let signedOut = "signed-out"
   let account: String
+  private let keychain: any KeychainItems
   private let lock = NSLock()
-  private var dataProtection = true
+  private var dataProtection: Bool
 
-  public init(profileKey: String) {
+  public init(profileKey: String, keychain: any KeychainItems = SystemKeychain()) {
     self.account = profileKey
+    self.keychain = keychain
+    self.dataProtection = keychain.hasDataProtectionKeychain
   }
 
-  func query(dataProtection: Bool) -> [String: Any] {
+  /// Dew's own item when the one at `account` is another app's.
+  var ownAccount: String { account + ".dew" }
+
+  func query(account: String, dataProtection: Bool) -> [String: Any] {
     var q: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: Self.service,
@@ -33,39 +51,84 @@ public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
 
   public func load() -> String? {
     for dp in order() {
-      var q = query(dataProtection: dp)
-      q[kSecReturnData as String] = true
-      q[kSecMatchLimit as String] = kSecMatchLimitOne
-      var result: CFTypeRef?
-      let status = SecItemCopyMatching(q as CFDictionary, &result)
-      if status == errSecSuccess, let data = result as? Data { return String(data: data, encoding: .utf8) }
-      if status == errSecMissingEntitlement { lock.withLock { dataProtection = false }; continue }
-      if status != errSecItemNotFound { return nil }
+      for key in [ownAccount, account] {
+        var q = query(account: key, dataProtection: dp)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        let (status, result) = keychain.copyMatching(q)
+        if status == errSecSuccess, let data = result as? Data {
+          let token = String(data: data, encoding: .utf8)
+          return token == Self.signedOut || token?.isEmpty == true ? nil : token
+        }
+        if status == errSecMissingEntitlement { useLoginKeychain(); break }
+        if status != errSecItemNotFound { return nil }
+      }
     }
     return nil
   }
 
   public func save(_ token: String) throws {
-    delete()
     var lastStatus: OSStatus = errSecSuccess
     for dp in order() {
-      var q = query(dataProtection: dp)
-      q[kSecValueData as String] = Data(token.utf8)
-      q[kSecAttrLabel as String] = "Dew account"
-      q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-      lastStatus = SecItemAdd(q as CFDictionary, nil)
+      lastStatus = write(token, dataProtection: dp)
       if lastStatus == errSecSuccess { return }
-      if lastStatus == errSecMissingEntitlement { lock.withLock { dataProtection = false }; continue }
+      if lastStatus == errSecMissingEntitlement { useLoginKeychain(); continue }
       break
     }
-    throw DewAPIError.invalidInput("Couldn't save the Dew sign-in to the Keychain (\(lastStatus)).")
+    throw DewTokenStoreError(status: lastStatus)
   }
 
   public func delete() {
-    for dp in [true, false] { SecItemDelete(query(dataProtection: dp) as CFDictionary) }
+    for dp in order() {
+      let status = remove(account, dataProtection: dp)
+      if status == errSecMissingEntitlement { useLoginKeychain(); continue }
+      if status == errSecSuccess, remove(ownAccount, dataProtection: dp) == errSecSuccess { continue }
+      // A session Dew can't remove is still stored: Dew's own item, read first, says signed out.
+      _ = replace(ownAccount, with: Self.signedOut, dataProtection: dp)
+    }
   }
 
+  /// The item at `account` when Dew can replace it (its own, or none), else Dew's own one next to it.
+  private func write(_ value: String, dataProtection dp: Bool) -> OSStatus {
+    let status = remove(account, dataProtection: dp)
+    if status == errSecMissingEntitlement { return status }
+    if status == errSecSuccess, remove(ownAccount, dataProtection: dp) == errSecSuccess {
+      return replace(account, with: value, dataProtection: dp)
+    }
+    return replace(ownAccount, with: value, dataProtection: dp)
+  }
+
+  /// Adds the item, after removing the one there. Only when that one can't be removed either (another app's at both
+  /// keys, say Dew moved since it wrote its own) is it updated in place.
+  private func replace(_ key: String, with value: String, dataProtection dp: Bool) -> OSStatus {
+    let data = Data(value.utf8)
+    let removed = remove(key, dataProtection: dp)
+    if removed == errSecMissingEntitlement { return removed }
+    if removed == errSecSuccess {
+      var q = query(account: key, dataProtection: dp)
+      q[kSecValueData as String] = data
+      q[kSecAttrLabel as String] = "Dew account"
+      q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+      let added = keychain.add(q)
+      if added != errSecDuplicateItem { return added }
+    }
+    return keychain.update(query(account: key, dataProtection: dp), [kSecValueData as String: data])
+  }
+
+  /// Success when the item is gone (or wasn't there); else why it's still there.
+  private func remove(_ key: String, dataProtection dp: Bool) -> OSStatus {
+    let status = keychain.delete(query(account: key, dataProtection: dp))
+    return status == errSecItemNotFound ? errSecSuccess : status
+  }
+
+  private func useLoginKeychain() { lock.withLock { dataProtection = false } }
   private func order() -> [Bool] { lock.withLock { dataProtection } ? [true, false] : [false] }
+}
+
+/// The Keychain wouldn't keep the session (`status`): Dew's side, not the server's.
+public struct DewTokenStoreError: Error, Equatable, LocalizedError {
+  public let status: OSStatus
+  public var errorDescription: String? { "Couldn't save the Dew sign-in to the Keychain (\(status))." }
 }
 
 /// A file in the profile directory (mode 0600): automated runs (E2E, UI scenarios) never touch the real Keychain, and a

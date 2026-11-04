@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import DewCore
 
@@ -149,6 +150,122 @@ final class DewTokenStoreTests: XCTestCase {
     XCTAssertEqual(perms, 0o600)
     store.delete()
     XCTAssertNil(store.load())
+  }
+
+  private static let profileKey = "com.dewbrowser.macos"
+
+  /// A generic-password item as another build left it, straight into the Keychain (`login`: the login keychain).
+  private func seed(_ keychain: FakeKeychain, _ token: String, login: Bool = true, account: String = profileKey) {
+    keychain.seed([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: KeychainDewTokenStore.service,
+                   kSecAttrAccount as String: account, kSecValueData as String: Data(token.utf8)], login: login)
+  }
+
+  private func tokenItems(_ keychain: FakeKeychain) -> [(account: String, token: String, login: Bool)] {
+    keychain.items.map {
+      ($0.attributes[kSecAttrAccount as String] as? String ?? "",
+       String(data: $0.attributes[kSecValueData as String] as? Data ?? Data(), encoding: .utf8) ?? "", $0.login)
+    }.sorted { $0.account < $1.account }
+  }
+
+  /// A Mac at 0.0.42: the login keychain's item is another copy of Dew's (readable, not deletable), and the
+  /// store answered every save with -25299, so no sign-in could be kept.
+  func testAnotherAppsItemNeverBlocksASave() throws {
+    let keychain = FakeKeychain()
+    keychain.entitled = false
+    keychain.foreignAccounts = [Self.profileKey]
+    seed(keychain, "older-token")
+    let store = KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain)
+    XCTAssertEqual(store.load(), "older-token", "still read (the account treats it as signed out)")
+
+    try store.save("dew_first")
+    XCTAssertEqual(store.load(), "dew_first")
+    XCTAssertEqual(KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain).load(), "dew_first", "after a relaunch")
+    try store.save("dew_second")
+    XCTAssertEqual(KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain).load(), "dew_second")
+    XCTAssertEqual(tokenItems(keychain).map(\.token), ["older-token", "dew_second"],
+                   "the other app's item is left as it is; Dew's own sits next to it")
+
+    store.delete()
+    XCTAssertNil(store.load())
+    XCTAssertNil(KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain).load(),
+                 "a Log out sticks: the next launch doesn't find the other app's token again")
+    try store.save("dew_again")
+    XCTAssertEqual(KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain).load(), "dew_again", "signing in again works")
+  }
+
+  /// Neither item can be removed (Dew moved since it wrote its own): Dew's own is updated in place, the last resort.
+  func testWhenNeitherItemCanBeRemovedDewsOwnIsUpdatedInPlace() throws {
+    let keychain = FakeKeychain()
+    keychain.entitled = false
+    let own = Self.profileKey + ".dew"
+    keychain.foreignAccounts = [Self.profileKey, own]
+    seed(keychain, "older-token")
+    seed(keychain, "dew_old", account: own)
+    let store = KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain)
+    XCTAssertEqual(store.load(), "dew_old")
+
+    try store.save("dew_new")
+    XCTAssertEqual(KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain).load(), "dew_new")
+    XCTAssertEqual(tokenItems(keychain).map(\.token), ["older-token", "dew_new"], "updated in place, nothing added")
+
+    store.delete()
+    XCTAssertNil(KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain).load(), "a Log out still sticks")
+    XCTAssertEqual(tokenItems(keychain).map(\.token), ["older-token", KeychainDewTokenStore.signedOut])
+  }
+
+  /// Dew's own item at the profile's key is replaced, and nothing else is written.
+  func testItsOwnItemIsReplaced() throws {
+    let keychain = FakeKeychain()
+    keychain.entitled = false
+    seed(keychain, "older-token")
+    let store = KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain)
+    XCTAssertEqual(store.load(), "older-token", "an earlier build's token, written by this app")
+    try store.save("dew_a")
+    try store.save("dew_b")
+    XCTAssertEqual(tokenItems(keychain).map(\.account), [Self.profileKey])
+    XCTAssertEqual(store.load(), "dew_b")
+    store.delete()
+    XCTAssertTrue(keychain.items.isEmpty, "no signed-out mark when everything could be removed")
+    XCTAssertNil(store.load())
+  }
+
+  /// Without a keychain entitlement (shipped Dew) the store never asks the data-protection keychain: it would answer a
+  /// read "not found", not "missing entitlement".
+  func testAnUnentitledBuildUsesTheLoginKeychainFromLaunch() throws {
+    let keychain = FakeKeychain()
+    keychain.entitled = false
+    let store = KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain)
+    XCTAssertNil(store.load())
+    try store.save("dew_x")
+    XCTAssertEqual(tokenItems(keychain).map(\.login), [true])
+    XCTAssertEqual(KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain).load(), "dew_x")
+    XCTAssertEqual(keychain.dataProtectionCalls, 0)
+  }
+
+  /// The entitlement check wrong: the first write's -34018 still moves the store to the login keychain.
+  func testAMissingEntitlementOnAWriteMovesToTheLoginKeychain() throws {
+    let keychain = FakeKeychain()
+    keychain.entitled = false
+    keychain.reportedEntitlement = true
+    let store = KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain)
+    try store.save("dew_x")
+    XCTAssertEqual(tokenItems(keychain).map(\.login), [true])
+    XCTAssertEqual(store.load(), "dew_x")
+  }
+
+  /// With an entitlement, the data-protection keychain is Dew's, and the login keychain's item from before (an earlier
+  /// build's token) is still read until a session replaces it; a Log out removes both.
+  func testAnEntitledBuildStillReadsTheLoginKeychainsToken() throws {
+    let keychain = FakeKeychain()
+    seed(keychain, "older-token")
+    let store = KeychainDewTokenStore(profileKey: Self.profileKey, keychain: keychain)
+    XCTAssertEqual(store.load(), "older-token")
+    try store.save("dew_x")
+    XCTAssertEqual(store.load(), "dew_x")
+    XCTAssertTrue(tokenItems(keychain).contains { $0.token == "dew_x" && !$0.login })
+    store.delete()
+    XCTAssertNil(store.load())
+    XCTAssertTrue(keychain.items.isEmpty)
   }
 }
 

@@ -15,6 +15,11 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
   private(set) var items: [(ref: Data, attributes: [String: Any], login: Bool)] = []
   /// Updates of items for these servers fail (as a locked or unwritable item would).
   var failingUpdates: Set<String> = []
+  /// Login-keychain items for these accounts are another app's (another copy of Dew, at another path): readable, but a
+  /// delete answers `errSecInvalidOwnerEdit`, as a real Mac does.
+  var foreignAccounts: Set<String> = []
+  /// How many calls asked the data-protection keychain.
+  private(set) var dataProtectionCalls = 0
   /// Whether the build has a keychain entitlement (so the data-protection keychain works).
   var entitled = true
   /// What the store is told up front, when a test wants it wrong; else `entitled`.
@@ -32,7 +37,10 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
   private static func syncs(_ attributes: [String: Any]) -> Bool { attributes[kSecAttrSynchronizable as String] as? Bool ?? false }
   private static func dataProtection(_ query: [String: Any]) -> Bool { query[kSecUseDataProtectionKeychain as String] as? Bool ?? false }
   /// A data-protection query in a build that can't reach that keychain.
-  private func unreachable(_ query: [String: Any]) -> Bool { !entitled && Self.dataProtection(query) }
+  private func unreachable(_ query: [String: Any]) -> Bool {
+    if Self.dataProtection(query) { dataProtectionCalls += 1 }
+    return !entitled && Self.dataProtection(query)
+  }
 
   private static func matches(_ item: (ref: Data, attributes: [String: Any], login: Bool), _ query: [String: Any]) -> Bool {
     if item.login == dataProtection(query) { return false }
@@ -99,6 +107,9 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
   func delete(_ query: [String: Any]) -> OSStatus {
     lock.withLock {
       if unreachable(query) { return errSecMissingEntitlement }
+      if items.contains(where: { $0.login && Self.matches($0, query) && foreignAccounts.contains($0.attributes[kSecAttrAccount as String] as? String ?? "") }) {
+        return errSecInvalidOwnerEdit
+      }
       let before = items.count
       items.removeAll { Self.matches($0, query) }
       return items.count < before ? errSecSuccess : errSecItemNotFound

@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import DewCore
 
@@ -294,6 +295,32 @@ final class DewAccountTests: XCTestCase {
     await a.submitCode("123456")
     XCTAssertEqual(a.token, "dew_session")
     XCTAssertEqual(store.load(), "dew_session")
+  }
+
+  /// A Mac on 0.0.42 (2026-11-04): a token that isn't a Dew session was in another copy of Dew's login-keychain item,
+  /// which this build can read but not delete. The save answered -25299, and the Keychain error signed the person out.
+  func testATokenInAnotherAppsItemNeverBlocksASignIn() async throws {
+    serve(token: "dew_session")
+    let keychain = FakeKeychain()
+    keychain.entitled = false
+    keychain.foreignAccounts = ["com.dewbrowser.macos"]
+    keychain.seed([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: KeychainDewTokenStore.service,
+                   kSecAttrAccount as String: "com.dewbrowser.macos", kSecValueData as String: Data("dew-token".utf8)], login: true)
+    let launch = { self.account(store: KeychainDewTokenStore(profileKey: "com.dewbrowser.macos", keychain: keychain)) }
+
+    let a = launch()
+    XCTAssertFalse(a.isSignedIn, "the other app's token isn't a Dew session")
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    XCTAssertEqual(a.token, "dew_session")
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertNil(a.signedOutReason)
+
+    let relaunched = launch()
+    XCTAssertEqual(relaunched.token, "dew_session", "the next launch keeps the Dew session")
+    relaunched.logOut()
+    let afterLogOut = launch()
+    XCTAssertFalse(afterLogOut.isSignedIn, "a Log out sticks")
   }
 
 

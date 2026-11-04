@@ -369,7 +369,7 @@ public final class DewAccount {
       throw AccountDataUnavailableError()
     }
     if placement == .elsewhere {
-      try tokenStore.save(signIn.token)
+      try keep(signIn.token)
       if let previousToken, previousToken != signIn.token { Task { [api] in try? await api.logOut(token: previousToken) } }
       var p = Profile(userID: signIn.user.id, email: signIn.user.email, name: signIn.user.name, signInMethod: method)
       apply(signIn.user, to: &p)
@@ -378,7 +378,7 @@ public final class DewAccount {
       handOff()
       return
     }
-    try tokenStore.save(signIn.token)
+    try keep(signIn.token)
     token = signIn.token
     if let previousToken, previousToken != signIn.token { Task { [api] in try? await api.logOut(token: previousToken) } }
     var p = Profile(userID: signIn.user.id, email: signIn.user.email, name: signIn.user.name, signInMethod: method)
@@ -468,6 +468,16 @@ public final class DewAccount {
   public var isNewAccount: Bool {
     guard isSignedIn, let email = profile?.email.lowercased() else { return false }
     return newAccounts.contains(email)
+  }
+
+  /// Saves a session the server just gave. One the Keychain won't keep ends on the server (it couldn't be used again).
+  private func keep(_ newToken: String) throws {
+    do {
+      try tokenStore.save(newToken)
+    } catch {
+      Task { [api] in try? await api.logOut(token: newToken) }
+      throw error
+    }
   }
 
   /// Setup is done on this Mac: from now on every account here is a returning one.
@@ -598,6 +608,7 @@ public final class DewAccount {
   /// they're shown as they are; the rest is said here. `link` / `code`: the email's link or code was refused.
   public static func signInFailureMessage(_ error: any Error, link: Bool = false, code: Bool = false) -> String {
     if error is AccountDataUnavailableError { return dataUnavailableMessage }
+    if let error = error as? DewTokenStoreError { return error.errorDescription ?? "Something went wrong signing in. Please try again." }
     guard let error = error as? DewAPIError else {
       if error is URLError { return "Couldn't reach Dew. Check your internet connection and try again." }
       return "Something went wrong signing in. Please try again."
