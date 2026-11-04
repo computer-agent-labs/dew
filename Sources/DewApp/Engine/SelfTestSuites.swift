@@ -1002,6 +1002,40 @@ extension SelfTestRunner {
     let labels = await evalWait(store.handle, "['add', 'remove', 'other'].map(id => document.getElementById(id).innerText.trim()).join('|')",
                                 equals: "\"Add to Dew|Remove from Dew|Install Chrome\"", timeout: 3)
     check("webstore-labels-say-dew", labels == "\"Add to Dew|Remove from Dew|Install Chrome\"", "labels=\(labels ?? "nil")")
+    // Other languages, in the store's own markup (as measured 2026-11-03): in the item's header the button naming Chrome
+    // says Dew ("Zu Chrome hinzufügen", then "Aus Chrome entfernen" in the same span; French "Google Chrome" with a
+    // no-break space). The "Switch to Chrome?" card and the "Install Chrome" banner (its button's jslog) are hidden,
+    // their text untouched; "Teilen", the description and "ChromeOS" stay.
+    _ = await eval(store.handle, """
+      document.body.innerHTML = '<header><a>Store</a><div role="dialog" aria-labelledby="promo-header" id="card"><h2 id="promo-header">Zu Chrome wechseln?</h2><button>Nein danke</button></div></header>' +
+        '<main><div><section><div id="banner-box"><div id="banner"><div><div><button jslog="276336; track:click" id="nag"><span jsname="a">Chrome installieren</span></button></div></div><div>Zu Chrome wechseln</div></div></div>' +
+        '<section><div><div><h1>uBlock Origin Lite</h1></div><div><button><span jsname="b">Teilen</span></button></div></div>' +
+        '<div><div><button id="add"><span jsname="c">Zu Chrome hinzufügen</span></button></div></div></section></section>' +
+        '<section><p id="desc">Läuft mit Google Chrome und ChromeOS.</p><button id="os">ChromeOS</button></section></div></main>'; 1
+      """)
+    _ = await eval(store.handle, "document.querySelector('#add span').textContent = 'Aus Chrome entfernen'; 1")
+    let localized = """
+      [document.getElementById('add').textContent, document.querySelector('main h1').parentElement.parentElement.querySelector('button').textContent,
+       document.getElementById('nag').textContent, document.getElementById('desc').textContent, document.getElementById('os').textContent,
+       getComputedStyle(document.getElementById('card')).display, getComputedStyle(document.getElementById('banner-box')).display].join('|')
+      """
+    let de = await evalWait(store.handle, localized, equals: "\"Aus Dew entfernen|Teilen|Chrome installieren|Läuft mit Google Chrome und ChromeOS.|ChromeOS|none|none\"", timeout: 3)
+    _ = await eval(store.handle, "document.querySelector('#add span').textContent = 'Ajouter à Google\\u00a0Chrome'; 1")
+    let fr = await evalWait(store.handle, "document.getElementById('add').textContent", equals: "\"Ajouter à Dew\"", timeout: 3)
+    check("webstore-labels-any-language", de == "\"Aus Dew entfernen|Teilen|Chrome installieren|Läuft mit Google Chrome und ChromeOS.|ChromeOS|none|none\"" && fr == "\"Ajouter à Dew\"",
+          "de=\(de ?? "nil") fr=\(fr ?? "nil")")
+    // Markup variants: two buttons naming Chrome in the header (unsure which is the item's) rename neither; with no title
+    // at all only the exact English labels change. Either way the page degrades to "… Chrome", no other button renamed.
+    _ = await eval(store.handle, """
+      document.body.innerHTML = '<main><section><h1>Item</h1><button id="a"><span>Zu Chrome hinzufügen</span></button><button id="b"><span>Chrome installieren</span></button></section></main>'; 1
+      """)
+    _ = await eval(store.handle, """
+      document.body.insertAdjacentHTML('beforeend', '<div><button id="c">Add to Chrome</button><button id="d">Zu Chrome hinzufügen</button><button id="e">Try Chrome Enterprise</button></div>'); 1
+      """)
+    let variant = await evalWait(store.handle, "['a', 'b', 'c', 'd', 'e'].map(id => document.getElementById(id).textContent).join('|')",
+                                 equals: "\"Zu Chrome hinzufügen|Chrome installieren|Add to Dew|Zu Chrome hinzufügen|Try Chrome Enterprise\"", timeout: 3)
+    check("webstore-labels-markup-variant", variant == "\"Zu Chrome hinzufügen|Chrome installieren|Add to Dew|Zu Chrome hinzufügen|Try Chrome Enterprise\"",
+          "labels=\(variant ?? "nil")")
     harness.closeTab(store)
 
     // Content script + SW round-trip.

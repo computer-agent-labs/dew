@@ -3,7 +3,7 @@
 # tab → "Add to Chrome" → Dew install prompt (ExtensionsSystem) → approve → installed. Results: <out>/webstore-test.json
 set -u
 ROOT="${0:A:h:h:h:h}"
-OUT="${1:-/tmp/dew-engine-webstore-app}"
+OUT="${${1:-/tmp/dew-engine-webstore-app}:A}"
 mkdir -p "$OUT"; rm -f "$OUT/webstore-test.json"
 DATA="/tmp/dew-engine-data-webstore-$$"
 APP="${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}"

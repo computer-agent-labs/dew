@@ -1430,13 +1430,40 @@ static NSString* const kWebStoreInterceptScript =
 
 // Chrome Web Store: its install button says "Add to Chrome" / "Remove from Chrome" whatever the browser (the store
 // renders it on its server and ignores the user-agent client hints' brands: GREASE + Chromium + Brave, Opera or Edge
-// still read "Add to Chrome", measured 2026-11-03). Brave renames the label with a content script on the store; Dew does
-// the same here, on the store's main page from document start (the store paints the button long before load).
+// still read "Add to Chrome", measured 2026-11-03). Brave and Helium rename the label with a content script on the store;
+// Dew does the same here, on the store's main page from document start (the store paints the button long before load).
+// Any language: the word Chrome or "Google Chrome" becomes Dew in the item's own button ("Zu Chrome hinzufügen",
+// French "Ajouter à Google Chrome" with a no-break space, "从Chrome中移除"; never "ChromeOS"), as Helium does: the store
+// has some 50 languages, and a table of its labels breaks whenever Google rewords one. The item's button is the one
+// button naming Chrome in the item's header (the section holding its title, `main h1`), kept once found; anywhere else
+// only the exact English "Add to Chrome" / "Remove from Chrome" (Brave's labels) are renamed. Two candidates in the
+// header, or no header, rename nothing: a markup change shows "Add to Chrome", never another button renamed. Only the
+// button's text nodes change, so the store's own elements and handlers stay.
+// The store's "Switch to Chrome?" card (fixed, top right, not modal) and the "Install Chrome" banner over the item
+// (found by its button's log id, `jslog` 276336, the same in every language, as Helium does) are hidden with
+// `display: none`, never removed, and only while their text names Chrome; the banner's box goes with it when it holds
+// nothing else, so no gap is left. The store's own Chrome checks are left alone.
 static NSString* const kWebStoreLabelScript =
-    @"(() => { const labels = new Map([['Add to Chrome', 'Add to Dew'], ['Remove from Chrome', 'Remove from Dew']]);"
-     "const rename = () => { for (const el of document.querySelectorAll('button span[jsname]:not(:empty)')) {"
-     "  const to = labels.get((el.textContent || '').trim()); if (to) el.textContent = to; } };"
-     "rename(); new MutationObserver(rename).observe(document, { childList: true, subtree: true, characterData: true }); })();";
+    @"(() => { const brand = /\\b(?:Google\\s)?Chrome\\b/; const english = /^(?:Add to|Remove from) Chrome$/;"
+     "const text = el => (el.textContent || '').trim(); const nag = b => /^276336;/.test(b.getAttribute('jslog') || '');"
+     "const title = () => document.querySelector('main h1');"
+     "const named = scope => [...scope.querySelectorAll('button')].filter(b => !nag(b) && brand.test(text(b)));"
+     "let item = null;"
+     "const find = () => { if (item && item.isConnected) return [item]; item = null; const h1 = title();"
+     "  const header = h1 && (h1.closest('main section') || (h1.parentElement && h1.parentElement.parentElement));"
+     "  const near = header ? named(header) : []; if (near.length === 1) item = near[0];"
+     "  return [...(item ? [item] : []), ...[...document.querySelectorAll('button')].filter(b => b !== item && english.test(text(b)))]; };"
+     "const rename = b => { const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);"
+     "  for (let n; (n = w.nextNode());) { const t = n.nodeValue.replace(brand, 'Dew'); if (t !== n.nodeValue) n.nodeValue = t; } };"
+     "const hide = el => { if (!el || el.style.display === 'none' || el.contains(title()) || !brand.test(el.textContent || '')) return;"
+     "  el.style.setProperty('display', 'none', 'important'); };"
+     "const hideNags = () => { hide(document.querySelector('header > [role=dialog][aria-labelledby=promo-header]'));"
+     "  const b = document.querySelector('main button[jslog^=\"276336;\"]');"
+     "  let box = b && b.closest('div:has(> div > div > button[jslog^=\"276336;\"])');"
+     "  while (box && box.parentElement && box.parentElement.tagName === 'DIV' && box.parentElement.childElementCount === 1) box = box.parentElement;"
+     "  hide(box); };"
+     "const run = () => { for (const b of find()) rename(b); hideNags(); };"
+     "run(); new MutationObserver(run).observe(document, { childList: true, subtree: true, characterData: true }); })();";
 
 + (NSString*)webStoreLabelScript {
   return kWebStoreLabelScript;
