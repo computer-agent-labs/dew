@@ -6,21 +6,36 @@ import XCTest
 /// attributes equal every attribute it names (one it doesn't name matches anything); without
 /// `kSecAttrSynchronizableAny` only items that don't sync match; an internet password is unique by server, account,
 /// security domain and whether it syncs; a persistent reference names one item.
+///
+/// Two keychains: the data-protection one (a query with `kSecUseDataProtectionKeychain`) and the login one. Without a
+/// keychain entitlement (`entitled` false, as shipped Dew), the data-protection keychain answers a read with
+/// `errSecItemNotFound` and an add, update or delete with `errSecMissingEntitlement`, as a real Mac does.
 final class FakeKeychain: KeychainItems, @unchecked Sendable {
   private let lock = NSLock()
-  private(set) var items: [(ref: Data, attributes: [String: Any])] = []
+  private(set) var items: [(ref: Data, attributes: [String: Any], login: Bool)] = []
   /// Updates of items for these servers fail (as a locked or unwritable item would).
   var failingUpdates: Set<String> = []
+  /// Whether the build has a keychain entitlement (so the data-protection keychain works).
+  var entitled = true
+  /// What the store is told up front, when a test wants it wrong; else `entitled`.
+  var reportedEntitlement: Bool?
+  var hasDataProtectionKeychain: Bool { lock.withLock { reportedEntitlement ?? entitled } }
   private static let control: Set<String> = [kSecClass, kSecMatchLimit, kSecReturnData, kSecReturnAttributes, kSecReturnPersistentRef,
                                              kSecUseDataProtectionKeychain, kSecAttrAccessGroup, kSecAttrSynchronizable,
                                              kSecValuePersistentRef].map { $0 as String }.reduce(into: []) { $0.insert($1) }
 
-  /// An item as an earlier build wrote it (no account), straight into the Keychain.
-  func seed(_ attributes: [String: Any]) { lock.withLock { items.append((Data(UUID().uuidString.utf8), attributes)) } }
+  /// An item as an earlier build wrote it (no account), straight into the Keychain (`login`: the login keychain).
+  func seed(_ attributes: [String: Any], login: Bool = false) {
+    lock.withLock { items.append((Data(UUID().uuidString.utf8), attributes, login)) }
+  }
 
   private static func syncs(_ attributes: [String: Any]) -> Bool { attributes[kSecAttrSynchronizable as String] as? Bool ?? false }
+  private static func dataProtection(_ query: [String: Any]) -> Bool { query[kSecUseDataProtectionKeychain as String] as? Bool ?? false }
+  /// A data-protection query in a build that can't reach that keychain.
+  private func unreachable(_ query: [String: Any]) -> Bool { !entitled && Self.dataProtection(query) }
 
-  private static func matches(_ item: (ref: Data, attributes: [String: Any]), _ query: [String: Any]) -> Bool {
+  private static func matches(_ item: (ref: Data, attributes: [String: Any], login: Bool), _ query: [String: Any]) -> Bool {
+    if item.login == dataProtection(query) { return false }
     if let ref = query[kSecValuePersistentRef as String] as? Data, ref != item.ref { return false }
     let wantsAny = (query[kSecAttrSynchronizable as String] as? String) == (kSecAttrSynchronizableAny as String)
     if !wantsAny, syncs(item.attributes) != (query[kSecAttrSynchronizable as String] as? Bool ?? false) { return false }
@@ -30,13 +45,14 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
     return true
   }
 
-  private static func key(_ attributes: [String: Any]) -> String {
+  private static func key(_ attributes: [String: Any], login: Bool) -> String {
     [kSecAttrServer, kSecAttrAccount, kSecAttrSecurityDomain].map { attributes[$0 as String] as? String ?? "" }.joined(separator: "|")
-      + "|\(syncs(attributes))"
+      + "|\(syncs(attributes))|\(login)"
   }
 
   func copyMatching(_ query: [String: Any]) -> (OSStatus, CFTypeRef?) {
     lock.withLock {
+      if unreachable(query) { return (errSecItemNotFound, nil) }
       let found = items.filter { Self.matches($0, query) }
       guard !found.isEmpty else { return (errSecItemNotFound, nil) }
       if query[kSecReturnData as String] as? Bool == true { return (errSecSuccess, found[0].attributes[kSecValueData as String] as CFTypeRef?) }
@@ -52,16 +68,19 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
 
   func add(_ attributes: [String: Any]) -> OSStatus {
     lock.withLock {
+      if unreachable(attributes) { return errSecMissingEntitlement }
+      let login = !Self.dataProtection(attributes)
       var stored = attributes.filter { !Self.control.contains($0.key) || $0.key == kSecAttrSynchronizable as String }
       stored[kSecAttrSynchronizable as String] = Self.syncs(attributes)
-      guard !items.contains(where: { Self.key($0.attributes) == Self.key(stored) }) else { return errSecDuplicateItem }
-      items.append((Data(UUID().uuidString.utf8), stored))
+      guard !items.contains(where: { Self.key($0.attributes, login: $0.login) == Self.key(stored, login: login) }) else { return errSecDuplicateItem }
+      items.append((Data(UUID().uuidString.utf8), stored, login))
       return errSecSuccess
     }
   }
 
   func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus {
     lock.withLock {
+      if unreachable(query) { return errSecMissingEntitlement }
       let indices = items.indices.filter { Self.matches(items[$0], query) }
       guard !indices.isEmpty else { return errSecItemNotFound }
       if indices.contains(where: { failingUpdates.contains(items[$0].attributes[kSecAttrServer as String] as? String ?? "") }) {
@@ -69,7 +88,8 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
       }
       for index in indices {
         let updated = items[index].attributes.merging(attributes) { _, new in new }
-        if items.indices.contains(where: { $0 != index && Self.key(items[$0].attributes) == Self.key(updated) }) { return errSecDuplicateItem }
+        let key = Self.key(updated, login: items[index].login)
+        if items.indices.contains(where: { $0 != index && Self.key(items[$0].attributes, login: items[$0].login) == key }) { return errSecDuplicateItem }
         items[index].attributes = updated
       }
       return errSecSuccess
@@ -78,6 +98,7 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
 
   func delete(_ query: [String: Any]) -> OSStatus {
     lock.withLock {
+      if unreachable(query) { return errSecMissingEntitlement }
       let before = items.count
       items.removeAll { Self.matches($0, query) }
       return items.count < before ? errSecSuccess : errSecItemNotFound
@@ -242,8 +263,80 @@ final class AccountPasswordsTests: XCTestCase {
     XCTAssertNil(KeychainPasswordStore.baseQuery(dataProtection: true, accessGroup: nil)[kSecAttrSecurityDomain as String])
   }
 
+  // MARK: Builds without a keychain entitlement (every shipped build): the login keychain
+
+  /// The Keychain as a build without a keychain entitlement sees it.
+  private func unentitled(_ keychain: FakeKeychain) -> FakeKeychain {
+    keychain.entitled = false
+    return keychain
+  }
+
+  private func dataProtectionItems(_ keychain: FakeKeychain) -> Int { keychain.items.filter { !$0.login }.count }
+
+  func testALaunchFindsTheLoginsAnEarlierLaunchSavedWithoutSavingAnything() throws {
+    let keychain = unentitled(FakeKeychain())
+    try store(keychain, account: "ann").save(host: "github.com", username: "octo", password: "pw", label: "")
+    XCTAssertEqual(keychain.items.map(\.login), [true], "saved to the login keychain")
+    // The next launch: a new store, and nothing saved in it.
+    let relaunched = store(keychain, account: "ann")
+    XCTAssertEqual(try relaunched.credentials().map(\.host), ["github.com"])
+    XCTAssertEqual(try relaunched.password(host: "github.com", username: "octo"), "pw")
+  }
+
+  func testPasswordsFromBeforeAccountsInTheLoginKeychainGoToTheAccountThatTakesTheMacsData() throws {
+    // As 0.0.41 saved it: the login keychain, the legacy creator code, no security domain.
+    let keychain = unentitled(FakeKeychain())
+    keychain.seed(legacyItem("127.0.0.1", "octo", "old", sync: false), login: true)
+    XCTAssertEqual(try store(keychain, account: "bob").credentials(), [], "not another account's")
+    let ann = store(keychain, account: "ann", adopts: true)
+    XCTAssertEqual(try ann.credentials().map(\.host), ["127.0.0.1"])
+    XCTAssertEqual(try ann.password(host: "127.0.0.1", username: "octo"), "old")
+    let item = try XCTUnwrap(keychain.items.first)
+    XCTAssertTrue(item.login)
+    XCTAssertEqual((item.attributes[kSecAttrCreator as String] as? NSNumber)?.uint32Value, KeychainPasswordStore.creator, "'DewB' now")
+    XCTAssertEqual(item.attributes[kSecAttrSecurityDomain as String] as? String, "dew-account:ann")
+    XCTAssertEqual(keychain.items.count, 1, "in place: nothing deleted or copied")
+    // And in the next launch, without adopting any more.
+    XCTAssertEqual(try store(keychain, account: "ann").password(host: "127.0.0.1", username: "octo"), "old")
+  }
+
+  func testWithoutAccountsALaunchListsTheLoginKeychainsItems() throws {
+    let keychain = unentitled(FakeKeychain())
+    keychain.seed(legacyItem("github.com", "octo", "old", sync: false), login: true)
+    let undivided = KeychainPasswordStore(configuration: .init(), keychain: keychain)
+    XCTAssertEqual(try undivided.credentials().map(\.host), ["github.com"])
+    XCTAssertEqual(try undivided.password(host: "github.com", username: "octo"), "old")
+  }
+
+  func testAWriteRefusedForTheEntitlementMovesToTheLoginKeychainAndMigratesThere() throws {
+    // Told it has the entitlement when it hasn't: the data-protection keychain finds nothing, and the first write tells.
+    let keychain = unentitled(FakeKeychain())
+    keychain.reportedEntitlement = true
+    keychain.seed(legacyItem("github.com", "octo", "old", sync: false), login: true)
+    let ann = store(keychain, account: "ann", adopts: true)
+    XCTAssertEqual(try ann.credentials(), [])
+    try ann.save(host: "new.com", username: "u", password: "p", label: "")
+    XCTAssertEqual(Set(try ann.credentials().map(\.host)), ["github.com", "new.com"], "the old ones adopted from the login keychain")
+    XCTAssertEqual(try ann.password(host: "github.com", username: "octo"), "old")
+    XCTAssertEqual(dataProtectionItems(keychain), 0)
+    let old = try XCTUnwrap(keychain.items.first { $0.attributes[kSecAttrServer as String] as? String == "github.com" }?.attributes)
+    XCTAssertEqual(old[kSecAttrSecurityDomain as String] as? String, "dew-account:ann")
+    XCTAssertEqual((old[kSecAttrCreator as String] as? NSNumber)?.uint32Value, KeychainPasswordStore.creator)
+  }
+
   @MainActor
   func testOldPasswordsShowOnceAnAccountTakesTheFolderInTheSameLaunch() throws {
+    try oldPasswordsShowOnceAnAccountTakesTheFolder(keychain: FakeKeychain(), login: false)
+  }
+
+  /// 0.0.41 → 0.0.42 on a tester's Mac: the old login in the login keychain, then a sign-in that takes the folder.
+  @MainActor
+  func testOldLoginKeychainPasswordsShowOnceAnAccountTakesTheFolderInTheSameLaunch() throws {
+    try oldPasswordsShowOnceAnAccountTakesTheFolder(keychain: unentitled(FakeKeychain()), login: true)
+  }
+
+  @MainActor
+  private func oldPasswordsShowOnceAnAccountTakesTheFolder(keychain: FakeKeychain, login: Bool) throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("pw-claim-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -251,14 +344,17 @@ final class AccountPasswordsTests: XCTestCase {
     let folders = AccountDataFolders(root: root)
     var registry = try folders.prepare()
     let data = AccountData(folders: folders, folder: try folders.folderForLaunch(nil, registry: &registry))
-    let keychain = FakeKeychain()
-    keychain.seed(legacyItem("github.com", "octo", "old", sync: true))
+    keychain.seed(legacyItem("github.com", "octo", "old", sync: !login), login: login)
     let controller = PasswordsController(store: KeychainPasswordStore(configuration: .init(account: data.passwordScope), keychain: keychain))
     data.ownerDidChange = { controller.storeDidChange() }   // as the app wires it (AppDelegate.installPasswords)
     XCTAssertEqual(controller.allCredentials().count, 0, "no one's yet")
     // A sign-in takes the folder without a relaunch.
     XCTAssertEqual(data.place(accountID: "ann", email: "ann@x.com", token: "dew_ann"), .here)
     XCTAssertEqual(controller.allCredentials().map(\.host), ["github.com"], "the old passwords show at once")
+    let item = try XCTUnwrap(keychain.items.first)
+    XCTAssertEqual(item.login, login, "where it was")
+    XCTAssertEqual(item.attributes[kSecAttrSecurityDomain as String] as? String, "dew-account:ann")
+    XCTAssertEqual((item.attributes[kSecAttrCreator as String] as? NSNumber)?.uint32Value, KeychainPasswordStore.creator)
   }
 
   @MainActor

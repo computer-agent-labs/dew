@@ -7,8 +7,12 @@ import Security
 /// to that marker, so Dew never lists or reads other apps' passwords.
 ///
 /// Items go to the data-protection keychain in the app's own access group (iCloud-synchronizable: Dew passes
-/// `synchronizable` true). Builds without a keychain entitlement (ad-hoc signed development
-/// builds) get `errSecMissingEntitlement`; the store then falls back to the login keychain for the session.
+/// `synchronizable` true) when the build can use it. Builds without a keychain entitlement
+/// (every shipped build so far, and ad-hoc signed development builds) use the login keychain, chosen up front from the
+/// app's entitlements (`KeychainItems.hasDataProtectionKeychain`): without one, the data-protection keychain answers a
+/// read with `errSecItemNotFound`, not `errSecMissingEntitlement`, so only a write would tell, and going by that would
+/// list and fill nothing at each launch until something was saved or deleted. A write that still gets
+/// `errSecMissingEntitlement` switches to the login keychain for the session, and the migration runs again there.
 /// SigmaOS's items live in SigmaOS's own access group and can't be read: users bring them over with the Passwords
 /// app's CSV export (`PasswordCSV`).
 ///
@@ -33,6 +37,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   public static let itemDescription = "Web form password"
 
   public struct Configuration: Sendable {
+    /// The data-protection keychain, when the build can use it (`KeychainItems.hasDataProtectionKeychain`).
     public var useDataProtectionKeychain: Bool
     /// Explicit access group (`$(AppIdentifierPrefix)…`); nil = the app's default group.
     public var accessGroup: String?
@@ -54,12 +59,13 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   private var configuration: Configuration
   private var dataProtection: Bool
   private let keychain: any KeychainItems
-  /// Whose items were migrated in this process (an account id, or "" when the store isn't divided).
-  private var migratedFor: String?
+  /// Whose items were migrated in this process (an account id, or "" when the store isn't divided), and in which
+  /// keychain: a switch to the login keychain migrates them again there.
+  private var migrated: (account: String, dataProtection: Bool)?
 
   public init(configuration: Configuration = Configuration(), keychain: any KeychainItems = SystemKeychain()) {
     self.configuration = configuration
-    self.dataProtection = configuration.useDataProtectionKeychain
+    self.dataProtection = configuration.useDataProtectionKeychain && keychain.hasDataProtectionKeychain
     self.keychain = keychain
   }
 
@@ -203,19 +209,22 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   /// when this account takes them.
   private func scope() throws -> Scope {
     guard let account = configuration.account else {
-      if lock.withLock({ migratedFor != "" }) {
-        try migrateItems(into: nil, adoptingUnscoped: false)
-        lock.withLock { migratedFor = "" }
-      }
+      try migrateOnce(account: "", into: nil, adoptingUnscoped: false)
       return .everyone
     }
     guard let id = account.accountID else { return .nobody }
     let domain = Self.securityDomain(account: id)
-    if lock.withLock({ migratedFor != id }) {
-      try migrateItems(into: domain, adoptingUnscoped: account.adoptsUnscopedItems)
-      lock.withLock { migratedFor = id }
-    }
+    try migrateOnce(account: id, into: domain, adoptingUnscoped: account.adoptsUnscopedItems)
     return .account(domain: domain)
+  }
+
+  /// `migrateItems`, unless this account's items were already migrated in the keychain the store uses now. Records the
+  /// keychain the pass itself ran over, so a switch during or after it doesn't count as migrated there.
+  private func migrateOnce(account: String, into domain: String?, adoptingUnscoped: Bool) throws {
+    let done = lock.withLock { migrated.map { $0.account == account && $0.dataProtection == dataProtection } ?? false }
+    if done { return }
+    let pass = try migrate(into: domain, adoptingUnscoped: adoptingUnscoped)
+    lock.withLock { migrated = (account, pass.dataProtection) }
   }
 
   /// One pass over Dew's items, each updated in place by its persistent reference (nothing deleted or copied; its
@@ -227,7 +236,12 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   /// account already has stays unscoped). Returns how many changed.
   @discardableResult
   public func migrateItems(into domain: String?, adoptingUnscoped: Bool) throws -> Int {
-    try run { (dataProtection, group) -> Outcome<Int> in
+    try migrate(into: domain, adoptingUnscoped: adoptingUnscoped).changed
+  }
+
+  /// `migrateItems`, and the keychain it went over.
+  private func migrate(into domain: String?, adoptingUnscoped: Bool) throws -> (changed: Int, dataProtection: Bool) {
+    try run { (dataProtection, group) -> Outcome<(changed: Int, dataProtection: Bool)> in
       var changed = 0
       for creator in Self.readCreators {
         var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, creator: creator)
@@ -254,7 +268,7 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
           if keychain.update(match, changes) == errSecSuccess { changed += 1 }
         }
       }
-      return .success(changed)
+      return .success((changed, dataProtection))
     }
   }
 
@@ -262,8 +276,9 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
 
   private enum Outcome<T> { case success(T), failure(OSStatus) }
 
-  /// Runs against the data-protection keychain, switching to the login keychain once when the build lacks the
-  /// entitlement.
+  /// Runs against the keychain the store uses, switching from the data-protection keychain to the login keychain once
+  /// when a write shows the build lacks the entitlement after all (a read there just finds nothing). The next call
+  /// migrates again, over the login keychain (`migrateOnce`).
   private func run<T>(_ body: (_ dataProtection: Bool, _ accessGroup: String?) -> Outcome<T>) throws -> T {
     let (dataProtection, group) = lock.withLock { (self.dataProtection, configuration.accessGroup) }
     switch body(dataProtection, group) {
@@ -302,6 +317,8 @@ public final class PasswordAccountScope: @unchecked Sendable {
 
 /// The Keychain calls `KeychainPasswordStore` makes (`SystemKeychain`; a fake in tests, which never touch the Keychain).
 public protocol KeychainItems: Sendable {
+  /// Whether the build can use the data-protection keychain (it has a keychain access group); else the login keychain.
+  var hasDataProtectionKeychain: Bool { get }
   func copyMatching(_ query: [String: Any]) -> (OSStatus, CFTypeRef?)
   func add(_ attributes: [String: Any]) -> OSStatus
   func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus
@@ -310,6 +327,28 @@ public protocol KeychainItems: Sendable {
 
 public struct SystemKeychain: KeychainItems {
   public init() {}
+
+  /// A Mac app reaches the data-protection keychain only through an access group. These entitlements give one, and
+  /// each needs a provisioning profile, so a build that claims one has it. Shipped Dew has none
+  /// (`Config/Dew.entitlements`). App groups are left out on purpose: a Mac app can claim one without a profile, and
+  /// then it may not count as an access group, which would send every read to a keychain that finds nothing.
+  static let accessGroupEntitlements = ["keychain-access-groups", "com.apple.application-identifier"]
+
+  /// Every iOS app has an access group (the iOS app builds this file too).
+  public var hasDataProtectionKeychain: Bool {
+    #if os(macOS)
+    Self.entitled
+    #else
+    true
+    #endif
+  }
+
+  #if os(macOS)
+  private static let entitled: Bool = {
+    guard let task = SecTaskCreateFromSelf(nil) else { return false }
+    return accessGroupEntitlements.contains { SecTaskCopyValueForEntitlement(task, $0 as CFString, nil) != nil }
+  }()
+  #endif
 
   public func copyMatching(_ query: [String: Any]) -> (OSStatus, CFTypeRef?) {
     var result: CFTypeRef?
