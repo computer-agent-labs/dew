@@ -2231,6 +2231,7 @@ static void ScheduleChromiumOcclusionUpdate() {
     return;
   }
   _active = visible;
+  [self sendShownStateToFrame:nullptr];
   _container.hidden = !visible;
   if (!visible) {
     _wantsFocus = NO;
@@ -2257,6 +2258,30 @@ static void ScheduleChromiumOcclusionUpdate() {
     } else {
       ++_topSampleReuses;
     }
+  }
+}
+
+// The renderer helper holds a hidden page's window.print() until Dew shows the page (kPrintHold).
+- (void)sendShownStateToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!_cefBrowser || _closed) {
+    return;
+  }
+  auto send = [&](CefRefPtr<CefFrame> f) {
+    if (!f || !f->IsValid()) {
+      return;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SHOWN);
+    msg->GetArgumentList()->SetBool(0, _active);
+    f->SendProcessMessage(PID_RENDERER, msg);
+  };
+  if (frame) {
+    send(frame);
+    return;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    send(_cefBrowser->GetFrameByIdentifier(fid));
   }
 }
 
@@ -2529,6 +2554,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)runAfterCreate {
+  // Whether Dew shows the page, for frames that attached before this browser was bound (the print hold).
+  [self sendShownStateToFrame:nullptr];
   NSArray* ops = [_afterCreate copy];
   [_afterCreate removeAllObjects];
   for (void (^op)(void) in ops) {

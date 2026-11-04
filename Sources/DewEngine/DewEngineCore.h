@@ -260,6 +260,19 @@ NS_SWIFT_UI_ACTOR
 
 // MARK: Diagnostics
 - (NSDictionary<NSString*, id>*)debugInfo;
+/// Tests: the profile's values of the prefs that keep Chrome's own password, autofill and translate
+/// UI off (name → NSNumber, NSNull if the pref isn't registered); empty if the profile isn't loaded. An incognito profile
+/// is never created for this.
+- (NSDictionary<NSString*, id>*)chromiumUIPreferencesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// Tests: sets one of those prefs in a loaded profile. `exempt` YES leaves Chrome's own UI on in that profile (Dew's
+/// values aren't applied there again: a positive control); NO ends that, and Dew's values come back as for any change.
+- (BOOL)setChromiumPreferenceForTesting:(NSString*)name
+                                  value:(BOOL)value
+                                profile:(DewProfileKind)kind
+                              profileID:(nullable NSString*)profileID
+                                 exempt:(BOOL)exempt;
+/// Tests: a switch on the browser process's Chromium command line; nil if absent, "" if it has no value.
++ (nullable NSString*)chromiumSwitchValue:(NSString*)name;
 /// Message pump statistics (cumulative): turn durations, what woke each turn, the wait after a turn that used its whole
 /// slice, main-thread time between Core Animation commit points. Read by the perf suites; the first read installs the
 /// commit-point observer. Each histogram's `recentMaxMs` covers the time since the previous read (every read resets it),

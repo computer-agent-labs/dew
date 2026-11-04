@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Interface de Chromium</title>
+<script>
+// Each beforeprint counted in the title: the test sees a print start from the browser, while the page waits on it.
+let printCount = 0;
+addEventListener('beforeprint', () => { document.title = 'beforeprint ' + (++printCount); });
+// FedCM request against a config that doesn't exist: without FedCM it ends at once (the identity member is unknown).
+async function runFedCm() {
+  try {
+    const c = await navigator.credentials.get({
+      identity: { providers: [{ configURL: location.origin + '/fedcm-missing.json', clientId: 'dew' }] },
+    });
+    window.fedcmResult = 'resolved:' + (c === null ? 'null' : typeof c);
+  } catch (e) {
+    window.fedcmResult = 'rejected:' + e.name;
+  }
+}
+</script>
+</head>
+<body>
+<h1>Bienvenue sur la page d'essai</h1>
+<p>Cette page est écrite en français pour que Chromium y reconnaisse une langue étrangère. Le navigateur Dew ne doit
+jamais proposer sa propre traduction : aucune bulle de Chromium ne doit apparaître au-dessus de la page.</p>
+<p>Les connexions avec un compte Google passent par la fenêtre ou la redirection du site, et l'impression ouvre la
+fenêtre d'impression de macOS. Nous vérifions aussi que les réglages de Chromium restent désactivés dans chaque profil,
+qu'il soit partagé, séparé ou privé, et que la page continue de répondre une fois l'impression annulée.</p>
+</body>
+</html>

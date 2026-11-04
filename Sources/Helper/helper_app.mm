@@ -37,6 +37,7 @@ constexpr char kMsgProcess[] = "dew.pid";
 constexpr char kMsgEdited[] = "dew.edited";
 constexpr char kMsgContent[] = "dew.content";
 constexpr char kMsgPing[] = "dew.ping";
+constexpr char kMsgShown[] = "dew.shown";
 
 struct UserScript {
   std::string name;
@@ -56,6 +57,8 @@ struct BrowserData {
   bool popup_target_private = false;
   std::string popup_target_url;
   std::string popup_target_title;
+  // Whether Dew shows the page (the print hold): -1 not told (Chromium's visibilityState decides), 0 / 1.
+  int shown = -1;
 };
 
 std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
@@ -298,6 +301,79 @@ const char kEditObserver[] = R"JS((function (report) {
   watch.observe(document, { childList: true });
   listen();
 }))JS";
+
+// A page that isn't shown (a background tab, also one opened in the background and never shown) asking to print
+// waits until it is shown, and Chrome's print preview opens over it then, never over another page or out of sight. Each
+// web frame's main world gets, before the page's scripts run, a stand-in for window.print: a Proxy of the page's own
+// print, so it has print's shape (no prototype, `new print()` is a TypeError, name "print", length 0) and reads as
+// native code ("function () { [native code] }": V8 names no Proxy; Function.prototype.toString is left alone, as a
+// changed one is a signal on every page of its own). Shown is Dew's own word for the page (`dewShown()`, from DewBrowser
+// setVisible, "dew.shown"), else Chromium's visibilityState. A shown page prints at once, as before. A hidden one's
+// request is held, one per document, until the page is shown (`onShown`, or visibilitychange); a held request goes with
+// its document: navigated away, closed, or put in the back-forward cache (pagehide). While one is held, window.print()
+// returns at once rather than when the preview closes; beforeprint / afterprint fire when it prints. A call with
+// another `this` goes to print as is (its "Illegal invocation"). The originals are taken here, so a page changing them
+// later changes nothing. Compiled without a script name: a beforeprint handler's stack shows "<anonymous>" frames for
+// it, not a Dew address.
+const char kPrintHold[] = R"JS((function (dewShown, onShown) {
+  const win = window, doc = document, original = win.print, later = win.setTimeout;
+  if (typeof original !== 'function') return null;
+  const apply = Reflect.apply;
+  const add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
+  const state = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState').get;
+  const visible = () => {
+    const shown = dewShown();
+    return shown === null ? apply(state, doc, []) === 'visible' : shown;
+  };
+  let held = false;
+  // The held print goes ahead in a task of its own, as the page's own call would: never inside the helper's message
+  // handler ("dew.shown"), where print's wait on the preview aborted the renderer (no V8 handle scope).
+  const onVisible = () => {
+    if (held && visible()) {
+      stop();
+      apply(later, win, [() => apply(original, win, []), 0]);
+    }
+  };
+  const stop = () => {
+    held = false;
+    onShown(null);
+    apply(remove, win, ['visibilitychange', onVisible, true]);
+    apply(remove, win, ['pagehide', stop, true]);
+  };
+  const print = new Proxy(original, {
+    apply(target, self, args) {
+      if (self !== undefined && self !== null && self !== win) return apply(target, self, args);
+      if (visible()) return apply(target, win, []);
+      if (!held) {
+        held = true;
+        onShown(onVisible);
+        apply(add, win, ['visibilitychange', onVisible, true]);
+        apply(add, win, ['pagehide', stop, true]);
+      }
+      return undefined;
+    },
+  });
+  return print;
+}))JS";
+
+// A native function the print hold calls (`dewShown`, `onShown`).
+class PrintHoldNative : public CefV8Handler {
+ public:
+  using Fn = std::function<CefRefPtr<CefV8Value>(const CefV8ValueList&)>;
+  explicit PrintHoldNative(Fn fn) : fn_(std::move(fn)) {}
+  bool Execute(const CefString&, CefRefPtr<CefV8Value>, const CefV8ValueList& arguments, CefRefPtr<CefV8Value>& retval,
+               CefString&) override {
+    retval = fn_(arguments);
+    if (!retval) {
+      retval = CefV8Value::CreateUndefined();
+    }
+    return true;
+  }
+
+ private:
+  Fn fn_;
+  IMPLEMENT_REFCOUNTING(PrintHoldNative);
+};
 
 // Tracks media elements through capture-phase listeners (no prototype patching). Reports
 // "<audible><hasVideo><inPiP><protectedVideo>" when it changes. WebAudio-only sound is not detected (documented gap).
@@ -1192,11 +1268,22 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         d.popup_target_tab = extra_info->GetInt("popupTargetTab");
         d.popup_target_window = extra_info->GetInt("popupTargetWindow");
       }
+      if (extra_info->HasKey("shown") && d.shown < 0) {
+        d.shown = extra_info->GetBool("shown") ? 1 : 0;  // a later "dew.shown" here is newer
+      }
       if (extra_info->HasKey("popupTargetPrivate")) {
         d.popup_target_private = extra_info->GetBool("popupTargetPrivate");
         d.popup_target_url = extra_info->GetString("popupTargetURL").ToString();
         d.popup_target_title = extra_info->GetString("popupTargetTitle").ToString();
       }
+    }
+  }
+
+  void OnContextReleased(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
+    // A print held in that document goes with it (kPrintHold).
+    auto it = frame ? print_holds_.find(frame->GetIdentifier().ToString()) : print_holds_.end();
+    if (it != print_holds_.end() && it->second.context->IsSame(context)) {
+      print_holds_.erase(it);
     }
   }
 
@@ -1239,6 +1326,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
 
     if (is_web || IsBlankFrameOfWebPage(frame)) {
       RunWithFunction(context, kEditObserver, CefV8Value::CreateFunction("edited", bridge));
+    }
+    if (is_web || IsBlankFrameOfWebPage(frame)) {
+      InstallPrintHold(browser, frame, context);
     }
     if (is_web) {
       RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
@@ -1329,6 +1419,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       return true;
     }
+    if (name == kMsgShown) {
+      browsers_[browser->GetIdentifier()].shown = message->GetArgumentList()->GetBool(0) ? 1 : 0;
+      if (frame && message->GetArgumentList()->GetBool(0)) {
+        PageShownChanged(frame);
+      }
+      return true;
+    }
     if (name == kMsgPopupTarget) {
       BrowserData& d = browsers_[browser->GetIdentifier()];
       d.popup_target_tab = message->GetArgumentList()->GetInt(0);
@@ -1416,6 +1513,53 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return false;
   }
 
+  void InstallPrintHold(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    CefRefPtr<CefV8Value> factory;
+    CefRefPtr<CefV8Exception> exc;
+    if (!context->Eval(kPrintHold, "", 1, factory, exc) || !factory || !factory->IsFunction()) {
+      return;
+    }
+    const int id = browser->GetIdentifier();
+    const std::string key = frame->GetIdentifier().ToString();
+    CefRefPtr<CefV8Value> dew_shown = CefV8Value::CreateFunction("shown", new PrintHoldNative([this, id](const CefV8ValueList&) {
+      auto it = browsers_.find(id);
+      const int shown = it != browsers_.end() ? it->second.shown : -1;
+      return shown < 0 ? CefV8Value::CreateNull() : CefV8Value::CreateBool(shown == 1);
+    }));
+    // No context kept by the function itself (it lives in that context): the one current when it's called.
+    CefRefPtr<CefV8Value> on_shown = CefV8Value::CreateFunction("onShown", new PrintHoldNative([this, key](const CefV8ValueList& args) {
+      CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
+      if (current && !args.empty() && args[0] && args[0]->IsFunction()) {
+        print_holds_[key] = PrintHoldWait{current, args[0]};
+      } else if (current) {
+        auto it = print_holds_.find(key);
+        if (it != print_holds_.end() && it->second.context->IsSame(current)) {
+          print_holds_.erase(it);
+        }
+      }
+      return CefV8Value::CreateUndefined();
+    }));
+    CefRefPtr<CefV8Value> print = factory->ExecuteFunction(nullptr, {dew_shown, on_shown});
+    if (print && print->IsFunction()) {
+      context->GetGlobal()->SetValue("print", print, V8_PROPERTY_ATTRIBUTE_NONE);
+    }
+  }
+
+  // "dew.shown" for `frame`: a print held there (its current document's) goes ahead once the page is shown.
+  void PageShownChanged(CefRefPtr<CefFrame> frame) {
+    auto it = print_holds_.find(frame->GetIdentifier().ToString());
+    if (it == print_holds_.end()) {
+      return;
+    }
+    PrintHoldWait wait = it->second;
+    if (!wait.context->IsValid() || !wait.context->Enter()) {
+      print_holds_.erase(it);
+      return;
+    }
+    wait.release->ExecuteFunction(nullptr, {});
+    wait.context->Exit();
+  }
+
   static void RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn) {
     CefRefPtr<CefV8Value> f;
     CefRefPtr<CefV8Exception> exc;
@@ -1431,6 +1575,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     int waiting = -1;
   };
   std::map<int, BrowserData> browsers_;
+  // Per frame, a print held in its document (kPrintHold): that document's context and the function to call once shown.
+  struct PrintHoldWait {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> release;
+  };
+  std::map<std::string, PrintHoldWait> print_holds_;
   std::map<std::string, MainContent> content_;
   std::map<int, std::string> main_frames_;  // browser id → its main frame here
   std::map<int, int> browser_objects_;      // browser id → its live browser objects here (data goes with the last)

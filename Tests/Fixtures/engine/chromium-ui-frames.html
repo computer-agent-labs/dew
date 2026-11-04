@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Frames that print</title></head>
+<body>
+<!-- A same-origin frame and one from another site (the `alt` origin): each prints itself while the page is hidden. -->
+<iframe id="same" src="print-frame.html" width="300" height="120"></iframe>
+<iframe id="cross" width="300" height="120"></iframe>
+<script>
+  // A frame's beforeprint, counted in the title (same-origin: called directly; another site's: by postMessage).
+  let framePrints = 0;
+  window.countFramePrint = () => { document.title = 'frame beforeprint ' + (++framePrints); };
+  addEventListener('message', e => { if (e.data === 'beforeprint') countFramePrint(); });
+  const alt = new URLSearchParams(location.search).get('alt');
+  if (alt) document.getElementById('cross').src = alt;
+</script>
+</body></html>

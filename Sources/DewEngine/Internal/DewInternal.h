@@ -39,6 +39,7 @@
 #define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
 #define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation, renderer pid] once that document reached DOMContentLoaded
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
+#define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
@@ -193,6 +194,8 @@ void DewForgetProfileExtensionStates(void);
 - (BOOL)shutdownStepQuiescent;
 /// Final shutdown step: CefShutdown (skipped with a log line if Chromium objects are still alive).
 - (void)shutdownFinish;
+/// Dew's values of the Chromium UI prefs again, in every loaded profile (their observers call it).
+- (void)applyChromiumUIOffToLoadedProfiles;
 @property(nonatomic, readonly) DewEngineSettings* settings;
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 /// Like -requestContextForKind:profileID: but never creates an incognito context (nullptr when it has no browser):
@@ -403,6 +406,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// A person clicked the page or pressed a key for it (DewEngineApplication, the keyboard handler).
 - (void)notePersonInput;
 - (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;
+/// Tells `frame` (each frame when nil) whether Dew shows the page, for the renderer's print hold.
+- (void)sendShownStateToFrame:(CefRefPtr<CefFrame>)frame;
 - (DewOpenDecision)onBeforePopupURL:(NSURL* _Nullable)url
                        disposition:(DewDisposition)disposition
                           features:(DewPopupFeatures*)features

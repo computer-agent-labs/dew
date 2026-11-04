@@ -5,6 +5,8 @@
 #import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <atomic>
+#include <algorithm>
+#include <vector>
 #include <libproc.h>
 #include <os/lock.h>
 #include <sys/proc.h>
@@ -305,7 +307,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // GlicActorUi (default-on in 154) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
     // for Chrome-style BrowserViews in frameless CefWindows (browser-process SIGSEGV at creation). Glic is
     // Google-only UI we never host.
-    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic";
+    // FedCm: no Chrome account chooser for "Sign in with Google" and the like; sites fall back to their popup or
+    // redirect sign-in, as in browsers without FedCM.
+    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm";
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");
@@ -327,6 +331,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
                      "audio_input_device_manager=1,media_stream_ui_proxy=1,media_access_query=1");
     }
     command_line->AppendSwitch("no-default-browser-check");
+    // An extension using chrome.debugger (the Claude extension) adds no "started debugging this browser" infobar to
+    // the page. (Chrome's print preview stays on purpose, tab-modal over the page that prints.)
+    command_line->AppendSwitch("silent-debugger-extension-api");
     if (settings_.accountProfile) {
       // Each account's profiles are made by the engine (`requestContextForKind:`). Chromium itself starts with `Default`,
       // no one's, never the profile Local State last saw in front (`profile.last_used`, `last_active_profiles`), which
@@ -349,7 +356,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Chrome's page buttons that ask for a permission (<usermedia>, <camera>, <microphone>, <geolocation>; on by
     // default in 154, Google Meet uses <usermedia>) need Chrome's own prompt: an Allow through the CEF prompt aborts
     // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
-    std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement";
+    // FedCm: also the page-side API (IdentityCredential, navigator.credentials.get({identity})), so sites see no FedCM.
+    std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement,FedCm";
     // An extension's process runs at user-blocking priority while any of its workers runs (Chromium's
     // ExtensionServiceWorkerVoter, off by default in 154). Without it Chromium's process priority policy leaves an
     // extension's process at the lowest (background) priority while none of its pages shows,
@@ -573,6 +581,15 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 }
 }  // namespace
 
+// CefRegistrations of one profile's preference observers (dropped with the profile).
+@interface DewPrefRegistrations : NSObject {
+ @public
+  std::vector<CefRefPtr<CefRegistration>> registrations;
+}
+@end
+@implementation DewPrefRegistrations
+@end
+
 @implementation DewEngineCore {
   DewEngineSettings* _settings;
   CefRefPtr<dew::App> _app;
@@ -627,6 +644,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   double _switchQuiescentSinceMs;
   BOOL _switchForcedWindowClose;
   NSArray<DewExtensionInfo*>* _extensions;
+  NSMutableDictionary<NSString*, DewPrefRegistrations*>* _chromiumUIWatches;  // readiness key → UI pref observers
 }
 
 + (DewEngineCore*)current {
@@ -1062,6 +1080,7 @@ void DewActivateApp(void) {
       return;
     }
     NSString* readyKey = it->second.readyKey;
+    [s forgetChromiumUIWatch:readyKey];
     s->_incognitoContexts.erase(it);
     s->_incognitoReleased++;
     [s->_initializedContextKeys removeObject:readyKey];
@@ -1175,10 +1194,101 @@ static NSMutableDictionary<NSNumber*, NSNumber*>* g_defaultContentSettings = nil
 static BOOL g_globalContextReady = NO;
 static cef_color_variant_t g_colorScheme = CEF_COLOR_VARIANT_SYSTEM;
 
+// Chrome's own features that duplicate Dew's, and whose UI a person would have to answer, are off in every profile
+// (prefs of Chromium 154). Dew's password manager is its own page script and native UI, not Chrome's, so it fills and
+// saves as before. Chrome's: the "Save password?" and update bubbles, auto sign-in and its "Change your password" leak
+// warning (which also sends credential hashes to Google); the address and card dropdowns and "Save card?"; the Translate
+// bubble. `credentials_enable_service` only stops Chrome offering to
+// save: logins Chrome saved before still fill and show in its dropdown (no pref turns that off). A value an extension
+// controls (a password manager turning Chrome's saving off) or a policy sets can't be changed: it is left as it is, and
+// Dew's value is written once it no longer is (the prefs are watched, `-watchChromiumUIOf:key:`).
+static const char* const kChromiumUIOffPrefs[] = {
+    "credentials_enable_service",            // Chrome offering to save: save / update bubbles, generation (not fill)
+    "credentials_enable_autosignin",         // Chrome's auto sign-in ("Signing in as …")
+    "profile.password_manager_leak_detection",  // "Change your password" after a sign-in Google finds in a breach
+    "autofill.profile_enabled",              // addresses and the dropdown of earlier entries under text fields
+    "autofill.credit_card_enabled",          // cards: the dropdown, "Save card?" and its other payment bubbles
+    "translate.enabled",                     // "Translate this page?"
+};
+
+static NSArray<NSString*>* ChromiumUIOffPrefNames() {
+  NSMutableArray* names = [NSMutableArray array];
+  for (const char* name : kChromiumUIOffPrefs) {
+    [names addObject:@(name)];
+  }
+  return names;
+}
+
+// Tests only (`-setChromiumPreferenceForTesting:…exempt:YES`): profiles where Chrome's own UI is left on, for the
+// self-tests' positive controls (a save bubble, a Translate bubble). Empty in the app.
+static std::vector<CefRefPtr<CefRequestContext>> g_chromiumUIExempt;
+
+static BOOL ChromiumUIExempt(CefRefPtr<CefRequestContext> context) {
+  for (const auto& c : g_chromiumUIExempt) {
+    if (c->IsSame(context)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+static void ApplyChromiumUIOff(CefRefPtr<CefRequestContext> context) {
+  if (!context || ChromiumUIExempt(context)) {
+    return;
+  }
+  auto set = [&](const char* name, bool wanted) {
+    if (!context->HasPreference(name)) {
+      dew::Log("chromium ui off: %s not registered in this Chromium", name);
+      return;
+    }
+    CefRefPtr<CefValue> current = context->GetPreference(name);
+    if (current && current->GetType() == VTYPE_BOOL && current->GetBool() == wanted) {
+      return;
+    }
+    if (!context->CanSetPreference(name)) {
+      dew::Log("chromium ui off: %s is managed (policy or extension); left as it is", name);
+      return;
+    }
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetBool(wanted);
+    CefString error;
+    if (!context->SetPreference(name, value, error)) {
+      dew::Log("chromium ui off: %s not set (%s)", name, error.ToString().c_str());
+    }
+  };
+  for (const char* name : kChromiumUIOffPrefs) {
+    set(name, false);
+  }
+}
+
+// A value of one of these prefs changing (an extension that controlled it uninstalled or disabled, a policy gone,
+// anything writing it) is answered with Dew's own again, on the next turn: setting a preference from inside its change
+// notification aborts Chromium. Without it, uninstalling a password manager that had turned Chrome's saving off through
+// `chrome.privacy` brought Chrome's bubbles back until the next launch.
+static BOOL g_chromiumUIReapplyPending = NO;
+
+class ChromiumUIObserver : public CefPreferenceObserver {
+ public:
+  void OnPreferenceChanged(const CefString&) override {
+    if (g_chromiumUIReapplyPending) {
+      return;
+    }
+    g_chromiumUIReapplyPending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      g_chromiumUIReapplyPending = NO;
+      [[DewEngineCore current] applyChromiumUIOffToLoadedProfiles];
+    });
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(ChromiumUIObserver);
+};
+
 static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL incognito) {
   if (!context) {
     return;
   }
+  ApplyChromiumUIOff(context);
   context->SetChromeColorScheme(g_colorScheme, 0);
   if (g_thirdPartyCookiesAllowed) {
     // Chrome's "Block third-party cookies" (CookieControlsMode: 0 = allow, 1 = block third-party).
@@ -1198,21 +1308,71 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
 }
 
-- (void)applyProfileSettingsToLoadedProfiles {
+- (void)forEachLoadedProfile:(void (^)(CefRefPtr<CefRequestContext> context, BOOL incognito))block {
   if (g_globalContextReady) {
-    ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
+    block(CefRequestContext::GetGlobalContext(), NO);
   }
   if (_accountContext && [_initializedContextKeys containsObject:_accountContextKey]) {
-    ApplyProfileSettings(_accountContext, NO);
+    block(_accountContext, NO);
   }
   for (const auto& it : _contexts) {
     if ([_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIsolated, dew::ToNS(it.first))]) {
-      ApplyProfileSettings(it.second, NO);
+      block(it.second, NO);
     }
   }
   for (const auto& it : _incognitoContexts) {
     if ([_initializedContextKeys containsObject:it.second.readyKey]) {
-      ApplyProfileSettings(it.second.context, YES);
+      block(it.second.context, YES);
+    }
+  }
+}
+
+- (void)applyProfileSettingsToLoadedProfiles {
+  [self forEachLoadedProfile:^(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+    ApplyProfileSettings(context, incognito);
+  }];
+}
+
+- (void)applyChromiumUIOffToLoadedProfiles {
+  if (_shutDown) {
+    return;
+  }
+  [self forEachLoadedProfile:^(CefRefPtr<CefRequestContext> context, BOOL) {
+    ApplyChromiumUIOff(context);
+  }];
+}
+
+/// Watches the Chromium UI prefs of a loaded profile (`key`: its readiness key, "global" for Chromium's global
+/// profile); the registrations go with the profile (`-forgetChromiumUIWatch:`), before its context is let go.
+- (void)watchChromiumUIOf:(CefRefPtr<CefRequestContext>)context key:(NSString*)key {
+  if (!context || !key || _chromiumUIWatches[key]) {
+    return;
+  }
+  if (!_chromiumUIWatches) {
+    _chromiumUIWatches = [NSMutableDictionary dictionary];
+  }
+  DewPrefRegistrations* regs = [DewPrefRegistrations new];
+  CefRefPtr<ChromiumUIObserver> observer = new ChromiumUIObserver();
+  for (NSString* name in ChromiumUIOffPrefNames()) {
+    if (CefRefPtr<CefRegistration> r = context->AddPreferenceObserver(name.UTF8String, observer)) {
+      regs->registrations.push_back(r);
+    }
+  }
+  _chromiumUIWatches[key] = regs;
+}
+
+- (void)forgetChromiumUIWatch:(nullable NSString*)key {
+  if (key) {
+    [_chromiumUIWatches removeObjectForKey:key];
+  } else {
+    [_chromiumUIWatches removeAllObjects];
+  }
+}
+
+- (void)forgetChromiumUIWatchesExceptGlobal {
+  for (NSString* key in _chromiumUIWatches.allKeys) {
+    if (![key isEqualToString:@"global"]) {
+      [_chromiumUIWatches removeObjectForKey:key];
     }
   }
 }
@@ -1254,6 +1414,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
   g_globalContextReady = YES;
   ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
+  [self watchChromiumUIOf:CefRequestContext::GetGlobalContext() key:@"global"];
   ApplyEnergySaver();
   if (!g_energySaverRegistration) {
     if (CefRefPtr<CefPreferenceManager> prefs = CefPreferenceManager::GetGlobalPreferenceManager()) {
@@ -1290,6 +1451,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     auto it = _contexts.find(dew::ToStd([key substringFromIndex:9]));
     if (it != _contexts.end()) {
       ApplyProfileSettings(it->second, NO);
+      [self watchChromiumUIOf:it->second key:key];
     }
   } else if ([key hasPrefix:@"account#"]) {
     if (![key isEqualToString:_accountContextKey]) {
@@ -1297,12 +1459,14 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     }
     [_initializedContextKeys addObject:key];
     ApplyProfileSettings(_accountContext, NO);
+    [self watchChromiumUIOf:_accountContext key:key];
   } else if ([key hasPrefix:@"incognito:"]) {
     BOOL live = NO;
     for (const auto& it : _incognitoContexts) {
       if ([it.second.readyKey isEqualToString:key]) {
         live = YES;
         ApplyProfileSettings(it.second.context, YES);
+        [self watchChromiumUIOf:it.second.context key:key];
       }
     }
     if (!live) {
@@ -1369,6 +1533,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     }
     [_initializedContextKeys addObject:readyKey];
     ApplyProfileSettings(context, YES);
+    [self watchChromiumUIOf:context key:readyKey];
     dew::Log("unknown off-the-record context adopted as incognito %s", adopted.UTF8String);
     *profileID = adopted;
     return DewProfileKindIncognito;
@@ -1409,7 +1574,11 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
                        if (!s || browser.isClosed || s->_quitting || s->_shutDown) {
                          return;
                        }
-                       [browser createWithURL:url extraInfo:[s makeExtraInfo]];
+                       CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
+                       if (info) {
+                         info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
+                       }
+                       [browser createWithURL:url extraInfo:info];
                      }];
   return browser;
 }
@@ -2455,6 +2624,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   const size_t let = _contexts.size() + _incognitoContexts.size() + (_accountContext ? 1 : 0);
   _accountContext = nullptr;
   _accountContextKey = nil;
+  [self forgetChromiumUIWatchesExceptGlobal];
   _contexts.clear();
   _incognitoContexts.clear();
   [_initializedContextKeys removeAllObjects];
@@ -2479,6 +2649,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
     dew::Log("opening account profile %s: dropped %zu contexts made while none was open", name.UTF8String, stale);
     _accountContext = nullptr;
     _accountContextKey = nil;
+    [self forgetChromiumUIWatchesExceptGlobal];
     _contexts.clear();
     _incognitoContexts.clear();
     [_initializedContextKeys removeAllObjects];
@@ -2602,6 +2773,8 @@ class DewNetworkServiceExitWatch {
     _powerStateObserver = nil;
   }
   g_energySaverRegistration = nullptr;
+  [self forgetChromiumUIWatch:nil];
+  g_chromiumUIExempt.clear();
   const double t0 = dew::NowMs();
   const size_t liveBrowsers = dew::LiveBrowserCount();
   const size_t liveGhosts = dew::LiveGhostWindowCount();
@@ -2664,6 +2837,57 @@ static NSInteger DewOpenFileDescriptors() {
 static NSInteger DewFileDescriptorLimit() {
   struct rlimit rl;
   return getrlimit(RLIMIT_NOFILE, &rl) == 0 ? (NSInteger)rl.rlim_cur : -1;
+}
+
+- (NSDictionary<NSString*, id>*)chromiumUIPreferencesForProfile:(DewProfileKind)kind profileID:(NSString*)profileID {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  NSString* key = nil;
+  if (kind == DewProfileKindIncognito) {
+    auto it = _incognitoContexts.find(dew::ToStd(profileID ?: @"default"));
+    key = it != _incognitoContexts.end() ? it->second.readyKey : nil;
+  }
+  if (!context || (kind == DewProfileKindIncognito && ![_initializedContextKeys containsObject:key])) {
+    return @{};
+  }
+  NSMutableDictionary* out = [NSMutableDictionary dictionary];
+  for (NSString* name in ChromiumUIOffPrefNames()) {
+    CefRefPtr<CefValue> v = context->HasPreference(name.UTF8String) ? context->GetPreference(name.UTF8String) : nullptr;
+    out[name] = v && v->GetType() == VTYPE_BOOL ? @(v->GetBool()) : (id)NSNull.null;
+  }
+  return out;
+}
+
+- (BOOL)setChromiumPreferenceForTesting:(NSString*)name
+                                  value:(BOOL)value
+                                profile:(DewProfileKind)kind
+                              profileID:(NSString*)profileID
+                                 exempt:(BOOL)exempt {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  if (!context) {
+    return NO;
+  }
+  if (exempt && !ChromiumUIExempt(context)) {
+    g_chromiumUIExempt.push_back(context);
+  } else if (!exempt) {
+    g_chromiumUIExempt.erase(std::remove_if(g_chromiumUIExempt.begin(), g_chromiumUIExempt.end(),
+                                            [&](const CefRefPtr<CefRequestContext>& c) { return c->IsSame(context); }),
+                             g_chromiumUIExempt.end());
+  }
+  CefRefPtr<CefValue> v = CefValue::Create();
+  v->SetBool(value);
+  CefString error;
+  const bool ok = context->SetPreference(name.UTF8String, v, error);
+  dew::Log("test: %s = %d in %s (exempt %d): %s", name.UTF8String, value, DewProfileContextKey(kind, profileID).UTF8String,
+          exempt, ok ? "set" : error.ToString().c_str());
+  return ok;
+}
+
++ (NSString*)chromiumSwitchValue:(NSString*)name {
+  CefRefPtr<CefCommandLine> cl = CefCommandLine::GetGlobalCommandLine();
+  if (!cl || !cl->HasSwitch(name.UTF8String)) {
+    return nil;
+  }
+  return dew::ToNS(cl->GetSwitchValue(name.UTF8String).ToString());
 }
 
 - (NSDictionary<NSString*, id>*)debugInfo {

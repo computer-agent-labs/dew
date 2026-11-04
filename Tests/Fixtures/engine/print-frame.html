@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Print frame</title></head>
+<body>
+<p>A frame that prints itself when its page asks (postMessage "print"), and tells the page when it starts printing.</p>
+<script>
+  addEventListener('message', e => { if (e.data === 'print') print(); });
+  addEventListener('beforeprint', () => {
+    try { parent.countFramePrint(); } catch (e) { parent.postMessage('beforeprint', '*'); }
+  });
+</script>
+</body></html>

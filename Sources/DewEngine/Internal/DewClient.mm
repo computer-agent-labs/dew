@@ -1238,6 +1238,12 @@ void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> 
   if (engine && frame) {
     [engine sendUserScriptsToFrame:frame];
   }
+  // And whether Dew shows the page: a renderer that came after the browser's creation (another site, a frame of its
+  // own) has only this.
+  DewBrowser* b = Resolve(browser);
+  if (b && frame) {
+    [b sendShownStateToFrame:frame];
+  }
 }
 
 void Client::OnFrameDetached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {

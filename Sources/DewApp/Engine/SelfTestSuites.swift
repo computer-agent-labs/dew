@@ -803,6 +803,300 @@ extension SelfTestRunner {
     } else {
       envBlocked("key-predispatch-swallow", "host window not key")
     }
+
+    await chromiumUIOffChecks()
+  }
+
+  /// Chromium's own UI a person would have to answer stays off. The switches are on the browser's command line;
+  /// pages see no FedCM (no account chooser can open). Chrome's save-password bubble shows in a scratch profile where the
+  /// test turns it back on (the positive control) and not in the shared one. Printing is Chrome's print preview (an
+  /// allowed exception), held while the page that asks isn't shown. The prefs per profile are checked in `profiles`.
+  func chromiumUIOffChecks() async {
+    let disabled = DewEngineBootstrap.chromiumSwitch("disable-features") ?? ""
+    let blinkDisabled = DewEngineBootstrap.chromiumSwitch("disable-blink-features") ?? ""
+    let silentDebugger = DewEngineBootstrap.chromiumSwitch("silent-debugger-extension-api")
+    check("chromium-ui-switches",
+          silentDebugger != nil && disabled.split(separator: ",").contains("FedCm") && blinkDisabled.split(separator: ",").contains("FedCm"),
+          "silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) disable-blink-features=\(blinkDisabled)")
+
+    let t = await openTab(fixture("chromium-ui.html"))
+    let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login].join(',')") ?? "nil"
+    // Without FedCM the identity member is unknown and the request ends at once; with it, Chrome would fetch the
+    // config (missing here) and could show its chooser.
+    _ = await eval(t.handle, "window.fedcmResult = 'pending'; runFedCm(); true", gesture: true)
+    let fedcm = await evalWait(t.handle, "window.fedcmResult !== 'pending'", equals: "true", timeout: 5) == "true"
+    let fedcmResult = await eval(t.handle, "window.fedcmResult") ?? "nil"
+    check("fedcm-off", api == "\"undefined,undefined,undefined\"" && fedcm, "api=\(api) result=\(fedcmResult)")
+
+    await chromeBubbleChecks()
+    await printChecks(t)
+    t.handle.close(force: true)
+  }
+
+  // MARK: Helpers
+
+  /// Visible Chromium widget windows (bubbles, dropdowns, dialogs).
+  func visibleChromiumWidgets() -> [NSWindow] {
+    NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidget") }
+  }
+
+  /// The Chromium widget windows that show (new, visible) while `body` runs and for `linger` seconds after it, with
+  /// their accessible text.
+  func widgetsShown(linger: TimeInterval, _ body: () async -> Void) async -> [NSWindow] {
+    final class Seen { var windows: [ObjectIdentifier: NSWindow] = [:] }
+    let before = Set(visibleChromiumWidgets().map(ObjectIdentifier.init))
+    let seen = Seen()
+    let watcher = Task { @MainActor in
+      while !Task.isCancelled {
+        for w in self.visibleChromiumWidgets() where !before.contains(ObjectIdentifier(w)) { seen.windows[ObjectIdentifier(w)] = w }
+        try? await Task.sleep(for: .milliseconds(20))
+      }
+    }
+    await body()
+    await sleepSeconds(linger)
+    watcher.cancel()
+    return Array(seen.windows.values)
+  }
+
+  /// Accessible elements of a window, depth first (Views windows expose their buttons and labels this way; the
+  /// NSAccessibility protocol through dynamic lookup, as the engine's own dialog presser does in Objective-C).
+  func axElements(_ root: AnyObject, depth: Int = 0) -> [AnyObject] {
+    guard depth < 30 else { return [] }
+    var out: [AnyObject] = [root]
+    let children = (root.accessibilityChildren?() ?? nil) ?? []
+    for c in children { out += axElements(c as AnyObject, depth: depth + 1) }
+    return out
+  }
+
+  func axText(_ e: AnyObject) -> String {
+    let parts: [String?] = [e.accessibilityTitle?() ?? nil, e.accessibilityLabel?() ?? nil]
+    return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "/")
+  }
+
+  func axIsButton(_ e: AnyObject) -> Bool { (e.accessibilityRole?() ?? nil) == .button }
+
+  func describe(_ windows: [NSWindow]) -> String {
+    windows.map { w in
+      let texts = axElements(w).map(axText).filter { !$0.isEmpty }
+      return "\(w.className) \(Int(w.frame.width))x\(Int(w.frame.height)) [\(texts.prefix(8).joined(separator: ", "))]"
+    }.joined(separator: "; ")
+  }
+
+  /// Types into the page's focused field as a person would (CDP Input.insertText: trusted input, no key window needed).
+  func typeInto(_ h: any BrowserHandle, selector: String, _ text: String) async {
+    _ = await eval(h, "document.querySelector('\(selector)').focus(); true", gesture: true)
+    let params = String(data: try! JSONSerialization.data(withJSONObject: ["text": text]), encoding: .utf8)!
+    _ = await DewEngineBootstrap.devTools(h, method: "Input.insertText", params: params)
+  }
+
+  /// Signs in on `chrome-login.html` (typed username and password, then a real form submission to another page).
+  func submitLogin(_ h: any BrowserHandle, user: String, password: String) async -> String {
+    await typeInto(h, selector: "#u", user)
+    await typeInto(h, selector: "#p", password)
+    let typed = await eval(h, "[document.querySelector('#u').value.length, document.querySelector('#p').value.length].join(',')") ?? "nil"
+    _ = await eval(h, "document.querySelector('#login').requestSubmit(); true", gesture: true)
+    _ = await waitUntil(5) { h.state.url?.lastPathComponent == "basic2.html" && !h.state.isLoading }
+    return "typed=\(typed) landed=\(h.state.url?.lastPathComponent ?? "nil")"
+  }
+
+  /// Chrome's "Save password?" bubble. It is first turned back on in a scratch separate-cookies profile (exempt from
+  /// Dew's values), where it must show: otherwise its absence in the shared profile proves nothing and the check is ENV.
+  /// Then the same sign-in in the shared profile, with Dew's values, shows nothing. The saved login is used once more:
+  /// with Chrome's saving off again in the scratch profile, does Chrome still fill what it saved (a finding, in the
+  /// notes)? Translate has no such check: with `translate.enabled` on, a French page showed no bubble in this engine
+  /// either (2026-11-04), so its absence proves nothing; the pref is checked in `profiles`.
+  func chromeBubbleChecks() async {
+    let scratch = ProfileKind.isolated(id: "dew-chromium-ui-on-\(UUID().uuidString.prefix(8))")
+    let warm = harness.newTab(url: fixture("basic.html?scratch=1"), profile: scratch)
+    _ = await waitLoaded(warm.handle)
+    let on1 = DewEngineBootstrap.setChromiumPreference(engine, "credentials_enable_service", true, profile: scratch, exempt: true)
+    warm.handle.close(force: true)
+    let password = "dew-\(UUID().uuidString.prefix(8))"
+
+    // Save password: control, then Dew's profile.
+    let c = harness.newTab(url: fixture("chrome-login.html"), profile: scratch)
+    _ = await waitLoaded(c.handle)
+    var controlLogin = ""
+    let controlSave = await widgetsShown(linger: 4) { controlLogin = await self.submitLogin(c.handle, user: "dew@example.com", password: password) }
+    let saveButton = controlSave.flatMap { axElements($0) }.first { e in axIsButton(e) && axText(e).localizedCaseInsensitiveContains("save") }
+    let pressed = (saveButton?.accessibilityPerformPress?() ?? false)
+    await sleepSeconds(1)
+    let s = harness.newTab(url: fixture("chrome-login.html"))
+    _ = await waitLoaded(s.handle)
+    var dewLogin = ""
+    let dewSave = await widgetsShown(linger: 4) { dewLogin = await self.submitLogin(s.handle, user: "dew@example.com", password: password) }
+    if controlSave.isEmpty {
+      envBlocked("no-chrome-save-password-bubble",
+                 "control: Chrome's saving on showed no bubble either (\(controlLogin), set=\(on1)); Dew's profile: \(describe(dewSave))")
+    } else {
+      check("no-chrome-save-password-bubble", dewSave.isEmpty,
+            "control (saving on) showed \(describe(controlSave)) after \(controlLogin); Dew's profile (\(dewLogin)): \(describe(dewSave))")
+    }
+    s.handle.close(force: true)
+
+    // Item: Chrome's saving off again in the scratch profile (Dew's values back, as in the app); the login Chrome saved
+    // above is offered or filled?
+    DewEngineBootstrap.setChromiumPreference(engine, "credentials_enable_service", false, profile: scratch, exempt: false)
+    _ = await waitUntil(3) { DewEngineBootstrap.chromiumUIPreferences(self.engine, profile: scratch)["credentials_enable_service"] == .some(false) }
+    let serviceNow = DewEngineBootstrap.chromiumUIPreferences(engine, profile: scratch)["credentials_enable_service"].map { "\($0.map(String.init) ?? "nil")" } ?? "missing"
+    c.handle.load(fixture("chrome-login.html?again=1"))
+    _ = await waitLoaded(c.handle)
+    var filled = "nil"
+    let dropdown = await widgetsShown(linger: 3) {
+      await sleepSeconds(1.5)
+      filled = await self.eval(c.handle, "[':autofill', ':-webkit-autofill'].map(p => { try { return document.querySelector('#u').matches(p) + '/' + document.querySelector('#p').matches(p) } catch (e) { return 'n/a' } }).join(' ')") ?? "nil"
+      // A click into the username field, as a person's (CDP mouse events are trusted).
+      let r = await self.eval(c.handle, "JSON.stringify((() => { const b = document.querySelector('#u').getBoundingClientRect(); return [b.x + 10, b.y + b.height / 2]; })())") ?? "[0,0]"
+      let xy = (try? JSONSerialization.jsonObject(with: Data((r.trimmingCharacters(in: CharacterSet(charactersIn: "\"")).replacingOccurrences(of: "\\\"", with: "\"")).utf8))) as? [Double] ?? [0, 0]
+      for type in ["mousePressed", "mouseReleased"] {
+        let p = "{\"type\":\"\(type)\",\"x\":\(xy[0]),\"y\":\(xy.count > 1 ? xy[1] : 0),\"button\":\"left\",\"clickCount\":1}"
+        _ = await DewEngineBootstrap.devTools(c.handle, method: "Input.dispatchMouseEvent", params: p)
+      }
+    }
+    let finding = "chrome-saved-login-with-saving-off: saved via Chrome's bubble=\(pressed) (\(saveButton.map(axText) ?? "no Save button")); credentials_enable_service now \(serviceNow); field autofill state [u/p] \(filled); after a click into the field: \(dropdown.isEmpty ? "no Chromium window" : describe(dropdown))"
+    notes.append(finding)
+    progress("NOTE \(finding)")
+    c.handle.close(force: true)
+
+    await engine.deleteProfileData(scratch)
+  }
+
+  /// macOS modal sessions (a print panel) that start while `body` runs and for `seconds` after it; each is ended at once
+  /// (from a run-loop timer: a modal session started inside a main-queue job holds Swift tasks until it ends), so a
+  /// failing check can't leave the suite waiting.
+  func modalsDuring(_ seconds: TimeInterval, _ body: () async -> Void) async -> [String] {
+    @MainActor final class Seen { var modals: [String] = []; var timer: Timer? }
+    let seen = Seen()
+    let t0 = Date()
+    let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+      MainActor.assumeIsolated {
+        if let m = NSApp.modalWindow {
+          seen.modals.append("\(m.className) \"\(m.title)\" at \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+          NSApp.abortModal()
+        }
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    RunLoop.main.add(timer, forMode: .modalPanel)
+    seen.timer = timer
+    await body()
+    await sleepSeconds(seconds)
+    _ = await waitUntil(10) { NSApp.modalWindow == nil }
+    seen.timer?.invalidate()
+    return seen.modals
+  }
+
+  /// Printing: Chrome's print preview, tab-modal over the page that prints; never a macOS panel. Seen from the
+  /// page: its `beforeprint`, which the fixtures count in their title (the browser sees a title while the page's script
+  /// waits on the preview). A page that isn't shown asking to print waits until it is shown: no beforeprint while
+  /// hidden, the preview once shown, and a held print goes with its document. A preview is closed by the tab going to
+  /// another page (or closing).
+  func printChecks(_ t: HarnessTab) async {
+    func printed(_ h: any BrowserHandle, _ prefix: String = "beforeprint") -> Int {
+      let title = h.state.title ?? ""
+      guard title.hasPrefix(prefix + " ") else { return 0 }
+      return Int(title.dropFirst(prefix.count + 1)) ?? 0
+    }
+    // Chrome's print preview open somewhere: its chrome://print target (DevTools Target.getTargets from a page).
+    func previewTargets(_ h: any BrowserHandle) async -> Int {
+      let (result, _) = await DewEngineBootstrap.devTools(h, method: "Target.getTargets", params: nil)
+      return (result ?? "").components(separatedBy: "chrome://print").count - 1
+    }
+    func closeTab(_ tab: HarnessTab) async {
+      harness.selectTab(t)  // the harness shows its last tab when the shown one closes
+      tab.handle.close(force: true)
+      _ = await waitUntil(5) { DewEngineBootstrap.isClosed(tab.handle) }
+    }
+
+    // ⌘P from Dew: Chrome's preview over the page, no macOS panel.
+    let page = harness.newTab(url: fixture("chromium-ui.html?print=app"))
+    _ = await waitLoaded(page.handle)
+    var appPreview = false
+    let appModals = await modalsDuring(1) {
+      page.handle.printPage()
+      appPreview = await waitUntil(8) { printed(page.handle) >= 1 }
+    }
+    check("print-opens-chrome-preview", appPreview && appModals.isEmpty,
+          "page title \"\(page.handle.state.title ?? "nil")\"; macOS modal sessions: \(appModals)")
+    await closeTab(page)
+
+    // A tab opened in the background and never shown (a receipt page opened in the background): its print() waits, the
+    // preview opens once the tab is shown.
+    let neverShown = harness.newTab(url: fixture("chromium-ui.html?never-shown=1"), select: false)
+    _ = await waitLoaded(neverShown.handle)
+    await sleepSeconds(1)
+    let neverShownState = await eval(neverShown.handle, "document.visibilityState") ?? "nil"
+    let neverShownModals = await modalsDuring(3) {
+      _ = await self.eval(neverShown.handle, "setTimeout(() => print(), 0); 'asked'", gesture: true)
+    }
+    check("print-held-never-shown",
+          harness.current !== neverShown && printed(neverShown.handle) == 0 && neverShownModals.isEmpty,
+          "never shown=\(harness.current !== neverShown); Chromium's visibilityState=\(neverShownState); title \"\(neverShown.handle.state.title ?? "nil")\"; macOS modal sessions: \(neverShownModals)")
+    harness.selectTab(neverShown)
+    let neverShownPreview = await waitUntil(8) { printed(neverShown.handle) >= 1 }
+    check("print-held-never-shown-previews-once-shown", neverShownPreview, "title \"\(neverShown.handle.state.title ?? "nil")\"")
+    await closeTab(neverShown)
+
+    // A page that was shown, then another page shown in its place (the usual background tab): the same.
+    let hidden = harness.newTab(url: fixture("chromium-ui.html?hidden=1"))
+    _ = await waitLoaded(hidden.handle)
+    harness.selectTab(t)
+    let hiddenState = await evalWait(hidden.handle, "document.visibilityState", equals: "\"hidden\"", timeout: 5) ?? "nil"
+    _ = await eval(hidden.handle, "setTimeout(() => print(), 0); 'asked'", gesture: true)
+    await sleepSeconds(3)
+    check("print-held-while-hidden", hiddenState == "\"hidden\"" && printed(hidden.handle) == 0,
+          "page \(hiddenState); title \"\(hidden.handle.state.title ?? "nil")\"")
+    harness.selectTab(hidden)
+    let hiddenPreview = await waitUntil(8) { printed(hidden.handle) >= 1 }
+    check("print-held-previews-once-shown", hiddenPreview, "title \"\(hidden.handle.state.title ?? "nil")\"")
+    await closeTab(hidden)
+
+    // Held, then the hidden page goes to another document: shown later, nothing prints.
+    let dropped = harness.newTab(url: fixture("chromium-ui.html?hidden=2"))
+    _ = await waitLoaded(dropped.handle)
+    harness.selectTab(t)
+    let droppedState = await evalWait(dropped.handle, "document.visibilityState", equals: "\"hidden\"", timeout: 5) ?? "nil"
+    _ = await eval(dropped.handle, "print(); 'returned'", gesture: true)
+    dropped.handle.load(fixture("chromium-ui.html?after-held-print=1"))
+    _ = await waitLoaded(dropped.handle)
+    harness.selectTab(dropped)
+    await sleepSeconds(3)
+    check("print-held-dropped-on-navigation",
+          droppedState == "\"hidden\"" && printed(dropped.handle) == 0 && dropped.handle.state.url?.query == "after-held-print=1",
+          "printed while \(droppedState); now \(dropped.handle.state.url?.absoluteString ?? "nil"), title \"\(dropped.handle.state.title ?? "nil")\"")
+    await closeTab(dropped)
+
+    // The stand-in has print's shape: no prototype, not a constructor, its name and length, read as native code (a Proxy
+    // reads without its name), and Function.prototype.toString is the page's own (scripts that check for a real browser
+    // look at these).
+    let shape = await eval(t.handle, "[String(print), 'prototype' in print, (() => { try { new print(); return 'constructed'; } catch (e) { return e instanceof TypeError ? 'TypeError' : String(e); } })(), print.name, print.length, String(Function.prototype.toString), Function.prototype.toString.name].join('|')") ?? "nil"
+    check("print-stand-in-shape",
+          shape == "\"function () { [native code] }|false|TypeError|print|0|function toString() { [native code] }|toString\"",
+          "print=\(shape)")
+
+    // Frames of a hidden page print themselves: the same-origin one (called from the page) and one from another site
+    // (asked with postMessage); each frame's beforeprint is counted in the page's title. Held while hidden, the preview
+    // once the page is shown.
+    let framesURL = fixture("chromium-ui-frames.html?alt=" + (altFixture("print-frame.html").absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))
+    for (label, ask) in [("same-origin", "document.getElementById('same').contentWindow.print(); 'asked'"),
+                         ("cross-site", "document.getElementById('cross').contentWindow.postMessage('print', '*'); 'asked'")] {
+      let frames = harness.newTab(url: framesURL)
+      _ = await waitLoaded(frames.handle)
+      await sleepSeconds(1)  // the frames load after the page
+      harness.selectTab(t)
+      let state = await evalWait(frames.handle, "document.visibilityState", equals: "\"hidden\"", timeout: 5) ?? "nil"
+      _ = await eval(frames.handle, ask, gesture: true)
+      await sleepSeconds(3)
+      check("print-held-frame-\(label)", state == "\"hidden\"" && printed(frames.handle, "frame beforeprint") == 0,
+            "page \(state); title \"\(frames.handle.state.title ?? "nil")\"")
+      let targetsWhileHidden = await previewTargets(frames.handle)
+      harness.selectTab(frames)
+      let framePreview = await waitUntil(8) { printed(frames.handle, "frame beforeprint") >= 1 }
+      let targetsShown = await previewTargets(frames.handle)
+      check("print-held-frame-\(label)-previews-once-shown", framePreview || targetsShown > targetsWhileHidden,
+            "title \"\(frames.handle.state.title ?? "nil")\"; chrome://print targets hidden \(targetsWhileHidden), shown \(targetsShown)")
+      await closeTab(frames)
+    }
   }
 
   // MARK: audio (diagnostic: audio service input/output latency)
@@ -3791,6 +4085,43 @@ extension SelfTestRunner {
 
     // 5. Separate Profiles / Incognito toggled on a workspace with an open page.
     await profileToggleChecks(tag)
+
+    // 6. Chrome's own password, autofill and Translate UI is off in every kind of profile.
+    await chromiumUIPrefChecks()
+  }
+
+  /// The prefs that keep Chrome's password manager, autofill (addresses, cards) and Translate off,
+  /// read from each kind of profile while a page of it is open: the shared one, a separate-cookies workspace's, a private
+  /// page's, and a private page of that workspace (its off-the-record profile's parent is the workspace's).
+  func chromiumUIPrefChecks() async {
+    let expected: [String: Bool] = [
+      "credentials_enable_service": false, "credentials_enable_autosignin": false,
+      "profile.password_manager_leak_detection": false, "autofill.profile_enabled": false,
+      "autofill.credit_card_enabled": false, "translate.enabled": false,
+    ]
+    let isolatedID = "dew-chromium-ui-\(UUID().uuidString.prefix(8))"
+    let kinds: [(String, ProfileKind)] = [
+      ("shared", .shared), ("isolated", .isolated(id: isolatedID)), ("incognito", .incognito(id: UUID().uuidString)),
+      ("isolated-incognito", .incognito(id: "\(isolatedID)/\(UUID().uuidString)")),
+    ]
+    for (label, profile) in kinds {
+      let t = harness.newTab(url: fixture("basic.html?chromium-ui=\(label)"), profile: profile)
+      let loaded = await waitLoaded(t.handle)
+      let prefs = DewEngineBootstrap.chromiumUIPreferences(engine, profile: profile)
+      let wrong = expected.keys.sorted().filter { prefs[$0] != .some(expected[$0]) }
+      check("chromium-ui-prefs-off-\(label)", loaded && !prefs.isEmpty && wrong.isEmpty,
+            "loaded=\(loaded) profile=\(t.handle.profile) wrong=\(wrong.map { "\($0)=\(prefs[$0].map { $0.map(String.init) ?? "unregistered" } ?? "missing")" })")
+      // Anything turning one back on (an extension that controlled it going away, here a direct write) gets Dew's
+      // value again on the next turn.
+      let wrote = DewEngineBootstrap.setChromiumPreference(engine, "credentials_enable_service", true, profile: profile, exempt: false)
+      let t0 = Date()
+      let back = await waitUntil(3) { DewEngineBootstrap.chromiumUIPreferences(self.engine, profile: profile)["credentials_enable_service"] == .some(false) }
+      check("chromium-ui-prefs-reapplied-\(label)", wrote && back,
+            "wrote=\(wrote) back to false=\(back) after \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+      t.handle.close(force: true)
+      _ = await waitUntil(5) { DewEngineBootstrap.isClosed(t.handle) }
+    }
+    await engine.deleteProfileData(.isolated(id: isolatedID))
   }
 
   /// A workspace's page moves to the new cookie jar at once when Separate Profiles / Incognito is toggled (the app's

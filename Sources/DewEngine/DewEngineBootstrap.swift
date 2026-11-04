@@ -161,6 +161,27 @@ public enum DewEngineBootstrap {
     return d
   }
 
+  /// Tests: a profile's values of the prefs that keep Chrome's password, autofill and Translate UI
+  /// off (`true` / `false`; nil when the pref isn't registered); empty when the profile isn't loaded.
+  @MainActor public static func chromiumUIPreferences(_ engine: any BrowserEngine, profile: ProfileKind) -> [String: Bool?] {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return [:] }
+    let (kind, id) = CEFBrowserEngine.coreProfile(profile)
+    return e.core.chromiumUIPreferences(forProfile: kind, profileID: id).mapValues { ($0 as? NSNumber)?.boolValue }
+  }
+
+  /// Tests: sets one of the Chromium UI prefs in a loaded profile; `exempt` leaves Chrome's own UI on there (a
+  /// positive control) until called again with `exempt: false`.
+  @MainActor @discardableResult
+  public static func setChromiumPreference(_ engine: any BrowserEngine, _ name: String, _ value: Bool, profile: ProfileKind,
+                                           exempt: Bool) -> Bool {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return false }
+    let (kind, id) = CEFBrowserEngine.coreProfile(profile)
+    return e.core.setChromiumPreferenceForTesting(name, value: value, profile: kind, profileID: id, exempt: exempt)
+  }
+
+  /// Tests: a switch on the browser process's Chromium command line (nil: absent, "": no value).
+  @MainActor public static func chromiumSwitch(_ name: String) -> String? { DewEngineCore.chromiumSwitchValue(name) }
+
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {
