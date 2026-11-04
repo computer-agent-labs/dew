@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import SwiftUI
 
 /// Folders: a right-click on the list's empty space makes one; pages dragged onto it go in and
 /// sit on its card, indented so their icons line up with the folder's; a closed folder shows only the page shown; its ✓
@@ -292,6 +293,77 @@ extension UISuites {
       ctx.capture(w, "folders-back-from-split")
       ctx.checkTree(d, "after a page came back from the split screen")
     }
+
+    // Found: a folder's emoji icon (🏛) was cut flat at the top: a 16 pt emoji is bigger than the
+    // 17 pt box it was laid out in. On screen its ink is as big as the same emoji's drawn with room around it.
+    s.test("folders: an emoji folder icon is drawn whole, not cut at the top", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Folder emoji", tree: [("a", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let page = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["a"] }, "page")
+      guard case .folder(let folder)? = app.actions.group([page]) else { try ctx.fail("a folder") }
+      folder.name = "Design-led"
+      for emoji in ["🏛", "🌲"] {
+        app.actions.setIcon(emoji, for: folder)
+        try await ctx.waitUntil("the folder's icon", timeout: 3) { E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w) != nil }
+        await ctx.sleep(0.4)
+        let box = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
+        ctx.capture(w, "folder-emoji-icon-\(emoji)")
+        let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
+        let scale = CGFloat(image.width) / w.frame.width
+        // Top-left window points, 6 pt of room around the 17 pt box (more than the line's overflow).
+        let area = CGRect(x: box.minX - 6, y: w.frame.height - box.maxY - 6, width: box.width + 12, height: box.height + 12)
+        let background = try ctx.unwrap(E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: area.minX + 1, y: area.minY + 1), scale: scale),
+                                         "the row's background")
+        let real = try ctx.unwrap(Self.inkSize(image, area: area, scale: scale, background: background), "\(emoji)'s ink on screen")
+        let whole = try ctx.unwrap(Self.wholeEmojiInkSize(emoji, size: Metrics.faviconSize + 1, background: background),
+                                   "\(emoji)'s ink drawn with room")
+        ctx.expect(abs(real.width - whole.width) <= 1 && abs(real.height - whole.height) <= 1, "\(emoji) on screen as big as drawn whole",
+                   "on screen \(real), whole \(whole)")
+      }
+    }
+  }
+
+  /// The size (points) of the bounds of the pixels in `area` (top-left window points) that differ from `background`.
+  @MainActor
+  static func inkSize(_ image: CGImage, area: CGRect, scale: CGFloat, background: E2ECapture.Pixel) -> CGSize? {
+    let px = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale).integral
+    guard let crop = image.cropping(to: px), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    let width = crop.width, height = crop.height
+    var buf = [UInt8](repeating: 0, count: width * height * 4)
+    guard let cg = CGContext(data: &buf, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    cg.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+    var xs: [Int] = [], ys: [Int] = []
+    for y in 0..<height {
+      for x in 0..<width {
+        let i = (y * width + x) * 4
+        let diff = max(abs(Int(buf[i]) - background.r), abs(Int(buf[i + 1]) - background.g), abs(Int(buf[i + 2]) - background.b))
+        if diff > 40 { xs.append(x); ys.append(y) }
+      }
+    }
+    guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return nil }
+    return CGSize(width: CGFloat(right - left + 1) / scale, height: CGFloat(bottom - top + 1) / scale)
+  }
+
+  /// The ink size of `emoji` at `size` pt drawn in a window with room all around it, on `background`.
+  @MainActor
+  static func wholeEmojiInkSize(_ emoji: String, size: CGFloat, background: E2ECapture.Pixel) -> CGSize? {
+    let canvas = CGSize(width: size + 30, height: size + 30)
+    let color = Color(.sRGB, red: Double(background.r) / 255, green: Double(background.g) / 255, blue: Double(background.b) / 255)
+    let host = NSHostingView(rootView: Text(verbatim: emoji).font(.system(size: size)).frame(width: canvas.width, height: canvas.height)
+      .background(color))
+    let window = NSWindow(contentRect: CGRect(origin: .zero, size: canvas), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    host.layoutSubtreeIfNeeded()
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    guard let image = rep.cgImage else { return nil }
+    let repScale = CGFloat(rep.pixelsWide) / canvas.width
+    return inkSize(image, area: CGRect(origin: .zero, size: canvas), scale: repScale, background: background)
   }
 
   /// The menu a right-click at `point` (window coordinates) would show: the first view from the one under the point up

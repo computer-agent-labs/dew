@@ -102,7 +102,9 @@ struct FolderItemIcon: View {
 
   var body: some View {
     if let icon, icon.isSingleEmoji {
-      Text(verbatim: icon).font(.system(size: size - 1)).frame(width: size, height: size)
+      // An emoji is bigger than its box (16 pt 🏛 is about 19.5 × 20 pt): proposed only the box, it drew cut flat (its
+      // roof on screen). At its own size, centred in the box, it overflows a point or two into the row's icon column.
+      Text(verbatim: icon).font(.system(size: size - 1)).fixedSize().frame(width: size, height: size)
     } else if icon == nil && fallback == PageFolder.defaultSymbol {
       FolderOutline(open: open)
         .stroke(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary),
