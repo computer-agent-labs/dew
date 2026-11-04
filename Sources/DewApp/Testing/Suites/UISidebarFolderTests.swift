@@ -244,6 +244,21 @@ extension UISuites {
       await ctx.sleep(0.6)
       ctx.capture(w, "divider-box")
 
+      // Found: the caret's hover box ran past the divider's pill and over its dashes. Like a page's caret, its box
+      // sits inside the pill (the row less its 2 pt above and below), 25 × 26 pt.
+      let caretTag = "dividerRow.caret.\(reading.id.uuidString)"
+      let row = try ctx.unwrap(E2EViewFrames.frame("dividerRow.\(reading.id.uuidString)", in: w), "Reading's row")
+      let caret = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "Reading's caret")
+      await E2EInput.hover(to: NSPoint(x: caret.midX, y: caret.midY), in: w)
+      await ctx.sleep(0.4)
+      let pill = row.insetBy(dx: 0, dy: 2)
+      ctx.expect(pill.contains(caret), "the caret's box stays inside the divider's pill", "\(caret) in \(pill)")
+      ctx.expect(abs(caret.width - Metrics.leftIconWidth) < 0.5 && abs(caret.height - 26) < 0.5,
+                 "the caret's box is a page caret's 25 × 26 pt", "\(caret.size)")
+      ctx.capture(w, "divider-caret-hovered")
+      await E2EInput.hover(to: NSPoint(x: (w.contentView?.bounds.maxX ?? 0) - 40, y: row.midY), in: w)
+      await ctx.sleep(0.3)
+
       // A page dragged between Reading's two pages: the dashed outline where it lands.
       try await ctx.dragOnto(d, w, o[4], onto: { d.e2eSidebarRowFrame(tabID: o[2]) }, label: "c's upper half", fromTop: 0.25,
                              lighting: nil, midDrag: { await ctx.sleep(0.4); ctx.capture(w, "drag-page-into-divider") })

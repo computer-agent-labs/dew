@@ -408,15 +408,19 @@ struct DividerRowView: View {
         .stroke(dashes, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6]))
         .frame(height: 2)
         .frame(maxWidth: .infinity)
-        // Into the caret's slot: 6 pt short of the caret, as far as they start after the name.
-        .padding(.trailing, -7)
+        // Up to the caret's box, never under it.
+        .padding(.trailing, -Metrics.tabPadding)
+      // A page's collapse caret (`CollapseCaret`): its box inset in the pill like a page's, never past the pill.
       Image(systemName: "arrowtriangle.right.fill")
         .scaleEffect(x: 0.5, y: 1)
         .rotationEffect(.degrees(divider.isCollapsed ? 0 : 90))
         .tabActionStyle(.icon, hovering: $hoveringCaret)
         .animationWrapper(.interactiveSpring(), value: divider.isCollapsed)
+        .e2eFrame("dividerRow.caret.\(divider.id.uuidString)")
     }
     .padding(.horizontal, Metrics.tabPadding)
+    // A page pill's room around its icons (`TabRowView.label`): the caret's box is a page caret's 25 × 26 pt.
+    .padding(.vertical, (FolderMetrics.dividerRowHeight - (Metrics.tabPillHeight - 2 * Metrics.tabPadding)) / 2)
     .frame(maxHeight: .infinity)
     .background {
       RoundedRectangle(cornerRadius: Metrics.tabActionCornerRadius, style: .continuous)
