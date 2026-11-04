@@ -7,7 +7,7 @@ import DewEngine
 enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
   static let harnessOnlySwitches: Set<String> = ["e2e-background", "e2e-space", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
-                                                  "engine-quit-test", "engine-webstore-test"]
+                                                  "engine-quit-test", "engine-webstore-test", "system-notifications"]
 
   private static var liveEngine: (any BrowserEngine)?
   private static let introspection = EngineIntrospection()
@@ -40,6 +40,13 @@ enum EngineWiring {
     if options.isDevOrTestLaunch {
       let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["disable-features"] = .some((passed + ["AsyncDns"]).joined(separator: ","))
+    }
+    // Chromium connects the app and its Alerts helper to macOS notifications at launch, with no page open, and macOS
+    // asks "Allow Dew to send notifications?" once per build identity. Dev copies and test runs show pages'
+    // notifications in Chromium's own pop-ups instead and never ask; `--system-notifications` keeps macOS's, for testing them.
+    if options.isDevOrTestLaunch, options.passthroughSwitches["system-notifications"] == nil {
+      let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
+      switches["disable-features"] = .some((passed + ["NativeNotifications", "SystemNotifications"]).joined(separator: ","))
     }
     // Background E2E runs while someone uses the Mac: pages' sound stays off their speakers. The pages still play and
     // `isAudible` still follows them (`engine/media: audible state + mute` passes muted).
