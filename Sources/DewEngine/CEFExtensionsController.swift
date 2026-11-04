@@ -36,6 +36,7 @@ final class CEFExtensionsController: ExtensionsController {
     isolatedSyncReports = [:]
     lastIsolatedRequest = [:]
     forcedIsolatedProfiles = []
+    isolatedRetries = [:]
     engine?.core.warmUpExtensions()
   }
 
@@ -52,6 +53,11 @@ final class CEFExtensionsController: ExtensionsController {
   private var lastIsolatedRequest: [String: (active: Set<String>, shared: Set<String>)] = [:]
   private var isolatedSyncScheduled = false
   private var forcedIsolatedProfiles: Set<String> = []
+  /// Failed syncs in a row per profile and the extensions they asked for (each retry waits longer; asking for another set
+  /// starts over); cleared by one that worked.
+  private var isolatedRetries: [String: (attempts: Int, active: Set<String>)] = [:]
+  /// Waits before retrying a profile's failed sync (a Web Store install that didn't go through, a page not ready).
+  static let isolatedRetryDelays: [UInt64] = [5, 30, 120, 600]
 
   func isolatedProfileExtensionsDidChange() { scheduleIsolatedSync() }
 
@@ -71,8 +77,32 @@ final class CEFExtensionsController: ExtensionsController {
     }
   }
 
+  /// A profile's sync didn't work: it's tried again on its own after a while, not only at the next scope change or
+  /// launch (an extension added to all workspaces stayed missing in another profile's workspaces until then).
+  private func retryIsolatedSync(_ id: String, active: Set<String>) {
+    let attempt = isolatedRetries[id].flatMap { $0.active == active ? $0.attempts : nil } ?? 0
+    guard attempt < Self.isolatedRetryDelays.count else { return }
+    isolatedRetries[id] = (attempt + 1, active)
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: Self.isolatedRetryDelays[attempt] * 1_000_000_000)
+      // Not when it worked meanwhile, failed again (that one waits on its own) or the account changed.
+      guard let self, let now = self.isolatedRetries[id], now.attempts == attempt + 1, now.active == active else { return }
+      self.forcedIsolatedProfiles.insert(id)
+      self.scheduleIsolatedSync()
+    }
+  }
+
+  /// A sync report line saying something wasn't done (a retry may get it done).
+  static func isFailedSyncLine(_ line: String) -> Bool {
+    ["failed", "FAILED", "unavailable", "not available", "not ready", "not installed", "STILL INSTALLED", "no manifest",
+     "directory unknown", "error:"].contains { line.contains($0) }
+  }
+
   private func runIsolatedSyncs() {
     guard let core = engine?.core, let desired = isolatedProfileExtensions else { return }
+    // Before the shared profile's first listing the app knows no extension yet: a sync then switched every extension
+    // of the loaded profiles off, and on again once the list came (each launch). The listing schedules the sync.
+    guard core.installedExtensionsListed else { return }
     let sharedIDs = Set(core.installedExtensions.map(\.identifier))
     for id in core.loadedIsolatedProfileIDs {
       let active = desired(id)
@@ -83,10 +113,13 @@ final class CEFExtensionsController: ExtensionsController {
         guard let self else { return }
         self.isolatedSyncReports[id] = report
         self.isolatedSyncCount += 1
-        // Retry on the next trigger when something didn't work (network, page not ready).
-        let failed = report.contains { $0.contains("failed") || $0.contains("FAILED") || $0.contains("unavailable") || $0.contains("not ready")
-          || $0.contains("not installed") || $0.contains("STILL INSTALLED") }
-        if failed { self.lastIsolatedRequest[id] = nil }
+        // Something didn't work (network, page not ready): the same request is sent again, at the next trigger or the retry.
+        if report.contains(where: Self.isFailedSyncLine) {
+          self.lastIsolatedRequest[id] = nil
+          self.retryIsolatedSync(id, active: active)
+        } else {
+          self.isolatedRetries[id] = nil
+        }
       }
     }
   }

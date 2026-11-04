@@ -96,6 +96,9 @@ public final class ExtensionsModel {
     }
     let ids = Set(installed.map(\.id))
     let before = settings
+    // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies;
+    // otherwise a reinstalled extension would keep no scope at all and reach no workspace, nor any other profile).
+    settings.knownIDs.removeAll { !ids.contains($0) }
     settings.globalActiveIDs.removeAll { !ids.contains($0) }
     settings.globalPinnedIDs.removeAll { !ids.contains($0) }
     for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { !ids.contains($0) } }

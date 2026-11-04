@@ -131,6 +131,29 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.scope(of: "unpacked.new.ext", in: work), .global, "installed outside the prompt → everywhere")
   }
 
+  func testReinstalledExtensionGetsThePromptsScopeAgain() async throws {
+    // An uninstalled extension is forgotten: if it stayed "known", installing it again would ignore "Add to all
+    // workspaces", give it no scope, and no workspace — and no other profile — would have it.
+    let store = ExtensionInfo(id: "re.ext", name: "Re", version: "1", description: "", isEnabled: true, iconPNG: nil, hasPopup: true,
+                              optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: [])
+    model.expectInstall(store.id, scope: .global)
+    controller.installed.append(store)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: store.id, in: work), .global)
+    await model.uninstall(store.id)
+    XCTAssertNil(model.info(store.id))
+    XCTAssertFalse(model.settings.knownIDs.contains(store.id), "forgotten once uninstalled")
+
+    model.expectInstall(store.id, scope: .global)
+    controller.installed.append(store)
+    model.reloadInstalled()
+    for workspace in [work, home, UUID()] {
+      XCTAssertEqual(model.scope(of: store.id, in: workspace), .global, "installed again: in every workspace")
+    }
+    XCTAssertTrue(model.isolatedProfileExtensionIDs(forWorkspaces: [UUID()]).contains(store.id), "and every profile")
+    XCTAssertEqual(model.newlyInstalledID, store.id)
+  }
+
   func testUninstallAndChromeSync() async {
     model.move(ubol, to: .workspace(home), from: home)
     await model.syncChromeEnabledState(for: work)
