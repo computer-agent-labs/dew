@@ -92,8 +92,9 @@ enum SystemPermission: Hashable {
     case .microphone: return Self.status(AVCaptureDevice.authorizationStatus(for: .audio))
     case .screenRecording: return CGPreflightScreenCaptureAccess() ? .granted : .denied
     case .fullDiskAccess:
-      let safari = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Safari")
-      return ImportFileAccess.canList(safari) ? .granted : .denied
+      // Every Safari folder there can be read: a folder authorized in the import's open panel opens only itself.
+      let folders = BrowserImportLocator().safariFolders(for: Set(ImportBrowser.safari.supportedTypes))
+      return !folders.isEmpty && folders.allSatisfy(ImportFileAccess.canList) ? .granted : .denied
     case .filesAndFolders: return .unknown
     }
   }

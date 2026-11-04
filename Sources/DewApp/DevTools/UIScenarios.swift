@@ -181,7 +181,7 @@ enum UIScenarios {
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       peek, wshud, sitesettings, importsheet, renamemodal, listmodal, lockedurl,
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
-      guideopening, guideopeningdark,
+      guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark
 
@@ -232,6 +232,36 @@ enum UIScenarios {
           await PermissionGuideSnapshots.run(R(permission: .microphone), phase: .waiting,
                                              settingsGone: true, pane: .camera, name: rawValue, dir: dir)
         }
+      case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow:
+        // Safari's folder panel (the real one) with its guide docked under it (`ImportFolderGuide`): one folder, step 1
+        // and 2 of 2, and at the screen's bottom edge (the strip inside, pointing down). Never authorizes: it's closed
+        // after the capture. `<name>.png` is Dew's own capture of the two windows; `<name>-window.txt` the panel's window
+        // number, for a capture from outside (`screencapture -l`, which takes the panel's own drawing too).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        let locator = BrowserImportLocator()
+        let second = self == .folderguidesecond
+        let folder = second ? locator.safariContainer : locator.dataDirectory(for: .safari)
+        let names = second ? "tabs and logins" : self == .folderguide ? "bookmarks" : "bookmarks and history"
+        let step: (index: Int, count: Int)? = self == .folderguide ? nil : (second ? 2 : 1, 2)
+        let prompt = ImportFolderPanel.Prompt(line: "Click **Authorize** to import your \(names)", step: step)
+        Task { @MainActor in _ = await ImportFolderPanel.authorize(folder, prompt: prompt) }
+        try? await Task.sleep(for: .milliseconds(1500))
+        guard let panel = NSApp.windows.first(where: { $0 is NSOpenPanel && $0.isVisible }) else { break }
+        if self == .folderguidelow, let visible = panel.screen?.visibleFrame {
+          panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: visible.minY))
+          try? await Task.sleep(for: .milliseconds(600))
+        }
+        let dir = UIScenarios.snapshotDir
+        try? "\(panel.windowNumber)\n".write(to: dir.appendingPathComponent("\(rawValue)-window.txt"), atomically: true, encoding: .utf8)
+        PermissionGuideSnapshots.compose([panel] + (panel.childWindows ?? []), to: dir.appendingPathComponent("\(rawValue)-dew.png"))
+        let geometry = "panel \(panel.frame) screen \(panel.screen?.visibleFrame ?? .zero)\n"
+          + (panel.childWindows ?? []).map { "strip \($0.frame) visible \($0.isVisible)\n" }.joined()
+        try? geometry.write(to: dir.appendingPathComponent("\(rawValue)-geometry.txt"), atomically: true, encoding: .utf8)
+        // Time for the capture from outside.
+        try? await Task.sleep(for: .seconds(6))
+        ImportFolderPanel.cancel()
+        try? await Task.sleep(for: .milliseconds(400))
       case .guideopening, .guideopeningdark:
         // While System Settings opens, before its window (and the strip) is up: Dew says so.
         app.preferences.colorScheme = self == .guideopeningdark ? .dark : .light
@@ -875,6 +905,10 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow:
+        ImportFolderPanel.cancel()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .guideopening, .guideopeningdark:
         PermissionGuide.shared.onOpening?(false)
         app.preferences.colorScheme = .magic

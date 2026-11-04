@@ -157,8 +157,35 @@ public struct BrowserImportLocator: Sendable {
     homeDirectory.appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json")
   }
 
-  /// A folder only Full Disk Access opens (`~/Library/Safari`, there on every Mac). Listing it never prompts.
-  public var fullDiskAccessProbe: URL { dataDirectory(for: .safari) }
+  /// Safari's sandbox container (cookies and open tabs live under `Data/Library`).
+  public var safariContainer: URL { homeDirectory.appendingPathComponent("Library/Containers/com.apple.Safari") }
+
+  /// The folder macOS keeps private that holds Safari's `type`: `~/Library/Safari` (history, bookmarks), the container
+  /// (open tabs, cookies), or `~/Library/Cookies` for cookies only there (a Safari before its container; that folder
+  /// is kept private too).
+  public func safariFolder(for type: ImportDataType) -> URL? {
+    switch type {
+    case .history, .bookmarks: return dataDirectory(for: .safari)
+    case .session: return safariContainer
+    case .cookies:
+      let legacyOnly = FileManager.default.fileExists(atPath: safariCookieFiles[1].path)
+        && !FileManager.default.fileExists(atPath: safariCookieFiles[0].path)
+      return legacyOnly ? safariCookieFiles[1].deletingLastPathComponent() : safariContainer
+    default: return nil
+    }
+  }
+
+  /// The folders macOS keeps private that a Safari import of `types` reads, in the order the user is asked for them:
+  /// `~/Library/Safari`, then the container (or `~/Library/Cookies`). Picking one of them in an open panel lets Dew
+  /// read it from then on (macOS 26: picking a parent such as `~/Library` opens none), so these are exactly the folders
+  /// to ask for. Folders that aren't there are left out (nothing to read).
+  public func safariFolders(for types: Set<ImportDataType>) -> [URL] {
+    var folders: [URL] = []
+    for type in [ImportDataType.history, .bookmarks, .session, .cookies] where types.contains(type) {
+      if let folder = safariFolder(for: type), !folders.contains(folder) { folders.append(folder) }
+    }
+    return folders.filter { FileManager.default.fileExists(atPath: $0.path) }
+  }
 
   /// Chromium moved the cookie store to `Network/Cookies` (Chrome 96); older profiles still have `Cookies`.
   public static func chromiumCookieDatabase(in profile: URL) -> URL {

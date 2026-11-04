@@ -662,7 +662,185 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("import: Safari without Full Disk Access → its pane opens, the grant is picked up by itself", timeout: 90,
+      s.test("import: Safari's folder is authorized in the open panel → it imports with no trip to System Settings; a closed panel says so", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        ctx.givingBackEmptyHome(app: try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state"))
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-safari-\(UUID().uuidString)")
+        let safari = home.appendingPathComponent("Library/Safari")
+        try fm.createDirectory(at: safari, withIntermediateDirectories: true)
+        let plist: [String: Any] = ["WebBookmarkType": "WebBookmarkTypeList", "Children": [
+          ["WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksBar", "Children": [
+            ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://e2e-safari-pick.example.com/", "URIDictionary": ["title": "Safari page"]]]]]]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: safari.appendingPathComponent("Bookmarks.plist"))
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
+        var opened: [URL] = []
+        var asked: [(folder: URL, prompt: ImportFolderPanel.Prompt)] = []
+        // The user's answer in the panel: nil closes it; true chooses Authorize, and macOS then lets Dew in.
+        var answer: Bool? = nil
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.openSystemSettings = { opened.append($0) }
+        importer.authorizeFolder = { folder, prompt in
+          asked.append((folder, prompt))
+          await ctx.sleep(0.8)
+          guard let answer else { return false }
+          if answer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+          return answer
+        }
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
+        ctx.onCleanup {
+          try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: safari.path)
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
+          try? fm.removeItem(at: home)
+        }
+        try await ctx.step("the panel closed without Authorize: the flow stops and says what to do") {
+          importer.presentImport(browser: .safari)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          ctx.expectEqual(flow.access, .needsFullDiskAccess, "detected without a prompt")
+          flow.selectedTypes = [.bookmarks]
+          importer.startImport(flow)
+          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder }
+          await ctx.sleep(0.4)
+          ctx.capture(w, "import-safari-authorizing-folder")
+          try await ctx.waitUntil("stopped", timeout: 5) { flow.problem != nil }
+          ctx.expectEqual(flow.problem?.kind, .folderNotAuthorized, "says the folder wasn't authorized")
+          ctx.expectEqual(flow.problem?.settingsPermission, .fullDiskAccess, "offers Full Disk Access instead")
+          ctx.expectEqual(asked.map(\.folder.path), [safari.path], "one panel, on ~/Library/Safari (bookmarks need no container)")
+          ctx.expect(asked.first?.prompt.line.contains("bookmarks") == true, "the panel says what's in the folder", asked.first?.prompt.line ?? "")
+          ctx.expect(asked.first?.prompt.step == nil, "one folder: no step")
+          ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-safari-folder-not-authorized")
+        }
+        try await ctx.step("Try again, Authorize: it imports, no System Settings") {
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          answer = true
+          importer.retryDeclined(flow)
+          try await ctx.waitUntil("imported", timeout: 15) { flow.stage == .finished }
+          ctx.expectEqual(flow.summary?.bookmarks, 1, "the bookmark")
+          ctx.expectEqual(asked.count, 2, "asked once more")
+          ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
+          ctx.expect(!flow.promptLog.contains(.fullDiskAccess), "no Full Disk Access", "\(flow.promptLog)")
+        }
+      }
+
+      s.test("import: Safari's panel closes when the import goes; a second folder left private still imports the first's", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        _ = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        ctx.givingBackEmptyHome(app: try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state"))
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-safari-\(UUID().uuidString)")
+        let safari = home.appendingPathComponent("Library/Safari")
+        let container = home.appendingPathComponent("Library/Containers/com.apple.Safari")
+        try fm.createDirectory(at: safari, withIntermediateDirectories: true)
+        try fm.createDirectory(at: container, withIntermediateDirectories: true)
+        let plist: [String: Any] = ["WebBookmarkType": "WebBookmarkTypeList", "Children": [
+          ["WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksBar", "Children": [
+            ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://e2e-safari-half.example.com/", "URIDictionary": ["title": "Safari page"]]]]]]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: safari.appendingPathComponent("Bookmarks.plist"))
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
+        let originalCancel = importer.cancelFolderPanel
+        var opened: [URL] = []
+        var asked: [(folder: URL, prompt: ImportFolderPanel.Prompt)] = []
+        var cancelled = 0
+        // The user's answer per folder: Authorize opens it (macOS lets Dew in); a folder not listed is closed unanswered.
+        var authorizes: Set<String> = []
+        var delay = 0.2
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.openSystemSettings = { opened.append($0) }
+        importer.cancelFolderPanel = { cancelled += 1 }
+        importer.authorizeFolder = { folder, prompt in
+          asked.append((folder, prompt))
+          await ctx.sleep(delay)
+          guard authorizes.contains(folder.path) else { return false }
+          try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+          return true
+        }
+        for folder in [safari, container] { try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
+        ctx.onCleanup {
+          for folder in [safari, container] { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
+          importer.cancelFolderPanel = originalCancel
+          try? fm.removeItem(at: home)
+        }
+        try await ctx.step("Other browsers while the panel is up closes it, and its late Authorize is dropped") {
+          importer.presentImport(browser: .safari)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          flow.selectedTypes = [.bookmarks]
+          delay = 1.0
+          authorizes = [safari.path]
+          importer.startImport(flow)
+          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder }
+          importer.chooseOtherBrowser(flow)
+          ctx.expectEqual(cancelled, 1, "the panel was closed")
+          ctx.expect(flow.access != .authorizingFolder, "no longer waiting on the panel", "\(flow.access)")
+          await ctx.sleep(1.4)
+          ctx.expect(flow.summary == nil && flow.stage != .importing, "nothing imported behind the browser list", "\(flow.stage)")
+          ctx.expectEqual(asked.count, 1, "one panel")
+          importer.dismiss()
+          try? fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
+        }
+        try await ctx.step("another modal in the import's place while the panel is up closes it, and says the import stopped") {
+          asked = []
+          cancelled = 0
+          importer.presentImport(browser: .safari)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          flow.selectedTypes = [.bookmarks]
+          importer.startImport(flow)
+          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder }
+          system.env.modals.present(.appletPicker)
+          // What the import view's onDisappear calls (on a test Mac it didn't run after the swap, nor after a plain
+          // dismiss, so the spec doesn't rely on it).
+          importer.importViewDidClose(flow)
+          try await ctx.waitUntil("the panel was closed", timeout: 5) { cancelled == 1 }
+          ctx.expect(flow.access != .authorizingFolder, "no longer waiting on the panel", "\(flow.access)")
+          await ctx.sleep(1.4)
+          ctx.expect(flow.summary == nil && flow.stage != .importing, "nothing imported behind the other modal", "\(flow.stage)")
+          system.env.modals.dismiss()
+          try? fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
+        }
+        try await ctx.step("Authorize on ~/Library/Safari, close the container's panel: Continue without imports the bookmarks") {
+          asked = []
+          delay = 0.2
+          authorizes = [safari.path]
+          importer.presentImport(browser: .safari)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          flow.selectedTypes = [.bookmarks, .session]
+          importer.startImport(flow)
+          try await ctx.waitUntil("stopped at the second folder", timeout: 10) { flow.problem != nil }
+          ctx.expectEqual(asked.map(\.folder.path), [safari.path, container.path], "both folders, in order")
+          ctx.expect(asked.first?.prompt.step.map { $0.index == 1 && $0.count == 2 } == true, "says which of two")
+          ctx.expect(asked.last?.prompt.line.contains("tabs") == true, "the container is for tabs", asked.last?.prompt.line ?? "")
+          ctx.expectEqual(flow.problem?.kind, .folderNotAuthorized, "the second folder wasn't authorized")
+          ctx.expectEqual(flow.problem?.kinds, [.session], "only what the second folder holds is left out")
+          ctx.expect(flow.problem?.canContinueWithout == true, "offers Continue without")
+          importer.finishWithoutDeclined(flow)
+          try await ctx.waitUntil("imported", timeout: 15) { flow.stage == .finished }
+          ctx.expectEqual(flow.summary?.bookmarks, 1, "the bookmark")
+          ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
+        }
+      }
+
+      s.test("import: Safari's folder authorized but still private → Full Disk Access: its pane opens, the grant is picked up by itself", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -678,18 +856,23 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: safari.appendingPathComponent("Bookmarks.plist"))
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
         var opened: [URL] = []
+        var asked: [URL] = []
         importer.locator = BrowserImportLocator(homeDirectory: home)
         importer.openSystemSettings = { opened.append($0) }
+        // Authorize chosen, but macOS still keeps the folder private.
+        importer.authorizeFolder = { folder, _ in asked.append(folder); return true }
         try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
         ctx.onCleanup {
           try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: safari.path)
           importer.dismiss()
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
           try? fm.removeItem(at: home)
         }
-        try await ctx.step("no access: the pane opens, the flow waits, then picks the grant up") {
+        try await ctx.step("no access: the panel, then the pane opens, the flow waits, then picks the grant up") {
           importer.presentImport(browser: .safari)
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
@@ -698,6 +881,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(flow.upcomingPrompts, [.fullDiskAccess], "heads-up")
           importer.startImport(flow)
           try await ctx.waitUntil("waiting", timeout: 5) { flow.access == .waitingForFullDiskAccess }
+          ctx.expectEqual(asked.map(\.path), [safari.path], "the folder's panel came first")
           ctx.expect(opened.last?.absoluteString.contains("Privacy_AllFiles") == true, "Full Disk Access pane", "\(opened)")
           await ctx.sleep(0.3)
           ctx.capture(w, "import-safari-waiting-full-disk-access")

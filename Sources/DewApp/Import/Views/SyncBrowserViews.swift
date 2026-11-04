@@ -103,13 +103,13 @@ struct MigrateBrowserView: View {
 
   private func tileText(_ option: ImportBrowserOption) -> String? {
     if let summary = option.summary, !summary.isEmpty { return summary }
-    return option.permission == .fullDiskAccess ? "Needs Full Disk Access" : nil
+    return option.permission == .fullDiskAccess ? "Needs your OK" : nil
   }
 
   // MARK: Import from {Browser}
 
   private var importing: Bool { flow.stage == .importing }
-  private var busy: Bool { importing || flow.access == .checking }
+  private var busy: Bool { importing || flow.access == .checking || flow.access == .authorizingFolder }
 
   private var confirm: some View {
     let browser = flow.browser ?? .chrome
@@ -178,6 +178,8 @@ struct MigrateBrowserView: View {
         waitingForFullDiskAccess
       } else if flow.access == .waitingForBrowserData {
         waitingForBrowserData(browser)
+      } else if flow.access == .authorizingFolder {
+        note("Choose **Authorize** in the window that opened.")
       } else if flow.access == .checking {
         note("Checking that macOS lets Dew see \(browser.appName)'s data…")
       } else if hasData {
@@ -238,7 +240,7 @@ struct MigrateBrowserView: View {
   private func headsUpText(_ prompt: ImportPermission, browser: ImportBrowser, first: Bool) -> String {
     switch prompt {
     case .fullDiskAccess:
-      return "Safari keeps its data private: Import opens System Settings, where you turn on **Dew** in Full Disk Access. The import goes on by itself."
+      return "Choose **Authorize** in the window that opens, so Dew can read Safari."
     case .browserData:
       return "macOS keeps \(browser.appName)'s data from other apps: Import opens System Settings, where you turn on **\(browser.appName)** under Dew in Files & Folders. The import goes on when you come back."
     case .keychain:
@@ -320,21 +322,28 @@ struct MigrateBrowserView: View {
     .padding(.bottom, 5)
   }
 
+  @ViewBuilder private func retryButton(_ problem: ImportProblem, primary: Bool) -> some View {
+    if problem.canRetry {
+      Button("Try again") { importer.retryDeclined(flow) }
+        .buttonStyle(.simple(primary ? theme.accent : secondaryButtonColor, slim: true))
+        .accessibilityIdentifier("import.retry")
+    }
+  }
+
   private func problemView(_ problem: ImportProblem) -> some View {
     VStack(spacing: 8) {
       note(problem.message)
+      // Safari's folder panel closed: picking it again comes first, Full Disk Access is the way around it.
+      let retryFirst = problem.kind == .folderNotAuthorized
       HStack(spacing: 8) {
+        if retryFirst { retryButton(problem, primary: true) }
         if let permission = problem.settingsPermission {
           Button("Open System Settings") {
-            if permission == .fullDiskAccess { importer.allowAccess(flow) { importer.startImport(flow) } } else { importer.openSettings(for: permission) }
+            if permission == .fullDiskAccess { importer.allowFullDiskAccess(flow) } else { importer.openSettings(for: permission) }
           }
-          .buttonStyle(.simple(theme.accent, slim: true))
+          .buttonStyle(.simple(retryFirst ? secondaryButtonColor : theme.accent, slim: true))
         }
-        if problem.canRetry {
-          Button("Try again") { importer.retryDeclined(flow) }
-            .buttonStyle(.simple(problem.settingsPermission == nil ? theme.accent : secondaryButtonColor, slim: true))
-            .accessibilityIdentifier("import.retry")
-        }
+        if !retryFirst { retryButton(problem, primary: problem.settingsPermission == nil) }
         if problem.canContinueWithout {
           Button("Continue without") { importer.finishWithoutDeclined(flow) }
             .buttonStyle(.simple(secondaryButtonColor, slim: true))

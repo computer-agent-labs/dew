@@ -181,8 +181,9 @@ public enum ImportPermission: String, Hashable, Sendable, CaseIterable {
   /// macOS 27: the browser's switch under Dew in System Settings › Privacy & Security › Files & Folders (no prompt on
   /// 27.0.1: the first read is turned down and adds the switch).
   case browserData
-  /// Full Disk Access (System Settings › Privacy & Security): Safari's history, bookmarks, tabs and cookies. No prompt
-  /// exists; the user turns Dew on there.
+  /// Safari's history, bookmarks, tabs and cookies: the user authorizes Safari's folders in an open panel
+  /// (`BrowserImportLocator.safariFolders`), else turns Dew on in System Settings › Privacy & Security › Full Disk
+  /// Access. No prompt exists for either.
   case fullDiskAccess
   /// The browser's "… Safe Storage" Keychain item: macOS asks for the Mac's login password (cookies and passwords).
   case keychain

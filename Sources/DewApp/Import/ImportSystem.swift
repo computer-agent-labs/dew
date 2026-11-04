@@ -5,9 +5,9 @@ import SwiftUI
 
 /// "Import from other browsers":
 /// the browser grid, the "Import from {Browser}" step with its profile / data-type options, the macOS permissions it
-/// needs (Full Disk Access for Safari, the "access data from …" prompt macOS 27 shows for Chrome, Brave, Edge and
-/// Firefox, the Keychain prompt for Chromium cookies and passwords), progress, the result and the offer to add the same
-/// extensions from the Chrome Web Store.
+/// needs (Safari's folders, authorized in an open panel, else Full Disk Access; the "access data from …" prompt macOS 27
+/// shows for Chrome, Brave, Edge and Firefox; the Keychain prompt for Chromium cookies and passwords), progress, the
+/// result and the offer to add the same extensions from the Chrome Web Store.
 ///
 /// `ImportFlow` is the state a UI shows (the modal, onboarding's page, the new setup); `ImportSystem` runs it:
 /// `refreshBrowsers` → `select` → (`allowAccess`) → `startImport` → `retryDeclined` / `finishWithoutDeclined` /
@@ -44,6 +44,13 @@ final class ImportSystem {
   @ObservationIgnored var defaults: UserDefaults = .standard
   /// Opens a System Settings pane (E2E: recorded instead).
   @ObservationIgnored var openSystemSettings: (URL) -> Void = { NSWorkspace.shared.open($0) }
+  /// Shows the open panel that authorizes one of Safari's folders (`ImportFolderPanel`); true once the user chose
+  /// Authorize on it (E2E: scripted instead).
+  @ObservationIgnored var authorizeFolder: @MainActor (_ folder: URL, _ prompt: ImportFolderPanel.Prompt) async -> Bool = {
+    await ImportFolderPanel.authorize($0, prompt: $1)
+  }
+  /// Closes that panel when the import it was for stops (Back, Later, another browser, signing out).
+  @ObservationIgnored var cancelFolderPanel: @MainActor () -> Void = { ImportFolderPanel.cancel() }
   /// E2E: a fixture home's Chrome / Brave / Edge / Firefox folder counts as kept by macOS, like the real one.
   @ObservationIgnored var treatsFixtureHomeAsProtected = false
 
@@ -77,7 +84,7 @@ final class ImportSystem {
     // Coming back from System Settings with a click on the window must not close the import that waits for it.
     commands.env.modals.keepsModalOnBackdropClick = { [weak self] modal in
       guard case .syncBrowserView = modal, let flow = self?.currentFlow else { return false }
-      return [.checking, .waitingForBrowserData, .waitingForFullDiskAccess].contains(flow.access)
+      return [.checking, .waitingForBrowserData, .authorizingFolder, .waitingForFullDiskAccess].contains(flow.access)
     }
     Task { @MainActor [weak self] in self?.loadAppIcons() }
   }
@@ -148,9 +155,10 @@ final class ImportSystem {
     }
   }
 
-  /// What macOS asks before anything of `browser` can be read (nil: nothing, or it already said yes).
-  func initialPermission(for browser: ImportBrowser) -> ImportPermission? {
-    if browser.family == .safari { return hasFullDiskAccess() ? nil : .fullDiskAccess }
+  /// What macOS asks before anything of `browser` can be read (nil: nothing, or it already said yes). Safari: before its
+  /// `types` (all it has) can be read.
+  func initialPermission(for browser: ImportBrowser, types: Set<ImportDataType>? = nil) -> ImportPermission? {
+    if browser.family == .safari { return canReadSafari(types ?? Set(browser.supportedTypes)) ? nil : .fullDiskAccess }
     if browser.dataFolderIsProtected,
        treatsFixtureHomeAsProtected || locator.homeDirectory.standardizedFileURL == BrowserImportLocator().homeDirectory.standardizedFileURL {
       return browserDataAllowed.contains(browser.rawValue) ? nil : .browserData
@@ -201,7 +209,7 @@ final class ImportSystem {
     flow.kinds = browser.supportedTypes.map { ImportKindOption(type: $0, browser: browser) }
     flow.keychainAllowed = keys.hasPassword(for: browser)
     flow.stage = .confirm
-    switch initialPermission(for: browser) {
+    switch initialPermission(for: browser, types: flow.selectedTypes) {
     case .fullDiskAccess?: flow.access = .needsFullDiskAccess
     case .browserData?: flow.access = .needsBrowserData
     default:
@@ -253,29 +261,44 @@ final class ImportSystem {
       guard let flow, flow.browser == browser, flow.profile == profile || profile == nil else { return }
       flow.scanning = false
       flow.apply(scan)
-      if scan.blocked { self.blocked(flow, browser: browser) }
+      // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted).
+      if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) { self.blocked(flow, browser: browser) }
     }
   }
 
   // MARK: Access (macOS permissions)
 
-  /// Gets what the selected browser needs before it can be read, then runs `then`:
-  /// - Safari: Full Disk Access. System Settings opens on its pane and the flow picks the grant up by itself
-  ///   (`waitForFullDiskAccess`).
+  /// Gets what the selected browser needs before `types` (default: the selected ones) can be read, then runs `then`:
+  /// - Safari: its folders, authorized in an open panel each (`authorizeSafariFolders`, at most two: `~/Library/Safari`
+  ///   and Safari's container). Only when a pick doesn't let Dew in (or `viaSettings`): Full Disk Access, where System
+  ///   Settings opens on its pane and the flow picks the grant up by itself (`waitForFullDiskAccess`).
   /// - Chrome, Brave, Edge, Firefox on macOS 27: their data is kept from other apps. macOS 27.0.1 doesn't ask: the first
   ///   read is turned down (with its "Data Access Blocked" notice) and puts Dew in System Settings › Privacy &
   ///   Security › Files & Folders, with a switch for the browser. So the flow tries once, opens that pane, and tries
   ///   again when Dew comes back to the front (`waitForBrowserData`) — not on a timer, since every turned-down read
   ///   can bring another notice. Where macOS still asks, the try brings its prompt up instead.
-  func allowAccess(_ flow: ImportFlow, then: (@MainActor () -> Void)? = nil) {
+  func allowAccess(_ flow: ImportFlow, types: Set<ImportDataType>? = nil, viaSettings: Bool = false, then: (@MainActor () -> Void)? = nil) {
     guard let browser = flow.browser else { return }
+    let types = types ?? flow.selectedTypes
     switch flow.access {
     case .ready:
       then?()
+    case .authorizingFolder:
+      return
+    case .needsFullDiskAccess where !viaSettings:
+      let folders = unreadableSafariFolders(types)
+      guard folders.isEmpty else {
+        authorizeSafariFolders(folders, flow: flow, types: types, then: then)
+        return
+      }
+      flow.access = .ready
+      flow.problem = nil
+      scan(flow)
+      then?()
     case .needsFullDiskAccess, .waitingForFullDiskAccess:
       flow.promptLog.append(.fullDiskAccess)
-      openSettings(for: .fullDiskAccess, flow: flow)
-      waitForFullDiskAccess(flow, then: then)
+      openSettings(for: .fullDiskAccess, flow: flow, types: types)
+      waitForFullDiskAccess(flow, types: types, then: then)
     case .needsBrowserData, .denied, .checking, .waitingForBrowserData:
       guard flow.access != .checking else { return }
       // Retrying from the waiting panel doesn't open System Settings again; a first try, or one after a turned-down read,
@@ -320,6 +343,61 @@ final class ImportSystem {
     }
   }
 
+  /// Safari: the open panel on each folder `types` need that's still private, one after the other (`authorizeFolder`).
+  /// All authorized and readable: the import goes on. A panel closed without Authorize: the flow stops and says so (Try
+  /// again, or Full Disk Access instead). Authorized but still private: Full Disk Access, as before the panel.
+  private func authorizeSafariFolders(_ folders: [URL], flow: ImportFlow, types: Set<ImportDataType>, then: (@MainActor () -> Void)?) {
+    flow.access = .authorizingFolder
+    flow.problem = nil
+    // This run of panels: one stopped (the import went, another began) never goes on.
+    let run = UUID()
+    flow.folderPanelRun = run
+    let prompts = folders.enumerated().map { index, folder in
+      folderPrompt(folder, types: types, step: folders.count > 1 ? (index + 1, folders.count) : nil)
+    }
+    Task { @MainActor [weak self, weak flow] in
+      for (folder, prompt) in zip(folders, prompts) {
+        guard let authorize = self?.authorizeFolder else { return }
+        let authorized = await authorize(folder, prompt)
+        guard let self, let flow, flow.access == .authorizingFolder, flow.folderPanelRun == run else { return }
+        if !authorized {
+          flow.access = .needsFullDiskAccess
+          flow.folderPanelRun = nil
+          // A folder authorized before this one stays useful: "Continue without" imports what it holds.
+          let wanted = BrowserImporter.readOrder.filter(types.contains)
+          let left = wanted.filter { !self.canReadSafari([$0]) }
+          flow.problem = ImportProblem(kind: .folderNotAuthorized, kinds: left.isEmpty ? wanted : left,
+                                       canContinueWithout: !left.isEmpty && left.count < wanted.count,
+                                       message: "Dew needs Safari's folder to import.")
+          if !self.isLive(flow) { self.showStopped(browser: .safari, reason: "Dew needs Safari's folder.") }
+          return
+        }
+      }
+      guard let self, let flow, flow.access == .authorizingFolder, flow.folderPanelRun == run else { return }
+      flow.access = .needsFullDiskAccess
+      flow.folderPanelRun = nil
+      guard self.isLive(flow) else {
+        self.showStopped(browser: .safari, reason: nil)
+        return
+      }
+      self.allowAccess(flow, types: types, viaSettings: !self.canReadSafari(types), then: then)
+    }
+  }
+
+  /// What the panel's guide says: "Click **Authorize** to import your bookmarks and history", and "1 of 2".
+  private func folderPrompt(_ folder: URL, types: Set<ImportDataType>, step: (index: Int, count: Int)?) -> ImportFolderPanel.Prompt {
+    let kinds = BrowserImporter.readOrder.filter { types.contains($0) && locator.safariFolder(for: $0) == folder }
+    // Shorter than the kinds' titles: "tabs and logins" (cookies are what keep you logged in).
+    let names = ListFormatter.localizedString(byJoining: kinds.map {
+      switch $0 {
+      case .session: "tabs"
+      case .cookies: "logins"
+      default: $0.title.lowercased()
+      }
+    })
+    return ImportFolderPanel.Prompt(line: "Click **Authorize** to import your \(names)", step: step)
+  }
+
   /// Files & Folders is open: try again each time Dew comes back to the front, and go on once the switch is on.
   private func waitForBrowserData(_ flow: ImportFlow, then: (@MainActor () -> Void)?) {
     flow.access = .waitingForBrowserData
@@ -341,7 +419,7 @@ final class ImportSystem {
     if browser.family == .safari {
       flow.access = .needsFullDiskAccess
       flow.problem = ImportProblem(kind: .fullDiskAccessNeeded, kinds: Array(flow.selectedTypes),
-                                   message: "Safari keeps its data private. Turn on Dew in System Settings › Privacy & Security › Full Disk Access, and the import goes on by itself.")
+                                   message: "Dew still can't read Safari's data.")
     } else {
       flow.access = .denied
       flow.problem = ImportProblem(kind: .browserDataDenied, kinds: Array(flow.selectedTypes),
@@ -362,25 +440,33 @@ final class ImportSystem {
   /// turned-down read. Remembered, the next test went straight on and never waited.
   func forgetBrowserDataAllowed(_ browser: ImportBrowser) { rememberBrowserDataAllowed(browser, false) }
 
-  /// Full Disk Access: whether `~/Library/Safari` can be listed (never prompts).
-  func hasFullDiskAccess() -> Bool { ImportFileAccess.canList(locator.fullDiskAccessProbe) }
+  /// Whether Safari's folders that `types` need can be read: authorized in the open panel, or Full Disk Access (never
+  /// prompts).
+  func canReadSafari(_ types: Set<ImportDataType>) -> Bool { unreadableSafariFolders(types).isEmpty }
+
+  /// Safari's folders `types` need that macOS still keeps private.
+  private func unreadableSafariFolders(_ types: Set<ImportDataType>) -> [URL] {
+    locator.safariFolders(for: types).filter { !ImportFileAccess.canList($0) }
+  }
 
   /// System Settings on the pane where the user turns `permission` on, with the permission guide beside it
   /// (`PermissionGuide`): Full Disk Access takes Dew dragged into its list and is seen by itself (the wait below goes on
   /// with the import); Files & Folders has the browser's switch under Dew, and the guide's "Done" brings Dew back, where
   /// the read is tried again (`waitForBrowserData`). Its "Quit & Reopen" keeps the import (`relaunchToContinue`).
-  func openSettings(for permission: ImportPermission, flow: ImportFlow? = nil) {
+  /// Full Disk Access counts as on once Safari's folders `types` need can be read (one authorized in the open panel
+  /// alone isn't the grant).
+  func openSettings(for permission: ImportPermission, flow: ImportFlow? = nil, types: Set<ImportDataType>? = nil) {
     let flow = flow ?? currentFlow ?? inlineFlow
     let guided: SystemPermission
     switch permission {
     case .fullDiskAccess: guided = .fullDiskAccess
     case .browserData, .keychain: guided = .filesAndFolders(appName: flow?.browser?.appName ?? "your browser")
     }
-    let probe = locator.fullDiskAccessProbe
+    let folders = locator.safariFolders(for: types ?? flow?.selectedTypes ?? Set(ImportBrowser.safari.supportedTypes))
     var request = PermissionGuide.Request(permission: guided)
     request.openSettings = { [weak self] in self?.openSystemSettings($0) }
     request.callerShowsWait = true
-    if guided == .fullDiskAccess { request.isGranted = { ImportFileAccess.canList(probe) } }
+    if guided == .fullDiskAccess { request.isGranted = { folders.allSatisfy(ImportFileAccess.canList) } }
     if let flow {
       request.beforeRelaunch = { [weak self, weak flow] in if let self, let flow { self.keepForRelaunch(flow) } }
       request.relaunch = { [weak self, weak flow] in if let self, let flow { self.relaunchToContinue(flow) } }
@@ -391,18 +477,19 @@ final class ImportSystem {
   /// Kept for the old call sites (the Safari help alert).
   func openFullDiskAccessSettings() { openSettings(for: .fullDiskAccess) }
 
-  /// Checks every second (and whenever Dew comes back to the front) until Full Disk Access is on, then goes on.
-  /// Coming back without it shows "Quit & Reopen" too: macOS can hold a new grant back until the app restarts.
-  func waitForFullDiskAccess(_ flow: ImportFlow, then: (@MainActor () -> Void)?) {
+  /// Checks every second (and whenever Dew comes back to the front) until Full Disk Access is on (Safari's folders
+  /// `types` need can be read), then goes on. Coming back without it shows "Quit & Reopen" too: macOS can hold a new
+  /// grant back until the app restarts.
+  func waitForFullDiskAccess(_ flow: ImportFlow, types: Set<ImportDataType>? = nil, then: (@MainActor () -> Void)?) {
     flow.access = .waitingForFullDiskAccess
     flow.problem = nil
     flow.accessWaiter?.cancel()
-    let probe = locator.fullDiskAccessProbe
+    let folders = locator.safariFolders(for: types ?? flow.selectedTypes)
     flow.accessWaiter = Task { @MainActor [weak self, weak flow] in
       var wasInactive = false
       for tick in 0..<(15 * 60) {
         if Task.isCancelled { return }
-        let granted = await Task.detached(priority: .utility) { ImportFileAccess.canList(probe) }.value
+        let granted = await Task.detached(priority: .utility) { folders.allSatisfy(ImportFileAccess.canList) }.value
         guard let self, let flow, flow.access == .waitingForFullDiskAccess else { return }
         guard self.isLive(flow) else {
           self.endFullDiskAccessGuide()
@@ -440,6 +527,10 @@ final class ImportSystem {
   }
 
   private func stopWaitingForAccess(_ flow: ImportFlow) {
+    if flow.access == .authorizingFolder {
+      flow.folderPanelRun = nil
+      cancelFolderPanel()
+    }
     if flow.access == .waitingForFullDiskAccess { endFullDiskAccessGuide() }
     if flow.access == .waitingForBrowserData, let browser = flow.browser { PermissionGuide.shared.dismiss(.filesAndFolders(appName: browser.appName)) }
     flow.accessWaiter?.cancel()
@@ -448,7 +539,7 @@ final class ImportSystem {
       NotificationCenter.default.removeObserver(observer)
       flow.activationObserver = nil
     }
-    if flow.access == .waitingForFullDiskAccess { flow.access = .needsFullDiskAccess }
+    if flow.access == .waitingForFullDiskAccess || flow.access == .authorizingFolder { flow.access = .needsFullDiskAccess }
     if flow.access == .waitingForBrowserData { flow.access = .denied }
   }
 
@@ -497,8 +588,10 @@ final class ImportSystem {
       flow.problem = ImportProblem(kind: .nothingFound, kinds: [], message: "There's nothing to import from \(browser.displayName) on this Mac.")
       return
     }
+    // Safari: kinds turned on since it was picked may need a folder still private.
+    if browser.family == .safari, flow.access == .ready, !canReadSafari(types) { flow.access = .needsFullDiskAccess }
     guard flow.access == .ready else {
-      allowAccess(flow) { [weak self, weak flow] in
+      allowAccess(flow, types: types) { [weak self, weak flow] in
         guard let self, let flow else { return }
         self.startImport(flow, types: types)
       }
@@ -544,8 +637,8 @@ final class ImportSystem {
     guard let problem = flow.problem else { return }
     let kinds = Set(problem.kinds)
     flow.problem = nil
-    if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded {
-      allowAccess(flow) { [weak self, weak flow] in
+    if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded || problem.kind == .folderNotAuthorized {
+      allowAccess(flow, types: kinds) { [weak self, weak flow] in
         guard let self, let flow else { return }
         self.startImport(flow, types: kinds)
       }
@@ -554,10 +647,27 @@ final class ImportSystem {
     startImport(flow, types: kinds)
   }
 
-  /// Goes on with what was imported; the declined kinds stay out.
-  func finishWithoutDeclined(_ flow: ImportFlow) {
+  /// Safari, instead of authorizing its folders: Full Disk Access in System Settings; the import of what was left out
+  /// goes on once it's on.
+  func allowFullDiskAccess(_ flow: ImportFlow) {
+    let kinds = flow.problem.map { Set($0.kinds) } ?? flow.selectedTypes
     flow.problem = nil
-    if let summary = flow.summary { complete(flow, summary: summary) } else { close(flow) }
+    allowAccess(flow, types: kinds, viaSettings: true) { [weak self, weak flow] in
+      guard let self, let flow else { return }
+      self.startImport(flow, types: kinds)
+    }
+  }
+
+  /// Goes on with what was imported; the declined kinds stay out.
+  /// Nothing imported yet (Safari's second folder left private): the kinds that can be read are imported now.
+  func finishWithoutDeclined(_ flow: ImportFlow) {
+    let problem = flow.problem
+    flow.problem = nil
+    if let summary = flow.summary { complete(flow, summary: summary); return }
+    let rest = flow.selectedTypes.subtracting(problem?.kinds ?? [])
+    guard problem?.canContinueWithout == true, !rest.isEmpty else { close(flow); return }
+    flow.access = .ready
+    startImport(flow, types: rest)
   }
 
   private func finish(_ payload: BrowserImportPayload, flow: ImportFlow, modalID: UUID?) async {
@@ -628,7 +738,8 @@ final class ImportSystem {
   private func isLive(_ flow: ImportFlow) -> Bool { flow.inline ? flow.isHostShowing() : isShowing(flow) }
 
   /// The import's panel closed (Esc, a click out, another modal): an import still waiting for a System Settings switch
-  /// stops, and says so (an import already reading goes on and reports when done).
+  /// or on Safari's folder panel stops (the folder panel closes), and says so (an import already reading goes on and
+  /// reports when done).
   func importViewDidClose(_ flow: ImportFlow) {
     Task { @MainActor [weak self, weak flow] in
       await Task.yield() // a modal swapped for the same flow's next one shows again first
@@ -640,6 +751,10 @@ final class ImportSystem {
       case .waitingForFullDiskAccess:
         self.stopWaitingForAccess(flow)
         self.showStopped(browser: browser, reason: "Dew doesn't have Full Disk Access yet.")
+      case .authorizingFolder:
+        // Safari's folder panel goes with it.
+        self.stopWaitingForAccess(flow)
+        self.showStopped(browser: browser, reason: "Dew needs Safari's folder.")
       default:
         break
       }
@@ -867,6 +982,8 @@ final class ImportFlow {
   var requestedExtensionIDs: Set<String> = []
   @ObservationIgnored var cancelFlag: ImportCancelFlag?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
+  /// The run of Safari folder panels going on (`authorizeSafariFolders`).
+  @ObservationIgnored var folderPanelRun: UUID?
   @ObservationIgnored var activationObserver: (any NSObjectProtocol)?
 
   /// One preset type (e.g. "Import bookmarks") imports as soon as a browser is picked.
@@ -958,8 +1075,10 @@ enum ImportAccess: Equatable {
   case denied
   /// Files & Folders is open; the import goes on when Dew comes back to the front with the switch on.
   case waitingForBrowserData
-  /// Safari: Dew isn't in Full Disk Access.
+  /// Safari: a folder the import needs is private (its open panel comes first, Full Disk Access is the fallback).
   case needsFullDiskAccess
+  /// Safari: the open panel on one of its folders is up (`ImportFolderPanel`).
+  case authorizingFolder
   /// System Settings is open; the flow goes on by itself once the switch is on.
   case waitingForFullDiskAccess
 }
@@ -988,6 +1107,8 @@ struct ImportProblem: Equatable {
     case browserDataDenied
     /// Safari without Full Disk Access.
     case fullDiskAccessNeeded
+    /// Safari: its folder's open panel was closed without Authorize.
+    case folderNotAuthorized
     case cancelled
     /// The browser has nothing to import (not used on this Mac).
     case nothingFound
@@ -1008,6 +1129,7 @@ struct ImportProblem: Equatable {
     case .keychainDeclined: return "\(what) weren't imported: the Keychain prompt was declined."
     case .browserDataDenied: return "\(what) weren't imported: macOS didn't allow access."
     case .fullDiskAccessNeeded: return "\(what) weren't imported: Dew needs Full Disk Access."
+    case .folderNotAuthorized: return "\(what) weren't imported: Dew needs Safari's folder."
     case .cancelled: return message
     case .nothingFound, .failed: return message
     }
@@ -1016,7 +1138,7 @@ struct ImportProblem: Equatable {
   var canContinueWithout = false
   var settingsPermission: ImportPermission? {
     switch kind {
-    case .fullDiskAccessNeeded: return .fullDiskAccess
+    case .fullDiskAccessNeeded, .folderNotAuthorized: return .fullDiskAccess
     case .browserDataDenied: return .browserData
     default: return nil
     }
@@ -1054,7 +1176,7 @@ struct ImportProblem: Equatable {
     if !blocked.isEmpty {
       if browser.family == .safari {
         self.init(kind: .fullDiskAccessNeeded, kinds: blocked, canContinueWithout: anySucceeded,
-                  message: "Safari keeps its data private. Turn on Dew in System Settings › Privacy & Security › Full Disk Access, and the import goes on by itself.")
+                  message: "Dew still can't read Safari's data.")
       } else {
         self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: anySucceeded,
                   message: "macOS keeps \(browser.appName)'s data from other apps. Turn on “\(browser.appName)” under Dew in System Settings › Privacy & Security › Files & Folders, then try again.")

@@ -296,6 +296,10 @@ final class OnboardingSystem {
       if flow.stage == .extensions { importer.requestAllInstalls(flow) }
       model.importStage = .done
       updatePath()
+    } else if flow.problem?.canContinueWithout == true {
+      // Nothing came over yet, but some of it can (Safari's second folder left private).
+      importer.finishWithoutDeclined(flow)
+      followImport()
     } else {
       importer.cancelImport(flow)
       flow.problem = nil
@@ -338,15 +342,25 @@ final class OnboardingSystem {
     }
   }
 
-  /// Stops a wait for a System Settings switch (Files & Folders, Full Disk Access); true if one was waiting.
+  /// Stops a wait for a System Settings switch (Files & Folders, Full Disk Access) or for Safari's folder panel (it
+  /// closes); true if one was waiting.
   @discardableResult private func stopWaitingForSwitch() -> Bool {
     guard let importer, let flow = importFlow,
-          flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess else { return false }
+          [.waitingForBrowserData, .waitingForFullDiskAccess, .authorizingFolder].contains(flow.access) else { return false }
     importer.cancelImport(flow)
     return true
   }
 
-  func openSettings(for permission: ImportPermission) { importer?.openSettings(for: permission) }
+  /// Safari's data stays private (its folder wasn't authorized): Full Disk Access instead, and the import goes on once
+  /// it's on. Otherwise just the pane.
+  func openSettings(for permission: ImportPermission) {
+    guard permission == .fullDiskAccess, let importer, let flow = importFlow, flow.access == .needsFullDiskAccess else {
+      importer?.openSettings(for: permission)
+      return
+    }
+    importer.allowFullDiskAccess(flow)
+    followImport()
+  }
 
   func relaunchToContinue() {
     guard let importer, let flow = importFlow else { return }

@@ -455,6 +455,26 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertFalse(ImportBrowser.chrome.dataFolderIsProtected)
   }
 
+  /// The folders a Safari import asks the user to authorize: `~/Library/Safari` for history and bookmarks, the
+  /// container for cookies and open tabs (`~/Library/Cookies` for cookies only there), only those the kinds need and
+  /// only those that are there.
+  func testSafariFoldersPerKind() throws {
+    func folders(_ types: Set<ImportDataType>) -> [String] { fixture.locator.safariFolders(for: types).map(\.path) }
+    let library = fixture.url("Library/Safari").path
+    let container = fixture.url("Library/Containers/com.apple.Safari").path
+    XCTAssertEqual(folders([.history, .cookies]), [], "no Safari on this Mac: nothing to ask for")
+    try fixture.makeSafari()
+    XCTAssertEqual(folders([.history]), [library])
+    XCTAssertEqual(folders([.bookmarks, .history]), [library])
+    XCTAssertEqual(folders([.cookies]), [container])
+    XCTAssertEqual(folders([.session]), [container])
+    XCTAssertEqual(folders(Set(ImportBrowser.safari.supportedTypes)), [library, container], "two picks at most")
+    try FileManager.default.removeItem(atPath: container)
+    try fixture.write(Data(), to: "Library/Cookies/Cookies.binarycookies")
+    XCTAssertEqual(folders([.cookies]), [fixture.url("Library/Cookies").path],
+                   "a Safari before its container keeps cookies in ~/Library/Cookies, kept private too")
+  }
+
   func testChromeScanSummaryAndCounts() throws {
     try fixture.makeChrome()
     let scan = importer(CountingKeyProvider()).scan(browser: .chrome)

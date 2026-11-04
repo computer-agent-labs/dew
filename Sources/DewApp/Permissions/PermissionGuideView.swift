@@ -228,19 +228,21 @@ private extension SystemPermission {
   }
 }
 
-/// The arrow up at the list, nudging up now and then.
-private struct NudgingArrow: View {
+/// The arrow up at the list, nudging up now and then (down: at what's below it, nudging down). Also on Safari's folder
+/// panel (`ImportFolderGuideView`).
+struct NudgingArrow: View {
   let accent: Color
   let reduceMotion: Bool
+  var pointsDown = false
   @State private var up = false
 
   var body: some View {
-    Image(systemName: "arrow.up")
+    Image(systemName: pointsDown ? "arrow.down" : "arrow.up")
       .font(.system(size: 13, weight: .heavy))
       .foregroundStyle(.white)
       .frame(width: 22, height: 22)
       .background(Circle().fill(accent))
-      .offset(y: up ? -3 : 0)
+      .offset(y: up ? (pointsDown ? 3 : -3) : 0)
       .task {
         guard !reduceMotion else { return }
         while !Task.isCancelled {
@@ -292,8 +294,8 @@ struct SuccessBadge: View {
   }
 }
 
-/// "1 of 2", HeyClicky's notch card's way: the count and a dot per switch.
-private struct StepDots: View {
+/// "1 of 2", HeyClicky's notch card's way: the count and a dot per switch (or per Safari folder).
+struct StepDots: View {
   let index: Int
   let count: Int
   let accent: Color

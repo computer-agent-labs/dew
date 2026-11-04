@@ -314,8 +314,8 @@ private struct ImportWhatColumn: View {
                              detail: "Turn on **\(app)** in the settings that open")
             .e2eFrame("setup.importHeadsUp")
         case .fullDiskAccess:
-          SetupPromptCallout(icon: "lock.shield.fill", title: "\(browser.displayName)’s data needs Full Disk Access",
-                             detail: "Drag Dew into the list that opens, then turn it on")
+          SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",
+                             detail: "Choose **Authorize** in the window that opens")
             .e2eFrame("setup.importHeadsUp")
         }
       }
