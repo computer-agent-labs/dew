@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Walkthroughs (explicit only): a check of a change in the real app on the real profile
+/// Walkthroughs (explicit only): a hand check of a change in the real app on a real profile
 /// (`scripts/run-e2e.sh walkthrough --profile <snapshot>`), driven as a person would, with real clicks and keys. A real
 /// profile's run is private: the only shots kept are of public content the walkthrough opened itself (a public YouTube
 /// video, the page's pane cropped out of the browser window), never the sidebar or the profile's own pages.

@@ -161,7 +161,7 @@ struct WorkspaceCreateButtonView: View {
   }
 }
 
-/// Workspace title section: above the first page,
+/// Workspace title section (`TabList/WorkspaceTitle/WorkspaceTitleView.swift`): above the first page,
 /// below the applets, at a page row's size (2026-10-01; it was in the sidebar footer from 09-29): a page's 36 pt
 /// pill, as wide as theirs, the title where their favicons start, the workspace's pinned extensions at its
 /// right end. The title + icon is one button → Workspace Settings popover, where the name and icon

@@ -24,9 +24,9 @@ enum E2ERequirement: String, Sendable, Hashable {
   case realEngine
   /// A running fixture server (`--fixtures-url`).
   case fixtures
-  /// UI-track hooks registered (`E2EDrivers.shell`).
+  /// Shell hooks registered (`E2EDrivers.shell`).
   case shellDriver
-  /// Command-bar-track hooks registered (`E2EDrivers.commands`).
+  /// Command bar hooks registered (`E2EDrivers.commands`).
   case commandDriver
   /// Chromium GPU in-process so window captures include web content.
   case inProcessGPU

@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// Migration "v5-dew-storage" (2026-11-02): every kind of item in its own table, one row per item.
+/// Migration "v5-dew-storage": every kind of item in its own table, one row per item.
 ///
 /// Before it, the profiles, the deleted profiles' ids, the applets, the "always open in" rules and the library's settings
 /// were JSON in `appState`, a workspace's folders and dividers were JSON in its row, and the site settings were rewritten

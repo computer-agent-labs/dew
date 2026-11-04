@@ -225,7 +225,7 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(a.profile?.signInMethod, .google)
     XCTAssertEqual(transport.requests("POST", "/v1/auth/google").first?.jsonBody as? [String: String], ["idToken": "google.jwt.sig", "nonce": "raw-google-nonce"])
 
-    transport.set("POST", "/v1/auth/google", .json(["error": ["code": "email_unverified",
+    transport.set("POST", "/v1/auth/google/code", .json(["error": ["code": "email_unverified",
                                                               "message": "An account with this email already exists. Sign in with email, then connect this provider."]],
                                                     status: 409))
     a.logOut()
@@ -273,13 +273,7 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(a.profile?.createdAt, Date(timeIntervalSince1970: 1_790_000_000))
   }
 
-  // MARK: Older sessions
-
-  private func waitUntil(_ what: String, _ condition: () -> Bool) async {
-    let deadline = Date().addingTimeInterval(5)
-    while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
-    XCTAssertTrue(condition(), what)
-  }
+  // MARK: Tokens that aren't Dew's
 
   /// A token in the store that isn't a Dew session: signed out, never sent, and a sign-in replaces it.
   func testAStoredTokenThatIsntDewsIsSignedOut() async {

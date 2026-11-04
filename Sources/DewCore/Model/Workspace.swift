@@ -3,8 +3,6 @@ import Observation
 
 /// A workspace ("space") in the sidebar: one ordered tab list (the single source of order for the
 /// Shared / Main / Side sections, which are filters over it), active tab pointers and settings.
-///
-/// The API follows a Core Data entity's (`tabsArray`, `insertIntoTabs(_:at:)`, `primaryTabs`, …).
 @MainActor
 @Observable
 public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
@@ -308,7 +306,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   }
 
   /// The hat and glasses as a workspace's icon: the design-system catalog's symbol (`DewSymbol.incognito`), which the
-  /// icon views draw like an SF Symbol. Incognito workspaces made on 2026-10-12, before they got random names and emoji
+  /// icon views draw like an SF Symbol. Incognito workspaces made by early builds, before they got random names and
+  /// emoji
   /// (`BrowserActions.createPrivateWorkspace`), have it; their tile and title then show it once, without the badge.
   public nonisolated static let incognitoIcon = DewSymbol.incognito.rawValue
 

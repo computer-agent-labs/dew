@@ -1,6 +1,6 @@
 import AppKit
 
-/// In-memory engine for UI development, previews and unit tests (owned by the UI track; keep contract-complete).
+/// In-memory engine for UI development, previews and unit tests (keep it contract-complete).
 ///
 /// Pages are drawn natively (title, URL and three "links"), loads animate progress, favicons and theme colours
 /// are generated per host, and popups / downloads / dialogs / permission prompts can be triggered either by

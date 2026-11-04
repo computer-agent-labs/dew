@@ -111,13 +111,13 @@ extension WindowCapture {
 }
 
 extension SelfTestRunner {
-  /// A video player flickering while paused and playing, after 10 s to a minute. The end-to-end check of the
-  /// blink itself: a Dew-like host (SwiftUI,
-  /// 1500×1100 window of its own per case) plays Shaka's Widevine demo stream (network) in video.html for
-  /// SELFTEST_VIDEOFLICKER_SECONDS (default 40: several of the engine's 5 s re-checks of a page top that's a video), its
-  /// video captured every ~16 ms. Cases (SELFTEST_VIDEOFLICKER_CASES): drm-playing, drm-paused. Each: no blink, no engine
-  /// page capture while the protected video is there, and once it's taken out of the page it's no longer protected and
-  /// the held page-top sample is taken. The offline pin of the engine side is in `media` (protected-video-*).
+  /// A video flickering while paused or playing. The end-to-end check of the blink itself: a Dew-like host
+  /// (SwiftUI, 1500×1100 window of its own per case) plays Shaka's Widevine demo stream (network) in video.html for
+  /// SELFTEST_VIDEOFLICKER_SECONDS (default 40: several of the engine's 5 s re-checks of a page top that's a video),
+  /// its video captured every ~16 ms. Cases (SELFTEST_VIDEOFLICKER_CASES): drm-playing, drm-paused. Each: no blink, no
+  /// engine page capture while the protected video is there, and once it's taken out of the page it's no longer
+  /// protected and the held page-top sample is taken. The offline pin of the engine side is in `media`
+  /// (protected-video-*).
   func suiteVideoFlicker() async {
     let env = ProcessInfo.processInfo.environment
     let seconds = Double(env["SELFTEST_VIDEOFLICKER_SECONDS"] ?? "") ?? 40

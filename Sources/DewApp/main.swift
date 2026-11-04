@@ -2,10 +2,10 @@ import AppKit
 import DewCore
 import DewEngine
 
-// Boot sequence (owned by the host). Tracks plug in via:
-//   Engine track  → EngineWiring.makeEngine / EngineHarness.run   (Sources/DewApp/Engine)
-//   UI track      → AppDelegate                                   (Sources/DewApp/*)
-//   E2E track     → E2EHooks.install                              (Sources/DewApp/Testing)
+// Boot sequence (owned by the host). The parts plug in via:
+//   Engine  → EngineWiring.makeEngine / EngineHarness.run   (Sources/DewApp/Engine)
+//   UI      → AppDelegate                                   (Sources/DewApp/*)
+//   E2E     → E2EHooks.install                              (Sources/DewApp/Testing)
 
 @objc(DewApplication)
 final class DewApplication: DewEngineApplication {
@@ -68,10 +68,10 @@ MainActor.assumeIsolated {
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
-  // One Dew per profile (`ProfileLock`), before anything else touches it. A second copy (`open
-  // -n`, another copy of the app) starts nothing: no engine, no clean-up, no logs, no run record. It shows the copy that
-  // owns the profile and quits (links and files reach a running Dew through Apple Events, never a second process). A
-  // lock that can't be taken at all isn't another copy: the app runs as it did before the lock, without it.
+  // One Dew per profile (`ProfileLock`), before anything else touches it. A second copy (`open -n`, another copy of the
+  // app) starts nothing: no engine, no clean-up, no logs, no run record. It shows the copy that owns the profile and
+  // quits (links and files reach a running Dew through Apple Events, never a second process). A lock that can't be
+  // taken at all isn't another copy: the app runs without it.
   switch ProfileLock.holdForLifetime(in: profile) {
   case .owned: break
   case .heldElsewhere(let pid): SecondCopy.showOwnerAndQuit(ownerPID: pid)

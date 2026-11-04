@@ -214,7 +214,7 @@ public enum DefaultShortcuts {
       (.createWorkspace, Shortcut("w")),
       (.goToQuick, Shortcut("q")),
       (.editWorkspaceTitle, Shortcut("w", .option)),
-      // ⇧W makes an incognito workspace (2026-10-12): it is the shortcut shown. ⌃W still works.
+      // ⇧W makes an incognito workspace: it is the shortcut shown. ⌃W still works.
       (.createPrivateWorkspace, Shortcut("w", .shift)),
       (.createPrivateWorkspace, Shortcut("w", .control)),
       (.previousWorkspace, Shortcut(.upArrow, .command)),
@@ -383,7 +383,7 @@ public enum DefaultShortcuts {
     .doneActivePage, .goBackInActive, .goForwardInActive,
     // A new browser window from a mini-window too (2026-10-23).
     .newWindow,
-    // Its address is edited there (⌥Space, ⌘L) and M opens its workspace list (2026-10-28).
+    // Its address is edited there (⌥Space, ⌘L) and M opens its workspace list.
     .editMainPageLink, .editActivePageLink, .moveMainPage,
   ]
 }

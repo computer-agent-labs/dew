@@ -178,7 +178,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
 
   /// Dew's own pages (a New Page), drawn natively: never loaded, never sent to the network.
   public nonisolated static let internalScheme = "dew"
-  /// SigmaOS's name for its own pages (as imported data has them): read as Dew's. Not `sigmaos://`, SigmaOS's link scheme.
+  /// SigmaOS's name for them: read as Dew's. Not `sigmaos://`, SigmaOS's link scheme.
   public nonisolated static let sigmaOSPageScheme = "sigma"
   public nonisolated static let newPageURLPrefix = "dew://newpage"
   public nonisolated static let newPageURL = URL(string: "dew://newpage")!

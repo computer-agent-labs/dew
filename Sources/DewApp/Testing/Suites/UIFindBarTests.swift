@@ -3,9 +3,9 @@ import DewCore
 import DewEngine
 
 /// The find bar sits right under the page's toolbar band and reads as part of it. A page's top is sampled a few seconds
-/// after it shows, while the band already has its `theme-color`; the palette has no title-bar colour from that, so a
-/// bar on the palette's colours came out in the frame's look (or the previous page's) until the sample (found
-/// 2026-11-01). The palette's state before a sample is set directly, so the test doesn't race the sample. Read from a
+/// after it shows, while the band already has its `theme-color`; the palette has no title-bar colour from that, so a bar
+/// on the palette's colours would come out in the frame's look (or the previous page's) until the sample. The
+/// palette's state before a sample is set directly, so the test doesn't race the sample. Read from a
 /// window capture: the bar's fill, its field and its Done button.
 extension UISuites {
   func addFindBarTests(_ s: E2ESuite) {

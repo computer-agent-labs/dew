@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// The applets' grid above the pages (`AppletsSectionView`): places (the applets, then a "+" while their last row has a
 /// free place: `places`) in rows of three, row by row. Four places share one row of four instead of three and one on a
-/// row of its own (2026-10-01), while each tile stays at least as wide as it is tall; a narrower sidebar keeps
+/// row of its own, while each tile stays at least as wide as it is tall; a narrower sidebar keeps
 /// three and one. Five or six go back to rows of three. The outer tiles sit on a selected page's edges: `width` is the
 /// grid's, and the columns share what's left after the tiles (`columnSpacing`). One applet spans two columns, the "+"
 /// the third (`columnRange`).
@@ -49,8 +49,8 @@ public enum AppletGrid {
     return CGFloat(rows) * tileHeight + CGFloat(rows - 1) * rowSpacing
   }
 
-  /// The places of `applets` applets: one more after them for the "+" while their last row has a free place
-  /// (with five, the add button is there), not when it would start a row or turn three into a row of four
+  /// The places of `applets` applets: one more after them for the "+" while their last row has a free place (five have
+  /// it), not when it would start a row or turn three into a row of four
   /// (empty while a page or a tile is dragged, so the tiles keep their places). `fitsFour`: `fitsFourInARow` for the
   /// grid's width, so four in a row of four have none.
   public static func places(applets: Int, fitsFour: Bool) -> Int {
@@ -63,7 +63,7 @@ public enum AppletGrid {
   }
 
   /// The columns `place` takes: one each, row by row. When the places don't fill the first row (one applet and the
-  /// "+"), the first grows over the free columns, so the last stays at the row's end.
+  /// "+"), the first grows over the free columns, so the last stays at the row's end (a lone applet takes two columns).
   public static func columnRange(place: Int, places: Int, columns: Int) -> Range<Int> {
     let free = max(0, columns - places)
     guard place > 0 else { return 0..<(1 + free) }
@@ -77,9 +77,10 @@ public enum AppletGrid {
   }
 
   /// Each place's frame with `shownColumns` columns shown (the section's, which follows the width a moment later: the
-  /// places change with the tiles that show). Past the narrowest sidebar the shown columns share the row, never
-  /// narrower than `minTileWidth`; a hidden column's places sit at their narrowest on the row's right edge, where a
-  /// column shows again; a place spanning columns keeps the shown ones.
+  /// places change with the tiles that show). Past the narrowest sidebar the shown columns share the row, never narrower than
+  /// `minTileWidth`, resizing and growing rather than moving; a hidden column's places
+  /// sit at their narrowest on the row's right edge, where a column shows again; a place spanning columns keeps the
+  /// shown ones.
   public static func frames(places: Int, width: CGFloat, shownColumns: Int?) -> [CGRect] {
     let columns = columns(places: places, width: width)
     let gap = columnSpacing(columns: columns)
@@ -96,8 +97,8 @@ public enum AppletGrid {
 
   /// How many columns show in a grid `width` wide: nil (all of them) from the narrowest sidebar up. Narrower, while a
   /// resize drag is on its way to hiding the sidebar, the columns whose tiles would be narrower than `minTileWidth` hide
-  /// instead of squeezing into slivers (report, 2026-10-13), the last first, as a page's title does. So the last
-  /// column hides right where letting go would hide the sidebar (2026-10-13). The rows stay, so the pages below
+  /// instead of squeezing into slivers, the last first, as a page's title does. So the last
+  /// column hides right where letting go would hide the sidebar. The rows stay, so the pages below
   /// don't move.
   public static func shownColumns(width: CGFloat) -> Int? {
     guard width < narrowestWidth else { return nil }

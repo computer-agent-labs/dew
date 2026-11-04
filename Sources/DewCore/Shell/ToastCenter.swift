@@ -16,7 +16,7 @@ public struct Toast: Identifiable, Sendable {
     public var title: String
     /// Key caps shown after the title (e.g. `["command", "Z"]`); empty shows an `arrow.right` instead.
     public var shortcutHint: [String]
-    /// The title alone, no arrow (the slow page's "Try Again", 2026-10-30).
+    /// The title alone, no arrow (the slow page's "Try Again").
     public var plain: Bool
     public var perform: @MainActor @Sendable () -> Void
 
@@ -89,10 +89,10 @@ public struct Toast: Identifiable, Sendable {
 ///   add/remove. Hovering the stack pauses auto-dismiss; un-hovering restarts the full delay.
 /// - Hovering for 0.4 s reveals the "Clear all" capsule (`showsClearAll`).
 ///
-/// Regressions avoided here:
-/// - Orphaned dismissal handle: the old task ran `clearNonStickyNotifications()` (which rescheduled)
-///   and then set the handle to nil, orphaning the new task so hover could no longer cancel it. Here
-///   the handle is cleared before clearing, and nothing is scheduled when only sticky toasts remain.
+/// Two bugs deliberately avoided:
+/// - Orphaned dismissal handle: clearing non-sticky toasts reschedules, so a handle set to nil after it would orphan
+///   the new task and hover couldn't cancel it. The handle is cleared before clearing, and nothing is scheduled when
+///   only sticky toasts remain.
 /// - "Clear all" capsule stuck visible: un-hovering within 0.4 s cancels the pending reveal.
 @MainActor
 @Observable

@@ -1,5 +1,5 @@
 // Runs in this extension's isolated world (own globals, shared DOM). Publishes what this world sees into a DOM
-// attribute the page can read: whether window.dew exists here and whether user scripts ran here
+// attribute the page can read: whether window.dew exists here and whether Dew user scripts ran here
 // (the self-test's scripts append to window.__dewWorldUS in whichever world they run).
 (function () {
   const report = () => {

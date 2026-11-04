@@ -3,7 +3,7 @@ import Observation
 import DewCore
 import SwiftUI
 
-/// What every browser window shares (more windows on one session): the engine, the model and its
+/// What every browser window shares (one session can have several windows): the engine, the model and its
 /// persistence, the runtime, preferences, downloads, undo and the app-wide systems (commands, extensions, passwords,
 /// the backend, updates). Built once by `AppDelegate`; each window's `AppState` reads these through its own properties
 /// of the same names, so a change made in one window is the same change in every other.
@@ -44,9 +44,9 @@ final class AppServices {
   /// Command registry, keyboard pipeline, Lazy Search and command modals (installed by `AppDelegate`; they act on the
   /// active window: `BrowserWindows.activate`).
   @ObservationIgnored var commandSystem: CommandSystem?
-  /// Extensions UX (command-bar track's `ExtensionsSystem`); the shell hosts its views.
+  /// Extensions UX (`ExtensionsSystem`); the shell hosts its views.
   @ObservationIgnored var extensions: ExtensionsSystem?
-  /// Built-in password manager (command-bar track's `PasswordsSystem`): suggestions over pages, title-bar key button.
+  /// Built-in password manager (`PasswordsSystem`): suggestions over pages, title-bar key button.
   @ObservationIgnored var passwords: PasswordsSystem?
   /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
   @ObservationIgnored var backend: DewBackend?
@@ -85,7 +85,7 @@ final class AppServices {
     guard enforcesAccountGate, let account = backend?.account else { return enforcesAccountGate }
     return !account.isSignedIn || account.signInStep == .askForName
   }
-  /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
+  /// Hook for the command bar: open "Lazy Search", optionally editing a tab's URL.
   @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
   /// ⌥⌘N's floating bar (`QuickSearchPanel`, owned by the app delegate).
   @ObservationIgnored var showQuickSearch: (@MainActor () -> Void)?

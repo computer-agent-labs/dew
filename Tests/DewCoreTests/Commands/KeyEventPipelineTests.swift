@@ -223,8 +223,8 @@ final class KeyEventPipelineTests: XCTestCase {
   /// ⇧W makes an incognito workspace (its New Page, Lazy Search); ⌃W too; ⇧⌘N in both mappings: after the page in
   /// Modern, before it in Traditional (Chrome's reserved new incognito window).
   func testShiftWControlWAndShiftCommandNMakeAnIncognitoWorkspace() {
-    // A random name and emoji (2026-10-12; the preview context's is fixed).
-    let incognito: (String) -> Bool = { $0.hasPrefix("createWorkspace(") && $0.hasSuffix(",private:true,ephemeral:true)") }
+    // A random name and emoji (the preview context's is fixed).
+    let incognito: (String) -> Bool = { $0.hasPrefix("createWorkspace(") && $0.hasSuffix(",private:true)") }
     XCTAssertEqual(press("w", .shift, page).down, .consume)
     XCTAssertEqual(context.log.filter(incognito).count, 1)
     XCTAssertNotNil(env.modals.modal, "Lazy Search over the new page")
@@ -274,7 +274,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   func testTypedCharactersInAFieldNeverRunLayerBehindShortcuts() {
-    // Owner: typing ">" into a page's field made the page a subpage. Chromium reports a typed character's key-down as
+    // Typing ">" into a page's field made the page a subpage. Chromium reports a typed character's key-down as
     // unhandled (WebKit counted it as handled), so it reaches the second pass.
     let greaterThan = { self.event(.keyDown, keyCode: 47, characters: ">", flags: .shift) }
     XCTAssertFalse(pipeline.handleUnconsumedKeyDown(greaterThan(), snapshot: typingInPage))
@@ -374,7 +374,7 @@ final class KeyEventPipelineTests: XCTestCase {
 
   // MARK: No Insert mode
 
-  /// Insert mode is gone (2026-10-23): I / ⇧I go to the page, and ⌘⎋ only leaves Focus mode.
+  /// There's no Insert mode: I / ⇧I go to the page, and ⌘⎋ only leaves Focus mode.
   func testIAndCommandEscapeNoLongerToggleInsertMode() {
     for flags: NSEvent.ModifierFlags in [[], .shift] {
       XCTAssertEqual(pipeline.handleKeyDown(down("i", flags), snapshot: page), .passThrough)
@@ -576,8 +576,8 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.appletShortcutPlaces(), [0, 1, 2, 3], "⌥5 / ⌥6 are the last-accessed pages there")
   }
 
-  /// A chat applet keeps its text field focused (no badges on an applet). With the badges on screen, ⌥ + a shown number
-  /// opens that applet from the field; without them, it types.
+  /// A chat applet keeps its text field focused. With the badges on screen, ⌥ + a shown number opens that applet from
+  /// the field; without them, it types.
   func testOptionNumberWithTheBadgesShownOpensTheAppletWhileTyping() {
     let applets = (0..<3).map { _ in UUID() }
     context.appletIDs = applets
@@ -613,8 +613,8 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.activeAppletID, applets[1])
   }
 
-  /// The sidebar can go while ⌥ is held with the badges on screen: their numbers then type again in
-  /// a page's text field, and come back with the sidebar.
+  /// The sidebar can go while ⌥ is held with the badges on screen: their numbers then type again in a page's text field,
+  /// and come back with the sidebar.
   func testTheBadgesShownDontOpenAnAppletOnceTheSidebarIsHidden() {
     let applets = (0..<3).map { _ in UUID() }
     context.appletIDs = applets
@@ -882,7 +882,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(down(" "), snapshot: snapshot), .passThrough, "Lazy Search isn't in the mini-window mapping")
   }
 
-  /// 2026-10-28: ⌥Space edits the mini-window's own address (the bar shows there) and M opens its workspace list.
+  /// ⌥Space edits the mini-window's own address (the bar shows there) and M opens its workspace list.
   func testMiniWindowEditsItsAddressAndMOpensItsWorkspaceList() {
     let mini = context.tabs[2].id
     context.miniWindowTabID = mini
@@ -897,7 +897,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertNil(env.modals.modal, "not the main window's Move page")
   }
 
-  /// Owner: ⌘W did nothing in a mini-window. Its page gets the key first (layer behind, as in the main window); left
+  /// ⌘W did nothing in a mini-window. Its page gets the key first (layer behind, as in the main window); left
   /// unhandled — also while a field is being typed in — ⌘W marks the mini-window's page done, not the main page.
   func testCommandWInAMiniWindowPageMarksItsPageDone() {
     let minis = [context.tabs[2].id, context.tabs[3].id]
@@ -1070,7 +1070,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   func testCancelledDelaysDropTheirAction() async throws {
-    // Regression guard: a cancelled delay must not run its action.
+    // Guards a regression: a cancelled delay must not run its action.
     var ran = false
     let delay = DelayedAction()
     delay.schedule(after: 0.05) { ran = true }

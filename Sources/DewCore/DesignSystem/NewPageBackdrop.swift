@@ -102,9 +102,9 @@ public struct NewPageBackdrop: Equatable, Sendable {
     light: Look(.linear(degrees: 170), [("FBE6B4", 0), ("FFDCC6", 1)]),
     dark: Look(.linear(degrees: 170), [("3A2B17", 0), ("3D2220", 1)]))
 
-  /// landing-page sunrise (`#FBBC4E` into its cream), rising from below the bottom edge.
+  /// A sunrise (`#FBBC4E` into cream), rising from below the bottom edge.
   public static let sunriseGlow = NewPageBackdrop(
-    name: "Northwind Labs sunrise glow",
+    name: "Sunrise glow",
     light: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("FBBC4E", 0), ("FFF8EB", 0.7)]),
     dark: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("C27A1E", 0), ("201710", 0.72)]))
 

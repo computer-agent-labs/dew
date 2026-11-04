@@ -23,8 +23,8 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(page, g.mainCard.insetBy(dx: 8, dy: 8), "the page card behind shrinks by a gutter: the gutter doubles")
     XCTAssertEqual(card.minY, g.mainCard.minY, "the Peek is flush with the card as it was: a gutter from the window's top")
     XCTAssertEqual(card.maxY, g.mainCard.maxY, "and from its bottom")
-    XCTAssertEqual(card.minX - page.minX, page.maxX - card.maxX, accuracy: 0.5, "an equal strip of the page on each side (Arc's)")
-    XCTAssertEqual(card.width / page.width, 0.82, accuracy: 0.01, "Arc's ratio to the page card behind it")
+    XCTAssertEqual(card.minX - page.minX, page.maxX - card.maxX, accuracy: 0.5, "an equal strip of the page on each side")
+    XCTAssertEqual(card.width / page.width, 0.82, accuracy: 0.01, "its ratio to the page card behind it")
     XCTAssertEqual(buttons.minX, card.maxX + 8)
     XCTAssertLessThanOrEqual(buttons.maxX, page.maxX, "the column in the strip on the right")
     XCTAssertEqual(buttons.minY, card.minY + 8)
@@ -68,7 +68,7 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertNil(g.topBarLeftSegmentWidth)
   }
 
-  /// 2026-10-02: revealed from hidden, the floating sidebar comes out as a pop-over instead of moving
+  /// Revealed from hidden, the floating sidebar comes out as a popover instead of moving
   /// the page.
   func testFloatingRevealed_C_aPanelOverThePage() {
     let hidden = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false))
@@ -187,7 +187,7 @@ final class ShellGeometryTests: XCTestCase {
     }
   }
 
-  /// Unified top bar (2026-09-29): the URL row sits on the page's own card. While the top bar shows, each card
+  /// Unified top bar: the URL row sits on the page's own card. While the top bar shows, each card
   /// is its page hole plus a 40 pt toolbar band from the top margin; hidden, the card is the hole.
   func testCardsCarryTheToolbarBand() {
     let docked = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
@@ -257,7 +257,7 @@ final class ShellGeometryTests: XCTestCase {
   }
 
   /// A docked top bar under a full-screen menu bar takes the sidebar and the cards down with it, their sizes kept: the page
-  /// doesn't resize each time the menu bar shows (report, 2026-10-30: the menu bar covered the docked bar).
+  /// doesn't resize each time the menu bar shows, and the menu bar never covers the docked bar.
   func testMenuBarShift_dockedBarSlidesEverythingDownUnresized() {
     for sidebarDocked in [true, false] {
       let input = ShellGeometry.Input(windowSize: size, sidebarWidth: 315, sidebarDocked: sidebarDocked, sidebarVisible: true,

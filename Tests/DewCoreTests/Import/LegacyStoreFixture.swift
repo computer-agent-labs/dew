@@ -1,11 +1,10 @@
 import Foundation
 import SQLite3
 
-/// Builds a synthetic SigmaOS store in a temporary directory with the physical layout Core
-/// Data creates for SigmaOS's model: `Z<ENTITY>` tables with `Z_PK`/`Z_ENT`/`Z_OPT`,
-/// foreign keys as integer columns, `Z_FOK_*` ordering columns, the `Z_3TAGS` join table,
-/// `Z_PRIMARYKEY` and `Z_METADATA`. Column names and types are copied from a real store's
-/// `PRAGMA table_info`. Uses the SQLite C API directly so the tests don't need GRDB.
+/// Builds a synthetic SigmaOS store in a temporary directory with the physical layout Core Data creates for
+/// SigmaOS's model: `Z<ENTITY>` tables with `Z_PK`/`Z_ENT`/`Z_OPT`, foreign keys as integer columns, `Z_FOK_*` ordering
+/// columns, the `Z_3TAGS` join table, `Z_PRIMARYKEY` and `Z_METADATA`. Column names and types are copied from a real
+/// store's `PRAGMA table_info`. Uses the SQLite C API directly so the tests don't need GRDB.
 final class LegacyStoreFixture {
   enum Value: ExpressibleByIntegerLiteral, ExpressibleByStringLiteral, ExpressibleByFloatLiteral, ExpressibleByBooleanLiteral, ExpressibleByNilLiteral {
     case int(Int64)

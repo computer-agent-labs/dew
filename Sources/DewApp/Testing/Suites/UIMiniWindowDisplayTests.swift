@@ -1,10 +1,10 @@
 import AppKit
 import DewCore
 
-/// Found (2026-10-30): ⌥⌘N's bar opened on an external display (the pointer's), but what was picked in it opened
+/// Found: ⌥⌘N's bar opened on an external display (the pointer's), but what was picked in it opened
 /// in a mini-window on the laptop's: `NSWindow.center()` centres a window not yet shown on the main display. A second
 /// display comes from `E2EVirtualDisplay`; the pointer is moved onto it, as the bar opens on the pointer's display. Another
-/// app is in front, as when it was found: with Dew active, `center()` took the bar's display (the key window's) for the
+/// app is in front, as in the report: with Dew active, `center()` took the bar's display (the key window's) for the
 /// first pick. The checks are steps of their own once Dew is in front again (the other app was only before them).
 extension UISuites {
   func addMiniWindowDisplayTests(_ s: E2ESuite) {
@@ -87,8 +87,8 @@ extension UISuites {
                    "the next one opens on the laptop's display, not where the last one was", "mini-window \(NSStringFromRect(second.frame))")
       }
 
-      // A link clicked in another app with the pointer on the second display, then the same link with it on the
-      // laptop's: one mini-window, which moves to the display in use.
+      // A link clicked in another app with the pointer on the second display, then the same link with it on the laptop's:
+      // one mini-window, which moves to the display in use.
       let link = try ctx.fixture("/theme/blue.html", ["via": "link-\(UUID().uuidString.prefix(8))"])
       guard !OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library).closePopOut else {
         ctx.log("this profile opens links from other apps in the main window: no link steps")

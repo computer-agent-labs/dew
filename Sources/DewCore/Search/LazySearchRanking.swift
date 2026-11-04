@@ -81,7 +81,7 @@ public enum LazySearchRanking {
     public let lowercasedTitleUTF8: [UInt8]
     /// The address without its scheme and "www.", lowercased: History shows it, so typing it finds the page.
     public let lowercasedAddressUTF8: [UInt8]
-    /// Title and site: History shows one row a day for pages that look the same (2026-11-02).
+    /// Title and site: History shows one row a day for pages that look the same.
     public let lookAlikeKey: String
     /// Opaque index back into the caller's visit list.
     public let payload: Int

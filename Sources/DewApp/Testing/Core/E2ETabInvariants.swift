@@ -1,7 +1,7 @@
 import DewCore
 import Foundation
 
-/// The sidebar tab-tree invariants (numbered below), checked on model snapshots after every
+/// The sidebar tab-tree invariants, checked on model snapshots after every
 /// simulated drag / close / undo in the UI suites and throughout the 500-tab stress.
 ///
 ///  1 order        sidebar sections render the model order (rendered rows keep the relative model order)

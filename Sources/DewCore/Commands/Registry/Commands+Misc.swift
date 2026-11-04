@@ -103,6 +103,16 @@ extension Commands {
                    category: .help, keywords: "feedback send bug broken crash issue fix support customer", priority: .low)
       }) { inv in inv.modals.present(.report(ReportRequest(kind: .problem)), keyboardShortcut: inv.keyboardShortcut) },
 
+      CommandDefinition(.suggestIdea, row: { _ in
+        CommandRow(title: "Suggest an idea", subtitle: "tell the Dew team what you'd like", icon: .symbol("lightbulb.fill"),
+                   category: .help, keywords: "feedback feature request wish idea", priority: .low)
+      }) { inv in inv.modals.present(.report(ReportRequest(kind: .idea)), keyboardShortcut: inv.keyboardShortcut) },
+
+      CommandDefinition(.showReports, row: { _ in
+        CommandRow(title: "Your reports", subtitle: "what you've sent and the Dew team's answers", icon: .symbol("tray.full.fill"),
+                   category: .help, keywords: "feedback problems ideas status answers tickets", priority: .low)
+      }) { inv in inv.modals.present(.reports(number: nil), keyboardShortcut: inv.keyboardShortcut) },
+
       CommandDefinition(.toggleCheatSheet, row: { _ in
         CommandRow(title: "Shortcuts cheat sheet", icon: .symbol("keyboard"), category: .help, keywords: "keyboard", priority: .low)
       }) { inv in inv.context.toggleSideView(.cheatSheet) },
@@ -420,7 +430,7 @@ extension Commands {
 }
 
 public extension CommandEnvironment {
-  /// The popup shown in the popup modal (ours or the UI track's).
+  /// The popup shown in the popup modal.
   var presentedPopupID: UUID? {
     if case .popup(let id) = modals.modal { return id }
     return context.popupModalTabID

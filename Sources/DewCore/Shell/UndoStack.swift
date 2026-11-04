@@ -4,7 +4,7 @@ import Observation
 /// App-level undo stack for destructive sidebar actions (mark as done, archive/delete workspace,
 /// move to workspace).
 ///
-/// Semantics:
+/// Behaviour:
 /// - LIFO, at most `maxLength` (50) actions; the oldest fall off.
 /// - When an action becomes older than the most recent `liveLength` (5), its `cleanup` runs once
 ///   and it stays undoable until it falls off.

@@ -1,7 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// Where and as whom the app talks to Dew's server (`https://api.dewbrowser.com`).
+/// Where and as whom the app talks to Dew's server. Which server a build talks to is its configuration's
+/// (`Server.bundled`, from Config/Backend.xcconfig); a build made without one has no account, sync or cloud sessions.
 ///
 /// Cloud sessions name the device that saved them ("Continue where you left off?" offers only another device's session).
 public struct DewBackendConfig: Sendable, Equatable {

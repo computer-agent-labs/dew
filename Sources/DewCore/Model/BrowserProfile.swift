@@ -1,7 +1,7 @@
 import Foundation
 
-/// A profile (request, 2026-10-23): a named set of cookies and sign-ins that workspaces are assigned to, like
-/// Arc's profiles or Firefox's containers. Workspaces on the same profile share its cookies, site data, applets and the
+/// A profile: a named set of cookies and sign-ins that workspaces are assigned to.
+/// Workspaces on the same profile share its cookies, site data, applets and the
 /// sign-ins of its extensions; workspaces on another profile don't see them. History, saved passwords (Dew Keychain)
 /// and the installed extensions are the same in every profile (`ProfilesPreferencesView` says so).
 ///
@@ -10,8 +10,9 @@ import Foundation
 /// id (`.isolated(id:)`). A workspace that had Separate Profiles got a profile with the workspace's own id, so its
 /// Chromium profile, logins and applets stayed the same (`BrowserLibrary.adoptProfiles`).
 ///
-/// A profile's `sites` were the sites that always opened in it (2026-10-24 to 10-29). They became "always open in" rules
-/// for the profile's workspace (`LinkRule`, `BrowserLibrary.adoptLegacyLinkRules`): the field stays to read sessions
+/// A profile's `sites` are what an earlier version kept as the sites that always opened in it. They became "always
+/// open in" rules for the profile's workspace (`LinkRule`, `BrowserLibrary.adoptLegacyLinkRules`): the field stays to
+/// read sessions
 /// from before, from this Mac or another one.
 public struct BrowserProfile: Identifiable, Hashable, Sendable, Codable {
   /// Personal, the shared profile (a workspace's `profileID` is nil when it's on it).

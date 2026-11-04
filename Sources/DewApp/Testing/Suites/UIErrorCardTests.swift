@@ -3,9 +3,9 @@ import DewCore
 
 /// The error card over a page whose load failed (`ErrorPageView`, from `TabLiveState.loadState`). Chromium retries an
 /// error page on its own (auto-reload, +1 s, +5 s, 30 s…) only while the page is visible: in a mini-window (which shows
-/// Chromium's own error page, no card) it does, and the retry that loads the page used to leave the error behind, so the
-/// page came back to the main window under a card. In the main window the card covers the page, Chromium sees it hidden
-/// and doesn't retry: the card stays until Try again.
+/// Chromium's own error page, no card) it does, and the retry that loads the page must not leave the error behind, or
+/// the page comes back to the main window under a card. In the main window the card covers the page, Chromium sees it
+/// hidden and doesn't retry: the card stays until Try again.
 extension UISuites {
   func addErrorCardTests(_ s: E2ESuite) {
     s.test("error card: a page that failed in a mini-window and loaded on Chromium's retry there comes back with no card",

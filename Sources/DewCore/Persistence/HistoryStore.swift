@@ -166,7 +166,7 @@ public actor HistoryStore {
     public var isEmpty: Bool { items.isEmpty && visits.isEmpty }
   }
 
-  /// History's Remove: these pages leave history, every visit of them (pick, 2026-11-02). A tagged page keeps
+  /// History's Remove: these pages leave history, every visit of them. A tagged page keeps
   /// its item and tags, as "Clear history" keeps them.
   public func remove(urls: [URL]) throws -> Removed {
     try database.writer.write { db in

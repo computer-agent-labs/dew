@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// Speedometer 3.1 (browserbench.org, needs the network) in a page of the first window, explicit only, one run per
-/// launch: `scripts/run-perf.sh --realworld --steps "perf-speedometer:sm" --app <app>`. Used for engine builds A/B:
-/// the score and its ± as the page shows them, each
+/// launch: `scripts/run-perf.sh --realworld --steps "perf-speedometer:sm" --app <app>`. Used for engine builds A/B: the
+/// score and its ± as the page shows them, each
 /// iteration's score, and the thermal state before and after (a fanless Mac slows down when hot, so a run that ends hot
 /// is suspect).
 final class SpeedometerSuites: E2ESuiteProvider {

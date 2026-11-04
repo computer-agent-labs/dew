@@ -1,6 +1,8 @@
 import XCTest
 @testable import DewCore
 
+// Use-case tests (CreateTab, CreateWorkspace, MoveWorkspace, WorkspaceArchival,
+// OpenInWorkspace) and the TabLockedUrl and UserDataTabs model tests.
 
 @MainActor
 final class CreateTabUseCaseTests: XCTestCase {

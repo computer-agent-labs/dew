@@ -114,7 +114,7 @@ public enum TabDropResolver {
     return tab.childTabs.compactMap { child in workspace.tabs.firstIndex(of: child).map { ($0, child) } }.max { $0.0 < $1.0 }?.1 ?? tab
   }
 
-  /// One root's list drop.
+  /// Applies a drop for a single root.
   static func drop(_ tab: BrowserTab, slot: DropSlot?, sub: Bool, actions: BrowserActions, excluded: (BrowserTab) -> Bool = { _ in false }) {
     guard let slot, var overTab = Optional(slot.tab), let ws = overTab.workspace else {
       if sub && !tab.isSubTab { actions.makeSubtab(tab, canUndo: false) }
@@ -126,7 +126,7 @@ public enum TabDropResolver {
 
     if sub {
       if slot.above {
-        // The visual row above the gap (skipping the dragged tab and its selection — fix fded02b09, generalised).
+        // The visual row above the gap (skipping the dragged tab and its selection).
         guard let above = list[..<overIndex].last(where: { $0 !== tab && !excluded($0) }) else {
           if list[safe: overIndex - 1] == nil { actions.moveTab(tab, relativeTo: overTab, isAbove: true) }
           return
@@ -282,9 +282,9 @@ public enum TabDropResolver {
   }
 }
 
-/// Applet tile drag: the dragged tile takes the place under the pointer and the others shift along the grid (row by
-/// row); its set is reordered on drop. The tiles render `projected(_:)`, so the place under the pointer stays the
-/// dragged tile's while it rests there.
+/// Applet tile drag, to reorder the applets: the dragged tile takes the place under the
+/// pointer and the others shift along the grid (row by row); its set is reordered on drop. The tiles render
+/// `projected(_:)`, so the place under the pointer stays the dragged tile's while it rests there.
 @MainActor
 @Observable
 public final class AppletDragSession {

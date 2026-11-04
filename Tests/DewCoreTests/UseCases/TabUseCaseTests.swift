@@ -1,6 +1,8 @@
 import XCTest
 @testable import DewCore
 
+// Use-case tests (MoveTab, Subtab, LockedTabOrdering, TabRemovalSelection, TabRemoval,
+// TabLocking).
 
 @MainActor
 final class MoveTabUseCaseTests: XCTestCase {

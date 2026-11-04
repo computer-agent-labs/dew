@@ -23,7 +23,7 @@ public struct AppletPickerSection: Identifiable, Hashable, Sendable {
   public var id: String { title }
 }
 
-/// What the applet picker lists (picks, 2026-09-30): the user's most-visited sites first, then the built-in
+/// What the applet picker lists: the user's most-visited sites first, then the built-in
 /// catalog by category; typing filters the catalog and the user's sites, and a typed address can be pinned as it is.
 public enum AppletPicker {
   /// One row of tiles.

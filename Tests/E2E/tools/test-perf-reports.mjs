@@ -5,7 +5,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dew-perf-reports-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dew-bench-reports-'));
 const tools = path.dirname(fileURLToPath(import.meta.url));
 let checks = 0;
 try {

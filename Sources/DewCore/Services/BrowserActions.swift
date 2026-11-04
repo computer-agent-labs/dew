@@ -497,7 +497,7 @@ public final class BrowserActions {
     tab.isPrivatePage == workspace.isPrivate
   }
 
-  /// Pages that just turned private (their workspace incognito): Dew Agent is off there (2026-10-12). A report still
+  /// Pages that just turned private (their workspace incognito): Dew Agent is off there. A report still
   /// being written on one stops and goes (it reads the page and its sources); a finished one stays on screen, no longer
   /// saved (`SessionStore.record(for:in:)`). The Dew Agent chat drops their reads (`onPagesTurnedPrivate`).
   private func pagesTurnedPrivate(_ tabs: [BrowserTab]) {

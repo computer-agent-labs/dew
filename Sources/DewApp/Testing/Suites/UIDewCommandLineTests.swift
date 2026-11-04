@@ -65,7 +65,7 @@ extension UISuites {
       try ctx.require(opened.status == 0, "dew open", opened.stderr)
       let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the new page's id")
 
-      // What can't be used is refused: any of these used to take the whole app down, or act on the wrong thing.
+      // What can't be used is refused: any of these could take the whole app down, or act on the wrong thing.
       for bad in [["click", "nan,1"], ["click", "1e300,0"], ["scroll", "nan"], ["ui", "click", "nan,1"], ["ui", "scroll", "inf"],
                   ["history", "--limit", "-1"], ["wait", "--timeout", "inf"], ["workspaces", "delete"], ["workspaces", "archive"],
                   ["type", "hello", "--sumbit"], ["workspaces", "delete", ""], ["workspaces", "archive", ""],
@@ -143,8 +143,9 @@ extension UISuites {
       ctx.expectEqual(await dew("js", "document.getElementById('field').value", "--tab", behindID).json as? String, "typed", "the typing got there")
       ctx.expectEqual(await dew("key", "x", "--tab", behindID).status, 0, "dew key on the page behind")
       ctx.expectEqual(await dew("js", "window.__key", "--tab", behindID).json as? String, "x", "the key got there")
-      // `dew key` is for the page. With Dew active, it used to run Dew's shortcuts first: x never arrived, and these closed
-      // the page in front and opened one. Only a run with Dew in front can fail here: a VM, not background mode.
+      // `dew key` is for the page. With Dew active, Dew's shortcuts must not run first: x would never arrive, and these
+      // would close the page in front and open one. Only a run with Dew in front can fail here: a VM, not background
+      // mode.
       let pagesBeforeKeys = app.tabs.count
       for (keys, seen) in [("cmd+w", "w"), ("cmd+t", "t"), ("d", "d")] {
         ctx.expectEqual(await dew("key", keys, "--tab", behindID).status, 0, "dew key \(keys)")
@@ -336,7 +337,7 @@ extension UISuites {
       ctx.onCleanup { NSApp.unhideWithoutActivation() }
       try await ctx.waitUntil("the page reports itself hidden, as a real launch's does", timeout: 5) { await dew("js", "document.hidden").json as? Bool == true }
 
-      // The steps that found it: going to the page again is what used to leave every page refusing.
+      // Going to the page again must not leave every page refusing.
       ctx.expectEqual(await dew("go", id).status, 0, "dew go")
       ctx.expectEqual(await dew("click", "#hit").status, 0, "dew click")
       ctx.expectEqual(await dew("js", "window.__hits").json as? Int, 1, "the click got there")

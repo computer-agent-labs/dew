@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// More browser windows on one session (2026-10-23): the library's current workspace is the active window's and
+/// More browser windows on one session: the library's current workspace is the active window's and
 /// `otherWindowsWorkspaces` the other windows'. The app's `BrowserWindows` keeps them and brings forward the window that
 /// shows a workspace switched to (`windowStateDidChange`); these tests set them as it does.
 @MainActor

@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Owned by the Engine track: builds the BrowserEngine for this launch.
+/// Builds the BrowserEngine for this launch.
 @MainActor
 enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.

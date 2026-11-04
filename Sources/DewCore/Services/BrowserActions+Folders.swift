@@ -1,6 +1,6 @@
 import Foundation
 
-/// Folders of Main pages (`PageFolder`, 2026-10-23): one level of folders; inside a folder, dividers
+/// Folders of Main pages (`PageFolder`): one level of folders; inside a folder, dividers
 /// (`PageDivider`), boxes of pages. Grouping pages, moving them in and out, renaming, icons, closing a folder, removing
 /// one (its pages stay), and marking its pages as done.
 extension BrowserActions {
@@ -74,7 +74,7 @@ extension BrowserActions {
     return divider
   }
 
-  /// "Turn into Divider" (pages in one folder, 2026-10-30): a divider right where the first of them is, holding
+  /// "Turn into Divider" (pages in one folder): a divider right where the first of them is, holding
   /// only them with their subpages, never the pages under them. The first one in a divider: right after that divider
   /// (one level of dividers), the others going with it.
   @discardableResult
@@ -115,8 +115,8 @@ extension BrowserActions {
   // MARK: Opening a shelf
 
   /// Shelves' Open, in the current workspace as a folder: the shelf's pages in a new
-  /// folder at the end of Main, named and iconed after the shelf, its pages loose in it.
-  /// The first page is shown. One Undo takes the folder and its pages
+  /// folder at the end of Main, named and iconed after the shelf; its own pages loose in it, its folders as dividers
+  /// named by their path ("Baking", "Baking › Bread"). The first page is shown. One Undo takes the folder and its pages
   /// away. A shelf already open here (a folder of its name holding every one of its pages) isn't added again: that
   /// folder opens and its first page is shown. Returns the folder, and whether it was already there.
   @discardableResult
@@ -134,11 +134,22 @@ extension BrowserActions {
     let previous = workspace.primaryTab
     guard let folder = createFolder(in: workspace, name: source.title) else { return nil }
     folder.icon = source.icon
+    var dividers: [String: PageDivider] = [:]
     var created: [BrowserTab] = []
     for page in source.tabs {
       let tab = BrowserTab(url: page.url, title: page.title ?? "")
       workspace.addToTabs(tab)
-      tab.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
+      var divider: PageDivider?
+      if !page.folders.isEmpty {
+        let name = page.folders.joined(separator: ShelfSection.pathSeparator)
+        divider = dividers[name] ?? {
+          let new = PageDivider(name: name)
+          folder.insertDivider(new, at: folder.dividers.count)
+          dividers[name] = new
+          return new
+        }()
+      }
+      tab.setMembership(FolderMembership(folderID: folder.id, dividerID: divider?.id))
       created.append(tab)
     }
     FolderLayout.normalize(workspace)
@@ -238,7 +249,7 @@ extension BrowserActions {
 
   /// A folder moved into another (dropped there, or "Move to Folder"): one level of folders, so it becomes a divider at
   /// `gap` (a place loose in `target`; nil: its end) named after it, holding its loose pages, followed by its dividers
-  /// with theirs, taking no page that was there (2026-10-30). `asDivider` false ("As Pages"): no divider for it,
+  /// with theirs, taking no page that was there. `asDivider` false ("As Pages"): no divider for it,
   /// its loose pages loose there. The target stays open or closed. Undoable.
   public func mergeFolder(_ folder: PageFolder, into target: PageFolder, at gap: FolderLayout.Gap? = nil, asDivider: Bool = true) {
     guard folder !== target, let workspace = target.workspace, folder.workspace === workspace else { return }
@@ -280,10 +291,9 @@ extension BrowserActions {
                             icon: asDivider ? "minus" : "folder", primary: true, showsUndo: true))
   }
 
-  /// A divider moved, in its folder or into another (dragged by its row, 2026-10-24: dividers drag like
-  /// pages; or "Move to Folder"): it goes to `gap` (a place loose in `target`; nil: its end) with its pages, taking no
-  /// page that was there (dividers take none of each other's pages). It keeps its name, icon, and
-  /// open or closed. `asDivider` false ("As Pages"): the divider goes away, its pages loose there. Undoable.
+  /// A divider moved, in its folder or into another (dragged by its row, as a page is, or "Move to Folder"): it goes to
+  /// `gap` (a place loose in `target`; nil: its end) with its pages, taking no page that was there. It keeps its name,
+  /// icon, and open or closed. `asDivider` false ("As Pages"): the divider goes away, its pages loose there. Undoable.
   public func moveDivider(_ divider: PageDivider, into target: PageFolder, at gap: FolderLayout.Gap? = nil, asDivider: Bool = true) {
     guard let source = divider.folder, let workspace = target.workspace, source.workspace === workspace else { return }
     let snapshot = FolderSnapshot(workspace)
@@ -355,7 +365,7 @@ extension BrowserActions {
   public func setIcon(_ icon: String?, for folder: PageFolder) { folder.icon = icon?.isEmpty == true ? nil : icon }
   public func setIcon(_ icon: String?, for divider: PageDivider) { divider.icon = icon?.isEmpty == true ? nil : icon }
 
-  /// Opens or closes the folder. Closed, the page shown (if it's in the folder) peeks out under it (Arc).
+  /// Opens or closes the folder. Closed, the page shown (if it's in the folder) peeks out under it.
   public func toggleCollapse(_ folder: PageFolder) { folder.isCollapsed.toggle() }
   public func toggleCollapse(_ divider: PageDivider) { divider.isCollapsed.toggle() }
 
@@ -374,7 +384,7 @@ extension BrowserActions {
     fx.present(toast: .init(title: "Folder removed", icon: "folder", primary: true, showsUndo: true))
   }
 
-  /// "Remove Divider": its pages stay where they are, loose in the folder (2026-10-30). Undoable.
+  /// "Remove Divider": its pages stay where they are, loose in the folder. Undoable.
   public func removeDivider(_ divider: PageDivider) {
     guard let folder = divider.folder, let workspace = folder.workspace else { return }
     let snapshot = FolderSnapshot(workspace)
@@ -385,7 +395,8 @@ extension BrowserActions {
     fx.present(toast: .init(title: "Divider removed", icon: "minus", primary: true, showsUndo: true))
   }
 
-  /// ✓ on a folder asks first. A folder without pages is removed without asking (undoable).
+  /// ✓ on a folder asks first. A folder
+  /// without pages is removed without asking (undoable).
   public func requestMarkFolderAsDone(_ folder: PageFolder) {
     let pages = FolderLayout.pages(in: folder)
     guard !pages.isEmpty else {

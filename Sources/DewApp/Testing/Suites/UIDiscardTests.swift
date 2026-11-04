@@ -13,7 +13,7 @@ extension UISuites {
       let previous = app.preferences.colorScheme
       app.preferences.colorScheme = .magic
       defer { app.preferences.colorScheme = previous; app.updatePalette() }
-      // Freeing a page isn't a page crash (counted, kept for the next launch's crash summary).
+      // Freeing a page isn't a page crash (the count kept for the next launch's crash summary).
       var pageCrashes = 0
       let countCrash = app.runtime.onPageCrash
       app.runtime.onPageCrash = { pageCrashes += 1; countCrash?() }

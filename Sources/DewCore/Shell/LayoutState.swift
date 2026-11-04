@@ -152,7 +152,7 @@ public final class LayoutState {
   /// (opened with a shortcut while the sidebar is hidden) until the popup closes.
   public var showingExtensionPopover: Bool = false
 
-  /// A tab or workspace drag is in progress (keeps a floating sidebar open, commit 01e530caf).
+  /// A tab or workspace drag is in progress (keeps a floating sidebar open).
   public var isDraggingSidebarItem: Bool = false
 
   /// `true` while a tab/workspace drag or a sidebar popover is active: a hidden floating sidebar is laid

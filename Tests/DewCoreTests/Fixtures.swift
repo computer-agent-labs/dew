@@ -1,7 +1,8 @@
 import Foundation
 @testable import DewCore
 
-/// Test factories: `UserData.make`, `Workspace.make`, `BrowserTab.make`.
+/// Test factories (`UserData.make`, `Workspace.make`,
+/// `BrowserTab.make`).
 @MainActor
 enum Fixture {
   static func library() -> BrowserLibrary { BrowserLibrary() }

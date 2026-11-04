@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// A page row's pill and emboss (`TabRowPill`; 2026-10-02: selected pages embossed like the applet tiles).
+/// A page row's pill and emboss (`TabRowPill`; selected pages embossed like the applet tiles).
 @MainActor
 final class TabRowPillTests: XCTestCase {
   private func pill(active: Bool = false, primary: Bool = false, secondary: Bool = false, current: Bool = true,

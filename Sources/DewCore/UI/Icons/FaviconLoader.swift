@@ -201,7 +201,7 @@ public final class FaviconLoader {
 
   /// The icon at `url` is a private page's among `pages` (open, archived and closed ones: wherever a private page can be
   /// listed), its favicon or its site's from Google's service (both forms: `faviconURL(forSite:)`, `FaviconURL.forPage`).
-  /// Such an icon is only looked up on this Mac (`offlineImage`), never fetched (2026-10-12).
+  /// Such an icon is only looked up on this Mac (`offlineImage`), never fetched.
   public static func isPrivateIcon(_ url: URL, among pages: [BrowserTab], isPrivate: (BrowserTab) -> Bool) -> Bool {
     pages.contains { page in
       guard isPrivate(page) else { return false }

@@ -1,8 +1,8 @@
 import Foundation
 import VideoToolbox
 
-/// Preferences › Advanced › Experimental "Hardware video on YouTube" (2026-10-27; proposal C, on by
-/// default for now; it can be turned off there if YouTube changes). YouTube streams AV1 to browsers that say they play
+/// Preferences › Advanced › Experimental "Hardware video on YouTube" (on by default; it can be turned off there if
+/// YouTube changes). YouTube streams AV1 to browsers that say they play
 /// it, and Macs before M3 decode AV1 in software (about 70 % of a core per 1080p video in its renderer, measured on an
 /// M2). With the preference on, YouTube's pages (and their embedded players) are told AV1 isn't supported, so YouTube
 /// picks another codec (VP9 or H.264) that the Mac decodes in hardware. Every other answer is the browser's own. Only

@@ -1,9 +1,8 @@
 import Foundation
 import Observation
 
-/// User preferences, stored as native plist values in an injected
-/// `UserDefaults` under camelCase keys (`Keys`: most keep their earlier names; the few renamed move from them at launch,
-/// `moveLegacyKeys`).
+/// User preferences, stored as native plist values in an injected `UserDefaults` under camelCase keys (`Keys`: most
+/// keep their original names; the few renamed move from them at launch, `moveLegacyKeys`).
 ///
 /// Every `AppPreference` maps to a property here (`bool(_:)` / `setBool(_:_:)` are exhaustive): a preference can't be
 /// stored without the app being able to read it.
@@ -43,11 +42,11 @@ public final class Preferences {
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// "Glass Window Background" (Team section; default off).
   public var glassBackground: Bool { didSet { defaults.set(glassBackground, forKey: Keys.glassBackground) } }
-  /// Experimental "Hardware video on YouTube" (`YouTubeVideoCodec`; default on for now, 2026-10-27).
+  /// Experimental "Hardware video on YouTube" (`YouTubeVideoCodec`; default on for now).
   public var preferHardwareVideoOnYouTube: Bool {
     didSet { defaults.set(preferHardwareVideoOnYouTube, forKey: Keys.preferHardwareVideoOnYouTube) }
   }
-  /// Preferences › External links "Peek links from applets" / "… from locked pages" (default on, 2026-10-28): a link
+  /// Preferences › External links "Peek links from applets" / "… from locked pages" (default on): a link
   /// an applet or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
   public var peekAppletLinks: Bool { didSet { defaults.set(peekAppletLinks, forKey: Keys.peekAppletLinks) } }
   public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
@@ -93,8 +92,8 @@ public final class Preferences {
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
-    // Retired: the "Liquid Glass" setting (2026-09-30 → 10-01; the glass is on wherever macOS has it) and the review
-    // builds' Liquid Glass slider.
+    // Retired keys earlier builds wrote: the "Liquid Glass" setting (the glass is on wherever macOS has it) and the
+    // test builds' Liquid Glass slider.
     for key in ["liquidGlass", "liquidGlassTint"] where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
   }
 

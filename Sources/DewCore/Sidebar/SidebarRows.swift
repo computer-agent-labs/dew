@@ -62,10 +62,10 @@ public struct SidebarRow: Identifiable, Equatable {
   public struct CardEdges: Hashable, Sendable {
     public var top: Bool
     public var bottom: Bool
-    /// The card's tint shows: not under the page peeking out of a closed folder, which is only indented
-    /// (the tint only while the folder is open).
+    /// The card's tint shows only while the folder is expanded: not under the page peeking out of a closed folder,
+    /// which is only indented.
     public var tinted: Bool
-    /// The row is a divider's or one of its pages (a divider is a box of pages, 2026-10-30); the box's first row
+    /// The row is a divider's or one of its pages (a divider is a box of pages); the box's first row
     /// (the divider's) and its last: where its box rounds (`DividerBoxMark`).
     public var inDivider: Bool
     public var dividerStart: Bool
@@ -207,7 +207,7 @@ public enum SidebarRowsBuilder {
   }
 
   /// The Main section's rows: pages outside folders where they are, each folder with its card (`FolderLayout.entries`).
-  /// A closed folder (or divider) shows only the page shown in the main pane, peeking out (Arc). The dragged page shows in
+  /// A closed folder (or divider) shows only the page shown in the main pane, peeking out. The dragged page shows in
   /// the section of its slot, as a subpage of the row above when it's indented.
   static func mainRows(_ primary: [BrowserTab], base: Base, drag: TabDragSession?) -> [SidebarRow] {
     guard !base.folders.isEmpty, let workspace = base.workspace else {
@@ -306,8 +306,8 @@ public enum SidebarRowsBuilder {
   }
 }
 
-/// Where the Side section sits in the tab list (pinned at mark 8, with the window's height split in ten). It follows
-/// the Main section, right under its last row as before. Once Main reaches the bottom of the list, the Side section
+/// Where the Side section sits in the tab list, with the window's height split in ten and mark 8 the highest it goes.
+/// It follows the Main section, right under its last row. Once Main reaches the bottom of the list, the Side section
 /// sits on the list's bottom edge, as tall as its pages, and grows up as pages are added until it reaches 70 % of the
 /// window's height. Main scrolls above it, and past the mark the Side section scrolls on its own. While a page is
 /// dragged an empty Side section shows its drop area, the size of Main's, and only once Main fills the list does it
@@ -322,7 +322,7 @@ public enum SideSectionPlacement {
   /// Room the Side section keeps at the bottom of a short list: its header and one row.
   public static let minimumSideHeight: CGFloat = 74
   /// The room a grown drop area adds above its text for the split screen's icon (`EmptyTabsDropAreaView`): the 24 pt
-  /// symbol and the 10 pt under it. Its top then lands on the intended line.
+  /// symbol and the 10 pt under it.
   public static let dropAreaIconRoom: CGFloat = 34
 
   /// The Side section's top, from the list's top edge.
@@ -343,7 +343,8 @@ public enum SideSectionPlacement {
 
   /// The Side section's top while its drop area is the target, where it stays (`TabListController.placeSideSection`):
   /// `current`, raised only once the list shrinks under it (a shorter window, the Update ready card) as far as `top`
-  /// would put the section as it is, grown or not: on the bottom edge, no higher than the mark (a held grown section 790 pt into a 936 pt list lost its icon, then its outline's bottom, to the card's 49 pt).
+  /// would put the section as it is, grown or not: on the bottom edge, no higher than the mark (otherwise a held grown
+  /// section 790 pt into a 936 pt list loses its icon, then its outline's bottom, to the card's 49 pt).
   /// - Parameters:
   ///   - current: where the section is.
   ///   - grows: whether its drop area grew (`dropAreaGrows`) when the hold began.

@@ -3,9 +3,10 @@ import DewCore
 
 /// Dew's server in the app: which server and token store, and the hooks it needs (modals, toasts, sign-in links).
 extension AppDelegate {
-  /// api.dewbrowser.com, or another server given by `--dew-api` (a dev deployment, or the E2E mock under `/mock-api`).
-  /// `defaults`: the Mac's (the sign-in); `accountDefaults`: the open account's.
-  /// Nil when there is neither: a build without a server has no account.
+  /// The build's own server (`DewBackendConfig.Server.current`, from Config/Backend.xcconfig), or another given by
+  /// `--dew-api` (a dev deployment, or the E2E mock under `/mock-api`); nil when there is neither: a build without a
+  /// server has no account (docs/public-repo.md). `defaults`: the Mac's (the sign-in); `accountDefaults`: the open
+  /// account's.
   static func makeDewBackend(options: LaunchOptions, defaults: UserDefaults, accountDefaults: UserDefaults) -> DewBackend? {
     let config: DewBackendConfig
     let deviceID = deviceID(defaults: defaults)
@@ -54,7 +55,7 @@ extension AppDelegate {
 
   func installBackend(app: AppState, commands: CommandSystem) {
     guard let backend = Self.makeDewBackend(options: options, defaults: app.machineDefaults, accountDefaults: app.defaults) else {
-      // No server: no account to ask for, and no sign-in, sync or cloud sessions.
+      // No server: no account to ask for, and no sign-in card, sync or cloud sessions.
       app.backend = nil
       app.enforcesAccountGate = false
       return

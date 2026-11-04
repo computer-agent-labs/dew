@@ -77,7 +77,7 @@ final class HiddenTopBarLayoutTests: ShellTestCase {
     XCTAssertTrue(g.showsTopBarMainSegment)
   }
 
-  /// The revealed floating sidebar is a panel over the page with its own header row (2026-10-02): the strip and
+  /// The revealed floating sidebar is a panel over the page with its own header row: the strip and
   /// the page card stay as they are with the sidebar hidden.
   func testFloatingSidebarRevealed_aPanelWithItsOwnHeader() {
     let layout = LayoutState(defaults: testDefaults, autoHideTopBar: true)

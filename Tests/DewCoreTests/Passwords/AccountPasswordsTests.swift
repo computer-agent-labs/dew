@@ -85,8 +85,8 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
   }
 }
 
-/// Saved passwords are each account's own (2026-11-02): tagged with the account, synced with it, and the
-/// passwords saved before then go to the account that takes the Mac's data from before accounts.
+/// Saved passwords are each account's own: tagged with the account, synced with it, and the
+/// passwords saved before accounts go to the account that takes the Mac's data from before accounts.
 final class AccountPasswordsTests: XCTestCase {
   private func store(_ keychain: FakeKeychain, account: String?, adopts: Bool = false, sync: Bool = false) -> KeychainPasswordStore {
     KeychainPasswordStore(configuration: .init(synchronizable: { sync }, account: PasswordAccountScope(accountID: account, adoptsUnscopedItems: adopts)),
@@ -256,7 +256,7 @@ final class AccountPasswordsTests: XCTestCase {
     let controller = PasswordsController(store: KeychainPasswordStore(configuration: .init(account: data.passwordScope), keychain: keychain))
     data.ownerDidChange = { controller.storeDidChange() }   // as the app wires it (AppDelegate.installPasswords)
     XCTAssertEqual(controller.allCredentials().count, 0, "no one's yet")
-    // A sign-in (or the one at launch) takes the folder without a relaunch.
+    // A sign-in takes the folder without a relaunch.
     XCTAssertEqual(data.place(accountID: "ann", email: "ann@x.com", token: "dew_ann"), .here)
     XCTAssertEqual(controller.allCredentials().map(\.host), ["github.com"], "the old passwords show at once")
   }

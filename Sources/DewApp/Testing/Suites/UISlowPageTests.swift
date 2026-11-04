@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// A slow page, a page that's done when it looks done, and the error card retrying by itself (2026-10-30).
-/// The fixture server holds a page's request (`/__next?path=P&delay=ms`: the silent server),
+/// A slow page, a page that's done when it looks done, and the error card retrying by itself. The fixture server
+/// holds a page's request (`/__next?path=P&delay=ms`: the silent server),
 /// never sends an image (`/hang`), and starts a server that was down (`/__comeback`). Each new state is captured in light
 /// and dark.
 extension UISuites {

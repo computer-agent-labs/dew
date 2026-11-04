@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Real-world scale and heavy-web-app performance.
+/// Real-world scale and heavy-web-app performance (requirement: "1000+ pages open", heavy web apps).
 /// Run by `scripts/run-perf.sh --realworld` (Release, real engine, no --in-process-gpu), three launches on one profile:
 ///   perf-rw-seed        → fresh profile: 25 workspaces / 1,131 pages (sub-pages, locked, side), public URLs
 ///   perf-realworld      → cold launch restoring that session; sidebar scroll/drag in the 150-page and the largest
@@ -11,7 +11,7 @@ import DewCore
 ///                         live apps, switch latency, in-page scroll smoothness, CPU, churn + responsiveness afterwards
 /// A site that fails or times out is recorded with its status and never fails the run. Only public URLs are used.
 ///
-/// Profile mode (`--rw-real-profile`, `scripts/run-perf.sh --realworld --profile <dir>`): perf-realworld (and maybe
+/// Real-profile mode (`--rw-real-profile`, `run-perf.sh --realworld --profile <dir>`): perf-realworld (and optionally
 /// perf-realworld-web) run on a private per-run copy of a real profile instead of the seed. The measured workspaces are
 /// picked by size (the largest active one, and the active one closest to 150 pages), expectations use the profile's
 /// own counts, the command bar uses its real history (no synthetic rows), and the run is private (`E2EPrivacy`): no
@@ -313,8 +313,8 @@ final class RealWorldSuites: E2ESuiteProvider {
         let (d, w) = try await ctx.shell()
         let measured = RealWorldSuites.measuredWorkspaces(d)
         if measured.count < 2 { ctx.log("measured workspaces found: \(measured.map(\.tag))") }
-        // Real mode: the drags reorder pages in the private copy only (deleted after the run); conservation and the tree
-        // invariants are checked after every drag / workspace, as in the synthetic run.
+        // Real-profile mode: the drags reorder pages in the private copy only (deleted after the run); conservation
+        // and the tree invariants are checked after every drag / workspace, as in the synthetic run.
         for (tag, ws) in measured {
           ctx.metric("rw.\(tag).pages", Double(ws.tabs.count), unit: "count")
           await d.e2eSelectWorkspace(id: ws.id)

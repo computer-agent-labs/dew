@@ -3,14 +3,14 @@ import Observation
 
 /// Focus mode, override mode and keyboard-focus target.
 ///
-/// App focus state plus the focus-mode command: entering caches whether the sidebar was
+/// Focus mode and its command: entering caches whether the sidebar was
 /// docked, hides it and makes it floating; leaving restores the docked state and hides the top bar.
 /// The toasts are returned as `Toast` values for the caller to post (nothing is shown from here).
 ///
 /// Override mode: holding the override modifier (default fn) while the effective shortcut mode is
 /// `.preferDew` reveals the sidebar after `overrideRevealDelay` (0.08 s); releasing restores the
 /// cached visibility. Releasing before the delay elapses cancels the reveal, and a cancelled reveal
-/// never runs (a bare `try? await Task.sleep` would run it anyway; see `ShellScheduler`).
+/// never runs (see `ShellScheduler`).
 ///
 /// Not here: the per-workspace focus target (workspace live state owns it).
 @MainActor

@@ -1,7 +1,6 @@
 import Foundation
 
-/// What Dew tells the user about workspace profiles (its hints about separate cookies and private workspaces),
-/// adapted to profiles (`BrowserProfile`). Extensions are installed
+/// What Dew tells the user about workspace profiles (`BrowserProfile`). Extensions are installed
 /// in every profile; a profile other than Personal has its own copy of each, so an extension's own sign-in / data is per
 /// profile.
 public enum WorkspaceProfileTexts {

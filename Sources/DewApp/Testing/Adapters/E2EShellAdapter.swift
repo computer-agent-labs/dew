@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// `E2EShellDriving` over the UI track's AppState (main @ 3cf17b5). Registered by the runner when no other shell
+/// `E2EShellDriving` over AppState. Registered by the runner when no other shell
 /// driver is registered. It READS model state/geometry and, for setup only, calls the same `BrowserActions` the
 /// commands use; everything a test verifies as user behaviour is driven with posted NSEvents.
 @MainActor
@@ -65,7 +65,7 @@ final class E2EShellAdapter: E2EShellDriving {
     return disk.currentWorkspace?.id.uuidString
   }
 
-  /// UI-track modals (prompts, popups) then the command system's modal (Lazy Search, alerts, "Quitting Dew?").
+  /// The window's modals (prompts, popups) then the command system's modal (Lazy Search, alerts, "Quitting Dew?").
   func e2ePresentedModalIDs() -> [String] {
     var ids = app?.modals.stack.map(\.id) ?? []
     if let modal = app?.commandSystem?.env.modals.modal {
@@ -278,7 +278,7 @@ final class E2EShellAdapter: E2EShellDriving {
     return nil
   }
 
-  /// The main window's UI-track modals, then each mini-window's (a popped-out page's popup shows there).
+  /// The main window's modals, then each mini-window's (a popped-out page's popup shows there).
   private func presentedModals(_ app: AppState) -> [ModalPresenter.Modal] {
     app.modals.stack + app.effects.miniWindowTabs.flatMap { app.effects.miniWindows.modals(for: $0.id)?.stack ?? [] }
   }

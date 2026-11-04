@@ -2,7 +2,7 @@ import GRDB
 import XCTest
 @testable import DewCore
 
-/// Applets (request, 2026-09-30): pinning moves a page out of its workspace, unpinning puts it at the bottom of
+/// Applets: pinning moves a page out of its workspace, unpinning puts it at the bottom of
 /// the current one, one live page for every shared-profile workspace, shown in the main pane until the user goes to a
 /// page or another workspace.
 @MainActor
@@ -520,7 +520,7 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertNil(AppletDragSession(draggingApplet: tab("page")), "a page isn't an applet")
   }
 
-  // MARK: Unpinning by drag
+  // MARK: Unpinning by drag (the page goes where it's dropped)
 
   /// The applet as a page drag over the list, with its slot (what `DragController` builds off the tiles).
   private func listDrag(_ applet: BrowserTab, slot: DropSlot?, sub: Bool = false, target: SidebarDropTarget? = nil) -> TabDragSession {
@@ -837,7 +837,7 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertFalse(runtime.dewAgentIsOff(on: applet))
   }
 
-  /// A shared applet open in a private workspace: its links follow the normal browser standard (2026-10-15).
+  /// A shared applet open in a private workspace: its links behave as in any other browser.
   private func appletInAPrivateWorkspace() -> (BrowserTab, Workspace) {
     let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
     runtime.ensureBrowser(for: applet)
@@ -991,7 +991,7 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertFalse(library.workspaces.flatMap(\.tabs).contains { $0.url?.host() == "c.com" })
   }
 
-  // MARK: Peek (2026-10-28)
+  // MARK: Peek
 
   func testAnAppletsLinkOpensInPeekAndKeptAsAPageIsATopLevelPage() async throws {
     let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
@@ -1170,7 +1170,8 @@ final class AppletPickerTests: XCTestCase {
     XCTAssertEqual(AppletPicker.addressURL(for: "http://intranet.example.com/x")?.absoluteString, "http://intranet.example.com/x")
     XCTAssertNil(AppletPicker.addressURL(for: "hello world"))
     XCTAssertNil(AppletPicker.addressURL(for: "slack"))
-    let pinned = AppletPicker.sections(query: "linear.app/northwind/", history: [], pinnedURLs: [URL(string: "https://linear.app/northwind")!])
+    let pinned = AppletPicker.sections(query: "linear.app/northwind/", history: [],
+                                       pinnedURLs: [URL(string: "https://linear.app/northwind")!])
     XCTAssertEqual(pinned.first?.choices.first?.isPinned, true)
   }
 

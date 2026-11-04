@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 import Synchronization
 
-/// A cancellable delay that **drops** its action on cancellation (a bare `try? await Task.sleep`
-/// would run cancelled actions immediately).
+/// A cancellable delay that **drops** its action on cancellation (unlike `try? await Task.sleep`, which runs cancelled
+/// actions immediately).
 @MainActor
 public final class DelayedAction {
   private var task: Task<Void, Never>?

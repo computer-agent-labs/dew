@@ -5,7 +5,7 @@
 //                                                    99 pages: Work 💼 25, Research 4, yc 8, Reading with iconUrl 2,
 //                                                    Personal 60), with
 //                                                    stable ids instead of random ones
-//   buildPreset('heavy', {time})                     a large profile's scale: 2,500 pages, 20,000 history items × 8 visits,
+//   buildPreset('heavy', {time})                     a large profile: 2,500 pages, 20,000 history items × 8 visits,
 //                                                    3,000 cookies (~30 MB, almost all history the phone skips)
 //   buildPreset('large', {time, pages})              a realistic multi-workspace profile, 1,200 pages by default: user
 //                                                    order, overridden titles, search-result URLs of several engines,
@@ -163,7 +163,7 @@ function large({time, pages = 1200, cookieCount = 240, historyCount = 0, visitsP
 export function buildPreset(name, {time = 1790000000.25, ...options} = {}) {
   if (name === 'baseline') return baseline({time, ...options});
   if (name === 'large') return large({time, ...options});
-  // A large profile's scale (~2.5k pages, ~19.6k history items, tens of MB).
+  // A large profile (~2.5k pages, ~19.6k history items, tens of MB).
   if (name === 'heavy') return large({time, pages: 2500, cookieCount: 3000, historyCount: 20000, ...options});
   return null;
 }

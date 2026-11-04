@@ -199,7 +199,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertNil(out.ownerID)
   }
 
-  // MARK: Fixes
+  // MARK: Moving the data into account folders
 
   func testTheRootIsMovedOnceAndWhatItGetsLaterIsPutAsideNotGivenAFolder() throws {
     try writeLegacyProfile()
@@ -284,7 +284,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(WorkspaceIconFiles.relocate([moved, copied], to: data.folder), 0, "once")
   }
 
-  // MARK: Further fixes
+  // MARK: Unplaced sessions and interrupted moves
 
   func testAFolderAnUnplacedSessionUsedIsNeverGivenToAnotherAccount() throws {
     try writeLegacyProfile()
@@ -406,7 +406,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertFalse(fm.fileExists(atPath: folder.appendingPathComponent(".moving-from-root").path))
   }
 
-  // MARK: More fixes
+  // MARK: Interrupted copies and the Mac's settings
 
   func testACopyCutShortIsMadeAgainNotOpenedHalfDone() throws {
     try writeLegacyProfile()
@@ -841,7 +841,7 @@ final class DewAccountDataTests: XCTestCase {
   }
 
   func testAnUnplacedSignInIsAnErrorToRetryNotAnAnswer() {
-    // The launch-time sign-in gives up only on the server's answers: this one is retried.
+    // Not the server's answer: callers that retry (`DewAPIError.from`) read it as one to retry.
     guard case .transport = DewAPIError.from(AccountDataUnavailableError()) else { return XCTFail("not retryable") }
     XCTAssertEqual(DewAccount.signInFailureMessage(AccountDataUnavailableError(), code: true), DewAccount.dataUnavailableMessage)
   }

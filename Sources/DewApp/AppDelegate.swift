@@ -4,7 +4,7 @@ import os
 import DewCore
 import SwiftUI
 
-/// Owned by the UI track. Builds the shared `AppServices` with the engine it is given (CEF or mock), restores the
+/// Builds the shared `AppServices` with the engine it is given (CEF or mock), restores the
 /// session and the browser windows, owns the menu bar and default-browser URL handling.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -202,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return window.flatMap { window in services?.windows.open.first { $0.window === window } } ?? appState
   }
 
-  /// Command registry + keyboard pipeline + Lazy Search (command-bar track), wired to the active window's state.
+  /// Command registry + keyboard pipeline + Lazy Search, wired to the active window's state.
   private func installCommandSystem(app: AppState) -> CommandSystem {
     let commands = CommandSystem(context: app, userDataDirectory: options.dataDirectory,
                                  networkSuggestions: !options.mockEngine)
@@ -319,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" }
   }
 
-  /// Extensions UX (command-bar track): pinned icons, manager, launcher, popups docked in the right panel.
+  /// Extensions UX: pinned icons, manager, launcher, popups docked in the right panel.
   private func installExtensionsSystem(app: AppState, commands: CommandSystem) {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
                                       userDataDirectory: options.dataDirectory)

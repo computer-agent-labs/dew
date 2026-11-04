@@ -1,17 +1,17 @@
 import AppKit
 import DewCore
 
-/// The floating sidebar comes out as a panel over the page (`SidebarContainer`, `ShellGeometry.sidebarPanel`). Revealed
-/// from hidden, collapsed or in focus mode, by the left edge or the override key: the page stays where it is on every
-/// frame, the panel shows over it 4 pt in from the window's edges, a click on the panel stays in it, and the page
-/// beside it still takes clicks. The page is the red fixture (a red band at its top), read under the panel and beside
-/// it.
+/// The floating sidebar comes out as a panel over the page instead of moving it (`SidebarContainer`,
+/// `ShellGeometry.sidebarPanel`). Revealed from hidden,
+/// collapsed or in focus mode, by the left edge or the override key: the page stays where it is on every frame, the
+/// panel shows over it 4 pt in from the window's edges, a click on the panel stays in it, and the page beside it still
+/// takes clicks. The page is the red fixture (a red band at its top), read under the panel and beside it.
 ///
-/// Everything in the sidebar moves with it (found 2026-10-02: the applets landed in place before the panel slid in; the
-/// sidebar was rebuilt on each peek and the applets' lazy grid skipped its insertion transition): with two applets, the
-/// applets and the workspace title keep their place in the panel on every frame of the reveal. Hidden, the panel is
-/// past the window's left edge (it stays mounted). Hiding a docked sidebar slides the column out as it is, never the
-/// panel's size on the way (the column used to turn into the panel as it went).
+/// Everything in the sidebar moves with it (the applets mustn't land in place before the panel slides in, as when the
+/// sidebar was rebuilt on each peek and the applets' lazy grid skipped its insertion transition): with two
+/// applets, the applets and the workspace title keep their place in the panel on every frame of the reveal. Hidden,
+/// the panel is past the window's left edge (it stays mounted). Hiding a docked sidebar slides the column out as it is,
+/// never turning into the panel's size on the way.
 extension UISuites {
   func addFloatingSidebarPanelTests(_ s: E2ESuite) {
     s.test("floating sidebar: revealed, collapsed or in focus mode, it's a panel over the page, which doesn't move",

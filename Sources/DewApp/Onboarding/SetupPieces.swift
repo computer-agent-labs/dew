@@ -2,9 +2,9 @@ import AppKit
 import DewCore
 import SwiftUI
 
-// The parts of the setup's steps: the sign-in's card, with the step on the left (its header,
-// title, content, then the actions at the bottom) and the app as glass on the right. The look is the sign-in card's
-// (`SignInCard.swift`): its glass, type, colours and button style.
+// The parts of the setup's steps: the sign-in's card, with the step on the
+// left (its header, title, content, then the actions at the bottom) and the app as glass on the right. The look is the
+// sign-in card's (`SignInCard.swift`): its glass, type, colours and button style.
 
 /// The setup's colours beyond the card's: the accent and what sits on it, the glass fills' ink and paper.
 enum SetupColors {

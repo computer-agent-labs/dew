@@ -1,11 +1,11 @@
 import Darwin
 import Foundation
 
-/// Which copy of Dew owns a profile: an exclusive non-blocking `flock` on `Dew.lock` in the
-/// profile folder, taken at launch before anything touches the profile and held until the process exits (the system
-/// drops it then, crash or not). The owner writes its pid in the file. A second copy that finds it held starts nothing:
-/// it shows the owner and quits (main.swift). A lock that can't be taken at all (a read-only folder, a filesystem
-/// without flock) isn't another copy: the app runs as before, without it.
+/// Which Dew owns a profile: an exclusive non-blocking `flock` on `Dew.lock` in the profile folder, taken at launch
+/// before anything touches the profile and held until the process exits (the system drops it then, crash or not). The
+/// owner writes its pid in the file. A second copy that finds it held starts nothing: it shows the owner and quits
+/// (main.swift). A lock that can't be taken at all (a read-only folder, a filesystem without flock) isn't another copy:
+/// the app runs without it.
 public final class ProfileLock: @unchecked Sendable {
   public static let fileName = "Dew.lock"
 

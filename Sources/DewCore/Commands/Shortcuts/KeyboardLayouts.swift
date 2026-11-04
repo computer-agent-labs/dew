@@ -1,7 +1,7 @@
 import Foundation
 
-/// Per-layout shortcut character remaps: the bundled tables (AZERTY, QWERTZ, Nordic, Portuguese, Korean)
-/// and support for a local
+/// Per-layout shortcut character remaps. Dew bundles the tables (AZERTY, QWERTZ, Nordic,
+/// Portuguese, Korean) and supports a local
 /// `custom.json` override (`{ "<layout substrings,comma,separated>" | "always": { "<from>": "<to>" } }`).
 public struct KeyboardLayoutTable: Sendable, Equatable {
   /// Comma-separated substrings of the lowercased layout id (or `always`).

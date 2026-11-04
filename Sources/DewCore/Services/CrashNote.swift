@@ -1,9 +1,9 @@
 import Foundation
 
-/// The quiet note under the pages on the launch after the app quit unexpectedly (2026-10-30): where
-/// "✨ Update ready" lives, in the same card. "🩹 Dew quit unexpectedly"
-/// / "Report saved on this Mac only." / Show report / ✕, from the previous run's summary (`CrashReports`: Dew's own crash report, found by pid, start time and
-/// boot session). Pages that crashed in that run (counted as they happened) give "A page crashed last time" instead, with
+/// The quiet note under the pages on the launch after the app quit unexpectedly: where "✨ Update ready" lives, in the
+/// same card. "🩹 Dew quit unexpectedly" / "Report saved on this Mac only." / Show report / ✕, from the previous run's
+/// summary (`CrashReports`: Dew's own crash report, found by pid, start time and boot session). Pages that crashed in
+/// that run (counted as they happened) give "A page crashed last time" instead, with
 /// ✕ only: there's no report of theirs to show. It stays, launch after launch, until it's acted on (Show report or ✕), and
 /// never comes back for that run. Nothing is ever sent anywhere.
 public struct CrashNote: Codable, Equatable, Sendable {

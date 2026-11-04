@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Stability groundwork (2026-10-29): a page's dialog goes by itself once the page no longer waits for it, and a
+/// Stability: a page's dialog goes by itself once the page stops waiting for it, and a
 /// page whose renderer crashed while hidden reloads when it's shown, once (no crash loops; the crash card then,
 /// `UIPageTroubleTests`).
 extension UISuites {

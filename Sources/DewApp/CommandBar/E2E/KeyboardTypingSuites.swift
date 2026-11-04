@@ -98,10 +98,10 @@ extension CommandTrackSuites {
           let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
           try await ctx.waitForJS(popup, "!!document.getElementById('q')", timeout: 10)
           try await ctx.focusField("q", in: popup, window: w)
-          // Opening the docked popup shows the right panel, and the displayed-tabs refresh that follows (~150 ms) gave the
-          // keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (seen with a
-          // password manager's popup; the earlier background-mode passes never had a key window, so no refocus happened).
-          // The popover holds the sidebar open: the same settling must leave the focus in it.
+          // Opening the docked popup shows the right panel, and the displayed-tabs refresh that follows (~150 ms) gave
+          // the keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (visible with a password
+          // manager's popup; the earlier background-mode passes never had a key window, so no refocus happened). The
+          // popover holds the sidebar open: the same settling must leave the focus in it.
           await ctx.sleep(0.5)
           ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false, "\(label): keeps the keyboard focus once the window settles",
                      w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")

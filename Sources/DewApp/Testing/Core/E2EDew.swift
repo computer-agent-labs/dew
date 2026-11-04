@@ -19,7 +19,7 @@ enum E2EDew {
 
   static func backend(_ ctx: E2EContext) throws -> DewBackend {
     let backend = try ctx.unwrap(app?.backend, "Dew backend")
-    guard !backend.config.isProduction else { try ctx.skip("the app talks to a real Dew server (no mock server)") }
+    guard backend.config.apiBase.path.hasSuffix("/mock-api") else { try ctx.skip("the app talks to a real Dew server (no mock --dew-api)") }
     return backend
   }
 

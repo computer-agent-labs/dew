@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 import DewCore
 
-/// UI track: sidebar rows and the hover-mode drop target animate on the render server (layer animations, not
+/// Sidebar rows and the hover-mode drop target animate on the render server (layer animations, not
 /// frame-by-frame view changes). The tests are independent of machine load: they check the animations the app
 /// scheduled (start offset / opacities, duration), sample the layers' presentation state over time (the row is always
 /// drawn between its old and new places and moves monotonically toward the new one; the drop target's opacity rises /

@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-/// Memory pressure frees hidden pages, those whose own renderers hold the most first (proposal B,
-/// 2026-10-27). On a private copy of a real profile the hidden pages are its own (warmed in its largest workspaces);
-/// elsewhere fixture pages, one with iframes from another site. Results hold counts, sizes and timings only.
+/// Memory pressure frees hidden pages, those whose own renderers hold the most first. On a private copy of a real
+/// profile the hidden pages are its own (warmed in its largest workspaces); elsewhere fixture pages, one with iframes
+/// from another site. Results hold counts, sizes and timings only.
 extension UISuites {
   func addMemoryPressureTests(_ s: E2ESuite) {
     s.test("memory: under pressure, hidden pages are freed with the most renderers of their own first, and those renderers exit; shown and typed-in pages stay",

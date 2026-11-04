@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// A folder of pages in a workspace's Main section. One level only: a folder inside a folder is a divider
-/// (`PageDivider`), a box of pages in it without another indent.
+/// (`PageDivider`), a box of pages in it
+/// without another indent.
 ///
 /// A folder holds no pages itself: a page names its folder (`BrowserTab.folderID`), and the folder's pages stay in
 /// `Workspace.tabs`, kept together there (`FolderLayout.normalize`). The folder shows where its first page is; an empty
@@ -118,10 +119,10 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   }
 }
 
-/// A divider in a folder. The pages in it name it (`BrowserTab.dividerID`); it shows a dash, its icon and its name, and
-/// collapses like a folder.
+/// A divider in a folder: what a folder made inside a folder becomes, separating the folder's sections. The
+/// pages in it name it (`BrowserTab.dividerID`); it shows a dash, its icon and its name, and collapses like a folder.
 ///
-/// A box, not a heading (everything under a divider belonging to it was wrong): it holds only
+/// Deliberately a box, not a heading: a heading would sweep in every page under it, put there or not. It holds only
 /// the pages put in it, which show under it wherever its first one is; the folder's other pages can sit above, between
 /// or under its dividers. An empty one shows where it was last (`anchor`).
 @MainActor

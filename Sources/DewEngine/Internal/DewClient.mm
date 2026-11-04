@@ -825,7 +825,7 @@ bool Client::OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser,
     }
     [req cancelFromEngine];
   }
-  // beforeunload prompts are never shown: proceed with the navigation/close.
+  // No beforeunload prompts: proceed with the navigation/close.
   callback->Continue(true, CefString());
   return true;
 }

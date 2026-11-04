@@ -2,10 +2,10 @@ import AppKit
 import DewCore
 
 /// The Side section follows Main, and under a long Main sits on the list's bottom edge as tall as its pages, growing
-/// with them up to 70 % of the window's height (`SideSectionPlacement`): in a short workspace it's right under Main as
-/// before, in a long one Main scrolls above it. While a page is dragged it works as Main: with pages, the placeholder
-/// where the page lands among them and no drop area; empty, a drop area the size of Main's, which only once Main fills
-/// the list grows on the list's bottom edge to fit the split screen's icon.
+/// with them up to 70 % of the window's height (`SideSectionPlacement`): in a short workspace it's right under Main,
+/// in a long one Main scrolls above it. While a page is dragged it works as Main: with pages, the placeholder where
+/// the page lands among them and no drop area; empty, a drop area the size of Main's, which only once Main fills the
+/// list grows on the list's bottom edge to fit the split screen's icon.
 extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {
     s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
@@ -116,8 +116,8 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("m1 is a side page", timeout: 3) { ctx.tab(d, sideEmpty["m1"])?.area == .side }
 
-      // An empty Main (only side pages, one of them dragged): Main's drop area is the empty Side section's size, and
-      // the Side section, with a page besides it, shows the placeholder among its pages.
+      // An empty Main (a reported screenshot: only side pages, one of them dragged): Main's drop area is the empty Side
+      // section's size, and the Side section, with a page besides it, shows the placeholder among its pages.
       let mainEmpty = try await ctx.workspace(d, "MainEmpty", tree: [("x", []), ("y", [])])
       makeSidePages([mainEmpty["x"], mainEmpty["y"]])
       try await ctx.waitUntil("their rows in the Side section", timeout: 3) { inSideTable(mainEmpty["x"]) && inSideTable(mainEmpty["y"]) }
@@ -135,8 +135,8 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("dropped after the other one", timeout: 3) { order(mainEmpty.ws, .side) == [last, first] }
 
-      // The only side page dragged into Main and back onto the Side section's drop area: the target takes
-      // its slot out of Main, and the Side section stays where it is instead of moving up with Main's rows, which left the
+      // The only side page dragged into Main and back onto the Side section's drop area: the target takes its slot out
+      // of Main, and the Side section stays where it is instead of moving up with Main's rows, which would leave the
       // pointer under the area, over nothing.
       let back = try await ctx.workspace(d, "SideBack", tree: [("m", []), ("s", [])])
       makeSidePages([back["s"]])
@@ -180,7 +180,7 @@ extension UISuites {
 
       // The same with Main just short of filling the list: the slot in Main grows the Side section's drop
       // area on the bottom edge, and entering it takes the slot out. The Side section stays there instead of going back
-      // under Main, which put a Main page under the pointer and the slot back, at each move.
+      // under Main, which would put a Main page under the pointer and the slot back, at each move.
       let pitch = Metrics.tabRowPitch
       let fitting = Int(((container.bounds.height - TabListDividerView.height(atTop: true) - pitch - TabListDividerView.height(atTop: false) - emptyDrop.height) / pitch).rounded(.down))
       let threshold = try await ctx.workspace(d, "SideThreshold", tree: (0...fitting).map { ("t\($0)", []) })

@@ -5,7 +5,8 @@ import CoreGraphics
 /// "Hole" = the rounded clip through which a page shows; "content" = the page view's frame. They differ while a floating
 /// top bar is revealed: its band covers the page's top without resizing it.
 ///
-/// Floating sidebar as a popover (request, 2026-10-02): revealed (edge hover, the override key, ⌘S in
+/// Floating sidebar as a popover (the page is not clipped at the sidebar's edge, so the card's left edge never jumps
+/// to the sidebar's): revealed (edge hover, the override key, ⌘S in
 /// focus mode, a drag or popover holding it open), it is a panel of its own over the page card, which stays where it was.
 /// The panel sits `floatingSidebarInset` inside the window's top, left and bottom edges, `sidebarWidth` wide, with its
 /// own header row (stoplights, sidebar toggle, clean-up, Lazy Search) in line with the top bar's. It is laid out while
@@ -17,7 +18,7 @@ import CoreGraphics
 /// clean-up, Lazy Search) stays over a visible sidebar, which keeps starting below the strip; with the sidebar hidden
 /// too, the page hole masks it out, so nothing shows until the top-edge reveal.
 ///
-/// Unified top bar (request, 2026-09-29): while
+/// Unified top bar: while
 /// the top bar shows, each "card" is its page hole plus a toolbar band above it, starting at the top margin. The URL
 /// row sits on the main card's band, coloured like the page's top, so the bar and the page read as one piece.
 public struct ShellGeometry: Equatable, Sendable {
@@ -60,11 +61,11 @@ public struct ShellGeometry: Equatable, Sendable {
   public static let defaultWindowCornerRadius: CGFloat = 16
   /// Floor for the cards' radius: 8 pt, kept where the window's corner is small (10 pt before macOS 26).
   public static let minimumCornerRadius: CGFloat = 8
-  /// Added to the strictly concentric radius (choice, 2026-09-28: 16 − 8 = 8 pt read as too sharp next to the
-  /// window's 16 pt corner; 11 pt chosen from 8 / 11 / 14 mock-ups). The frame band thins slightly at the corner.
+  /// Added to the strictly concentric radius, deliberately: 16 − 8 = 8 pt reads as too sharp next to the window's
+  /// 16 pt corner, and 11 pt looked best of 8 / 11 / 14 mock-ups. The frame band thins slightly at the corner.
   public static let cornerSoftening: CGFloat = 3
   /// The floating sidebar's panel keeps this far from the window's top, left and bottom edges: half the cards' margin, so
-  /// it stands out past the page card's edges (the reference, Arc's peek panel, is ~5 pt in from the window).
+  /// it stands out past the page card's edges.
   public static let floatingSidebarInset: CGFloat = 4
 
   /// Apple's concentric rule for a rounded shape nested in another: inner radius = outer radius − inset (the same
@@ -212,15 +213,14 @@ public extension ShellGeometry {
   static let peekButtonSpacing: CGFloat = 8
   static let peekButtonCount = 4
   /// Behind a Peek the page card shrinks by one more gutter on every side, so the gutter around it doubles; the Peek
-  /// stands where the card's top and bottom were, flush with it as it was, a gutter from the window's edges
-  /// (Arc's: "the gutter around the webview container gets doubled, and the distance to the peek from top and
-  /// bottom is the same as the gutter"). It's 82 % of the shrunk card's width, centred, an equal strip each side.
+  /// stands where the card's top and bottom were, flush with it as it was, a gutter from the window's edges. It's 82 %
+  /// of the shrunk card's width, centred, an equal strip each side.
   static let peekWidthShare: CGFloat = 0.82
 
   /// `rect`, a page card, as it's cut back behind a Peek: one gutter in on every side (its page stays put).
   static func peekShrunk(_ rect: CGRect) -> CGRect { rect.insetBy(dx: margin, dy: margin) }
 
-  /// Peek (2026-10-28): the link's page in a card centred over the page card it was opened from, its
+  /// Peek: the link's page in a card centred over the page card it was opened from, its
   /// buttons in a column in the strip on its right, at its top. The strips are at least wide enough for the column.
   var peek: (card: CGRect, buttons: CGRect) { peek(over: mainCard) }
 

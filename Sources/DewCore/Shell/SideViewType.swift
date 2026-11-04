@@ -18,7 +18,8 @@ public enum SideViewModal: Hashable, Sendable {
 
 /// Content of the right panel (split screen / side views).
 ///
-/// Equality compares `.modal` payloads; use `isModal` to check for any `.modal`.
+/// The SF Symbol names are used as-is. Equality compares `.modal` payloads (use `isModal` to treat every `.modal` as
+/// equal).
 public enum SideViewType: Hashable, Sendable, CaseIterable, RawRepresentable {
   case home
   case sideWebView

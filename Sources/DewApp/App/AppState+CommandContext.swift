@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// `CommandContext` conformance (command-bar track's protocol): value snapshots of the live model, actions routed to
+/// `CommandContext` conformance (the command system's protocol): value snapshots of the live model, actions routed to
 /// `BrowserActions` / `TabRuntime` / shell state. History comes from the in-memory `HistoryIndex` (O(1) reads).
 extension AppState: CommandContext {
   // MARK: State: workspaces & tabs
@@ -438,8 +438,8 @@ extension AppState: CommandContext {
 
   /// From ⌥⌘N's bar: Dew asks to become active while the bar still has the keyboard (`requestActivation`), the
   /// mini-window opens on the bar's display and takes the keyboard from the bar, then the bar goes. Not the bar first:
-  /// the main window had the keyboard in between, and a key typed right as the page opened went there (
-  /// D marked the main window's page as done).
+  /// the main window had the keyboard in between, and a key typed right as the page opened went there (a D marked the
+  /// main window's page as done).
   func openInMiniWindow(_ url: URL) {
     MiniWindowRegistry.requestActivation(on: services.quickSearchScreen?())
     effects.openLinkFromOtherApp(url, screen: services.quickSearchScreen?())

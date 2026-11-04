@@ -230,7 +230,8 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
-  /// Scrolled from the top, the band follows what's under the bar as the page moves; back at the top, the top's look.
+  /// Scrolled from the top, the band follows what's under the bar as the page moves, changing colour during the scroll
+  /// rather than when it stops; back at the top, the top's look.
   func testScrolledTheBandFollowsWhatsUnderTheBar() {
     let tab = openTab("https://site.test/")
     let browser = mock(tab)
@@ -266,7 +267,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "the hold's deadline doesn't take it back")
   }
 
-  /// No sudden white may show first while the page is loading. A page that
+  /// The white that shows first while a page loads never reaches the band. A page that
   /// sets no background reports the default canvas (white): the band never takes it.
   func testTheBandNeverTakesTheDefaultCanvas() {
     let tab = openTab("https://chat.test/")
@@ -599,7 +600,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(popup.isClosed)
   }
 
-  // MARK: Peek (2026-10-28)
+  // MARK: Peek
 
   private func lockedTab(_ url: String) -> BrowserTab {
     let tab = openTab(url)
@@ -1261,7 +1262,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.browser(for: old), "idle for more than 12 h")
   }
 
-  // MARK: Pages of closed windows
+  // MARK: Pages of closed windows are freed
 
   /// A workspace a closed window showed, with loaded pages (all hidden: no window shows it).
   private func closedWindowWorkspace(_ urls: [String]) -> (Workspace, [BrowserTab]) {
@@ -1729,7 +1730,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(mock(history).discardCount, 0)
   }
 
-  // MARK: Pages that stop working (2026-10-30)
+  // MARK: Pages that stop working
 
   func testAStuckPageShowsTheCardWaitHidesItAndItsAskedOnceMoreThenNotUntilItRecovers() {
     let tab = openTab("https://a.com")

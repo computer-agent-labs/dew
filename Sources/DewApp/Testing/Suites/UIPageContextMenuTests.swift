@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// UI track (bug report 2026-10-21): a right-clicked link had no way to be opened, the engine dropping Chrome's "Open link
+/// A bug: a right-clicked link had no way to be opened, the engine dropping Chrome's "Open link
 /// in new tab / window". Each item is picked from the engine's real menu (`testAutoSelectNextContextMenu`) on a fixture
 /// page: the link as a subpage loading in the background, in the split screen (shown), as a separate page right below; a
 /// linked image (a video thumbnail) gets the link's items, then the image's, then "Set as Workspace Icon" and, signed in,

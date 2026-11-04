@@ -156,8 +156,8 @@ final class CEFExtensionsController: ExtensionsController {
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
     switch presentation {
     case .native:
-      // CDP Extensions.triggerAction crashes the browser process in this configuration.
-      throw EngineError.unsupported("native action popups are disabled (triggerAction crashes Chromium here); use .hosted")
+      // CDP Extensions.triggerAction crashes the browser process without a toolbar extensions container.
+      throw EngineError.unsupported("native action popups are disabled (Chromium crashes without a toolbar); use .hosted")
     case .hosted:
       guard let engine, let h = tab as? CEFBrowserHandle else { throw EngineError.failed("engine gone") }
       let (popup, error): (DewBrowser?, String?) = await withCheckedContinuation { c in

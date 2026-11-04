@@ -7,7 +7,7 @@ import DewCore
 final class KeyboardFocusResolver {
   /// The active browser window's (`CommandSystem.retarget(to:)`).
   var context: any CommandContext
-  /// A Dew browser window (more of them: 2026-10-23); nil until the shell sets it (every window counts).
+  /// A Dew browser window (there can be several); nil until the shell sets it (every window counts).
   var isBrowserWindow: ((NSWindow) -> Bool)?
   /// Tab shown by a pop-out mini-window, if `window` is one.
   var miniWindowTabID: (NSWindow) -> UUID? = { _ in nil }
@@ -103,10 +103,10 @@ final class KeyboardMonitor {
     self.translator = translator
   }
 
-  /// A key typed right behind the pick in ⌥⌘N's bar (↩, then D at once): macOS addressed it to the bar, gone by the
-  /// time it's read. It goes to the mini-window the pick opened, which has the keyboard now (a D typed as soon as it
-  /// opened went nowhere). Only to that mini-window while it has the keyboard: once it's closed (a second D), the key
-  /// isn't another window's. Same timestamp: still the same key for the pipeline.
+  /// A key typed right behind the pick in ⌥⌘N's bar (↩, then D at once): macOS addressed it to the bar, gone by the time
+  /// it's read. It goes to the mini-window the pick opened, which has the keyboard now, rather than nowhere. Only to
+  /// that mini-window while it has the keyboard: once it's closed (a
+  /// second D), the key isn't another window's. Same timestamp: still the same key for the pipeline.
   static func readdressed(_ event: NSEvent) -> NSEvent {
     guard let window = event.window as? QuickSearchNSPanel, !window.isVisible, let key = window.handedOff, key.isKeyWindow,
           let characters = event.characters, let ignoring = event.charactersIgnoringModifiers else { return event }

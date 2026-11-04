@@ -53,7 +53,7 @@ final class PumpPerfSuites: E2ESuiteProvider {
         }
       }
 
-      // Magic colours updating late: a header colour change → the band shows it, with the page alone
+      // The worry: Magic colours updating late. A header colour change → the band shows it, with the page alone
       // and while 12 other pages reload in the background.
       s.test("magic: header colour change → top bar band, idle and while pages load (2 + 2 rounds × 4 changes)", timeout: 600,
              requires: shell.union([.fixtures])) { ctx in

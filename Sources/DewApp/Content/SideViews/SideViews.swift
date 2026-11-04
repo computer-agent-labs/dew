@@ -28,7 +28,7 @@ struct SplitScreenHomeView: View {
       .buttonStyle(StandardButtonStyle(color: palette.background, scaleAmount: 0.97, scaleStyle: .content))
       .accessibilityIdentifier("sideView.home.newSidePage")
 
-      // The actionable side views come first, "Ask Dew" at the top (`SideViewType.allCases`).
+      // The actionable side views first, "Ask Dew" at the top (`SideViewType.allCases`).
       actionRow(icon: "ellipses.bubble.fill", title: "Ask Dew", shortcuts: ["A"], id: "sideView.home.askDew") {
         show(.assistant)
       }

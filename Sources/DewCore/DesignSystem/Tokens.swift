@@ -2,17 +2,13 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 
-/// Layout constants of the old shell. Sources: `Model/Services/LayoutState.swift` (margin,
-/// radius, sidebar widths), `View/MainView/MainCompositeView.swift` (top bar, handle, divider),
-/// `View/LeftPanel/Tabs/TabRow.swift` + `TabStyles.swift` (tab rows), `WorkspaceTitleView.swift`,
-/// `WorkspaceRow.swift`, `Model/Services/SideViewState.swift` + `SideViewType.swift` (right panel),
-/// `Utils/WindowDelegates.swift`, `View/MainView/ContentView.swift`, `ExternalTabWindowView.swift`,
-/// `ModalSwitch.swift`, `NotificationsComponent.swift`.
+/// Layout constants: the margin, radius and sidebar widths, the top bar, handle and divider, tab and workspace rows,
+/// the right panel, windows, modals and notifications.
 public enum Metrics {
   // MARK: Frame
-  /// `APP_MARGIN`: card inset from the window edges and gap between cards.
+  /// Card inset from the window edges and gap between cards.
   public static let appMargin: CGFloat = 8
-  /// `APP_CORNER_RADIUS` (= margin): content card / hole radius.
+  /// Content card / hole radius (= margin).
   public static let appCornerRadius: CGFloat = 8
   /// Content cards are clipped `appCornerRadius` inset by 1 (`panelOverlay`).
   public static let cardClipInset: CGFloat = 1
@@ -117,8 +113,7 @@ public extension Animation {
   static let instant: Animation? = nil
 }
 
-/// The "Enable animations" preference (default on). Gates `animationWrapper`; the pref is read
-/// as stored (reading JSON-encoded defaults as `Bool` would break it).
+/// The "Enable animations" preference (`Preferences.enableAnimations`, default on).
 public struct AnimationPolicy: Equatable, Sendable {
   public var enabled: Bool
 

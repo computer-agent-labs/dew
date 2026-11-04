@@ -3,14 +3,14 @@ import Observation
 
 /// The command bar's model: text, filter, locked modifiers, sections and execution.
 ///
-/// Options are rebuilt synchronously on every change from a `LazySearchSnapshot` captured when the bar opens (the old
-/// model re-fetched Core Data on a private queue behind a debounce). Choosing re-runs the builder first, so typing
+/// Options are rebuilt synchronously on every change from a `LazySearchSnapshot` captured when the bar opens.
+/// Choosing re-runs the builder first, so typing
 /// ahead of a render still resolves to the right row.
 @MainActor
 @Observable
 public final class LazySearchModel {
   public static let defaultPlaceholder = "Search or ask a question…"
-  /// In private browsing, where Dew Agent is off (2026-10-12).
+  /// In private browsing, where Dew Agent is off.
   public static let privatePlaceholder = "Search or type an address"
   public static let historyPageSize = 100
 
@@ -56,12 +56,12 @@ public final class LazySearchModel {
   /// Set once an option ran; the field stops accepting edits.
   public private(set) var disabled = false
   /// Pages picked in History to remove together, by address (Remove takes the whole page). While any is, every row's
-  /// icon is a box and the header says how many (box picks, like the sidebar's, 2026-11-02).
+  /// icon is a box, as the sidebar's picks are, and the header says how many.
   public private(set) var historyPicks: Set<URL> = []
   /// Bumped when History's rows leave (Remove) or come back (Undo): the list animates those changes only.
   public private(set) var historyEdits = 0
   /// Removed rows still in the list while they go: first they slide out to the right (`slidOutHistoryURLs`), then the
-  /// rows under them close the gap (`gapClosedHistoryURLs`), then they leave the list. History itself changed at once.
+  /// rows under them close the gap (`gapClosedHistoryURLs`), then they leave the list. History itself changes at once.
   public private(set) var leavingHistoryURLs: Set<URL> = []
   /// Rows drawn slid out past the right edge: removed ones going, and ones Undo brings back before they slide in.
   public private(set) var slidOutHistoryURLs: Set<URL> = []
@@ -73,7 +73,7 @@ public final class LazySearchModel {
   /// How long the last History list edit took on the main thread (removing's drop, Undo's put-back), for the E2E's
   /// frame-pacing check.
   @ObservationIgnored public private(set) var lastHistoryEditMs: Double = 0
-  /// Length of each step, sliding and closing the gap (0.3 s, 2026-11-03; 0: at once, as tests use).
+  /// Length of each step, sliding and closing the gap (0.3 s; 0: at once, as tests use).
   @ObservationIgnored public var historyLeaveDelay: TimeInterval = 0.3
   /// The last row picked: ⇧-click picks from it.
   @ObservationIgnored private var historyPickAnchor: URL?
@@ -184,7 +184,7 @@ public final class LazySearchModel {
   /// app then: no search suggestions, no extension omnibox, no Dew Agent, no icon requests (rows show only icons already on
   /// this Mac: `LazySearchView` asks `CommandImageCache` offline). Nothing typed is kept either: the bar records no
   /// typed text, searches or picks, and the pages it opens add no history (`TabRuntime.recordHistory`). The bar says so
-  /// in its banner (2026-10-12).
+  /// in its banner.
   /// ⌥⌘N's bar opens into a link's normal workspace, whatever the main window shows: never private.
   public var isPrivate: Bool { !opensInMiniWindow && (requestIsPrivate || snapshot.isPrivateWorkspace) }
 
@@ -471,11 +471,10 @@ public final class LazySearchModel {
     }
   }
 
-  /// Lazy Search in an incognito workspace ("History, read only", 2026-10-12) lists your history and the
-  /// pages of other workspaces too, read only: one chosen opens here, as a page of this workspace (in place with
-  /// Replace), never by jumping out of it, and its visits add no history. Workspace rows still switch workspaces. The
-  /// same for a private page's URL edited in a mini-window, whatever the main window shows: "here" is that page's
-  /// workspace.
+  /// Lazy Search in an incognito workspace lists your history and the pages of other workspaces too, read only: one
+  /// chosen opens here, as a page of this workspace (in place with Replace), never by jumping out of it, and its visits
+  /// add no history. Workspace rows still switch workspaces. The same for a private page's URL edited in a mini-window,
+  /// whatever the main window shows: "here" is that page's workspace.
   private func opensHere(_ tab: TabSummary) -> Bool {
     opensIntoPrivate && tab.workspaceID != destinationWorkspaceID
   }
@@ -603,7 +602,7 @@ public final class LazySearchModel {
 
   public func removeHistoryPicks() { removeHistory(Array(historyPicks)) }
 
-  /// Every page the search finds, past the rows shown: "Remove all N results" (pick, 2026-11-02). Empty
+  /// Every page the search finds, past the rows shown: "Remove all N results". Empty
   /// before anything is typed (that would be "Clear history").
   public var historyResultURLs: [URL] {
     guard filterValue == .history, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }

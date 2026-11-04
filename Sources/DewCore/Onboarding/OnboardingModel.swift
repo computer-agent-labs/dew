@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// The setup after sign-in, in the sign-in's card: bring your things over from another browser, pick your apps (only
-/// when the import brought none), the look, the basics, the default browser, then the welcome card. Sign-in itself is
-/// the card's first state, before these.
+/// The setup after sign-in (plan of 2026-10-30), in the sign-in's card: bring your things over from another
+/// browser, pick your apps (only when the import brought none), the look, the basics, the default browser, then the
+/// welcome card. Sign-in itself is the card's first state, before these.
 public enum OnboardingPage: String, CaseIterable, Sendable {
   case importData = "import", apps, look, basics, defaultBrowser, welcome
 }

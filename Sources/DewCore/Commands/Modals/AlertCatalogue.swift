@@ -34,7 +34,7 @@ public enum AlertCatalogue {
 
   /// "Log out" confirmation (Preferences › Account; the Log out command while downloads run). Logging out opens no
   /// account's data in place, which stops the downloads in progress (they're the account's), so it says so when there
-  /// are any (2026-11-03).
+  /// are any.
   public static func logOut(activeDownloads: Int, logOut: @escaping @MainActor () -> Void,
                             cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {
     SensitiveOperation(

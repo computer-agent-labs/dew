@@ -1,7 +1,8 @@
 import Foundation
 
-/// The applet picker's built-in list: popular web apps by category, each opening at its web app's own address. `hosts`
-/// are the hosts a visit to the app has (history entries on them count as the app in "Your most visited").
+/// The applet picker's built-in list: popular web apps by
+/// category, each opening at its web app's own address. `hosts` are the hosts a visit to the app has (history entries on
+/// them count as the app in "Your most visited").
 public enum AppletCatalog {
   public struct App: Identifiable, Hashable, Sendable {
     /// Stable key (lowercased name).

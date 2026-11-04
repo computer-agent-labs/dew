@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// UI track: a link that wants a new tab from a page popped out in the key mini-window
+/// A link that wants a new tab from a page popped out in the key mini-window
 /// asks "Open subpage?" inside the mini-window. Esc and a click on the dimmed page cancel
 /// (no tab, the engine's child is closed); Return returns the mini-window and opens the subpage as the page's
 /// switched-to child in the main window, keeping Chromium's child browser (its `window.opener` is the page).

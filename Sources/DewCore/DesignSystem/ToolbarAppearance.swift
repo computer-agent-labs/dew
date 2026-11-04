@@ -42,7 +42,8 @@ public struct PageTopEdge: Equatable, Sendable {
     self.end = end
   }
 
-  /// Limits for an edge the band can continue. They accept smooth ramps such as Slack's header and reject
+  /// Limits for an edge the band can continue, so the top bar blends with gradient page tops. They accept smooth ramps
+  /// such as Slack's header and reject
   /// text, logos, photos, hard two-colour splits and lines along the top, which keep the existing fallback.
   enum Limits {
     /// A column's own variation (sRGB, 0...1): noise and dither pass, detail doesn't.

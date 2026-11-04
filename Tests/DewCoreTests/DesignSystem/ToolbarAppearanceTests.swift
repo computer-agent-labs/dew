@@ -3,7 +3,7 @@ import XCTest
 
 /// The unified top bar's band over a page's measured top edge (`PageTopEdge.toolbarAppearance()`).
 final class ToolbarAppearanceTests: XCTestCase {
-  /// Slack's header in a screenshot: 32 column means across the page's top 4 CSS px. It rises, then
+  /// Slack's header in a screenshot (2026-10-08): 32 column means across the page's top 4 CSS px. It rises, then
   /// falls, then flattens.
   private let slack = ["732201", "752201", "762300", "782401", "7A2501", "772400", "752300", "742201", "722101", "702001",
                        "6E1F01", "6C1E01", "6A1D01", "681C02", "661B02", "631902", "611802", "5E1702", "5B1602", "571402",

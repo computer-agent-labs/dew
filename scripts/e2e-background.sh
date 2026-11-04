@@ -37,7 +37,7 @@ others = [i for i, space in enumerate(spaces) if space != current] or [len(space
 print(others[-1] + 1, spaces[others[-1]])' "$DEW_BG_DESKTOP" 2>/dev/null)"
   DEW_BG_SPACE="${DEW_BG_PICK#* }"
   if [[ -z "$DEW_BG_PICK" ]]; then
-    echo "background mode: desktop ${DEW_BG_DESKTOP:-?} not found on the main display — refusing to run on the user's desktop" >&2
+    echo "background mode: desktop ${DEW_BG_DESKTOP:-?} not found on the main display — refusing to run on the current desktop" >&2
     exit 75
   fi
   DEW_BG_DESKTOP="${DEW_BG_PICK%% *}"

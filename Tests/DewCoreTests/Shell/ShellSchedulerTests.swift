@@ -1,8 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// `ManualScheduler` (test double) and `ClockScheduler` (production) semantics, including the
-/// cancellation guarantee a `try? await Task.sleep` pattern breaks.
+/// `ManualScheduler` (test double) and `ClockScheduler` (production) semantics, including the cancellation guarantee
+/// a `try? await Task.sleep` delay doesn't give.
 @MainActor
 final class ShellSchedulerTests: XCTestCase {
   // MARK: - ManualScheduler

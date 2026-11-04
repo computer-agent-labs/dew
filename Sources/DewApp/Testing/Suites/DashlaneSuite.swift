@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Bug: Dashlane's in-page menu ("webcard") under login fields never showed in Dew.
+/// Dashlane's in-page menu ("webcard") under login fields shows in Dew.
 /// Real shell, a Dew-created tab, a real posted click into the username field; checks the webcard frame, its size
 /// and that it paints. Needs Dashlane loaded (unpacked from the Web Store CRX):
 ///   scripts/run-e2e.sh dashlane --extra "--load-extension=/tmp/dashlane/x"

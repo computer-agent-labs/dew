@@ -9,7 +9,7 @@ import SwiftUI
 /// Sidebar: pointer within 1 pt of the left edge → reveal after it rests 50 ms (re-armed on every move) or 0.5 s at
 /// most (the panel over the page, `SidebarContainer`); leaving the revealed panel hides it after 0.1 s; > 200 pt left of the window or outside top/right/bottom hides
 /// immediately. Top bar: pointer at the top edge → reveal after 40 ms; leaving the bar hides after 0.2 s (0.3 s on notched
-/// screens). Cancelled delays never fire (unlike a bare `try? Task.sleep`).
+/// screens). Cancelled delays never fire (a `try? Task.sleep` would wake on the cancel and run the action anyway).
 @MainActor
 final class EdgeRevealController {
   unowned let app: AppState
@@ -21,14 +21,14 @@ final class EdgeRevealController {
   private var topRevealTask: Task<Void, Never>?
   private var topHideTask: Task<Void, Never>?
   private(set) var revealedByHover = false
-  /// Where the pointer is now, in `window`'s coordinates, for a `mouseExited` while the sidebar reveal is pending or
-  /// the hover owns the panel. A tracking area's exit can be handled after a later move and carry an older position (a
+  /// Where the pointer is now, in `window`'s coordinates, for a `mouseExited` while the sidebar reveal is pending or the
+  /// hover owns the panel. A tracking area's exit can be handled after a later move and carry an older position (a
   /// trace of quick out-and-backs: about one exit in ten, up to 170 pt off). Taken as is, one away from the edge would
   /// cancel a pending reveal with the pointer already resting at the edge, or one over the panel the hide with the
-  /// pointer already past it, and nothing moves afterwards to put it right (the sidebar stayed in: 69 of 200 quick
-  /// out-and-backs for a robot on the real cursor). Exits still count: going straight from the panel onto another app's
-  /// window or the menu bar sends no move. E2E launches post moves without moving the hardware cursor (`E2EInput`), so
-  /// they use the last move instead (nil).
+  /// pointer already past it, and nothing moves afterwards to put it right (the sidebar stayed in: 69 of 200
+  /// quick out-and-backs for a robot on the real cursor). Exits still count: going straight from the panel onto another
+  /// app's window or the menu bar sends no move. E2E launches post moves without moving the hardware cursor
+  /// (`E2EInput`), so they use the last move instead (nil).
   private func livePointer(in window: NSWindow) -> NSPoint? {
     Self.syntheticInput ? nil : window.convertPoint(fromScreen: NSEvent.mouseLocation)
   }
@@ -128,9 +128,8 @@ final class EdgeRevealController {
   private var shiftTask: Task<Void, Never>?
 
   /// Full screen: when the pointer reaches the menu-bar zone, push the bar down 30 pt (notch) / 52 pt; un-shift at ≥ 28 /
-  /// ≥ 98 pt below the top (immediately at ≥ 180). A docked bar moves too, not just a floating one,
-  /// or it would be left under the menu bar and the title bar macOS slides down with it (report, 2026-10-30); it
-  /// takes the sidebar and the pages with it (`ShellGeometry`).
+  /// ≥ 98 pt below the top (immediately at ≥ 180). A docked bar moves too (left alone, it would sit under the
+  /// menu bar and the title bar macOS slides down with it), taking the sidebar and the pages with it (`ShellGeometry`).
   private func handleMenuBarShift(yFromTop: CGFloat, hasNotch: Bool) {
     guard app.isFullScreen else {
       if layout.shiftTopBar { layout.shiftTopBar = false }

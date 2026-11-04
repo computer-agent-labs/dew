@@ -4,7 +4,7 @@ import DewEngine
 
 /// Contract-level E2E of the Chromium engine (BrowserEngine/BrowserHandle/delegates) in dedicated test windows,
 /// driven with real synthetic input and asserted via page state (window.__result), delegate callbacks and the
-/// fixture server. Covers acceptance criteria 2, 4, 5, 6, 7 (engine side).
+/// fixture server.
 final class EngineSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("engine") { s in
@@ -549,7 +549,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.status !== 'requesting' && window.__result.status !== 'idle'", timeout: 40)
         let r0 = try await ctx.pageResult(br.handle)
         ctx.metric("gum.grant_ms", r0["grantedAfterMs"].double ?? .nan)
-        ctx.expect((r0["grantedAfterMs"].double ?? 1e9) < 3000, "camera+mic stream starts within 3 s", "granted after \(r0["grantedAfterMs"].brief()) ms (known issue: audio start ~20 s)")
+        ctx.expect((r0["grantedAfterMs"].double ?? 1e9) < 3000, "camera+mic stream starts within 3 s", "granted after \(r0["grantedAfterMs"].brief()) ms (known engine issue: audio start ~20 s)")
         try await ctx.waitForJS(br.handle, "window.__result.pass === true", timeout: 15)
         try await ctx.waitUntil("capture indicators", timeout: 5) { br.state.isCapturingCamera && br.state.isCapturingMicrophone }
         let r = try await ctx.pageResult(br.handle)
@@ -1137,7 +1137,7 @@ final class EngineSuites: E2ESuiteProvider {
         let ext = try? await ctx.probeExtension()   // management API optional here: --load-extension loads the probe
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
         let r = try await ctx.waitForJS(br.handle, "window.__result.csRan && window.__result.csResponse && window.__result", timeout: 10)
-        // BrowserID is the engine id, not the extension tabId (Chrome SessionID; contract note 61efa95): the mapping is
+        // BrowserID is the engine id, not the extension tabId (Chrome SessionID): the mapping is
         // checked through the tab the extension sees — same URL, active in its window, and tabs.sendMessage reaches our page.
         let tabId = try ctx.unwrap(r["csResponse"]["tabId"].int, "sender.tab.id reported to the service worker")
         ctx.log("extension tabId \(tabId) ↔ BrowserID \(br.handle.id.rawValue)")
@@ -1292,7 +1292,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(!br.state.isCrashed, "isCrashed cleared")
       }
 
-      // MARK: Not responding (CEF's hang monitor, 2026-10-30)
+      // MARK: Not responding (CEF's hang monitor)
       s.test("hang: a page stuck in its script is reported, never in Chrome's dialog; waiting asks again 15 s on; ending its renderer reports it gone; a reload brings it back with its history",
              timeout: 150, requires: web) { ctx in
         let a = try ctx.fixture("/nav/a.html")

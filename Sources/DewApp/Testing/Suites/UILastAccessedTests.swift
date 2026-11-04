@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-/// ⌥[ / ⌥] walk the recently used pages across workspaces: the switch asks for a display
-/// refresh on the next turn, and that refresh activated the page reached, which re-stamped it as the newest. The second
-/// ⌥[ then went back to the page the walk started on and ⌥] found nothing newer. Here through the app's own refreshes.
+/// ⌥[ / ⌥] walk the recently used pages across workspaces. The switch asks for a display refresh on the next turn;
+/// that refresh once activated the page reached, re-stamping it as the newest, so the second ⌥[ went back to the page
+/// the walk started on and ⌥] found nothing newer. Here through the app's own refreshes.
 extension UISuites {
   func addLastAccessedTests(_ s: E2ESuite) {
     s.test("last-accessed pages: ⌥[ walks further back across workspaces, ⌥] comes forward again",

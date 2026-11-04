@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 import Synchronization
 
-// Readability checks for ink (text, glyphs) on the colours the theme picks at run time: Magic takes the toolbar band,
-// the frame and the accent from the page, so an ink chosen for the usual look can land on a fill of its own lightness.
-// WCAG 2 contrast on sRGB, with translucent ink composited over the fill: 4.5:1 for text, 3:1 for icons and other
-// meaningful marks.
+// Readability checks for ink (text, glyphs) on the colours the theme picks at run time: Magic takes the toolbar band, the
+// frame and the accent from the page, so an ink chosen for the usual look can land on a fill of its own lightness
+// (dark text on a dark background, a light icon on a light one). WCAG 2 contrast on sRGB, with
+// translucent ink composited over the fill: 4.5:1 for text, 3:1 for icons and other meaningful marks.
 
 public enum Contrast {
   /// Ordinary text (WCAG 1.4.3).

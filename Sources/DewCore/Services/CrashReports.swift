@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// What crashed in a profile's previous run (groundwork for a later "Dew / a page crashed last
-/// time" note; no UI yet). Dew itself crashing is found at the next launch in macOS's crash report
+/// What crashed in a profile's previous run (groundwork for a note that Dew or a page crashed last time; no UI
+/// yet). Dew itself crashing is found at the next launch in macOS's crash report
 /// (~/Library/Logs/DiagnosticReports, `Dew-<date>.ips`, moved to its Retired folder later), matched to the run by its
 /// pid, start time and boot session. A page's renderer crashing is counted by the run itself as it happens (its own crash
 /// callback), in its record. Helper reports (renderers, GPU, utilities) aren't read: which run a helper belonged to can't

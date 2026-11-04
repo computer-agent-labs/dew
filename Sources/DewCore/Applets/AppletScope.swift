@@ -1,8 +1,8 @@
 import Foundation
 
-/// Which set of applets a workspace shows (2026-09-30; by profile since 2026-10-23): the workspaces on a profile
+/// Which set of applets a workspace shows (by profile): the workspaces on a profile
 /// share its set, signed in with that profile's cookies — Personal's (the shared set) or another profile's own. A private
-/// workspace shows the shared set, only to open (2026-10-15; `Workspace.editableAppletScope`).
+/// workspace shows the shared set, only to open (`Workspace.editableAppletScope`).
 public enum AppletScope: Hashable, Sendable {
   case shared
   /// The applets of the profile with this id (`BrowserProfile`, never Personal), loaded in it. A profile adopted from a
@@ -46,8 +46,7 @@ public enum AppletScope: Hashable, Sendable {
   }
 }
 
-/// Where a pinned page was in its workspace, so unpinning puts it back there (2026-09-30); a subpage goes back
-/// under its parent (2026-10-01).
+/// Where a pinned page was in its workspace, so unpinning puts it back there; a subpage goes back under its parent.
 public struct AppletOrigin: Hashable, Sendable {
   public var workspaceID: UUID
   /// The top-level page before it, or before its parent for a subpage (nil: it, or its parent, was first). A subpage
@@ -67,7 +66,7 @@ public struct AppletOrigin: Hashable, Sendable {
 }
 
 extension Workspace {
-  /// The applets this workspace shows: its profile's. A private workspace shows the shared set.
+  /// The applets this workspace shows: its profile's. A private workspace shows the shared set, the default profile's.
   public var appletScope: AppletScope {
     isPrivate ? .shared : AppletScope(profileID: profileID)
   }

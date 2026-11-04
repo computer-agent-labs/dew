@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Dew's error card retries a page that failed with a network error by itself (2026-10-30), as
+/// Dew's error card retries a page that failed with a network error by itself, as
 /// Chrome's error page does (`components/error_page/content/browser/net_error_auto_reloader.cc`):
 /// - only a retryable network error (no connection, a time-out, a refused, reset or closed connection, a name not found,
 ///   the network changed) of an http(s) page that wasn't sent with POST;

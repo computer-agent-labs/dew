@@ -3,9 +3,9 @@ import XCTest
 @testable import DewCore
 
 /// The Side section follows Main; under a long Main it sits on the list's bottom edge, as tall as its pages, and grows
-/// with them up to 70 % of the window's height (mark 8). While a page is dragged it shows a drop area only when it's
-/// empty, as Main: the size of Main's, and only once Main fills the list does it grow over Main's pages, on the list's
-/// bottom edge with room for the split screen's icon above its text.
+/// with them up to 70 % of the window's height. While a page is dragged it shows a drop area only when it's empty, as
+/// Main does: the size of Main's, and only once Main fills the list does it grow over Main's pages, on the list's bottom
+/// edge with room for the split screen's icon above its text, starting from the line drawn for it.
 @MainActor
 final class SideSectionPlacementTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -30,7 +30,7 @@ final class SideSectionPlacementTests: XCTestCase {
 
   // MARK: Where the Side section starts
 
-  /// A real window: 1130 pt tall, the list from 199 pt to 1087 pt (888 pt); mark 8 is 791 pt from the window's top.
+  /// The test window: 1130 pt tall, the list from 199 pt to 1087 pt (888 pt); mark 8 is 791 pt from the window's top.
   /// `side` is the Side section's rows (`dragSide` while a page is dragged and it shows its drop area).
   private func top(main: CGFloat, side: CGFloat, dragging: Bool = false, listTop: CGFloat = 199,
                    listHeight: CGFloat = 888, window: CGFloat = 1130) -> CGFloat {
@@ -49,7 +49,7 @@ final class SideSectionPlacementTests: XCTestCase {
     SideSectionPlacement.dropAreaGrows(mainHeight: main, sideHeight: side, listHeight: listHeight)
   }
 
-  /// Mark 8 in that window, from the list's top edge.
+  /// Mark 8 in the test window, from the list's top edge.
   private let mark: CGFloat = 1130 * 0.7 - 199
 
   func testAShortMainKeepsTheSideSectionRightUnderIt() {
@@ -59,7 +59,7 @@ final class SideSectionPlacementTests: XCTestCase {
   }
 
   /// One side page under a long Main: the Side section 114 pt tall on the list's
-  /// bottom edge ("start here") instead of taking the 296 pt under the mark.
+  /// bottom edge instead of taking the 296 pt under the mark.
   func testALongMainPutsTheSideSectionOnTheListsBottomEdge() {
     XCTAssertEqual(top(main: 30_000, side: side(1)), 888 - 114, "the header, the page and New Side Page")
     XCTAssertEqual(top(main: 34 + 22 * 40 + 40, side: side(1)), 888 - 114, "the Day starter workspace: Main scrolls above it")
@@ -76,7 +76,7 @@ final class SideSectionPlacementTests: XCTestCase {
   }
 
   /// An empty Side section under a short Main while a page is dragged: right under Main, its drop area the size of
-  /// Main's, not down to the footer (2026-10-08).
+  /// Main's, not down to the footer.
   func testWhileDraggingUnderAShortMainTheDropAreaIsTheSizeOfMains() {
     XCTAssertEqual(top(main: 154, side: dragSide, dragging: true), 154, "right under Main")
     XCTAssertFalse(grows(main: 154, side: dragSide), "its drop area as tall as its text needs")
@@ -85,9 +85,9 @@ final class SideSectionPlacementTests: XCTestCase {
     XCTAssertFalse(grows(main: 888 - dragSide, side: dragSide))
   }
 
-  /// Once Main fills the list the drop area grows over Main's pages under it (only when Main fills the whole visible
-  /// area), on the list's bottom edge and only by the split screen's icon: its top
-  /// on a set line, 980 pt from the window's top, not up to the mark.
+  /// Only once Main fills the list does the drop area grow over Main's pages under it, on the list's bottom edge and
+  /// only by the split screen's icon: its top on the line drawn for it, 980 pt from the window's top, not up to the
+  /// mark.
   func testWhileDraggingUnderALongMainTheDropAreaGrowsByTheIconOnTheBottomEdge() {
     let grownSide = dragSide + SideSectionPlacement.dropAreaIconRoom
     XCTAssertEqual(top(main: 30_000, side: dragSide, dragging: true), 888 - grownSide, "on the bottom edge, 146 pt tall")

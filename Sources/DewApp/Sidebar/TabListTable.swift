@@ -104,9 +104,9 @@ final class TabListNSTableView: NSTableView {
 }
 
 /// The list in two parts, top to bottom: Shared and Main, then the Side section, which starts right under Main or sits
-/// on the list's bottom edge as tall as its pages, growing up to 70 % of the window's height (`SideSectionPlacement`;
-/// 2026-10-07 and 2026-10-08). Each part is a scroll view and, under it, a copy of the part's New Page row while
-/// that row is pinned to the part's bottom edge (`StickyCreatePageRow`; 2026-10-01). The scroll view then ends at
+/// on the list's bottom edge as tall as its pages, growing up to 70 % of the window's height (`SideSectionPlacement`).
+/// Each part is a scroll view and, under it, a copy of the part's New Page row while
+/// that row is pinned to the part's bottom edge (`StickyCreatePageRow`). The scroll view then ends at
 /// the copy's top, so the pages behind it can't be hovered or clicked. The pages fade to 10 % over a scroll view's last
 /// 5 pt, so above the pinned row too, and the row itself only where it hangs past its part's
 /// bottom edge.

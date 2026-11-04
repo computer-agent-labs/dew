@@ -2,7 +2,7 @@ import GRDB
 import XCTest
 @testable import DewCore
 
-/// Profiles (2026-10-23; `BrowserProfile`): named sets of cookies and sign-ins workspaces are assigned to, a
+/// Profiles (`BrowserProfile`): named sets of cookies and sign-ins workspaces are assigned to, a
 /// default for new workspaces, Personal built in, the SigmaOS "Separate Profiles" workspaces adopted without a logout.
 @MainActor
 final class ProfilesTests: XCTestCase {
@@ -30,15 +30,15 @@ final class ProfilesTests: XCTestCase {
   }
 
   func testSeparateProfilesGivesAWorkspaceAProfileOfItsOwnNamedAfterIt() {
-    let northwind = Fixture.workspace("Northwind Labs", in: library)
-    northwind.profileID = northwind.id
-    XCTAssertEqual(northwind.profileID, northwind.id, "keyed by the workspace's id: the Chromium profile Separate Profiles gave it")
-    XCTAssertEqual(library.profile(withID: northwind.id)?.name, "Northwind Labs")
-    XCTAssertEqual(northwind.persistentProfile, .isolated(id: northwind.id.uuidString))
-    XCTAssertTrue(northwind.hasOwnDataStore)
-    northwind.profileID = nil
-    XCTAssertNil(northwind.profileID)
-    XCTAssertNotNil(library.profile(withID: northwind.id), "the profile stays, with its logins")
+    let team = Fixture.workspace("Northwind Labs", in: library)
+    team.profileID = team.id
+    XCTAssertEqual(team.profileID, team.id, "keyed by the workspace's id: the Chromium profile Separate Profiles gave it")
+    XCTAssertEqual(library.profile(withID: team.id)?.name, "Northwind Labs")
+    XCTAssertEqual(team.persistentProfile, .isolated(id: team.id.uuidString))
+    XCTAssertTrue(team.hasOwnDataStore)
+    team.profileID = nil
+    XCTAssertNil(team.profileID)
+    XCTAssertNotNil(library.profile(withID: team.id), "the profile stays, with its logins")
   }
 
   func testWorkspacesOnOneProfileShareItsCookiesAndApplets() {

@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// The page list under a dragged page (2026-10-16): held in a slim zone on the list's top or bottom edge it
-/// scrolls that way, as in Safari on the iPhone, the slot following the rows going by (`DragEdgeScroll`); and a page
+/// The page list under a dragged page: held in a slim zone on the list's top or bottom edge it
+/// scrolls that way, the slot following the rows going by (`DragEdgeScroll`); and a page
 /// picked up in the bottom quarter of the list moves the list up by the room the split screen's drop area takes on its
-/// bottom edge, which used to cover the page's place (`DragStartShift`). That drop area takes a page only a quarter second
-/// after it's picked up (`DragController.splitDropAreaDelay`).
+/// bottom edge, so the area doesn't cover the page's place (`DragStartShift`). That drop area takes a page only a
+/// quarter second after it's picked up (`DragController.splitDropAreaDelay`).
 extension UISuites {
   func addDragScrollTests(_ s: E2ESuite) {
     s.test("drag: the list scrolls under a page held a moment on its top or bottom edge, not one passing through, and a page picked up low moves the list up by the split screen's drop area, which waits a quarter second",
@@ -235,7 +235,7 @@ extension UISuites {
       @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
       @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect { container.convert(part.scroll.frame, to: nil) }
 
-      // The labels' spacing (2026-10-16): a short workspace, two main pages and two side pages, nothing dragged.
+      // The labels' spacing: a short workspace, two main pages and two side pages, nothing dragged.
       let short = try await ctx.workspace(d, "Spacing", tree: [("m1", []), ("m2", []), ("s1", []), ("s2", [])])
       for id in [short["s1"], short["s2"]] { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
       try await ctx.waitUntil("two side pages", timeout: 3) { order(short.ws, .side).count == 2 }

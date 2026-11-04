@@ -15,9 +15,10 @@ public struct LinkRuleGroup: Identifiable {
   }
 }
 
-/// The group move: a workspace put on a profile other than the default one is offered the rules of that profile's other
-/// workspaces, a workspace at a time — a project's new workspace taking over the links of the one it replaces. Nothing
-/// moves until the user picks; one ⌘Z puts them back. Preferences › External links moves any rule by hand.
+/// The group move: a workspace put on a profile other than the default one is
+/// offered the rules of that profile's other workspaces, a workspace at a time — a project's new workspace taking over
+/// the links of the one it replaces. Nothing moves until the user picks; one ⌘Z puts them back. Preferences › External
+/// links moves any rule by hand.
 extension BrowserActions {
   /// The rules of the other workspaces on `ws`'s profile (open ones first, then archived ones), by workspace. None when
   /// `ws` is on the default profile (most workspaces are: the offer would list everything), incognito or Dew's own.
@@ -33,7 +34,7 @@ extension BrowserActions {
     }
   }
 
-  /// The rules ticked when the group move's list opens (2026-10-29): those of archived workspaces, which are
+  /// The rules ticked when the group move's list opens: those of archived workspaces, which are
   /// paused anyway.
   public func linkRulesTickedFirst(in groups: [LinkRuleGroup]) -> Set<UUID> {
     Set(groups.filter(\.isArchived).flatMap(\.rules).map(\.id))

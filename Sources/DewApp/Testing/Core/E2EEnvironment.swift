@@ -9,7 +9,7 @@ final class E2EEnvironment {
   private var knownWindows = Set<ObjectIdentifier>()
   /// `intentional` = made key by the engine's own activate() → makeChromeLastActive.
   private(set) var ghostKeyEvents: [(time: Date, className: String, title: String, intentional: Bool)] = []
-  /// Details (frame, alpha, level, call stack) of the first few ghost-key events, for the engine track.
+  /// Details (frame, alpha, level, call stack) of the first few ghost-key events, for engine debugging.
   private(set) var ghostKeyDetails: [String] = []
   /// Times the app stopped being active, with the app that took over (another agent's app, SecurityAgent, …).
   private(set) var focusLosses: [(time: Date, frontmost: String)] = []

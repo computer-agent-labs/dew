@@ -58,7 +58,7 @@ final class FolderLayoutTests: XCTestCase {
   }
 
   func testADividerShowsWhereItsFirstPageIsWithAllItsPages() {
-    // 2026-10-30: a divider is a box, not a heading; the folder's other pages sit around it.
+    // A divider is a box, not a heading; the folder's other pages sit around it.
     let x = tab("x"); let y = tab("y"); let z = tab("z"); let w = tab("w")
     let f = folder("F", dividers: ["D1", "D2"])
     put(x, in: f, 1); put(y, in: f); put(z, in: f, 0); put(w, in: f, 1)
@@ -161,7 +161,7 @@ final class FolderLayoutTests: XCTestCase {
     rows = SidebarRowsBuilder.rows(for: ws, drag: nil)
     let peek = try? XCTUnwrap(rows.first { $0.tab === c })
     XCTAssertEqual(peek?.card, .init(top: true, bottom: true, tinted: false),
-                   "the shown page peeks out (Arc), indented, without the card's tint (2026-10-30)")
+                   "the shown page peeks out, indented, without the card's tint")
     XCTAssertFalse(rows.contains { $0.tab === b })
   }
 
@@ -203,7 +203,7 @@ final class FolderLayoutTests: XCTestCase {
   }
 
   func testTurningAPageIntoADividerTakesOnlyItRightWhereItIs() throws {
-    // The one page goes into a divider and stays where it is.
+    // Only that one page becomes a divider, and it stays where it is.
     let a = tab("a"); let b = tab("b"); tab("b1", parent: b); let c = tab("c")
     let f = folder("F", dividers: ["Old"])
     put(a, in: f); put(b, in: f); put(c, in: f)
@@ -324,7 +324,7 @@ final class FolderLayoutTests: XCTestCase {
     put(b, in: f); put(c, in: f, 0)
     FolderLayout.normalize(ws)
     actions.requestMarkFolderAsDone(f)
-    let ask = try XCTUnwrap(effects.confirmations.last, "it asks first (2026-10-24)")
+    let ask = try XCTUnwrap(effects.confirmations.last, "it asks first")
     XCTAssertEqual(ask.title, "Mark 3 pages as done?")
     XCTAssertEqual(order, ["a", "b", "b1", "c", "d"], "nothing closes before the answer")
     try XCTUnwrap(ask.buttons.first { $0.style == .main }).action()
@@ -671,7 +671,7 @@ final class FolderLayoutTests: XCTestCase {
   }
 
   func testAFolderDroppedBetweenTwoPagesBecomesADividerRightThere() throws {
-    // 2026-10-24: a folder dropped between two pages of another becomes a divider "right there".
+    // A folder dropped between two pages of another becomes a divider right there.
     let x = tab("x"); let y = tab("y"); let z = tab("z"); let b = tab("b")
     let g = folder("G")
     let f = folder("F")
@@ -685,7 +685,7 @@ final class FolderLayoutTests: XCTestCase {
                                                          "folder.\(f.id.uuidString)", "tab.\(y.id.uuidString).main"],
                    "its row right there")
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[G]", "x", "-F(b)", "y", "z"], "taking no page (2026-10-30)")
+    XCTAssertEqual(shown, ["[G]", "x", "-F(b)", "y", "z"], "taking no page")
     effects.performUndo()
     XCTAssertEqual(shown, ["[G]", "x", "y", "z", "[F]", "b"])
   }
@@ -739,7 +739,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = TabDragSession(draggingTab: x)
     s.updateOverDivider(d2, fractionY: 0.3)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: c, above: true, membership: FolderMembership(folderID: f.id)),
-                   "loose between the two, not in the closed one (2026-10-30)")
+                   "loose between the two, not in the closed one")
     let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(5)), ["folder.\(f.id.uuidString)", "tab.\(a.id.uuidString).main",
                                                          "divider.\(d1.id.uuidString)", "tab.\(x.id.uuidString).main",
@@ -960,14 +960,13 @@ final class FolderLayoutTests: XCTestCase {
                    "its row right there, on the card")
     XCTAssertNotNil(rows[2].card)
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "-E(d)", "a2", "-D(b)"], "a2 stays loose (2026-10-30)")
+    XCTAssertEqual(shown, ["[F]", "a", "-E(d)", "a2", "-D(b)"], "a2 stays loose")
     effects.performUndo()
     XCTAssertEqual(shown, ["[F]", "a", "a2", "-D(b)", "-E(d)"])
   }
 
   func testADividerMovedAboveAnotherTakesNoneOfItsPages() throws {
-    // 2026-10-30: moving a divider above another, every page underneath then
-    // belonged to that divider.
+    // A divider moved above another doesn't take every page underneath with it.
     let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d")
     let f = folder("F", dividers: ["A", "B"])
     put(a, in: f, 0); put(b, in: f, 0); put(c, in: f, 1); put(d, in: f)

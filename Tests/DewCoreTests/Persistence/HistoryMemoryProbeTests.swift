@@ -4,7 +4,7 @@ import XCTest
 @testable import DewCore
 
 /// Opt-in (`touch /tmp/dew-memory-probe`; one test per process with `-only-testing:`): memory of the history-derived
-/// structures at a large real profile's scale — 19,543 items and 40,180 visits of SYNTHETIC history (realistic string
+/// structures at a large profile's scale — 19,543 items and 40,180 visits of SYNTHETIC history (realistic string
 /// lengths, 21 workspaces, visits linked to tabs) — so the cost can be measured without reading real data.
 final class HistoryMemoryProbeTests: XCTestCase {
   static let items = 19_543, visits = 40_180, workspaces = 21

@@ -21,7 +21,7 @@ extension WindowServerCapture {
   }
 
   /// Captures what's on screen in `rect` (screen points, AppKit's bottom-left origin): every window, child windows
-  /// (tooltips) included. None in background mode (the desktop is in use there).
+  /// (tooltips) included. None in background mode (the user's desktop is on screen there).
   static func screenImage(in rect: NSRect) -> CGImage? {
     guard !E2EBackground.enabled, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
     let onScreenOnly: UInt32 = 1 << 0

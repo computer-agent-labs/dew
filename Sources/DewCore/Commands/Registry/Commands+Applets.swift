@@ -47,7 +47,7 @@ extension Commands {
 }
 
 public extension CommandEnvironment {
-  /// The applet places (0-based) to badge while ⌥ is held (2026-10-01): those ⌥ + their number opens once the
+  /// The applet places (0-based) to badge while ⌥ is held: those ⌥ + their number opens once the
   /// badges show (`KeyboardModeState.appletBadgePlaces`). The hold is deliberate, so a page's text field doesn't stop
   /// them (chat applets keep theirs focused; a quick ⌥ + number there still types its character). Only places that
   /// hold an applet, with the sidebar showing their tiles. None in a native field (the command bar, a rename), behind a
@@ -68,7 +68,7 @@ public extension CommandEnvironment {
   /// deliberate): with the sidebar showing the tiles, not in another window, a mini-window, a native field (the command
   /// bar, a rename), behind a modal or a popup, or while the website's shortcuts win. Checked when the badges show and
   /// again at the key (`KeyEventPipeline` step 6b): a modal or a mini-window can come up while ⌥ is held, or the sidebar
-  /// go (⌥ + a number then still opened an applet from a page's text field).
+  /// go.
   func appletShortcutsAllowed(_ snapshot: KeyboardFocusSnapshot) -> Bool {
     guard context.chrome.leftPanelShowing else { return false }
     var snapshot = snapshot

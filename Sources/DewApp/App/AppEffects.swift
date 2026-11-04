@@ -3,9 +3,9 @@ import Observation
 import DewCore
 import SwiftUI
 
-/// Modals owned by the UI track: confirmations ("sensitive operation"), page prompts (JS dialogs, permissions,
-/// HTTP auth, external protocol) and the popup modal. The command-bar track owns the general modal system;
-/// these present in the same layer. The main window has one (`AppState.modals`); each mini-window has its own for the
+/// The shell's modals: confirmations ("sensitive operation"), page prompts (JS dialogs, permissions, HTTP auth,
+/// external protocol) and the popup modal. They present in the same layer as the command system's general modals.
+/// The main window has one (`AppState.modals`); each mini-window has its own for the
 /// prompts of its page (`AppEffects.modals(for:)`).
 @MainActor
 @Observable
@@ -228,7 +228,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.runtime.unload(tab)
   }
 
-  /// The group move's offer (2026-10-28/29): how many links the profile's other workspaces have, with "Choose…"
+  /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"
   /// (`MoveLinkRulesModalView`); it stays until answered or closed. Nothing moves by itself.
   func offerLinkRuleMove(to workspace: Workspace) {
     let count = app.actions.linkRuleGroups(movableTo: workspace).reduce(0) { $0 + $1.rules.count }
@@ -312,7 +312,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar (Air
-  /// Traffic, 2026-10-28/29): the rule it follows picks the workspace (`OpenInWorkspaceUseCase.externalLinkPlan`;
+  /// Traffic): the rule it follows picks the workspace (`OpenInWorkspaceUseCase.externalLinkPlan`;
   /// none: the preferred one, "Shared with me" by default, where the page goes last). A page already open there at that
   /// address is shown instead of a copy (another workspace picked for it gets one). It previews in a link's mini-window
   /// ("Keep in <workspace>") unless Preferences › External links says otherwise; then it shows in the main window, with
@@ -348,10 +348,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
   }
 
-  /// Each link from another app has a mini-window of its own (2026-11-03; until then a new one took the open one's
-  /// place). It opens on `screen` (nil: the display in use, the pointer's for a link clicked in another app) and the
-  /// desktop showing there, on the first free spot of the cascade (`MiniWindowRegistry.freeOrigin`); the same link
-  /// again brings its own forward.
+  /// Each link from another app has a mini-window of its own. It opens on `screen` (nil: the display in
+  /// use, the pointer's for a link clicked in another app) and the desktop showing there, on the first free spot of the
+  /// cascade (`MiniWindowRegistry.freeOrigin`); the same link again brings its own forward.
   /// - Parameter ordersFront: false: the caller's `bringForward` brings one already open forward.
   private func openLinkMiniWindow(for tab: BrowserTab, alreadyOpen: Bool, screen: NSScreen? = nil, ordersFront: Bool = true) {
     // Resolved here, not in `open`: an open one asked for again moves to it, which a page popped out from the sidebar
@@ -393,7 +392,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     miniWindows.bringForward(tabID: tab.id)
   }
 
-  /// The close light (and the native close button in full screen; 2026-10-28): the window closes quietly and the
+  /// The close light (and the native close button in full screen): the window closes quietly and the
   /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there. With no
   /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would
   /// otherwise quit the app.
@@ -408,9 +407,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
-  /// "contains <site>" sends the site's links there from now on (2026-10-29; it replaces one for the same site);
+  /// "contains <site>" sends the site's links there from now on (it replaces one for the same site);
   /// the page moves there and returns to the main window. A page that was already open stays where it was: a copy goes
-  /// there and shows instead (2026-10-29).
+  /// there and shows instead.
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
     // Not for a private page: rules are saved, and its site stays private.
     if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
@@ -472,8 +471,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     PictureInPictureWindowController.show(browser)
   }
 
-  /// A link from another app that redirected before its first load goes as if it
-  /// were a link to where it ended (2026-10-29): to the workspace of that site's rule (none: it stays), and out of
+  /// A link from another app that redirected before its first load goes as
+  /// if it were a link to where it ended: to the workspace of that site's rule (none: it stays), and out of
   /// the mini-window when previews skip links with a rule.
   func externalLinkDidRedirect(_ tab: BrowserTab) {
     guard tab.workspace != nil, let match = app.library.linkRule(for: tab.url) else { return }
@@ -491,7 +490,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// A click on a page in a link's mini-window took it to another site: "Keep in" follows the rule of the address
-  /// clicked (2026-10-29), so the page moves to that rule's workspace; one with no rule changes nothing, and the
+  /// clicked, so the page moves to that rule's workspace; one with no rule changes nothing, and the
   /// mini-window stays open whatever previews say.
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {
     // A page that was already open isn't the link's to move: a click in it stays, as in the main window.
@@ -649,7 +648,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 }
 
 extension AppState {
-  /// Keyboard pipeline hook (command-bar track installs it).
+  /// Keyboard pipeline hook (the command system installs it).
   var keyEventHandler: (@MainActor (NSEvent, Bool) -> Bool)? {
     get { keyHandlerBox.handler }
     set { keyHandlerBox.handler = newValue }

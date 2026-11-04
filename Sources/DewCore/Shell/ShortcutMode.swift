@@ -1,7 +1,7 @@
 /// Which side wins when a key combo is both a Dew shortcut and a website shortcut.
 ///
-/// Shortcut modes and their preference. The key-window / first-responder resolution depends on
-/// AppKit and belongs to the shortcut pipeline, so it is not here.
+/// The key-window / first-responder resolution depends on AppKit and belongs to the shortcut pipeline, so it is not
+/// here.
 public enum ShortcutMode: Hashable, Sendable {
   case preferDew
   case preferWebsite

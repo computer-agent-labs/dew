@@ -258,11 +258,11 @@ public protocol CommandContext: AnyObject {
   /// The override key (fn/⌃) was pressed/released: mirror into `AppFocusState.overrideMode` (whose sidebar peek asks
   /// `CommandEnvironment.currentShortcutMode`) and the dim overlay.
   func overrideModeDidChange(_ on: Bool)
-  /// A UI-track modal (page prompt, confirmation, popup) is showing: app shortcuts are off like for any modal.
+  /// An app modal (page prompt, confirmation, popup) is showing: app shortcuts are off like for any modal.
   var isShowingUIModal: Bool { get }
   /// The mini-window showing `tabID` asks something over its page ("Open subpage?"): its shortcuts are off.
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool
-  /// The `window.open` popup shown in the UI-track popup modal, if any (the popup mapping applies: D / ⇧→ / ⌥O).
+  /// The `window.open` popup shown in the app's popup modal, if any (the popup mapping applies: D / ⇧→ / ⌥O).
   var popupModalTabID: UUID? { get }
   /// That popup is a Peek (a link shown over its page): Esc closes it too, and it can be kept as a page.
   var popupModalIsPeek: Bool { get }

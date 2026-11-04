@@ -26,7 +26,7 @@ final class LegacyTabMappingTests: XCTestCase {
     XCTAssertTrue(LegacyTabMapping.isFreshNewPage(url: "sigma://newpage?x=1", hasReportData: false))
     XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: "sigma://newpage", hasReportData: true))
     XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: nil, hasReportData: false))
-    XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: "https://sigma.example/newpage", hasReportData: false))
+    XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: "https://dew.example/newpage", hasReportData: false))
 
     let future = now.addingTimeInterval(1)
     XCTAssertEqual(LegacyTabMapping.list(isShared: true, snoozeDate: future, displayInSideView: true, now: now), .shared)

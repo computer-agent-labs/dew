@@ -1,10 +1,10 @@
 import Foundation
 
-/// An "always open in" rule (Air Traffic, decisions of 2026-10-28/29, after Arc's Air Traffic Control): a link
+/// An "always open in" rule (Air Traffic, decisions of 2026-10-28/29): a link
 /// from another app that matches opens in the rule's workspace. Rules are one list (Preferences › External links), for
 /// workspaces only: the workspace's profile comes along with it.
 ///
-/// A rule matches like Arc's routes: the link **contains** its text ("github.com" also catches gist.github.com and a
+/// A rule matches when the link **contains** its text ("github.com" also catches gist.github.com and a
 /// search for "github.com"), or **is exactly** it, which ignores the scheme, a leading "www.", a trailing "/" and the
 /// "#…" part (the "?…" part still has to match). When several match, "is exactly" wins, then the longest text, then the
 /// first in the list (`LinkRule.best`). A rule whose workspace is archived is paused: it acts as if it weren't there
@@ -54,7 +54,7 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
     return match == .exactly ? Self.tidy(t) : t
   }
 
-  /// One rule per match and text (2026-10-29): saving a rule with the same key replaces the old one.
+  /// One rule per match and text: saving a rule with the same key replaces the old one.
   public var key: String { "\(match.rawValue)|\(comparedText)" }
 
   public var isEmpty: Bool { comparedText.isEmpty }
@@ -98,7 +98,7 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
       }?.element
   }
 
-  /// The text "Remember" saves from the mini-window (2026-10-29): the site the page is on, without "www.".
+  /// The text "Remember" saves from the mini-window: the site the page is on, without "www.".
   public static func siteText(for url: URL?) -> String? {
     guard let url, isWebLink(url), var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
     if host.hasPrefix("www.") { host.removeFirst(4) }

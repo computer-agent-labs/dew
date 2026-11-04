@@ -17,6 +17,12 @@ final class LazySearchModelTests: XCTestCase {
     return LazySearchModel(env: env, request: request, suggestionsClient: suggestions)
   }
 
+  /// A server, as a build with one has: reports (Customer support, Report a problem) need it (`serverCommands`).
+  private func withServer() {
+    let defaults = UserDefaults(suiteName: "LazySearchServer-\(UUID().uuidString)")!
+    env.backend = DewBackend(config: DewTestConfig.config, transport: FakeDewTransport(), tokenStore: MemoryDewTokenStore(), defaults: defaults)
+  }
+
   /// Last recorded app action (modal presentation bookkeeping excluded).
   private var lastAction: String? { context.log.last { !$0.hasPrefix("modalPresented") } }
 
@@ -28,6 +34,7 @@ final class LazySearchModelTests: XCTestCase {
   // MARK: Empty state
 
   func testEmptyStateSections() {
+    withServer()
     let model = makeModel()
     XCTAssertEqual(titles(model), ["Top Hits", "", "Active Media", "Workspaces", "Recent Workspaces", "Recent Pages"])
     XCTAssertEqual(rows(model, "Top Hits").map(\.title), ["GitHub", "Hacker News", "SwiftUI | Apple Developer Documentation"],
@@ -174,7 +181,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(lastAction, "createTab(http://example.com,side:true,last:true)")
   }
 
-  /// ⌥⌘N's bar (as Arc's Little Arc): an address opens in a mini-window as a link from another app;
+  /// ⌥⌘N's bar: an address opens in a mini-window as a link from another app;
   /// an open page shows in a mini-window, not copied and not gone to in the main window.
   func testQuickSearchOpensInAMiniWindow() {
     let current = context.currentWorkspaceID
@@ -232,7 +239,7 @@ final class LazySearchModelTests: XCTestCase {
   }
 
   func testCommandReturnCopiesATabOfAnotherWorkspaceHere() {
-    // Found (2026-10-02): ⌘⏎ went to the page instead of copying it into the current workspace.
+    // ⌘⏎ duplicates the page instead of going to it: it's copied into the current workspace.
     let current = context.currentWorkspaceID
     let model = makeModel()
     model.searchText = "verge"
@@ -280,6 +287,7 @@ final class LazySearchModelTests: XCTestCase {
 
   /// The sidebar footer's ⌘ button opens the Command Line on the cheat sheet and feedback (they replaced its help buttons).
   func testCommandLineOpensOnCheatSheetAndFeedback() {
+    withServer()
     let model = makeModel(LazySearchRequest(filter: .command))
     XCTAssertEqual(model.flatOptions.prefix(2).map(\.action), [.command(.toggleCheatSheet), .command(.openFeedbackForm)])
     XCTAssertEqual(model.flatOptions.prefix(2).map(\.title), ["Shortcuts cheat sheet", "Report a problem"])

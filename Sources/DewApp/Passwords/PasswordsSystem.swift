@@ -5,10 +5,10 @@ import DewCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The built-in password manager ("Dew Keychain") on top of `PasswordsController`: Touch ID /
-/// password before fills and in the manager, the suggestions popover next to login fields, "Save password?" prompts,
-/// the credentials modal, Preferences › Passwords, and CSV import / export. Active only while Dew is the default
-/// password manager (extension password managers bring their own UI).
+/// The built-in password manager ("Dew Keychain") on top of `PasswordsController`: Touch ID / password before fills and
+/// in the manager, the suggestions popover next to login fields, "Save password?" prompts, the credentials modal,
+/// Preferences › Passwords, and CSV import / export. Active only while Dew is the default password manager (extension
+/// password managers bring their own UI).
 ///
 /// Wiring, after `CommandSystem` / `ExtensionsSystem`:
 /// ```
@@ -47,8 +47,8 @@ final class PasswordsSystem {
   var env: CommandEnvironment { commands.env }
   var context: any CommandContext { commands.env.context }
 
-  /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the Keychain
-  /// is never touched) and no Touch ID prompt.
+  /// E2E runs (`--e2e…`), `--passwords-test-store` and copies with another bundle id: an in-memory store (the real
+  /// Keychain is never touched) and no Touch ID prompt.
   static var usesTestStore: Bool {
     !LaunchOptions.isProductionIdentity
       || ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0 == "--passwords-test-store" }

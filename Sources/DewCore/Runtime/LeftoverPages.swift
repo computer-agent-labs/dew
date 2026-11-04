@@ -1,6 +1,6 @@
 import Foundation
 
-/// Pages that are left behind once they've done their job, and close by themselves (Arc does the same):
+/// Pages that are left behind once they've done their job, and close by themselves:
 /// - **App links**: a page that opened another app by itself (Zoom's join page, Slack's, Teams' and Notion's "open in
 ///   the app" pages) has nothing left to do once the app took the link: it goes back to the page before it in its tab,
 ///   else it closes and the person is back on the page that opened it (else the page they were on before). A page

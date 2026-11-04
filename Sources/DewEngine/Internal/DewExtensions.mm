@@ -306,11 +306,11 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
 }
 
 // Private pages are off-the-record children of the shared profile (DewEngineCore: one OTR profile per page), where Chrome
-// runs an extension only when it is allowed in incognito. The engine used to turn that on for every extension:
-// it gave every extension private pages unasked, and Chrome reloads an extension to
-// apply it, which cut off a new install's first run (Bitwarden never turned its inline menu on).
-// Now it's on only for an extension the user opens on a private page (openHostedExtensionPopup), as Chrome's own
-// setting would be. Chrome reloads the extension; the script waits until it is enabled again (≤ 5 s). `changed` is NO
+// runs an extension only when it is allowed in incognito. The engine turns that on only for an extension the user opens
+// on a private page (openHostedExtensionPopup), as Chrome's own setting would be, never for every extension: that would
+// give every extension private pages unasked, and Chrome reloads an extension to apply it, which cuts off a new
+// install's first run (Bitwarden never turned its inline menu on).
+// Chrome reloads the extension; the script waits until it is enabled again (≤ 5 s). `changed` is NO
 // when there was nothing to do (already allowed, not changeable, or loaded with --load-extension: a command-line
 // extension doesn't come back from that reload, measured in E2E).
 - (void)allowExtensionInIncognito:(NSString*)identifier completion:(void (^)(BOOL changed))completion {

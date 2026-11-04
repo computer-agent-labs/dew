@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-/// Liquid Glass frame (request, 2026-09-30): the frame around the cards and the sidebar on it show what's behind
+/// Liquid Glass frame: the frame around the cards and the sidebar on it show what's behind
 /// the window through glass filled with the frame colour (85 % in a dark window, 65 % in a light one), on macOS 26 with
-/// no setting (2026-10-01); the solid frame colour in full screen and on macOS 15 (`AppState.forcesSolidFrame` here).
+/// no setting; the solid frame colour in full screen and on macOS 15 (`AppState.forcesSolidFrame` here).
 /// Focus mode's frame and the mini-windows are glass on the solid frame too. Read from window captures with a fixed stand-in desktop
 /// under the glass (`StandInDesktopView`), so the result doesn't depend on the real desktop, and it works on a hidden
 /// desktop in background mode.

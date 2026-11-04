@@ -1,9 +1,9 @@
 import Foundation
 
-/// The first-launch intro's every knob (way 3): the glass ripple plays over the desktop, at 6 s the name and "welcome
-/// home" write themselves in white on the ripple's sheet, the card's own glass takes over as they glide into place,
-/// then the sign-in builds (buttons, the app preview, the footer and the stoplights). Hill-climbed in the setup mock
-/// (`IntroTiming` and `Beat` there); the names are the mock's, so its JSON drops in as it is.
+/// The first-launch intro's every knob: the glass ripple plays over the desktop, at 6 s the name and "welcome home"
+/// write themselves in white on the ripple's sheet, the card's own glass takes over as they glide into place, then the
+/// sign-in builds (buttons, the app preview, the footer and the stoplights). Tuned in the setup mock (`IntroTiming` and
+/// `Beat` there); the names are the mock's, so its JSON drops in as it is.
 ///
 /// Two clocks: the ripple's (`tr`, seconds since the glass intro's first frame on screen) and the sign-in's (`t`, seconds
 /// since `signStart` on the ripple's). The beats (`name` … `end`) are on the sign-in's; the glass, the band, the glow and

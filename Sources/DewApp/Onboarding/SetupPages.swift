@@ -2,8 +2,9 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The setup in the card: the step's column on the left, the app on the right. The
-/// app stays put from step to step and changes with what each one sets; the column fades from one step to the next.
+/// The setup in the card (the mocks, 2026-10-30): the step's column on the left, the app on the right.
+/// The app stays put from step to step and changes with what each one sets; the column fades
+/// from one step to the next.
 struct SetupView: View {
   let system: OnboardingSystem
   /// The window's corners (`WindowCorners`): the card is the window.

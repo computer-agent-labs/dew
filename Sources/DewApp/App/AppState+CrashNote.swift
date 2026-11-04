@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 extension AppState {
-  /// The note after a crash was acted on (`CrashNoteCard`): Show report opens Finder with the report selected (its
-  /// folder when the report is gone), ✕ just closes it. Either way it's gone for good (`CrashNote.actedOn`).
+  /// The note after a crash was acted on (`CrashNoteCard`): Show report opens Finder with the report selected (pick
+  /// 14; its folder when the report is gone), ✕ just closes it. Either way it's gone for good (`CrashNote.actedOn`).
   func actOnCrashNote(_ note: CrashNote, showReport: Bool) {
     CrashNote.actedOn(note, in: machineDefaults)
     crashNote = CrashNote.pending(in: machineDefaults)

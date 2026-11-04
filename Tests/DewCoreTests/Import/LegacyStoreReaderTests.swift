@@ -6,8 +6,8 @@ func legacyTestUUID(_ n: Int) -> UUID {
   UUID(uuidString: String(format: "00000000-0000-0000-0000-%012X", n))!
 }
 
-/// Asserts the tab-tree invariants the importer promises: unique ids, every
-/// parent precedes its children, depth ≤ 1, parent in the same list, children contiguous.
+/// Asserts the tab-tree invariants the importer promises: unique ids, every parent precedes its children, depth ≤ 1,
+/// parent in the same list, children contiguous.
 func assertLegacyTabInvariants(_ workspace: LegacyWorkspace, file: StaticString = #filePath, line: UInt = #line) {
   var byID: [UUID: LegacyTab] = [:]
   var previous: LegacyTab?

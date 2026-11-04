@@ -2,8 +2,8 @@ import CoreGraphics
 import XCTest
 @testable import DewCore
 
-/// The page list scrolling under a dragged page held on its edge, and the list moving up when a page is picked up low
-/// in it.
+/// The page list scrolling under a dragged page held on its edge,
+/// and the list moving up when a page is picked up low in it.
 final class DragEdgeScrollTests: XCTestCase {
   /// Main's part from 200 to 800 pt in the window (its label 26 pt, under the workspace title), the Side section's under
   /// it (its label 34 pt); both scroll.
@@ -30,7 +30,7 @@ final class DragEdgeScrollTests: XCTestCase {
     .init(part: part, edge: edge, top: top, bottom: bottom, canScroll: canScroll)
   }
 
-  /// Where the zones are: on Main's label and 8 pt above it, on the Side section's label (Main's bottom
+  /// Where they are drawn: on Main's label and 8 pt above it, on the Side section's label (Main's bottom
   /// zone and the Side section's top one), and on the list's bottom edge, 23 pt in and 9 pt past it. None on Main's
   /// last pages.
   func testTheZonesAreOnTheLabelsAndTheListsBottomEdge() {
@@ -168,7 +168,7 @@ final class DragEdgeScrollTests: XCTestCase {
 
   // MARK: The list moving up as a page low in it is picked up
 
-  /// A real window: Main's rows 888 pt tall; the drag's Side section (its header and grown drop area, 146 pt) and
+  /// The test window: Main's rows 888 pt tall; the drag's Side section (its header and grown drop area, 146 pt) and
   /// the Main header (34 pt) coming in above.
   func testAPageInTheBottomQuarterMovesTheListUpByTheDropAreasRoom() {
     XCTAssertEqual(DragStartShift.scroll(rowMidY: 860, partHeight: 888, rowShift: 34, partShrink: 146), 180,

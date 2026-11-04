@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Unified top bar (request, 2026-09-29): the URL row sits on the page's own card, on a band coloured like the
+/// Unified top bar: the URL row sits on the page's own card, on a band coloured like the
 /// page's top, so the bar and the page read as one piece — in every theme, not only Magic. Read from a window capture:
 /// the band above the title pill against the page's first rows and the frame beside the card, and the faint divider along
 /// the band's bottom.
@@ -25,7 +25,7 @@ extension UISuites {
         return c.r > 0.9 && c.g < 0.1 && c.b < 0.1
       }
       // The band's red comes from the page's declared theme-color and can come before the page shows in the window. In
-      // background mode, after other tests in the launch, the document stays hidden until about 1.1 s after it starts
+      // background mode, after other tests in the launch, the document stays hidden until about 1.1 s after it starts,
       // and until then the window shows the card's empty background under the red band.
       @MainActor func pageTop() -> E2ECapture.Pixel? {
         guard let image = E2ECapture.windowImage(w) else { return nil }
@@ -63,7 +63,7 @@ extension UISuites {
                    String(format: "%.1f%% off", band.fractionDiffering(fromDominant: 12) * 100))
         ctx.expect(!frame.dominant.close(to: band.dominant, tolerance: 40), "\(scheme.rawValue): the band is the page's colour, not the frame's",
                    "frame \(frame.dominant), band \(band.dominant)")
-        // The faint divider (2026-09-30): the band's bottom pixel row, just off the band's colour.
+        // The faint divider: the band's bottom pixel row, just off the band's colour.
         let line = E2ERegion(image, NSRect(x: x, y: page.maxY, width: width, height: 1 / scale), windowHeight: height, scale: scale)
         let aboveLine = E2ERegion(image, NSRect(x: x, y: page.maxY + 2, width: width, height: 1 / scale), windowHeight: height, scale: scale)
         guard let line, let aboveLine else { throw E2EFailure(description: "could not read the divider row") }
@@ -73,8 +73,8 @@ extension UISuites {
       }
     }
 
-    // The url/top bar must follow themes, blending with
-    // the web app". Slack's header is a gradient over a white page without a theme colour: the band showed the white.
+    // Slack's header is a gradient over a white page without a theme colour: the band carries the gradient, not the
+    // white.
     s.test("unified top bar: a gradient header carries on across the band, end to end, in every theme",
            requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -190,8 +190,8 @@ extension UISuites {
       }
     }
 
-    // The top bar must not jump to white when scrolling stops (or stay stuck on white), nor change colour while
-    // scrolling goes on. Scrolled from the top, the band shows what's under the bar, read from the page's layout (no capture); Magic
+    // Scrolled, the band never jumps to white or waits for the scroll to stop. Scrolled from the top, the band shows
+    // what's under the bar, read from the page's layout (no capture); Magic
     // keeps the top's colour (the top of the document); back at the top, the top is sampled again.
     s.test("unified top bar: scrolled, the band shows the page under the bar without a capture; back at the top it is sampled again",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
@@ -356,9 +356,8 @@ extension UISuites {
       ctx.expect(last.map { $0.b > 0x55 } ?? false, "ends on the blue", "\(last?.description ?? "-") (model \(band()?.hex ?? "-"))")
     }
 
-    // The moment the bar picks its colour must be right. A trackpad fling into the page's
-    // top rubber-bands, showing the page's background above it while the page already reports offset 0; a capture then
-    // took that white. The page's top is measured only once it has settled there.
+    // A trackpad fling into the page's top rubber-bands, showing the page's background above it while the page already
+    // reports offset 0; a capture then took that white. The page's top is measured only once it has settled there.
     s.test("unified top bar timing: a fling into the page's top: nothing is captured while the input lasts, then once",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0"])
@@ -485,9 +484,10 @@ extension UISuites {
       ctx.expect(blue, "back at its top: the header's new blue", Self.look(tab))
     }
 
-    // Scroll input the whole way: each colour arrives as it passes under the bar, before the input ends, without a
-    // capture; back at the top, the top's look (never the overscroll). Precise wheel deltas every 16 ms (gesture-phased
-    // synthetic events don't move a page here).
+    // As the page scrolls and its header changes colour or goes away, the bar adapts during the scroll. Scroll input
+    // the whole way: each colour arrives as it passes
+    // under the bar, before the input ends, without a capture; back at the top, the top's look (never the overscroll).
+    // Precise wheel deltas every 16 ms (gesture-phased synthetic events don't move a page here).
     s.test("unified top bar timing: scrolling, the band takes each colour as it passes under the bar, before the scroll ends",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, w) = try await Self.timingPage(ctx, ["mutate": "0", "sections": "1"])
@@ -755,7 +755,7 @@ extension UISuites {
       try await check("narrower again", expectGradient: false) { await drag(by: -360) }
     }
 
-    // Found (2026-09-29): after the first navigation there was no back button, and a page with both a previous
+    // Found: after the first navigation there was no back button, and a page with both a previous
     // and a next page showed only one of them.
     s.test("top bar: back after the first navigation; back and forward together in the middle of the history",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
@@ -775,7 +775,7 @@ extension UISuites {
       ctx.expect(buttons().back == nil && buttons().forward == nil, "a fresh page: no back / forward", describe(buttons()))
 
       // Same-document navigations (pushState, as GitHub / YouTube / Linear do) and their history.back() never load, so
-      // Chromium's loading-state callback (where back / forward used to come from) doesn't run.
+      // Chromium's loading-state callback doesn't run (so back / forward can't come from it).
       _ = try await browser.evaluateJavaScript("history.pushState({}, '', '/theme/red.html?step=2')")
       try await ctx.waitUntil("back shows after a same-document navigation", timeout: 3) {
         tab.liveState.canGoBack && buttons().back != nil
@@ -789,7 +789,7 @@ extension UISuites {
       ctx.log("after history.back(): \(describe(buttons()))")
 
       // Real pages are usually still loading when the next page commits (and a slow one keeps loading after it). Chromium
-      // reports back / forward only when loading starts or stops, so they used to lag until the load finished. The
+      // reports back / forward only when loading starts or stops: read from there they'd lag until the load ends. The
       // streaming page commits at once and loads for 4 s (no-store: going back reloads it rather than using the cache).
       let slow = try ctx.fixture("/slow-body", ["ms": "4000", "chunks": "8"])
       browser.load(slow)
@@ -826,7 +826,7 @@ extension UISuites {
       ctx.log("new page from the middle, still loading: \(describe(buttons()))")
     }
 
-    // 2026-09-29: in split screen the side page gets its own row — back / forward and its title pill — and the
+    // In split screen the side page gets its own row — back / forward and its title pill — and the
     // right-hand buttons are on the right panel's row while it's open, back on the main one when it closes. They just
     // show in the other place: no slide across, no animation.
     s.test("split screen: the side page has its own back / forward row; the right-hand buttons move to it without sliding",

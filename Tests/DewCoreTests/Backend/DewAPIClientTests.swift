@@ -4,7 +4,7 @@ import XCTest
 /// Dew's wire format: `Authorization: Bearer`, the device headers on every request, JSON bodies,
 /// 2xx success, `{"error": {"code", "message"}}` errors whose message is shown as it is.
 final class DewAPIClientTests: XCTestCase {
-  private func client(_ transport: FakeDewTransport) -> DewAPIClient { DewAPIClient(config: DewTestConfig.config, transport: transport) }
+  func client(_ transport: FakeDewTransport) -> DewAPIClient { DewAPIClient(config: DewTestConfig.config, transport: transport) }
 
   func testBearerTokenOnARequest() async throws {
     let t = FakeDewTransport()
@@ -140,7 +140,7 @@ final class SigmaOSAppTests: XCTestCase {
 
 final class DewTokenStoreTests: XCTestCase {
   func testFileStoreRoundTripAndPermissions() throws {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("tok-\(UUID().uuidString)/dew-account.token")
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("tok-\(UUID().uuidString)/older-account.token")
     let store = FileDewTokenStore(url: url)
     XCTAssertNil(store.load())
     try store.save("abc")

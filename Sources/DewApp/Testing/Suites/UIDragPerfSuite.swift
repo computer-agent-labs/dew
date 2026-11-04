@@ -4,7 +4,7 @@ import QuartzCore
 import DewCore
 import DewEngine
 
-/// UI-track drag diagnostics on the realworld profile (explicit only; run after `perf-rw-seed` on the same profile):
+/// Sidebar drag diagnostics on the realworld profile (explicit only; run after `perf-rw-seed` on the same profile):
 /// the same 12 real drags per workspace as `perf-realworld/sidebar at scale` (same seed, same gesture), with every
 /// display frame tagged by drag phase — reveal (scroll the source row into view), press (mouse-down until the drag
 /// starts), move (pointer travel + adjustments), drop (release until the list settled) — plus per-phase row-cell

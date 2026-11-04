@@ -4,9 +4,8 @@ import Foundation
 //
 // Shell state has a handful of short, cancellable delays (override-mode sidebar reveal 0.08 s,
 // toast auto-dismiss 2.5/3.5 s, "Clear all" reveal 0.4 s, right-panel two-step open 10 ms).
-// A first version used `DispatchWorkItem` and then `Task { try? await
-// Task.sleep(...); action }`. The `try?` form swallows `CancellationError`, so `cancel()` made the
-// action run immediately instead of suppressing it.
+// A `Task { try? await Task.sleep(...); action }` would not do: the `try?` swallows `CancellationError`, so
+// `cancel()` would make the action run immediately instead of suppressing it.
 //
 // Every delayed action here goes through `ShellScheduler`: `ClockScheduler` for the app (sleeps on
 // an injected `Clock`, and a cancelled sleep returns without running the action) and
@@ -53,7 +52,7 @@ public protocol ShellScheduler: AnyObject {
 /// Production scheduler: sleeps on an injected `Clock` inside a main-actor `Task`.
 ///
 /// Cancellation is honoured: a cancelled sleep throws `CancellationError`, which returns without
-/// running the action (the same semantics as `DispatchWorkItem.cancel()`).
+/// running the action.
 @MainActor
 public final class ClockScheduler: ShellScheduler {
   private let clock: any Clock<Duration>

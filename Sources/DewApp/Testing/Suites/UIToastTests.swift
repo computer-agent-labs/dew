@@ -1,11 +1,10 @@
 import AppKit
 import DewCore
 
-/// Toasts take clicks and hover (shadow fix follow-up): the stack container used `.allowsHitTesting(false)`, which also
+/// Toasts take clicks and hover (shadow fix follow-up): the stack container took no hits, which also
 /// switched off the cards' ✕, action pills, hover fan-out and "Clear all". Two sticky toasts (only the ✕ removes them):
 /// at rest the older card sits behind the newer one; hovering fans the stack out, and each ✕ removes its own toast.
-/// Controls are found through `E2EViewFrames` (`.e2eFrame`): SwiftUI builds no accessibility elements without an
-/// assistive client, so an accessibility walk never found the ✕.
+/// Controls are found through `E2EViewFrames` (`.e2eFrame`).
 extension UISuites {
   func addToastTests(_ s: E2ESuite) {
     // Hover and clicks only: runs in background mode too (`E2EVirtualPointer`).
@@ -50,7 +49,7 @@ extension UISuites {
       try await ctx.waitUntil("the newer card's ✕ dismissed its toast", timeout: 3) { !shown(newer) }
     }
 
-    // A shortcut nudge names its key (onboarding walkthrough, 2026-10-30): ⌘N in Modern showed "Next time, try the
+    // A shortcut nudge names its key: ⌘N in Modern showed "Next time, try the
     // Dew way!" with no key, because the app's toast bridge dropped the request's shortcut.
     s.test("toasts: a shortcut nudge shows its key caps", requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -65,7 +64,7 @@ extension UISuites {
       try await ctx.waitUntil("the key caps are on screen", timeout: 3) { E2EViewFrames.frame("toast.keys.\(id)", in: w) != nil }
     }
 
-    // Toasts follow the Liquid Glass design (2026-10-28): on the glass frame a card is the floating sidebar's
+    // Toasts follow the Liquid Glass design: on the glass frame a card is the floating sidebar's
     // glass over the page, so a striped page shows through it, blurred; on the solid frame it's the flat frame colour.
     // Read from the card's empty right half, beside its short text, between the title row and the bottom edge.
     s.test("toasts: a card is glass over the page on the glass frame, the frame colour on the solid one",

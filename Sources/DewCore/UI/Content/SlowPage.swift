@@ -1,11 +1,11 @@
 import Foundation
 
-/// A page whose server sends nothing back (`design/chromium-fixes-2026-10-29`): a
-/// main-frame navigation that started and has committed nothing for `threshold` says "Still waiting for <host>…" with
-/// Try Again and Stop; stopped, "Stopped loading <host>" with Try Again.
-/// - In the empty page area of a page that shows nothing yet (1B): big type and big buttons. The area stays empty (the
+/// A page whose server sends nothing back: a main-frame navigation that started and has committed nothing for
+/// `threshold` says "Still waiting for <host>…" with Try Again and Stop; stopped, "Stopped loading <host>" with Try
+/// Again.
+/// - In the empty page area of a page that shows nothing yet: big type and big buttons. The area stays empty (the
 ///   pre-paint cover's colour) until a document commits, also after Stop and Try Again.
-/// - Over a page that's still showing (a link clicked on a loaded page, 13): the glass toast, so the page isn't covered.
+/// - Over a page that's still showing (a link clicked on a loaded page): the glass toast, so the page isn't covered.
 ///
 /// It goes the moment a document commits (`TabLiveState.documentGeneration`). Additive: the load state, the page's pill
 /// and the top bar don't change for it. The state lives in `TabLiveState.slowPage`; the view that shows it

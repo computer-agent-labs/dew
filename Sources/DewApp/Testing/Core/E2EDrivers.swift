@@ -6,9 +6,9 @@ import DewCore
 // The UI-level suites drive the REAL app with synthetic NSEvents; these hooks only expose model snapshots and
 // geometry so tests know where to click and what to assert. Register once at launch (cheap, no behaviour change):
 //
-//   E2EDrivers.shell = appState          // UI track  (AppState conforms to E2EShellDriving)
-//   E2EDrivers.commands = commandCenter  // Command-bar track (conforms to E2ECommandDriving)
-//   E2EDrivers.engineIntrospection = engine  // Engine track (optional; exact ghost-window identification)
+//   E2EDrivers.shell = appState          // the shell  (AppState conforms to E2EShellDriving)
+//   E2EDrivers.commands = commandCenter  // the command bar (conforms to E2ECommandDriving)
+//   E2EDrivers.engineIntrospection = engine  // the engine (optional; exact ghost-window identification)
 //
 // Until a hook is registered, tests that need it report `skipped` with the missing hook named.
 
@@ -32,13 +32,13 @@ struct E2EWorkspaceSnapshot: Sendable, Equatable, Codable {
   var tabs: [E2ETabSnapshot]
   var primaryTabID: String?
   var secondaryTabID: String?
-  /// Tabs still in the ordered list although marked pending-deletion (must be 0).
+  /// Tabs still in the ordered list although marked pending-deletion (must be 0, invariant 8 in E2ETabInvariants).
   var pendingDeletionInList: Int = 0
   /// Position in the library's workspace order.
   var index: Int = 0
 }
 
-/// Extra facts for invariants that are not per-tab (invariants 1 and 9).
+/// Extra facts for invariants that are not per-tab (E2ETabInvariants 1 and 9).
 struct E2ETreeContext: Sendable {
   /// Sidebar rows currently rendered for the current workspace (tab ids in display order, dragged placeholder included).
   var renderedTabRows: [String]?
@@ -64,7 +64,7 @@ struct E2ECommandBarRow: Sendable, Equatable {
   var kind: String
 }
 
-/// UI track: shell, sidebar, tabs, workspaces, mini-windows, persistence.
+/// The shell: sidebar, tabs, workspaces, mini-windows, persistence.
 @MainActor protocol E2EShellDriving: AnyObject {
   var e2eMainWindow: NSWindow? { get }
   /// Returns once restored state is loaded and the UI is interactive.
@@ -108,7 +108,7 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2eNewWorkspaceButtonFrame() -> NSRect?
   /// Optional: facts for display-order / locked-order invariants.
   func e2eTreeContext() -> E2ETreeContext
-  /// Optional: flush, then read the persisted tree back from disk (persistence discipline, invariant 11).
+  /// Optional: flush, then read the persisted tree back from disk (E2ETabInvariants 11, persistence).
   func e2eReloadPersistedWorkspaces() async -> [E2EWorkspaceSnapshot]?
   /// Optional: identifiers of presented modals (bottom → top), e.g. "confirm.Quitting Dew?", "popup.12".
   func e2ePresentedModalIDs() -> [String]
@@ -171,7 +171,7 @@ private extension Array {
   func e2eSeedHistory(count: Int) async
 }
 
-/// Engine track (optional): exact answers instead of class-name heuristics.
+/// The engine (optional): exact answers instead of class-name heuristics.
 @MainActor protocol E2EEngineIntrospecting: AnyObject {
   func isEngineOwnedWindow(_ window: NSWindow) -> Bool
   /// Number of hidden "ghost" host windows currently alive.

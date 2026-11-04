@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// The applets' grid (2026-10-01): four share one row instead of three and one on a row of its own, five go back to
+/// The applets' grid: four share one row instead of three and one on a row of its own, five go back to
 /// rows of three, and a sidebar too narrow for four tiles as wide as they are tall keeps three and one.
 final class AppletGridTests: XCTestCase {
   /// The grid at the default sidebar width (315 pt): the pills' edges, 247 pt apart.
@@ -30,7 +30,7 @@ final class AppletGridTests: XCTestCase {
     XCTAssertGreaterThan(four[0].width, 50)
   }
 
-  /// One applet and the "+" (2026-10-14): the applet takes the place of two columns, the "+" stays in the third at
+  /// One applet and the "+": the applet takes the place of two columns, the "+" stays in the third at
   /// the row's end. Two applets and the "+" fill the row as before.
   func testOneAppletSpansTwoColumnsAndThePlusStaysAtTheEnd() {
     let two = AppletGrid.frames(places: 2, width: wide), three = AppletGrid.frames(places: 3, width: wide)
@@ -70,8 +70,7 @@ final class AppletGridTests: XCTestCase {
   }
 
   /// Dragged narrower than the narrowest sidebar (letting go there hides it), the columns whose tiles would be narrower
-  /// than there hide (report, 2026-10-13: tall slivers), the first right there, and the rest grow to fill the row
-  /// (2026-10-13); the rows stay.
+  /// than there hide (they'd be tall slivers), the first right there, and the rest grow to fill the row; the rows stay.
   func testPastTheNarrowestSidebarTheLastColumnsHideAndTheRestGrow() {
     XCTAssertEqual(AppletGrid.narrowestWidth, narrow)
     XCTAssertNil(AppletGrid.shownColumns(width: narrow), "all of them at the narrowest sidebar")
@@ -108,7 +107,7 @@ final class AppletGridTests: XCTestCase {
     XCTAssertEqual(AppletGrid.frames(places: 6, width: 84)[0], CGRect(x: 0, y: 0, width: 84, height: AppletGrid.tileHeight))
   }
 
-  /// The "+" takes a free place in the applets' last row (with five, the add button is there):
+  /// The "+" takes a free place in the applets' last row, with five too:
   /// never a new row, nor a fourth that would squeeze three into a row of four.
   func testThePlusTakesAFreePlaceInTheLastRow() {
     XCTAssertEqual((0...6).map { AppletGrid.places(applets: $0, width: wide) }, [0, 2, 3, 3, 4, 6, 6],

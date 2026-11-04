@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The split screen's toggles: opening the right panel sets its content width first and
-/// its width 10 ms later, and the side views' toggles (cheat sheet, reminders, extensions, tagged pages, downloads) read
+/// its width 10 ms later, and the side views' toggles (cheat sheet, extensions, downloads) read
 /// the width: one pressed again in between saw the panel closed and opened it again. Each toggle is pressed twice inside
 /// that step (both presses delivered before the app runs anything else, the second checked to arrive while the panel is
 /// still opening: on that side view, its width not set yet), three times over: the panel ends closed. Then one press opens it

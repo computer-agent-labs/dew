@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// ⌃⌘F pressed again while the window was still leaving full screen left it windowed
+/// Found: ⌃⌘F pressed again while the window was still leaving full screen left it windowed
 /// with the app believing it was in full screen (`AppState.isFullScreen`): no stoplights of its own, the system's shown
 /// instead, a solid frame, and the next launch opening in full screen. macOS announces the new entry
 /// (`windowWillEnterFullScreen`) and then gives it up (`windowDidFailToEnterFullScreen`), which nothing handled.
@@ -54,8 +54,8 @@ extension UISuites {
                  mismatches.joined(separator: "; "))
     }
 
-    // The same for a mini-window (follow-up, 2026-10-27): its controller announced the entry's look
-    // (`windowWillEnterFullScreen`) and nothing put it back when macOS gave the entry up. Seen on a development Mac (macOS 27), macOS
+    // The same for a mini-window: its controller announced the entry's look
+    // (`windowWillEnterFullScreen`) and nothing put it back when macOS gave the entry up. On macOS 27, macOS
     // gives no mini-window entry up here: ⌃⌘F pressed again during its exit announces none. The rounds in which it did
     // are counted (metric "entries given up"); with none, only the look following the window is checked, and the log
     // says the given-up path wasn't exercised.
@@ -147,8 +147,8 @@ extension UISuites {
                  mismatches.joined(separator: "; "))
     }
   
-    // Review (2026-10-27): out of full screen, macOS handed the keyboard to the browser window about half a second
-    // later, so ⌃⌘F pressed to go back in put the browser window in full screen. The mini-window keeps the keyboard:
+    // Out of full screen, macOS hands the keyboard to the browser window about half a second later, so ⌃⌘F pressed to
+    // go back in would put the browser window in full screen. The mini-window keeps the keyboard:
     // in, out, a second's wait, ⌃⌘F again (nothing made it key in between) puts the mini-window back in.
     s.test("window full screen: a mini-window out of full screen keeps the keyboard; ⌃⌘F a second later puts it back in",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
@@ -290,7 +290,7 @@ extension UISuites {
     // ⌘` (AppKit's window cycling) or a key equivalent pressed in the mini-window just after it left full
     // screen moves the keyboard to the browser window; the key was the mini-window's, and the keeper took the keyboard
     // back. A window the user picks with a key typed in the mini-window keeps the keyboard. A posted ⌘` doesn't cycle
-    // windows (measured on a development Mac: the browser window never became key), so the key is a key equivalent of a menu item
+    // windows (measured on a Mac: the browser window never became key), so the key is a key equivalent of a menu item
     // the test adds, whose action brings the browser window forward while the key is handled, as the cycling does.
     s.test("window full screen: a key in a mini-window just after its exit that brings the browser window forward leaves it key",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
@@ -342,7 +342,7 @@ extension UISuites {
         await ctx.sleep(0.3)
         let before = key()
         // The key, to the key window as a person's would go: its action makes the browser window key (seen by it becoming
-        // key, however briefly: before the fix the keeper took the keyboard back on the next turn).
+        // key, however briefly: the keeper must not take the keyboard back on the next turn).
         @MainActor final class Became { var browser = 0 }
         let became = Became()
         let token = center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { _ in
@@ -362,7 +362,7 @@ extension UISuites {
       ctx.expect(failures.isEmpty, "a window picked with a key typed in the mini-window keeps the keyboard", failures.joined(separator: "; "))
     }
 
-    // The mini-window took the keyboard back from a window the user (or the app) chose while
+    // Found: the mini-window took the keyboard back from a window the user (or the app) chose while
     // it left full screen. A click on the browser window during the exit animation, and the app bringing the browser
     // window forward right after the exit (as a link from another app does), keep that window key.
     s.test("window full screen: leaving a mini-window's full screen, a window chosen during or right after the exit stays key",
@@ -463,7 +463,7 @@ extension UISuites {
       ctx.expect(failures.isEmpty, "a window chosen while the mini-window leaves full screen stays key", failures.joined(separator: "; "))
     }
 
-    // report (a screenshot on a development Mac): in full screen the menu bar, and the title bar macOS slides down
+    // Reported with a screenshot: in full screen the menu bar, and the title bar macOS slides down
     // under it, covered the docked top bar (only a floating bar moved down); and that title bar had no
     // green button to leave full screen with. The pointer goes to the screen's top for real
     // (`E2EInput.hover`).

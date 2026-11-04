@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// A click in the middle of a toast's "Undo ⌘Z" pill once did nothing (4 of 4 launches):
+/// Found: a click in the middle of a toast's "Undo ⌘Z" pill did nothing (4 of 4 launches):
 /// the plain button only took clicks on what it draws, and its middle is the gap between the title and the key caps.
 extension UISuites {
   func addToastUndoTests(_ s: E2ESuite) {

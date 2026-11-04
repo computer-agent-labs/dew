@@ -3,11 +3,11 @@ import Observation
 import DewCore
 import SwiftUI
 
-/// The setup after sign-in, in the sign-in's card: bring your things over from another browser, pick your apps (only
-/// when the import brought none), the look, the basics, the default browser and the welcome card. `SetupView` draws it;
-/// this holds where it is and drives what each page sets: the import (an inline `ImportFlow` run by `ImportSystem`),
-/// the applets, the colour scheme, the search engine, the password manager and ad blocker, Dew Agent, the
-/// shortcut mode, the default browser and the Dock.
+/// The setup after sign-in, in the sign-in's card: bring your things over from
+/// another browser, pick your apps (only when the import brought none), the look, the basics, the default browser and
+/// the welcome card. `SetupView` draws it; this holds where it is and drives what each page sets: the import (an inline
+/// `ImportFlow` run by `ImportSystem`), the applets, the colour scheme, the search engine, the password manager and ad
+/// blocker, Dew Agent, the shortcut mode, the default browser and the Dock.
 @MainActor
 @Observable
 final class OnboardingSystem {

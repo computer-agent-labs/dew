@@ -83,8 +83,8 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.miniWindowMapping[.doneActivePage]?.first?.reserved, true, "⌘W in a mini-window too")
   }
 
-  /// Modern keeps its order: the classic aliases it has are layer-behind, zoom runs before the page; ⌘T only is reserved
-  /// (2026-10-24).
+  /// Modern keeps its order: the classic aliases it has are layer-behind, zoom runs before the page; ⌘T only is
+  /// reserved.
   func testModernKeepsItsOrderButNewPageIsReserved() {
     let (store, _) = makeStore()
     XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage])
@@ -187,8 +187,8 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(store.conflictingShortcuts.isEmpty)
   }
 
-  /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. It only works while another app
-  /// is in front: never matched inside Dew (⌥⌘N stays New Window there) and in conflict with nothing.
+  /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. It only works while another app is in front:
+  /// never matched inside Dew (⌥⌘N stays New Window there) and in conflict with nothing.
   func testSearchFromAnyAppIsASystemWideRemappableShortcut() {
     for mode in [ShortcutMappingMode.modern, .traditional] {
       var settings = CommandSettings()

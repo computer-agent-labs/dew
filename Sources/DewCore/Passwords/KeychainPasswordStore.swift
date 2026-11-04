@@ -12,12 +12,12 @@ import Security
 /// SigmaOS's items live in SigmaOS's own access group and can't be read: users bring them over with the Passwords
 /// app's CSV export (`PasswordCSV`).
 ///
-/// Each Dew account's logins are its own: with an account scope, every item carries the account in its security domain
-/// (`dew-account:<id>`, part of an internet password's unique key, so two accounts can each keep a login for the same
-/// site and username) and every query asks for it. The domain would sync with a synchronizable item; shipped builds
-/// have no keychain entitlement, so they use the login keychain, where items don't sync.
-/// Items saved before logins had an account go to the account that takes the Mac's
-/// data from before accounts (`migrateItems`).
+/// Each Dew account's logins are its own: with an account scope, every item
+/// carries the account in its security domain (`dew-account:<id>`, part of an internet password's unique key, so two
+/// accounts can each keep a login for the same site and username) and every query asks for it. The domain would sync
+/// with a synchronizable item; shipped builds have no keychain entitlement, so they use the login keychain, where items
+/// don't sync. Items saved before logins had an account go to the account that takes
+/// the Mac's data from before accounts (`migrateItems`).
 ///
 /// Items earlier builds wrote under an older creator code (`legacyCreator`) are
 /// re-tagged to 'DewB' in place, in the same pass, and read as a fallback

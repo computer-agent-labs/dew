@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// A page that stops working (2026-10-30): only that page frosts over, with its card, and
+/// A page that stops working: only that page frosts over, with its card, and
 /// the card's buttons do what they say. Each new state is captured in light and dark (`*-light.png`, `*-dark.png`).
 extension UISuites {
   func addPageTroubleTests(_ s: E2ESuite) {

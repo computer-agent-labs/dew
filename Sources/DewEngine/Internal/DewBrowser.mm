@@ -1,4 +1,4 @@
-// DewBrowser: one Chrome-style CEF browser hosted in a Dew NSView ("ghost-window reparenting", D1).
+// DewBrowser: one Chrome-style CEF browser hosted in a Dew NSView ("ghost-window reparenting").
 //
 // Chromium only supports Chrome-style browsers (full extension semantics) inside Views windows on macOS.
 // Each DewBrowser therefore owns a frameless CefWindow ("ghost") hosting a CefBrowserView. Right after
@@ -150,11 +150,11 @@ static BOOL GhostKeyAllowed(NSWindow* w) {
 - (BOOL)hasForeignWindow;
 @end
 
-// Our own browsers disable Chrome's status bubble (and zoom bubble) through CefBrowserSettings, but
-// Chrome-created ones get default settings (no CEF API to change them), so hovering a link showed Chrome's status
-// bubble — a separate, non-interactive child widget window of the adopted Chrome window — over Dew. Such overlays
-// of adopted Chrome windows are kept transparent; the app gets the hovered URL through didHoverLink as for its own
-// tabs. Interactive child windows (autofill, pickers, dialogs) are left alone.
+// Our own browsers disable Chrome's status bubble (and zoom bubble) through CefBrowserSettings, but Chrome-created ones
+// get default settings (no CEF API to change them), so hovering a link would show Chrome's status bubble — a separate,
+// non-interactive child widget window of the adopted Chrome window — over Dew. Such overlays of adopted Chrome windows
+// are kept transparent; the app gets the hovered URL through didHoverLink as for its own tabs. Interactive child
+// windows (autofill, pickers, dialogs) are left alone.
 static const void* kSuppressedOverlayKey = &kSuppressedOverlayKey;
 
 static BOOL IsSuppressedOverlay(NSWindow* w) {
@@ -277,7 +277,7 @@ static void InstallGhostWindowHooks(Class cls) {
     };
   });
   // Chromium activates the app before showing a widget unless the window is activation-independent: ghosts are
-  // (the app decides about activation, design rule R5).
+  // (the app decides about activation).
   Hook(cls, NSSelectorFromString(@"activationIndependence"), ^id(IMP orig) {
     return ^bool(NSWindow* self) {
       if (IsOrClaimGhost(self)) {
@@ -1589,8 +1589,8 @@ struct ProcessQuery {
 
 // Chromium's occlusion checker keeps an "occluded" flag per window and ignores occlusion changes of windows that hold no
 // page. A page moved into a window that was uncovered while it held none (the main window while its page was in a
-// mini-window) read the stale flag and stayed occluded: no frames, no scrolling (a page picked in
-// ⌥⌘N's bar over another app, brought back). The checker recomputes every window's flag on the next turn.
+// mini-window) reads the stale flag and stays occluded: no frames, no scrolling (seen 2026-10-29 with a page picked in
+// ⌥⌘N's bar over another app, then brought back). The checker recomputes every window's flag on the next turn.
 static void ScheduleChromiumOcclusionUpdate() {
   Class checker = NSClassFromString(@"WebContentsOcclusionCheckerMac");
   SEL shared = NSSelectorFromString(@"sharedInstance");
@@ -1887,10 +1887,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [self close:_pendingCloseForce];
     return;
   }
-  // A popup / new tab opened by a Chrome-created tab (its opener lives in a Chrome window, not a CefBrowserView):
-  // CEF never calls OnPopupBrowserViewCreated for it and shows it in Chrome's default window instead (a visible
-  // raw Chrome window, no sub-page). Adopt that window like a Chrome-created tab and hand the child to
-  // the opener's delegate like any other popup.
+  // A popup / new tab opened by a Chrome-created tab (its opener lives in a Chrome window, not a CefBrowserView): CEF
+  // never calls OnPopupBrowserViewCreated for it and shows it in Chrome's default window instead (a visible raw Chrome
+  // window, no sub-page). Adopt that window like a Chrome-created tab and hand the child to the opener's delegate like
+  // any other popup.
   DewBrowser* opener = self.opener;
   if (opener && !_browserView && !_ghostWindow && ![opener isViewsHosted]) {
     Log("browser %ld: popup of Chrome-created browser %ld → adopting its Chrome window", (long)_handleIdentifier,
@@ -2463,9 +2463,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 // navigation, as Chrome's own toolbar shows it) against the entry count. CEF's canGoBack / canGoForward
 // (OnLoadingStateChange, CefBrowserHost::CanGoBack) are recomputed only when loading starts or stops, so a page that
 // committed while a load was going on — real pages usually still are when the next one commits, and a slow page keeps
-// loading after it — left them stale until the load finished (no back after the first navigation; back or forward,
-// never both). Called at every loading change, address change and commit. Returns DewStateFieldNavigation if they
-// changed.
+// loading after it — left them stale until the load finished (found: no back after the first navigation; back
+// or forward, never both). Called at every loading change, address change and commit. Returns
+// DewStateFieldNavigation if they changed.
 - (DewStateFields)refreshHistoryState {
   if (!_cefBrowser || _closed) {
     return 0;
@@ -3231,7 +3231,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 // the page's computed background.
 // No `clip`: with a clip, Chromium's PageHandler resizes the page's view to clip × scale for the capture
 // (RenderWidgetHostView::SetSize — the page saw a W/2 × 2 viewport, relaid out and flickered on every page open and
-// tab switch, and our content-fill "corrected" the RWHV frame mid-capture: the F18 "corrections"). The whole surface
+// tab switch, and our content-fill "corrected" the RWHV frame mid-capture). The whole surface
 // is captured instead (fast PNG) and the strip is cropped and analysed off the main thread.
 // The page's top colour is the top of the document, measured only once the page has settled
 // there: at its top, its scrolling done (the renderer), no wheel / trackpad / momentum input in its window for a moment
@@ -3239,7 +3239,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 // the top mid-change. A due measurement (`_topSampleWanted`) waits for all of that, through discarded captures too.
 // Never while the page has protected video (EME: Widevine on Crunchyroll, Netflix…), playing or paused: a capture is a
 // copy request on the page's surface, and for the frame it's taken from (the one on screen) Chromium draws the video into
-// the page instead of on its own protected layer, so the video blinked at every capture (Crunchyroll's
+// the page instead of on its own protected layer, so the video blinks at every capture (seen 2026-11-02: Crunchyroll's
 // player flickering; its logo's SVG at the top made the top "dynamic", verified every 5 s). The band keeps its look.
 // Scroll input reaching the page: its host window's and, before or around reparenting, Chromium's own (ghost) window's.
 - (DewScrollInputState)scrollInput {

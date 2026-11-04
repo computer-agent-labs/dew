@@ -1,8 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// "Ask Dew" (`A`) and "Ask Dew (using voice)" (`⌥A`), and the page
-/// context-menu hook the chat adds its items through.
+/// "Ask Dew" (`A`) and "Ask Dew (using voice)" (`⌥A`), and the page context-menu hook the
+/// chat adds its items through.
 @MainActor
 final class DewAgentChatCommandsTests: XCTestCase {
   func testAskDewCommandsRunTheirAIActions() {

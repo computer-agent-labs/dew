@@ -2,11 +2,11 @@ import AppKit
 import os
 import DewCore
 
-/// Another account's data opens in this process, without a relaunch. A sign-in placed on another account's
-/// folder, or Log out, closes every window and lets go of everything
-/// built on the open data (database, library, history index, commands, extensions, passwords, the backend and its sync,
-/// Dew Agent, caches); the engine closes every page and lets go of the account's profiles; then the next folder is chosen
-/// as a launch would choose it, and the app is built on it again, its windows restored.
+/// Another account's data opens in this process, without a relaunch. A sign-in placed on another
+/// account's folder, or Log out, closes every window and lets go of everything built on the open data (database,
+/// library, history index, commands, extensions, passwords, the backend and its sync, Dew Agent, caches); the engine closes
+/// every page and lets go of the account's profiles; then the next folder is chosen as a launch would choose it, and the
+/// app is built on it again, its windows restored.
 extension AppDelegate {
   static let switchLog = Logger(subsystem: "com.dewbrowser.macos", category: "accounts")
 

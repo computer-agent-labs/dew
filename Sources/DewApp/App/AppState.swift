@@ -41,12 +41,12 @@ final class AppState {
     get { services.commandSystem }
     set { services.commandSystem = newValue }
   }
-  /// Extensions UX (command-bar track's `ExtensionsSystem`); the shell hosts its views.
+  /// Extensions UX (`ExtensionsSystem`); the shell hosts its views.
   var extensions: ExtensionsSystem? {
     get { services.extensions }
     set { services.extensions = newValue }
   }
-  /// Built-in password manager (command-bar track's `PasswordsSystem`): suggestions over pages, title-bar key button.
+  /// Built-in password manager (`PasswordsSystem`): suggestions over pages, title-bar key button.
   var passwords: PasswordsSystem? {
     get { services.passwords }
     set { services.passwords = newValue }
@@ -90,7 +90,7 @@ final class AppState {
   var requiresSignIn: Bool { services.requiresSignIn }
   /// The window is the card: signed out (the sign-in), or setting up after sign-in (`onboarding`).
   var showsWelcomeCard: Bool { requiresSignIn || onboarding != nil }
-  /// Hook for the command bar (command-bar track): open "Lazy Search", optionally editing a tab's URL.
+  /// Hook for the command bar: open "Lazy Search", optionally editing a tab's URL.
   var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)? {
     get { services.openCommandBar }
     set { services.openCommandBar = newValue }
@@ -392,7 +392,7 @@ final class AppState {
   /// A command modal closed: give the page its keyboard focus back.
   func refocusDisplayedPage() { focusDisplayedPage() }
 
-  /// Any modal (UI-track prompt/popup or command-bar modal) is up in the main window.
+  /// Any modal (a page prompt or popup, or a command-bar modal) is up in the main window.
   var isAnyModalShowing: Bool {
     if modals.current != nil { return true }
     guard isActiveWindow, let commandModals = commandSystem?.env.modals else { return false }
@@ -446,7 +446,7 @@ final class AppState {
   /// workspace is current.
   var showsIncognito: Bool { currentWorkspace?.isPrivate == true }
 
-  /// The window's frame is Liquid Glass wherever the OS has it (macOS 26+; 2026-10-01: no setting). Not in full
+  /// The window's frame is Liquid Glass wherever the OS has it (macOS 26+; deliberately no setting). Not in full
   /// screen, where the glass would only show the black behind a full-screen window.
   var frameIsGlass: Bool {
     LiquidGlass.isAvailable && !isFullScreen && !forcesSolidFrame
@@ -549,7 +549,7 @@ final class SidebarUIState {
   var hoveringCleanUp = false
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?
-  /// An applet tile being dragged to another place (2026-10-01).
+  /// An applet tile being dragged to another place.
   var appletDrag: AppletDragSession?
   /// Holding ⌘ for 0.8 s shows workspace number badges.
   var showWorkspaceNumbers = false

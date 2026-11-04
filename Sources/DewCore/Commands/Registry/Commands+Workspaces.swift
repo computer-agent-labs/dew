@@ -1,10 +1,6 @@
 import Foundation
 
 public enum DewURLs {
-  public static let faq = URL(string: "https://dewbrowser.com")!
-  public static let tutorial = URL(string: "https://dewbrowser.com")!
-  public static let community = URL(string: "https://dewbrowser.com")!
-  public static let bookACall = URL(string: "https://dewbrowser.com")!
   public static let privacyPolicy = URL(string: "https://dewbrowser.com/privacy")!
 }
 

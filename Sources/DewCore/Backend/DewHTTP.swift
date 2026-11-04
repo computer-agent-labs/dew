@@ -48,6 +48,15 @@ public struct URLSessionDewTransport: DewHTTPTransport {
 }
 
 /// A backend failure, with text fit for the UI: it says what happened.
+/// Billing's own words for a stop the server sent (out of credits, a model on a paid plan), from the private side
+/// (`@objc(DewBillingWordsPrivate)` in `Private/`, found by name at run time; docs/public-repo.md). Apart from
+/// `DewExtras` so the iOS app, which shares this file, finds it too. Nil in a public build.
+public protocol DewBillingWords: AnyObject {
+  static func describe(_ error: DewAPIError) -> String?
+}
+
+private let dewBillingWords = NSClassFromString("DewBillingWordsPrivate") as? any DewBillingWords.Type
+
 public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   case notSignedIn
   /// Non-2xx answer. `message` is the server's `{"error": {"message"}}` (written for people) or a short body excerpt.

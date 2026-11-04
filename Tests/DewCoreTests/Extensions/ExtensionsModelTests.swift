@@ -145,7 +145,7 @@ final class ExtensionsModelTests: XCTestCase {
 
   func testDefaultPasswordManagerAndAdBlockerAreActiveEverywhere() async {
     // The default password manager scoped to one workspace (installed as the default through "Only add to
-    // <workspace>") was disabled in Chrome in every other workspace.
+    // <workspace>") stays on in Chrome in every other workspace too.
     model.setDefaultPasswordManager("onePassword")   // legacy raw value
     model.setDefaultAdBlocker(ubol)
     model.setPinned(onePassword, in: nil, pinned: true)
@@ -189,7 +189,7 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(ExtensionDefaults.normalizedPasswordManager("bitwarden"), "nngceckbapebfimnlniiiahkandclblb")
   }
 
-  /// Owner: pins were gone after every restart. The model starts at launch before the engine has listed Chrome's
+  /// Pins were gone after every restart. The model starts at launch before the engine has listed Chrome's
   /// extensions (an empty list) and pruned every pin and scope against it.
   func testPinsSurviveARelaunchBeforeTheEngineListsExtensions() {
     let persistence = InMemoryExtensionSettingsPersistence()

@@ -3,7 +3,7 @@
 # wanted: a copy of this checkout's build, "Dew Trial", with a bundle id never used before
 # (com.dewbrowser.macos.dev.permission-trial.<yyyymmdd-hhmmss>), so each run begins with nothing granted. Real System
 # Settings, real drag or switch, real detection and Quit & Reopen, the real folder panel; the dev build's grants
-# (com.dewbrowser.macos.dev, which other worktrees' runs rely on) and the installed SigmaOS are never touched.
+# (com.dewbrowser.macos.dev, which other worktrees' runs rely on) and the installed Dew are never touched.
 #
 # A new id every run, not a reset: a folder authorized in the open panel (Safari's import) is kept by macOS on the
 # folder itself (its `com.apple.macl` attribute), for the bundle id and team, where no `tccutil reset` reaches and System

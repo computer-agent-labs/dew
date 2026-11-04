@@ -2,9 +2,9 @@ import AppKit
 import QuartzCore
 import DewCore
 
-/// Found (2026-10-28): opening and closing a link's "Keep in" ⌄ workspace list looked laggy and low-FPS. SwiftUI's
-/// popover built, measured and ordered in a new list on every click (82 ms of main thread on a real profile, in the
-/// frame the open animation starts in); `MiniWindowWorkspaceList` keeps one built.
+/// Found: opening and closing a link's "Keep in" ⌄ workspace list looked laggy and low-FPS. The
+/// popover built, measured and ordered in a new list on every click (82 ms of main thread on a large profile, in
+/// the frame the open animation starts in); `MiniWindowWorkspaceList` keeps one built.
 ///
 /// Timing is per screen, never a fixed rate: each display-link tick records its own scheduled interval
 /// (`targetTimestamp − timestamp`), so a hitch is a callback gap past 1.5 × the interval the screen was running at then

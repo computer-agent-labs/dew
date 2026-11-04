@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Peek (2026-10-28): a link a locked page (or an applet) opens in a new page, or a plain click there to another
+/// Peek: a link a locked page (or an applet) opens in a new page, or a plain click there to another
 /// site (straight or through the site's own redirect), shows over it instead, in a card with its buttons in a column on its right; so does a ⌘⌥-click on any page. Every way out, with real clicks and keys:
 /// Esc, D (Modern) and ⌘W (Traditional) close it and Undo brings it back; a click beside it closes it; ⌥→ (⌘O in
 /// Traditional) keeps it as a subpage; its split-screen button sends it to the side. ⌘-click and the off switch open a

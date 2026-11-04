@@ -54,7 +54,7 @@ extension DewAccountSuites {
       env.modals.present(.accountPreferences(.account))
       _ = try await ctx.visibleControl("account.importSigmaOS", in: w, "Bring over your SigmaOS data")
       await ctx.sleep(0.3)
-      ctx.capture(w, "account-dew-row")
+      ctx.capture(w, "account-sigmaos-row")
       await backend.bringOverSigmaOS()
       ctx.expectEqual(dataImports, 1, "the data import ran")
       ctx.expectEqual(backend.account.profile?.name, "Offer", "a name given in Dew is kept")
@@ -67,7 +67,7 @@ extension DewAccountSuites {
       await ctx.sleep(0.3)
       ctx.expect(E2EViewFrames.frame("account.importSigmaOS", in: w) == nil, "nothing left to bring over: the row goes")
       await ctx.sleep(0.3)
-      ctx.capture(w, "account-dew-brought-over")
+      ctx.capture(w, "account-sigmaos-brought-over")
     }
   }
 }

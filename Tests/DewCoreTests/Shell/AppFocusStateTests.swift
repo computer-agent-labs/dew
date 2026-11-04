@@ -154,8 +154,8 @@ final class AppFocusStateTests: ShellTestCase {
     XCTAssertTrue(layout.showLeftPanel)
   }
 
-  /// Regression: `try? await Task.sleep` ran cancelled delays. With the production
-  /// `ClockScheduler`, releasing the key before the delay must suppress the reveal for good.
+  /// A regression: `try? await Task.sleep` ran cancelled delays. With the production `ClockScheduler`,
+  /// releasing the key before the delay must suppress the reveal for good.
   func testOverrideCancel_withRealClock_neverReveals() async throws {
     let layout = LayoutState(defaults: testDefaults)
     let focus = AppFocusState(

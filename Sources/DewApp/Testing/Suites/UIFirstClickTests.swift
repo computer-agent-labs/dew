@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// UI track: the first real click into a page right after a reload, after closing the command bar and after a modal
-/// goes away must reach the page and focus the clicked input — a single click, no harness retry. (The bug: the click
-/// landed on the root NSHostingView and a second click was needed.) Each case clicks at several delays after the
-/// trigger, like a fast and a slow user, and logs what AppKit would hit-test at the input (the view the window delivers
-/// the mouse-down to) so a regression names the view that swallowed the click.
+/// The first real click into a page right after a reload, after closing the command bar and after a modal
+/// goes away must reach the page and focus the clicked input — a single click, no harness retry. (Visible bug:
+/// the click landed on the root NSHostingView and a second click was needed.) Each case clicks at several delays after
+/// the trigger, like a fast and a slow user, and logs what AppKit would hit-test at the input (the view the window
+/// delivers the mouse-down to) so a regression names the view that swallowed the click.
 extension UISuites {
   func addFirstClickTests(_ s: E2ESuite) {
     let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]
@@ -22,7 +22,7 @@ extension UISuites {
         await ctx.sleep(delay)
         try await ctx.expectFirstClickFocuses(br, w, "#text", "reload #\(i + 1), click \(Int(delay * 1000)) ms after the page was ready")
       }
-      // A common real-use sequence (cmd suite, passwords): a command modal closed with ⏎, ⌘R at once, click when ready.
+      // The reported sequence (cmd suite, passwords): a command modal closed with ⏎, ⌘R at once, click when ready.
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       for i in 1...3 {
@@ -74,7 +74,7 @@ extension UISuites {
         await ctx.sleep(delay)
         try await ctx.expectFirstClickFocuses(br, w, "#text", "command alert #\(i + 1), click \(Int(delay * 1000)) ms after Esc closed it")
 
-        // The page's own alert() (UI-track modal layer), accepted with ⏎.
+        // The page's own alert() (the window's modal layer), accepted with ⏎.
         try await ctx.blurPage(br)
         _ = try await ctx.js(br, "(setTimeout(function () { alert('first click'); }, 0), true)")
         try await ctx.waitUntil("page alert shown", timeout: 5) { d.e2ePresentedModalIDs().contains { $0.hasPrefix("js.") } }

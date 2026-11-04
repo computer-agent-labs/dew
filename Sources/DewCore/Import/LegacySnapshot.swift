@@ -3,9 +3,9 @@ import Foundation
 // MARK: - SigmaOS snapshot
 //
 // Plain, flat, UUID-keyed value types describing what `LegacyStoreReader` extracted from SigmaOS's
-// Core Data store, already normalised by the import mapping rules,
-// so the importer that writes them into the new GRDB store does not need to know anything
-// about Core Data.
+// Core Data store. They hold what SigmaOS saved, already normalised by the
+// import's mapping rules, so the importer
+// that writes them into the new GRDB store does not need to know anything about Core Data.
 //
 // Everything here is `Sendable`, `Codable` and `Equatable`, so a snapshot can be produced off the
 // main actor, handed to the UI for a preview ("Import 12 workspaces, 340 tabs…"), persisted as JSON
@@ -71,7 +71,7 @@ public struct LegacySnapshot: Sendable, Codable, Equatable {
 
 /// A SigmaOS `Workspace` row with its tabs.
 public struct LegacyWorkspace: Sendable, Codable, Equatable, Identifiable {
-  /// Fixed id of the special "Shared with me" workspace (`Workspace.id`).
+  /// Fixed id of the special "Shared with me" workspace (its `Workspace.id`).
   public static let sharedWithMeID = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
 
   public var id: UUID
@@ -219,8 +219,8 @@ public struct LegacyHistoryItem: Sendable, Codable, Equatable {
   /// Title carried over from a tagged tab.
   public var overriddenTitle: String?
   public var faviconURL: String?
-  /// Frecency input: `100 × visitCount` when the item has visits (recomputed), otherwise the
-  /// stored value (0 for bookmark-imported items).
+  /// Frecency input: `100 × visitCount` when the item has visits (recomputed), otherwise the stored value (0 for
+  /// bookmark-imported items).
   public var visitCountScore: Double
   /// Total number of visits in the store (may exceed `visits.count`, which is capped).
   public var visitCount: Int

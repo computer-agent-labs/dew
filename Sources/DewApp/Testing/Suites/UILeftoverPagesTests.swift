@@ -1,12 +1,12 @@
 import AppKit
 import DewCore
 
-/// UI track (leftover pages, as in Arc): a page left behind once it did its job closes by itself and the
-/// person is back on the page that opened it (`LeftoverPages`). A subpage that only handed a link to another app
-/// (Zoom's join page) closes once the app took it; a sign-in subpage the provider sent back to the site closes, and the
-/// page the sign-in started from is shown and reloaded. Both say so in a toast with Undo. No app is really opened: the
-/// runtime's `openInOtherApp` records the links. The links are FaceTime's (on every Mac). A page whose "open in the
-/// app" the person clicked stays.
+/// Leftover pages: a page left behind once it did its job
+/// closes by itself and the person is back on the page that opened it (`LeftoverPages`). A subpage that only handed a
+/// link to another app (Zoom's join page) closes once the app took it; a sign-in subpage the provider sent back to the
+/// site closes, and the page the sign-in started from is shown and reloaded. Both say so in a toast with Undo. No app
+/// is really opened: the runtime's `openInOtherApp` records the links. The links are FaceTime's (on every Mac). A page
+/// whose "open in the app" the person clicked stays.
 extension UISuites {
   func addLeftoverPagesTests(_ s: E2ESuite) {
     s.test("leftover pages: a subpage that opened an app by itself closes, its opener is back; Undo; one clicked stays; in its tab, back",

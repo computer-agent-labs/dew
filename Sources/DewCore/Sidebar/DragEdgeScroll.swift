@@ -1,15 +1,15 @@
 import CoreGraphics
 
-/// The page list scrolls under a dragged page held on its top or bottom edge, as in Safari on the iPhone. The zones are
-/// on each part's section label (Main's under the workspace title, reaching up into the room under it; the Side
-/// section's between Main's pages and its own), and along the list's bottom edge, a little past it. None is on Main's
-/// last pages: the Side section's label scrolls Main down for a page coming down onto it, and the Side section up for
-/// one coming up onto it. An empty Side section's label too: over it the page is on Main's last rows, and only the
-/// split screen's drop area under it takes the page there. The slot under the pointer follows the rows as they go by,
-/// and what's under the pointer stays where a release drops the page. The deeper into a zone, the faster.
+/// The page list scrolls under a dragged page held on its top or bottom edge, in slim zones: on each part's section
+/// label (Main's under the workspace title, reaching up into the room under it; the Side section's between Main's pages
+/// and its own), and along the list's bottom edge, a little past it. None is on Main's last pages: the Side section's
+/// label scrolls Main down for a page coming down onto it, and the Side section up for one coming up onto it. An empty
+/// Side section's label too, to stay consistent: over it the page is on Main's last rows, and only the split screen's
+/// drop area under it takes the page there. The slot under the pointer follows the rows as they go by, and what's under
+/// the pointer stays where a release drops the page. The deeper into a zone, the faster.
 ///
-/// A zone scrolls once the pointer has stayed in it a moment (`startDelay`), so passing through it leaves the list
-/// where it is. A pointer the zone came under without moving (a drag starting in it, the list moving under it,
+/// A zone scrolls once the pointer has stayed in it a moment (`startDelay`), so passing through it by accident leaves
+/// the list where it is. A pointer the zone came under without moving (a drag starting in it, the list moving under it,
 /// `DragStartShift`) waits for a move first. A zone whose part is at its end that way is no zone.
 public enum DragEdgeScroll {
   public enum Edge: Equatable, Sendable { case top, bottom }
@@ -157,11 +157,10 @@ public enum DragEdgeScroll {
   }
 }
 
-/// A page picked up low in the list moves the list up as the drag starts, by the room the split screen's drop area
-/// takes on the list's bottom edge. The drop area used to cover the page's own place and the pages around it, and a
-/// page could only go a few rows down by way of the split screen. The
-/// pointer stays where it is, over the rows that were under it lower down or over the drop area (which then waits a
-/// moment before it takes the page, `DragController.splitDropAreaDelay`).
+/// A page picked up low in the list (in the bottom quarter of Main's part) moves the list up as the drag starts, by the
+/// room the split screen's drop area takes on the list's bottom edge, so the drop area doesn't cover the page's own
+/// place and the pages around it. The pointer stays where it is, over the rows that were under it lower down or over
+/// the drop area (which then waits a moment before it takes the page, `DragController.splitDropAreaDelay`).
 public enum DragStartShift {
   /// The bottom quarter of Main's part.
   public static let bottomFraction: CGFloat = 0.25

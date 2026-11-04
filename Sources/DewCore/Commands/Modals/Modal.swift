@@ -83,7 +83,7 @@ public struct LazySearchRequest: Equatable, Sendable {
   /// edit must never navigate the main window's normal page, nor open there). Nil: the main window's page and workspace.
   public var tabID: UUID?
   public var workspaceID: UUID?
-  /// ⌥⌘N from another app (as Arc's Little Arc): the bar floats alone over that app, and an address
+  /// ⌥⌘N from another app: the bar floats alone over that app, and an address
   /// it opens goes into a mini-window, as a link from another app (`CommandContext.openInMiniWindow`).
   public var opensInMiniWindow: Bool
   public init(text: String? = nil, filter: LazySearchFilter? = nil, modifiers: LazySearchModifiers? = nil, createLastTab: Bool = false,
@@ -123,8 +123,7 @@ public enum ImportKind: Equatable, Sendable { case passwords }
 public enum MigrationImportType: String, Sendable { case bookmarks, cookies, history, extensions, session, passwords }
 
 /// Preferences modal tabs.
-/// The Settings window's tabs (settings redesign, 2026-10-30: 9 tabs, each family of settings in one place; Syncing
-/// became part of Account, Customize became General).
+/// The Settings window's tabs: each family of settings in one place (syncing is part of Account).
 public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   case general, dewAgent, pagesAndLinks
   case websiteSettings(WebsiteSection)

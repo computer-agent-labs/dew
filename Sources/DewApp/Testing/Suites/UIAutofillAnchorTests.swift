@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Found (2026-10-15): macOS's "Fill code … From Messages" bubble sat a sidebar's width left of the code field (a few
+/// The bug this guards: macOS's "Fill code … From Messages" bubble sat a sidebar's width left of the code field (a few
 /// points off with the sidebar closed). AppKit and SafariPlatformSupport place it from the focused view's frame (the
 /// engine's `InstallOneTimeCodeAnchorFix`). This runs that real code for the page view, with SafariPlatformSupport's
 /// display call captured (no bubble shows, no code is needed), and checks where it would put the bubble: just under the

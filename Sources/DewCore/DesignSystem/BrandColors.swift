@@ -8,8 +8,8 @@ extension Bundle {
   static let dewCore = Bundle(for: DewCoreBundleToken.self)
 }
 
-/// Named colours of the design-system asset catalog (`DesignSystem.xcassets/Colors/**`: Display-P3
-/// brand colours, light/dark and high-contrast variants). Each resolves per appearance.
+/// Named colours of the design-system asset catalog (`DesignSystem.xcassets/Colors/**`: Display-P3 brand colours,
+/// light/dark and high-contrast variants). Each resolves per appearance.
 public enum BrandColor: String, CaseIterable, Sendable {
   case zero, base, mandarin, raspberry, fig, peachCarbon
   case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed

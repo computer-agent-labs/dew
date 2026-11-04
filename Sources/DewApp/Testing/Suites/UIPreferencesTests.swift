@@ -142,7 +142,6 @@ extension UISuites {
       }
     }
 
-    // Fade icons of unloaded pages (2026-10-01).
     s.test("settings: Fade icons of unloaded pages fades an unloaded page's icon; off, it shows in colour",
            requires: shell.union([.captures, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()

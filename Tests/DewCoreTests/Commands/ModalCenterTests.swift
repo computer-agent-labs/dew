@@ -154,7 +154,7 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertNil(env.modals.showingInMiniWindowTabID, "the main window is key")
   }
 
-  /// 2026-10-28: the mini-window's address is edited in the mini-window; any other bar shows in the main window.
+  /// The mini-window's address is edited in the mini-window; any other bar shows in the main window.
   func testEditingAMiniWindowsAddressShowsTheBarThere() {
     let mini = UUID()
     context.miniWindowTabID = mini

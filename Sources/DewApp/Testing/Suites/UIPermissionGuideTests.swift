@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import DewCore
 
-/// request (2026-11-02): when Dew needs a switch in System Settings (camera, microphone, screen recording, Full
+/// When Dew needs a switch in System Settings (camera, microphone, screen recording, Full
 /// Disk Access, a browser's data), the permission guide (`PermissionGuide`) opens the pane, sits beside System Settings'
 /// window saying what to do there, sees the grant by itself and goes on with what asked.
 extension UISuites {
@@ -243,7 +243,7 @@ extension UISuites {
         guide.openSettings = recorder
         SystemSettingsWindow.app?.terminate()
       }
-      // This test only: the real System Settings (the host's, never a person's Mac in background runs).
+      // This test only: the real System Settings (the host's, never the user's Mac in background runs).
       guide.openSettings = { NSWorkspace.shared.open($0) }
 
       /// The ‹ shows only while guiding in System Settings: "Not now" and "Later" do the same elsewhere.

@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import os
 
-/// A page freed to save memory, coming back with its last picture (2026-10-30): the
+/// A page freed to save memory, coming back with its last picture: the
 /// picture shows at once, sharp, with the sidebar's slow sweep of light passing over it, until the live page has painted;
 /// then it hands over with a short fade (`PageComebackOverlay` in the app).
 @MainActor
@@ -315,7 +315,7 @@ public final class PageComebacks {
     if shown[tab.id] != nil { changed(tab.id) }
     guard let comeback = tab.liveState.comeback, !dropIfItDoesntFit(comeback, tab), comeback.phase == .coming else { return }
     let live = tab.liveState
-    // A load error, a crash, or a card of its own (stuck, crashed, which wins): the live page takes over now.
+    // A load error, a crash, or a card of its own (`trouble`: stuck, crashed, which wins): the live page takes over.
     if live.loadState.hasError || live.isCrashed || live.trouble != nil {
       handOver(tab)
     } else if live.mainContentLoadedAt != nil, live.documentGeneration != comeback.document, !probing.contains(tab.id),

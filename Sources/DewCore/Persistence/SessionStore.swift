@@ -303,7 +303,7 @@ public final class SessionStore {
   /// The creation date written for an incognito workspace and its pages: none of their times are kept.
   static let undated = Date(timeIntervalSince1970: 0)
 
-  /// An incognito workspace's row keeps its title, icon, place and settings (2026-10-12), not its unread dot or
+  /// An incognito workspace's row keeps its title, icon, place and settings, not its unread dot or
   /// creation time. Archived, it stays archived without the time it was archived (Archived Workspaces shows none for it).
   static func record(for ws: Workspace) -> WorkspaceRecord {
     let incognito = ws.isPrivate
@@ -316,7 +316,7 @@ public final class SessionStore {
                            createdAt: incognito ? undated : ws.createdAt, profileId: ws.profileID?.uuidString)
   }
 
-  /// An incognito workspace's page keeps only what reopens it in place (2026-10-12): its address, its title (and
+  /// An incognito workspace's page keeps only what reopens it in place: its address, its title (and
   /// the name it was given) and its position (order, parent, side, collapsed). No icon, lock, sender, times or
   /// Dew Agent report; its back/forward list, cookies and site data are never on disk.
   static func record(for tab: BrowserTab, in ws: Workspace) -> TabRecord {

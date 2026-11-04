@@ -217,8 +217,8 @@ void InstallOneTimeCodeAnchorFix() {
 // session cookies survive restarts (Chrome restores them only with that pref or after a crash). After an unclean exit
 // (crash, force quit, SIGTERM/SIGKILL) the last session still had open windows, and Chrome's SessionService restored
 // them as soon as the first browser opened on the next launch: Chrome-created duplicates of Dew's pages, plus the
-// engine's internal chrome://extensions page. Without Chrome's session files there is
-// nothing to restore; the session cookies are unaffected (they live in the cookie store).
+// engine's internal chrome://extensions page. Without Chrome's session files there is nothing to restore; the session
+// cookies are unaffected (they live in the cookie store).
 // `account`: only that account's profiles (an account switch: other accounts' may still be loaded); nil: every profile.
 void DropChromiumSessions(NSString* root, NSString* account) {
   NSFileManager* fm = NSFileManager.defaultManager;
@@ -296,7 +296,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Dew decides about popups itself (OnBeforePopup -> BrowserHandleDelegate.willOpen); Chrome's
     // blocker would block async OAuth window.open() calls.
     command_line->AppendSwitch("disable-popup-blocking");
-    // Default: autoplay allowed (page preference default "Allow").
+    // Autoplay allowed by default (page preference default "Allow").
     command_line->AppendSwitchWithValue("autoplay-policy", "no-user-gesture-required");
     // Cast/DIAL discovery triggers the macOS local-network TCC prompt and is not used.
     // GlicActorUi (default-on in 154) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
@@ -309,8 +309,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // HTTP auth goes to CefRequestHandler::GetAuthCredentials (→ app prompt) instead of Chrome's login dialog.
     command_line->AppendSwitch("disable-chrome-login-prompt");
     command_line->AppendSwitch("no-first-run");
-    // Needs the Chromium patch docs/engine-cef-patches/0001-single-tab-browser-windows.patch (ignored
-    // by a stock framework). Every tab Chrome creates itself gets its own Browser, never a second tab in an existing one.
+    // Needs the Chromium patch docs/engine-cef-patches/0001-single-tab-browser-windows.patch (ignored by a stock
+    // framework): every tab Chrome creates itself gets its own Browser, never a second tab in an existing one.
     command_line->AppendSwitch("single-tab-browser-windows");
     // Dew owns tab persistence: Chrome must never record or restore a session of its own (needs the Chromium patch
     // docs/engine-cef-patches/0002-no-session-restore.patch; ignored by a framework without it — the session files are
@@ -719,7 +719,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
   // launchd gives GUI apps a soft limit of 256 file descriptors. Every renderer/GPU/utility child, mojo channel,
   // shared-memory region and socket costs descriptors in the browser process, so a few dozen tabs exhaust it and new
-  // tabs silently never load under stress. Raise it like Chrome does (children inherit the limit).
+  // tabs silently never load (seen under stress). Raise it like Chrome does (children inherit the limit).
   struct rlimit rl;
   if (getrlimit(RLIMIT_NOFILE, &rl) == 0) {
     const rlim_t before = rl.rlim_cur;
@@ -1035,8 +1035,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
 // A request context created with CefRequestContext::CreateContext initializes asynchronously (Chrome creates the
 // profile on disk / loads it) and CefBrowserView::CreateBrowserView returns null until then ("Uninitialized
-// context"): the first page of a separate-cookies (or private) workspace used to be a browser that never existed.
-// Creations wait for OnRequestContextInitialized instead.
+// context"): created before then, the first page of a separate-cookies (or private) workspace would be a browser that
+// never exists. Creations wait for OnRequestContextInitialized instead.
 - (void)whenProfileReady:(DewProfileKind)kind profileID:(NSString*)profileID run:(void (^)(void))block {
   if ([self noAccountOpen]) {
     return;  // its browser was closed, never made (`createBrowserWithURL:`)
@@ -1063,7 +1063,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
 // Chromium's Energy Saver ("battery saver") caps every page at 30 frames a second (StartThrottlingAllFrameSinks), and by
 // default — Chrome's "below 20 %" — turns itself on whenever the Mac runs on battery under 20 %: scrolling then shows a
-// quarter of a ProMotion display's frames. Dew follows Safari instead (2026-10-16): no cap of its own, only
+// quarter of a ProMotion display's frames. Dew's rule instead: no cap of its own, only
 // while macOS Low Power Mode is on. The state is a Local State preference (0 = off, 3 = on); a managed policy wins.
 static const char kEnergySaverState[] = "performance_tuning.battery_saver_mode.state";
 

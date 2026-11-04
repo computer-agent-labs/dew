@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// The mini-window design (after comparing with Arc's Little Arc): the main window's title pill
+/// The mini-window design: the main window's title pill
 /// (back / forward in it, a click edits the address there), the window's lights always, ✓ next to the way back (the
 /// pop-in icon for a page from the sidebar; "Keep in <workspace>" + ⌄ for a link from another app, M opening the list),
-/// a one-time tip for links from other apps, and ⌥⌘N from other apps: Lazy Search floating alone (Arc's Little Arc
-/// search), what's picked opening in a mini-window.
+/// a one-time tip for links from other apps, and ⌥⌘N from other apps: Lazy Search floating alone, what's picked
+/// opening in a mini-window.
 /// The page with that id (the live model, not a snapshot).
 @MainActor private func page(_ id: String) -> BrowserTab? {
   UUID(uuidString: id).flatMap { (NSApp.delegate as? AppDelegate)?.appState?.findTab($0) }
@@ -26,7 +26,7 @@ import DewCore
   _ = try event.sendEvent(options: [.noReply], timeout: 5)
 }
 
-/// What macOS does while a mini-window opens from another app, logged for the diagnosis (2026-10-29): Dew
+/// What macOS does while a mini-window opens from another app, logged for the diagnosis: Dew
 /// becoming active (or not), which window takes the keyboard and becomes main, and the window order every 50 ms.
 @MainActor private final class FrontTrace {
   private let ctx: E2EContext
@@ -294,7 +294,7 @@ extension UISuites {
       ctx.metric("quick search: bar ready", (ProcessInfo.processInfo.systemUptime - shownAt) * 1000)
       let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
       ctx.env.registerOwnWindow(panel)
-      // At the screen's top-right corner, as Arc shows its search (2026-10-29); the panel is the bar's size and
+      // At the screen's top-right corner; the panel is the bar's size and
       // its shadow's (a panel of a fixed size cut the shadow off).
       if let visible = panel.screen?.visibleFrame {
         ctx.expect(abs(visible.maxX - panel.frame.maxX) < 1 && abs(visible.maxY - panel.frame.maxY) < 1,
@@ -314,7 +314,7 @@ extension UISuites {
       try await ctx.waitUntil("Esc closes it", timeout: 3) { !delegate.quickSearch.isShown && system.env.modals.modal == nil }
       ctx.expectEqual(pageCount(), pages, "nothing opened")
 
-      // Its × closes it too (2026-10-29).
+      // Its × closes it too.
       delegate.showQuickSearch()
       try await ctx.waitUntil("shown again for the ×", timeout: 3) { barShown() }
       await ctx.sleep(0.3)
@@ -361,7 +361,7 @@ extension UISuites {
         NSApp.activate()
         w.makeKeyAndOrderFront(nil)
       }
-      // Found (2026-10-29): a title-pill tip shown as another app came forward stayed up next to the bar.
+      // Found: a title-pill tip shown as another app came forward stayed up next to the bar.
       @MainActor func tipShown() -> Bool { NSApp.windows.contains { $0.isVisible && $0 is TopBarToolTipWindow } }
       let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "title pill")
       w.makeKeyAndOrderFront(nil)
@@ -408,7 +408,7 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
-      // T3 Code in front (an Electron app); Finder where it isn't running.
+      // The reported case: T3 Code in front (an Electron app); Finder where it isn't running.
       let other = try ctx.unwrap(["com.t3tools.t3code", "com.apple.finder"].lazy
         .compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first, "another app")
       ctx.log("in front: \(other.bundleIdentifier ?? "?")")
@@ -480,7 +480,7 @@ extension UISuites {
       ctx.expect(!delegate.quickSearch.isShown, "the bar is gone")
     }
 
-    // Found (2026-11-02): a page opened from ⌥⌘N's bar didn't have the keyboard: D marked the main window's page as
+    // Found: a page opened from ⌥⌘N's bar didn't have the keyboard: D marked the main window's page as
     // done, until a click on the mini-window.
     s.test("mini-window: a page picked in ⌥⌘N's bar over another app has the keyboard: mark as done acts on it, not the main window's page",
            timeout: 150, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
@@ -522,10 +522,11 @@ extension UISuites {
       }
 
       // D a moment after the page shows (a fixture's address, a page already open in another workspace), then D typed
-      // right behind ↩: queued while the bar still has the keyboard, it comes addressed to the window that had it then,
-      // as macOS addresses a key typed that fast — the bar, or the main window (it had the keyboard between the bar and
-      // the mini-window). D twice, another mini-window behind: the second D, once the first closed the picked page's
-      // mini-window, is neither the main window's page's nor the other mini-window's.
+      // right behind ↩: queued while the bar still has the keyboard,
+      // it comes addressed to the window that had it then, as macOS addresses a key typed that fast — the bar, or the
+      // main window (it had the keyboard between the bar and the mini-window). D twice, another mini-window behind: the
+      // second D, once the first closed the picked page's mini-window, is neither the main window's page's nor the other
+      // mini-window's.
       @MainActor func fixtureAddress() throws -> String {
         try ctx.fixture("/theme/blue.html", ["via": "pick-done-\(UUID().uuidString.prefix(8))"]).absoluteString
       }
@@ -675,7 +676,7 @@ extension UISuites {
       for control in ["miniWindow.titleBar.\(id)", "miniWindow.back", "miniWindow.done.\(id)", "miniWindow.openIn.\(id)", "miniWindow.openIn.list.\(id)"] {
         try await probe(control, in: mini, neutral: miniNeutral)
       }
-      // The main window's pill and back (the same there).
+      // The main window's pill and back, the same there.
       let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "main title pill")
       let mainNeutral = NSPoint(x: pill.minX + 2, y: pill.minY - 6)
       try await probe("topbar.titleBar", in: w, neutral: mainNeutral)

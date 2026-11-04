@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Found: a link opened from another app showed the internal mini-window header (no "Open in"), and
 /// its close / pip.exit only closed the window — the page vanished into a workspace that wasn't shown. Now
-/// "Keep in" / pip.exit show the page in the main window, switched to. Since the
-/// current design the close light closes quietly instead (the page stays in its workspace). Controls are
+/// "Keep in" / pip.exit show the page in the main window, switched to. The close
+/// light closes quietly instead (the page stays in its workspace). Controls are
 /// clicked through `E2EViewFrames` (real events delivered to the mini-window).
 extension UISuites {
   func addMiniWindowReturnTests(_ s: E2ESuite) {
@@ -29,7 +29,7 @@ extension UISuites {
                  "the page is in the workspace the site's rule names (Shared with me by default)")
       ctx.expect((mini.windowController as? MiniWindowController)?.state.external == true, "shown as a link from another app")
 
-      // design (2026-10-28): the window's lights, the title pill, then ✓ | Keep in <workspace> | ⌄, all shown.
+      // The design: the window's lights, the title pill, then ✓ | Keep in <workspace> | ⌄, all shown.
       try await ctx.waitUntil("\"Keep in\" in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini) != nil }
       ctx.expect(E2EViewFrames.frame("miniWindow.popOutExit.\(id)", in: mini) == nil, "no pop-in icon (the page isn't in the sidebar yet)")
       ctx.expect(E2EViewFrames.frame("miniWindow.trafficLights.close", in: mini) != nil, "the window's lights")
@@ -59,7 +59,7 @@ extension UISuites {
       let app = try ctx.unwrap(delegate.appState, "app state")
       let t = try await ctx.workspace(d, "Open in target", tree: [("home", [])])
       let target = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "target workspace")
-      target.icon = "📖"   // the list drew emoji cut flat at the top
+      target.icon = "📖"   // reported: the list drew emoji cut flat at the top
       let url = try ctx.fixture("/popup/links.html", ["via": "external-\(UUID().uuidString.prefix(8))"])
       if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library).closePopOut {
         try ctx.skip("this profile opens links from other apps in the main window")
@@ -151,7 +151,7 @@ extension UISuites {
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: mini)
         try await ctx.waitUntil("\(control) closes the mini-window", timeout: 3) { d.e2eMiniWindow(tabID: popped) == nil }
         if control == "close light" {
-          // 2026-10-28: closed quietly, the page kept in its workspace; the main window stays on its page.
+          // Closed quietly, the page kept in its workspace; the main window stays on its page.
           await ctx.sleep(0.4)
           ctx.expectEqual(d.e2eActiveTabID(), stay, "the close light: the main window stays on its page")
           ctx.expect(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: popped), "id")) != nil, "the close light: the page is kept")
@@ -167,7 +167,7 @@ extension UISuites {
       ctx.checkTree(d, "after the mini-window round trips")
     }
 
-    // Found (2026-10-29): the page shown in the main window, picked in ⌥⌘N's bar over another app, went into a
+    // Found: the page shown in the main window, picked in ⌥⌘N's bar over another app, went into a
     // mini-window; brought back with a click on the pane's "Page open in mini-window" it was frozen: no scrolling, no
     // drawing. Chromium still took the main window as covered (it ignores windows holding no page). The harness's
     // `--disable-backgrounding-occluded-windows` keeps such a page drawing; the page still reports itself hidden.

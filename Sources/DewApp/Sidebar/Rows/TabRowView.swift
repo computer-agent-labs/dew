@@ -577,7 +577,7 @@ struct TabRowTitle: View {
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
     HStack {
-      Text(tab.liveState.pageReport?.title ?? tab.titleForTabRow)   // the report's title
+      Text(tab.liveState.pageReport?.title ?? tab.titleForTabRow)   // the report's title first
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }

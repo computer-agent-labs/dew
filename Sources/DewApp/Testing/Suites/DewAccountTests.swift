@@ -79,7 +79,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(exchange.count, 1, "one code exchange")
       }
 
-      // A hidden WebKit view stands in for Safari, so the test stays off the screen and out of the person's browser.
+      // A hidden WebKit view stands in for Safari, so the test stays off the user's screen and out of their browser.
       s.test("Apple in a browser: Apple's post, the server's redirect and this Mac's listener sign in", requires: [.fixtures]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)

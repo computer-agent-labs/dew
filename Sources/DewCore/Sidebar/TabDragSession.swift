@@ -33,7 +33,7 @@ public enum SidebarDropTarget: Hashable {
   case folder(UUID)
 }
 
-/// State of an in-progress tab drag, as a projection model.
+/// State of an in-progress tab drag (a projection model).
 /// The model is NOT mutated during the drag; the list renders a projection from this state and the
 /// drop is resolved once on mouse-up (`TabDropResolver`).
 @MainActor
@@ -51,15 +51,15 @@ public final class TabDragSession {
   public var hoveredTarget: SidebarDropTarget?
   /// A section the page stays out of while it looks empty: the pointer is on the empty Side section's label, which
   /// stands for Main's end (`DragController`), and the page back in its place there would move the label from under the
-  /// pointer (Main's empty area as the target put a side page back, the label went up 40 pt, and the
-  /// release found the page's own row instead).
+  /// pointer (with Main's empty area as the target, a side page put back moved the label up 40 pt, and the release
+  /// found the page's own row instead).
   public var keptEmpty: TabListSection?
   /// The side panel was closed at drag start and opened in hover mode (restored at the end).
   public var openedSplitScreenForDrag = false
   /// A folder dragged by its row: its pages move together and the folder with them (`draggingTab` is its first page,
   /// shown as the folder's row). Into another folder it becomes a divider where it's dropped (`BrowserActions.mergeFolder`).
   public private(set) var draggedFolder: PageFolder?
-  /// A divider dragged by its row (dividers drag like pages): its pages move together and the
+  /// A divider dragged by its row, as a page is: its pages move together and the
   /// divider with them (`draggingTab` is its first page, shown as the divider's row). In a folder it goes where it's
   /// dropped, between dividers, never in one, taking no page (`BrowserActions.moveDivider`); outside
   /// folders it becomes a folder (`BrowserActions.makeFolder(of:at:)`).
@@ -153,15 +153,14 @@ public final class TabDragSession {
     if let divider = FolderLayout.divider(of: tab), divider.isCollapsed, let folder = divider.folder {
       return intoEnd(of: folder, divider: divider)
     }
-    // A dragged folder or divider shows right there, in another folder too (a folder dropped between
-    // two pages becomes a divider "right there").
+    // A dragged folder or divider shows right there, in another folder too (a folder dropped between two pages becomes
+    // a divider right there).
     let slot = DropSlot(tab: tab, above: fractionY < 0.5)
     return move(to: movesGroup ? betweenFamilies(slot) : slot)
   }
 
   /// A folder or divider lands after a page's subpages, never between them (`TabDropResolver.drop`): its row shows there.
-  /// Among a divider's pages it goes right after that divider, loose in the folder (one level of dividers,
-  /// 2026-10-30).
+  /// Among a divider's pages it goes right after that divider, loose in the folder (one level of dividers).
   private func betweenFamilies(_ slot: DropSlot) -> DropSlot {
     if let m = slot.membership, m.dividerID != nil, let divider = FolderLayout.divider(of: slot.tab) {
       return self.slot(for: FolderLayout.gap(after: divider, excluding: { self.isSelected($0) })) ?? slot
@@ -218,10 +217,11 @@ public final class TabDragSession {
   }
 
   /// Pointer on a drop target that isn't a slot in the list (workspace tile, "+", split screen, applets, a section's
-  /// empty area). One target at a time: the list shows no slot meanwhile, the page in its place. Returns true when a
-  /// haptic `.alignment` should fire: each workspace tile the page moves onto, the "+" below them, the applets and an
-  /// empty area tick like a new slot in the list. The gap between two
-  /// tiles is no target, so the next tile ticks again.
+  /// empty area). One target at a time, and a release drops the page on the target shown: the list shows no slot
+  /// meanwhile, the page in its place. Returns true when a haptic
+  /// `.alignment` should fire: each workspace tile the page moves onto, the "+" below them, the applets and an empty
+  /// area tick like a new slot in the list. The gap between two tiles is
+  /// no target, so the next tile ticks again.
   @discardableResult
   public func enter(_ target: SidebarDropTarget) -> Bool {
     guard hoveredTarget != target else { return false }
@@ -273,9 +273,9 @@ public final class TabDragSession {
   }
 
   /// The end of a folder (closed, or without other pages), or of a divider's pages: what its row and its page peeking
-  /// out stand for. The dragged page shows there, on the card, as in any slot; a dragged folder or divider goes right
-  /// after the divider, loose. With no page to place a slot by (Main empty but for the folder), an open folder is one
-  /// target and a closed one takes nothing.
+  /// out stand for. The dragged page shows there, on the card, as in any slot (the same dashed drop
+  /// area as pages); a dragged folder or divider goes right after the divider, loose. With no page to place a slot by
+  /// (Main empty but for the folder), an open folder is one target and a closed one takes nothing.
   private func intoEnd(of folder: PageFolder, divider: PageDivider?) -> Bool {
     let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
     let found = movesGroup ? (divider.flatMap { FolderLayout.gap(after: $0, excluding: excluded) }
@@ -335,7 +335,7 @@ public final class TabDragSession {
     return haptic
   }
 
-  /// Pointer over no target (off every target "show nothing, cancel"): no slot and no target, the
+  /// Pointer over no target (off every target, show nothing and cancel): no slot and no target, the
   /// page shown in its place with its own indent; released there, nothing happens.
   public func leaveTargets() {
     if hoveredTarget != nil { hoveredTarget = nil }

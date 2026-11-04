@@ -3,11 +3,10 @@ import DewCore
 import DewEngine
 
 /// UI-level E2E of the real Dew shell. Everything a test verifies as user behaviour is driven with posted NSEvents
-/// on the real window (row clicks, 120 Hz real-time drags, menu shortcuts); the shell driver (E2EDrivers.shell — the
-/// interim E2EShellAdapter over AppState until the UI track registers its own) only provides model snapshots,
-/// geometry and fast setup. Runs on the mock engine; web-content assertions switch to fixtures with the real engine.
-/// After every drop: conservation (no lost/duplicated tab) + the 11 tab-tree invariants (incl. display
-/// order and, where cheap, persistence read-back).
+/// on the real window (row clicks, 120 Hz real-time drags, menu shortcuts); the shell driver (E2EDrivers.shell, an
+/// E2EShellAdapter over AppState) only provides model snapshots, geometry and fast setup. Runs on the mock engine;
+/// web-content assertions switch to fixtures with the real engine. After every drop: conservation (no lost/duplicated
+/// tab) + the tab-tree invariants (`E2ETabInvariants`, incl. display order and, where cheap, persistence read-back).
 final class UISuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [ui(), E2ESuite("covered-windows", explicitOnly: true) { s in
@@ -255,8 +254,7 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.settle(0.2)
         if let escMonitor { NSEvent.removeMonitor(escMonitor) }
         ctx.log("Esc keyDown reached local monitors at \(escSeenAt.map { String(format: "%.0f ms", $0) } ?? "never"); mouse released at \(String(format: "%.0f ms", releaseAt))")
-        // Old-app behaviour: Esc does not cancel a
-        // drag — AppKit's mouse tracking loop holds key events until mouse-up.
+        // Esc does not cancel a drag — AppKit's mouse tracking loop holds key events until mouse-up.
         ctx.expect(!ended, "Esc during a drag does not cancel it",
                    "drag ended on Esc (Esc seen at \(escSeenAt.map { String(format: "%.0f ms", $0) } ?? "never"))")
         try await ctx.waitUntil("drag ended after release", timeout: 2) { d.e2eDragProjection() == nil }
@@ -389,7 +387,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after popup")
       }
 
-      // 2026-10-29: Bitwarden's "Log in with passkey?" window, opened during Google's sign-in pop-up, went to the
+      // Found: Bitwarden's "Log in with passkey?" window, opened during Google's sign-in pop-up, went to the
       // sidebar under the pop-up's card. The probe extension opens and removes its window the same way
       // (`chrome.windows.create` popup, `chrome.windows.remove`).
       s.test("popup: a window an extension opens during a sign-in pop-up shows over it; the pop-up is back once the extension closes it", requires: web) { ctx in
@@ -711,7 +709,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.expect(w.isVisible, "app still running")
       }
 
-      // MARK: Shortcuts / command bar (need the command-bar track's hook)
+      // MARK: Shortcuts / command bar
 
       s.test("shortcuts: single-key shortcuts vs typing (editable focus)", requires: web.union([.commandDriver])) { ctx in
         let (d, w) = try await ctx.shell()
@@ -911,11 +909,11 @@ final class UISuites: E2ESuiteProvider {
   private func persistWrite() -> E2ESuite {
     E2ESuite("persist-write", explicitOnly: true) { s in
       s.summary = "Relaunch phase 1: build a tree (workspaces, sub-pages, side page, drag, close), record it, quit."
-      // First: the tree recorded next includes its workspace (and no longer the page it pins as an applet).
+      // First: the tree recorded next includes its workspace (not the page it pins as an applet).
       addFaviconPersistWriteTest(s)
       // Also before the tree: it includes the saved profile's workspace (UIProfilePersistTests.swift).
       addProfilePersistWriteTest(s)
-      // Before the tree is recorded too: it includes the incognito workspace (kept since 2026-10-12).
+      // Before the tree is recorded too: it includes the incognito workspace.
       s.test("shell: an incognito workspace with two pages, kept through the relaunch", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, _) = try await ctx.shell()
         let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app")

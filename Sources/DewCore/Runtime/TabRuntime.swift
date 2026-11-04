@@ -30,7 +30,7 @@ public protocol TabRuntimeHost: AnyObject {
   func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?)
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?)
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?)
-  /// Keyboard pipeline (command-bar track). Return true if the app handled the key.
+  /// Keyboard pipeline. Return true if the app handled the key.
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool
   /// "Ask me first" downloads: ask for a folder (nil cancels the download).
   func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void)
@@ -269,8 +269,8 @@ public final class TabRuntime {
     tab.isPrivatePage || browsers[tab.id]?.profile.isIncognito == true
   }
 
-  /// Dew Agent is off on `tab` (2026-10-12): a private page, or a shared applet while a private workspace is current
-  /// (it shows the shared set there, 2026-10-15; the applet itself isn't private).
+  /// Dew Agent is off on `tab`: a private page, or a shared applet while a private workspace is current
+  /// (it shows the shared set there; the applet itself isn't private).
   public func dewAgentIsOff(on tab: BrowserTab) -> Bool {
     isPrivate(tab) || (tab.isApplet && library.currentWorkspace?.isPrivate == true)
   }
@@ -589,7 +589,7 @@ public final class TabRuntime {
     return tab
   }
 
-  // MARK: Peek (2026-10-28)
+  // MARK: Peek
 
   /// `popup` is a Peek: a link shown over its page (a popup that closes with Undo and can be kept as a page).
   public func isPeek(_ popup: any BrowserHandle) -> Bool { peeks.contains(registeredID(of: popup)) }
@@ -613,10 +613,10 @@ public final class TabRuntime {
     }
   }
 
-  /// A plain click on a link to another site in an applet or a locked page shows it in Peek instead of leaving the page
-  /// (Arc's pinned tabs). A link on the same site, a form, a script's navigation without a click, a modifier key held
-  /// and a sign-in page (the site's own login, often on another domain) navigate as before; so do mini-windows and the
-  /// off switches. A click through the site's own redirect (a search engine's or a forum's link tracker, `/url?q=…`,
+  /// A plain click on a link to another site in an applet or a locked page shows it in Peek instead of leaving the
+  /// page. A link on the same site, a form, a script's navigation without a click, a modifier key held and a sign-in
+  /// page (the site's own login, often on another domain) navigate as before; so do mini-windows and the off switches.
+  /// A click through the site's own redirect (a search engine's or a forum's link tracker, `/url?q=…`,
   /// `out.reddit.com`) peeks when the redirect leaves the site: the page hasn't left yet, so it's compared with the
   /// page as shown.
   private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
@@ -723,7 +723,7 @@ public final class TabRuntime {
                                hasEdits: typedTabs.contains(tab.id), inFullscreenWindow: tab.liveState.inFullscreenWindow)
   }
 
-  // MARK: Pages of closed windows (2026-10-27)
+  // MARK: Pages of closed windows
 
   /// How long a workspace a closed window showed keeps its pages loaded, in case it comes back to a window.
   public var closedWindowGracePeriod: Duration = .seconds(10)
@@ -1519,8 +1519,8 @@ public final class TabRuntime {
     pendingTabs[id] = nil
   }
 
-  /// A hidden page that crashes again this soon after a crash reload isn't reloaded when shown (no crash loops;
-  /// 2026-10-29). Measured on a monotonic clock that counts the Mac's sleep: a crash after a long sleep isn't a loop.
+  /// A hidden page that crashes again this soon after a crash reload isn't reloaded when shown (no crash loops).
+  /// Measured on a monotonic clock that counts the Mac's sleep: a crash after a long sleep isn't a loop.
   public var crashRetryWindow: Duration = .seconds(30)
   /// The clock the window is measured on (tests move it).
   var crashClock: () -> ContinuousClock.Instant = { ContinuousClock.now }
@@ -1567,8 +1567,8 @@ public final class TabRuntime {
 
   /// The page's renderer crashed (or was killed by something other than Dew: Dew frees a page by closing its
   /// browser, or in place, `discard`, whose renderer ends normally; neither comes here). On screen, the crash card shows
-  /// over the page's last picture (since 2026-10-30; until then it was recreated at once and lost its
-  /// history). Hidden, it's reloaded when next shown. Crashing again within `crashRetryWindow` of a reload of the
+  /// over the page's last picture (recreating the page at once would lose its history). Hidden, it's reloaded when
+  /// next shown. Crashing again within `crashRetryWindow` of a reload of the
   /// crashed page, it says "It crashed again" and isn't reloaded by itself (no crash loops).
   fileprivate func renderProcessTerminated(_ browser: any BrowserHandle, reason: String) {
     guard let tab = tab(for: browser) else { return }
@@ -1640,7 +1640,7 @@ public final class TabRuntime {
     return a == page(b)
   }
 
-  // MARK: Pages that stop working (2026-10-30)
+  // MARK: Pages that stop working
 
   /// How long the frost may stay over a reloading page whose main content doesn't come (a stalled server).
   public var reloadingCoverLimit: Duration = .seconds(10)
@@ -2190,7 +2190,7 @@ public enum SuspensionPolicy {
     /// Using the camera, the microphone or sharing the screen.
     case capturing
     /// Playing sound the user hears (a muted page isn't heard): kept under memory pressure only. A closed window's
-    /// page stops playing with its window, as in Chrome (2026-10-27).
+    /// page stops playing with its window.
     case audible
     /// Typed into: what was typed would be lost.
     case edits
@@ -2200,7 +2200,7 @@ public enum SuspensionPolicy {
     case download
   }
 
-  /// A closed window's page stays loaded only for what the user still sees, or would lose (2026-10-27): not for
+  /// A closed window's page stays loaded only for what the user still sees, or would lose: not for
   /// sound it plays (it stops with its window), not for being recent, not for its back/forward history
   /// (it reloads at its URL), and not for its site being allowed to notify (its notifications come again once the page
   /// is open).

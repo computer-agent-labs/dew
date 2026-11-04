@@ -341,7 +341,7 @@ extension Commands {
         CommandRow(title: "Go down a workspace", icon: .symbol("arrow.down.to.line.alt"), category: .navigation, keywords: "change navigate", priority: .high)
       }) { inv in inv.context.goToNextWorkspace() },
 
-      // More windows on one session (2026-10-23): another monitor, or side by side.
+      // More windows on one session: another monitor, or side by side.
       CommandDefinition(.newWindow, global: true, row: { _ in
         CommandRow(title: "New window", subtitle: "your workspaces in another window, side by side or on another screen",
                    icon: .symbol("macwindow.badge.plus"), category: .navigation, keywords: "open second monitor screen display", priority: .medium)

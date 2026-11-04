@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the page area says over a page that stopped working (picks, 2026-10-30): only that page frosts over,
+/// What the page area says over a page that stopped working: only that page frosts over,
 /// with a small glass card ("Frozen glass" for a stuck page, "Last view, frosted" for a crashed one). The sidebar and
 /// the other pages keep working. `TabLiveState.trouble`, set by `TabRuntime`.
 public enum PageTrouble: Equatable, Sendable {

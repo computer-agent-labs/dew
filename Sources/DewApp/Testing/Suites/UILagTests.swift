@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Lag the perf study measured on a real profile (2026-10-26): a page switch waited 100 ms before showing the page,
+/// Lag the perf study measured on a large profile (2026-10-26): a page switch waited 100 ms before showing the page,
 /// 1 in 20 workspace tile clicks did nothing, and chrome animations / the split divider / live resize resized the page on
 /// every frame. Run on a real profile (`scripts/run-e2e.sh "ui/lag*" --profile …`): its workspaces and pages are the
 /// load; the fixture pages of the page-switch test are a control inside it.
@@ -228,7 +228,7 @@ extension UISuites {
     }
 
     // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
-    // strip it grows by a frame or two later; about 1 run in 15 on a real profile showed one white frame there. On a
+    // strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame there. On a
     // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
     // own colour.
     s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
@@ -242,7 +242,7 @@ extension UISuites {
       try await ctx.waitUntil("the page reports its dark background", timeout: 5) {
         b.state.pageBackgroundColor.map { $0.r < 0.2 && $0.g < 0.2 && $0.b < 0.2 } ?? false
       }
-      // A busy page, as heavy real ones are: its main thread works 20 ms of every frame and 60 ms on each resize
+      // A busy page, as real heavy ones are: its main thread works 20 ms of every frame and 60 ms on each resize
       // (on the base build this didn't make the white much more frequent: what's late is the browser's pass, not the
       // page).
       _ = try await ctx.js(b, "(window.__jank = true, (function f() { const t = performance.now(); while (performance.now() - t < 20) {} if (window.__jank) requestAnimationFrame(f); })(), addEventListener('resize', () => { const t = performance.now(); while (performance.now() - t < 60) {} }), true)")
@@ -309,8 +309,8 @@ extension UISuites {
         /// The default canvas for the root's used color-scheme: the CSS system colour Canvas as the page resolves it.
         case defaultCanvas
       }
-      // (what, root's and body's styles, the canvas expected within 3). a development Mac's system preference is light: a root asking
-      // for a dark scheme has a dark canvas all the same.
+      // (what, root's and body's styles, the canvas expected within 3). On a Mac whose system preference is light, a
+      // root asking for a dark scheme has a dark canvas all the same.
       let cases: [(String, String, String, Expected)] = [
         ("a dark root, a narrower white body", "background: rgb(10, 10, 10)", "background: white; width: 50%", .rgb([10, 10, 10])),
         ("a translucent white body over a black root", "background: black", "background: rgba(255, 255, 255, 0.5)", .rgb([0, 0, 0])),

@@ -5,7 +5,7 @@ import Foundation
 ///
 /// A Main page (a root, with its subpages) is in the folder it names (`BrowserTab.membership`) when that folder is its
 /// workspace's; a divider the folder doesn't have counts as none (loose in the folder). A folder shows where its first
-/// page is, with all of its pages in their order: loose ones where they are, and each divider (a box, 2026-10-30)
+/// page is, with all of its pages in their order: loose ones where they are, and each divider (a box)
 /// where its first page is, with all of its pages. An empty folder or divider shows at its anchor. Pages outside folders
 /// show where they are. Everything that moves pages keeps a folder's pages, and a divider's, together in
 /// `Workspace.tabs` (`normalize`), so that order is the order they show in; the rows group them whatever happens anyway.
@@ -37,7 +37,7 @@ public enum FolderLayout {
     return FolderMembership(folderID: folder.id, dividerID: membership.dividerID.flatMap { folder.divider(withID: $0)?.id })
   }
 
-  /// Folders are in the Main section only (2026-10-24).
+  /// Folders are in the Main section only.
   public static func isMain(_ tab: BrowserTab) -> Bool { !tab.displayInSideView }
 
   // MARK: What shows where
@@ -302,7 +302,7 @@ public enum FolderLayout {
   }
 
   /// Right after the divider's pages, loose in its folder (`excluding` the dragged pages): where a divider or folder
-  /// dropped among its pages goes (one level of dividers, 2026-10-30).
+  /// dropped among its pages goes (one level of dividers).
   public static func gap(after divider: PageDivider, excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Gap? {
     guard let folder = divider.folder, var gap = gap(in: folder, divider: divider, atEnd: true, excluding: excluded) else { return nil }
     gap.membership = FolderMembership(folderID: folder.id)

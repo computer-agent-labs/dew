@@ -189,8 +189,8 @@ public final class Palette {
   /// stoplights row) leave it clear (`frameFill`) and highlight with a translucent chip (`frameHighlight`).
   public var glassFrame = false
 
-  /// An incognito workspace is current (`AppState.updatePalette`): the chrome takes the Ink glass look (`InkGlass`, the
-  /// pick, 2026-10-12), dark whatever the theme and the Mac's appearance are, and Magic takes no colour from the
+  /// An incognito workspace is current (`AppState.updatePalette`): the chrome takes the Ink glass look (`InkGlass`),
+  /// dark whatever the theme and the Mac's appearance are, and Magic takes no colour from the
   /// page or the wallpaper meanwhile. Only Dew's chrome: web content keeps its own colours (`webContentColorScheme`).
   public var incognito: Bool {
     didSet { if oldValue != incognito { recompute() } }
@@ -199,7 +199,7 @@ public final class Palette {
   // MARK: Outputs on the frame
 
   /// How much of `background` fills the glass frame (and a mini-window's glass) in a dark or light window: 85 % dark,
-  /// 65 % light (after trying a Clear ↔ Tinted slider). The views pass the appearance they render
+  /// 65 % light, fixed rather than a Clear ↔ Tinted slider. The views pass the appearance they render
   /// in (the theme's, Magic's from the page, or the system's, live). The rest is the desktop through the glass, frosted
   /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
   public static func glassFillOpacity(dark: Bool) -> Double { dark ? 0.85 : 0.65 }
@@ -215,9 +215,8 @@ public final class Palette {
   /// Hover / pseudo-selection chip on the frame (workspace tiles, rows): `background.highlighted(.low)`, or on glass a
   /// translucent black that darkens a light window's glass and a translucent white that brightens a dark one's. The
   /// appearance follows the frame's lightness (Magic's frames are snapped to dark or light ones, `roundedToHPLuv`), so
-  /// the chip always contrasts with the theme's part of the glass; over any desktop it changes the lightness by at
-  /// least the `highlighted(.low)` step. A white chip on light glass (it was 50 %) was invisible over a
-  /// near-white frame.
+  /// the chip always contrasts with the theme's part of the glass; over any desktop it changes the lightness by at least
+  /// the `highlighted(.low)` step. Not a white chip on light glass: at 50 % it's invisible over a near-white frame.
   public var frameHighlight: Color { glassFrame ? Self.glassHighlight : background.highlighted(.low) }
 
   /// The selected page's pill and the selected workspace tile, on the frame: their accent tint, or in incognito the
@@ -449,8 +448,7 @@ public final class Palette {
 
   /// The frame colour from the wallpaper (New Page, an empty workspace, setup): its average when that is light on a light
   /// Mac or dark on a dark one, else its neutral for the Mac's appearance, else the static background. With no website to
-  /// follow, Magic follows the Mac (an empty workspace stayed light on a dark Mac under a light
-  /// wallpaper).
+  /// follow, Magic follows the Mac, so an empty workspace isn't light on a dark Mac under a light wallpaper.
   private func wallpaperFrame(_ wallpaper: WallpaperColors) -> PageColor? {
     guard let average = wallpaper.average else { return nil }
     if average.prefersLightScheme != systemIsDark { return .color(average) }

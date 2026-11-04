@@ -89,7 +89,7 @@ final class DragController {
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
 
-  /// An applet tile to another place of its set (2026-10-01).
+  /// An applet tile to another place of its set.
   func beginAppletDrag(_ tab: BrowserTab) {
     guard !app.sidebar.isDragging, let window, let session = AppletDragSession(draggingApplet: tab) else { return }
     app.sidebar.appletDrag = session
@@ -181,7 +181,7 @@ final class DragController {
 
   /// A page over the list (slot and indent, "New Page", empty sections, headers) or, with `otherTargets`, over a
   /// workspace tile, the "+", the split screen or the applets. One target at a time, and what it shows is what a release
-  /// does (2026-10-07): a slot in the list, or one lit target with no slot; over no target, neither (the page back
+  /// does: a slot in the list, or one lit target with no slot; over no target, neither (the page back
   /// in its place) and a release does nothing.
   private func trackTabDrag(_ session: TabDragSession, at point: CGPoint, outside: Bool, otherTargets: Bool) {
     if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
@@ -255,7 +255,7 @@ final class DragController {
     highlightTile(session.hoveredTarget)
   }
 
-  /// An applet tile (2026-10-01 / 10-02): over the applets it moves between places; off them it's being unpinned
+  /// An applet tile: over the applets it moves between places; off them it's being unpinned
   /// by drag, and the list shows where it would land, as for a page (`unpinPreview`, a page drag of the applet); back
   /// over the applets, or outside the window, it's a move between places again.
   private func trackAppletDrag(_ session: AppletDragSession, at point: CGPoint, outside: Bool) {
@@ -309,8 +309,8 @@ final class DragController {
 
   /// The split screen's drop area in the list (an empty Side section's) takes a page only this long after the page is
   /// picked up. It comes in under the pointer as the drag starts (on the last rows, or the list lifted above it,
-  /// `DragStartShift`), and a page picked up and let go at once went to the split screen. Meanwhile it's no target: a
-  /// release there leaves the page where it was.
+  /// `DragStartShift`), so without the wait a page picked up and let go at once would go to the split screen.
+  /// Meanwhile it's no target: a release there leaves the page where it was.
   static let splitDropAreaDelay: CFTimeInterval = 0.25
   private var tabDragStart: CFTimeInterval = 0
   private var splitDropAreaRetrackScheduled = false
@@ -337,9 +337,9 @@ final class DragController {
   private var listMovedRetrackScheduled = false
 
   /// The list moved under the pointer (the drag's rows came in as it started): tracked again once that's laid out, so a
-  /// pointer held still from the pick-up has the target that's under it now, and a release does what's shown (Codex
-  /// review: the lift put the split screen's drop area under a still pointer, unlit, and a release after its wait sent
-  /// the page to the split screen).
+  /// pointer held still from the pick-up has the target that's under it now, and a release does what's shown (else
+  /// the lift puts the split screen's drop area under a still pointer, unlit, and a release after its wait sends the
+  /// page to the split screen).
   func retrackAfterListMoved() {
     guard isDragging, !listMovedRetrackScheduled else { return }
     listMovedRetrackScheduled = true
@@ -439,9 +439,9 @@ final class DragController {
   }
 
   /// The row under `point` in the Main part of the list or the Side section's (`TabListContainerView`). A section's
-  /// header is the top of its section: it hits the top edge of the row under it (a page dragged up
-  /// past Main's first row "is still on the area that would be considered main"; a header used to swallow the drop). So
-  /// does its copy stuck on the part's top edge (`StickySectionHeader`).
+  /// header is the top of its section: it hits the top edge of the row under it, so a page dragged up past Main's
+  /// first row still lands in Main rather than on the header. So does its copy stuck on the part's top edge
+  /// (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
     // Past the list's edge in a scroll zone, or on the Side section's label: on the rows there (`dragHitY`).

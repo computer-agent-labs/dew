@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Where the session token lives: in the Keychain, one item per profile. It is never logged.
+/// Where the Dew session token lives: in the Keychain, one item per profile, never logged.
 public protocol DewTokenStore: Sendable {
   func load() -> String?
   func save(_ token: String) throws

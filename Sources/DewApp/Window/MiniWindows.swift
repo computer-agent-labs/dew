@@ -36,9 +36,9 @@ final class MiniWindowRegistry {
 
   /// - Parameters:
   ///   - external: a link from another app (or an address picked in ⌥⌘N's bar): it opens on the first free spot of the
-  ///     cascade (`freeOrigin`), as each link has a mini-window of its own (2026-11-03). Else centred, cascaded
+  ///     cascade (`freeOrigin`), as each link has a mini-window of its own. Else centred, cascaded
   ///     by `index`.
-  ///   - alreadyOpen: a link from another app showing the page it found open (2026-10-29): another workspace
+  ///   - alreadyOpen: a link from another app showing the page it found open: another workspace
   ///     picked in its ⌄ list gets a copy (`AppEffects.openInWorkspace`).
   ///   - screen: the display it opens on (⌥⌘N's bar's); nil: `screenInUse`.
   ///   - ordersFront: false: one already open isn't ordered front here, the caller's `bringForward` does it (moving it
@@ -85,8 +85,8 @@ final class MiniWindowRegistry {
   }
 
   /// The display in use: the key Dew window's while Dew is in front, else the pointer's (a link clicked in another
-  /// app). A new mini-window opens there, not on the main display (⌥⌘N's picks on an external display
-  /// opened on the laptop's).
+  /// app). A new mini-window opens there, not on the main display (else ⌥⌘N's picks on an external display open on
+  /// the laptop's).
   static var screenInUse: NSScreen? {
     if NSApp.isActive, let screen = NSApp.keyWindow?.screen { return screen }
     let mouse = NSEvent.mouseLocation
@@ -181,8 +181,7 @@ final class MiniWindowRegistry {
   private var frontCleanup: [() -> Void] = []
 
   /// A mini-window just opened for something asked from another app (a link, a pick in ⌥⌘N's bar) comes to the front
-  /// with the keyboard, its page focused, Dew with it (picked in ⌥⌘N's bar over T3 Code, it
-  /// opened behind it).
+  /// with the keyboard, its page focused, Dew with it, not behind the app in front.
   /// Dew becomes active (`requestActivation`, a moment later): then the mini-window is made key and front again if
   /// another window took over meanwhile. Not granted within `frontTimeout`, it's shown over the app in front (without the
   /// keyboard: a click gives it), unless another app came forward meanwhile. Any click or key in Dew, the window closing or a newer request ends
@@ -190,9 +189,9 @@ final class MiniWindowRegistry {
   func bringForward(tabID: UUID) {
     guard let window = window(for: tabID) else { return }
     endBringForward()
-    // Left on another desktop (the same link again), it comes to the one showing instead of macOS switching desktops to
-    // it, in the space and on the display where the link was clicked. Whether AppKit moves it as it's
-    // ordered front or as Dew becomes active, `.moveToActiveSpace` is on for both: until the wait below ends.
+    // Left on another desktop (the same link again), it comes to the one showing, where the link was clicked, instead
+    // of macOS switching desktops to it. Whether AppKit moves it as it's ordered front or as Dew becomes active,
+    // `.moveToActiveSpace` is on for both: until the wait below ends.
     var restoreSpaces: (() -> Void)?
     if window.isVisible, !window.isOnActiveSpace, !window.styleMask.contains(.fullScreen), !window.isMiniaturized,
        !E2EBackground.enabled, !window.collectionBehavior.contains(.moveToActiveSpace) {
@@ -256,8 +255,8 @@ final class MiniWindowRegistry {
   /// pick in ⌥⌘N's bar). ⌥⌘N's bar asks before it closes, while it still has the keyboard.
   ///
   /// `activate(ignoringOtherApps:)`, deprecated: measured on macOS 27 (2026-10-29) with T3 Code (an Electron app)
-  /// brought forward by the user, `NSApp.activate()` was refused every time (the mini-window stayed behind it) and
-  /// this was granted every time. Should a later macOS refuse it too, `bringForward` still shows the
+  /// brought forward by the user, `NSApp.activate()` was refused every time (the mini-window stayed behind it, the
+  /// reported bug) and this was granted every time. Should a later macOS refuse it too, `bringForward` still shows the
   /// mini-window over the app in front.
   static func requestActivation(on screen: NSScreen? = nil) {
     // Background test runs and dev instances keep the app behind the user's.
@@ -393,7 +392,7 @@ final class MiniWindowState {
   /// `MiniWindowExternalTip` shows.
   var showsTip = false
   /// A link from another app whose page was already open in its workspace shows that page. It stays there: another
-  /// workspace picked in the ⌄ list gets a copy, and a click inside doesn't move it (2026-10-29).
+  /// workspace picked in the ⌄ list gets a copy, and a click inside doesn't move it.
   var alreadyOpen = false
 
   init(external: Bool) { self.external = external }
@@ -500,7 +499,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   private var pageView: NSView? { tab.flatMap { app.runtime.browser(for: $0)?.view } }
 
-  /// The page takes the keyboard, as a click on it does (2026-11-02): a mini-window opened from another app
+  /// The page takes the keyboard, as a click on it does: a mini-window opened from another app
   /// (`MiniWindowRegistry.bringForward`). A page still loading takes it once it shows here; not under a question.
   func focusPage() {
     guard !isPrompting, let tab, let browser = app.runtime.browser(for: tab), let window, !(window.firstResponder is NSTextView) else { return }

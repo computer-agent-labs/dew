@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
 
-/// The sign-in card's first-launch intro (way 3; `IntroTiming`): when it plays, its clock, and where every part of the
-/// card is at a moment of it. The app draws it (`SignInIntro` on the glass intro, the card's views); the math is here
-/// so it's tested.
+/// The sign-in card's first-launch intro (`IntroTiming`): when it plays, its clock, and where
+/// every part of the card is at a moment of it. The app draws it (`SignInIntro` on the glass intro, the card's views);
+/// the math is here so it's tested.
 public enum FirstLaunchIntro {
   /// How the signed-out window first shows.
   public enum Mode: Equatable, Sendable {

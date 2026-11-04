@@ -59,10 +59,11 @@ public final class DewBackend {
       self?.reports.clear()
     }
     reports.start()
+    DewExtras.core?.backendStarted(self)
   }
 
-  /// Another account's data opens in this process: nothing of
-  /// this backend runs any more, and its hooks into the app go.
+  /// Another account's data opens in this process: nothing of this backend runs any more, and its hooks into the app
+  /// go.
   public func stop() {
     account.stop()
     reports.stop()

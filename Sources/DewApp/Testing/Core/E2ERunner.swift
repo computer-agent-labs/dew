@@ -28,7 +28,7 @@ final class E2ERunner {
   var lostClicks = 0
   private(set) var fixturesHealthy = false
   private var retained: [ObjectIdentifier: AnyObject] = [:]
-  /// Interim UI hook (see Adapters/E2EShellAdapter.swift) when the UI track has not registered one.
+  /// Interim UI hook (see Adapters/E2EShellAdapter.swift) when the app has not registered one.
   private var shellAdapter: E2EShellAdapter?
   private var results: [E2ETestResult] = []
   private var crashReports: [String] = []
@@ -153,10 +153,10 @@ final class E2ERunner {
       case .realEngine where engineIsMock: return (.skipped, "requires the Chromium engine (mock engine in use)")
       case .fixtures where fixtures == nil: return (.skipped, "requires --fixtures-url")
       case .fixtures where !fixturesHealthy: return (.error, "fixture server unreachable at \(fixtures!.baseURL)")
-      case .shellDriver where E2EDrivers.shell == nil: return (.skipped, "UI hook E2EShellDriving not registered (UI track)")
-      case .commandDriver where E2EDrivers.commands == nil: return (.skipped, "hook E2ECommandDriving not registered (command-bar track)")
+      case .shellDriver where E2EDrivers.shell == nil: return (.skipped, "UI hook E2EShellDriving not registered")
+      case .commandDriver where E2EDrivers.commands == nil: return (.skipped, "hook E2ECommandDriving not registered")
       case .inProcessGPU where !options.inProcessGPU: return (.skipped, "requires --in-process-gpu for pixel captures")
-      // Background mode (the Mac is in use): a test whose results depend on the app being in front isn't run.
+      // Background mode (someone is using the Mac): a test whose results depend on the app being in front isn't run.
       case .foreground where E2EBackground.enabled:
         return (.envBlocked, "not run in background mode: needs the app in front (.foreground)")
       case .captures where E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures:
@@ -268,7 +268,7 @@ final class E2ERunner {
                                  steps: [], metrics: [.single("ghost_key_unexpected", Double(unexpected.count), unit: "count"),
                                                       .single("ghost_key_activation_flips", Double(flips), unit: "count")],
                                  artifacts: [],
-                                 log: ["\(flips) key-window flips from activate() → makeChromeLastActive (R1 mitigation; each flip resigns our window's key status)"]
+                                 log: ["\(flips) key-window flips from activate() → makeChromeLastActive (each flip resigns our window's key status)"]
                                    + environment.ghostKeyDetails, tags: ["ghost-key"]))
   }
 

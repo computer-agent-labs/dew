@@ -1,12 +1,12 @@
 import Foundation
 
-/// Applets (request, 2026-09-30): up to six pages pinned above a workspace's pages. The workspaces on a profile
+/// Applets: up to six pages pinned above a workspace's pages. The workspaces on a profile
 /// share its set (`AppletScope`). An applet is one live page for every workspace of its set (like a desktop app):
 /// opening it shows it in the main pane of the current workspace, whose own page waits underneath until the user goes to
 /// a page or another workspace.
 extension BrowserActions {
-  /// Every workspace shows applets; a private one only while the shared set has some, as nothing is added there
-  /// (without any, that space stays empty).
+  /// Every workspace shows applets; a private one only while the shared set has some, as nothing is added there:
+  /// without any, the space stays empty.
   public func showsApplets(in workspace: Workspace?) -> Bool {
     guard let workspace else { return false }
     return editsApplets(in: workspace) || !library.applets(in: workspace.appletScope).isEmpty
@@ -116,7 +116,7 @@ extension BrowserActions {
 
   /// Unpins an applet. A pinned subpage goes back under its parent while that is still a page of a workspace with the
   /// same set (wherever it is now, in its main or side list), after the subpage it followed: first if it was the first
-  /// (right after its old parent if that has become a subpage since), last if that subpage is gone (2026-10-01).
+  /// (right after its old parent if that has become a subpage since), last if that subpage is gone.
   /// Otherwise a pinned page goes back where it was as a top-level page (its workspace, after the page it followed: a
   /// subpage after the subpage it followed, else where its family was), while that workspace still exists with the same
   /// set; otherwise, and for an applet that was never a page, it goes to the bottom of `fallback` (default: the current
@@ -179,7 +179,7 @@ extension BrowserActions {
   }
 
   /// Unpins an applet to the bottom of `workspace` (one that shows its set), whatever it was before it was pinned: a drag
-  /// out of the tiles puts it where it's dropped next (2026-10-02). It keeps its live page; the open applet stays
+  /// out of the tiles puts it where it's dropped next. It keeps its live page; the open applet stays
   /// on screen when `workspace` is the current one.
   public func unpinApplet(_ tab: BrowserTab, into workspace: Workspace) {
     guard canUnpinApplet(tab, into: workspace) else { return }
@@ -240,7 +240,7 @@ extension BrowserActions {
   }
 
   /// A picker choice: a page of the current workspace that is that app / site / address is pinned (with its live page,
-  /// out of the list, 2026-09-30), the shown page first, else the most recently used; otherwise a new applet.
+  /// out of the list), the shown page first, else the most recently used; otherwise a new applet.
   @discardableResult
   public func addApplet(_ choice: AppletChoice) -> BrowserTab? {
     guard let workspace = library.currentWorkspace, appletPlacesLeft > 0 else { return nil }

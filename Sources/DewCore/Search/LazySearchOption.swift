@@ -18,7 +18,7 @@ public enum LazySearchAction: Equatable, Sendable {
   /// Action text on the highlighted row.
   public var verb: String {
     switch self {
-    // History opens a fresh page, as other browsers' history does (2026-11-02).
+    // History opens a fresh page, as other browsers' history does.
     case .historyVisit: return "Open"
     case .historyItem(_, let tabID, let pending): return tabID == nil ? "Go" : pending ? "Open" : "Jump"
     case .tab: return "Jump"
@@ -103,7 +103,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   /// Modifiers a row accepts.
   public func allowedModifiers(hasTargetTab: Bool) -> LazySearchModifiers {
     switch action {
-    // No Replace in History: ⇧ opens in Split Screen, else a new page (2026-11-02).
+    // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
     case .workspace: return []

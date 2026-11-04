@@ -3,9 +3,9 @@ import GRDB
 import XCTest
 @testable import DewCore
 
-/// Nothing of a private workspace is tracked: no history, no Lazy Search suggestions. Private
+/// Nothing in a private workspace is tracked, history and Lazy Search's suggestions included. Private
 /// (incognito) workspaces are never synced or offered outside private workspaces, and their pages don't cross into normal
-/// ones. They are kept on this Mac with only what reopens their pages (2026-10-12).
+/// ones. They are kept on this Mac with only what reopens their pages.
 @MainActor
 final class PrivateBrowsingTests: XCTestCase {
   var library: BrowserLibrary!
@@ -27,7 +27,7 @@ final class PrivateBrowsingTests: XCTestCase {
     try db.writer.read { try String.fetchAll($0, sql: sql) }
   }
 
-  // MARK: Session store (kept, with only what reopens them: 2026-10-12)
+  // MARK: Session store (kept, with only what reopens them)
 
   private func row(_ column: String, of tab: BrowserTab, in db: AppDatabase) throws -> DatabaseValue {
     try db.writer.read { try DatabaseValue.fetchOne($0, sql: "SELECT \(column) FROM tab WHERE id = ?", arguments: [tab.id.uuidString]) } ?? .null
@@ -737,7 +737,7 @@ final class PrivateLazySearchTests: XCTestCase {
     XCTAssertEqual(context.currentWorkspaceID, other.id)
   }
 
-  // MARK: Lazy Search inside an incognito workspace ("History, read only", 2026-10-12)
+  // MARK: Lazy Search inside an incognito workspace (history, read only)
 
   func testInAnIncognitoWorkspaceHistoryAndOtherWorkspacesPagesAreListed() {
     context.currentWorkspaceID = secretWorkspace.id

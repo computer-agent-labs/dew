@@ -2,14 +2,14 @@ import AppKit
 import DewCore
 
 /// Sync against the mock server (`scripts/mock-dew/sync.mjs`): live sync's records both ways (this Mac's edits up
-/// within seconds, another Mac's down, history and settings included), and Preferences › Syncing's tiles, the Auto-sync
-/// modal and the sidebar footer's sync button ("Last save" tooltip, sync now) driven with real clicks. Synthetic data on
+/// within seconds, another Mac's down, history and settings included), and Settings › Account's Sync tiles, the Auto-sync
+/// modal and the sidebar footer's sync button ("Last sync" tooltip, sync now) driven with real clicks. Synthetic data on
 /// the throwaway profile `run-e2e.sh` makes; never in a private run (a real profile's session is never sent, even
 /// locally).
 final class DewSyncSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("sync") { s in
-      s.summary = "Sync: live records both ways (structure, history, settings) and the Syncing tab — mock server"
+      s.summary = "Sync: live records both ways (structure, history, settings) and the Sync tiles — mock server"
 
       s.test("preferences: Syncing's tiles set auto-sync (real clicks); the Auto-sync modal; the footer's sync button",
              requires: [.fixtures, .shellDriver, .foreground]) { ctx in
@@ -52,7 +52,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         await ctx.sleep(0.4)
         ctx.capture(w, "preferences-syncing")
 
-        // The third tile is a greyed-out "Incognito · Never synced" (2026-10-12).
+        // The third tile is a greyed-out "Incognito · Never synced"; no Private Browsing tile shows.
         ctx.expect(E2EViewFrames.frame("preferences.sync.tile.Private Browsing", in: w) == nil, "no Private Browsing tile")
         ctx.expect(E2EViewFrames.frame("preferences.sync.tile.Incognito", in: w) != nil, "the Incognito tile says it never syncs")
         let row = env.registry[.editAutoSyncPreferences]?.row?(env)
@@ -198,6 +198,25 @@ final class DewSyncSuites: E2ESuiteProvider {
           ["collection": "page", "id": b.id.uuidString, "delete": later + 1000],
         ]])
         try await ctx.waitUntil("their close is here", timeout: 10) { !ws.tabs.contains(b) }
+
+        // Quick goes up like any workspace, under its one id; a page another Mac sends into it locked (a Mac on a build from
+        // before Quick) arrives unlocked. Snoozed there too (a build from before snooze went,
+        // 2026-11-23): an ordinary page here, in the list.
+        ctx.expect(record("workspace", Workspace.quickWorkspaceId) != nil, "Quick is a record")
+        let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+        let intoQuick = UUID()
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "page", "id": intoQuick.uuidString, "create": true, "set": set([
+            "workspace": Workspace.quickWorkspaceId.uuidString, "parent": NSNull(), "order": 0, "url": urlB.absoluteString,
+            "title": "Locked there", "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "locked": true,
+            "lockedUrl": urlB.absoluteString, "collapsed": false, "snooze": Date().timeIntervalSince1970 + 3600, "folder": NSNull(),
+            "divider": NSNull()])],
+        ]])
+        try await ctx.waitUntil("their page is in Quick", timeout: 10) { quick.tabs.contains { $0.id == intoQuick } }
+        let arrivedInQuick = try ctx.unwrap(quick.tabs.first { $0.id == intoQuick }, "the page in Quick")
+        ctx.onCleanup { app.actions.removingTab(arrivedInQuick, userInitiated: false, canUndo: false) }
+        ctx.expect(!arrivedInQuick.locked && arrivedInQuick.lockedURL == nil, "unlocked in Quick")
+        ctx.expect(quick.primaryTabs.contains(arrivedInQuick), "shown in Quick's list though snoozed there")
 
         // History is records too: a visit here goes up; the other Mac's visit comes down.
         let visitURL = try ctx.fixture("/nav/a.html", ["live": "visit"])

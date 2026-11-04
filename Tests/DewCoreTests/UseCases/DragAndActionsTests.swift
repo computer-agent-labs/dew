@@ -73,7 +73,7 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertNil(s.draggedPosition, "the split-screen target still clears the slot")
   }
 
-  /// One target at a time (2026-10-07): a target off the list takes the slot's place, over nothing there's
+  /// One target at a time: a target off the list takes the slot's place, over nothing there's
   /// neither (the page back in its place, its own indent), and back over a row the slot returns.
   func testATargetOffTheListOrNothingLeavesNoSlot() {
     let one = Fixture.workspace("One", in: library)
@@ -131,9 +131,9 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(rows().contains("tab.\(side.id).side"), "off the label: back in its place")
   }
 
-  /// The Side section as Main: while a page is dragged, a Side section with pages shows no drop area, only the slot
-  /// among its pages, its New Side Page row the end of the section. One that looks empty shows its drop area, which as
-  /// the target keeps its own page out of it.
+  /// The Side section presented with the same logic as Main: while a page is
+  /// dragged, a Side section with pages shows no drop area, only the slot among its pages, its New Side Page row the end
+  /// of the section. One that looks empty shows its drop area, which as the target keeps its own page out of it.
   func testTheSideSectionShowsItsDropAreaOnlyWhenItLooksEmptyAsMain() {
     let a = tab("a"); let side = tab("s"); side.displayInSideView = true
     func rows(_ s: TabDragSession) -> [String] { SidebarRowsBuilder.rows(for: ws, drag: s).map(\.debugID) }

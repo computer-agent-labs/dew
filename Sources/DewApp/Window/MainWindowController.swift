@@ -272,8 +272,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     if app.isActiveWindow { app.defaults.set(false, forKey: Self.fullScreenKey) }
   }
 
-  /// The system's green button again (report, 2026-10-30: the title bar macOS slides down in full screen had only
-  /// the red and the grey one, so nothing there left full screen). The cause was `windowWillEnterFullScreen` missing the
+  /// The system's green button again: without it the title bar macOS slides down in full screen has only the red and
+  /// the grey one, so nothing there leaves full screen. The cause was `windowWillEnterFullScreen` missing the
   /// button while a fig light's was in the window (`titleBarZoomButton`); this stays as a second chance.
   func windowDidEnterFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(false)

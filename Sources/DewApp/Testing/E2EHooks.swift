@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Owned by the E2E track: installs the in-app E2E runner when `--e2e=<suite>` is passed.
+/// Installs the in-app E2E runner when `--e2e=<suite>` is passed.
 ///
 ///   --e2e=<spec>            suites to run: "selftest", "engine", "ui", "perf", "all", "engine,selftest",
 ///                           "engine/popup*" (glob on test names), or "list" (writes catalog.json and exits)

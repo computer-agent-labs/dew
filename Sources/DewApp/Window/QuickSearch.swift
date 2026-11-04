@@ -3,10 +3,10 @@ import Carbon.HIToolbox
 import DewCore
 import SwiftUI
 
-/// ⌥⌘N from any other app (2026-10-28; Arc's Little Arc): Lazy Search alone, floating over that app
+/// ⌥⌘N from any other app: Lazy Search alone, floating over that app
 /// (`QuickSearchPanel`). A system hot key, registered only while Dew isn't the active app: inside Dew
 /// ⌥⌘N stays New Window, the command system's. Its keys are the "Search from any app" command's (remappable), and
-/// Preferences › Shortcuts turns it off (2026-10-29; `ShortcutStore.searchFromAnyAppShortcut`), read each time
+/// Preferences › Shortcuts turns it off (`ShortcutStore.searchFromAnyAppShortcut`), read each time
 /// Dew leaves the front. Not in test runs: the test app would take the key from the Dew running next to it.
 @MainActor
 final class QuickSearchHotKey {
@@ -86,19 +86,19 @@ private func quickSearchHotKeyHandler(_ call: EventHandlerCallRef?, _ event: Eve
   return noErr
 }
 
-/// ⌥⌘N's bar (as Arc's Little Arc search): Lazy Search alone in a floating panel at the screen's
-/// top-right corner (where Arc shows it), over the app in front, Dew's windows left where they are (the panel takes the keyboard without activating the app). What's picked
-/// opens in a mini-window, as a link from another app (`LazySearchRequest.opensInMiniWindow`); Esc, ⌘W or a click
-/// elsewhere closes it with nothing opened.
+/// ⌥⌘N's bar: Lazy Search alone in a floating panel at the screen's top-right corner, over the
+/// app in front, Dew's windows left where they are (the panel takes the keyboard without activating the app). What's
+/// picked opens in a mini-window, as a link from another app (`LazySearchRequest.opensInMiniWindow`); Esc, ⌘W or a
+/// click elsewhere closes it with nothing opened.
 ///
 /// The panel is the bar's size and its shadow's (`glassPanelShadow`, the one for glass panels), following the bar as
-/// its rows change (the shadow was cut off in a straight line by a panel of a fixed size, too
-/// small for a long list, bigger than the bar otherwise).
+/// its rows change: a panel of a fixed size cuts the shadow off in a straight line, too small for a long list, bigger
+/// than the bar otherwise.
 @MainActor
 final class QuickSearchPanel {
-  /// The bar's width: Arc's Little Arc search is about this wide (2026-10-29), narrower than the main window's.
+  /// The bar's width, narrower than the main window's.
   static let barWidth: CGFloat = 560
-  /// The bar's distance from the screen's top-right corner (below the menu bar), where Arc shows its search.
+  /// The bar's distance from the screen's top-right corner (below the menu bar).
   static let cornerInset: CGFloat = 12
   /// The bar's field row: the least it is.
   static let fieldHeight: CGFloat = 60
@@ -116,8 +116,8 @@ final class QuickSearchPanel {
 
   var isShown: Bool { panel?.isVisible == true }
   var window: NSWindow? { panel }
-  /// The display the bar was last shown on, while it's still connected: what's picked in it opens there
-  /// (2026-10-30), though the panel is gone by then.
+  /// The display the bar was last shown on, while it's still connected: what's picked in it opens there, though the
+  /// panel is gone by then.
   var screen: NSScreen? {
     guard let shownOn else { return nil }
     return NSScreen.screens.first { MiniWindowRegistry.isOn(shownOn, $0) }

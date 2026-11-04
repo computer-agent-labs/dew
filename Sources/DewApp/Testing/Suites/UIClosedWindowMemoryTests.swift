@@ -12,8 +12,8 @@ extension UISuites {
       try await ClosedWindowMemory.run(ctx, settle: [0, 15])
     }
 
-    // editors in about:blank / about:srcdoc iframes (CKEditor 4, older TinyMCE) never reported text
-    // that came without a key, so a draft pasted there was freed 10 s after its window closed.
+    // Editors in about:blank / about:srcdoc iframes (CKEditor 4, older TinyMCE) never reported text that came without
+    // a key, so a draft pasted there was freed 10 s after its window closed.
     s.test("windows: text pasted from the Edit menu into a srcdoc iframe's field keeps its page when its window closes",
            timeout: 90, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       try await ClosedWindowMemory.pasteIntoFrameKeepsPage(ctx)
@@ -124,8 +124,8 @@ enum ClosedWindowMemory {
     let windows = try ctx.unwrap(app.services.windows, "windows")
     for other in windows.open where other !== app { other.window?.close() }
     try await ctx.waitUntil("one window", timeout: 5) { windows.open.count == 1 }
-    // The app's memory passes stay out of the way: past its budget (a third of the Mac's memory, which 4 windows of the
-    // a real profile's pages can reach) a pass frees hidden pages too, closed windows' ones within their grace period.
+    // The app's memory passes stay out of the way: past its budget (a third of the Mac's memory, which 4 windows of a
+    // large profile's pages can reach) a pass frees hidden pages too, closed windows' ones within their grace period.
     app.runtime.automaticPressureRelief = false
     ctx.onCleanup { app.runtime.automaticPressureRelief = true }
     let ownProfile = E2EPrivacy.enabled
@@ -500,7 +500,7 @@ final class ClosedWindowCleanup {
 }
 
 /// The closed-window change walked through like a person, with captures at each step (explicit only). On a
-/// real profile the captures need `--extra --e2e-private-captures` and stay on that Mac:
+/// real profile the captures need `--extra --e2e-private-captures` and stay on that person's Macs:
 /// `scripts/run-e2e.sh walkthrough-closed-windows --profile <snapshot> --extra --e2e-private-captures`.
 final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
   static let youTubeVideo = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"

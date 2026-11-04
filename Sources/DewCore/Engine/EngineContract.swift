@@ -643,8 +643,7 @@ public enum ExtensionPopupPresentation: Sendable {
   /// Dew-docked presentation (right panel / centered card): the engine returns a handle hosting the popup page.
   case hosted
   /// Chrome's native action bubble, anchored at a screen point (correct activeTab semantics).
-  /// NOTE: CDP Extensions.triggerAction crashed the browser; engines must throw
-  /// until a safe path is proven.
+  /// NOTE: CDP Extensions.triggerAction crashed the browser when tried; engines must throw until a safe path is proven.
   case native(anchorInScreen: NSPoint)
 }
 

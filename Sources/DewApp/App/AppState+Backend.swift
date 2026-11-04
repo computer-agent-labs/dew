@@ -63,8 +63,8 @@ extension AppState {
 
   var activeDownloadCount: Int { downloads.activeEntries.count }
 
-  /// The command logs out at once, unless downloads are running: Log out opens no account's data in place, which
-  /// stops them, so it asks first and says so (2026-11-03).
+  /// The command logs out at once, unless downloads are running: Log out opens no account's data in place,
+  /// which stops them, so it asks first and says so.
   func logOutOfDew(confirmed: Bool = false) {
     guard let backend, backend.account.isSignedIn else {
       showToast(ToastRequest(title: "You're not signed in", subtitle: "Sign in from Settings › Account.", icon: "person.crop.circle"))
@@ -81,8 +81,9 @@ extension AppState {
     showToast(ToastRequest(title: "Logged out of Dew", subtitle: "Your workspaces and pages stay on this Mac.", icon: "hand.wave.fill"))
   }
 
-  /// "Reset account" (already confirmed by the command): deletes the cloud session (`POST /users/clear-sync`). The
-  /// local session is kept — this build never wipes local data from an account action.
+  /// "Reset account" (already confirmed by the command): deletes what's synced (`DELETE /v1/sync`: every record, a new
+  /// epoch). The local session is kept — this build never wipes local data from an account action; with sync
+  /// on, this Mac joins the new epoch and sends its session again.
   func resetDewAccount() {
     guard let backend, let token = backend.account.token else {
       backend?.presentSignIn?()

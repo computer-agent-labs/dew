@@ -2,13 +2,14 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Holding ⌘ alone for 0.8 s shows workspace number badges (`TimestampedModifierFlags`); when the
-/// sidebar is hidden the floating workspace switcher HUD appears instead. A workspace switch
-/// while the sidebar is hidden flashes the HUD (0.1 s → hidden after 0.6 s).
-/// Holding ⌥ alone for 0.8 s shows number badges on the applets that ⌥ + their number opens (2026-10-01;
-/// `CommandEnvironment.appletShortcutPlaces`, kept in `KeyboardModeState.appletBadgePlaces`, which also lets ⌥ + a shown
-/// number through from a page's text field). Badges stay through key presses while their modifier is still held alone
-/// (⌘1, ⌘2… or ⌥1, ⌥2… with the numbers on screen), and go when the app stops being active (a release it can't see).
+/// Holding ⌘ alone for 0.8 s shows workspace number badges (`TimestampedModifierFlags`); when the sidebar is hidden the
+/// floating workspace switcher HUD appears instead. A workspace switch while the sidebar is hidden flashes the HUD
+/// (0.1 s → hidden after 0.6 s).
+/// Holding ⌥ alone for 0.8 s shows number badges on the applets that ⌥ + their number opens
+/// (`CommandEnvironment.appletShortcutPlaces`, kept in `KeyboardModeState.appletBadgePlaces`, which also lets ⌥ + a
+/// shown number through from a page's text field). Badges stay through key presses while their modifier is still held
+/// alone (⌘1, ⌘2… or ⌥1, ⌥2… with the numbers on screen), and go when the app stops being active (a release it
+/// can't see).
 @MainActor
 final class CommandHoldMonitor {
   unowned let app: AppState

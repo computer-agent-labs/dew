@@ -239,7 +239,7 @@ final class RightPanelTests: ShellTestCase {
 
   // MARK: - Re-fitting to the window (launch, resize, side view change)
 
-  /// A side page opened at 45% of an 1800 pt window, restored into a 1020 pt one.
+  /// A reported case: a side page opened at 45% of an 1800 pt window, restored into a 1020 pt one.
   func testRestoredPanelIsFittedOnceTheWindowIsKnown() {
     testDefaults.set(810.0, forKey: "rightPanelWidth")
     testDefaults.set(true, forKey: "showRightPanel")

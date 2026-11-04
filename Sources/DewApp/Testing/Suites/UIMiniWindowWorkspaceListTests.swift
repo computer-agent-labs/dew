@@ -117,7 +117,7 @@ extension UISuites {
       ctx.expect(!list.isPrepared, "the list was let go")
     }
 
-    // Found (2026-10-30): ⌄'s "Another workspace" tip stayed up behind the list it opened.
+    // Found: ⌄'s "Another workspace" tip stayed up behind the list it opened.
     s.test("mini-window: ⌄'s tip goes when it's clicked and stays away until the pointer leaves ⌄",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()

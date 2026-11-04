@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the page's pill in the sidebar and the top bar's Stop / Reload show for a load (done when it
-/// looks done): the load's progress until the page's main content is in
+/// What the page's pill in the sidebar (Dew's loading bar) and the top bar's Stop / Reload show for a load
+/// (done when it looks done): the load's progress until the page's main content is in
 /// (`mainContentLoadedAt`: its document reached DOMContentLoaded), then done: the pill full and Reload back, while
 /// leftovers (an ad, an image that never finishes) keep loading quietly.
 ///

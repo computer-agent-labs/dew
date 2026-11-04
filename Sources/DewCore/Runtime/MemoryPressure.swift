@@ -73,7 +73,7 @@ public struct ProcessCensus: Sendable {
   }
 }
 
-/// Memory pressure (proposal B, 2026-10-27): when the Mac runs short of memory, or the app's processes
+/// Memory pressure: when the Mac runs short of memory, or the app's processes
 /// pass a budget, hidden pages are freed — first those whose own renderer processes hold the most memory (a page
 /// full of iframes from other sites has a renderer for each), so freeing one takes its whole process tree away. A page
 /// keeps its browser for what the user sees, hears or typed (`SuspensionPolicy.pressureKeepReason`), and one hidden
@@ -101,7 +101,7 @@ public enum PressureRelief {
     }
   }
 
-  /// A third of the Mac's memory (8 GB on 24 GB, 5.3 GB on 16 GB; 2026-10-27).
+  /// A third of the Mac's memory (8 GB on 24 GB, 5.3 GB on 16 GB).
   public static var budgetBytes: UInt64 { ProcessInfo.processInfo.physicalMemory / 3 }
   /// Passes free down to 85 % of the budget, so the next sample doesn't start another pass at once.
   public static func targetBytes(budget: UInt64) -> UInt64 { budget / 100 * 85 }

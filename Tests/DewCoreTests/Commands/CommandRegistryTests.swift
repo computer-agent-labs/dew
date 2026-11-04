@@ -201,7 +201,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.chrome.leftPanelShowing)
   }
 
-  /// Insert mode is gone (2026-10-23): no commands, no rows.
+  /// There's no Insert mode: no commands, no rows.
   func testNoInsertModeCommands() {
     for id: CommandID in ["enterInsertMode", "enterInsertModeInSideView", "exitInsertMode"] {
       XCTAssertNil(env.definition(id), id.rawValue)

@@ -168,8 +168,8 @@ final class ToastCenterTests: ShellTestCase {
     XCTAssertTrue(center.toasts.isEmpty)
   }
 
-  /// Regression: after an auto-dismiss with a sticky toast present, the old
-  /// handle was orphaned and a later hover could not stop it clearing a newer toast.
+  /// A regression: after an auto-dismiss with a sticky toast present, the old handle was orphaned and a
+  /// later hover could not stop it clearing a newer toast.
   func testAutoDismissHandleIsNotOrphaned_hoverStillPauses() {
     let center = makeCenter()
     center.post(makeToast(sticky: true))
@@ -260,7 +260,7 @@ final class ToastCenterTests: ShellTestCase {
   }
 
   /// The slow page's toast: "Stop" is a second action that leaves the toast to it; once updated to
-  /// "Stopped loading" (no longer sticky) it leaves on its own.
+  /// "Stopped loading" (not sticky) it leaves on its own.
   func testSecondaryActionKeepsTheToastUntilItLeavesOnItsOwn() {
     let center = makeCenter()
     let log = ShellCallLog()
@@ -307,7 +307,7 @@ final class ToastCenterTests: ShellTestCase {
     XCTAssertFalse(center.showsClearAll)
   }
 
-  /// Regression: un-hovering within 0.4 s left the capsule visible.
+  /// A regression: un-hovering within 0.4 s left the capsule visible.
   func testUnhoverBeforeRevealNeverShowsClearAll() {
     let center = makeCenter()
     center.post(makeToast())

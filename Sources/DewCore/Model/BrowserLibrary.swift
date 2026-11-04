@@ -57,7 +57,7 @@ public final class BrowserLibrary {
     }
   }
 
-  /// Applets (request, 2026-09-30): up to `maxApplets` pages pinned above a workspace's pages, one set per
+  /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace
   /// (`BrowserTab.appletLibrary`).
   public private(set) var appletSets: [AppletScope: [BrowserTab]] = [:]
@@ -68,7 +68,7 @@ public final class BrowserLibrary {
     didSet { if oldValue !== activeApplet { windowStateDidChange?() } }
   }
 
-  /// More browser windows (2026-10-23): the workspaces the windows other than the active one show. A workspace
+  /// More browser windows: the workspaces the windows other than the active one show. A workspace
   /// shows in one window only: switching to one of these brings its window forward instead (`windowStateDidChange`),
   /// and the active window keeps what it shows. Set by the app; empty with one window.
   public var otherWindowsWorkspaces: [Workspace] = []
@@ -390,7 +390,7 @@ public final class BrowserLibrary {
   // MARK: Link rules (Air Traffic)
 
   /// The rule a link from another app follows, with its workspace: the best match (`LinkRule.best`) among the rules whose
-  /// workspace is open. An archived workspace's rules are paused (2026-10-29): its links act as if they had none.
+  /// workspace is open. An archived workspace's rules are paused: its links act as if they had none.
   public func linkRule(for url: URL?) -> (rule: LinkRule, workspace: Workspace)? {
     guard let url, let rule = LinkRule.best(for: url, in: linkRules, isActive: isLinkRuleActive),
           let ws = workspaces.first(where: { $0.id == rule.workspaceID }) else { return nil }
@@ -408,7 +408,7 @@ public final class BrowserLibrary {
   }
 
   /// Adds a rule, or puts it in the place of the one with the same match and text (a site has one rule; a new one
-  /// replaces a paused one too, 2026-10-29). Returns the rule as saved.
+  /// replaces a paused one too). Returns the rule as saved.
   @discardableResult
   public func saveLinkRule(_ rule: LinkRule) -> LinkRule {
     guard !rule.isEmpty else { return rule }
@@ -449,7 +449,7 @@ public final class BrowserLibrary {
     changeLog.touchLinkRule(id)
   }
 
-  /// Takes out a workspace's rules (it's being deleted: 2026-10-29, nothing is kept) and returns them with their
+  /// Takes out a workspace's rules (it's being deleted; nothing is kept) and returns them with their
   /// places, for an undo (`insertLinkRules`).
   @discardableResult
   public func removeLinkRules(forWorkspace id: UUID) -> [(index: Int, rule: LinkRule)] {

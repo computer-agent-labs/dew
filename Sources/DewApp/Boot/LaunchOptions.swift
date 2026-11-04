@@ -30,7 +30,7 @@ struct LaunchOptions: Sendable {
   var unpackedExtensions: [URL] = []
   /// Start with an empty profile (deletes the user data directory first; only honoured with --user-data-dir).
   var resetState = false
-  /// Dew backend to use instead of the production one (E2E mock:
+  /// Dew backend to use instead of api.dewbrowser.com (E2E mock:
   /// `--dew-api=http://127.0.0.1:8765/mock-api --dew-files=http://127.0.0.1:8765/mock-files`).
   var dewAPIBase: URL?
   var dewFilesBase: URL?

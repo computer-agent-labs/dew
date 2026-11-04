@@ -1,7 +1,6 @@
 import Foundation
 
-/// New-tab setup and positioning. Tabs are plain in-memory objects with no repository;
-/// no `isApplet` and no collaboration `duplicator`.
+/// New-tab setup and positioning. Tabs are plain in-memory objects (no repository).
 @MainActor
 public struct CreateTabUseCase {
   public init() {}

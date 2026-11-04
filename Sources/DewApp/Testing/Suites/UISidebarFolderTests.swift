@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Folders (2026-10-23/24): a right-click on the list's empty space makes one; pages dragged onto it go in and
+/// Folders: a right-click on the list's empty space makes one; pages dragged onto it go in and
 /// sit on its card, indented so their icons line up with the folder's; a closed folder shows only the page shown; its ✓
 /// asks first, then marks its pages as done with one Undo. Inside a folder a divider splits it: pages dragged onto a
 /// closed one go under it; ⇧-click picks a range of pages. A folder or divider dragged by its row moves with its pages,
@@ -53,7 +53,7 @@ extension UISuites {
       ctx.expect(FolderLayout.folder(of: a) == nil, "under the folder, not in it")
       await ctx.afterDrop(d, r3, "onto the New Page row")
 
-      // 4. On its card, indented: each page's favicon is in line with the folder's icon (2026-10-24).
+      // 4. On its card, indented: each page's favicon is in line with the folder's icon.
       await ctx.sleep(0.3)
       let icon = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
       let bRow = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
@@ -157,8 +157,8 @@ extension UISuites {
       ctx.expectEqual(FolderLayout.pages(in: first).map(\.id), [pages[0].id, pages[1].id], "its pages with it, in order")
       ctx.checkTree(d, "after a folder was dragged")
 
-      // 2. Between the other folder's two pages: one level of folders, so it's a divider there, and its row shows there
-      // while it's dragged; the page under it stays loose (2026-10-30).
+      // 2. Between the other folder's two pages: one level of folders, so it's a
+      // divider there, and its row shows there while it's dragged; the page under it stays loose.
       try await ctx.dragFolder(d, w, second, onto: { d.e2eSidebarRowFrame(tabID: o[1]) }, fromTop: 0.25) {
         d.e2eDragProjection().map { $0.anchorTabID == o[1] && $0.above } ?? false
       }
@@ -220,7 +220,7 @@ extension UISuites {
       ctx.checkTree(d, "after a divider became a folder and back")
     }
 
-    // A divider's faint box (2026-10-30), and the dashed drop outline while a page or a divider is dragged in a
+    // A divider's faint box, and the dashed drop outline while a page or a divider is dragged in a
     // folder; a divider moved above another takes none of its pages.
     s.test("folders: a divider's box, and the drop outline while dragging in a folder", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
@@ -279,7 +279,7 @@ extension UISuites {
       }
       try await ctx.waitUntil("the folder below the page", timeout: 3) { shown() == [o[2], "Work"] }
 
-      // 3. Back in Main: at the folder's end, and the folder stays where it was moved (it used to jump back up).
+      // 3. Back in Main: at the folder's end, and the folder stays where it was moved.
       app.actions.toggleTabInSideView(pages[0])
       try await ctx.waitUntil("a back in Main", timeout: 3) { !pages[0].displayInSideView }
       ctx.expectEqual(shown(), [o[2], "Work"], "the folder stays below the page")

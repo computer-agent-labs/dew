@@ -1,12 +1,12 @@
 import Foundation
 
-/// What a page row's pill shows and whether it's embossed like an
-/// applet tile, worked out in one place.
+/// What a page row's pill shows and whether it's embossed like an applet
+/// tile, worked out in one place.
 /// - In the current workspace: the active page (and the drag placeholder) in the section's tint, a hovered page in the
 ///   hover fill (two thirds of the tint), the other page in a pane (the main page unless an applet is shown over it, or
 ///   the side page) in grey.
 /// - In another workspace's list: a hovered page in the tint, its active page in grey.
-/// - Embossed: the active page, and in the current workspace a hovered page (lifted under the pointer; 2026-11-02)
+/// - Embossed: the active page, and in the current workspace a hovered page (lifted under the pointer)
 ///   and the other page on screen: the main page, or the side page while the split screen shows it (with the split
 ///   screen closed it keeps its grey, flat). Never the drag placeholder.
 public struct TabRowPill: Equatable, Sendable {

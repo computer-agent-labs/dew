@@ -414,7 +414,7 @@ final class PageComebackTests: XCTestCase {
     XCTAssertEqual(page.liveState.comeback?.phase, .live)
   }
 
-  // MARK: Follow-up cases
+  // MARK: Memory, profiles and the hand-over
 
   /// The bytes have one owner; a comeback waiting with a picture the budget lets go goes with it.
   func testAWaitingComebackHoldsNoBytesAndGoesWhenItsPictureIsLetGo() async {
@@ -621,7 +621,7 @@ final class PageComebackTests: XCTestCase {
     XCTAssertEqual(mock(page).pictureCaptures, 2)
   }
 
-  // MARK: Follow-up cases
+  // MARK: Covered windows and late pictures
 
   /// A page whose window can't draw it (covered, minimised, another Space) gets no capture attempt; a failed one isn't
   /// tried again on a timer, only after a real change.
@@ -712,6 +712,7 @@ final class PageComebackTests: XCTestCase {
     XCTAssertEqual(mock(page).pictureCaptures, captures + 1, "looked at again once it ended")
   }
 
+  // MARK: Retries and the page's own card
 
   /// Refused because Chromium still holds the page's previous request: not a failure; the look stays due and a later
   /// attempt captures it.

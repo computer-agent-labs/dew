@@ -4,7 +4,6 @@ import Observation
 
 /// Right panel (split screen / side views) state.
 ///
-
 /// - Width: min 200, initial 400, max = window width × `sideViewType.maxFraction`; anything below 200
 ///   becomes 0 (closed). `showing` is `width ≥ 200`. An open panel is re-fitted to the window at launch, on
 ///   resize and when the side view changes (`fitToWindow()`).

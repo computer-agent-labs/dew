@@ -1,11 +1,10 @@
 import DewCore
 import SwiftUI
 
-/// The sidebar footer's sync button (its text is
-/// the tooltip): "Last save: 3 min. ago", "Saving…" with the arrows turning while syncing (upload or download),
-/// "Auto-sync off", and the hover text "Click to save session to Cloud" while auto-sync is on. A click opens
-/// Auto-sync preferences while auto-sync is off or signed out of Dew (it asks to sign in when turned on), else
-/// syncs now.
+/// The sidebar footer's sync button (its text is the tooltip):
+/// "Last save: 3 min. ago", "Saving…" with the arrows turning while syncing (upload or download), "Auto-sync off", and
+/// the hover text "Click to save session to Cloud" while auto-sync is on. A click opens Auto-sync preferences
+/// while auto-sync is off or signed out of Dew (it asks to sign in when turned on), else syncs now.
 struct LastSyncView: View {
   @Environment(AppState.self) private var app
   /// The 0.4 s "Saving…" ticks rest while the sidebar is hidden past the window's edge.

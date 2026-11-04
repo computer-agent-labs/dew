@@ -68,7 +68,7 @@ final class ExternalLinkPlanTests: XCTestCase {
   func testContainsAndIsExactly() {
     let contains = LinkRule(text: "GitHub.com", workspaceID: work.id)
     XCTAssertTrue(contains.matches(URL(string: "https://gist.github.com/sam/abc")!))
-    XCTAssertTrue(contains.matches(URL(string: "https://www.google.com/search?q=github.com")!), "Arc's contains, as decided")
+    XCTAssertTrue(contains.matches(URL(string: "https://www.google.com/search?q=github.com")!), "contains, as decided")
     XCTAssertFalse(contains.matches(URL(string: "https://gitlab.com")!))
     XCTAssertFalse(contains.matches(URL(string: "mailto:sam@github.com")!), "web links only")
     let exactly = LinkRule(match: .exactly, text: "mail.google.com/mail/u/0", workspaceID: home.id)
@@ -188,7 +188,7 @@ final class ExternalLinkPlanTests: XCTestCase {
   }
 }
 
-/// Rules follow their workspace's life (2026-10-29): deleting it deletes them (Undo brings them back), and the
+/// Rules follow their workspace's life: deleting it deletes them (Undo brings them back), and the
 /// group move offers a profile's other workspaces' rules to a workspace put on it.
 @MainActor
 final class LinkRuleActionsTests: XCTestCase {

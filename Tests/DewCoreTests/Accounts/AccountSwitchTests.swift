@@ -142,7 +142,7 @@ final class AccountSwitchTests: XCTestCase {
     XCTAssertTrue(scoped.extensions.installed.isEmpty)
   }
 
-  // MARK: Downloads in progress
+  // MARK: Downloads in progress (logging out mentions them)
 
   func testLogOutSaysTheDownloadsInProgressWillStopOnlyWhenThereAreAny() {
     let none = AlertCatalogue.logOut(activeDownloads: 0, logOut: {}, cancel: {})

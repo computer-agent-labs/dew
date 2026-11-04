@@ -1,8 +1,9 @@
 import Foundation
 
-/// Copy of the native error page shown instead of a failed page, keyed by Chromium net error codes.
+/// Copy of the native error page shown instead of a failed page, keyed by
+/// Chromium net error codes.
 ///
-/// The random emoji / "myth" word is picked once per failed load: `seed` fixes it so the page
+/// The random emoji / "myth" word is picked once per failed load: `seed` makes that pick, so the page
 /// keeps its look across re-renders (the view stores one seed per error).
 public struct ErrorPageContent: Equatable, Sendable {
   /// The single button under the text (raw values are the button titles).

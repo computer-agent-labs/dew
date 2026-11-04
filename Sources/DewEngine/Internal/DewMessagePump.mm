@@ -37,9 +37,9 @@ std::atomic<uint64_t> g_schedule_count{0};
 double g_last_schedule = 0;
 
 // Upper bound between pump iterations (cefclient's MainMessageLoopExternalPump uses the same 30 Hz bound).
-// It used to be 1 s, and the timer handler re-armed it unconditionally after each DoWork — cancelling delayed
-// work Chromium had just scheduled during that DoWork, so delayed tasks waited up to 1 s (slow closes/loads under
-// load, "pages stop loading after stress", ~1.3 s background-tab creation).
+// A 1 s bound, with the timer handler re-arming it unconditionally after each DoWork, cancelled delayed work
+// Chromium had just scheduled during that DoWork, so delayed tasks waited up to 1 s (slow closes/loads under
+// load, pages that stop loading after stress, ~1.3 s background-tab creation).
 constexpr int64_t kWatchdogMs = 1000 / 30;
 bool g_timer_pending = false;  // main thread only
 

@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 import os
 
-/// Each Dew account's data on a Mac in a folder of its own.
+/// Each Dew account's data on a Mac in a folder of its own: one account's workspaces never live
+/// alongside another account's.
 ///
 /// The Mac's data root (`~/Library/Application Support/Dew`, or `--user-data-dir`) keeps what is the Mac's:
 /// the profile lock, the session token's file (automated runs) and `Accounts/`. `Accounts/<folder>/` is one account's
@@ -593,8 +594,8 @@ extension AccountDataFolders.Folder {
   }
 }
 
-/// The Mac's own settings, whoever is signed in: what stays in the Mac's domain once
-/// the data from before accounts took the rest.
+/// The Mac's own settings, whoever is signed in: what stays in the Mac's domain once the data from before accounts took
+/// the rest.
 public enum MachineSettings {
   /// The sign-in, the device id, the first-launch intro, what's new, crash records, a pending browser import, and the
   /// system's and Sparkle's.

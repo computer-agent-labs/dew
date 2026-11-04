@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Applets (request, 2026-09-30): pages pinned above a workspace's pages, one set
+/// Applets: pages pinned above a workspace's pages, one set
 /// for the workspaces on the shared profile and one per workspace with its own profile, one live page per applet.
 extension UISuites {
   func addAppletsTests(_ s: E2ESuite) {
@@ -53,8 +53,8 @@ extension UISuites {
       try await ctx.waitUntil("⌘D closes it the same way", timeout: 5) { ctx.isDisplayed(d, w, a) }
       ctx.expect(page.isApplet && page.liveState.hasBrowser, "still pinned and running after ⌘D")
       ctx.expectEqual(ctx.order(d, tree.ws), originalOrder.filter { $0 != b }, "nothing was marked as done")
-      // The page that was shown before the applet: clicking its row goes back to it (found 09-30: the click was taken
-      // as "focus the shown page" and the applet stayed).
+      // The page that was shown before the applet: clicking its row goes back to it (found 09-30: the click was
+      // taken as "focus the shown page" and the applet stayed).
       await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
       try await ctx.waitUntil("the applet shows", timeout: 5) { ctx.isDisplayed(d, w, b) }
       ctx.expect(app.library.tab(withID: UUID(uuidString: a)!)?.isPrimary == true, "a is still the page underneath")
@@ -489,7 +489,7 @@ extension UISuites {
         await gesture.move(to: NSPoint(x: frame.midX, y: frame.midY), duration: 0.4)
         await gesture.hover(0.1)
         ctx.expectEqual(adapter.dragHoveredTarget(), "applets", "the applets are the drop target")
-        ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "the only one: no slot in the list (2026-10-07)",
+        ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "the only one: no slot in the list",
                    String(describing: d.e2eDragProjection()))
         _ = ctx.capture(w, "applets-drop-target-\(name)")
         await gesture.release()
@@ -509,7 +509,7 @@ extension UISuites {
       if app.library.applets(for: app.currentWorkspace).count == 1 {
         ctx.expect(E2EViewFrames.frame("applets.slot.0", in: w) != nil, "one applet: the \"+\" at the row's end")
       }
-      // Applets: one drop zone around the whole set, so the page drops onto a tile too (2026-10-14).
+      // Applets: one drop zone around the whole set, so the page drops onto a tile too.
       try await drop("b", onto: {
         E2EViewFrames.frame("applets.dropZone", in: w).flatMap { _ in E2EViewFrames.frame("applets.tile.0", in: w) }
       }, "the drop zone around the set")

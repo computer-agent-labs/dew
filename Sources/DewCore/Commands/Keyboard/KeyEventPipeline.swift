@@ -94,7 +94,7 @@ public final class KeyEventPipeline {
     if snapshot.responder == .devTools { return .passThrough }
 
     // 6b. The applets' ⌥ number badges are on screen (⌥ held alone 0.8 s): ⌥ + a shown number opens that applet, also
-    // from a page's text field, where a quick ⌥ + number types its character (2026-10-01). The state is checked
+    // from a page's text field, where a quick ⌥ + number types its character. The state is checked
     // again: a native field, a modal, a popup or a mini-window can have come up while ⌥ was held, or the sidebar gone.
     if flags == .option, !keyboard.appletBadgePlaces.isEmpty, let character = keyCharacter, env.appletShortcutsAllowed(snapshot),
        let place = keyboard.appletBadgePlaces.first(where: { env.shortcuts.appMapping[.goToApplet($0)]?.first?.key.character == character }) {
@@ -116,7 +116,7 @@ public final class KeyEventPipeline {
         env.modals.clickOut(keyboardShortcut: true)
         return consumed(event)
       }
-      // Esc closes a Peek (as Arc's), but first leaves a field of its page being typed in (below).
+      // Esc closes a Peek, but first leaves a field of its page being typed in (below).
       if context.popupModalIsPeek, let popupID = context.popupModalTabID, flags.isEmpty,
          !(snapshot.isWebContent && snapshot.editableFocused) {
         context.handlePopup(popupID, action: .close)

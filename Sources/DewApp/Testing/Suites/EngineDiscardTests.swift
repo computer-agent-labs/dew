@@ -183,8 +183,8 @@ extension EngineSuites {
       ctx.expect(error == nil && (result ?? "").contains("42"), "CDP on the page's session", "\(result ?? "") \(error ?? "")")
     }
 
-    // Chrome's own discards (an extension's chrome.tabs.discard) bypassed Dew's choice and its
-    // visibility check, which could leave a shown page blank. Patch 0009 turns them off (--embedder-page-discards).
+    // Chrome's own discards (an extension's chrome.tabs.discard) would bypass Dew's choice and its visibility check,
+    // which could leave a shown page blank. Patch 0009 turns them off (--embedder-page-discards).
     s.test("discard: an extension's chrome.tabs.discard is refused, for a shown and for a hidden page", requires: web) { ctx in
       try ctx.requirePageDiscard()
       _ = try? await ctx.probeExtension()
@@ -260,7 +260,7 @@ extension EngineSuites {
       }
     }
 
-    // a page that had failed to load kept its error over the page that loaded when shown again.
+    // A page that had failed to load must not keep its error over the page that loaded when it's shown again.
     s.test("discard: a page that failed to load, freed and shown once its server answers, loads without the old error",
            requires: web) { ctx in
       try ctx.requirePageDiscard()
@@ -282,7 +282,7 @@ extension EngineSuites {
       br.handle.activate()
       try await ctx.waitForOwnSiteLoad(br, page)
       ctx.expect(br.state.lastError == nil, "the old error is gone", br.state.lastError.map { "\($0.code)" } ?? "")
-      // the old error going must not read as a load that ended (TabRuntime's onDocumentLoaded) before the
+      // The old error going must not read as a load that ended (TabRuntime's onDocumentLoaded) before the
       // page loads again: no report of "not freed, not loading, no error" before the first one that's loading.
       let reports = br.probe.stateEvents.dropFirst(shownAt)
       let loadingAt = reports.firstIndex { $0.state.isLoading } ?? reports.endIndex

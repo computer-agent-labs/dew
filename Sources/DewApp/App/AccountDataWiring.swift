@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// Which account's data this launch opens (`AccountData`), chosen before the engine
-/// starts: the engine's profile, the database and every other account file live in that folder.
+/// Which account's data this launch opens (`AccountData`), chosen before the engine starts: the engine's profile, the
+/// database and every other account file live in that folder.
 @MainActor
 enum AccountDataWiring {
   /// Each account has its own data, except in automated runs (E2E, UI scenarios, perf: their throwaway profile is the

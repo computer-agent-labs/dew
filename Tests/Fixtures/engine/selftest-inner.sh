@@ -7,7 +7,7 @@ APP="${SELFTEST_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}"
 source "$ROOT/scripts/e2e-background.sh"
 GPU=(--in-process-gpu)
 [[ "${SELFTEST_NO_INPROC_GPU:-0}" == "1" ]] && GPU=()
-# SELFTEST_ENV="A=1 B=2": environment for the app (e.g. DEW_ENGINE_TOOLBAR=1 to compare).
+# SELFTEST_ENV="A=1 B=2": environment for the app (e.g. DEW_ENGINE_TOOLBAR=1).
 ENVARGS=()
 for kv in ${=SELFTEST_ENV:-}; do ENVARGS+=(--env "$kv"); done
 # This checkout's fixtures, not the ones where the app was built (its default): an app built elsewhere (SELFTEST_APP,

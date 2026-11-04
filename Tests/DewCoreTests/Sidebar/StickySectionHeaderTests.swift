@@ -2,7 +2,7 @@ import CoreGraphics
 import XCTest
 @testable import DewCore
 
-/// Section labels stay on the top edge of their part of the list (2026-10-16).
+/// Section labels stay on the top edge of their part of the list.
 final class StickySectionHeaderTests: XCTestCase {
   /// Shared's label at 0, Main's at 34 + 3 pages + its drop area = 234 (34 pt labels).
   private let headers: [(index: Int, top: CGFloat)] = [(0, 0), (5, 234)]

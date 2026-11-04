@@ -55,7 +55,7 @@ public final class ExtensionsModel {
   public var newlyInstalledID: String?
   /// Scope chosen in the install prompt, applied when the extension shows up in `installed`.
   @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
-  /// Apply workspace scoping to Chrome's enable state (faithful mapping).
+  /// Apply workspace scoping to Chrome's enable state (a faithful mapping).
   @ObservationIgnored public var mapsWorkspaceScopeToChrome = true
   /// Called after every settings change (scope, pins, defaults) — e.g. to re-sync separate-cookies workspaces.
   @ObservationIgnored public var onSettingsChange: (@MainActor () -> Void)?

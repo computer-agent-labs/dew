@@ -1,10 +1,10 @@
 import AppKit
 import DewCore
 
-/// Page icons across a relaunch (found 2026-10-01: after a restart the Slack applet's icon only showed once it was
-/// opened). Phase 1 (persist-write) loads a page that draws its icon (a
-/// `data:` URL, as Slack does) and pins it as an applet, and a page whose icon only its own session can fetch (it needs
-/// the page's cookie); phase 2 (persist-verify) checks that both icons are there before their pages load.
+/// Page icons across a relaunch (after a restart an applet's icon, such as Slack's, shows before it's opened). Phase 1
+/// (persist-write) loads a page that draws its icon (a `data:`
+/// URL, as Slack does) and pins it as an applet, and a page whose icon only its own session can fetch (it needs the
+/// page's cookie); phase 2 (persist-verify) checks that both icons are there before their pages load.
 ///
 /// Neither sends input (pages are shown through the app's actions), so both run in background mode.
 extension UISuites {

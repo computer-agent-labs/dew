@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Minimal repros for engine/UI triage (e.g. after the 500-tab stress, new tabs never load).
+/// Minimal repros for engine/UI triage : after a 500-tab stress, new tabs must still load.
 /// Each test grows one dimension until a NEW page fails to load or answer JS, and reports the threshold.
 final class ReproSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {

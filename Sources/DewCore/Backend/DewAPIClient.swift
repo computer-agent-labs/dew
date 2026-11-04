@@ -116,7 +116,7 @@ public struct DewAPIClient: Sendable {
     }
   }
 
-  private func callTransport<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+  func callTransport<T: Sendable>(_ body: () async throws -> T) async throws -> T {
     do { return try await body() } catch { throw DewAPIError.from(error) }
   }
 

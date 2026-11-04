@@ -359,7 +359,7 @@ final class ItemRowWritesTests: XCTestCase {
   }
 }
 
-/// Edge cases of the item tables: one row per site in memory, a host that is only "www.", dividers' own
+/// The item tables' edge cases: one row per site in memory, a host that is only "www.", dividers' own
 /// places, and rows loading leaves out.
 @MainActor
 final class ItemRowEdgeTests: XCTestCase {
@@ -454,7 +454,7 @@ final class ItemRowEdgeTests: XCTestCase {
     XCTAssertEqual(left.1, 6, "the applets past six and the gone profile's")
   }
 
-  // More edge cases.
+  // More edge-case probes of the item tables.
 
   /// An applet id written in lowercase in the old JSON: valid and shown, so kept, with its row's id written as saving
   /// writes it.
