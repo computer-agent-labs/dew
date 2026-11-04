@@ -413,10 +413,18 @@ class App : public CefApp, public CefBrowserProcessHandler {
     return Client::DefaultClient();
   }
 
+  // Dew opened again on the same profile (a second process, e.g. `open -n`): the running one comes forward, as Chrome
+  // does, but through the app's rules (AppActivation), and not when the new process was asked to stay behind
+  // (`--background` from `dew`, `--no-activate` for dev instances, background test runs).
   bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line,
                                    const CefString& current_directory) override {
+    const bool behind = command_line->HasSwitch("background") || command_line->HasSwitch("no-activate") ||
+                        command_line->HasSwitch("e2e-background");
     dispatch_async(dispatch_get_main_queue(), ^{
-      [NSApp activateIgnoringOtherApps:YES];
+      Log("opened again on this profile%s", behind ? ": stays behind (asked to)" : "");
+      if (!behind) {
+        DewActivateApp();
+      }
     });
     return true;
   }
@@ -627,6 +635,26 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 
 + (DewEngineCore*)sharedIfStarted {
   return g_engine;
+}
+
+static BOOL (^g_appMayActivate)(void);
+static void (^g_activateApp)(void);
+
+BOOL DewAppMayActivate(void) {
+  return g_appMayActivate ? g_appMayActivate() : YES;
+}
+
+void DewActivateApp(void) {
+  if (g_activateApp) {
+    g_activateApp();
+  } else {
+    [NSApp activateIgnoringOtherApps:YES];
+  }
+}
+
++ (void)setAppActivationPolicyMayActivate:(BOOL (^)(void))mayActivate activate:(void (^)(void))activate {
+  g_appMayActivate = [mayActivate copy];
+  g_activateApp = [activate copy];
 }
 
 + (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous {
@@ -1579,6 +1607,8 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 // Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
 // with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
 // install flow runs (its confirmation dialog is accepted by the engine, see DewBrowser -acceptChromeInstallDialog).
+// Once Chrome's call answers (after its dialog, or refusing before showing one) the page says so (`__dew.installEnded`),
+// so the engine stops waiting for a dialog that isn't coming.
 // A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
 // installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the
 // store never reports "incognito" (it would hide "Add to Chrome").
@@ -1594,8 +1624,10 @@ static NSString* const kWebStoreInterceptScript =
      "Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;"
      "  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');"
      "  if (ok === 'handled') { handled.add(p.args[0] && p.args[0].id); if (cb) cb('success'); p.resolve('success'); }"
-     "  else if (ok) { try { const r = orig.apply(wp, p.args); if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }"
-     "    catch (e) { p.reject(e); } }"
+     "  else if (ok) { const ended = (o) => { try { window.dew.postMessage('__dew.installEnded', String(o)); } catch (e) {} };"
+     "    try { const r = orig.apply(wp, p.args);"
+     "      if (r && typeof r.then === 'function') r.then(v => { ended(v); p.resolve(v); }, e => { ended('error'); p.reject(e); }); else p.resolve(r); }"
+     "    catch (e) { ended('error'); p.reject(e); } }"
      "  else if (cb) { cb('user_cancelled'); p.resolve(); } else { p.reject(new Error('User cancelled install')); }"
      "  return true; } });"
      "if (typeof wp.completeInstall === 'function') { const complete = wp.completeInstall;"

@@ -1370,8 +1370,14 @@ extension SelfTestRunner {
     // The label on its own (the click above takes either): a change in the store's markup shows here, not as a broken install.
     let label = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).find(t => /^Add to /.test(t)) || ''")
     check("webstore-label-says-dew", label == "\"Add to Dew\"", "label=\(label ?? "nil")")
-    let click1 = await eval(tab.handle, clickJS, gesture: true)
-    let got1 = await waitUntil(15) { !requests.isEmpty }
+    // The store's button can be there before its handler is: click again until it asks (at most 3 times). A slow
+    // handler can then ask twice: the first request is the one answered, the others are declined.
+    var click1: String?
+    var got1 = false
+    for _ in 0..<3 where !got1 {
+      click1 = await eval(tab.handle, clickJS, gesture: true)
+      got1 = await waitUntil(6) { !requests.isEmpty }
+    }
     let r1 = requests.first
     check("webstore-install-request", got1 && r1?.extensionID == uBOL && !(r1?.permissions.isEmpty ?? true) && (r1?.iconPNG?.count ?? 0) > 100,
           "button=\(hasButton ?? "nil") click=\(click1 ?? "nil") id=\(r1?.extensionID ?? "nil") name=\(r1?.name ?? "nil") perms=\(r1?.permissions ?? []) icon=\(r1?.iconPNG?.count ?? 0)")
@@ -1379,29 +1385,112 @@ extension SelfTestRunner {
     // Decline: nothing installs, the page's button comes back.
     r1.respond(install: false)
     await sleepSeconds(2)
+    for extra in requests.dropFirst() { extra.respond(install: false) }
     let notInstalled = !ext.installed.contains { $0.id == uBOL }
     let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
     check("webstore-decline", notInstalled && hasButtonAgain == "true", "installed=\(!notInstalled) button=\(hasButtonAgain ?? "nil")")
     // Approve: Chrome downloads and installs; the engine accepts Chrome's own dialog.
     let t0 = Date()
+    let base2 = requests.count
     let click2 = await eval(tab.handle, clickJS, gesture: true)
-    let got2 = await waitUntil(15) { requests.count >= 2 }
-    requests.last?.respond(install: true)
+    let got2 = await waitUntil(15) { requests.count > base2 }
+    let activation = await ActivationWatch.start()
+    if got2 { requests[base2].respond(install: true) }
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
+    for extra in requests.dropFirst(base2 + 1) { extra.respond(install: false) }
+    await sleepSeconds(1)
+    activation.stop()
+    // Approving in Dew's prompt must not bring a Dew in the background forward: Chrome's dialog for a page in Dew's
+    // window is a window of its own, and Chromium activated the app to show it.
+    checkActivation("webstore-install", activation)
     metrics["webstore.installMs"] = Date().timeIntervalSince(t0) * 1000
     let info = ext.installed.first { $0.id == uBOL }
     let d = DewEngineBootstrap.diagnostics(tab.handle)
     let strayDialogs = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
+    // Nearly invisible and click-through until pressed: a click at its place goes to what's behind.
+    check("webstore-install-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
+          "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?") dialog=\(d["lastInstallDialogResult"] ?? "?")")
     check("webstore-install", got2 && installed && info?.isEnabled == true && (info?.iconPNG?.count ?? 0) > 100,
           "click=\(click2 ?? "nil") installed=\(installed) info=\(info.map { "\($0.name)@\($0.version) en=\($0.isEnabled) icon=\($0.iconPNG?.count ?? 0)" } ?? "nil") dialog=\(d["lastInstallDialogResult"] ?? "?") stray=\(strayDialogs.map { $0.className }) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
     await sleepSeconds(1.5)
     let alive = await eval(tab.handle, "document.readyState")
     check("webstore-no-crash", alive != nil && !tab.handle.state.isCrashed, "readyState=\(alive ?? "nil") key=\(NSApp.keyWindow?.className ?? "nil")")
     _ = capture("webstore-installed")
+    var gone = !installed
     if installed {
       try? await ext.uninstall(uBOL)
-      let gone = await waitUntil(6) { !ext.installed.contains { $0.id == uBOL } }
+      gone = await waitUntil(6) { !ext.installed.contains { $0.id == uBOL } }
       check("webstore-uninstall", gone, "")
+    }
+    guard gone else { return }
+    await installFromStorePageBehind(uBOL, profile: .shared, prefix: "webstore")
+    if ext.installed.contains(where: { $0.id == uBOL }) { try? await ext.uninstall(uBOL) }
+  }
+
+  /// "Add to Dew" on a store page behind another (`dew open --background`, then `dew click --tab`): the page has no
+  /// window, so Chrome's dialog is a sheet of the page's own Chrome window (the ghost), and Chrome kept it hidden while
+  /// that window was off screen: never accepted, the store's button spinning, the dialog shown whenever the page was.
+  /// Checks the install completes unattended, the dialog never shows, the app isn't activated, and the page's Chrome
+  /// window goes back off screen.
+  func installFromStorePageBehind(_ id: String, profile: ProfileKind, prefix: String) async {
+    let ext = engine.extensions
+    var requests: [any ExtensionInstallRequest] = []
+    ext.onInstallRequest = { requests.append($0) }
+    defer { ext.onInstallRequest = nil }
+    let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(id)")!, profile: profile, select: false)
+    defer { tab.handle.close(force: true) }
+    let loaded = await waitLoaded(tab.handle, timeout: 30)
+    _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
+                       equals: "true", timeout: 15)
+    _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
+    // As `dew click --tab` does for a page behind another (DewCommands.wake): a hidden page's store doesn't act on a
+    // click; focus emulation makes it visible to itself without giving it a window.
+    _ = try? await tab.handle.devToolsMethod("Emulation.setFocusEmulationEnabled", params: ["enabled": true])
+    _ = await evalWait(tab.handle, "document.hidden", equals: "false", timeout: 3)
+    var click: String?
+    var asked = false
+    for _ in 0..<3 where !asked {
+      click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+      asked = await waitUntil(6) { !requests.isEmpty }
+    }
+    let inWindow = tab.handle.view.window != nil
+    let activation = await ActivationWatch.start()
+    var shown: [String] = []
+    let t0 = Date()
+    requests.first?.respond(install: true)
+    for extra in requests.dropFirst() { extra.respond(install: false) }  // a slow handler asked twice
+    let installed = await waitUntil(60) {
+      for w in NSApp.windows where w.isVisible && w.alphaValue > 0.05 && w.className.contains("NativeWidgetMacNSWindow") {
+        let d = "\(w.className) \(Int(w.frame.width))x\(Int(w.frame.height)) alpha=\(w.alphaValue)"
+        if !shown.contains(d) { shown.append(d) }
+      }
+      return ext.installed.contains { $0.id == id }
+    }
+    metrics["\(prefix).behindInstallMs"] = Date().timeIntervalSince(t0) * 1000
+    await sleepSeconds(1.5)
+    activation.stop()
+    let d = DewEngineBootstrap.diagnostics(tab.handle)
+    let button = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(t => /Dew|Chrome/.test(t)).join('|')")
+    check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed && "\(d["lastInstallDialogResult"] ?? "")" == "accepted",
+          "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) dialog=\(d["lastInstallDialogResult"] ?? "?") button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty, "shown=\(shown)")
+    check("\(prefix)-page-behind-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
+          "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?")")
+    let ghostOff = await waitUntil(3) { DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] as? Bool == false }
+    check("\(prefix)-page-behind-chrome-window-back-off-screen", ghostOff, "ghostWindowVisible=\(DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] ?? "?")")
+    checkActivation("\(prefix)-page-behind", activation)
+  }
+
+  /// Dew in the background (the default): approving didn't bring it forward. With SELFTEST_WEBSTORE_FRONT=1, Dew in
+  /// front: it stayed there.
+  func checkActivation(_ prefix: String, _ watch: ActivationWatch) {
+    if watch.inFront {
+      check("\(prefix)-with-dew-in-front", watch.wasActive && watch.activeAtEnd, "active before=\(watch.wasActive) after=\(watch.activeAtEnd)")
+    } else if watch.wasActive {
+      envBlocked("\(prefix)-keeps-app-in-background", "the app stayed active: nothing else could take the front")
+    } else {
+      check("\(prefix)-keeps-app-in-background", watch.activations == 0 && !watch.activeAtEnd,
+            "activations=\(watch.activations) active=\(watch.activeAtEnd)")
     }
   }
 
@@ -3099,7 +3188,7 @@ extension SelfTestRunner {
     let ext = engine.extensions
     if ext.installed.contains(where: { $0.id == id }) { return (true, "already installed") }
     var requests: [any ExtensionInstallRequest] = []
-    ext.onInstallRequest = { requests.append($0); $0.respond(install: true) }
+    ext.onInstallRequest = { requests.append($0); $0.respond(install: requests.count == 1) }  // a slow handler may ask twice
     defer { ext.onInstallRequest = nil }
     let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(id)")!)
     defer { tab.handle.close(force: true) }
@@ -3107,7 +3196,12 @@ extension SelfTestRunner {
     _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
     _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-    let click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    // The store's button can be there before its handler is: click again until it asks (at most 3 times).
+    var click: String?
+    for _ in 0..<3 where requests.isEmpty {
+      click = await eval(tab.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+      _ = await waitUntil(6) { !requests.isEmpty }
+    }
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == id } }
     return (installed, "loaded=\(loaded) click=\(click ?? "nil") requests=\(requests.count)")
   }
@@ -3261,23 +3355,44 @@ extension SelfTestRunner {
     //    into the shared profile, so Dew lists it and scopes it.
     if storeID != nil {
       var requests = 0
-      ext.onInstallRequest = { requests += 1; $0.respond(install: true) }
+      ext.onInstallRequest = { requests += 1; $0.respond(install: requests == 1) }  // a slow handler may ask twice
       t.handle.load(URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!)
       _ = await waitLoaded(t.handle, timeout: 30)
       _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                          equals: "true", timeout: 15)
       _ = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-      let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+      // The store's button can be there before its handler is: click again until it asks (at most 3 times).
+      var click: String?
+      for _ in 0..<3 where requests == 0 {
+        click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+        _ = await waitUntil(6) { requests > 0 }
+      }
       let inShared = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
       for _ in 0..<60 {  // the page's own install in the workspace's profile may finish after the mirror
         list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
         if list.contains(where: { $0.id == uBOL }) { break }
         await sleepSeconds(0.5)
       }
-      check("isoext-install-in-workspace-mirrors-to-shared", inShared && list.contains { $0.id == uBOL } && requests == 1,
+      check("isoext-install-in-workspace-mirrors-to-shared", inShared && list.contains { $0.id == uBOL } && requests >= 1,
             "click=\(click ?? "nil") requests=\(requests) shared=\(inShared) isolated=\(list.map(\.name))")
       ext.onInstallRequest = nil
       if inShared { try? await ext.uninstall(uBOL) }
+      // 8. The same from a store page behind another in the workspace (no window: Chrome's dialog is a sheet of the
+      //    page's own Chrome window), once the uninstall has left the workspace's profile too.
+      var goneThere = false
+      for _ in 0..<120 {
+        list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+        if !ext.installed.contains(where: { $0.id == uBOL }) && !list.contains(where: { $0.id == uBOL }) { goneThere = true; break }
+        await sleepSeconds(0.5)
+      }
+      if goneThere {
+        await installFromStorePageBehind(uBOL, profile: .isolated(id: profileID), prefix: "isoext")
+        list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+        check("isoext-page-behind-installed-in-workspace", list.contains { $0.id == uBOL }, "isolated=\(list.map(\.name))")
+        if ext.installed.contains(where: { $0.id == uBOL }) { try? await ext.uninstall(uBOL) }
+      } else {
+        check("isoext-page-behind-setup", false, "uBOL still installed: shared=\(ext.installed.contains { $0.id == uBOL }) isolated=\(list.map(\.name))")
+      }
     }
     let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
     check("isoext-no-visible-chrome-dialog", stray.isEmpty, "stray=\(stray.map { "\($0.className) \($0.frame)" })")
@@ -3614,17 +3729,22 @@ extension SelfTestRunner {
     let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
     if ext.installed.contains(where: { $0.id == uBOL }) { try? await ext.uninstall(uBOL) }
     var requests = 0
-    ext.onInstallRequest = { requests += 1; $0.respond(install: true) }
+    ext.onInstallRequest = { requests += 1; $0.respond(install: requests == 1) }  // a slow handler may ask twice
     defer { ext.onInstallRequest = nil }
     let t = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!, profile: .incognito(id: UUID().uuidString))
     let loaded = await waitLoaded(t.handle, timeout: 30)
     _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
     let button = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
-    let click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+    // The store's button can be there before its handler is: click again until it asks (at most 3 times).
+    var click: String?
+    for _ in 0..<3 where requests == 0 {
+      click = await eval(t.handle, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || '')); if (!b) return 'no-button'; b.click(); return 'clicked'; })()", gesture: true)
+      _ = await waitUntil(6) { requests > 0 }
+    }
     let installed = await waitUntil(90) { ext.installed.contains { $0.id == uBOL } }
     let buttons = await eval(t.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 8).join('|')") ?? "nil"
-    check("incognito-store-install-into-shared", installed && requests == 1,
+    check("incognito-store-install-into-shared", installed && requests >= 1,
           "loaded=\(loaded) button=\(button ?? "nil") click=\(click ?? "nil") requests=\(requests) installed=\(installed) buttons=\(buttons)")
     let stray = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
     check("incognito-store-no-visible-chrome-dialog", stray.isEmpty, "stray=\(stray.map { "\($0.className) \($0.frame)" })")

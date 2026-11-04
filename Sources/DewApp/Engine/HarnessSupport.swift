@@ -82,3 +82,55 @@ func waitUntil(_ timeout: TimeInterval, interval: TimeInterval = 0.02, _ conditi
 func sleepSeconds(_ s: TimeInterval) async {
   try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
 }
+
+/// Counts the app's activations from `start()` until `stop()` (whether something brought Dew forward).
+@MainActor
+final class ActivationWatch {
+  /// SELFTEST_WEBSTORE_FRONT=1: watch with Dew in front (it should stay there) instead of behind.
+  let inFront = ProcessInfo.processInfo.environment["SELFTEST_WEBSTORE_FRONT"] == "1"
+  /// Whether the app was active once the watch started.
+  private(set) var wasActive = false
+  private(set) var activations = 0
+  /// Whether the app was active when the watch stopped (before `stop()` puts it back in front).
+  private(set) var activeAtEnd = false
+  private var observer: NSObjectProtocol?
+  private var restoreActive = false
+
+  /// Puts Dew where the watch wants it first: behind another app (deactivated, or the Finder given the front when
+  /// nothing else takes it, as on a test Mac), or in front. `stop()` puts it back.
+  static func start() async -> ActivationWatch {
+    let watch = ActivationWatch()
+    let startedActive = NSApp.isActive
+    if watch.inFront {
+      if !NSApp.isActive {
+        NSApp.activate(ignoringOtherApps: true)
+        _ = await waitUntil(3) { NSApp.isActive }
+      }
+    } else if NSApp.isActive {
+      NSApp.deactivate()
+      _ = await waitUntil(3) { !NSApp.isActive }
+      if NSApp.isActive {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+        _ = await waitUntil(3) { !NSApp.isActive }
+      }
+    }
+    watch.restoreActive = startedActive && !NSApp.isActive
+    watch.wasActive = NSApp.isActive
+    watch.observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak watch] _ in
+      MainActor.assumeIsolated { watch?.activations += 1 }
+    }
+    return watch
+  }
+
+  private init() {}
+
+  func stop() {
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+    if observer != nil { activeAtEnd = NSApp.isActive }
+    observer = nil
+    if restoreActive {  // a foreground run: Dew goes back in front for the tests after
+      restoreActive = false
+      NSApp.activate(ignoringOtherApps: true)
+    }
+  }
+}

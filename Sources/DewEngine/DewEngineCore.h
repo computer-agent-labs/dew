@@ -74,6 +74,11 @@ NS_SWIFT_UI_ACTOR
 + (NSString*)webStoreLabelScript;
 /// Corners of Chrome's video Picture-in-Picture window, for the ones opened afterwards (default 10 pt, continuous).
 + (void)setPictureInPictureCornerRadius:(CGFloat)radius continuous:(BOOL)continuous;
+/// The app's activation rules (AppActivation). `mayActivate`: whether Dew may make itself the active app now; while it
+/// says no, or Dew isn't the active app, Chromium's windows never activate the app themselves. `activate`: brings
+/// Dew forward for the engine (a second launch on the profile), through those rules. Before both are set: Chromium's
+/// own behaviour, and NSApp directly.
++ (void)setAppActivationPolicyMayActivate:(BOOL (^)(void))mayActivate activate:(void (^)(void))activate;
 /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB); `line` is written to it.
 + (void)setLogSizeLimitForTesting:(NSInteger)bytes;
 + (void)logLineForTesting:(NSString*)line;

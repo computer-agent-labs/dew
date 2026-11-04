@@ -92,6 +92,14 @@ public enum DewEngineBootstrap {
     set { CEFMediaCaptureRequest.systemAccessHandler = newValue }
   }
 
+  /// The app's activation rules (AppActivation), for what Chromium would otherwise decide itself: while
+  /// `mayActivate` says no, or Dew isn't the active app, Chromium's windows open without activating the app; a second
+  /// launch on the profile brings Dew forward through `activate`.
+  @MainActor public static func setAppActivationPolicy(mayActivate: @escaping @MainActor () -> Bool, activate: @escaping @MainActor () -> Void) {
+    DewEngineCore.setAppActivationPolicyMayActivate({ MainActor.assumeIsolated { mayActivate() } },
+                                               activate: { MainActor.assumeIsolated { activate() } })
+  }
+
   /// Why the engine last refused a capture kind on macOS-permission grounds in automation (nil if never).
   @MainActor public static var lastSystemMediaDenial: String? { CEFMediaCaptureRequest.lastSystemMediaDenial }
 

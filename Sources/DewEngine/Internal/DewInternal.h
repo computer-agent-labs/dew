@@ -310,6 +310,10 @@ cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting);
 cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue value);
 /// Number of -acceptChromeDialogWithin: runs in progress (dialog operations are serialized against them).
 extern NSInteger DewActiveDialogAcceptors;
+/// The app's rule (DewEngineCore +setAppActivationPolicyMayActivate:activate:): whether Dew may make itself active now.
+BOOL DewAppMayActivate(void);
+/// Brings Dew forward through the app's rules (NSApp directly before the app set them).
+void DewActivateApp(void);
 /// JSON string literal for `s` (for scripts).
 NSString* DewJSONStringLiteral(NSString* s);
 /// chrome://extensions script: loads the unpacked extension at `path` (file chooser answered by the engine),
@@ -362,6 +366,9 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// The next Chrome Views dialog (install / uninstall confirmation) that appears within `budget` seconds is kept
 /// invisible and accepted (Dew already asked the user); shown to the user if that fails.
 - (void)acceptChromeDialogWithin:(NSTimeInterval)budget;
+/// Orders the page's Chrome window (ghost) in, invisible, when the page isn't on screen, so Chrome shows its install
+/// dialog (a sheet of that window) for the acceptor; ordered out again once the dialog is gone.
+- (void)showGhostForInstallDialogIfNeeded;
 /// Orders the (invisible) ghost in so Chrome can show dialogs parented to it (internal browsers).
 - (void)setGhostOnScreenForDialogs:(BOOL)on;
 /// Engine-internal Web Store page (extension sync): webstorePrivate installs proceed without asking the app.

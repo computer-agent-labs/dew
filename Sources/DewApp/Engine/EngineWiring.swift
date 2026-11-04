@@ -77,6 +77,9 @@ enum EngineWiring {
       unpackedExtensions: options.unpackedExtensions,
       extraSwitches: switches,
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
+    // Chromium never brings Dew forward on its own: Dew's rules decide.
+    DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
+                                              activate: { AppActivation.activate(ignoringOtherApps: true) })
     if let engine = DewEngineBootstrap.start(options: engineOptions) {
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
