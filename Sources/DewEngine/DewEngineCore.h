@@ -81,6 +81,8 @@ NS_SWIFT_UI_ACTOR
 + (void)setAppActivationPolicyMayActivate:(BOOL (^)(void))mayActivate activate:(void (^)(void))activate;
 /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB); `line` is written to it.
 + (void)setLogSizeLimitForTesting:(NSInteger)bytes;
+/// Tests: how many layout changes of an adopted Chrome window are followed per second (10).
++ (void)setForeignLayoutBurstLimitForTesting:(NSInteger)limit;
 + (void)logLineForTesting:(NSString*)line;
 /// Tests: `address` as dew-engine.log writes it, in a published (`fullAddress` NO) or development build's form.
 + (NSString*)logAddressForTesting:(NSString*)address offTheRecord:(BOOL)offTheRecord fullAddress:(BOOL)fullAddress;

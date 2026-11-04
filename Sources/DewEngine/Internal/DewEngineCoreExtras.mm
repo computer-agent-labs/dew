@@ -97,6 +97,10 @@ std::string dew::MediaSiteURL(NSURL* url) {
   return DewUnintendedGhostKeyCount();
 }
 
++ (void)setForeignLayoutBurstLimitForTesting:(NSInteger)limit {
+  DewSetForeignLayoutBurstLimit(limit);
+}
+
 - (void)browserActivated:(DewBrowser*)browser {
   NSString* key = ProfileKey(browser.profileKind, browser.profileIdentifier);
   DewBrowser* previous = CurrentBrowsers()[key];

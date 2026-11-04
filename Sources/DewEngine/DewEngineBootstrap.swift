@@ -138,6 +138,8 @@ public enum DewEngineBootstrap {
 
   /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB).
   @MainActor public static func setEngineLogSizeLimitForTesting(_ bytes: Int) { DewEngineCore.setLogSizeLimitForTesting(bytes) }
+  /// Tests: how many layout changes of an adopted Chrome window the engine follows per second (default 10).
+  @MainActor public static func setForeignLayoutBurstLimitForTesting(_ limit: Int) { DewEngineCore.setForeignLayoutBurstLimitForTesting(limit) }
   /// Tests: writes `line` to dew-engine.log.
   @MainActor public static func engineLogForTesting(_ line: String) { DewEngineCore.logLine(forTesting: line) }
   /// Tests: `address` as dew-engine.log writes it, in a published build's form (site only) or a development build's.

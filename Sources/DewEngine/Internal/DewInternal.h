@@ -322,6 +322,7 @@ NSString* DewLoadUnpackedScript(NSString* path);
 
 /// Number of times a ghost window became key outside DewBrowser.activate (must stay 0).
 NSInteger DewUnintendedGhostKeyCount(void);
+void DewSetForeignLayoutBurstLimit(NSInteger limit);
 NSInteger DewGhostWindowCount(void);
 BOOL DewIsGhostWindow(NSWindow* window);
 

@@ -8,3 +8,6 @@ chrome.runtime.onMessage.addListener((m, sender) => {
 });
 window.tabInfo = async id => { try { const t = await chrome.tabs.get(id); const w = await chrome.windows.get(t.windowId); return {id: t.id, windowId: t.windowId, url: t.pendingUrl || t.url, windowType: w.type}; } catch (e) { return {error: String(e)}; } };
 window.queryHas = async id => (await chrome.tabs.query({})).some(t => t.id === id);
+// Zoom set by the extension: in a Chrome tabbed window (a Chrome-created tab's) Chrome shows its zoom bubble, anchored
+// in the window's location bar.
+window.zoomTab = async (tabId, factor) => { try { await chrome.tabs.setZoom(tabId, factor); return String(await chrome.tabs.getZoom(tabId)); } catch (e) { return 'ERR ' + e.message; } };

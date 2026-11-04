@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Dew Tabs Probe",
   "version": "1.0",
-  "description": "Engine self-test (chrometabs): tabs Chrome creates itself (tabs.create, windows.create, openOptionsPage). control.html, opened in a Dew tab, drives the APIs and records tabs.onCreated / onRemoved and the content script's sender.tab.",
+  "description": "Engine self-test (chrometabs): tabs Chrome creates itself (tabs.create, windows.create, openOptionsPage), and Chrome UI around them (the zoom bubble). control.html, opened in a Dew tab, drives the APIs and records tabs.onCreated / onRemoved and the content script's sender.tab.",
   "permissions": ["tabs"],
   "options_page": "options.html",
   "content_scripts": [{"matches": ["http://127.0.0.1/*", "http://localhost/*"], "js": ["cs.js"], "run_at": "document_idle", "all_frames": false}]

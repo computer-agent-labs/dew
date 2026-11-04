@@ -2457,7 +2457,13 @@ extension SelfTestRunner {
     if !loadedURL { r.ok = false; r.detail.append("url=\(u.state.url?.absoluteString ?? "nil") (expected …\(expect))") }
     if !reparented { r.ok = false; r.detail.append("not reparented") }
     if !sampler.problems.isEmpty { r.ok = false; r.detail.append("chrome window: " + sampler.problems.prefix(3).joined(separator: "; ")) }
-    if harness.tab(for: u) == nil { r.ok = false; r.detail.append("no Dew tab") }
+    if let tab = harness.tab(for: u) {
+      let ui = await chromeUIHiddenCheck(u, tab: tab, control: control)
+      if !ui.ok { r.ok = false; r.detail.append(ui.detail) }
+    } else {
+      r.ok = false
+      r.detail.append("no Dew tab")
+    }
     // Extension semantics.
     let created = await evalWait(control.handle, "events.some(e => e.ev === 'created' && (e.url || '').includes(\(jsString(expect))))", equals: "true", timeout: 4)
     if created != "true" { r.ok = false; r.detail.append("no tabs.onCreated") }
@@ -2483,6 +2489,33 @@ extension SelfTestRunner {
     return r
   }
 
+  /// Chrome's own UI around a Chrome-created tab (tab strip, toolbar, location bar, infobars) never shows in the page:
+  /// shown, the web contents fill the Dew view exactly, and the top of a basic2.html page is the page's green, not
+  /// Chrome's tab strip (0.0.41: the Claude extension's sign-in page under Chrome's tab strip and toolbar).
+  func chromeUIHiddenCheck(_ u: any BrowserHandle, tab: HarnessTab, control: HarnessTab) async -> (ok: Bool, detail: String) {
+    harness.selectTab(tab)
+    defer { harness.selectTab(control) }
+    return await chromeUIHiddenCheck(u)
+  }
+
+  /// The same, for the tab already shown.
+  func chromeUIHiddenCheck(_ u: any BrowserHandle) async -> (ok: Bool, detail: String) {
+    let filled = await waitUntil(3) { (DewEngineBootstrap.diagnostics(u)["webContentsFillHost"] as? Bool) == true }
+    let d = DewEngineBootstrap.diagnostics(u)
+    var problems: [String] = []
+    if !filled {
+      problems.append("Chrome's UI in the page: web contents \(d["webContentsInHost"] ?? "?") in the view \(NSStringFromRect(u.view.bounds)), inset top \(d["foreignInsetTop"] ?? "?")")
+    }
+    if u.state.url?.lastPathComponent == "basic2.html" {
+      let top = await waitPixel(u, x: max(10, u.view.bounds.width - 40), y: 3, timeout: 3) { self.isGreen($0) }
+      if top == nil {
+        let c = u.view.window.flatMap { w in WindowCapture.capture(w).flatMap { WindowCapture.pixel($0, in: w, at: self.windowPoint(u, x: max(10, u.view.bounds.width - 40), y: 3)) } }
+        problems.append("top of the page isn't the page: \(c.map { String(describing: $0) } ?? "no capture")")
+      }
+    }
+    return (problems.isEmpty, problems.isEmpty ? "Chrome UI hidden (inset top \(d["foreignInsetTop"] ?? "?"), updates \(d["foreignInsetUpdates"] ?? "?"))" : problems.joined(separator: "; "))
+  }
+
   /// Moves the mouse onto `selector` (CDP input, no real pointer) for 1.5 s and back off: no Chromium window may become
   /// visible (Chrome's status bubble is a separate widget window), and the app must get didHoverLink(url) then nil.
   func hoverLinkCheck(_ h: any BrowserHandle, selector: String) async -> (ok: Bool, detail: String) {
@@ -2505,6 +2538,23 @@ extension SelfTestRunner {
     let urlOK = links.contains { $0 == href }
     return (hovered && left && urlOK && sampler.problems.isEmpty,
             "didHoverLink=\(links.prefix(4)) (href \(href)) left=\(left) samples=\(sampler.samples) chromeWindow=\(sampler.problems.prefix(3))")
+  }
+
+  /// Visible Chromium widget windows that are child windows of a ghost (bubbles, overlays, tab-modal dialogs), hidden
+  /// by the engine or not.
+  func chromeWidgetChildren() -> [NSWindow] {
+    NSApp.windows.filter { w in
+      w.isVisible && w.className.contains("NativeWidget") && !DewEngineBootstrap.isGhostWindow(w) &&
+        w.parent.map { DewEngineBootstrap.isGhostWindow($0) } == true
+    }
+  }
+
+  func chromeWidgetChildCount() -> Int { chromeWidgetChildren().count }
+
+  /// How the engine placed the child windows reaching into an adopted window's hidden Chrome UI.
+  func chromeUIWindowCounts(_ h: any BrowserHandle) -> String {
+    let d = DewEngineBootstrap.diagnostics(h)
+    return "kept=\(d["chromeUIWindows.kept"] ?? "?") bubble=\(d["chromeUIWindows.bubble"] ?? "?") overlay=\(d["chromeUIWindows.overlay"] ?? "?")"
   }
 
   func closeChromeTab(_ r: ChromeTabResult, control: HarnessTab) async -> Bool {
@@ -2570,6 +2620,101 @@ extension SelfTestRunner {
     }
     let rcClosed = await closeChromeTab(rc, control: control)
     check("chrometab-cdp-create-target", rc.ok && rcClosed, rc.detail.joined(separator: " | ") + " closed=\(rcClosed)")
+
+    // A bubble Chrome anchors in the (hidden) toolbar of a Chrome-created tab's window never shows over Dew (0.0.41:
+    // "uBlock Origin Lite is disabled — accept the new permissions" under Chrome's toolbar in the page). Chrome's zoom
+    // bubble, which it shows in the location bar when an extension zooms the tab (chrome.tabs.setZoom), is one
+    // (chrome.action.openPopup isn't: Chrome refuses it for a window that isn't key, and a ghost never is).
+    let br = await chromeTab("toolbar-bubble", control: control, expect: "?c=bubble") {
+      await self.eval(control.handle, "chrome.tabs.create({url: \(self.jsString(page + "?c=bubble"))}).then(t => t.id)", gesture: true)
+    }
+    if let bu = br.handle, let id = br.tabID {
+      harness.selectTab(harness.tab(for: bu) ?? control)
+      await sleepSeconds(0.3)
+      let bubbleSampler = ForeignWindowSampler(exclude: [harness.window])
+      bubbleSampler.start()
+      let childrenBefore = chromeWidgetChildCount()
+      let res = await eval(control.handle, "zoomTab(\(id), 1.5)", gesture: true)
+      let shown = await waitUntil(3) { self.chromeWidgetChildCount() > childrenBefore }
+      await sleepSeconds(1.0)
+      bubbleSampler.stop()
+      let keyOK = harness.window.isKeyWindow || !NSApp.isActive
+      // Hidden as a bubble of the hidden toolbar (placed there), not only as a click-through overlay.
+      let hiddenAsBubble = (DewEngineBootstrap.diagnostics(bu)["chromeUIWindows.bubble"] as? Int ?? 0) >= 1
+      check("chrometab-toolbar-bubble-hidden", res == "\"1.5\"" && shown && hiddenAsBubble && bubbleSampler.problems.isEmpty && keyOK,
+            "setZoom=\(res ?? "nil") bubble=\(shown) \(chromeUIWindowCounts(bu)) hostKey=\(harness.window.isKeyWindow) samples=\(bubbleSampler.samples) chromeWindow=\(bubbleSampler.problems.prefix(4))")
+      _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
+
+      // Chrome's UI changing after adoption stays out of the page: the insets follow Chromium's layout. HTML full screen
+      // in a Chrome-created tab: Chrome hides its toolbar there and shows it again on the way out, so the top inset goes
+      // down and back up.
+      let d0 = DewEngineBootstrap.diagnostics(bu)
+      let entered = await eval(bu, "document.documentElement.requestFullscreen().then(() => 'ok', e => 'ERR ' + e.message)", gesture: true)
+      await sleepSeconds(1.0)
+      let inFullscreen = await chromeUIHiddenCheck(bu)
+      let topIn = DewEngineBootstrap.diagnostics(bu)["foreignInsetTop"] as? Double ?? -1
+      let exited = await eval(bu, "(document.fullscreenElement ? document.exitFullscreen() : Promise.resolve()).then(() => 'ok', e => 'ERR ' + e.message)", gesture: true)
+      await sleepSeconds(1.0)
+      let outOfFullscreen = await chromeUIHiddenCheck(bu)
+      let topBefore = d0["foreignInsetTop"] as? Double ?? -1
+      let topOut = DewEngineBootstrap.diagnostics(bu)["foreignInsetTop"] as? Double ?? -1
+      check("chrometab-chrome-ui-fullscreen", inFullscreen.ok && outOfFullscreen.ok && topIn < topBefore - 20 && abs(topOut - topBefore) < 2,
+            "enter=\(entered ?? "nil") exit=\(exited ?? "nil") inset top \(topBefore) → \(topIn) → \(topOut); in: \(inFullscreen.detail); out: \(outOfFullscreen.detail)")
+
+      // Rapid changes: full screen in and out 10 times, each step waited for (a toggle while the previous one is still on
+      // its way is the separate full-screen toggle race). Before the last exit the engine's limit is lowered to 1 change
+      // a second, so the last layout lands past it: the insets must still settle on it (the engine looks again once the
+      // second is over).
+      func race(_ js: String) -> String { "Promise.race([\(js).then(() => 'ok', e => 'ERR ' + e.message), new Promise(r => setTimeout(() => r('timeout'), 1500))])" }
+      var toggleResults: [String] = []
+      let limitedBefore = DewEngineBootstrap.diagnostics(bu)["foreignLayoutRateLimited"] as? Int ?? 0
+      for i in 0..<10 {  // each request needs its own user activation
+        toggleResults.append(await eval(bu, race("document.documentElement.requestFullscreen()"), gesture: true) ?? "nil")
+        _ = await evalWait(bu, "!!document.fullscreenElement", equals: "true", timeout: 2)
+        if i == 9 { DewEngineBootstrap.setForeignLayoutBurstLimitForTesting(1) }
+        toggleResults.append(await eval(bu, race("(document.fullscreenElement ? document.exitFullscreen() : Promise.resolve())"), gesture: true) ?? "nil")
+        _ = await evalWait(bu, "!document.fullscreenElement", equals: "true", timeout: 2)
+      }
+      await sleepSeconds(1.5)
+      DewEngineBootstrap.setForeignLayoutBurstLimitForTesting(10)
+      let toggles = toggleResults.filter { $0 == "\"ok\"" }.count
+      let afterToggles = await chromeUIHiddenCheck(bu)
+      let dT = DewEngineBootstrap.diagnostics(bu)
+      let topAfterToggles = dT["foreignInsetTop"] as? Double ?? -1
+      let limited = (dT["foreignLayoutRateLimited"] as? Int ?? 0) - limitedBefore
+      check("chrometab-chrome-ui-settles", afterToggles.ok && abs(topAfterToggles - topBefore) < 2 && limited >= 1,
+            "steps ok \(toggles)/20 (others: \(Set(toggleResults.filter { $0 != "\"ok\"" }))) inset top \(topBefore) → \(topAfterToggles), updates \(dT["foreignInsetUpdates"] ?? "?"), seconds past the limit \(limited); \(afterToggles.detail)")
+
+      // A tab-modal dialog of a Chrome-created tab is the page's: it reaches into the hidden toolbar (Chrome puts its top
+      // 3 px above the toolbar's bottom) but stays visible, clickable and able to take the keyboard. Chrome's "Use your
+      // security key" dialog: WebAuthn limited to USB keys, on localhost (an IP address is no relying party).
+      let webauthnPage = altFixtures.appendingPathComponent("basic2.html").absoluteString + "?c=webauthn"
+      _ = await eval(bu, "location.href = \(jsString(webauthnPage)); 'ok'")
+      _ = await waitUntil(8) { (bu.state.url?.absoluteString ?? "").contains("c=webauthn") && !bu.state.isLoading }
+      await sleepSeconds(0.3)
+      let dialogsBefore = Set(chromeWidgetChildren().map { ObjectIdentifier($0) })
+      _ = await eval(bu, "setTimeout(() => { window.__webauthn = navigator.credentials.get({publicKey: {challenge: new Uint8Array(32), timeout: 20000, userVerification: 'discouraged', allowCredentials: [{type: 'public-key', id: new Uint8Array(16), transports: ['usb']}]}}).then(() => 'ok', e => 'ERR ' + e.name); }, 0); 'ok'", gesture: true)
+      var dialog: NSWindow?
+      _ = await waitUntil(8) {
+        dialog = self.chromeWidgetChildren().first { !dialogsBefore.contains(ObjectIdentifier($0)) && $0.frame.width > 200 && $0.frame.height > 100 }
+        return dialog.map { $0.alphaValue > 0.5 } ?? false
+      }
+      await sleepSeconds(0.5)
+      if let dlg = dialog {
+        check("chrometab-tab-modal-dialog-shown", dlg.alphaValue > 0.5 && !dlg.ignoresMouseEvents && dlg.canBecomeKey,
+              "security key dialog \(dlg.className) \(NSStringFromRect(dlg.frame)) alpha=\(dlg.alphaValue) ignoresMouse=\(dlg.ignoresMouseEvents) canBecomeKey=\(dlg.canBecomeKey) \(chromeUIWindowCounts(bu))")
+      } else {
+        let result = await eval(bu, "Promise.race([window.__webauthn || Promise.resolve('no call'), new Promise(r => setTimeout(() => r('pending'), 300))])")
+        let others = NSApp.windows.filter { $0.isVisible && $0.className.contains("NativeWidget") && !DewEngineBootstrap.isGhostWindow($0) }
+          .map { "\($0.className) \(NSStringFromRect($0.frame)) alpha=\($0.alphaValue) parent=\($0.parent.map { DewEngineBootstrap.isGhostWindow($0) ? "ghost" : $0.className } ?? "none")" }
+        check("chrometab-tab-modal-dialog-shown", false, "no security key dialog (call: \(result ?? "nil")): Chromium windows \(others) \(chromeUIWindowCounts(bu)) page=\(bu.state.url?.absoluteString ?? "nil")")
+      }
+      _ = await closeChromeTab(br, control: control)
+    } else {
+      for name in ["chrometab-toolbar-bubble-hidden", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-tab-modal-dialog-shown"] {
+        check(name, false, "no Chrome-created tab: " + br.detail.joined(separator: " | "))
+      }
+    }
 
     // Links and popups inside a Chrome-created tab behave like in a Dew tab.
     let lr = await chromeTab("links", control: control, expect: "popups.html") {

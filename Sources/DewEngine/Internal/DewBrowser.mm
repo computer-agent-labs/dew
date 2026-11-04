@@ -218,7 +218,16 @@ static BOOL GhostKeyAllowed(NSWindow* w) {
 - (BOOL)claimForeignWindow:(NSWindow*)w;
 - (BOOL)hasForeignWindow;
 - (void)foreignWindowSetFrame:(NSRect)frame;
+- (NSRect)webContentsRectInScreen;
+- (void)countChromeUIWindow:(NSString*)verdict;
 @end
+
+// Kill switch for the Chrome-UI hiding of adopted windows (insets measured before the web contents leave the window,
+// then kept up with Chromium's layout; bubbles anchored in the hidden UI): the old one-shot measurement, as before.
+static BOOL ChromeUITrackingDisabled() {
+  static const BOOL disabled = getenv("DEW_ENGINE_NO_CHROME_UI_TRACKING") != nullptr;
+  return disabled;
+}
 
 // Our own browsers disable Chrome's status bubble (and zoom bubble) through CefBrowserSettings, but Chrome-created ones
 // get default settings (no CEF API to change them), so hovering a link would show Chrome's status bubble — a separate,
@@ -226,23 +235,99 @@ static BOOL GhostKeyAllowed(NSWindow* w) {
 // are kept transparent; the app gets the hovered URL through didHoverLink as for its own tabs. Interactive child
 // windows (autofill, pickers, dialogs) are left alone.
 static const void* kSuppressedOverlayKey = &kSuppressedOverlayKey;
+// Decided once: a child window of an adopted Chrome window that reaches into its hidden UI but is kept as it is.
+static const void* kKeptChromeUIWindowKey = &kKeptChromeUIWindowKey;
 
 static BOOL IsSuppressedOverlay(NSWindow* w) {
   return [objc_getAssociatedObject(w, kSuppressedOverlayKey) boolValue];
 }
 
+// An adopted Chrome window's tab strip, toolbar and location bar sit above the host view, out of sight (the ghost is
+// extended by the web contents' insets). A child widget window reaching into that band was placed from there:
+//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, passkeys, Chrome's
+//    confirmations) are placed at the middle of the contents with their top 3 px above the toolbar's bottom
+//    (kConstrainedWindowOverlap). Kept: the page needs its answer.
+//  - a bubble anchored at the location bar's left icon (TOP_LEFT arrow: device choosers, FedCM, site info). Kept as
+//    before: a page's request waits on it (Dew's own choosers aren't there yet).
+//  - anything else is anchored further right in the toolbar: the app menu and extension buttons ("<extension> is
+//    disabled — accept the new permissions", seen in 0.0.41), the profile button, the omnibox's own icons (zoom,
+//    passwords, translate, install). It would point at nothing over Dew: kept transparent, click-through, never key.
+typedef NS_ENUM(NSInteger, DewChromeUIPlacement) { DewChromeUIOutside, DewChromeUIKept, DewChromeUIHidden };
+
+static DewChromeUIPlacement ChromeUIPlacement(NSWindow* child, NSWindow* parent) {
+  if (ChromeUITrackingDisabled()) {
+    return DewChromeUIOutside;
+  }
+  // Chrome's top-chrome overlay of an (emulated) full-screen window: its tab strip and toolbar, revealed on hover.
+  if ([NSStringFromClass(child.class) isEqualToString:@"NativeWidgetMacOverlayNSWindow"]) {
+    return DewChromeUIHidden;
+  }
+  const NSRect web = [GhostOwner(parent) webContentsRectInScreen];
+  const NSRect f = child.frame;
+  if (NSIsEmptyRect(web) || NSMaxY(f) <= NSMaxY(web) + 1) {
+    return DewChromeUIOutside;
+  }
+  if (fabs(NSMidX(f) - NSMidX(web)) <= 2) {
+    return DewChromeUIKept;
+  }
+  const NSRect band = [parent contentRectForFrameRect:parent.frame];
+  if (NSMinX(f) < NSMinX(band) + 200 && NSMidX(f) < NSMidX(web)) {
+    return DewChromeUIKept;
+  }
+  return DewChromeUIHidden;
+}
+
+// The window to give the keyboard back to when a hidden bubble had taken it: the frontmost real window.
+static void HandKeyBack(NSWindow* from) {
+  for (NSWindow* o in NSApp.orderedWindows) {
+    if (o != from && o.isVisible && !IsGhost(o) && !IsSuppressedOverlay(o) && o.canBecomeKeyWindow) {
+      [o makeKeyWindow];
+      return;
+    }
+  }
+}
+
 static BOOL ShouldSuppressOverlay(NSWindow* child) {
+  // Chrome's confirmation an acceptor is pressing (kept nearly invisible by its own rules), or shown to the person after
+  // all: never hidden as Chrome UI.
+  if (IsAcceptingDialog(child) || [objc_getAssociatedObject(child, kBackgroundDialogNeedsUserKey) boolValue]) {
+    return NO;
+  }
   if (IsSuppressedOverlay(child)) {
     return YES;
   }
+  if ([objc_getAssociatedObject(child, kKeptChromeUIWindowKey) boolValue]) {
+    return NO;
+  }
   NSWindow* parent = child.parentWindow;
-  if (!parent || !IsGhost(parent) || IsGhost(child) || !child.ignoresMouseEvents ||
-      ![NSStringFromClass(child.class) containsString:@"NativeWidget"] || ![GhostOwner(parent) hasForeignWindow]) {
+  if (!parent || !IsGhost(parent) || IsGhost(child) || ![NSStringFromClass(child.class) containsString:@"NativeWidget"] ||
+      ![GhostOwner(parent) hasForeignWindow]) {
+    return NO;
+  }
+  const DewChromeUIPlacement placement = ChromeUIPlacement(child, parent);
+  if (placement == DewChromeUIKept) {
+    objc_setAssociatedObject(child, kKeptChromeUIWindowKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [GhostOwner(parent) countChromeUIWindow:@"kept"];
+    Log("adopted Chrome window: keeping its dialog / location-bar bubble %s %s", NSStringFromClass(child.class).UTF8String,
+        NSStringFromRect(child.frame).UTF8String);
+    return NO;
+  }
+  // In the band it is a toolbar bubble, clickable yet or not (some take the mouse only after their show animation);
+  // outside it, a non-interactive overlay.
+  const BOOL bubble = placement == DewChromeUIHidden;
+  if (!bubble && !child.ignoresMouseEvents) {
     return NO;
   }
   objc_setAssociatedObject(child, kSuppressedOverlayKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  Log("adopted Chrome window: hiding its non-interactive overlay %s %s", NSStringFromClass(child.class).UTF8String,
-      NSStringFromRect(child.frame).UTF8String);
+  [GhostOwner(parent) countChromeUIWindow:bubble ? @"bubble" : @"overlay"];
+  Log("adopted Chrome window: hiding its %s %s %s", bubble ? "bubble anchored in Chrome's hidden toolbar" : "non-interactive overlay",
+      NSStringFromClass(child.class).UTF8String, NSStringFromRect(child.frame).UTF8String);
+  if (bubble) {
+    child.ignoresMouseEvents = YES;
+    if (child.isKeyWindow) {
+      HandKeyBack(child);  // Chrome activated the bubble when it showed it
+    }
+  }
   return YES;
 }
 
@@ -282,6 +367,9 @@ static void InstallGhostWindowHooks(Class cls) {
       if (IsGhost(self)) {
         return GhostKeyAllowed(self);
       }
+      if (IsSuppressedOverlay(self) && ShouldSuppressOverlay(self)) {
+        return NO;
+      }
       return ((BOOL(*)(id, SEL))orig)(self, @selector(canBecomeKeyWindow));
     };
   });
@@ -317,6 +405,9 @@ static void InstallGhostWindowHooks(Class cls) {
       if (IsGhost(self) && !GhostKeyAllowed(self)) {
         return;
       }
+      if (IsSuppressedOverlay(self) && ShouldSuppressOverlay(self)) {
+        return;
+      }
       ((void (*)(id, SEL))orig)(self, @selector(makeKeyWindow));
     };
   });
@@ -337,6 +428,10 @@ static void InstallGhostWindowHooks(Class cls) {
         return;
       }
       const BOOL wasGhost = IsGhost(self);
+      if (!wasGhost && self.parentWindow && ShouldSuppressOverlay(self)) {
+        [self orderFront:sender];  // a bubble in an adopted window's hidden Chrome UI: shown (transparent), never key
+        return;
+      }
       if (!wasGhost && !IsOrClaimGhost(self)) {
         ((void (*)(id, SEL, id))orig)(self, @selector(makeKeyAndOrderFront:), sender);
         return;
@@ -415,9 +510,13 @@ static void InstallGhostWindowHooks(Class cls) {
       ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setAlphaValue:), value);
     };
   });
+  // Click-through stays: the dialog an acceptor is pressing, and a hidden overlay or bubble of an adopted Chrome window
+  // (Chromium makes a widget take the mouse again once its show animation ends: the zoom bubble, measured, was
+  // transparent but clickable 20 ms after it showed).
   Hook(cls, @selector(setIgnoresMouseEvents:), ^id(IMP orig) {
     return ^(NSWindow* self, BOOL ignores) {
-      ((void (*)(id, SEL, BOOL))orig)(self, @selector(setIgnoresMouseEvents:), ignores || IsAcceptingDialog(self));
+      const BOOL hidden = !ignores && !IsGhost(self) && IsSuppressedOverlay(self) && ShouldSuppressOverlay(self);
+      ((void (*)(id, SEL, BOOL))orig)(self, @selector(setIgnoresMouseEvents:), ignores || IsAcceptingDialog(self) || hidden);
     };
   });
   Hook(cls, @selector(addChildWindow:ordered:), ^id(IMP orig) {
@@ -498,6 +597,13 @@ static void InstallContentViewHooks(Class cls) {
       }
     };
   });
+}
+
+// Layout changes of an adopted Chrome window followed per second (followForeignLayout); tests lower it.
+static NSInteger g_foreignLayoutBurstLimit = 10;
+
+void DewSetForeignLayoutBurstLimit(NSInteger limit) {
+  g_foreignLayoutBurstLimit = MAX(1, limit);
 }
 
 NSInteger DewUnintendedGhostKeyCount() {
@@ -947,6 +1053,15 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSSize _chromeContentSize;
   NSSize _chromeWebContentsSize;
   BOOL _ghostSizedByDew;
+  BOOL _foreignInsetsMeasured;
+  BOOL _followingForeignLayout;
+  BOOL _foreignLayoutRecheck;  // a layout came while the ghost wasn't in step: look again after the next geometry sync
+  double _foreignLayoutBurstStartMs;
+  NSInteger _foreignLayoutBurst;
+  NSInteger _foreignLayoutRateLimited;    // seconds that hit the limit
+  BOOL _foreignLayoutDeferred;            // this second's look-again is scheduled
+  NSMutableDictionary<NSString*, NSNumber*>* _chromeUIWindows;  // child windows in the hidden UI: kept / bubble / overlay
+  NSInteger _foreignInsetUpdates;
   NSSize _autoResizeMin, _autoResizeMax;
   NSString* _contextAutoSelect;
   BOOL _contextAutoSelectArmed;
@@ -1373,12 +1488,19 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   Log("adoptForeignBrowser: window=%s claimed when Chrome showed it (visible=%d key=%d)", NSStringFromClass(w.class).UTF8String,
       w.isVisible, w.isKeyWindow);
   __weak DewBrowser* weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
+  void (^adopt)(void) = ^{
     DewBrowser* s = weakSelf;
     if (s && !s->_closed && s->_ghostNSWindow == w) {
       [s adoptForeignWindow:w how:@"reparenting the claimed window"];
     }
-  });
+  };
+  // Self-test knob: a main thread busy with Chromium's work for this long after the show (a reported case: 65 ms),
+  // so the page's own reparenting (commit, renderer ready) comes first.
+  if (const char* delay = getenv("DEW_ENGINE_TEST_ADOPT_DELAY_MS")) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)atoi(delay) * NSEC_PER_MSEC), dispatch_get_main_queue(), adopt);
+  } else {
+    dispatch_async(dispatch_get_main_queue(), adopt);
+  }
   return YES;
 }
 
@@ -1416,12 +1538,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   {
     NSView* wcv = FindSubviewOfClass(w.contentView, @"WebContentsViewCocoa", 0);
     if (wcv) {
-      NSRect content = [w.contentView convertRect:w.contentView.bounds toView:nil];
-      NSRect web = [wcv convertRect:wcv.bounds toView:nil];
-      _insets = NSEdgeInsetsMake(MAX(0, NSMaxY(content) - NSMaxY(web)), MAX(0, NSMinX(web) - NSMinX(content)),
-                                 MAX(0, NSMinY(web) - NSMinY(content)), MAX(0, NSMaxX(content) - NSMaxX(web)));
-      Log("adoptForeignBrowser: web contents insets t=%.0f l=%.0f b=%.0f r=%.0f", _insets.top, _insets.left, _insets.bottom,
-          _insets.right);
+      [self measureForeignInsets:w webContents:wcv];
     }
     if (wcv && !_ghostSizedByDew && _chromeWebContentsSize.width < 1 && wcv.bounds.size.width >= 1 &&
         wcv.bounds.size.height >= 1) {
@@ -1449,6 +1566,122 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     [self updateGhostVisibility];
   }
   [self foreignWindowBecameKnown];
+}
+
+// Where Chrome put the web contents in its window, while they are still there: the tab strip / toolbar / location bar
+// above them (and anything around them) are kept out of the host view by these insets. Measured when the window is
+// adopted, or by tryReparent just before it moves the web contents out if that comes first: the page can commit (or its
+// renderer report ready) between Chrome showing the window and the adoption's next turn, and on a busy main thread
+// that reparenting can win, leaving the insets at 0 and Chrome's UI in the page area for good (seen in 0.0.41).
+- (void)measureForeignInsets:(NSWindow*)w webContents:(NSView*)wcv {
+  NSRect content = [w.contentView convertRect:w.contentView.bounds toView:nil];
+  NSRect web = [wcv convertRect:wcv.bounds toView:nil];
+  _insets = NSEdgeInsetsMake(MAX(0, NSMaxY(content) - NSMaxY(web)), MAX(0, NSMinX(web) - NSMinX(content)),
+                             MAX(0, NSMinY(web) - NSMinY(content)), MAX(0, NSMaxX(content) - NSMaxX(web)));
+  _foreignInsetsMeasured = YES;
+  Log("adoptForeignBrowser: web contents insets t=%.0f l=%.0f b=%.0f r=%.0f", _insets.top, _insets.left, _insets.bottom,
+      _insets.right);
+}
+
+// Chromium keeps laying out the adopted window: it places the reparented web contents where its layout puts them in
+// the window's content view, which the container mirrors whenever the ghost's size is in step with it. So the web
+// contents' frame there says how much of Chrome's UI is above and below them now (an infobar, a bookmarks bar, full
+// screen hiding the toolbar, a first measurement taken too late): the top and bottom insets follow it and the ghost is
+// resized, so only the web contents show in the host view. Not the sides: Chrome gives an extension's side panel the
+// whole width it gets (measured: widening the ghost by the panel's width left the page 360 pt wide each time, the
+// panel growing without end), so a side panel stays in the page area, as before.
+- (void)followForeignLayout {
+  if (!_foreignWindow || _closed || !_ghostNSWindow || !_webContentsView || _webContentsView.superview != _container ||
+      _followingForeignLayout || ChromeUITrackingDisabled()) {
+    return;
+  }
+  // Chromium lays the web contents out in the window's content view (its frame flipped against that height); the
+  // container mirrors it up to the ghost's whole-point rounding (syncGeometry: NSIntegralRect, so a host view at
+  // x = 250.5 makes the ghost 1 pt wider). More than that apart, a resize is under way: the ghost catches up at the end
+  // of the pass, and Chromium lays out again.
+  const NSSize cs = _container.bounds.size;
+  const NSSize content = _ghostNSWindow.contentView.bounds.size;
+  const NSSize host = _hostView.bounds.size;
+  if (fabs(cs.width - content.width) > 1.5 || fabs(cs.height - content.height) > 1.5 || host.width < 1 || host.height < 1) {
+    _foreignLayoutRecheck = YES;  // looked at again once the ghost is in step (end of syncGeometry)
+    return;
+  }
+  const NSRect f = _webContentsView.frame;
+  if (f.size.width < 1 || f.size.height < 1) {
+    return;
+  }
+  NSEdgeInsets in = _insets;
+  in.top = MAX(0, content.height - NSMaxY(f));
+  in.bottom = MAX(0, NSMinY(f));
+  // Up to 1.5 pt is the ghost's rounding against our own placement (a host-sized frame), not Chrome's UI.
+  if (fabs(in.top - _insets.top) <= 1.5 && fabs(in.bottom - _insets.bottom) <= 1.5) {
+    return;
+  }
+  // At most 10 changes a second (an infobar animates in ~8 layout steps): past that, one look again once the second is
+  // over, so the insets settle on Chrome's last layout.
+  const double now = NowMs();
+  if (now - _foreignLayoutBurstStartMs > 1000) {
+    _foreignLayoutBurstStartMs = now;
+    _foreignLayoutBurst = 0;
+    _foreignLayoutDeferred = NO;
+  }
+  if (++_foreignLayoutBurst > g_foreignLayoutBurstLimit) {
+    if (!_foreignLayoutDeferred) {
+      _foreignLayoutDeferred = YES;
+      _foreignLayoutRateLimited++;
+      __weak DewBrowser* weakSelf = self;
+      const double wait = MAX(10.0, _foreignLayoutBurstStartMs + 1000 - now + 10);
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        [weakSelf followForeignLayout];
+      });
+    }
+    return;
+  }
+  _foreignInsetUpdates++;
+  if (_foreignInsetUpdates <= 5 || _foreignInsetUpdates % 50 == 0) {
+    Log("browser %ld: Chrome's UI around the web contents changed: insets t=%.0f l=%.0f b=%.0f r=%.0f (were t=%.0f l=%.0f "
+        "b=%.0f r=%.0f; update %ld)",
+        (long)_handleIdentifier, in.top, in.left, in.bottom, in.right, _insets.top, _insets.left, _insets.bottom,
+        _insets.right, (long)_foreignInsetUpdates);
+  }
+  _insets = in;
+  _foreignInsetsMeasured = YES;
+  _followingForeignLayout = YES;  // our own frame changes below (and Chromium's layout inside them) are in step already
+  _webContentsView.frame = NSMakeRect(in.left, in.bottom, host.width, host.height);
+  [self syncContainerFrame];
+  [self syncGeometry];
+  _followingForeignLayout = NO;
+  _foreignLayoutRecheck = YES;  // Chromium's layout for the new size, if it came inside the resize
+  [self scheduleForeignLayoutRecheck];
+}
+
+- (void)scheduleForeignLayoutRecheck {
+  if (!_foreignLayoutRecheck || !_foreignWindow || ChromeUITrackingDisabled()) {
+    return;
+  }
+  _foreignLayoutRecheck = NO;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf followForeignLayout];
+  });
+}
+
+// Where an adopted window's web contents are on screen (what the host view shows): its content rect less the insets;
+// empty when there is no Chrome UI above them (not adopted, nothing measured).
+- (NSRect)webContentsRectInScreen {
+  if (!_foreignWindow || _closed || !_ghostNSWindow || _insets.top < 1) {
+    return NSZeroRect;
+  }
+  const NSRect c = [_ghostNSWindow contentRectForFrameRect:_ghostNSWindow.frame];
+  return NSMakeRect(NSMinX(c) + _insets.left, NSMinY(c) + _insets.bottom, NSWidth(c) - _insets.left - _insets.right,
+                    NSHeight(c) - _insets.top - _insets.bottom);
+}
+
+- (void)countChromeUIWindow:(NSString*)verdict {
+  if (!_chromeUIWindows) {
+    _chromeUIWindows = [NSMutableDictionary dictionary];
+  }
+  _chromeUIWindows[verdict] = @([_chromeUIWindows[verdict] integerValue] + 1);
 }
 
 - (void)popupChildReady:(DewBrowser*)child {
@@ -1556,6 +1789,10 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     moved = YES;
   }
   if (wcv && wcv.superview != _container) {
+    if (_foreignWindow && !_foreignInsetsMeasured && wcv.window == _ghostNSWindow && !ChromeUITrackingDisabled()) {
+      [self measureForeignInsets:_ghostNSWindow webContents:wcv];
+      [self syncContainerFrame];
+    }
     if (_webContentsView && _webContentsView != wcv) {
       Log("browser %ld: WebContentsViewCocoa replaced", (long)_handleIdentifier);
     }
@@ -1763,6 +2000,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   }
   if (NSEqualRects(frameInScreen, _lastGhostFrame) && NSEqualRects(_ghostNSWindow.frame, frameInScreen)) {
     [self scheduleContentFill];
+    [self scheduleForeignLayoutRecheck];
     return;
   }
   _lastGhostFrame = frameInScreen;
@@ -1785,6 +2023,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   }
   [rwhv.inputContext invalidateCharacterCoordinates];
   [self scheduleContentFill];
+  [self scheduleForeignLayoutRecheck];
 }
 
 // The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
@@ -2032,8 +2271,12 @@ static void ScheduleChromiumOcclusionUpdate() {
     [_fillObservers addObject:[nc addObserverForName:NSViewFrameDidChangeNotification
                                               object:v
                                                queue:nil
-                                          usingBlock:^(NSNotification*) {
-                                            [weakSelf scheduleContentFill];
+                                          usingBlock:^(NSNotification* n) {
+                                            DewBrowser* s = weakSelf;
+                                            [s scheduleContentFill];
+                                            if (s && n.object == s->_webContentsView) {
+                                              [s followForeignLayout];
+                                            }
                                           }]];
   }
 }
@@ -5506,6 +5749,22 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"topEdgeMeasureMicros"] = @(_topEdgeMeasureMicros);
   d[@"pageColorReportCount"] = @(_pageColorReportCount);
   d[@"reparentMs"] = @(_reparentedAtMs > 0 ? _reparentedAtMs - _createdAtMs : -1);
+  if (_foreignWindow) {
+    // Chrome's own UI must stay out of the host view: the web contents fill it exactly.
+    d[@"foreignInsetTop"] = @(_insets.top);
+    d[@"foreignInsetUpdates"] = @(_foreignInsetUpdates);
+    d[@"foreignLayoutRateLimited"] = @(_foreignLayoutRateLimited);
+    for (NSString* verdict in @[ @"kept", @"bubble", @"overlay" ]) {
+      d[[@"chromeUIWindows." stringByAppendingString:verdict]] = _chromeUIWindows[verdict] ?: @0;
+    }
+    if (_webContentsView.superview == _container && _hostView) {
+      NSRect inHost = [_hostView convertRect:_webContentsView.bounds fromView:_webContentsView];
+      NSRect b = _hostView.bounds;
+      d[@"webContentsInHost"] = NSStringFromRect(inHost);
+      d[@"webContentsFillHost"] = @(fabs(NSMinX(inHost) - NSMinX(b)) < 1 && fabs(NSMinY(inHost) - NSMinY(b)) < 1 &&
+                                    fabs(inHost.size.width - b.size.width) < 1 && fabs(inHost.size.height - b.size.height) < 1);
+    }
+  }
   d[@"ghostVisible"] = @(_ghostVisible);
   d[@"ghostWindowVisible"] = @(_ghostNSWindow.isVisible);
   d[@"ghostKeyCapable"] = @(_ghostNSWindow.canBecomeKeyWindow);
