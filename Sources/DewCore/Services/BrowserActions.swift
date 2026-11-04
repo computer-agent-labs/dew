@@ -318,11 +318,12 @@ public final class BrowserActions {
       workspace.insertIntoTabs(newTab, at: index)
     }
     lastCreated = parent.map { (newTab, $0) }
-    // A Main page goes in the folder section of the page it's put under (the one shown, or `belowTab`); one put last
-    // (New Page, ⌘T) is outside folders, after them.
-    if newTab.parent == nil, !displayInSideView, !createLastTab, !workspace.folders.isEmpty,
-       let under = belowTab ?? workspace.primaryTab, under.workspace === workspace {
-      newTab.setMembership(FolderLayout.membership(of: under))
+    // Only a page opened from a page in a folder goes in it: a subpage takes its parent's section, a
+    // page put under `belowTab` (a link's "Open as Page", Duplicate) that page's. Every other Main page (Lazy Search, a
+    // shortcut, an extension's tab or popup window) is outside folders: one that went in after a shown page in a folder
+    // goes right below that folder (`normalize`); one put last (New Page, ⌘T) after them all.
+    if newTab.parent == nil, !displayInSideView, !createLastTab, !workspace.folders.isEmpty {
+      if let under = belowTab, under.workspace === workspace { newTab.setMembership(FolderLayout.membership(of: under)) }
       FolderLayout.normalize(workspace)
     }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }

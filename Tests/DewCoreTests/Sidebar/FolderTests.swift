@@ -410,14 +410,32 @@ final class FolderLayoutTests: XCTestCase {
 
   func testAPageOpenedUnderAPageInAFolderGoesInIt() throws {
     let a = tab("a"); let b = tab("b")
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f, 0)
+    ws.primaryTab = b
+    let opened = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://n.com")!, belowTab: a, title: "n"))
+    XCTAssertEqual(opened.membership, FolderMembership(folderID: f.id, dividerID: f.dividers[0].id))
+    XCTAssertEqual(shown, ["[F]", "-D(a n)", "b"])
+    let sub = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://s.com")!, parent: a, title: "s"))
+    XCTAssertEqual(sub.membership, a.membership, "a subpage is in its page's folder")
+  }
+
+  /// Lazy Search, a shortcut, an extension's page or popup window opened while a page in a folder is
+  /// shown don't go in the folder; only a page opened from a page in it does.
+  func testAPageNotOpenedFromAPageInAFolderGoesBelowTheFolder() throws {
+    let a = tab("a"); let b = tab("b"); tab("c")
     let f = folder("F")
-    put(a, in: f)
+    put(a, in: f); put(b, in: f)
+    FolderLayout.normalize(ws)
     ws.primaryTab = a
-    let opened = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://n.com")!, title: "n"))
-    XCTAssertEqual(opened.folderID, f.id)
-    XCTAssertEqual(shown, ["[F]", "a", "n", "b"])
+    let opened = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://n.com")!, switchToTab: true, title: "n"))
+    XCTAssertNil(opened.folderID)
+    XCTAssertEqual(shown, ["[F]", "a", "b", "n", "c"], "right below the folder, not between its pages")
+    XCTAssertEqual(order, ["a", "b", "n", "c"])
+    XCTAssertTrue(ws.primaryTab === opened)
     let last = try XCTUnwrap(actions.createTab(in: ws, url: BrowserTab.newPageURL, createLastTab: true, title: "last"))
     XCTAssertNil(last.folderID, "New Page at the end is outside folders")
+    XCTAssertEqual(shown.last, "last")
   }
 
   func testNoIndentAcrossAFoldersEdge() {

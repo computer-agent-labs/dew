@@ -90,6 +90,44 @@ extension UISuites {
       ctx.checkTree(d, "after a folder's pages were done and undone")
     }
 
+    // Only a page opened from a page in a folder goes in it; Lazy Search's (its key), a shortcut's or
+    // an extension's open outside, as normal pages.
+    s.test("folders: a page opened from Lazy Search by its key while a page in a folder is shown opens below the folder, not in it",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(app.commandSystem, "command system")
+      let t = try await ctx.workspace(d, "Folder opens", tree: [("a", []), ("b", []), ("c", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      guard case .folder(let folder)? = app.actions.group([pages[0], pages[1]]) else { try ctx.fail("a folder") }
+      folder.name = "Work"
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+
+      // The folder's first page shown, Lazy Search by its key, an address typed, Return.
+      try await ctx.clickRow(d, w, t.order[0])
+      try await ctx.waitUntil("a shown", timeout: 3) { workspace.primaryTab === pages[0] }
+      let key = try ctx.unwrap(commands.env.shortcuts.shortcuts(for: .lazySearch).first, "Lazy Search's key")
+      w.makeFirstResponder(nil)
+      await LagInput.press(key, in: w)
+      try await ctx.waitUntil("Lazy Search open", timeout: 3) { commands.currentLazySearchModel != nil }
+      try await ctx.waitUntil("its field has the keys", timeout: 3) { NSApp.keyWindow?.firstResponder is NSTextView }
+      let url = try ctx.fixture("/tab", ["n": "searched-\(UUID().uuidString.prefix(8))"])
+      await E2EInput.type(url.absoluteString, in: w)
+      try await ctx.waitUntil("typed", timeout: 3) { commands.currentLazySearchModel?.searchText == url.absoluteString }
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("the address opens as a page", timeout: 5) { workspace.tabs.contains { $0.url == url } }
+      let opened = try ctx.unwrap(workspace.tabs.first { $0.url == url }, "the new page")
+      ctx.expect(opened.parent == nil, "a page, not a subpage")
+      ctx.expect(FolderLayout.folder(of: opened) == nil, "outside the folder")
+      @MainActor func shown() -> [String] { FolderLayout.entries(of: workspace).map { $0.folder?.name ?? ($0.families.first?.root.id.uuidString ?? "?") } }
+      ctx.expectEqual(shown(), ["Work", opened.id.uuidString, t.order[2]], "right below the folder")
+      ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id), [pages[0].id, pages[1].id], "the folder keeps only its pages")
+      try await ctx.waitUntil("its row under the folder", timeout: 3) { d.e2eSidebarRowFrame(tabID: opened.id.uuidString) != nil }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "folders-lazy-search-opens-below")
+    }
+
     s.test("folders: a folder in a folder is a divider; a page dragged onto a closed divider or its peeking page goes under it; ⇧-click picks a range",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
