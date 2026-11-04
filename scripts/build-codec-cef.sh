@@ -1,10 +1,20 @@
 #!/bin/zsh
-# Builds CEF 154.0.28 (branch 8037, commit 564dd6c) from source with proprietary codecs (H.264/AAC/HEVC) and the
-# Dew Chromium patches (docs/engine-cef-patches/*.patch, applied idempotently), and packages it as
-# ThirdParty/cef/<dist>_codecs_patched (stock headers + wrapper, patched codec framework whose Info.plist lists the
-# applied patches under DewChromiumPatches — the engine logs them at startup).
+# Builds CEF from source with proprietary codecs (H.264/AAC/HEVC) and the Dew Chromium patches (applied
+# idempotently), and packages it as ThirdParty/cef/<dist>_codecs_patched (stock headers + wrapper, patched codec
+# framework whose Info.plist lists the applied patches under DewChromiumPatches — the engine logs them at startup).
 # Needs: ~100 GB disk, Xcode + Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), several hours.
 # NOTE: the app must run Chromium with --disable-field-trial-config.
+#
+# --branch B: which CEF branch to build (default 8037):
+#   8037: CEF 154.0.28 (commit 564dd6c), Chromium 154.0.8037.58: today's engine. Tree ../cef-chromium-build next to the
+#         main checkout, patches docs/engine-cef-patches/*.patch. A dev build repoints ThirdParty/cef/current at its dist.
+#   8078: CEF 156.0.15 (commit cf671c0), Chromium 156.0.8078.80. Tree ../cef-chromium-build-156, patches
+#         docs/engine-cef-patches/8078/*.patch (the same patches re-fitted to 156; see its README). Its dists sit next to
+#         154's under their own names, and no build of it repoints ThirdParty/cef/current: to try one, point a worktree's
+#         own ThirdParty/cef/current at it. The stock dist (headers, wrapper) comes from the CEF CDN
+#         (scripts/bootstrap-cef.sh --stock); the tree is checked out at exactly its commit.
+#   The publisher's release engine follows scripts/bootstrap-cef.sh's CEF_VERSION (154) and docs/engine-cef-patches/*.patch,
+#   whatever is built here.
 #
 # --official: the same Chromium, codecs and patches built the way Chrome releases are (is_official_build=true: PGO with
 #   the branch's Chrome profile, ThinLTO, symbol_level=1), in its own out dir (out/Official_GN_arm64) and dist
@@ -25,19 +35,34 @@
 # included (scripts/engine-source-inputs.py, 31–34 s): SOURCE-INPUTS.sha256 in the dist, DewSourceInputsSHA256.
 # Packaging an already-built official tree takes about 75 s in all (M4 Pro, 2026-10-30).
 # CEF_BUILD_JOBS=N limits the build to N parallel jobs (autoninja -j N), e.g. 10 to keep a Mac in use responsive.
+# CEF_SOURCE_BUILD_DIR=DIR builds from another tree than the branch's.
 set -euo pipefail
 ROOT="${0:A:h:h}"
 OFFICIAL=0
-case "${1:-}" in
-  --official) OFFICIAL=1 ;;
-  "") ;;
-  *) echo "usage: ${0:t} [--official]" >&2; exit 2 ;;
+BRANCH=8037
+usage() { echo "usage: ${0:t} [--branch 8037|8078] [--official]" >&2; exit 2; }
+while (( $# )); do
+  case "$1" in
+    --official) OFFICIAL=1 ;;
+    --branch) (( $# >= 2 )) || usage; BRANCH="$2"; shift ;;
+    *) usage ;;
+  esac
+  shift
+done
+# Per branch: the CEF version of its stock dist, the CEF commit to check out (none: the branch's head, as the 154 tree
+# was set up), the source tree's folder next to the main checkout, and its patches.
+case "$BRANCH" in
+  8037) CEF_VERSION=154.0.28+g564dd6c+chromium-154.0.8037.58; CEF_COMMIT=""; TREE=cef-chromium-build
+        PATCH_DIR="$ROOT/docs/engine-cef-patches" ;;
+  8078) CEF_VERSION=156.0.15+gcf671c0+chromium-156.0.8078.80; CEF_COMMIT=cf671c072925b27823a61181152f4f288e8e4306
+        TREE=cef-chromium-build-156; PATCH_DIR="$ROOT/docs/engine-cef-patches/8078" ;;
+  *) echo "unknown CEF branch $BRANCH (8037: Chromium 154, 8078: Chromium 156)" >&2; exit 2 ;;
 esac
 # The source build sits next to the main checkout (worktrees resolve to it too), unless CEF_SOURCE_BUILD_DIR says otherwise.
 MAIN_ROOT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && MAIN_ROOT="${MAIN_ROOT:h}" || MAIN_ROOT="$ROOT"
-WORK="${CEF_SOURCE_BUILD_DIR:-${MAIN_ROOT:h}/cef-chromium-build}"
+WORK="${CEF_SOURCE_BUILD_DIR:-${MAIN_ROOT:h}/$TREE}"
 SRC="$WORK/src/chromium/src"
-STOCK="$ROOT/ThirdParty/cef/cef_binary_154.0.28+g564dd6c+chromium-154.0.8037.58_macosarm64"
+STOCK="$ROOT/ThirdParty/cef/cef_binary_${CEF_VERSION}_macosarm64"
 DEST="${STOCK}_codecs_patched"
 OUT=out/Release_GN_arm64
 if (( OFFICIAL )); then DEST="${DEST}_official"; OUT=out/Official_GN_arm64; fi
@@ -48,16 +73,16 @@ if (( OFFICIAL )); then
   done
 else
   mkdir -p "$WORK"
-  [[ -f "$WORK/automate-git.py" ]] || curl -fsSL -o "$WORK/automate-git.py" https://raw.githubusercontent.com/chromiumembedded/cef/8037/tools/automate/automate-git.py
+  [[ -f "$WORK/automate-git.py" ]] || curl -fsSL -o "$WORK/automate-git.py" https://raw.githubusercontent.com/chromiumembedded/cef/$BRANCH/tools/automate/automate-git.py
   export GN_DEFINES="is_official_build=false is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 treat_warnings_as_errors=false chrome_pgo_phase=0 dcheck_always_on=false"
   if [[ ! -d "$SRC/out/Release_GN_arm64" ]]; then
-    (cd "$WORK" && nice -n 15 python3 automate-git.py --download-dir="$WORK/src" --branch=8037 --arm64-build --no-debug-build \
-       --build-target=cefsimple --no-chromium-history --no-distrib-docs --no-distrib-symbols --no-distrib-archive --build-log-file) || true
+    (cd "$WORK" && nice -n 15 python3 automate-git.py --download-dir="$WORK/src" --branch=$BRANCH ${CEF_COMMIT:+--checkout=$CEF_COMMIT} \
+       --arm64-build --no-debug-build --build-target=cefsimple --no-chromium-history --no-distrib-docs --no-distrib-symbols --no-distrib-archive --build-log-file) || true
   fi
 fi
 export PATH="$WORK/src/depot_tools:$PATH"
 PATCHES=()
-for p in "$ROOT"/docs/engine-cef-patches/*.patch(N); do
+for p in "$PATCH_DIR"/*.patch(N); do
   if (cd "$SRC" && git apply --check -p1 "$p" 2>/dev/null); then
     (cd "$SRC" && git apply -p1 "$p") && echo "applied ${p:t}"
   elif (cd "$SRC" && git apply --check --reverse -p1 "$p" 2>/dev/null); then
@@ -71,7 +96,7 @@ STATE="$(mktemp -d "${TMPDIR:-/tmp}/engine-source-state.XXXXXX")"
 trap 'rm -rf "$STATE"' EXIT
 MODE=(); (( OFFICIAL )) && MODE=(--official)
 source_state() {   # $1: record file
-  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "$ROOT"/docs/engine-cef-patches/*.patch(N)
+  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "$PATCH_DIR"/*.patch(N)
 }
 if (( OFFICIAL )); then
   source_state "$STATE/before.diff" || { echo "not building: the source tree isn't accounted for (above)" >&2; exit 3; }
@@ -99,7 +124,8 @@ if (( OFFICIAL )); then
   python3 "$ROOT/scripts/engine-source-inputs.py" "$SRC" "$OUT" "Chromium Embedded Framework.framework" \
     --record "$STATE/inputs.sha256" --official || { echo "not packaging: couldn't record what the build compiled" >&2; exit 3; }
 fi
-(( OFFICIAL )) || [[ -d "$STOCK" ]] || "$ROOT/scripts/bootstrap-cef.sh" --dist "$STOCK"   # official: checked above
+(( OFFICIAL )) || [[ -f "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a" ]] ||
+  "$ROOT/scripts/bootstrap-cef.sh" --stock "$CEF_VERSION"   # official: checked above
 rm -rf "$DEST"; mkdir -p "$DEST/Release/Chromium Embedded Framework.framework" "$DEST/build/libcef_dll_wrapper"
 rsync -a --exclude build --exclude Release --exclude Debug --exclude tests/rpspike "$STOCK/" "$DEST/"
 rsync -a "$SRC/$OUT/Chromium Embedded Framework.framework/Versions/A/" "$DEST/Release/Chromium Embedded Framework.framework/"
@@ -133,6 +159,11 @@ if (( OFFICIAL )); then
   /usr/libexec/PlistBuddy -c "Add :DewEngineBuild string official" "$PLIST"
   /usr/libexec/PlistBuddy -c "Add :DewPGOProfile string $(<"$SRC/chrome/build/mac-arm.pgo.txt")" "$PLIST"
   echo "Official codec CEF ready (patches: ${PATCHES[*]:-none}): $DEST, crash symbols in $DEST/symbols"
+  echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
+  exit 0
+fi
+if [[ "$BRANCH" != 8037 ]]; then
+  echo "Codec CEF $CEF_VERSION ready (patches: ${PATCHES[*]:-none}): $DEST"
   echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
   exit 0
 fi
