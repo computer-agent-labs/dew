@@ -306,6 +306,18 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertFalse(FirstLaunchIntro.isAutomated(arguments: ["Dew", "--intro-frames=/tmp/shots"]))
   }
 
+  func testHeldBackInDevCopiesAndBackgroundLaunches() {
+    let plain = ["Dew", "--user-data-dir=/tmp/x"]
+    XCTAssertFalse(FirstLaunchIntro.isHeldBack(devOrTest: false, background: false, arguments: plain), "someone's own app")
+    XCTAssertTrue(FirstLaunchIntro.isHeldBack(devOrTest: true, background: false, arguments: plain), "a dev copy in front")
+    XCTAssertTrue(FirstLaunchIntro.isHeldBack(devOrTest: false, background: true, arguments: plain + ["--background"]),
+                  "the dew tool's launch of someone's own app")
+    XCTAssertTrue(FirstLaunchIntro.isHeldBack(devOrTest: true, background: true, arguments: plain + ["--no-activate"]))
+    XCTAssertFalse(FirstLaunchIntro.isHeldBack(devOrTest: true, background: true, arguments: plain + ["--intro"]), "asked for")
+    XCTAssertFalse(FirstLaunchIntro.isHeldBack(devOrTest: true, background: false, arguments: plain + ["--intro-frames=/tmp/shots"]))
+    XCTAssertTrue(FirstLaunchIntro.isHeldBack(devOrTest: true, background: false, arguments: plain + ["--intro-reduce-motion"]))
+  }
+
   func testPlaysOncePerProfile() throws {
     let suite = "FirstLaunchIntroTests.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

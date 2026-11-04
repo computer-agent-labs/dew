@@ -54,7 +54,8 @@ struct SignInWelcomeReady: View {
 /// the card's glass), then the sign-in builds. One clock: the glass's frames drive the card, and once the glass is gone
 /// the card's display link runs on from the same start.
 ///
-/// Once per profile, signed out, never under automation; as the glass intro, not with animations off; Reduce Motion fades
+/// Once per profile, signed out, never under automation, in a dev copy or in a background launch
+/// (`FirstLaunchIntro.isHeldBack`, `--intro` to play it there); as the glass intro, not with animations off; Reduce Motion fades
 /// the card in instead (`--intro-reduce-motion` forces that, to check it). It counts as played only once it has played to
 /// the end and the sign-in card is at rest: quit before then, it plays again at the next launch. Clicks and keys go
 /// nowhere while it plays, and it stays above everything: another app's pop-up (a macOS permission ask, say) waits under
@@ -102,7 +103,7 @@ final class SignInIntro: NSObject {
 
   /// Plays the intro if this launch is one for it, before the window first shows: the glass with the card building on
   /// it (returned, to keep while it plays), Reduce Motion's fade, or nothing.
-  static func start(app: AppState, window: NSWindow?, userDataDirectory: URL,
+  static func start(app: AppState, window: NSWindow?, userDataDirectory: URL, heldBack: Bool,
                     arguments: [String] = ProcessInfo.processInfo.arguments) -> SignInIntro? {
     guard let window else { return nil }
     let store = FirstLaunchIntroStore(defaults: app.defaults)
@@ -111,7 +112,7 @@ final class SignInIntro: NSObject {
     let mode = FirstLaunchIntro.mode(
       signedOut: app.requiresSignIn,
       firstLaunch: capture != nil || store.isFirstLaunch(setupCompleted: setupCompleted),
-      automated: FirstLaunchIntro.isAutomated(arguments: arguments) || AppDelegate.isAutomatedRun
+      automated: heldBack || FirstLaunchIntro.isAutomated(arguments: arguments) || AppDelegate.isAutomatedRun
         || AppUpdater.runsTestSuite(arguments: arguments),
       animationsAllowed: AnimationPolicy.app.enabled,
       reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || arguments.contains("--intro-reduce-motion"),

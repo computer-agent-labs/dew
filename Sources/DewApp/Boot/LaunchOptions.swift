@@ -58,6 +58,7 @@ struct LaunchOptions: Sendable {
       case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
       case "settings-in-profile": o.settingsInProfile = true
       case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
+      case "intro": break // `FirstLaunchIntro.isHeldBack`: the intro in a dev copy or background launch
       case "NSDocumentRevisionsDebugMode", "ApplePersistenceIgnoreState": break
       default: o.passthroughSwitches[name] = value
       }

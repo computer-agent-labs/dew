@@ -68,9 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
-      // plays instead (`SignInIntro`), and counts as the one.
+      // plays instead (`SignInIntro`), and counts as the one. Neither in a dev copy, a test run or a background launch.
       let introStore = FirstLaunchIntroStore(defaults: app.defaults)
-      let playsGlassIntro = app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      let introHeldBack = FirstLaunchIntro.isHeldBack(devOrTest: options.isDevOrTestLaunch,
+                                                      background: AppActivation.suppressedAtLaunch,
+                                                      arguments: ProcessInfo.processInfo.arguments)
+      let playsGlassIntro = !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
       let controller = MainWindowController(app: app)
       commands.install()
       services.windows.attach(controller, to: app)
@@ -100,7 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         intro.play()
       } else {
         // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`).
-        signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.resolvedUserDataDirectory)
+        signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.resolvedUserDataDirectory,
+                                        heldBack: introHeldBack)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         controller.showAndRestoreFullScreen()
       }

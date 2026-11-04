@@ -40,6 +40,15 @@ public enum FirstLaunchIntro {
   public static func isAutomated(arguments: [String]) -> Bool {
     arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" || $0 == "--skip-intro" }
   }
+
+  /// A dev copy or test run (`LaunchOptions.isDevOrTestLaunch`), or a launch kept behind the app in front
+  /// (`AppActivation.suppressedAtLaunch`): no intro, the sign-in card's or the glass, and it isn't counted as played. It
+  /// covers the screen and takes every click while it plays, whatever app is in front. `--intro` plays it anyway, as
+  /// `--intro-frames` captures do.
+  public static func isHeldBack(devOrTest: Bool, background: Bool, arguments: [String]) -> Bool {
+    guard devOrTest || background else { return false }
+    return !arguments.contains { $0 == "--intro" || $0.hasPrefix("--intro-frames=") }
+  }
 }
 
 /// Whether a profile has had its intro (in the profile's defaults): it plays once.
