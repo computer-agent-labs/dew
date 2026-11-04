@@ -158,9 +158,19 @@ public extension PagePreference.Permission {
 public enum SiteUserAgent {
   public static let titles = ["Safari", "Edge", "Chrome", "Mobile"]
 
+  /// Chrome / Edge presets' major version when the engine doesn't say (the mock engine).
+  public static let fallbackChromeMajorVersion = 154
+
+  /// The Chromium major version in the engine's `versionDescription` ("Chromium 156.0.8078.80 (CEF 156.0.15)" → 156).
+  public static func chromeMajorVersion(in engineVersion: String) -> Int? {
+    guard let range = engineVersion.range(of: #"Chromium (\d+)\."#, options: .regularExpression) else { return nil }
+    return Int(engineVersion[range].dropFirst("Chromium ".count).dropLast())
+  }
+
   /// The presets' user-agent strings with this build's versions: Safari's from the installed Safari (fallback 17.2),
   /// Chrome / Edge at this Chromium's major version.
-  public static func value(for title: String?, chromeMajorVersion: Int = 154, safariVersion: String = installedSafariVersion) -> String? {
+  public static func value(for title: String?, chromeMajorVersion: Int = fallbackChromeMajorVersion,
+                           safariVersion: String = installedSafariVersion) -> String? {
     switch title {
     case "Safari":
       return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safariVersion) Safari/605.1.15"

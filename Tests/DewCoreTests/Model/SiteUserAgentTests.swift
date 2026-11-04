@@ -44,6 +44,13 @@ final class SiteUserAgentTests: XCTestCase {
     XCTAssertEqual(SiteUserAgent.titles.compactMap { SiteUserAgent.value(for: $0) }.count, 4)
   }
 
+  func testChromePresetsFollowTheEnginesChromiumVersion() {
+    XCTAssertEqual(SiteUserAgent.chromeMajorVersion(in: "Chromium 156.0.8078.80 (CEF 156.0.15+gcf671c0+chromium-156.0.8078.80)"), 156)
+    XCTAssertEqual(SiteUserAgent.chromeMajorVersion(in: "Chromium 154.0.8037.58 (CEF 154.0.28)"), 154)
+    XCTAssertNil(SiteUserAgent.chromeMajorVersion(in: "Mock engine"))
+    XCTAssertTrue(SiteUserAgent.value(for: "Chrome", chromeMajorVersion: 156)!.contains("Chrome/156.0.0.0 Safari/537.36"))
+  }
+
   func testDefaultSitesKeepTheEnginesUserAgent() throws {
     let page = try open("https://example.com")
     XCTAssertNil(page.userAgentOverride)

@@ -1169,10 +1169,15 @@ public final class TabRuntime {
   /// User agent override in force per tab (absent = the engine's own).
   private var appliedUserAgents: [UUID: String] = [:]
 
-  /// The site's "Load page as" user agent (the default row's when the site has none; nil = Dew).
+  /// The site's "Load page as" user agent (the default row's when the site has none; nil = Dew). Chrome / Edge carry
+  /// the engine's own Chromium major version.
   public func userAgent(for url: URL?, isPrivate: Bool = false) -> String? {
-    SiteUserAgent.value(for: library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent)
+    SiteUserAgent.value(for: library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent,
+                        chromeMajorVersion: engineChromeMajorVersion)
   }
+
+  private lazy var engineChromeMajorVersion =
+    SiteUserAgent.chromeMajorVersion(in: engine.versionDescription) ?? SiteUserAgent.fallbackChromeMajorVersion
 
   /// Each main-frame navigation uses its site's user agent.
   /// Going to a site with its own user agent, the navigation waits for the override (cancelled, then loaded again);
