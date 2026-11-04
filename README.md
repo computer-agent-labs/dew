@@ -43,7 +43,7 @@ ports, and nothing reaches the production backend:
 - `--real-profile` opens it on a snapshot of this Mac's real Dew profile instead (`scripts/profile-snapshot.sh`: your
   workspaces, pages, applets and settings), signed out of Dew so it never syncs. It only opens a build with a dev bundle
   id (`Config/identity.local.xcconfig`), so the copy gets its own Dock tile and dev icon, and the Dock names it
-  "Dew <Feature> (dev)" after the checkout folder (`--title T` for other words);
+  "Dew <Feature> (Dev)" after the checkout folder (`--title T` for other words);
 - `scripts/dev-app.sh stop [--all] [--purge]`, `status` and `list` manage them.
 
 Instances go with the checkout, their settings included (`--settings-in-profile` keeps them in the profile folder

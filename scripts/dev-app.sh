@@ -32,9 +32,10 @@
 #                  saved windows, and permission prompts come back per id. It starts with --skip-onboarding, which the
 #                  app takes for an automated run: the permission guide's "Open System Settings" does nothing, and it
 #                  doesn't offer to translate pages by itself.
-#                  The Dock shows the copy as "Dew <Feature> (dev)", never "Dew": it opens a copy of the build with
-#                  that name (build/dev-app/<name>/Dew <Feature> (dev).app, remade and signed at each start). <Feature> is the
-#                  checkout folder's name in words (worktree `workspace-row`: "Dew Workspace Row (dev)"), or --title T.
+#                  The Dock shows the copy as "Dew <Feature> (Dev)", never "Dew": it opens a copy of the build with
+#                  that name (build/dev-app/<name>/Dew <Feature> (Dev).app, remade and signed at each start). <Feature> is the
+#                  checkout folder's name in words (worktree `workspace-row`: "Dew Workspace Row (Dev)"), or --title T
+#                  (scripts/dev-name.sh; every dev build shows that name, the folder's, as its own).
 #                  Their pick of Dew's icon isn't copied either, so the Dock tile keeps the dev icon.
 setopt no_unset pipe_fail
 ROOT="${0:A:h:h}"
@@ -210,11 +211,9 @@ if (( real )); then
   # Its name in the Dock, the menu bar and System Settings' lists: a copy of the build with that file name and bundle
   # name, signed again as scripts/permission-trial.sh signs its copy (the app itself; helpers and frameworks keep their
   # signatures), with a designated requirement on its identifier, so a permission granted to one copy holds for the
-  # next. Letters and digits only (the name goes into a path, and into the quoted commands that find the app's process).
-  feature="" words="${${title:-${ROOT:t}}//\'/}"
-  for word in ${(s: :)${words//[^[:alnum:] ]/ }}; do feature+="${feature:+ }${(U)word[1]}${word[2,-1]}"; done
-  [[ -n "$feature" ]] || feature="Test"
-  named="$INSTANCE/Dew $feature (dev).app"
+  # next. The name is scripts/dev-name.sh's, letters and digits only.
+  source "$ROOT/scripts/dev-name.sh"
+  named="$INSTANCE/$(dew_dev_name "$title").app"
   rm -rf "$INSTANCE"/*.app(N)
   identity="${DEW_SIGN_IDENTITY:-}"
   [[ -z "$identity" && -f "$ROOT/Config/signing.local" ]] \
@@ -226,6 +225,9 @@ if (( real )); then
       /usr/libexec/PlistBuddy -c "Set :$key ${named:t:r}" "$plist" 2>/dev/null \
         || /usr/libexec/PlistBuddy -c "Add :$key string ${named:t:r}" "$plist" || return 1
     done
+    # The build's own shown name (an English localization, scripts/embed-cef.sh) would win over the copy's: it goes.
+    rm -f "$named/Contents/Resources/en.lproj/InfoPlist.strings"
+    /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$plist" 2>/dev/null || true
     codesign --force --sign "${identity:--}" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" \
       -r="designated => identifier \"$bundle_id\"" "$named" 2>&1 | grep -v ': replacing existing signature$' >&2
     return ${pipestatus[1]}

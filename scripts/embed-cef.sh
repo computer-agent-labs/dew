@@ -57,4 +57,21 @@ fi
 if [[ "$IDENTITY" != "-" ]]; then
   for fw in "$FW_DIR"/Dew*.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
 fi
+# A dev build (the dev bundle id) shows as "Dew <Feature> (Dev)" in the Dock and ⌘-Tab
+# (scripts/dev-name.sh, after this checkout's folder), never plain "Dew". macOS shows an app by its bundle's file name
+# unless Info.plist says the name is localized, and that only takes when the plain names match the file name: so
+# Info.plist keeps "Dew" and the shown name is the English localization. The bundle stays Dew.app (scripts and CEF find
+# it by name). Any other build drops what a dev build left in the same bundle.
+STRINGS="$APP/Contents/Resources/en.lproj/InfoPlist.strings"
+if [[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")" == com.dewbrowser.macos.dev ]]; then
+  source "$ROOT/scripts/dev-name.sh"
+  shown="$(dew_dev_name)"
+  mkdir -p "${STRINGS:h}"
+  printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "$shown" "$shown" > "$STRINGS"
+  /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$APP/Contents/Info.plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$APP/Contents/Info.plist"
+else
+  rm -f "$STRINGS"
+  /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$APP/Contents/Info.plist" 2>/dev/null || true
+fi
 codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" "$APP" >/dev/null

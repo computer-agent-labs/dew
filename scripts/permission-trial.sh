@@ -99,6 +99,10 @@ for key in CFBundleName CFBundleDisplayName; do
   /usr/libexec/PlistBuddy -c "Set :$key $TRIAL_NAME" "$plist" 2>/dev/null \
     || /usr/libexec/PlistBuddy -c "Add :$key string $TRIAL_NAME" "$plist"
 done
+# A dev build shows as "Dew <Feature> (Dev)" through an English localization of its name (scripts/embed-cef.sh): the
+# copy drops it, so it shows by its own name.
+rm -f "$TRIAL/Contents/Resources/en.lproj/InfoPlist.strings"
+/usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$plist" 2>/dev/null || true
 IDENTITY="${DEW_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" && -f "$ROOT/Config/signing.local" ]]; then
   IDENTITY="$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ROOT/Config/signing.local")"
