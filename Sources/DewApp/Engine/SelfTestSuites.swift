@@ -1790,8 +1790,8 @@ extension SelfTestRunner {
 
   // MARK: drm (network)
 
-  /// Widevine: Chromium's component updater installs the CDM into the profile (needs Chromium patch 0005; stock CEF 154
-  /// never installs a component), then a Widevine-encrypted stream plays. Needs the network: Google's component servers,
+  /// Widevine: Chromium's component updater installs the CDM into the profile (needs Chromium patch 0005 on CEF 154,
+  /// whose stock build never installs a component; CEF 156 has the fix itself), then a Widevine-encrypted stream plays. Needs the network: Google's component servers,
   /// Shaka Player's demo stream and license proxy. Run with `--component-updater=disable-background-downloads,fast-update`:
   /// Chromium's macOS background downloader uses one NSURLSession identifier per bundle id, so its downloads can stall
   /// while another Dew copy is running.
@@ -3598,12 +3598,15 @@ extension SelfTestRunner {
     return patches.contains { $0.contains("chrome-windows-without-top-ui") }
   }
 
-  var permissionReentrancyPatchApplied: Bool {
+  /// The fix is in this engine: Chromium patch 0003 on 154; Chromium 156 has it itself (`PermissionManager::
+  /// OnPermissionChanged` skips a subscription still being added).
+  var permissionReentrancyFixed: Bool {
     let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
-    return patches.contains { $0.contains("permission-subscription-reentrancy") }
+    let major = SiteUserAgent.chromeMajorVersion(in: engine.versionDescription) ?? 0
+    return patches.contains { $0.contains("permission-subscription-reentrancy") } || major >= 156
   }
 
-  /// Without Chromium patch 0003, the first camera (microphone) permission-status query after Chrome's macOS
+  /// Without Chromium patch 0003 (154; fixed in Chromium 156 itself), the first camera (microphone) permission-status query after Chrome's macOS
   /// media permission cache changed notifies observers re-entrantly; when that query is a new stream's permission
   /// subscription, MediaStreamManager cancels the stream ("AbortError: Failed due to shutdown"). Checks that don't
   /// test that race settle the cache first: wait for startup complete + the refresh, then one status query per type
@@ -3625,14 +3628,14 @@ extension SelfTestRunner {
   /// SELFTEST_GUM_N (default 20) × each delay in SELFTEST_GUM_DELAYS (default "0,0.5,2,5" s): a fresh Dew tab on
   /// popups.html, then getUserMedia (fake camera) answered after the delay. First, in a fresh app (gumloop run
   /// alone), `gum-startup-race` forces the race: the first stream is answered once Chrome's startup completed and
-  /// its media permission cache refreshed; it passes only with patch 0003.
+  /// its media permission cache refreshed; it passes only with the fix (patch 0003 on 154, Chromium 156 itself).
   func suiteGumLoop() async {
     let env = ProcessInfo.processInfo.environment
     let n = Int(env["SELFTEST_GUM_N"] ?? "") ?? 20
     let delays = (env["SELFTEST_GUM_DELAYS"] ?? "0,0.5,2,5").split(separator: ",").compactMap { Double($0) }
     if let wait = Double(env["SELFTEST_GUM_WAIT"] ?? "") { await sleepSeconds(wait) }  // e.g. to attach a debugger
-    let patched = permissionReentrancyPatchApplied
-    notes.append("patch 0003-permission-subscription-reentrancy applied: \(patched)")
+    let patched = permissionReentrancyFixed
+    notes.append("permission re-entrancy fix (patch 0003, or Chromium 156 itself) in this engine: \(patched)")
 
     // The race (cold): the gUM request queries the camera status before the cache refresh; the answer comes after.
     let cold = harness.newTab(url: fixture("popups.html?gum=cold"))
@@ -3659,7 +3662,7 @@ extension SelfTestRunner {
           ? " after a status query (\(await self.eval(cold.handle, "navigator.permissions.query({name: 'camera'}).then(s => s.state)") ?? "nil"))" : ""
         waited = "answered \(Int(Date().timeIntervalSince(t0) * 1000)) ms after the request (startup complete=\(complete))\(probe)"
       }
-      check("gum-startup-race", r.ok, "\(waited); patch 0003 applied=\(patched); \(r.detail)")
+      check("gum-startup-race", r.ok, "\(waited); re-entrancy fix=\(patched); \(r.detail)")
     }
     cold.handle.close(force: true)
     _ = await waitUntil(3) { self.harness.tabs.allSatisfy { $0.handle !== cold.handle } }
