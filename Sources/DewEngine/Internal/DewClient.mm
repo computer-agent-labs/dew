@@ -81,6 +81,12 @@ const int kRemovedMenuIds[] = {
     IDC_CONTENT_CONTEXT_SEARCHWEBFORVIDEOFRAME,
     IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH,
     IDC_CONTENT_CONTEXT_LENS_OVERLAY,
+#ifdef IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE
+    // Chromium 156: "Ask Google about this page" and the "Search with Google" submenu holding it and the Lens region
+    // search come with the Lens items (render_view_context_menu.cc AppendRegionSearchItem).
+    IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE,
+    IDC_CONTENT_CONTEXT_CONTEXTUAL_TASKS_SUBMENU,
+#endif
     IDC_CONTENT_CONTEXT_GOTOURL,
     IDC_CONTENT_CONTEXT_SEARCHWEBFOR,
     IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB,
