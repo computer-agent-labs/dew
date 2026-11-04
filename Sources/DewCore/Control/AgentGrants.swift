@@ -37,9 +37,18 @@ public enum AgentSite {
   }
 }
 
-/// One answer the person gave: an agent may (or may not) read and act on a site, or is allowed on every site, for how
-/// long.
+/// One answer the person gave: an agent may (or may not) read and act on a site, or is allowed on every site, or use the
+/// tools a site offers agents, for how long.
 public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
+  /// What the agent asked for. Each is asked about on its own: a control answer, every site's included, never covers a
+  /// site's tools, nor a tools answer control.
+  public enum Kind: String, Codable, Hashable, Sendable {
+    /// Read the site's pages and click, type and run scripts in them.
+    case control
+    /// Use the tools the site offers agents itself (`dew tools`, WebMCP): the site describes and runs them.
+    case tools
+  }
+
   public enum Scope: Codable, Hashable, Sendable {
     /// Every run of this agent (by `AgentIdentity.key`), until revoked.
     case always
@@ -55,15 +64,16 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
   public var site: String
   public var scope: Scope
   public var allowed: Bool
+  public var kind: Kind
   /// "Every site" on the question: allowed on every page, unloaded ones included, whatever `site` says. A flag of its
-  /// own, so no page's site can ever stand for it. Only ever an allow.
+  /// own, so no page's site can ever stand for it. Only ever an allow, and only for control.
   public var everySite: Bool
   public var created: Date
 
-  public init(agentKey: String, agentName: String, site: String, scope: Scope, allowed: Bool, everySite: Bool = false,
-              created: Date = Date()) {
+  public init(agentKey: String, agentName: String, site: String, scope: Scope, allowed: Bool, kind: Kind = .control,
+              everySite: Bool = false, created: Date = Date()) {
     self.agentKey = agentKey; self.agentName = agentName; self.site = site; self.scope = scope; self.allowed = allowed
-    self.everySite = everySite && allowed; self.created = created
+    self.kind = kind; self.everySite = everySite && allowed && kind == .control; self.created = created
   }
 
   public init(from decoder: Decoder) throws {
@@ -71,12 +81,13 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
     self.init(agentKey: try c.decode(String.self, forKey: .agentKey), agentName: try c.decode(String.self, forKey: .agentName),
               site: try c.decode(String.self, forKey: .site), scope: try c.decode(Scope.self, forKey: .scope),
               allowed: try c.decode(Bool.self, forKey: .allowed),
+              kind: try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .control,
               everySite: try c.decodeIfPresent(Bool.self, forKey: .everySite) ?? false,
               created: try c.decode(Date.self, forKey: .created))
   }
 
-  /// What the answer covers, for the id and for one answer replacing another: every site, or one.
-  var target: String { everySite ? "every" : "site:\(site)" }
+  /// What the answer covers, for the id and for one answer replacing another: every site, or one, or one's tools.
+  var target: String { kind == .tools ? "tools:\(site)" : everySite ? "every" : "site:\(site)" }
 
   public var id: String {
     switch scope {
@@ -102,8 +113,8 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
     }
   }
 
-  func applies(to agent: AgentIdentity, site: String) -> Bool {
-    guard agentKey == agent.key, everySite || self.site == site else { return false }
+  func applies(to agent: AgentIdentity, site: String, kind: Kind) -> Bool {
+    guard agentKey == agent.key, self.kind == kind, everySite || self.site == site else { return false }
     return session.map { $0 == agent.session } ?? true
   }
 }
@@ -142,11 +153,11 @@ public final class AgentGrantStore {
     prune()
   }
 
-  /// A "Don't allow" for this session wins; then any allow in force for this agent and site, or for this agent on every
-  /// site.
-  public func access(for agent: AgentIdentity, site: String) -> AgentAccess {
+  /// A "Don't allow" for this session wins; then any allow in force for this agent and site (and kind), or for this
+  /// agent on every site.
+  public func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) -> AgentAccess {
     let now = now()
-    let current = grants.filter { $0.applies(to: agent, site: site) && $0.isCurrent(now: now, isAlive: isAlive) }
+    let current = grants.filter { $0.applies(to: agent, site: site, kind: kind) && $0.isCurrent(now: now, isAlive: isAlive) }
     if current.contains(where: { !$0.allowed }) { return .denied }
     if current.contains(where: { $0.allowed && !Self.isOnce($0) }) { return .allowed }
     if let once = current.first(where: { $0.allowed && Self.isOnce($0) }) { return .allowedOnce(id: once.id) }
@@ -159,7 +170,7 @@ public final class AgentGrantStore {
   public func record(_ grant: AgentGrant, session: AgentSession) {
     grants.removeAll { $0.agentKey == grant.agentKey && $0.target == grant.target && ($0.session == nil || $0.session == session) }
     if grant.everySite {
-      grants.removeAll { $0.agentKey == grant.agentKey && !$0.allowed && (grant.session == nil || $0.session == session) }
+      grants.removeAll { $0.agentKey == grant.agentKey && $0.kind == .control && !$0.allowed && (grant.session == nil || $0.session == session) }
     }
     grants.append(grant)
     save()
@@ -184,11 +195,11 @@ public final class AgentGrantStore {
     if grants.count != before { save() }
   }
 
-  /// For Settings: by agent, then site, every site first.
+  /// For Settings: by agent, then site (control before tools), every site first.
   public var byAgent: [(agentKey: String, agentName: String, grants: [AgentGrant])] {
     let groups = Dictionary(grouping: grants, by: \.agentKey)
     return groups.map { key, grants in
-      let order = { (grant: AgentGrant) in (grant.everySite ? 0 : 1, grant.site, grant.created) }
+      let order = { (grant: AgentGrant) in (grant.everySite ? 0 : 1, grant.site, grant.kind == .tools ? 1 : 0, grant.created) }
       return (key, grants.max { $0.created < $1.created }?.agentName ?? key, grants.sorted { order($0) < order($1) })
     }
     .sorted { $0.agentName.localizedCaseInsensitiveCompare($1.agentName) == .orderedAscending }

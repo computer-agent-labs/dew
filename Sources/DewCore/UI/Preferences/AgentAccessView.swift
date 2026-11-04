@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Settings › Advanced › Agent access: what the person answered when agents asked to read or control a site
-/// (`AgentGrantStore`), laid out as Websites › Data is (`SettingsListPage`): found by site, narrowed to one agent with
-/// the menu, picked by clicking, removed with the button at the bottom (what's picked, else all answers, or all of the
-/// chosen agent's, whatever the search, as Data's button clears all). A page of its own, so the Advanced tab stays one
-/// row however many answers there are. Nothing here adds an answer: only the question does, so `dew` can't give itself
-/// permission.
+/// Settings › Advanced › Agent access: what the person answered when agents asked to read or control a site, or use its
+/// tools (`AgentGrantStore`), one row per agent and site as Data has one per site ("Access, Tools"), laid out as
+/// Websites › Data is (`SettingsListPage`): found by site, narrowed to one agent with the menu, picked by clicking,
+/// removed with the button at the bottom (what's picked, else all answers, or all of the chosen agent's, whatever the
+/// search, as Data's button clears all). A page of its own, so the Advanced tab stays one row however many answers
+/// there are. Nothing here adds an answer: only the question does, so `dew` can't give itself permission.
 struct AgentAccessView: View {
   let store: AgentGrantStore?
   let back: () -> Void
@@ -13,7 +13,31 @@ struct AgentAccessView: View {
   /// The agent the list is narrowed to (`AgentIdentity.key`); nil: all of them.
   @State private var agentKey: String?
   @State private var showDropDown = false
+  /// Picked rows (`Row.id`).
   @State private var toRemove: Set<String> = []
+
+  /// An agent's answers about one site, access and tools (or its every-site answer): one row, removed together.
+  struct Row: Identifiable {
+    var agentKey: String
+    var agentName: String
+    var title: String
+    var everySite: Bool
+    var grants: [AgentGrant]
+    /// Stable for a site whatever it covers ("|" is in no agent key or site).
+    var id: String { "\(agentKey)|\(everySite ? "everySite" : title)" }
+    /// The row's id for E2E: `agentGrant.<agent>.<site>`, or `.everySite`.
+    var elementID: String { "agentGrant.\(agentKey).\(everySite ? "everySite" : title)" }
+  }
+
+  /// Answers, in `AgentGrantStore.byAgent`'s order, as rows: an agent's access and tools answers about a site together.
+  static func rows(_ grants: [AgentGrant]) -> [Row] {
+    var rows: [Row] = []
+    for grant in grants {
+      let row = Row(agentKey: grant.agentKey, agentName: grant.agentName, title: title(grant), everySite: grant.everySite, grants: [grant])
+      if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index].grants.append(grant) } else { rows.append(row) }
+    }
+    return rows
+  }
 
   /// The link row's subtitle: the agents by name ("Claude Code and Codex", "Claude Code, Codex and 2 others"). The row
   /// shows only once there's an answer.
@@ -43,10 +67,22 @@ struct AgentAccessView: View {
     }
   }
 
-  /// A row's subtitle: the agent's name when the list shows every agent, then how long the answer holds ("Codex",
-  /// "Codex · This session"; with one agent chosen, "This session" or nothing).
-  static func subtitle(_ grant: AgentGrant, showingAgent: Bool) -> String {
-    [showingAgent ? grant.agentName : nil, describe(grant)].compactMap { $0 }.joined(separator: " · ")
+  /// What a row's answers cover, then how long they hold when not for good, a part of its own (2026-11-05):
+  /// "Access, Tools", "Access, Tools · This session"; answers that hold differently each say theirs, "Access · This
+  /// session, Tools".
+  static func covers(_ grants: [AgentGrant]) -> String {
+    let name = { (grant: AgentGrant) in grant.kind == .tools ? "Tools" : "Access" }
+    let limits = grants.map(describe)
+    if Set(limits).count == 1 {
+      return ([grants.map(name).joined(separator: ", ")] + [limits[0]].compactMap { $0 }).joined(separator: " · ")
+    }
+    return grants.map { ([name($0)] + [describe($0)].compactMap { $0 }).joined(separator: " · ") }.joined(separator: ", ")
+  }
+
+  /// A row's subtitle: the agent's name when the list shows every agent, then what its answers cover, as Data lists what
+  /// a site keeps ("Codex · Access, Tools", "Codex · Access this session, Tools"; with one agent chosen, "Access, Tools").
+  static func subtitle(_ row: Row, showingAgent: Bool) -> String {
+    [showingAgent ? row.agentName : nil, covers(row.grants)].compactMap { $0 }.joined(separator: " · ")
   }
 
   /// The button at the bottom: what's picked, else all answers (all of one agent's when one is chosen), search aside.
@@ -60,12 +96,17 @@ struct AgentAccessView: View {
     store.byAgent.first { $0.agentKey == agentKey }
   }
 
-  /// The answers shown: the chosen agent's (or every agent's, agent by agent), whose site matches the search ("every
-  /// site" finds the every-site ones).
-  private func shown(_ store: AgentGrantStore) -> [AgentGrant] {
-    let grants = chosen(store)?.grants ?? store.byAgent.flatMap(\.grants)
+  /// The picked rows that still have answers, shown or not: a search that hides one doesn't drop it.
+  static func picked(_ ids: Set<String>, in store: AgentGrantStore?) -> [Row] {
+    rows((store?.byAgent ?? []).flatMap(\.grants)).filter { ids.contains($0.id) }
+  }
+
+  /// The rows shown: the chosen agent's (or every agent's, agent by agent), whose site matches the search ("every site"
+  /// finds the every-site ones).
+  private func shown(_ store: AgentGrantStore) -> [Row] {
+    let rows = Self.rows(chosen(store)?.grants ?? store.byAgent.flatMap(\.grants))
     let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return query.isEmpty ? grants : grants.filter { Self.title($0).lowercased().contains(query) }
+    return query.isEmpty ? rows : rows.filter { $0.title.lowercased().contains(query) }
   }
 
   var body: some View {
@@ -85,11 +126,11 @@ struct AgentAccessView: View {
   @ViewBuilder private var page: some View {
     let groups = store?.byAgent ?? []
     let agent = store.flatMap(chosen)
-    let grants = store.map(shown) ?? []
-    let picked = toRemove.intersection(Set((store?.grants ?? []).map(\.id)))
+    let rows = store.map(shown) ?? []
+    let picked = Self.picked(toRemove, in: store)
     SettingsListPage(intro: "Dew asks the first time an agent uses a site. Remove an answer to be asked again.", searchPlaceholder: "Search sites",
                      searchText: $searchText,
-                     state: grants.isEmpty ? .empty(groups.isEmpty ? "No agent has asked yet" : "No sites match “\(searchText)”") : .rows,
+                     state: rows.isEmpty ? .empty(groups.isEmpty ? "No agent has asked yet" : "No sites match “\(searchText)”") : .rows,
                      actionTitle: Self.actionTitle(picked: picked.count, agentName: agent?.agentName), actionID: "agentAccess.remove",
                      action: { remove(picked: picked, agent: agent?.agentKey) }) {
       SettingsMenuButton(title: agent?.agentName ?? "All agents", hasChoices: groups.count > 1, isPresented: $showDropDown, id: "agentAccess.agent") {
@@ -101,12 +142,11 @@ struct AgentAccessView: View {
         }
       }
     } rows: {
-      ForEach(Array(grants.enumerated()), id: \.element.id) { index, grant in
+      ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
         if index > 0 { SettingsHairline() }
-        SettingsSelectableRow(icon: Self.icon(grant), title: Self.title(grant), subtitle: Self.subtitle(grant, showingAgent: agent == nil),
-                              selected: picked.contains(grant.id), hoverEnabled: !showDropDown,
-                              id: "agentGrant.\(grant.agentKey).\(grant.everySite ? "everySite" : grant.site)") {
-          if toRemove.contains(grant.id) { toRemove.remove(grant.id) } else { toRemove.insert(grant.id) }
+        SettingsSelectableRow(icon: Self.icon(row.grants[0]), title: row.title, subtitle: Self.subtitle(row, showingAgent: agent == nil),
+                              selected: toRemove.contains(row.id), hoverEnabled: !showDropDown, id: row.elementID) {
+          if toRemove.contains(row.id) { toRemove.remove(row.id) } else { toRemove.insert(row.id) }
         }
       }
     }
@@ -127,10 +167,10 @@ struct AgentAccessView: View {
     showDropDown = false
   }
 
-  private func remove(picked: Set<String>, agent: String?) {
+  private func remove(picked: [Row], agent: String?) {
     guard let store else { return }
     if !picked.isEmpty {
-      picked.forEach { store.remove(id: $0) }
+      picked.flatMap(\.grants).forEach { store.remove(id: $0.id) }
     } else if let agent {
       store.removeAll(agentKey: agent)
     } else {

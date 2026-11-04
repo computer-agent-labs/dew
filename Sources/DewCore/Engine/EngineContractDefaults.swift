@@ -56,6 +56,7 @@ public extension BrowserEngine {
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
   var canDiscardPages: Bool { false }
+  var canKeepPopupsInPage: Bool { false }
 }
 
 public extension ExtensionsController {
@@ -81,6 +82,7 @@ public extension BrowserHandle {
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
   func discard() -> Bool { false }
   func reloadIfDiscarded() {}
+  func keepPopupsInPage(_ on: Bool) -> Bool { false }
   var lastPicture: PagePicture? { nil }
   func retryFailedLoad() {}
 }

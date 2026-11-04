@@ -167,6 +167,24 @@ final class DewCommands {
     ]
   }
 
+  /// Pages drawing their popups while `dew` acts on them (`holdPopupsInPage`).
+  var popupHolds: [UUID: PopupHold] = [:]
+  final class PopupHold {
+    var users = 0
+    var release: Task<Void, Never>?
+    weak var browser: (any BrowserHandle)?
+  }
+
+  /// Page input runs going on, and the native list menus closed meanwhile (`guardNativeLists`).
+  var nativeListGuards: [InputProgress] = []
+  var nativeListObserver: (any NSObjectProtocol)?
+  var personInputMonitor: Any?
+  /// The person's last press or release seen while the watch is on (event time, seconds since boot).
+  var personInputAt: TimeInterval?
+
+  /// Pages whose tools (`dew tools`) are being listed or called.
+  var pageToolsBusy: Set<UUID> = []
+
   /// The shell's working directory, for relative paths.
   var cwd = URL(fileURLWithPath: NSHomeDirectory())
   /// The shell's `DewRequest.connectVariables`, for `connect`.
@@ -549,12 +567,16 @@ extension DewCommands {
             summary: "The links, buttons and fields on screen in a page, with the refs dew snapshot gives them, for click / type (@3).") { dew, args in try await dew.elements(args) },
     Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--settled] [--timeout s]",
             summary: "Clicks in a page: a ref from `dew snapshot` (refused if stale or covered), a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.click(args) },
+    Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--wait] [--timeout s]",
+            summary: "Picks an option of a drop-down list (<select>) by its value or text; the page sees input and change, as when a person picks it.") { dew, args in try await dew.select(args) },
     Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--submit] [--wait] [--settled] [--timeout s]",
             summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.type(args) },
     Command(name: "key", usage: "key <keys> [--tab <page>] [--wait] [--settled] [--timeout s]",
             summary: "Presses keys in a page (enter, escape, tab, cmd+a, down…). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.key(args) },
     Command(name: "scroll", usage: "scroll [<dy> | top | bottom] [--tab <page>] [--selector css]",
             summary: "Scrolls a page (CSS pixels; negative is up).") { dew, args in try await dew.scroll(args) },
+    Command(name: "tools", usage: "tools [--tab <page>] | tools call <name> [<json input>] [--tab <page>] [--timeout s]",
+            summary: "The tools the page itself offers agents (WebMCP): lists them with their parameters, or calls one with a JSON object of them and prints what it returns (untrusted page content).") { dew, args in try await dew.tools(args) },
     Command(name: "dialog", usage: "dialog [accept [<text>] | dismiss | button <title>]",
             summary: "A question over the page (an alert, a permission, a confirmation): shows it, or answers it.") { dew, args in try await dew.dialog(args) },
     // A page's console and requests, as files (DewCommands+Logs.swift)

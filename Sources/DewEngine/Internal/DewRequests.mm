@@ -98,6 +98,23 @@ const PageDiscardExports& PageDiscard() {
   }();
   return exports;
 }
+
+const PopupsInPageExports& PopupsInPage() {
+  static const PopupsInPageExports exports = [] {
+    PopupsInPageExports e;
+    void* handle = FrameworkHandle();
+    if (!handle) {
+      return e;
+    }
+    e.hold = (int (*)(int))dlsym(handle, "dew_popups_in_page_hold");
+    e.release = (void (*)(int))dlsym(handle, "dew_popups_in_page_release");
+    if (!e.hold || !e.release) {
+      e = PopupsInPageExports();
+    }
+    return e;
+  }();
+  return exports;
+}
 }  // namespace dew
 
 @implementation DewPopupFeatures

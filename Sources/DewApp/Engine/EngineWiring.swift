@@ -10,6 +10,8 @@ enum EngineWiring {
                                                   "engine-quit-test", "engine-webstore-test", "system-notifications"]
 
   private static var liveEngine: (any BrowserEngine)?
+  /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).
+  private(set) static var webMCPAtLaunch = false
   private static let introspection = EngineIntrospection()
   /// Other browsers' native messaging hosts (1Password, Bitwarden, …) mirrored into the engine's user-data directory.
   private(set) static var nativeMessagingHosts: NativeMessagingHostSync?
@@ -54,7 +56,14 @@ enum EngineWiring {
     // Launch-time preferences (Advanced "High refresh rate (120 FPS)").
     // The open account's (its folder is chosen before the engine starts; `AccountDataWiring.open`).
     let defaults = AccountDataWiring.settings(options)
-    let features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))
+    // Dev instances and test runs take `dew` commands unless turned off (as `AppDelegate.openAccountData` registers later).
+    if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
+    var features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))
+    // E2E runs and the harness turn the command line on after launch: they get pages' tools from the start.
+    if options.e2eSuite != nil || options.engineHarness, !features.contains(EnginePreferences.webMCPFeature) {
+      features.append(EnginePreferences.webMCPFeature)
+    }
+    webMCPAtLaunch = features.contains(EnginePreferences.webMCPFeature)
     if !features.isEmpty {
       let passed = switches["enable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["enable-features"] = .some((passed + features).joined(separator: ","))

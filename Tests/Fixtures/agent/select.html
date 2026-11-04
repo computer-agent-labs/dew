@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Drop-down list</title>
+<style>body{margin:0;font:15px system-ui;background:#fff} select{position:absolute;left:20px;top:20px;width:200px;height:28px;font-size:15px}</style>
+<label for="size" style="position:absolute;left:240px;top:24px">Size</label>
+<select id="size"><option value="xs">Extra small</option><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option><option value="xl">Extra large</option><option value="xxl" disabled>Sold out</option></select>
+<script>
+window.__events = [];
+const s = document.getElementById('size');
+s.addEventListener('input', () => __events.push('input:' + s.value));
+s.addEventListener('change', () => __events.push('change:' + s.value));
+</script>

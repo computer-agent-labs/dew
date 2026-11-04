@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Page tools</title>
+<p>A page that offers agents tools.</p>
+<form toolname="search_flights" tooldescription="Searches flights to a city" action="javascript:void 0">
+  <input name="to" toolparamdescription="The city to fly to">
+</form>
+<script>
+window.__calls = [];
+if (document.modelContext) {
+  document.modelContext.registerTool({
+    name: 'add', description: 'Adds two numbers',
+    inputSchema: {type: 'object', properties: {a: {type: 'number'}, b: {type: 'number'}}, required: ['a', 'b']},
+    execute: async ({a, b}) => { __calls.push([a, b]); return {content: [{type: 'text', text: String(a + b)}]}; }
+  });
+  document.modelContext.registerTool({
+    name: 'slow', description: 'Answers after 1.5 s',
+    execute: async () => { window.__slow = 1; await new Promise(r => setTimeout(r, 1500)); return 'done'; }
+  });
+  document.modelContext.registerTool({
+    name: 'fail', description: 'Always fails',
+    execute: async () => { throw new Error('nope'); }
+  });
+}
+</script>

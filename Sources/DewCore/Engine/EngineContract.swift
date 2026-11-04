@@ -536,6 +536,11 @@ public enum ActivationReason: Sendable, Equatable {
   func discard() -> Bool
   /// A discarded page starts loading again now, shown or not. Nothing for a page that isn't discarded.
   func reloadIfDiscarded()
+  /// While on, the page draws `<select>` and other popups itself instead of a native menu (`BrowserEngine
+  /// .canKeepPopupsInPage`): a popup opened then shows in the page's screenshots and takes DevTools keys, and a DevTools
+  /// click on a `<select>` doesn't wait in a native menu until someone picks. A popup already open stays as it opened.
+  /// False when the engine can't.
+  @discardableResult func keepPopupsInPage(_ on: Bool) -> Bool
 
   /// Closes the page (runs beforeunload unless `force`). Delegate gets `browserDidClose` afterwards.
   func close(force: Bool)
@@ -733,6 +738,9 @@ public enum BrowserColorScheme: Sendable {
   /// Hidden pages can be freed in place, keeping their history (`BrowserHandle.discard`); without it a page is freed by
   /// closing its browser and reopens at its URL only.
   var canDiscardPages: Bool { get }
+  /// Pages can draw `<select>` and other popups themselves (`BrowserHandle.keepPopupsInPage`); without it a `<select>`
+  /// opens a native menu.
+  var canKeepPopupsInPage: Bool { get }
   /// e.g. "Chromium 154.0.8037.58 (CEF 154.0.28)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle

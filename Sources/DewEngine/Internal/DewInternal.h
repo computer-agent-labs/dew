@@ -66,6 +66,13 @@ struct PageDiscardExports {
   bool (*loadIfNecessary)(int browserID) = nullptr;
 };
 const PageDiscardExports& PageDiscard();
+// Chromium patch 0011's exports: <select> and other popups drawn in the page instead of a native menu, while held (all
+// null without the patch). UI thread only.
+struct PopupsInPageExports {
+  int (*hold)(int browserID) = nullptr;  // the hold's id; 0 no native popups on this platform; -1 unknown browser
+  void (*release)(int hold) = nullptr;
+};
+const PopupsInPageExports& PopupsInPage();
 // Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.

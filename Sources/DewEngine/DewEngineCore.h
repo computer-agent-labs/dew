@@ -175,6 +175,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy) NSArray<NSString*>* selfCheckFailures;
 /// Hidden pages can be freed in place, keeping their history (Chromium patch 0009 with WebContentsDiscard on).
 @property(nonatomic, readonly) BOOL canDiscardPages;
+/// Pages can draw <select> and other popups themselves instead of a native menu (Chromium patch 0011).
+@property(nonatomic, readonly) BOOL canKeepPopupsInPage;
 
 // MARK: Browser-level DevTools (in-process pipe)
 @property(nonatomic, readonly) BOOL hasBrowserPipe;

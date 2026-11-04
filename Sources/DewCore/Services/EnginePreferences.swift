@@ -65,7 +65,11 @@ public extension EnginePreferences {
   /// 60 Hz on a ProMotion display while scrolling stays at the display's rate.
   nonisolated static let throttleTo60HzFeature = "ThrottleMainFrameTo60Hz"
 
+  /// Pages' own tools for agents (WebMCP, `document.modelContext`; `dew tools`): off in Chromium 154 (experimental), and
+  /// it shows every site the API, so only with Advanced "Allow AI agents and the dew command" on at launch.
+  nonisolated static let webMCPFeature = "WebMCP"
+
   static func launchFeatures(_ preferences: Preferences) -> [String] {
-    preferences.prefer60FPS ? [throttleTo60HzFeature] : []
+    (preferences.prefer60FPS ? [throttleTo60HzFeature] : []) + (preferences.allowCommandLineControl ? [webMCPFeature] : [])
   }
 }

@@ -310,9 +310,9 @@ final class AgentPermissionTests: XCTestCase {
   }
 
   func grant(_ scope: AgentGrant.Scope, site: String = "github.com", allowed: Bool = true, key: String = "claude-code",
-             everySite: Bool = false) -> AgentGrant {
+             kind: AgentGrant.Kind = .control, everySite: Bool = false) -> AgentGrant {
     AgentGrant(agentKey: key, agentName: key == "codex" ? "Codex" : "Claude Code", site: site, scope: scope, allowed: allowed,
-               everySite: everySite)
+               kind: kind, everySite: everySite)
   }
 
   func testNothingSaidAsks() {
@@ -434,6 +434,46 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(other.access(for: claude, site: "github.com"), .ask, "every site is only ever an allow")
   }
 
+  func testASitesToolsAreAskedAboutApartFromControl() throws {
+    let toolsOnly = makeStore()
+    toolsOnly.record(grant(.always, site: "shop.example", kind: .tools), session: claude.session)
+    XCTAssertEqual(toolsOnly.access(for: claude, site: "shop.example", kind: .tools), .allowed)
+    XCTAssertEqual(toolsOnly.access(for: claude, site: "shop.example"), .ask, "a tools allow doesn't cover control")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("agent-grants-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let store = makeStore(file: file)
+    store.record(grant(.always, site: "shop.example"), session: claude.session)
+    store.record(grant(.always, site: "github.com", everySite: true), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: "shop.example", kind: .tools), .ask, "control, every site's too, isn't tools")
+    store.record(grant(.session(claude.session), site: "shop.example", allowed: false, kind: .tools), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: "shop.example", kind: .tools), .denied)
+    XCTAssertEqual(store.access(for: claude, site: "shop.example"), .allowed, "a no to its tools leaves control as it was")
+    store.record(grant(.always, site: "github.com", everySite: true), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: "shop.example", kind: .tools), .denied, "every site takes back only control's no")
+    store.record(grant(.always, site: "shop.example", kind: .tools), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: "shop.example", kind: .tools), .allowed, "the later answer replaces the no")
+    XCTAssertEqual(store.access(for: claude, site: "other.example", kind: .tools), .ask, "per site")
+    let tools = try XCTUnwrap(store.grants.first { $0.kind == .tools })
+    XCTAssertEqual(store.grants.count, 3, "the site's control and tools answers are kept side by side")
+    XCTAssertEqual(AgentAccessView.rows([tools]).map { AgentAccessView.subtitle($0, showingAgent: true) }, ["Claude Code · Tools"])
+    let rows = AgentAccessView.rows(store.byAgent.flatMap(\.grants))
+    XCTAssertEqual(rows.map { "\($0.title): \(AgentAccessView.subtitle($0, showingAgent: false))" },
+                   ["Every site: Access", "shop.example: Access, Tools"], "a site's access and tools answers in one row")
+    XCTAssertEqual(rows.map(\.id), ["claude-code|everySite", "claude-code|shop.example"], "ids by site, whatever a row covers")
+    XCTAssertEqual(rows.map(\.elementID), ["agentGrant.claude-code.everySite", "agentGrant.claude-code.shop.example"])
+    // Picked, then searched out of sight: still picked, so the button removes it and no more.
+    let picked = AgentAccessView.picked([rows[1].id, "claude-code|gone.example"], in: store)
+    XCTAssertEqual(picked.map(\.title), ["shop.example"], "a hidden pick counts; one with no answers left doesn't")
+    XCTAssertEqual(AgentAccessView.actionTitle(picked: picked.count, agentName: nil), "Remove 1 answer")
+    XCTAssertEqual(store.byAgent.first?.grants.map(\.kind), [.control, .control, .tools], "every site, then the site's control, then its tools")
+    XCTAssertFalse(grant(.always, kind: .tools, everySite: true).everySite, "a site's tools are never allowed on every site")
+    XCTAssertEqual(makeStore(file: file).access(for: claude, site: "shop.example", kind: .tools), .allowed, "kept in the profile")
+    // Answers kept before tools were asked about are control.
+    let saved = #"[{"agentKey":"claude-code","agentName":"Claude Code","site":"github.com","scope":{"always":{}},"allowed":true,"created":0}]"#
+    try Data(saved.utf8).write(to: file)
+    XCTAssertEqual(makeStore(file: file).grants.map(\.kind), [.control])
+  }
+
   func testHostsThePasswordsRuleWontTakeAreAddresses() {
     XCTAssertEqual(AgentSite.site(of: URL(string: "http://*/")), "http://*")
     XCTAssertEqual(AgentSite.site(of: URL(string: "https://*:8443/")), "https://*")
@@ -456,14 +496,22 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(AgentAccessView.summary(store), "Amp, Claude Code and 2 others", "by name, A to Z")
     store.removeAll(agentKey: "gemini-cli")
     store.removeAll(agentKey: "amp")
-    let words = store.grants.map { "\(AgentAccessView.title($0)): \(AgentAccessView.subtitle($0, showingAgent: true))" }
-    XCTAssertEqual(words, ["github.com: Claude Code", "example.com: Claude Code · Not allowed this session", "Every site: Codex"],
-                   "Always goes without saying")
-    let codexEverySite = store.grants[2]
-    XCTAssertEqual(AgentAccessView.subtitle(codexEverySite, showingAgent: false), "", "one agent chosen, always: nothing to say")
-    XCTAssertEqual(AgentAccessView.subtitle(grant(.session(claude.session), key: "codex"), showingAgent: true), "Codex · This session")
-    XCTAssertEqual(AgentAccessView.subtitle(grant(.session(claude.session), everySite: true), showingAgent: false), "This session")
-    XCTAssertEqual(AgentAccessView.subtitle(grant(.once(claude.session, until: Date())), showingAgent: false), "Next command only")
+    let words = AgentAccessView.rows(store.byAgent.flatMap(\.grants)).map { "\($0.title): \(AgentAccessView.subtitle($0, showingAgent: true))" }
+    XCTAssertEqual(words, ["example.com: Claude Code · Access · Not allowed this session", "github.com: Claude Code · Access",
+                           "Every site: Codex · Access"], "Always goes without saying")
+    @MainActor func says(_ grants: AgentGrant..., agent: Bool = false) -> [String] {
+      AgentAccessView.rows(grants).map { AgentAccessView.subtitle($0, showingAgent: agent) }
+    }
+    XCTAssertEqual(says(grant(.always, key: "codex", everySite: true)), ["Access"], "one agent chosen: what the row covers")
+    XCTAssertEqual(says(grant(.session(claude.session), key: "codex"), agent: true), ["Codex · Access · This session"])
+    XCTAssertEqual(says(grant(.session(claude.session), everySite: true)), ["Access · This session"])
+    XCTAssertEqual(says(grant(.once(claude.session, until: Date()), kind: .tools)), ["Tools · Next command only"])
+    XCTAssertEqual(says(grant(.session(claude.session)), grant(.always, kind: .tools), agent: true), ["Claude Code · Access · This session, Tools"],
+                   "each answer's own limit when they differ")
+    XCTAssertEqual(says(grant(.always), grant(.session(claude.session), kind: .tools)), ["Access, Tools · This session"])
+    XCTAssertEqual(says(grant(.session(claude.session)), grant(.session(claude.session), kind: .tools)), ["Access, Tools · This session"],
+                   "a limit both hold, said once")
+    XCTAssertEqual(says(grant(.always), grant(.always, key: "codex", kind: .tools)), ["Access", "Tools"], "another agent's own row")
     XCTAssertEqual(AgentAccessView.actionTitle(picked: 0, agentName: nil), "Remove all answers")
     XCTAssertEqual(AgentAccessView.actionTitle(picked: 0, agentName: "Codex"), "Remove Codex's answers")
     XCTAssertEqual(AgentAccessView.actionTitle(picked: 1, agentName: "Codex"), "Remove 1 answer")

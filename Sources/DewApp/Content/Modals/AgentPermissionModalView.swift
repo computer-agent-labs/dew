@@ -1,12 +1,14 @@
 import DewCore
 import SwiftUI
 
-/// "Claude Code wants to control github.com" (`AgentPermissions`): the site-permission prompt's card, asked in the main
-/// window whichever page is in front, since the agent's page may be behind another or in another workspace. No button
-/// answers Return: the question comes up on its own, maybe while the person is typing. Esc is Don't allow.
+/// "Claude Code wants to control github.com", or "… wants to use tools from shop.example" (`AgentPermissions`): the
+/// site-permission prompt's card, asked in the main window whichever page is in front, since the agent's page may be
+/// behind another or in another workspace. No button answers Return: the question comes up on its own, maybe while the
+/// person is typing. Esc is Don't allow.
 ///
 /// Above the buttons the person picks what an allow covers: only this site (the default) or every site. "Allow once"
-/// is about the one command waiting, which is on this site anyway, so it's offered for this site only.
+/// is about the one command waiting, which is on this site anyway, so it's offered for this site only. A site's tools are
+/// asked about for that site alone.
 struct AgentPermissionModalView: View {
   let question: AgentQuestion
   /// The answer, and whether "Every site" was chosen.
@@ -27,7 +29,7 @@ struct AgentPermissionModalView: View {
   }
 
   static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
-    "\(question.agent.name) wants to control \(everySite && question.allowsEverySite ? "every site" : question.site)"
+    "\(question.agent.name) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
   }
 
   /// What "this session" is for this caller (`AgentIdentity.SessionKind`).
@@ -41,6 +43,11 @@ struct AgentPermissionModalView: View {
   }
 
   static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    if question.kind == .tools {
+      let unknown = question.site == AgentSite.unloadedPage
+      return "\(unknown ? "The page" : question.site) describes its tools and runs them itself, as you. "
+        + (unknown ? "Dew can't tell which site it's from, so it can only allow it once." : sessionText(question.agent))
+    }
     if question.site == AgentSite.unloadedPage {
       return "It could read the page and click, type and run scripts in it, as you. Dew can't tell which site it's from, so it can only allow it once."
     }

@@ -12,15 +12,17 @@ extension DewCommands {
 
   /// Waits until the caller may read and act on this page's site, asking the person the first time. The page can move
   /// while the person is asked (a redirect, another command's `navigate`): its site is read again after, and asked
-  /// about again when it changed, so the command never runs on a site nobody allowed.
-  func requireAgentAccess(to summary: TabSummary) async throws {
-    guard isAsking else { return }
+  /// about again when it changed, so the command never runs on a site nobody allowed. Returns the site allowed (nil
+  /// when nothing was asked).
+  @discardableResult
+  func requireAgentAccess(to summary: TabSummary, for kind: AgentGrant.Kind = .control) async throws -> String? {
+    guard isAsking else { return nil }
     var site = await currentSite(of: summary)
     for _ in 0..<5 {
-      guard let checked = site else { return }
-      try await requireAgentAccess(toSite: checked)
+      guard let checked = site else { return nil }
+      try await requireAgentAccess(toSite: checked, for: kind)
       site = await currentSite(of: summary)
-      if site == checked { return }
+      if site == checked { return checked }
     }
     throw Failure("the page kept going to other sites while Dew asked the person; try again")
   }
@@ -57,27 +59,28 @@ extension DewCommands {
   /// checks (or their probes of blank pages) run.
   var isAsking: Bool { delegate?.agentPermissions?.asks == true }
 
-  func requireAgentAccess(toSite site: String?) async throws {
+  func requireAgentAccess(toSite site: String?, for kind: AgentGrant.Kind = .control) async throws {
     guard let site, let permissions = delegate?.agentPermissions, permissions.asks else { return }
+    let wants = AgentQuestion.wants(kind, site)
     // Every command from the socket has a caller (`DewControlServer`). One without (run in-process, or from a task that
     // lost its task-locals) isn't let through on that account.
-    guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this read or control \(site)") }
+    guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this \(kind == .tools ? "use tools from" : "read or control") \(site)") }
     let notice = Self.notice ?? { _ in }
-    switch await permissions.access(for: caller, site: site, notice: { notice($0) }) {
+    switch await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) {
     case .allowed: return
     case .denied:
       throw Failure("""
-        the person didn't allow \(caller.name) to control \(site). Don't retry: ask them to allow it, \
+        the person didn't allow \(caller.name) to \(wants). Don't retry: ask them to allow it, \
         or to remove the answer in Dew's Settings › Advanced › Agent access
         """, code: Self.notAllowedCode)
     case .closed:
       throw Failure("""
-        the person closed Dew's question without answering, so \(caller.name) may not control \(site) this time. \
+        the person closed Dew's question without answering, so \(caller.name) may not \(wants) this time. \
         Ask them before trying again
         """, code: Self.notAllowedCode)
     case .unanswered:
       throw Failure("""
-        Dew asked the person to let \(caller.name) control \(site) and they haven't answered yet. The question stays \
+        Dew asked the person to let \(caller.name) \(wants) and they haven't answered yet. The question stays \
         open in Dew for \(Int(AgentPermissions.openWithoutWaiters / 60)) minutes: ask them to answer it, then try again
         """, code: Self.unansweredCode)
     }
@@ -133,7 +136,7 @@ extension DewCommands {
     }
     for id in [state.primaryTabID, state.secondaryTabID].compactMap({ $0 }) {
       guard let summary = state.tab(id), let tab = try? browserTab(summary), let page = state.runtime.browser(for: tab)?.view else { continue }
-      if view === page || view.isDescendant(of: page) { return try await requireAgentAccess(to: summary) }
+      if view === page || view.isDescendant(of: page) { try await requireAgentAccess(to: summary); return }
     }
     if let popup = state.popupModalBrowser(containing: view) {
       return try await requireAgentAccess(toSite: await popupSite(popup))
@@ -170,7 +173,7 @@ extension DewCommands {
   }
 
   func agentQuestionIsOpen() -> Failure {
-    Failure("Dew is asking the person whether an agent may control a site, and only they can answer. Dew's own UI takes no clicks or keys from dew until then")
+    Failure("Dew is asking the person whether an agent may control a site (or use its tools), and only they can answer. Dew's own UI takes no clicks or keys from dew until then")
   }
 }
 

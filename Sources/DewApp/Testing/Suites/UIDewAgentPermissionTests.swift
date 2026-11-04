@@ -4,7 +4,8 @@ import DewCore
 /// Per-agent, per-site permission for `dew` (`AgentPermissions`): the real tool, run from a shell that
 /// stays up between commands (dew ← sh ← Dew), so the shell is "this session". The first command that reads a page asks
 /// in the window, with Dew in the background; Don't allow, Allow once, Allow for this session, a late Always, every
-/// site, and Remove in Settings each do what they say, and `dew` can't answer its own question.
+/// site, and Remove in Settings each do what they say, and `dew` can't answer its own question. A site's tools (`dew
+/// tools`) are asked about on their own.
 extension UISuites {
   /// The short ids of agent `key`'s live sessions, set by the agents' tests' provider (`UIAgentSuiteParts`); nil in a
   /// build without agents' sessions.
@@ -239,6 +240,197 @@ extension UISuites {
       ctx.expectEqual(again.site, "files", "about the file's site")
       try await press("Don't allow")
       ctx.expectEqual(await fileRead.value, DewCommands.notAllowedCode, "asked again, and refused")
+    }
+
+    s.test("dew cli: a site's tools are asked about on their own, apart from controlling it",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
+      let store = permissions.store
+      let (dewArgs, scratch) = try await dewTool(ctx, delegate)
+      let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
+      let profile = delegate.options.resolvedUserDataDirectory.path
+      let key = "app:" + (Bundle.main.bundleIdentifier ?? "")
+      try ctx.require(EngineWiring.webMCPAtLaunch, "test launches turn pages' tools on")
+
+      let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
+      permissions.asks = true
+      permissions.drawsAttention = false
+      AgentPermissions.waitLimit = 4
+      let shell = try DewShell(tool: tool, profile: profile, folder: scratch)
+      ctx.onCleanup {
+        shell.end()
+        permissions.asks = asked
+        permissions.drawsAttention = attention
+        AgentPermissions.waitLimit = limit
+        for question in permissions.questions { permissions.dismissed(question) }
+        store.removeAll(agentKey: key)
+        env.modals.dismiss()
+      }
+      let ws = await d.e2eCreateWorkspace(title: "Agent tools")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let page = try ctx.fixture("/agent/webmcp.html")
+      let site = try ctx.unwrap(AgentSite.site(of: page), "the fixture's site")
+      store.removeAll(agentKey: key)
+      // Control on every site, answered before: it doesn't cover a site's tools.
+      store.record(AgentGrant(agentKey: key, agentName: "Dew", site: site, scope: .always, allowed: true, everySite: true),
+                   session: AgentSession(pid: 1, started: 0))
+      let opened = await shell.run(["open", page.absoluteString, "--wait", "--timeout", "15"])
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the new page's id")
+      try await ctx.waitUntil("the page registered its tools", timeout: 5) {
+        await shell.run(["js", "typeof document.modelContext", "--tab", id]).json as? String == "object"
+      }
+      ctx.expect(!permissions.hasOpenQuestion, "control on every site: dew js doesn't ask")
+
+      @MainActor func question(_ what: String) async throws -> AgentQuestion {
+        try await ctx.waitUntil("Dew asks (\(what))", timeout: 10) {
+          permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+        }
+        return try ctx.unwrap(permissions.questions.first, "the open question")
+      }
+      @MainActor func press(_ title: String) async throws {
+        let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+      }
+      struct Ran: Sendable { var status: Int32; var stderr: String }
+      @MainActor func run(_ args: [String]) -> Task<Ran, Never> {
+        Task { @MainActor in
+          let result = await shell.run(args + ["--tab", id])
+          return Ran(status: result.status, stderr: result.stderr)
+        }
+      }
+
+      // 1. Nobody answers: exit 8, as for control.
+      var listing = run(["tools"])
+      let first = try await question("the first listing")
+      ctx.expectEqual(first.kind, .tools, "about the site's tools")
+      ctx.expectEqual(first.site, site, "and its site")
+      ctx.expectEqual(AgentPermissionModalView.title(first), "\(first.agent.name) wants to use tools from \(site)", "the card's title")
+      ctx.expect(E2EViewFrames.frame("agentPermission.scope.everySite", in: w) == nil, "no Every site choice for tools")
+      ctx.expect(E2EViewFrames.frame("promptModal.button.Always allow", in: w) != nil, "the usual answers")
+      ctx.capture(w, "agent tools question")
+      var ran = await listing.value
+      ctx.expectEqual(ran.status, DewCommands.unansweredCode, "unanswered: exit \(DewCommands.unansweredCode)")
+      ctx.expect(ran.stderr.contains("use tools from \(site)"), "the tool says what it waited for", ran.stderr)
+
+      // 2. Don't allow: the call is refused (exit 7), and the session's next too; control stays allowed.
+      listing = run(["tools", "call", "add", "{\"a\": 2, \"b\": 3}"])
+      ctx.expectEqual(permissions.questions.count, 1, "the open question is the one it waits for")
+      try await press("Don't allow")
+      ran = await listing.value
+      ctx.expectEqual(ran.status, DewCommands.notAllowedCode, "Don't allow: exit \(DewCommands.notAllowedCode)")
+      ctx.expect(ran.stderr.contains("didn't allow") && ran.stderr.contains("use tools from"), "and why", ran.stderr)
+      ctx.expectEqual(await shell.run(["tools", "--tab", id]).status, DewCommands.notAllowedCode, "refused again at once")
+      ctx.expectEqual(await shell.run(["js", "1", "--tab", id]).status, 0, "control is its own answer")
+      ctx.expect(!permissions.hasOpenQuestion, "without asking")
+
+      // 3. Always: the tools work, and the next call doesn't ask; Settings shows it as the site's tools, and Remove
+      // takes it away.
+      store.removeAll(agentKey: key)
+      listing = run(["tools"])
+      _ = try await question("after removing the answers")
+      try await press("Always allow")
+      ran = await listing.value
+      ctx.expectEqual(ran.status, 0, "Always allow: \(ran.stderr)")
+      let called = await shell.run(["tools", "call", "add", "{\"a\": 2, \"b\": 3}", "--tab", id])
+      ctx.expectEqual(called.status, 0, "dew tools call: \(called.stderr)")
+      ctx.expect(!permissions.hasOpenQuestion, "without asking")
+      ctx.expect(store.grants.contains { $0.agentKey == key && $0.kind == .tools && !$0.everySite }, "kept as the site's tools")
+      // With the site's access answer, one row in Agent access ("Access, Tools"); picking it and Remove takes both.
+      store.record(AgentGrant(agentKey: key, agentName: "Dew", site: site, scope: .always, allowed: true),
+                   session: AgentSession(pid: 1, started: 0))
+      env.modals.present(.accountPreferences(.advanced))
+      let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
+                                              scrollingIn: "preferences.advanced.list")
+      await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
+      let row = try await ctx.visibleControl("preferences.row.agentGrant.\(key).\(site)", in: w, "the site's row")
+      ctx.expect(E2EViewFrames.frame("preferences.row.agentGrant.\(key).\(site).tools", in: w) == nil, "no row of its own for tools")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+      await ctx.sleep(0.3)
+      ctx.capture(w, "agent tools answer in settings")
+      let remove = try await ctx.visibleControl("preferences.button.agentAccess.remove", in: w, "Remove 1 answer")
+      await E2EInput.click(at: NSPoint(x: remove.midX, y: remove.midY), in: w)
+      try await ctx.waitUntil("both answers went", timeout: 3) { !store.grants.contains { $0.agentKey == key } }
+      env.modals.dismiss()
+
+      // 4. A call that waits behind another while the page goes to another site is asked about that site, not run there.
+      // (Access too, for dew js to watch the page.)
+      for kind in [AgentGrant.Kind.control, .tools] {
+        store.record(AgentGrant(agentKey: key, agentName: "Dew", site: site, scope: .always, allowed: true, kind: kind),
+                     session: AgentSession(pid: 1, started: 0))
+      }
+      var parts = try ctx.unwrap(URLComponents(url: page, resolvingAgainstBaseURL: false), "the fixture's address")
+      parts.host = "localhost"
+      let moved = try ctx.unwrap(parts.url, "the fixture on localhost")
+      let movedSite = try ctx.unwrap(AgentSite.site(of: moved), "localhost's site")
+      ctx.expect(movedSite != site, "another site", movedSite)
+      let slow = Task { @MainActor in await dewArgs(["tools", "call", "slow", "--tab", id, "--timeout", "5"]).status }
+      try await ctx.waitUntil("the slow tool runs", timeout: 5) { await shell.run(["js", "window.__slow === 1", "--tab", id]).json as? Bool == true }
+      let queued = run(["tools", "call", "add", "{\"a\": 1, \"b\": 1}"])
+      await ctx.sleep(0.3)
+      // The page goes to another site (whether or not that address loads, it's localhost's now).
+      _ = await dewArgs(["navigate", moved.absoluteString, "--tab", id, "--wait", "--timeout", "5"])
+      let movedQuestion = try await question("the queued call, on the new site")
+      ctx.expectEqual(movedQuestion.site, movedSite, "about the site the page is on now")
+      ctx.expectEqual(movedQuestion.kind, .tools, "and its tools")
+      try await press("Don't allow")
+      ctx.expectEqual(await queued.value.status, DewCommands.notAllowedCode, "the queued call isn't run there")
+      _ = await slow.value
+      env.modals.dismiss()
+
+      // 5. Agent access with answers of every kind (made up here, by agents that aren't running), for the screenshots:
+      // all agents, Codex's alone, and the Advanced row.
+      store.removeAll(agentKey: key)
+      let claudeKey = "claude-code", codexKey = "codex"
+      ctx.onCleanup { store.removeAll(agentKey: claudeKey); store.removeAll(agentKey: codexKey) }
+      store.removeAll(agentKey: claudeKey)
+      store.removeAll(agentKey: codexKey)
+      // "This session" holds while its process runs: Dew's own stands in for the agents' here.
+      let live = try ctx.unwrap(LiveProcessTable().process(getpid()).map { AgentSession(pid: getpid(), started: $0.started) }, "Dew's process")
+      @MainActor func seed(_ agentKey: String, _ name: String, _ site: String, _ scope: AgentGrant.Scope, allowed: Bool = true,
+                kind: AgentGrant.Kind = .control, everySite: Bool = false) {
+        store.record(AgentGrant(agentKey: agentKey, agentName: name, site: site, scope: scope, allowed: allowed, kind: kind,
+                                everySite: everySite), session: live)
+      }
+      seed(claudeKey, "Claude Code", "github.com", .always, everySite: true)
+      seed(codexKey, "Codex", "github.com", .always)
+      seed(codexKey, "Codex", "github.com", .always, kind: .tools)
+      seed(codexKey, "Codex", "shop.example", .always, kind: .tools)
+      seed(claudeKey, "Claude Code", "news.example", .session(live))
+      seed(codexKey, "Codex", "bank.example", .session(live), allowed: false)
+      seed(codexKey, "Codex", "docs.example", .session(live))
+      seed(codexKey, "Codex", "docs.example", .session(live), kind: .tools)
+      seed(claudeKey, "Claude Code", "mail.example", .once(live, until: Date().addingTimeInterval(600)))
+      env.modals.present(.accountPreferences(.advanced))
+      let accessRow = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
+                                                   scrollingIn: "preferences.advanced.list")
+      ctx.capture(w, "agent access row in advanced")
+      await E2EInput.click(at: NSPoint(x: accessRow.midX, y: accessRow.midY), in: w)
+      _ = try await ctx.visibleControl("preferences.row.agentGrant.\(codexKey).docs.example", in: w, "docs.example's row")
+      ctx.expect(E2EViewFrames.frame("preferences.row.agentGrant.\(codexKey).github.com", in: w) != nil, "github.com: one row for both")
+      ctx.capture(w, "agent access combinations")
+      let agentMenu = try await ctx.visibleControl("preferences.menu.agentAccess.agent", in: w, "the agent menu")
+      await E2EInput.click(at: NSPoint(x: agentMenu.midX, y: agentMenu.midY), in: w)
+      var menu: NSWindow?
+      try await ctx.waitUntil("the agent menu opens", timeout: 3) {
+        menu = NSApp.windows.first { $0.isVisible && E2EViewFrames.frame("preferences.menuCell.agentAccess.\(codexKey)", in: $0) != nil }
+        return menu != nil
+      }
+      let menuWindow = try ctx.unwrap(menu, "the menu")
+      let codexCell = try await ctx.visibleControl("preferences.menuCell.agentAccess.\(codexKey)", in: menuWindow, "Codex in the menu")
+      await E2EInput.click(at: NSPoint(x: codexCell.midX, y: codexCell.midY), in: menuWindow)
+      try await ctx.waitUntil("only Codex's rows", timeout: 3) {
+        E2EViewFrames.frame("preferences.row.agentGrant.\(claudeKey).everySite", in: w) == nil
+          && E2EViewFrames.frame("preferences.row.agentGrant.\(codexKey).github.com", in: w) != nil
+      }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "agent access codex combinations")
+      env.modals.dismiss()
     }
   }
 }

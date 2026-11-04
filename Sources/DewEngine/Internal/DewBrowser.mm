@@ -727,6 +727,7 @@ struct ProcessQuery {
   BOOL _isCrashed;
   // Freed in place (patch 0009, -discard) and not loading again yet: no document, the history kept.
   BOOL _discarded;
+  int _popupsInPageHold;  // patch 0011's hold while popups are drawn in the page, 0 when none
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
   BOOL _awaitingDocument;
@@ -1936,6 +1937,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (_closed) {
     return;
   }
+  [self setPopupsInPage:NO];
   _closed = YES;
   Log("browser %ld closed (requestedByApp=%d)", (long)_handleIdentifier, _closeRequestedByApp);
   _pingID = 0;
@@ -2786,6 +2788,31 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _hasProtectedVideo = NO;  // its frames are gone: nothing holds captures back
   _isEditableFocused = NO;
   [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus | [self resetMainContent]];
+}
+
+// MARK: Popups in the page (Chromium patch 0011)
+
+- (BOOL)setPopupsInPage:(BOOL)on {
+  const dew::PopupsInPageExports& e = dew::PopupsInPage();
+  if (!e.hold) {
+    return NO;
+  }
+  if (!on) {
+    if (_popupsInPageHold > 0) {
+      e.release(_popupsInPageHold);
+    }
+    _popupsInPageHold = 0;
+    return YES;
+  }
+  if (_popupsInPageHold > 0) {
+    return YES;
+  }
+  if (_closed || !_cefBrowser) {
+    return NO;
+  }
+  const int hold = e.hold(_cefBrowser->GetIdentifier());
+  _popupsInPageHold = hold > 0 ? hold : 0;
+  return hold > 0;
 }
 
 // MARK: Discard (Chromium patch 0009)

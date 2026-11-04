@@ -179,6 +179,14 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults)), [], "read at the next launch")
   }
 
+  func testPagesToolsForAgentsComeWithTheCommandLineAtLaunch() {
+    let prefs = Preferences(defaults: defaults)
+    prefs.setBool(.prefer60FPS, false)
+    XCTAssertEqual(EnginePreferences.launchFeatures(prefs), [], "off with the command line off")
+    prefs.setBool(.allowCommandLineControl, true)
+    XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults)), ["WebMCP"], "on with it, at the next launch")
+  }
+
   func testDefaultRowBecomesEveryProfilesDefaultAndNeverBlocksNotifications() {
     let engine = MockBrowserEngine()
     let prefs = Preferences(defaults: defaults)

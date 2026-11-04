@@ -7,16 +7,23 @@ enum AgentAnswer: String, CaseIterable {
   case once, session, always, deny
 }
 
-/// One open question: an agent (in one session) and a site, and the commands waiting for the answer.
+/// One open question: an agent (in one session), a site and what for, and the commands waiting for the answer.
 @MainActor
 final class AgentQuestion: Identifiable {
   let id = UUID()
   let agent: AgentIdentity
   let site: String
+  let kind: AgentGrant.Kind
   fileprivate var waiters: [UUID: CheckedContinuation<AgentPermissions.Outcome, Never>] = [:]
   fileprivate var withdrawal: Task<Void, Never>?
 
-  init(agent: AgentIdentity, site: String) { self.agent = agent; self.site = site }
+  init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) { self.agent = agent; self.site = site; self.kind = kind }
+
+  /// "control github.com", "use tools from shop.example": the question's and the refusals' words.
+  var wants: String { Self.wants(kind, site) }
+  static func wants(_ kind: AgentGrant.Kind, _ site: String) -> String {
+    kind == .tools ? "use tools from \(site)" : "control \(site)"
+  }
 
   var isWaitedFor: Bool { !waiters.isEmpty }
 
@@ -25,8 +32,8 @@ final class AgentQuestion: Identifiable {
   var allowsLastingAnswers: Bool { agent.sessionKind != .none && site != AgentSite.unloadedPage }
 
   /// Whether the person may allow the agent on every site from this question: where an answer may last, and only for
-  /// "For this session" and "Always" (`AgentPermissionModalView`).
-  var allowsEverySite: Bool { allowsLastingAnswers }
+  /// "For this session" and "Always" (`AgentPermissionModalView`). Never for a site's tools.
+  var allowsEverySite: Bool { allowsLastingAnswers && kind == .control }
 }
 
 /// Per-agent, per-site permission for `dew`. Commands that read
@@ -72,11 +79,11 @@ final class AgentPermissions {
     case unanswered
   }
 
-  /// Whether `agent` may read and act on `site`: what the person said before, or asks now and waits. `notice` tells the
-  /// tool what it's waiting for.
-  func access(for agent: AgentIdentity, site: String, notice: (String) -> Void) async -> Outcome {
+  /// Whether `agent` may read and act on `site` (or use its tools): what the person said before, or asks now and waits.
+  /// `notice` tells the tool what it's waiting for.
+  func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, notice: (String) -> Void) async -> Outcome {
     guard asks else { return .allowed }
-    switch store.access(for: agent, site: site) {
+    switch store.access(for: agent, site: site, kind: kind) {
     case .allowed: return .allowed
     case .allowedOnce(let id):
       store.remove(id: id)
@@ -87,10 +94,10 @@ final class AgentPermissions {
     // Commands about the same agent, session and site share a question. Callers with no lasting process are one caller
     // per site to the person: a looping agent whose shell is gone doesn't stack card after card.
     let question = questions.first {
-      $0.agent.key == agent.key && $0.site == site
+      $0.agent.key == agent.key && $0.site == site && $0.kind == kind
         && ($0.agent.session == agent.session || $0.agent.sessionKind == .none && agent.sessionKind == .none)
-    } ?? open(agent, site)
-    notice("waiting for the person to let \(agent.name) control \(site): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
+    } ?? open(agent, site, kind)
+    notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site)): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
     return await wait(on: question)
   }
 
@@ -102,7 +109,7 @@ final class AgentPermissions {
     let everySite = everySite && question.allowsEverySite && (answer == .session || answer == .always)
     func grant(_ scope: AgentGrant.Scope, allowed: Bool = true) {
       store.record(AgentGrant(agentKey: agent.key, agentName: agent.name, site: question.site, scope: scope, allowed: allowed,
-                              everySite: everySite),
+                              kind: question.kind, everySite: everySite),
                    session: agent.session)
     }
     // A caller with no lasting process (`AgentIdentity.SessionKind.none`) gets no answer that outlives this question.
@@ -119,7 +126,7 @@ final class AgentPermissions {
     close(question)
     for waiter in waiters.values { waiter.resume(returning: answer == .deny ? .denied : .allowed) }
     // Other questions the answer now covers (the same agent asking about another site, answered with every site) go.
-    for other in questions where store.access(for: other.agent, site: other.site) == .allowed {
+    for other in questions where store.access(for: other.agent, site: other.site, kind: other.kind) == .allowed {
       let waiters = other.waiters
       other.waiters = [:]
       close(other)
@@ -137,8 +144,8 @@ final class AgentPermissions {
     for waiter in waiters.values { waiter.resume(returning: .closed) }
   }
 
-  private func open(_ agent: AgentIdentity, _ site: String) -> AgentQuestion {
-    let question = AgentQuestion(agent: agent, site: site)
+  private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind) -> AgentQuestion {
+    let question = AgentQuestion(agent: agent, site: site, kind: kind)
     questions.append(question)
     present(question)
     if drawsAttention && !NSApp.isActive {
@@ -198,7 +205,7 @@ enum AgentPermissionNotification {
   @MainActor static func post(for question: AgentQuestion) {
     guard Bundle.main.bundleIdentifier != nil else { return }
     let id = identifier(question)
-    let title = "\(question.agent.name) wants to control \(question.site)"
+    let title = "\(question.agent.name) wants to \(question.wants)"
     let center = UNUserNotificationCenter.current()
     center.getNotificationSettings { settings in
       guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }

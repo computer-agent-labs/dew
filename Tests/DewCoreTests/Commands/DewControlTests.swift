@@ -398,4 +398,24 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(DewWire.defaultDataFolderName(bundleIdentifier: "com.dewbrowser.macos"), "Dew")
     XCTAssertEqual(DewWire.defaultDataFolderName(bundleIdentifier: "com.dewbrowser.macos.dev"), "Dew (com.dewbrowser.macos.dev)")
   }
+
+  // MARK: Native list menus
+
+  func testANativeListOpenedDuringDewInputIsClosedUnlessThePersonOpenedIt() {
+    let now: TimeInterval = 1000
+    func closes(buttons: Int = 0, person: TimeInterval? = nil, _ event: (NSEvent.EventType, Int, TimeInterval)?) -> Bool {
+      DewNativeLists.closes(pressedMouseButtons: buttons, personInputAt: person, currentEvent: event.map { ($0.0, $0.1, $0.2) }, now: now)
+    }
+    XCTAssertTrue(closes(nil), "no event: dew's input opened it")
+    XCTAssertTrue(closes((.leftMouseDown, 0, now - 0.1)), "a press with no window (DevTools keys)")
+    XCTAssertTrue(closes((.leftMouseDown, 42, now - 5)), "the person's press long ago")
+    XCTAssertTrue(closes(person: now - 5, nil), "the person's input seen long ago")
+    XCTAssertTrue(closes((.mouseMoved, 42, now)), "not a press or release")
+    XCTAssertFalse(closes(buttons: 1, nil), "a mouse button is down")
+    XCTAssertFalse(closes((.leftMouseDown, 42, now - 0.2)), "the person's click")
+    XCTAssertFalse(closes((.leftMouseUp, 42, now - 0.2)), "the release of a quick click")
+    XCTAssertFalse(closes((.keyDown, 42, now - 0.2)), "the person's key (Space, an arrow)")
+    XCTAssertFalse(closes((.keyUp, 42, now - 0.2)), "its release")
+    XCTAssertFalse(closes(person: now - 0.3, (.mouseMoved, 42, now)), "the person's press seen by the monitor, whatever is current")
+  }
 }

@@ -221,6 +221,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
   func discard() -> Bool { core.discard() }
   func reloadIfDiscarded() { core.reloadIfDiscarded() }
+  func keepPopupsInPage(_ on: Bool) -> Bool { core.setPopupsInPage(on) }
 
   func close(force: Bool) { core.close(force) }
 

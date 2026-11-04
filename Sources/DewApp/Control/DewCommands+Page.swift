@@ -176,6 +176,13 @@ extension DewCommands {
     /// `--settled`: starts the watch just before the first event goes, so a target that's refused costs nothing.
     var settling: (@MainActor () async throws -> any PageSettling)?
     var watch: (any PageSettling)?
+    /// The page draws its popups itself for this input (`holdPopupsInPage`): a `<select>` clicked opens its list in the
+    /// page. False on an engine without Chromium patch 0011, where it opens a native menu.
+    var popupsInPage = false
+    /// That started with this input: the page may not have heard yet (the setting travels apart from input).
+    var popupsTakenNow = false
+    /// Native list menus closed while this input was being sent (`guardNativeLists`).
+    var nativeListsClosed = 0
   }
 
   /// Runs a command that needs the page's answer, without waiting on a page that can't give one: one with an alert open
@@ -244,15 +251,19 @@ extension DewCommands {
   /// One DevTools input event, unless the command has given up by now.
   func send(_ browser: any BrowserHandle, _ method: String, _ params: [String: any Sendable], progress: InputProgress) async throws {
     try Task.checkCancellation()
-    if !progress.started, let settling = progress.settling {
-      progress.settling = nil
-      let watch = try await settling()
-      progress.watch = watch
-      // Given up on meanwhile: the command's own cleanup may already have run.
-      if Task.isCancelled { watch.cancel(); throw CancellationError() }
-    }
+    try await startSettleWatch(progress)
     progress.started = true
     _ = try await browser.devToolsMethod(method, params: params)
+  }
+
+  /// `--settled`'s watch, begun before the input's first event.
+  func startSettleWatch(_ progress: InputProgress) async throws {
+    guard !progress.started, let settling = progress.settling else { return }
+    progress.settling = nil
+    let watch = try await settling()
+    progress.watch = watch
+    // Given up on meanwhile: the command's own cleanup may already have run.
+    if Task.isCancelled { watch.cancel(); throw CancellationError() }
   }
 
   // MARK: Pointing
@@ -269,12 +280,7 @@ extension DewCommands {
       guard let n = Int(target.dropFirst()), n > 0 else { throw Failure("\(target) isn't a ref: refs are @1, @2… from dew snapshot", code: 2) }
       return try await refPoint(n, page: page, browser: browser)
     }
-    let find: String
-    if target.lowercased().hasPrefix("text=") {
-      find = Self.textFinder(Self.jsString(String(target.dropFirst(5)).lowercased()))
-    } else {
-      find = "document.querySelector(\(Self.jsString(target)))"
-    }
+    let find = Self.finder(for: target)
     let script = """
       (() => {
         const el = \(find);
@@ -291,9 +297,16 @@ extension DewCommands {
     return (x, y, found["name"] as? String ?? target)
   }
 
+  /// A JavaScript expression for the element a `text=…` or CSS `target` names.
+  static func finder(for target: String) -> String {
+    target.lowercased().hasPrefix("text=") ? textFinder(jsString(String(target.dropFirst(5)).lowercased()))
+      : "document.querySelector(\(jsString(target)))"
+  }
+
   /// The element `text=<want>` names (`want` a JS expression, lower case): what can be clicked before anything else, and
   /// the smallest match: a wrapper holds its children's text too, and clicking the middle of one would click whatever is
-  /// there. A pick's `text=` target is checked with the same rule (`AgentPickScripts`).
+  /// there. An option of a drop-down list isn't shown until its list opens, so one comes before a part match. A pick's
+  /// `text=` target is checked with the same rule (`AgentPickScripts`).
   static func textFinder(_ want: String) -> String {
     """
     (() => {
@@ -305,7 +318,9 @@ extension DewCommands {
       const shown = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden'; };
       const smallest = (list, test) => list.filter(el => test(label(el)) && shown(el)).sort((a, b) => area(a) - area(b))[0];
       const exact = text => text === want, contains = text => text.includes(want);
-      return smallest(clickable, exact) || smallest(clickable, contains) || smallest(everything, exact) || smallest(everything, contains);
+      const options = [...document.querySelectorAll('select option')].filter(o => o.text.replace(/\\s+/g, ' ').trim().toLowerCase() === want);
+      const option = options.find(o => shown(o.closest('select'))) || options[0];
+      return smallest(clickable, exact) || smallest(clickable, contains) || smallest(everything, exact) || option || smallest(everything, contains);
     })()
     """
   }
@@ -325,9 +340,30 @@ extension DewCommands {
     let progress = InputProgress()
     if settles { progress.settling = { [self] in try await beginSettling(page, browser) } }
     defer { progress.watch?.cancel() }
+    if pageOnScreen(browser) { (progress.popupsInPage, progress.popupsTakenNow) = holdPopupsInPage(page, browser) }
+    defer { if progress.popupsInPage { endPopupHold(page) } }
     return try await answering(page, input: progress) { [self] in
       try await wake(page, browser)
-      let output = try await send(browser, page, progress)
+      // The page has the setting before any input: it travels on the same channel as this.
+      if progress.popupsTakenNow { _ = try await evaluate(browser, "1") }
+      // Only while the input goes to the page (not the wake, not the --wait).
+      guardNativeLists(progress)
+      // A little after the input too: the page asks for its menu apart from answering the input, one hop later.
+      // Holds `self`: an account switch meanwhile replaces this instance, and a watch never turned off would close page
+      // lists at any time.
+      defer { Task { @MainActor in
+        try? await Task.sleep(for: Self.nativeListWatchAfter)
+        self.endNativeListGuard(progress)
+      } }
+      var output = try await send(browser, page, progress)
+      if progress.nativeListsClosed > 0 {
+        output.text += "\na drop-down list opened a menu outside the page, which was closed at once (it would wait for someone to "
+          + "pick): dew select <list> <option> picks one"
+        if var data = output.data as? [String: Any] {
+          data["nativeListClosed"] = true
+          output.data = data
+        }
+      }
       try await wait()
       if let watch = progress.watch { return try await settled(output, watch, args, began: began) }
       return output
@@ -337,8 +373,29 @@ extension DewCommands {
   func click(_ args: DewArguments) async throws -> Output {
     guard let target = args.rest(from: 0) else { throw Failure("usage: dew click <@n | css | text=… | x,y>", code: 2) }
     return try await pageInput(args) { [self] browser, page, progress in
+      // An option of a drop-down list has no place on the page to click: it's picked, as `dew select` does. (Not a ref or
+      // a point: a closed list's options aren't on screen.)
+      if DewArguments.coordinates(target) == .none, !target.hasPrefix("@"),
+         let picked = try await pickOption(of: target, option: nil, in: browser, page: page, progress: progress) {
+        return picked
+      }
       let point = try await point(of: target, in: browser, page: page)
-      let output = Output("clicked \(point.label) at \(Int(point.x)),\(Int(point.y))", data: ["x": point.x, "y": point.y, "target": point.label])
+      var output = Output("clicked \(point.label) at \(Int(point.x)),\(Int(point.y))", data: ["x": point.x, "y": point.y, "target": point.label])
+      if args.has("right") || args.has("double") {
+        // Not a list's opening click.
+      } else if let list = try await dropDownList(at: point, in: browser) {
+        guard progress.popupsInPage || list.drawnInPage else {
+          // A native menu would wait for someone to pick from it, and isn't in the page's screenshots.
+          _ = try await evaluate(browser, "(() => { const s = document.elementFromPoint(\(point.x), \(point.y))?.closest('select'); s && s.focus(); return 1 })()")
+          let options = list.options.prefix(30).map { Self.jsString($0) }.joined(separator: ", ")
+          return Output("didn't click \(point.label): it's a drop-down list, and its menu would open outside the page"
+                          + ((try? app.runtime.engine.canKeepPopupsInPage) == true ? " (Dew isn't in front, or the page isn't showing)" : "")
+                          + ". dew select \(target) <option> picks one (\(options))",
+                        data: ["x": point.x, "y": point.y, "target": point.label, "list": list.data, "clicked": false])
+        }
+        output.text += "\nits list is open in the page: dew select \(target) <option>, or dew key down / enter, picks one (a click on a row of it doesn't)"
+        output.data = ["x": point.x, "y": point.y, "target": point.label, "list": list.data]
+      }
       let button = args.has("right") ? "right" : "left"
       let count = args.has("double") ? 2 : 1
       let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": button, "pointerType": "mouse"]
@@ -349,6 +406,210 @@ extension DewCommands {
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased", "clickCount": click]) { $1 }, progress: progress)
       }
       return output
+    }
+  }
+
+  /// Picks an option of a drop-down list as a person picking from its list does: the option selected, then `input` and
+  /// `change` on the list, focus left on it (its list closes if it was open). `option` nil: `target` is an option itself;
+  /// nil comes back when it isn't one of a drop-down list's (a list box's rows are on the page, to click). Otherwise
+  /// the option is found by value, then text, then part of its text.
+  func pickOption(of target: String, option: String?, in browser: any BrowserHandle, page: TabSummary,
+                  progress: InputProgress) async throws -> Output? {
+    let want = option.map(Self.jsString) ?? "null"
+    // A ref is checked as a click's is, then found at its point.
+    let find: String
+    if target.hasPrefix("@") || DewArguments.coordinates(target) != .none {
+      let point = try await point(of: target, in: browser, page: page)
+      find = "document.elementFromPoint(\(point.x), \(point.y))"
+    } else {
+      find = Self.finder(for: target)
+    }
+    let script = """
+      (() => {
+        const el = \(find);
+        const want = \(want);
+        if (!el) return want === null ? null : { error: 'missing' };
+        const option = el.closest('option');
+        const select = option ? option.closest('select') : el.closest('select');
+        if (!select) return want === null ? null : { error: 'not a list' };
+        if (want === null && (!option || select.multiple || select.size > 1)) return null;
+        const options = [...select.options];
+        let pick = option;
+        if (want !== null) {
+          const text = o => o.text.replace(/\\s+/g, ' ').trim().toLowerCase(), w = want.trim().toLowerCase();
+          pick = options.find(o => o.value === want) || options.find(o => text(o) === w) || options.find(o => text(o).includes(w));
+          if (!pick) return { error: 'no option', options: options.map(o => o.text.trim()).slice(0, 50) };
+        }
+        if (select.matches(':disabled') || pick.matches(':disabled')) return { error: 'disabled', label: pick.text.trim() };
+        if (pick.hidden || getComputedStyle(pick).display === 'none') return { error: 'hidden', label: pick.text.trim() };
+        // Focus leaving closes the list if it's open, as a person's pick does.
+        if (document.activeElement === select) select.blur();
+        select.focus();
+        const changed = !pick.selected;
+        if (changed) {
+          pick.selected = true;
+          select.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        return { value: pick.value, label: pick.text.trim(), index: pick.index, changed,
+                 list: String(select.getAttribute('aria-label') || (select.labels && select.labels[0] && select.labels[0].innerText) || select.name || select.id || 'the list').trim().slice(0, 60) };
+      })()
+      """
+    try await startSettleWatch(progress)
+    // Not counted as sent before: a page that doesn't answer still gets `answering`'s limit.
+    guard let result = try await evaluate(browser, script) as? [String: Any] else { return nil }
+    progress.started = true
+    switch result["error"] as? String {
+    case "missing": throw Failure("nothing on the page matches \(target)")
+    case "not a list": throw Failure("\(target) isn't a drop-down list (<select>)")
+    case "no option":
+      let options = (result["options"] as? [String] ?? []).map(Self.jsString).joined(separator: ", ")
+      throw Failure("\(target) has no option \(Self.jsString(option ?? "")); it has \(options)")
+    case "disabled": throw Failure("\(Self.jsString(result["label"] as? String ?? "")) can't be picked: it's disabled")
+    case "hidden": throw Failure("\(Self.jsString(result["label"] as? String ?? "")) can't be picked: the page hides it")
+    default: break
+    }
+    let label = result["label"] as? String ?? ""
+    let changed = result["changed"] as? Bool ?? false
+    let output = Output("picked \(Self.jsString(label)) in \(result["list"] as? String ?? "the list")" + (changed ? "" : " (it was picked already)"),
+                        data: ["picked": label, "value": result["value"] ?? "", "index": result["index"] ?? 0, "changed": changed])
+    progress.output = output
+    return output
+  }
+
+  /// A drop-down list (a `<select>` showing one row) at a page point: what it shows and its options' texts.
+  struct DropDownList {
+    var label: String
+    var options: [String]
+    /// `appearance: base-select`: the page draws the list itself on any engine.
+    var drawnInPage = false
+    var data: [String: Any] { ["picked": label, "options": options] }
+  }
+
+  func dropDownList(at point: (x: Double, y: Double, label: String), in browser: any BrowserHandle) async throws -> DropDownList? {
+    let script = """
+      (() => {
+        const s = document.elementFromPoint(\(point.x), \(point.y))?.closest('select');
+        if (!s || s.multiple || s.size > 1) return null;
+        return { label: s.selectedOptions[0] ? s.selectedOptions[0].text.trim() : '', options: [...s.options].map(o => o.text.trim()),
+                 drawnInPage: getComputedStyle(s).appearance === 'base-select' };
+      })()
+      """
+    guard let found = try await evaluate(browser, script) as? [String: Any] else { return nil }
+    return DropDownList(label: found["label"] as? String ?? "", options: found["options"] as? [String] ?? [],
+                        drawnInPage: found["drawnInPage"] as? Bool ?? false)
+  }
+
+  func select(_ args: DewArguments) async throws -> Output {
+    guard args.positionals.count >= 2, let target = args.positionals.first, let option = args.rest(from: 1) else {
+      throw Failure("usage: dew select <@n | css | text=… | x,y> <option>", code: 2)
+    }
+    return try await pageInput(args) { [self] browser, page, progress in
+      guard let output = try await pickOption(of: target, option: option, in: browser, page: page, progress: progress) else {
+        throw Failure("\(target) isn't a drop-down list (<select>)")
+      }
+      return output
+    }
+  }
+
+  // MARK: Popups in the page
+
+  /// How long a page keeps drawing its popups after `dew` last acted on it: the next command of an agent's step finds
+  /// the list it opened still in the page.
+  static let popupsInPageFor: Duration = .seconds(3)
+
+  /// The page draws `<select>` lists and other popups itself while `dew` acts on it (Chromium patch 0011,
+  /// `BrowserHandle.keepPopupsInPage`): a native menu would wait in its own run loop until someone picks from it, and
+  /// never shows in the page's screenshots. Until `popupsInPageFor` after the last `endPopupHold`. Returns whether the
+  /// page does (false on an engine without the patch), and whether that began now.
+  func holdPopupsInPage(_ summary: TabSummary, _ browser: any BrowserHandle) -> (held: Bool, takenNow: Bool) {
+    let hold = popupHolds[summary.id] ?? PopupHold()
+    hold.release?.cancel()
+    hold.release = nil
+    let takenNow = hold.users == 0 && popupHolds[summary.id] == nil
+    if let held = hold.browser, held !== browser { held.keepPopupsInPage(false) }  // the page got a new browser
+    guard browser.keepPopupsInPage(true) else {
+      popupHolds[summary.id] = nil
+      return (false, false)
+    }
+    hold.users += 1
+    hold.browser = browser
+    popupHolds[summary.id] = hold
+    return (true, takenNow)
+  }
+
+  /// The in-page list is a window of its own at menu level, shown in front (Chromium's `PopupWindowMac`): only for a page
+  /// the person can see, in a Dew that's in front, with the key window's focus. Elsewhere it would show over their other apps, or for a page they
+  /// can't see, so lists aren't opened there (`dew select` picks).
+  func pageOnScreen(_ browser: any BrowserHandle) -> Bool {
+    if Self.popupsInPageAnywhere { return true }
+    // An open in-page list's window doesn't take key (checked): the page's window stays key while it's open.
+    guard NSApp.isActive, !NSApp.isHidden, let window = browser.view.window, window.isVisible, window.isKeyWindow,
+          window.occlusionState.contains(.visible) else { return false }
+    // And the page has the window's focus: the list's window takes the keys, which shouldn't be ones the person is typing
+    // into another pane.
+    return (window.firstResponder as? NSView)?.isDescendant(of: browser.view) == true
+  }
+
+  /// Tests: hold popups in the page whatever is on screen (what the in-page list does elsewhere).
+  static var popupsInPageAnywhere = false
+
+  func endPopupHold(_ summary: TabSummary) {
+    guard let hold = popupHolds[summary.id] else { return }
+    hold.users -= 1
+    guard hold.users <= 0 else { return }
+    hold.release = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.popupsInPageFor)
+      guard !Task.isCancelled, let self else { return }
+      popupHolds[summary.id] = nil
+      hold.browser?.keepPopupsInPage(false)
+    }
+  }
+
+  // MARK: Native list menus
+
+  /// While `dew` gives a page input, a page's own list menu (Chromium's `WebMenuRunner`: a `<select>` in an engine
+  /// without patch 0011, in a page `dew` doesn't hold, or opened by a key) is closed as soon as it opens: it runs a
+  /// nested run loop until someone picks from it, which the input's DevTools call would wait for. Dew's other menus
+  /// are left alone.
+  /// How long the watch stays on after an input was sent (a menu shows a hop after the input's answer).
+  static let nativeListWatchAfter: Duration = .milliseconds(400)
+
+  func guardNativeLists(_ progress: InputProgress) {
+    nativeListGuards.append(progress)
+    guard nativeListObserver == nil else { return }
+    // The person's own presses and releases while the watch is on (DevTools input never reaches a local monitor).
+    personInputMonitor = NSEvent.addLocalMonitorForEvents(matching: DewNativeLists.personEvents) { [weak self] event in
+      if event.windowNumber != 0 { MainActor.assumeIsolated { self?.personInputAt = event.timestamp } }
+      return event
+    }
+    nativeListObserver = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] note in
+      guard let self, let menu = note.object as? NSMenu, Self.isPageList(menu) else { return }
+      // One the person opened (their click or key in a Dew page) is theirs.
+      let event = NSApp.currentEvent.map { (type: $0.type, windowNumber: $0.windowNumber, timestamp: $0.timestamp) }
+      let person = MainActor.assumeIsolated { self.personInputAt }
+      guard DewNativeLists.closes(pressedMouseButtons: NSEvent.pressedMouseButtons, personInputAt: person, currentEvent: event,
+                                  now: ProcessInfo.processInfo.systemUptime) else { return }
+      MainActor.assumeIsolated { self.nativeListGuards.forEach { $0.nativeListsClosed += 1 } }
+      // From inside its tracking loop, once it's up.
+      let timer = Timer(timeInterval: 0.05, repeats: false) { _ in menu.cancelTracking() }
+      RunLoop.main.add(timer, forMode: .common)
+    }
+  }
+
+  func endNativeListGuard(_ progress: InputProgress) {
+    nativeListGuards.removeAll { $0 === progress }
+    guard nativeListGuards.isEmpty, let observer = nativeListObserver else { return }
+    NotificationCenter.default.removeObserver(observer)
+    nativeListObserver = nil
+    if let monitor = personInputMonitor { NSEvent.removeMonitor(monitor) }
+    personInputMonitor = nil
+    personInputAt = nil
+  }
+
+  nonisolated static func isPageList(_ menu: NSMenu) -> Bool {
+    menu.items.contains { item in
+      item.action == NSSelectorFromString("menuItemSelected:") && item.target.map { NSStringFromClass(Swift.type(of: $0)) == "WebMenuRunner" } == true
     }
   }
 
