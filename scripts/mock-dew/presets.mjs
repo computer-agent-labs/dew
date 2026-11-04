@@ -1,23 +1,31 @@
-// Deterministic Mac session dumps for the iOS app's E2E, perf and unit tests. Pure: no server state.
+// Deterministic Mac sessions in Dew's cloud-session format (`SyncDump`, what the Mac's `SyncDumpBuilder` writes) for the
+// iOS app's E2E, perf and unit tests. Pure: no server state.
 //
-//   buildPreset('baseline', {userId, time, origin})  the dump the Lazy Search baseline was captured with (5 workspaces,
+//   buildPreset('baseline', {time, origin})          the session the Lazy Search baseline was captured with (5 workspaces,
 //                                                    99 pages: Work 💼 25, Research 4, yc 8, Reading with iconUrl 2,
 //                                                    Personal 60), with
 //                                                    stable ids instead of random ones
-//   buildPreset('heavy', {userId, time})             a large profile's scale: 2,500 pages, 20,000 history items × 8 visits,
+//   buildPreset('heavy', {time})                     a large profile's scale: 2,500 pages, 20,000 history items × 8 visits,
 //                                                    3,000 cookies (~30 MB, almost all history the phone skips)
-//   buildPreset('large', {userId, time, pages})      a realistic multi-workspace profile, 1,200 pages by default: user
+//   buildPreset('large', {time, pages})              a realistic multi-workspace profile, 1,200 pages by default: user
 //                                                    order, overridden titles, search-result URLs of several engines,
-//                                                    New Pages, a page listed twice, a private workspace, "Shared with
-//                                                    me" under an older id, an archived workspace, 240 cookies
-// Both return {properties, dump} with dump.properties === properties (the torn-read check compares the times).
+//                                                    New Pages, a page listed twice, "Shared with me", an archived
+//                                                    workspace, a second profile with its own cookies, 240 shared
+//                                                    cookies (Dew never uploads private workspaces)
+// Both return {properties, dump} with dump.properties === properties (the torn-read check compares the head's time).
 //
-// CLI (prints a dump):
+// CLI (regenerates the iOS app's committed unit-test fixtures, its dumps folder; options as JSON):
 //   node scripts/mock-dew/presets.mjs baseline > baseline-5ws-99.json
+//   node scripts/mock-dew/presets.mjs large '{"pages":40,"cookieCount":6}' > dew-large-40.json
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 export const PRESETS = ['baseline', 'large', 'heavy'];
+
+/// Dew's fixed ids (`SyncDump.sharedWithMeID`, `BrowserProfile.personalID`) and its New Page.
+const SHARED_WITH_ME = '7CE2513D-2C5F-4A49-977C-5FB1382DCEA4';
+const PERSONAL = '0F1E5A57-7E25-4D9A-9C1B-5E15E5A1D00D';
+const NEW_PAGE = 'dew://newpage';
 
 /// A stable uppercase UUID (v5-style layout) from a name.
 export function stableUUID(name) {
@@ -26,22 +34,31 @@ export function stableUUID(name) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${v}${h.slice(17, 20)}-${h.slice(20, 32)}`.toUpperCase();
 }
 
-const tab = (id, title, url, extra = {}) => ({id, displayInSideView: false, title, url, children: [], locked: false, isShared: false,
+// `SyncDump.Tab` and `SyncDump.Workspace` (nil optionals left out, as the Mac writes them).
+const tab = (id, title, url, extra = {}) => ({id, displayInSideView: false, title, url, children: [], locked: false,
                                               collapseChildren: false, ...extra});
-const workspace = (id, title, icon, tabs, extra = {}) => ({id, title, icon, isPrivate: false, separateCookies: false, tabs, todos: [],
-                                                          primaryTab: tabs[0], autoClosing: false, ...extra});
+const workspace = (id, title, icon, tabs, extra = {}) => ({id, title, icon, tabs, primaryTab: tabs[0], pinnedExtensions: [],
+                                                          activeExtensions: [], autoClosing: false, ...extra});
+const cookie = ({domain, path = '/', name, value, secure = false, expires}) => ({domain, path, name, value, secure, httpOnly: false,
+                                                                                 sameSite: 'lax', ...(expires !== undefined ? {expires} : {})});
 
-function envelope(properties, userId, workspaces, tabs, {active, archived = [], cookies = [], historyItems = []} = {}) {
+// `SyncDump.Content` after `properties`. Every workspace is on Personal unless `profiles` says otherwise; `cookies` is the
+// shared store (`default`), `profileCookies` the stores of the other profiles, by id.
+function envelope(properties, workspaces, tabs, {active, archived = [], cookies = [], historyItems = [], profiles, profileCookies = {}} = {}) {
+  const listed = active || workspaces.map((w) => w.id);
+  const ids = [...listed, ...archived];
   return {
     properties,
-    userData: {userId, workspaces: active || workspaces.map((w) => w.id), archivedWorkspaces: archived,
-               currentWorkspace: (active || workspaces.map((w) => w.id))[0], allTags: []},
-    workspaces, tabs, historyItems, todos: [], tags: [], sharedPages: [], cookies: {default: cookies}, pagePreferences: [],
-    nudgeDismissEvents: [],
+    userData: {workspaces: listed, archivedWorkspaces: archived, currentWorkspace: listed[0], allTags: [], pinnedExtensions: [],
+               activeExtensions: []},
+    workspaces, tabs, historyItems, tags: [], cookies: {default: cookies.map(cookie), ...Object.fromEntries(
+      Object.entries(profileCookies).map(([id, list]) => [id, list.map(cookie)]))}, pagePreferences: [], applets: [],
+    profiles: profiles || [{id: PERSONAL, name: 'Personal', color: 'blue', sites: [], isDefault: true, workspaces: ids}],
+    deletedProfiles: [], folders: [], linkRules: [], linkPreviewMode: 'always',
   };
 }
 
-function baseline({userId, time, origin = 'http://localhost:8765'}) {
+function baseline({time, origin = 'http://localhost:8765'}) {
   const pages = ['coral', 'lagoon', 'violet', 'citrus'];
   const titles = {
     Work: ['Q3 planning – roadmap draft', 'Weekly sync notes', 'Hiring pipeline', 'Design review: onboarding', 'Sprint 42 board',
@@ -71,11 +88,11 @@ function baseline({userId, time, origin = 'http://localhost:8765'}) {
     const [icon, iconUrl] = icons[title];
     return workspace(stableUUID(`baseline/${title}`), title, icon, ids, iconUrl ? {iconUrl} : {});
   });
-  const properties = {appBuild: '1.17.0.6', time, deviceName: 'Baseline Mac', options: {includeCookies: false, includePrivate: false}};
-  return {properties, dump: envelope(properties, userId, workspaces, tabs)};
+  const properties = {appBuild: '0.0.0', time, deviceName: 'Baseline Mac · Dew', options: {includeCookies: false, includePrivate: false}};
+  return {properties, dump: envelope(properties, workspaces, tabs)};
 }
 
-function large({userId, time, pages = 1200, cookieCount = 240, historyCount = 0, visitsPerItem = 8}) {
+function large({time, pages = 1200, cookieCount = 240, historyCount = 0, visitsPerItem = 8}) {
   const hosts = ['github.com', 'docs.google.com', 'mail.google.com', 'www.notion.so', 'linear.app', 'news.ycombinator.com', 'www.figma.com',
                  'en.wikipedia.org', 'stackoverflow.com', 'developer.apple.com', 'www.youtube.com', 'app.slack.com', 'calendar.google.com',
                  'www.nytimes.com', 'arxiv.org', 'www.amazon.com', 'twitter.com', 'medium.com', 'www.reddit.com', 'vercel.com'];
@@ -85,7 +102,7 @@ function large({userId, time, pages = 1200, cookieCount = 240, historyCount = 0,
                     'https://www.youtube.com/results?search_query=', 'https://www.perplexity.ai/search?q='];
   const spaces = [['Work', '💼', 0.30], ['Research', 'book.closed.fill', 0.12], ['yc', 'y.square.fill', 0.05], ['Reading', '📚', 0.10],
                   ['Personal', 'house.fill', 0.18], ['Side project', 'hammer.fill', 0.07], ['Travel', '✈️', 0.04], ['Health', 'heart.fill', 0.03],
-                  ['Finance', 'F', 0.03], ['Music', '🎵', 0.03], ['Secret', '🔒', 0.03, {isPrivate: true}], ['Shared with me', '📬', 0.02]];
+                  ['Finance', 'F', 0.03], ['Music', '🎵', 0.03], ['Ideas', '💡', 0.03], ['Shared with me', '📬', 0.02]];
   let seed = 0x9e3779b9;
   const rand = (n) => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; };
   const tabs = [];
@@ -101,7 +118,7 @@ function large({userId, time, pages = 1200, cookieCount = 240, historyCount = 0,
       const kind = rand(40);
       let url = `https://${host}/${a}/${b}-${i}`, t = `${a[0].toUpperCase()}${a.slice(1)} ${b} – ${host.replace(/^www\./, '')}`;
       const extraTab = {};
-      if (kind === 0) { url = 'sigma://newpage'; t = ''; }
+      if (kind === 0) { url = NEW_PAGE; t = ''; }
       else if (kind < 4) { url = searches[rand(searches.length)] + encodeURIComponent(`${a} ${b}`).replace(/%20/g, '+'); t = `${a} ${b} - Search`; }
       if (kind >= 4 && kind < 8) extraTab.overriddenTitle = `${b} ${a} (pinned)`;
       if (rand(3) === 0) extraTab.favicon = `https://${host}/favicon.ico`;
@@ -110,9 +127,9 @@ function large({userId, time, pages = 1200, cookieCount = 240, historyCount = 0,
     }
     return workspace(stableUUID(`large/${title}`), title, icon, ids, extra);
   });
-  // "Shared with me" under an older id (the importer remaps it); a page listed twice (Core Data keeps it in the last list).
+  // "Shared with me" under its fixed id; a page listed twice (the phone keeps it in the last list).
   const shared = workspaces[workspaces.length - 1];
-  shared.id = stableUUID('large/legacy-shared-with-me');
+  shared.id = SHARED_WITH_ME;
   shared.tabs.push(workspaces[0].tabs[0]);
   // An archived workspace: in the dump, not in userData.workspaces (the phone never lists it).
   const oldID = stableUUID('large/Old');
@@ -120,32 +137,40 @@ function large({userId, time, pages = 1200, cookieCount = 240, historyCount = 0,
   workspaces.push(workspace(oldID, 'Old', '🗄', [stableUUID('large/Old/0')], {archivedTimestamp: time - 86400}));
   const cookies = Array.from({length: cookieCount}, (_, i) => ({domain: i % 2 ? `.${hosts[i % hosts.length]}` : hosts[i % hosts.length],
     path: '/', name: `c${i}`, value: `v${i}`, secure: i % 3 !== 0, ...(i % 5 ? {expires: time + 86400 * 30} : {})}));
+  // A second profile (Work) with its own cookie store: its workspace shows on the phone, its cookies stay on the Mac.
+  const workProfile = stableUUID('large/profile/Work');
+  const work = workspaces[0].id;
+  const profiles = [
+    {id: PERSONAL, name: 'Personal', color: 'blue', sites: [], isDefault: true, workspaces: workspaces.filter((w) => w.id !== work).map((w) => w.id)},
+    {id: workProfile, name: 'Work', color: 'orange', sites: ['linear.app'], isDefault: false, workspaces: [work]},
+  ];
+  const profileCookies = {[workProfile]: [{domain: 'linear.app', name: 'work-session', value: 'w1', secure: true}]};
   // History the phone never reads (the bulk of a real dump): items with visits linked to pages and workspaces.
   const historyItems = Array.from({length: historyCount}, (_, i) => {
     const host = hosts[i % hosts.length];
-    return {id: stableUUID(`history/${i}`), url: `https://${host}/${words[i % words.length]}/${i}?ref=history&utm_source=ios`,
+    return {url: `https://${host}/${words[i % words.length]}/${i}?ref=history&utm_source=ios`,
             favicon: `https://${host}/favicon.ico`, visitCountScore: 100 * visitsPerItem, tags: [],
             historyVisits: Array.from({length: visitsPerItem}, (_, v) => ({
               title: `${words[(i + v) % words.length]} ${words[(i * 7 + v) % words.length]} – ${host}`, score: 100, visitTime: time - i * 600 - v * 60,
               tab: tabs[(i + v) % tabs.length].id, workspace: workspaces[i % 10].id}))};
   });
-  const properties = {appBuild: '1.19.0.4', time, deviceName: 'Sam’s MacBook Pro', options: {includeCookies: true, includePrivate: true}};
-  return {properties, dump: envelope(properties, userId, workspaces, tabs,
-                                     {active: workspaces.filter((w) => w.id !== oldID).map((w) => w.id), archived: [oldID], cookies, historyItems})};
+  const properties = {appBuild: '0.0.0', time, deviceName: 'Sam’s MacBook Pro · Dew', options: {includeCookies: true, includePrivate: false}};
+  return {properties, dump: envelope(properties, workspaces, tabs, {active: workspaces.filter((w) => w.id !== oldID).map((w) => w.id),
+                                                                    archived: [oldID], cookies, historyItems, profiles, profileCookies})};
 }
 
 /// {properties, dump} for `name`, or null for an unknown preset.
-export function buildPreset(name, {userId = '00000000-0000-4000-8000-000000000000', time = 1790000000.25, ...options} = {}) {
-  if (name === 'baseline') return baseline({userId, time, ...options});
-  if (name === 'large') return large({userId, time, ...options});
+export function buildPreset(name, {time = 1790000000.25, ...options} = {}) {
+  if (name === 'baseline') return baseline({time, ...options});
+  if (name === 'large') return large({time, ...options});
   // A large profile's scale (~2.5k pages, ~19.6k history items, tens of MB).
-  if (name === 'heavy') return large({userId, time, pages: 2500, cookieCount: 3000, historyCount: 20000, ...options});
+  if (name === 'heavy') return large({time, pages: 2500, cookieCount: 3000, historyCount: 20000, ...options});
   return null;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const name = process.argv[2] || 'baseline';
-  const preset = buildPreset(name, {userId: '26706439-95E0-43EB-ACA6-7CA0836DB03C', time: 1790000000.25});
+  const preset = buildPreset(name, {time: 1790000000.25, ...JSON.parse(process.argv[3] || '{}')});
   if (!preset) { console.error(`unknown preset ${name}; known: ${PRESETS.join(', ')}`); process.exit(2); }
   process.stdout.write(JSON.stringify(preset.dump, null, 1) + '\n');
 }

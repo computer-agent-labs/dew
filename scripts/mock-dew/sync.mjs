@@ -1,16 +1,12 @@
 // Mock Dew sync: live sync's records. See index.mjs.
 //
 // Test controls (under /mock-api):
-//   GET  /__mock/dump?email=E          {head, dump (the head's session, parsed), violations, uploads, commits}
-//   POST /__mock/dump                  {email, dump (object or JSON text), deviceId?, deviceName?, appVersion?, format?}:
-//                                      make a session the head, as another device would (→ {head, violations})
-//                                      Or {email, preset: "baseline"|"large"|"heavy", options?, ...}: the same with a
-//                                      generated desktop session (presets.mjs; the user's id, time = now, options e.g.
-//                                      {pages: 5000, origin}) → {head, violations, preset, tabs}
-//   GET  /__mock/presets               the preset names
-import crypto, {createHash} from 'node:crypto';
-import {deflateRawSync, inflateRawSync} from 'node:zlib';
-import {buildPreset, PRESETS} from './presets.mjs';
+//   GET  /__mock/records?email=E       live sync's records: {epoch, seq, pushes, records: [row…]}
+//   POST /__mock/records               {email, deviceId?, changes}: push as another Mac would (→ the push's answer)
+//
+// `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
+// a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. No WebSocket doorbell: the app polls
+// the mock.
 
 export function createSyncRoutes(ctx) {
   const {sendJSON, state} = ctx;
@@ -99,27 +95,8 @@ export function createSyncRoutes(ctx) {
       }
       if (m === 'POST') {
         const b = body();
-        const user = state.users.get(String(b.email || '').toLowerCase());
-        if (!user) return sendJSON(res, 404, {error: 'no such user'});
-        let preset = null;
-        if (b.preset !== undefined) {
-          preset = buildPreset(String(b.preset), {...(b.options || {}), userId: user.id, time: Date.now() / 1000});
-          if (!preset) return sendJSON(res, 400, {error: `unknown preset; known: ${PRESETS.join(', ')}`});
-        }
-        const text = preset ? JSON.stringify(preset.dump) : typeof b.dump === 'string' ? b.dump : JSON.stringify(b.dump);
-        let properties = {};
-        try { properties = JSON.parse(text).properties || {}; } catch { properties = {}; }
-        const blob = deflateRawSync(Buffer.from(text, 'utf8'));
-        const sha256 = createHash('sha256').update(blob).digest('hex');
-        user.blobs.set(sha256, blob);
-        const head = commit(user, {
-          sha256, size: blob.length, encoding: 'deflate', format: b.format || 'dew-session', formatVersion: b.formatVersion ?? 1,
-          appVersion: b.appVersion || properties.appBuild || '0.0.0', deviceId: b.deviceId || 'mock-other-device',
-          deviceName: b.deviceName || properties.deviceName || 'Another Mac', includesCookies: !!properties.options?.includeCookies,
-          includesPrivate: !!properties.options?.includePrivate, clientTime: properties.time ?? Date.now() / 1000,
-        });
-        return sendJSON(res, 200, {ok: true, head, violations: user.dumpViolations,
-                                   ...(preset ? {preset: b.preset, tabs: preset.dump.tabs.length} : {})});
+        const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || []});
+        return sendJSON(res, out.status, out.body);
       }
     }
     if (m === 'DELETE' && path === '/v1/sync') {
