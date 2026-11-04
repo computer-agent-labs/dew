@@ -170,7 +170,17 @@ let socketPath = DewWire.socketPath(forProfile: profile)
   var buffer = [UInt8](repeating: 0, count: 64 * 1024)
   while true {
     let n = read(fd, &buffer, buffer.count)
-    if n > 0 { received.append(contentsOf: buffer[0..<n]); continue }
+    if n > 0 {
+      received.append(contentsOf: buffer[0..<n])
+      // Output while the command runs (`DewStream`) is printed as it comes; the answer is the last line.
+      while let newline = received.firstIndex(of: 0x0A), let line = try? JSONDecoder().decode(DewStream.self, from: received[..<newline]) {
+        if !line.stream.isEmpty {
+          FileHandle.standardOutput.write(Data((line.stream.hasSuffix("\n") ? line.stream : line.stream + "\n").utf8))
+        }
+        received.removeSubrange(...newline)
+      }
+      continue
+    }
     if n == 0 { break }
     if errno == EINTR { continue }
     if errno == EAGAIN || errno == EWOULDBLOCK { fail("Dew didn't answer within \(timeout) s (--timeout)") }

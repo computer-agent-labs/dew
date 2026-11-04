@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Logs</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+</head>
+<body>
+<h1>Logs</h1>
+<p>Console messages, an uncaught error and failing requests, for <code>dew console</code> and <code>dew network</code>.</p>
+<script>
+  console.log('dew-fixture hello', {a: 1}, [1, 2]);
+  console.warn('dew-fixture careful');
+  console.error('dew-fixture broke');
+  setTimeout(() => { undefinedFunction(); }, 0);
+  // The secrets are put together here, so the page's own source (a body --bodies can show) doesn't hold them.
+  const secret = (...parts) => parts.join('-');
+  Promise.all([
+    fetch(`/status/404?token=${secret('secret', 'value')}&q=shoes`),
+    fetch('/status/500', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Api-Key': secret('key', 'value')},
+                          body: JSON.stringify({password: secret('hunter', '2'), q: 1})}),
+    fetch('/nav/a.html'),
+  ].map(p => p.then(r => r.text()))).finally(() => setTimeout(() => { window.__done = true; }, 50));
+  window.later = () => { console.error('dew-fixture later'); console.log('dew-fixture later-object', {b: 2, c: 'x'}, [1, 2]); return fetch('/status/404?later=1'); };
+</script>
+</body>
+</html>

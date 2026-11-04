@@ -65,6 +65,9 @@ public struct PreferencesModalView: View {
     .padding(15)
     .background { if let surface { surface } else { theme.background } }
     .panelOverlay(showOverlay: true, cornerRadius: SettingsMetrics.sheetRadius)
+    // For `dew ui state`, which can't read this view's state.
+    .onAppear { env.modals.shownPreferencesCategory = selected }
+    .onChange(of: selected) { _, now in env.modals.shownPreferencesCategory = now }
   }
 
   private func tabButton(_ category: PreferencesCategory) -> some View {

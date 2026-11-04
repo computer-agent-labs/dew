@@ -590,19 +590,6 @@ extension DewCommands {
     }
   }
 
-  /// DevTools `Network` events on for a page while any `--settled` wait wants them; off again after the last.
-  func watchNetwork(_ browser: any BrowserHandle, _ on: Bool) async {
-    let key = ObjectIdentifier(browser)
-    let count = (networkWatches[key] ?? 0) + (on ? 1 : -1)
-    networkWatches[key] = count > 0 ? count : nil
-    if on && count == 1 {
-      // Small buffers: nothing reads the bodies.
-      _ = try? await browser.devToolsMethod("Network.enable", params: ["maxTotalBufferSize": 1_000_000, "maxResourceBufferSize": 100_000])
-    } else if !on && count == 0 {
-      _ = try? await browser.devToolsMethod("Network.disable", params: [:])
-    }
-  }
-
   /// The page side of `--settled`: DOM changes, layout shifts, resources that finished and frames drawn, kept in Dew's
   /// world until the last wait on the page ends (`users`). Answers how long ago each happened (ms), so no clocks are compared.
   static func settleSampleScript(begin: Bool, window: TimeInterval) -> String {
@@ -675,7 +662,9 @@ extension DewCommands {
   let started = Date()
   var requests = DewSettle.Requests()
   var events: AnyObject?
-  var networkOn = false
+  /// The page's `Network` events on for this wait (`DevToolsDomains`, shared with `dew network`), and whether that worked:
+  /// the wait ends without waiting for the answer, and the domain is let go only once it's known to be held.
+  var network: Task<Bool, Never>?
   var ended = false
   /// A sample still waiting on the page: the next one isn't asked for until it answers.
   var sampling = false
@@ -694,9 +683,10 @@ extension DewCommands {
       watch.requests.event(method, params, at: watch.elapsed)
     }
     if watch.events != nil {
-      watch.networkOn = true
       // Counted at once; a page too busy to answer the enable doesn't hold the wait up.
-      _ = await commands.within(DewCommands.sampleDeadline) { await commands.watchNetwork(browser, true); return true }
+      let network = Task { @MainActor in (try? await DevToolsDomains.enable("Network", on: browser)) != nil }
+      watch.network = network
+      _ = await commands.within(DewCommands.sampleDeadline) { await network.value }
     }
     let rules = watch.rules
     _ = await commands.within(DewCommands.sampleDeadline) {
@@ -765,11 +755,13 @@ extension DewCommands {
   private func end() {
     guard !ended else { return }
     ended = true
-    let watching = networkOn
+    let network = network
     events = nil
     let commands = commands, browser = browser
+    if let network {
+      Task { @MainActor in if await network.value { DevToolsDomains.release("Network", on: browser) } }
+    }
     Task { @MainActor in
-      if watching { await commands.watchNetwork(browser, false) }
       _ = await commands.within(DewCommands.sampleDeadline) { try await commands.evaluateInDewWorld(browser, DewCommands.settleEndScript) }
     }
   }

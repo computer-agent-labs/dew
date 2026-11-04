@@ -11,7 +11,10 @@ func orNull(_ value: Any?) -> Any { value ?? NSNull() }
 @MainActor
 final class DewCommands {
   weak var delegate: AppDelegate?
-  init(appDelegate: AppDelegate) { delegate = appDelegate }
+  init(appDelegate: AppDelegate) {
+    delegate = appDelegate
+    trackMenus()
+  }
 
 
   /// A command's answer: what to print, and the same as data for `--json`.
@@ -44,6 +47,14 @@ final class DewCommands {
   /// doesn't take the user's focus. Only these, which take a moment: nothing that waits on a page may hold it, or a link
   /// opened from another app wouldn't come forward for as long as a `dew wait` or a script runs.
   static let commandsThatKeepFocusAway: Set<String> = ["run", "press", "ui"]
+
+  /// Sends the tool a line to print while the command runs (`DewStream`), for as long as its task runs: a task-local,
+  /// since requests interleave across awaits on this one object. Nil for commands run in-process.
+  @TaskLocal static var stream: (@Sendable (String) -> Void)?
+
+  func handle(_ request: DewRequest, stream: @escaping @Sendable (String) -> Void) async -> DewResponse {
+    await Self.$stream.withValue(stream) { await handle(request) }
+  }
 
   func handle(_ request: DewRequest) async -> DewResponse {
     var argv = request.argv
@@ -92,8 +103,31 @@ final class DewCommands {
   /// The page call giving out refs now (`givingRefs`), which the next waits for.
   var refsBeingGiven: Task<Void, Never>?
   var lastSnapshots: [UUID: DewSnapshot] = [:]
-  /// Pages whose DevTools `Network` events are on for `--settled`, and how many waits want them (`watchNetwork`).
-  var networkWatches: [ObjectIdentifier: Int] = [:]
+
+  /// Pages `dew console` / `dew network` watch (`PageLogs`).
+  var pageLogs: [UUID: PageLogs] = [:]
+
+  /// Menus being shown, outermost first (a context menu, a page's `<select>`): `dew ui state`. The menu bar's own
+  /// tracking is left out.
+  var openMenus: [NSMenu] = []
+  private var menuObservers: [NSObjectProtocol] = []
+
+  private func trackMenus() {
+    let center = NotificationCenter.default
+    menuObservers = [
+      center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
+        nonisolated(unsafe) let menu = note.object as? NSMenu
+        MainActor.assumeIsolated {
+          guard let self, let menu, menu !== NSApp.mainMenu, !self.openMenus.contains(where: { $0 === menu }) else { return }
+          self.openMenus.append(menu)
+        }
+      },
+      center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] note in
+        nonisolated(unsafe) let menu = note.object as? NSMenu
+        MainActor.assumeIsolated { self?.openMenus.removeAll { $0 === menu } }
+      },
+    ]
+  }
 
   /// The shell's working directory, for relative paths.
   var cwd = URL(fileURLWithPath: NSHomeDirectory())
@@ -390,8 +424,8 @@ extension DewCommands {
   static let aliases: [String: String] = [
     "ls": "tabs", "pages": "tabs", "page": "tab", "goto": "navigate", "nav": "navigate", "eval": "js", "shot": "screenshot",
     "screen": "screenshot", "setting": "settings", "shortcut": "shortcuts", "ws": "workspaces", "workspace": "workspaces",
-    "dialogs": "dialog", "--help": "help", "-h": "help",
-  ].merging(AppExtras.commandLine?.aliases ?? [:]) { $1 }
+    "dialogs": "dialog", "--help": "help", "-h": "help", "logs": "console", "requests": "network",
+  ]
 
   /// Every command: these, and in Dew's own build those for agents in Dew (`CommandLineExtras.commands`: `session`, `say`…).
   static let commands: [Command] = AppExtras.commandLine?.commands(ownCommands) ?? ownCommands
@@ -454,11 +488,16 @@ extension DewCommands {
             summary: "Scrolls a page (CSS pixels; negative is up).") { dew, args in try await dew.scroll(args) },
     Command(name: "dialog", usage: "dialog [accept [<text>] | dismiss | button <title>]",
             summary: "A question over the page (an alert, a permission, a confirmation): shows it, or answers it.") { dew, args in try dew.dialog(args) },
+    // A page's console and requests, as files (DewCommands+Logs.swift)
+    Command(name: "console", usage: "console [--tab <page>] [--level debug|info|warning|error] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--jsonl] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
+            summary: "A page's console (messages, errors with their stacks) written to a file in $TMPDIR/dew/: prints its path and a summary. Watching starts with the first look; --follow streams. Secrets in addresses are left out.") { dew, args in try await dew.console(args) },
+    Command(name: "network", usage: "network [--tab <page>] [--failed] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--har | --jsonl] [--bodies [--body-limit bytes]] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
+            summary: "A page's requests (method, URL, status, type, size, time) written to a file in $TMPDIR/dew/ (--har: a HAR): prints its path and a summary. Cookies, credentials and tokens are left out.") { dew, args in try await dew.network(args) },
     // Screen and the app's own UI (DewCommands+Screen.swift)
     Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full]",
             summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it).") { dew, args in try await dew.screenshot(args) },
-    Command(name: "ui", usage: "ui [click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]",
-            summary: "Dew's own UI (the command bar, Settings, the sidebar): its state, and clicks and scrolling (window points), typing and keys into it.") { dew, args in try await dew.ui(args) },
+    Command(name: "ui", usage: "ui [state | click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]",
+            summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it.") { dew, args in try await dew.ui(args) },
     Command(name: "modal", usage: "modal [close]", summary: "What's open over the window (command bar, Settings, an alert), or closes it.") { dew, args in try dew.modal(args) },
     Command(name: "focus", usage: "focus", summary: "Brings Dew to the front.") { dew, _ in
       try dew.delegate?.services?.windows.showActiveWindow() ?? { throw Failure("no window") }()
@@ -507,17 +546,27 @@ extension DewCommands {
     return Output(lines.joined(separator: "\n"), data: data)
   }
 
-  /// What covers the window: the command system's modal (command bar, Settings, an alert), page questions, toasts.
+  /// What covers the window: the command system's modal (the command bar with its text and highlighted row, Settings
+  /// and its tab, an alert), page questions, toasts, menus. `dew ui state` has all of it as data.
   func overlayDescriptions(_ app: AppState) -> [String] {
     var items: [String] = []
-    if let modal = app.commandSystem?.env.modals.modal { items.append(Self.modalName(modal)) }
-    items += app.modals.stack.map { "question: \(Self.questionName($0))" }
+    if let modal = app.commandSystem?.env.modals.modal {
+      if let model = app.commandSystem?.currentLazySearchModel {
+        let bar = Self.commandBar(model)
+        let row = bar.selected.flatMap { n in bar.rows.first { $0.index == n } }
+        items.append("command bar \"\(bar.text)\" (\(bar.rowCount) rows\(row.map { ", \($0.index) selected: \($0.title)" } ?? ""))")
+      } else {
+        items.append(Self.modalName(modal, shown: app.commandSystem?.env.modals.shownPreferencesCategory))
+      }
+    }
+    items += questionPresenters(app).flatMap(\.stack).map { "question: \(Self.questionName($0))" }
     items += app.toasts.visibleToasts.map { "toast: \($0.title)" }
+    items += openMenus.map { "menu: \($0.title.isEmpty ? "(untitled)" : $0.title)" }
     return items
   }
 
-  static func modalName(_ modal: Modal) -> String {
-    if case .accountPreferences(let category) = modal { return "Settings › \((category ?? .general).name)" }
+  static func modalName(_ modal: Modal, shown: PreferencesCategory? = nil) -> String {
+    if case .accountPreferences(let category) = modal { return "Settings › \((shown ?? category ?? .general).name)" }
     let mirror = Mirror(reflecting: modal)
     guard let child = mirror.children.first, let label = child.label else { return "\(modal)" }
     if label == "lazySearch" { return "command bar" }
@@ -1026,8 +1075,9 @@ extension DewCommands {
     let env = try env
     if args.positionals.first?.lowercased() == "close" {
       guard let modal = env.modals.modal else { return Output("nothing is open") }
+      let name = Self.modalName(modal, shown: env.modals.shownPreferencesCategory)
       env.modals.dismiss()
-      return Output("closed \(Self.modalName(modal))")
+      return Output("closed \(name)")
     }
     let items = try overlayDescriptions(app)
     return Output(items.isEmpty ? "nothing is open" : items.joined(separator: "\n"), data: ["open": items])

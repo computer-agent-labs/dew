@@ -6,19 +6,22 @@ import DewCore
 /// The `dew` command line tool's way in: a Unix socket in the profile (`DewWire.socketPath`),
 /// listening while Settings › Advanced › "Control Dew from the command line" is on (registered on for dev and test
 /// launches). Only the user's own processes can connect: the socket is owner-only and each connection's peer must be
-/// this user (`getpeereid`). One request line in, one response line out, then the connection closes; the work runs on
-/// the main actor (`DewCommands`).
+/// this user (`getpeereid`). One request line in, one response line out (after any `DewStream` lines), then the
+/// connection closes; the work runs on the main actor (`DewCommands`).
 @MainActor
 final class DewControlServer {
   let path: String
   private let isEnabled: @MainActor () -> Bool
-  private let handle: @MainActor (DewRequest) async -> DewResponse
+  typealias Handler = @MainActor (DewRequest, _ stream: @escaping @Sendable (String) -> Void) async -> DewResponse
+  private let handle: Handler
+  /// Runs when the socket closes (the switch went off, Dew quits): what watches pages for `dew` stops.
+  var onStop: (@MainActor () -> Void)?
   private var listener: Int32 = -1
   private var acceptSource: DispatchSourceRead?
   private nonisolated static let queue = DispatchQueue(label: "com.dewbrowser.macos.dew", qos: .userInitiated, attributes: .concurrent)
   nonisolated static let log = Logger(subsystem: "com.dewbrowser.macos", category: "dew")
 
-  init(profile: URL, isEnabled: @escaping @MainActor () -> Bool, handle: @escaping @MainActor (DewRequest) async -> DewResponse) {
+  init(profile: URL, isEnabled: @escaping @MainActor () -> Bool, handle: @escaping Handler) {
     self.path = DewWire.socketPath(forProfile: profile)
     self.isEnabled = isEnabled
     self.handle = handle
@@ -54,11 +57,12 @@ final class DewControlServer {
     acceptSource = nil
     listener = -1
     unlink(path)
+    onStop?()
     Self.log.notice("dew: stopped")
   }
 
   /// Accepts on the socket's queue (never the main thread's: these closures mustn't inherit its isolation).
-  private nonisolated static func acceptConnections(on fd: Int32, handle: @escaping @MainActor (DewRequest) async -> DewResponse) -> DispatchSourceRead {
+  private nonisolated static func acceptConnections(on fd: Int32, handle: @escaping Handler) -> DispatchSourceRead {
     let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
     source.setEventHandler {
       while true {
@@ -73,12 +77,14 @@ final class DewControlServer {
   }
 
   /// Reads the request line (off the main thread), runs it on the main actor, writes the answer and closes.
-  private nonisolated static func serve(_ client: Int32, handle: @escaping @MainActor (DewRequest) async -> DewResponse) {
+  private nonisolated static func serve(_ client: Int32, handle: @escaping Handler) {
     _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
     var noSigPipe: Int32 = 1
     setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
     var uid: uid_t = 0, gid: gid_t = 0
     guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { close(client); return }
+    // Stream lines and the answer leave in order, one at a time.
+    let writes = DispatchQueue(label: "com.dewbrowser.macos.dew.write")
     var tv = timeval(tv_sec: 10, tv_usec: 0)
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     queue.async {
@@ -95,9 +101,15 @@ final class DewControlServer {
         return
       }
       let hangup = DispatchSource.makeReadSource(fileDescriptor: dup(client), queue: queue)
+      // Only touched on `writes`: a line after the answer mustn't reach whatever reuses the descriptor.
+      let answered = Flag()
+      let stream: @Sendable (String) -> Void = { text in
+        writes.async { if !answered.isSet { write(Self.line(DewStream(text)), to: client) } }
+      }
       let work = Task { @MainActor in
-        let response = await handle(request)
-        queue.async {
+        let response = await handle(request, stream)
+        writes.async {
+          answered.isSet = true
           hangup.cancel()
           reply(response, to: client)
         }
@@ -114,17 +126,30 @@ final class DewControlServer {
     }
   }
 
-  private nonisolated static func reply(_ response: DewResponse, to client: Int32) {
-    var data = (try? JSONEncoder().encode(response)) ?? Data()
+  private nonisolated static func line(_ value: some Encodable) -> Data {
+    var data = (try? JSONEncoder().encode(value)) ?? Data()
     data.append(0x0A)
+    return data
+  }
+
+  private nonisolated static func write(_ data: Data, to client: Int32) {
     data.withUnsafeBytes { buffer in
       var offset = 0
       while offset < buffer.count {
-        let n = write(client, buffer.baseAddress! + offset, buffer.count - offset)
+        let n = Darwin.write(client, buffer.baseAddress! + offset, buffer.count - offset)
         if n <= 0 { if n < 0 && errno == EINTR { continue }; break }
         offset += n
       }
     }
+  }
+
+  private nonisolated static func reply(_ response: DewResponse, to client: Int32) {
+    write(line(response), to: client)
     close(client)
   }
+}
+
+/// A yes/no for one connection, read and written on its `writes` queue only.
+private final class Flag: @unchecked Sendable {
+  var isSet = false
 }

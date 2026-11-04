@@ -1,0 +1,225 @@
+import Foundation
+
+/// `dew ui state`: what is open in Dew's own UI, from the app's model rather than from pixels or
+/// the accessibility tree. Enough to drive `dew ui type/key/click` without a screenshot: the command bar's text, rows
+/// and highlighted row, the modal and Settings' tab, what's asking over a page, menus and popovers, and the field that
+/// has the keyboard. Values of secure fields never appear.
+public struct DewUIState: Codable, Equatable, Sendable {
+  public struct Window: Codable, Equatable, Sendable {
+    public var number: Int
+    /// "main" (a browser window), "mini-window", "settings"…, or the panel's kind ("popover", "open panel", "sheet").
+    public var kind: String
+    public var title: String?
+    public var workspace: String?
+    public var width: Double
+    public var height: Double
+    /// The window Dew's commands act on.
+    public var active: Bool
+    public var key: Bool
+    public var visible: Bool
+    public init(number: Int, kind: String, title: String? = nil, workspace: String? = nil, width: Double, height: Double,
+                active: Bool = false, key: Bool = false, visible: Bool = true) {
+      self.number = number; self.kind = kind; self.title = title; self.workspace = workspace; self.width = width
+      self.height = height; self.active = active; self.key = key; self.visible = visible
+    }
+  }
+
+  public struct Page: Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var url: String?
+    public init(id: String, title: String, url: String?) { self.id = id; self.title = title; self.url = url }
+  }
+
+  public struct Row: Codable, Equatable, Sendable {
+    /// From 1, as `dew ui key down` counts.
+    public var index: Int
+    public var section: String
+    public var title: String
+    public var subtitle: String?
+    public var url: String?
+    public var shortcut: String?
+    public var disabled: Bool
+    public var selected: Bool
+    public init(index: Int, section: String, title: String, subtitle: String? = nil, url: String? = nil, shortcut: String? = nil,
+                disabled: Bool = false, selected: Bool = false) {
+      self.index = index; self.section = section; self.title = title; self.subtitle = subtitle; self.url = url
+      self.shortcut = shortcut; self.disabled = disabled; self.selected = selected
+    }
+  }
+
+  public struct CommandBar: Codable, Equatable, Sendable {
+    public var text: String
+    public var placeholder: String?
+    /// A filter it was opened with or narrowed to (History, Tabs, a search engine…).
+    public var filter: String?
+    /// The completion shown after the text, which Tab or → takes.
+    public var completion: String?
+    public var `private`: Bool
+    /// The highlighted row's index (from 1); Return runs it.
+    public var selected: Int?
+    public var rowCount: Int
+    /// The first `maxRows` rows.
+    public var rows: [Row]
+    public init(text: String, placeholder: String? = nil, filter: String? = nil, completion: String? = nil, private: Bool = false,
+                selected: Int? = nil, rowCount: Int, rows: [Row]) {
+      self.text = text; self.placeholder = placeholder; self.filter = filter; self.completion = completion; self.private = `private`
+      self.selected = selected; self.rowCount = rowCount; self.rows = rows
+    }
+  }
+
+  public struct Modal: Codable, Equatable, Sendable {
+    /// "command bar", "Settings", or the modal's own name ("renameTab", "workspaceMoveView"…).
+    public var name: String
+    /// Settings' open tab.
+    public var tab: String?
+    /// In a mini-window rather than the main window.
+    public var inMiniWindow: Bool
+    public init(name: String, tab: String? = nil, inMiniWindow: Bool = false) { self.name = name; self.tab = tab; self.inMiniWindow = inMiniWindow }
+  }
+
+  public struct MenuItem: Codable, Equatable, Sendable {
+    public var title: String
+    public var enabled: Bool
+    public var checked: Bool
+    public var highlighted: Bool
+    public var submenu: Bool
+    public init(title: String, enabled: Bool = true, checked: Bool = false, highlighted: Bool = false, submenu: Bool = false) {
+      self.title = title; self.enabled = enabled; self.checked = checked; self.highlighted = highlighted; self.submenu = submenu
+    }
+  }
+
+  public struct Menu: Codable, Equatable, Sendable {
+    public var title: String
+    public var items: [MenuItem]
+    public init(title: String, items: [MenuItem]) { self.title = title; self.items = items }
+  }
+
+  public struct Focus: Codable, Equatable, Sendable {
+    /// "page" (the main or side page has it), "command bar", "field" (one of Dew's own), "other", or "none".
+    public var kind: String
+    /// Which page: "primary", "secondary", or "app" (Dew's own UI), as `dew status` says.
+    public var area: String
+    /// The field's placeholder or label, when it's a field.
+    public var label: String?
+    /// Its text, unless it's a secure field (then nil and `secure`).
+    public var value: String?
+    public var secure: Bool
+    /// The view's class, for what the kinds above don't name.
+    public var view: String?
+    public init(kind: String, area: String, label: String? = nil, value: String? = nil, secure: Bool = false, view: String? = nil) {
+      self.kind = kind; self.area = area; self.label = label; self.value = value; self.secure = secure; self.view = view
+    }
+  }
+
+  public var appActive: Bool
+  public var windows: [Window]
+  /// The active window's points per pixel of a window screenshot (`dew ui click` takes points).
+  public var scale: Double
+  public var workspace: String?
+  public var page: Page?
+  public var sidePage: Page?
+  /// "shown" (docked), "floating" (shown over the page), or "hidden" (hover the window's left edge).
+  public var sidebar: String
+  public var topBar: Bool
+  public var focusMode: Bool
+  /// The right panel's view ("Dew Agent", "downloads", "extensions"…), or nil when it's closed.
+  public var rightPanel: String?
+  public var commandBar: CommandBar?
+  public var modal: Modal?
+  /// Questions over a page (alerts, permissions, confirmations): `dew dialog` answers the first.
+  public var questions: [String]
+  public var toasts: [String]
+  /// Menus being shown (a context menu, a page's `<select>`), outermost first.
+  public var menus: [Menu]
+  public var focus: Focus
+
+  public init(appActive: Bool, windows: [Window], scale: Double, workspace: String? = nil, page: Page? = nil, sidePage: Page? = nil,
+              sidebar: String, topBar: Bool = true, focusMode: Bool = false, rightPanel: String? = nil, commandBar: CommandBar? = nil,
+              modal: Modal? = nil, questions: [String] = [], toasts: [String] = [], menus: [Menu] = [], focus: Focus) {
+    self.appActive = appActive; self.windows = windows; self.scale = scale; self.workspace = workspace; self.page = page
+    self.sidePage = sidePage; self.sidebar = sidebar; self.topBar = topBar; self.focusMode = focusMode; self.rightPanel = rightPanel
+    self.commandBar = commandBar; self.modal = modal; self.questions = questions; self.toasts = toasts; self.menus = menus
+    self.focus = focus
+  }
+
+  /// The command bar's rows past this many are counted, not listed.
+  public static let maxRows = 40
+
+  /// The `sidebar` word from the shell's flags (`LayoutState`: a hidden sidebar is the floating one).
+  public static func sidebar(showing: Bool, floating: Bool) -> String {
+    showing ? (floating ? "floating" : "shown") : "hidden"
+  }
+
+  /// For `--json`. What isn't there is left out (`jq '.commandBar == null'` is true then too).
+  public var json: String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(self) else { return "{}" }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  /// Lines a person reads, the same facts as the JSON.
+  public var text: String {
+    var lines: [String] = []
+    func add(_ label: String, _ value: String) { lines.append(label.padding(toLength: 12, withPad: " ", startingAt: 0) + value) }
+    for w in windows {
+      var flags: [String] = []
+      if w.active { flags.append("active") }
+      if w.key { flags.append("key") }
+      if !w.visible { flags.append("hidden") }
+      let name = w.workspace ?? w.title
+      add(w.number == 1 ? "windows" : "", "\(w.number) \(w.kind)\(name.map { " — \($0)" } ?? "") \(Int(w.width))×\(Int(w.height))"
+          + (flags.isEmpty ? "" : " (\(flags.joined(separator: ", ")))"))
+    }
+    add("scale", "\(Int(scale)) (window screenshot pixels ÷ \(Int(scale)) = the points dew ui click takes)")
+    add("app", appActive ? "in front" : "in the background")
+    add("workspace", workspace ?? "none")
+    add("page", page.map { "\($0.title) — \($0.url ?? "New Page")" } ?? "none")
+    if let sidePage { add("side page", "\(sidePage.title) — \(sidePage.url ?? "New Page")") }
+    add("sidebar", sidebar)
+    add("right panel", rightPanel ?? "closed")
+    if focusMode { add("focus mode", "on") }
+    if !topBar { add("top bar", "hidden") }
+    if let modal {
+      add("modal", modal.name + (modal.tab.map { " › \($0)" } ?? "") + (modal.inMiniWindow ? " (in a mini-window)" : ""))
+    } else {
+      add("modal", "none")
+    }
+    if let bar = commandBar {
+      var head = "\"\(bar.text)\""
+      if let completion = bar.completion, !completion.isEmpty { head += " (completes to \"\(completion)\")" }
+      if bar.text.isEmpty, let placeholder = bar.placeholder { head = "empty (\(placeholder))" }
+      if let filter = bar.filter { head += ", filter \(filter)" }
+      if bar.private { head += ", private" }
+      head += ", \(bar.rowCount) row\(bar.rowCount == 1 ? "" : "s")"
+      add("command bar", head)
+      var section = ""
+      for row in bar.rows {
+        if row.section != section, !row.section.isEmpty { section = row.section; lines.append("    \(section)") }
+        var line = "\(row.selected ? ">" : " ") \(String(row.index).padding(toLength: 3, withPad: " ", startingAt: 0)) \(row.title)"
+        if let subtitle = row.subtitle, !subtitle.isEmpty { line += " — \(subtitle)" }
+        if let url = row.url, row.subtitle != url { line += "  \(url)" }
+        if let shortcut = row.shortcut { line += "  [\(shortcut)]" }
+        if row.disabled { line += "  (unavailable)" }
+        lines.append("    " + line)
+      }
+      if bar.rowCount > bar.rows.count { lines.append("      … \(bar.rowCount - bar.rows.count) more") }
+    }
+    for (i, question) in questions.enumerated() { add(i == 0 ? "asking" : "", question) }
+    for (i, toast) in toasts.enumerated() { add(i == 0 ? "toasts" : "", toast) }
+    for menu in menus {
+      add("menu", menu.title.isEmpty ? "(untitled)" : menu.title)
+      for item in menu.items {
+        let flags = [item.checked ? "✓" : nil, item.enabled ? nil : "disabled", item.submenu ? "▸" : nil].compactMap { $0 }
+        lines.append("    \(item.highlighted ? ">" : " ") \(item.title)" + (flags.isEmpty ? "" : "  (\(flags.joined(separator: ", ")))"))
+      }
+    }
+    var focusText = focus.kind
+    if let label = focus.label, !label.isEmpty { focusText += " \"\(label)\"" }
+    if focus.secure { focusText += " (secure: its text isn't shown)" } else if let value = focus.value { focusText += " = \"\(value)\"" }
+    if focus.kind == "page" { focusText += " (\(focus.area))" } else if let view = focus.view, focus.kind == "other" { focusText += " (\(view))" }
+    add("focus", focusText)
+    return lines.joined(separator: "\n")
+  }
+}

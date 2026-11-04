@@ -100,3 +100,11 @@ public struct DewResponse: Codable, Sendable, Equatable {
     self.exitCode = exitCode; self.stdout = stdout; self.stderr = stderr
   }
 }
+
+/// Output the app sends while a command runs (`dew console --follow`), before its answer: the tool prints it to stdout
+/// as it comes. Only the last line is the `DewResponse`. An empty one only keeps the connection from timing out.
+public struct DewStream: Codable, Sendable, Equatable {
+  public var stream: String
+
+  public init(_ stream: String) { self.stream = stream }
+}

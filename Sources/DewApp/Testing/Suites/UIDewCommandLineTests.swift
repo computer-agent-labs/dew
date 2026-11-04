@@ -622,12 +622,163 @@ extension UISuites {
         .intersection(two.filter { $0.key.contains("five") || $0.key.contains("six") }.values)
       ctx.expect(shared.isEmpty && one["B four"] != nil && two["C six"] != nil, "pages numbered at once don't share numbers", "\(one) \(two)")
     }
+
+    s.test("dew cli: a page's console and failed requests land in files, secrets left out",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, scratch) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func file(_ result: DewResult) throws -> String {
+        let path = try ctx.unwrap((result.json as? [String: Any])?["path"] as? String, "the file's path: \(result.stderr)")
+        return try String(contentsOfFile: path, encoding: .utf8)
+      }
+      let ws = await d.e2eCreateWorkspace(title: "Dew logs")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/cli/logs.html").absoluteString, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      ctx.onCleanup { _ = await dew("console", "--tab", id, "--stop"); _ = await dew("network", "--tab", id, "--stop") }
+      try await ctx.waitUntil("the page did its requests", timeout: 10) { await dew("js", "window.__done === true", "--tab", id).json as? Bool == true }
+
+      // The first look: what the page logged before anyone watched is there, errors with their stacks.
+      let console = await dew("console", "--tab", id)
+      ctx.expectEqual(console.status, 0, "dew console: \(console.stderr)")
+      let summary = console.json as? [String: Any]
+      ctx.expect((summary?["errors"] as? Int ?? 0) >= 2, "it counts the errors", "\(summary ?? [:])")
+      let log = try file(console)
+      // From before the watch, objects come by their kind (Chromium hands those over without a preview).
+      ctx.expect(log.contains("dew-fixture hello Object Array(2)"), "a log from before", log)
+      ctx.expect(log.contains("warning dew-fixture careful"), "a warning", log)
+      ctx.expect(log.contains("error   dew-fixture broke"), "an error", log)
+      ctx.expect(log.contains("[exception] Uncaught ReferenceError: undefinedFunction is not defined"), "the uncaught error", log)
+      ctx.expect(log.contains("\n    at "), "with its stack", log)
+      ctx.expect(log.contains("token=[redacted]&q=shoes") && !log.contains("secret-value"), "the browser's lines about requests leave the token out", log)
+      let errorsOnly = await dew("console", "--tab", id, "--level", "error", "-o", "errors.log")
+      let errorsLog = try String(contentsOf: scratch.appendingPathComponent("errors.log"), encoding: .utf8)
+      ctx.expect(errorsOnly.status == 0 && errorsLog.contains("dew-fixture broke") && !errorsLog.contains("dew-fixture hello"), "--level error and -o", errorsLog)
+      ctx.expectEqual(await dew("console", "--tab", id, "--level", "loud").status, 2, "a level that isn't one")
+      ctx.expectEqual(await dew("console", "--tab", id, "--since", "soon").status, 2, "a --since that isn't one")
+
+      // Requests: watching from the first look, and --reload sees the page's own from the start.
+      let network = await dew("network", "--tab", id, "--reload")
+      ctx.expectEqual(network.status, 0, "dew network --reload: \(network.stderr)")
+      try await ctx.waitUntil("the reloaded page did its requests", timeout: 10) { await dew("js", "window.__done === true", "--tab", id).json as? Bool == true }
+      let requests = await dew("network", "--tab", id, "--since", "load")
+      ctx.expect((requests.json as? [String: Any])?["failed"] as? Int ?? 0 >= 2, "the 404 and the 500 count as failed", "\(requests.json ?? "")")
+      let requestLog = try file(requests)
+      ctx.expect(requestLog.contains("GET    404") && requestLog.contains("POST   500"), "each failure on its line", requestLog)
+      ctx.expect(requestLog.contains("GET    200    Document"), "and the page itself", requestLog)
+      ctx.expect(requestLog.contains("token=[redacted]&q=shoes") && !requestLog.contains("secret-value"), "the token is left out", requestLog)
+      let failedOnly = await dew("network", "--tab", id, "--failed", "--jsonl", "--since", "load")
+      let lines = try file(failedOnly).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+      ctx.expect(lines.count >= 2 && lines.allSatisfy { ($0["status"] as? Int ?? 0) >= 400 || $0["error"] != nil }, "--failed --jsonl: only failures", "\(lines)")
+      let post = lines.first { $0["method"] as? String == "POST" }
+      ctx.expectEqual((post?["requestHeaders"] as? [String: String])?.first { $0.key.lowercased() == "x-api-key" }?.value, DewRedaction.placeholder,
+                      "an API key header is left out")
+      let har = await dew("network", "--tab", id, "--har", "--bodies", "--since", "load")
+      let harText = try file(har)
+      let harLog = (try? JSONSerialization.jsonObject(with: Data(harText.utf8)) as? [String: Any])?["log"] as? [String: Any]
+      let entries = harLog?["entries"] as? [[String: Any]] ?? []
+      ctx.expectEqual(harLog?["version"] as? String, "1.2", "--har writes a HAR")
+      let notFound = entries.first { ($0["response"] as? [String: Any])?["status"] as? Int == 404 }
+      let body = ((notFound?["response"] as? [String: Any])?["content"] as? [String: Any])?["text"] as? String
+      ctx.expect(body?.contains("HTTP 404") == true, "--bodies: a response's body", body ?? "none")
+      ctx.expect(!harText.contains("hunter2") && !harText.contains("secret-value") && !harText.contains("key-value"), "no secret anywhere in it")
+
+      // Since the last look, and since the page loaded: the reload is marked, and the new messages are after it.
+      let sinceLoad = try file(await dew("console", "--tab", id, "--since", "load"))
+      ctx.expect(sinceLoad.contains("── page: ") && sinceLoad.contains("/cli/logs.html"), "the reload is marked with the page", sinceLoad)
+      ctx.expect(sinceLoad.contains("dew-fixture broke"), "and the reloaded page's errors follow", sinceLoad)
+      _ = await dew("js", "window.later(); 1", "--tab", id)
+      try await Task.sleep(for: .milliseconds(500))
+      let sinceLast = try file(await dew("console", "--tab", id, "--since", "last"))
+      ctx.expect(sinceLast.contains("dew-fixture later") && !sinceLast.contains("dew-fixture broke"), "--since last: only what's new", sinceLast)
+      ctx.expect(sinceLast.contains("dew-fixture later-object {b: 2, c: \"x\"} [1, 2]"), "a log while watching, with its objects", sinceLast)
+
+      // --follow streams what comes, to the tool and to the file, until its --timeout.
+      let following = Task {
+        let result = await dewArgs(["console", "--tab", id, "--follow", "--timeout", "4"])
+        return (status: result.status, stdout: result.stdout, stderr: result.stderr)
+      }
+      try await Task.sleep(for: .seconds(1.5))
+      _ = await dew("js", "console.error('dew-fixture followed'); 1", "--tab", id)
+      let followed = await following.value
+      ctx.expectEqual(followed.status, 0, "dew console --follow ends at its --timeout: \(followed.stderr)")
+      ctx.expect(followed.stdout.contains("dew-fixture followed"), "and streamed the new message", followed.stdout)
+      ctx.expectEqual(await dew("console", "--tab", id, "--stop").status, 0, "dew console --stop")
+      ctx.expectEqual(await dew("network", "--tab", id, "--stop").status, 0, "dew network --stop")
+    }
+
+    s.test("dew cli: ui state follows the command bar, typing, Settings and a question",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func state() async -> [String: Any] { await dew("ui", "state").json as? [String: Any] ?? [:] }
+      let ws = await d.e2eCreateWorkspace(title: "Dew UI state")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws); env.modals.dismiss() }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/nav/a.html").absoluteString, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+
+      let calm = await state()
+      ctx.expect(calm["commandBar"] == nil && calm["modal"] == nil, "nothing open", "\(calm)")
+      ctx.expectEqual((calm["page"] as? [String: Any])?["id"] as? String, id, "the page in front")
+      ctx.expect((calm["windows"] as? [[String: Any]])?.contains { $0["kind"] as? String == "main" && $0["active"] as? Bool == true } == true,
+                 "the main window", "\(calm["windows"] ?? "")")
+      ctx.expect(["shown", "floating", "hidden"].contains(calm["sidebar"] as? String ?? ""), "the sidebar's state", "\(calm["sidebar"] ?? "")")
+
+      ctx.expectEqual(await dew("run", "lazySearch").status, 0, "dew run lazySearch")
+      try await ctx.waitUntil("ui state shows the command bar", timeout: 3) { await state()["commandBar"] != nil }
+      let open = await state()
+      ctx.expectEqual((open["modal"] as? [String: Any])?["name"] as? String, "command bar", "as the modal")
+      ctx.expectEqual((open["focus"] as? [String: Any])?["kind"] as? String, "command bar", "with the keyboard")
+      ctx.expectEqual(await dew("ui", "type", "nav").status, 0, "dew ui type")
+      try await ctx.waitUntil("the typing and the rows show", timeout: 3) {
+        let bar = await state()["commandBar"] as? [String: Any]
+        return bar?["text"] as? String == "nav" && (bar?["rowCount"] as? Int ?? 0) > 1
+      }
+      var bar = await state()["commandBar"] as? [String: Any]
+      ctx.expectEqual(bar?["selected"] as? Int, 1, "the first row is highlighted")
+      ctx.expectEqual((bar?["rows"] as? [[String: Any]])?.first?["selected"] as? Bool, true, "and marked")
+      ctx.expectEqual(await dew("ui", "key", "down").status, 0, "dew ui key down")
+      try await ctx.waitUntil("the highlight moved", timeout: 2) { (await state()["commandBar"] as? [String: Any])?["selected"] as? Int == 2 }
+      bar = await state()["commandBar"] as? [String: Any]
+      ctx.expectEqual((bar?["rows"] as? [[String: Any]])?.filter { $0["selected"] as? Bool == true }.map { $0["index"] as? Int }, [2], "one row marked")
+      let modalLine = await dew("modal").json as? [String: Any]
+      ctx.expect(((modalLine?["open"] as? [String])?.first ?? "").contains("command bar \"nav\""), "dew modal says what's typed", "\(modalLine ?? [:])")
+      ctx.expectEqual(await dew("ui", "key", "escape").status, 0, "dew ui key escape")
+      try await ctx.waitUntil("the command bar closed", timeout: 3) { await state()["commandBar"] == nil }
+
+      // Settings: its tab, as opened and as clicked.
+      ctx.expectEqual(await dew("settings", "open", "shortcuts").status, 0, "dew settings open shortcuts")
+      try await ctx.waitUntil("ui state shows Settings › Shortcuts", timeout: 3) {
+        let modal = await state()["modal"] as? [String: Any]
+        return modal?["name"] as? String == "Settings" && modal?["tab"] as? String == "Shortcuts"
+      }
+      let tab = try await ctx.visibleControl("preferences.category.Advanced", in: w, "the Advanced tab")
+      ctx.expectEqual(await dew("ui", "click", "\(Int(tab.midX)),\(Int(w.frame.height - tab.midY))").status, 0, "dew ui click on a tab")
+      try await ctx.waitUntil("ui state follows the click", timeout: 3) { (await state()["modal"] as? [String: Any])?["tab"] as? String == "Advanced" }
+      ctx.expectEqual(await dew("modal", "close").status, 0, "dew modal close")
+
+      // A page's question.
+      _ = await dew("js", "setTimeout(() => confirm('dew-fixture sure?'), 0); 1", "--tab", id)
+      try await ctx.waitUntil("ui state shows the question", timeout: 5) {
+        (await state()["questions"] as? [String])?.contains { $0.contains("dew-fixture sure?") } == true
+      }
+      ctx.expectEqual(await dew("dialog", "dismiss").status, 0, "answered")
+      try await ctx.waitUntil("and it's gone", timeout: 3) { (await state()["questions"] as? [String])?.isEmpty ?? true }
+    }
   }
 
-  typealias DewResult = (status: Int32, json: Any?, stderr: String)
+  typealias DewResult = (status: Int32, json: Any?, stderr: String, stdout: String)
 
   /// The tool in this app, ready to run: `dew --profile <this run's profile> --no-launch --json <args>`, its exit status
-  /// and output; and a scratch folder it runs in.
+  /// and output (as JSON, and as it came: `--follow` prints lines before its answer); and a scratch folder it runs in.
   func dewTool(_ ctx: E2EContext, _ delegate: AppDelegate) async throws -> (run: @MainActor ([String]) async -> DewResult, scratch: URL) {
     let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
     try ctx.require(FileManager.default.isExecutableFile(atPath: tool.path), "the dew tool is in the app", tool.path)
@@ -638,7 +789,7 @@ extension UISuites {
     ctx.onCleanup { try? FileManager.default.removeItem(at: scratch) }
     return ({ args in
       let run = await Self.runDew(tool, ["--profile", profile, "--no-launch", "--json"] + args, in: scratch)
-      return (run.status, try? JSONSerialization.jsonObject(with: Data(run.stdout.utf8), options: [.fragmentsAllowed]), run.stderr)
+      return (run.status, try? JSONSerialization.jsonObject(with: Data(run.stdout.utf8), options: [.fragmentsAllowed]), run.stderr, run.stdout)
     }, scratch)
   }
 

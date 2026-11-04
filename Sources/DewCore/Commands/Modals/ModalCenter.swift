@@ -37,6 +37,8 @@ public final class ModalCenter {
   /// Esc does this first while it returns true (History's picked rows: Esc lets them go before it closes the bar).
   /// Cleared with every presentation.
   @ObservationIgnored public var escapeOverride: (() -> Bool)?
+  /// The tab Settings shows now (its own state, which `dew ui state` can't otherwise see). Cleared with every presentation.
+  @ObservationIgnored public var shownPreferencesCategory: PreferencesCategory?
 
   public init() {}
 
@@ -48,6 +50,7 @@ public final class ModalCenter {
     modalID = UUID()
     modal = newValue
     escapeOverride = nil
+    shownPreferencesCategory = nil
     blurBackground = false
     if case .lazySearch(let request) = newValue { blurBackground = delegate?.modalCenterShouldBlur(for: request) ?? false }
     let miniWindowTab = miniWindowTabID()

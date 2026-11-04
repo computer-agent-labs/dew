@@ -1,0 +1,185 @@
+import AppKit
+import DewCore
+
+/// `dew ui state` (`DewUIState`): Dew's own UI from its model, so an agent can drive `dew ui type/key/click` without a
+/// screenshot. The command bar's rows and highlight come from its `LazySearchModel`, Settings' tab from `ModalCenter`,
+/// menus from AppKit's tracking notifications (`openMenus`), the focused field from the active window's first
+/// responder: the window `dew ui type` types into.
+extension DewCommands {
+  func uiState() throws -> Output {
+    let state = try currentUIState()
+    let data = (try? JSONSerialization.jsonObject(with: Data(state.json.utf8))) ?? [String: Any]()
+    return Output(state.text, data: data)
+  }
+
+  func currentUIState() throws -> DewUIState {
+    let app = try app
+    let active = try screenshotWindow(DewArguments())
+    let chrome = app.chrome
+    var windows: [DewUIState.Window] = []
+    var listed = Set<ObjectIdentifier>()
+    func add(_ window: NSWindow, kind: String, title: String? = nil, workspace: String? = nil) {
+      guard listed.insert(ObjectIdentifier(window)).inserted else { return }
+      windows.append(DewUIState.Window(number: windows.count + 1, kind: kind, title: title, workspace: workspace,
+                                       width: window.frame.width, height: window.frame.height, active: window === active,
+                                       key: window.isKeyWindow, visible: window.isVisible))
+    }
+    for state in app.allWindows {
+      guard let window = delegate?.services?.windows.controller(of: state)?.window else { continue }
+      add(window, kind: "main", workspace: state.currentWorkspace?.displayTitle)
+    }
+    for tab in app.effects.miniWindowTabs {
+      guard let window = app.effects.miniWindows.window(for: tab.id) else { continue }
+      add(window, kind: "mini-window", title: app.tab(tab.id).map { $0.overriddenTitle ?? $0.title })
+    }
+    // Popovers, panels and sheets: what else of Dew's is on screen.
+    for window in NSApp.windows where window.isVisible && window.alphaValue > 0.01 && window.frame.width > 2 && window.frame.height > 2 {
+      guard let kind = Self.windowKind(window) else { continue }
+      add(window, kind: kind, title: window.title.isEmpty ? nil : window.title)
+    }
+
+    let env = try env
+    var modal: DewUIState.Modal?
+    if let current = env.modals.modal {
+      var tab: String?
+      if case .accountPreferences(let category) = current { tab = (env.modals.shownPreferencesCategory ?? category ?? .general).name }
+      modal = DewUIState.Modal(name: Self.modalKind(current), tab: tab, inMiniWindow: env.modals.showingInMiniWindow)
+    }
+    let page = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab).map(Self.uiPage)
+    let side = app.secondaryTabID.flatMap(app.tab).map(Self.uiPage)
+    return DewUIState(
+      appActive: NSApp.isActive, windows: windows, scale: active.backingScaleFactor, workspace: app.currentWorkspace?.displayTitle,
+      page: page, sidePage: side, sidebar: DewUIState.sidebar(showing: chrome.leftPanelShowing, floating: chrome.leftPanelFloating),
+      topBar: chrome.topBarShowing, focusMode: chrome.focusMode,
+      rightPanel: chrome.rightPanelShowing ? chrome.sideView.map(Self.panelName) ?? "showing" : nil,
+      commandBar: app.commandSystem?.currentLazySearchModel.map(Self.commandBar),
+      modal: modal, questions: questionPresenters(app).flatMap(\.stack).map(Self.questionName),
+      toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
+      focus: focus(in: active, app: app))
+  }
+
+  /// The main window's questions, then each mini-window's (a mini-window's page asks there).
+  func questionPresenters(_ app: AppState) -> [ModalPresenter] {
+    [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+  }
+
+  static func uiPage(_ t: TabSummary) -> DewUIState.Page {
+    DewUIState.Page(id: t.id.uuidString, title: t.isFreshNewPage ? "New Page" : t.overriddenTitle ?? t.title,
+                    url: t.isFreshNewPage ? nil : t.url?.absoluteString)
+  }
+
+  static func panelName(_ kind: SideViewKind) -> String {
+    switch kind {
+    case .assistant: return "Dew Agent"
+    case .downloadManager: return "downloads"
+    case .cheatSheet: return "shortcuts"
+    case .extensions: return "extensions"
+    default: return kind.rawValue
+    }
+  }
+
+  /// The modal's kind without what it carries (a password being saved stays out).
+  static func modalKind(_ modal: Modal) -> String {
+    switch modal {
+    case .lazySearch: return "command bar"
+    case .accountPreferences: return "Settings"
+    default: return Mirror(reflecting: modal).children.first?.label ?? "\(modal)"
+    }
+  }
+
+  static func commandBar(_ model: LazySearchModel) -> DewUIState.CommandBar {
+    let options = model.flatOptions
+    let selected = options.isEmpty ? nil : min(max(model.highlightedIndex, 0), options.count - 1)
+    let rows = options.prefix(DewUIState.maxRows).enumerated().map { i, option in
+      DewUIState.Row(index: i + 1, section: model.sectionTitle(ofOptionAt: i), title: option.title,
+                     // Command rows start theirs with "– " on screen.
+                     subtitle: option.subtitle.map { $0.hasPrefix("– ") ? String($0.dropFirst(2)) : $0 },
+                     url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
+                     disabled: option.disabled, selected: i == selected)
+    }
+    let completion = model.ghostText.completion
+    var filter: String?
+    switch model.filter {
+    case nil: filter = nil
+    case .history: filter = "history"
+    case .command: filter = "commands"
+    case .ai: filter = "Dew Agent"
+    case .newDocs: filter = "new document"
+    case .commandCategory(let category): filter = "\(category)"
+    case .omnibox(_, let name): filter = name
+    case .dataStore(_, let name): filter = name
+    }
+    return DewUIState.CommandBar(text: model.text, placeholder: model.placeholder, filter: filter,
+                                 completion: completion.isEmpty ? nil : model.ghostText.typed + completion, private: model.isPrivate,
+                                 selected: selected.map { $0 + 1 }, rowCount: options.count, rows: Array(rows))
+  }
+
+  /// A row's keycap tokens ("command", "arrow.up") as `dew press` takes them ("cmd+up").
+  static func keys(_ keycaps: [String]) -> String? {
+    guard !keycaps.isEmpty else { return nil }
+    var modifiers: ShortcutModifiers = []
+    var key: ShortcutKey?
+    for cap in keycaps {
+      switch cap {
+      case "command": modifiers.insert(.command)
+      case "shift": modifiers.insert(.shift)
+      case "option": modifiers.insert(.option)
+      case "control": modifiers.insert(.control)
+      default: key = ShortcutKey(string: cap)
+      }
+    }
+    guard let key else { return keycaps.joined(separator: " ") }
+    return Shortcut(key, modifiers).dewDescription
+  }
+
+  static func uiMenu(_ menu: NSMenu) -> DewUIState.Menu {
+    let items = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden }.prefix(80).map { item in
+      DewUIState.MenuItem(title: item.title, enabled: item.isEnabled, checked: item.state == .on, highlighted: item === menu.highlightedItem,
+                          submenu: item.hasSubmenu)
+    }
+    return DewUIState.Menu(title: menu.title, items: Array(items))
+  }
+
+  /// Popovers, panels and sheets; nil for what isn't one of those (menus are listed apart, tooltips aren't listed).
+  static func windowKind(_ window: NSWindow) -> String? {
+    let name = String(describing: Swift.type(of: window))
+    if ["Menu", "Tooltip", "StatusBar", "ToolTip"].contains(where: name.contains) { return nil }
+    if name.contains("Popover") { return "popover" }
+    if window is NSOpenPanel { return "open panel" }
+    if window is NSSavePanel { return "save panel" }
+    if window.sheetParent != nil { return "sheet" }
+    if window is NSPanel { return "panel" }
+    return "window"
+  }
+
+  /// What has the keyboard in `window`: a page, the command bar, another of Dew's fields. A secure field's text never.
+  func focus(in window: NSWindow, app: AppState) -> DewUIState.Focus {
+    let area = app.focusedArea.rawValue
+    guard let responder = window.firstResponder else { return DewUIState.Focus(kind: "none", area: area) }
+    let editor = responder as? NSTextView
+    // A field being edited answers through its field editor, whose delegate is the field.
+    let field = editor.flatMap { $0.isFieldEditor ? $0.delegate as? NSTextField : nil } ?? responder as? NSTextField
+    if let field {
+      let secure = field is NSSecureTextField
+      let label = field.placeholderString ?? field.accessibilityLabel() ?? field.identifier?.rawValue
+      let value = secure ? nil : Self.clip(editor?.string ?? field.stringValue, 500)
+      return DewUIState.Focus(kind: field is NavigableNSTextField ? "command bar" : "field", area: area, label: label, value: value,
+                              secure: secure, view: String(describing: Swift.type(of: field)))
+    }
+    if let editor {
+      // A field editor for something that isn't a text field could be anything, a secure field among them: its text
+      // isn't shown. A text view of its own (a note) is.
+      let unknown = editor.isFieldEditor
+      return DewUIState.Focus(kind: "field", area: area, label: editor.accessibilityLabel(), value: unknown ? nil : Self.clip(editor.string, 500),
+                              secure: unknown, view: editor.delegate.map { String(describing: Swift.type(of: $0)) } ?? String(describing: Swift.type(of: editor)))
+    }
+    if let view = responder as? NSView {
+      for tab in app.windowVisibleTabs {
+        guard let browser = app.runtime.browser(for: tab), view === browser.view || view.isDescendant(of: browser.view) else { continue }
+        return DewUIState.Focus(kind: "page", area: tab.id == app.secondaryTabID ? "secondary" : "primary")
+      }
+    }
+    let kind = responder === window ? "none" : "other"
+    return DewUIState.Focus(kind: kind, area: area, view: String(describing: Swift.type(of: responder)))
+  }
+}

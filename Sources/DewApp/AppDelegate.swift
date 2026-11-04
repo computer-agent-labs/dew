@@ -588,7 +588,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let commands = DewCommands(appDelegate: self)
     let server = DewControlServer(profile: options.resolvedUserDataDirectory,
                                   isEnabled: { [weak services] in services?.preferences.allowCommandLineControl ?? false },
-                                  handle: { request in await commands.handle(request) })
+                                  handle: { request, stream in await commands.handle(request, stream: stream) })
+    server.onStop = { commands.stopWatchingPages() }
     services.commandLine = server
     server.update()
   }

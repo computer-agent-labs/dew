@@ -172,7 +172,7 @@ extension DewCommands {
     let verb = args.positionals.first?.lowercased()
     let rest = args.rest(from: 1)
     switch verb {
-    case nil: return try uiSummary()
+    case nil, "state": return try uiState()
     case "click", "press":
       guard let target = rest else { throw Failure("usage: dew ui click <x,y>", code: 2) }
       return try await uiClick(target)
@@ -186,33 +186,8 @@ extension DewCommands {
       guard let text = rest else { throw Failure("usage: dew ui key <keys>", code: 2) }
       return try await uiKey(text)
     default:
-      throw Failure("usage: dew ui [click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]", code: 2)
+      throw Failure("usage: dew ui [state | click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]", code: 2)
     }
-  }
-
-  func uiSummary() throws -> Output {
-    let app = try app
-    let window = try screenshotWindow(DewArguments())
-    let chrome = app.chrome
-    let responder = window.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none"
-    let overlays = overlayDescriptions(app)
-    let lines = [
-      "window      \(Int(window.frame.width))×\(Int(window.frame.height)) points\(window.isKeyWindow ? ", key" : "")\(NSApp.isActive ? "" : ", Dew in the background")",
-      "scale       \(Int(window.backingScaleFactor)) (a window screenshot's pixels ÷ \(Int(window.backingScaleFactor)) = the points dew ui click takes)",
-      "sidebar     \(chrome.leftPanelShowing ? (chrome.leftPanelFloating ? "floating" : "showing") : "hidden")",
-      "split       \(app.secondaryTabID != nil ? "on" : "off")",
-      "focus mode  \(chrome.focusMode ? "on" : "off")",
-      "right panel \(chrome.rightPanelShowing ? chrome.sideView.map { "\($0)" } ?? "showing" : "hidden")",
-      "focused     \(app.focusedArea.rawValue) (\(responder))",
-      "open over   \(overlays.isEmpty ? "nothing" : overlays.joined(separator: "; "))",
-    ]
-    return Output(lines.joined(separator: "\n"), data: [
-      "window": ["width": window.frame.width, "height": window.frame.height, "key": window.isKeyWindow, "scale": window.backingScaleFactor],
-      "appActive": NSApp.isActive,
-      "sidebar": chrome.leftPanelShowing, "sidebarFloating": chrome.leftPanelFloating, "split": app.secondaryTabID != nil,
-      "focusMode": chrome.focusMode, "rightPanel": chrome.rightPanelShowing ? (chrome.sideView.map { "\($0)" } ?? "showing") : NSNull(),
-      "focusedArea": app.focusedArea.rawValue, "firstResponder": responder, "overlays": overlays,
-    ])
   }
 
   /// Clicks the window at a point in window points from its top-left corner: a screenshot's pixels divided by the
