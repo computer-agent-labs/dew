@@ -181,6 +181,13 @@ public struct AppDatabase: Sendable {
       try db.alter(table: "historyVisit") { t in t.add(column: "synced", .boolean).notNull().defaults(to: false) }
       try db.create(index: "historyVisit_on_synced", on: "historyVisit", columns: ["synced", "visitedAt"])
     }
+    // Live sync sends pages' and applets' addresses as stored: applets have a table of their own since `v5-dew-storage`
+    // (after `v5-dew-pages`), and a page it brought over can still have SigmaOS's `sigma://`.
+    m.registerMigration("v7-dew-pages") { db in
+      for table in ["tab", "applet"] {
+        try db.execute(sql: "UPDATE \(table) SET url = 'dew' || substr(url, 6) WHERE url LIKE 'sigma:%'")
+      }
+    }
     return m
   }
 }

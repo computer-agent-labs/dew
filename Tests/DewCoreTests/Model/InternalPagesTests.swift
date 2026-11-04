@@ -82,6 +82,41 @@ final class InternalPagesTests: XCTestCase {
     XCTAssertEqual(urls, ["dew://newpage", "sigmaos://open", "https://example.com/"])
   }
 
+  /// Applets got a table of their own after `v5-dew-pages`: `v7-dew-pages` converts theirs.
+  func testStoredAppletsAreConvertedAtLaunch() throws {
+    let queue = try DatabaseQueue()
+    try AppDatabase.migrator.migrate(queue, upTo: "v6-live-sync")
+    try queue.write { db in
+      for (id, url) in [("a", "sigma://newpage"), ("b", "sigmaos://open"), ("c", "https://example.com/")] {
+        try db.execute(sql: "INSERT INTO applet (id, sortKey, url, createdAt) VALUES (?, 0, ?, 0)", arguments: [id, url])
+      }
+    }
+    _ = try AppDatabase(queue)
+    let urls = try queue.read { db in try String.fetchAll(db, sql: "SELECT url FROM applet ORDER BY id") }
+    XCTAssertEqual(urls, ["dew://newpage", "sigmaos://open", "https://example.com/"])
+  }
+
+  /// A record with SigmaOS's `sigma://` is applied as `dew://`, and only `dew://` goes up.
+  func testLiveSyncTakesSigmaAddressesAsDewsAndSendsDews() async throws {
+    let server = FakeLiveServer()
+    let a = await LiveMac("mac-a", server: server)
+    let w = Fixture.workspace("W", in: a.library)
+    Fixture.tab("https://example.com/", title: "Other", in: w)
+    try await a.start()
+    let id = UUID()
+    server.inject(LiveSyncRecords.page, id.uuidString, device: "mac-old", create: true,
+                  fields: ["workspace": w.id.uuidString, "url": "sigma://newpage", "title": "New Page", "order": 5])
+    try await a.round()
+    let page = try XCTUnwrap(w.tabs.first { $0.id == id })
+    XCTAssertEqual(page.url?.absoluteString, "dew://newpage")
+    // A New Page with a page under it is synced (a fresh one isn't).
+    let child = Fixture.tab("https://example.com/child", title: "Child", in: w)
+    child.parent = page
+    page.overriddenTitle = "Renamed"
+    try await a.round()
+    XCTAssertEqual(server.row(LiveSyncRecords.page, id.uuidString)?.fields["url"] as? String, "dew://newpage")
+  }
+
   /// A `sigma://newpage` address (a SigmaOS link from another app, or a synced record) opens Dew's `dew://newpage`,
   /// and the page keeps that.
   func testASigmaNewPageGoesToDewsNewPage() throws {

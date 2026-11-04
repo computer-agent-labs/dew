@@ -40,6 +40,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   /// "Reset account": a new epoch, no records.
   func reset() { lock.withLock { _epoch += 1; rows = [:] } }
 
+  /// A change from another Mac (an older build's, say), merged as its push would be.
+  func inject(_ collection: String, _ id: String, device: String, create: Bool = false, fields: [String: Any],
+              at time: Double = Date().timeIntervalSince1970 * 1000) {
+    lock.withLock { _ = merge(["collection": collection, "id": id, "set": fields.mapValues { [$0, time] as [Any] }, "create": create], device: device) }
+  }
+
   /// Rows of a collection, by id.
   func rows(_ collection: String) -> [Row] { lock.withLock { rows.values.filter { $0.collection == collection } } }
 
