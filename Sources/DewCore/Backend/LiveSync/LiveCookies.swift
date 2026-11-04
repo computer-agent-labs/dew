@@ -94,8 +94,10 @@ public final class LiveCookies {
   /// expired, which deletes them).
   /// Returns the sets it couldn't apply (a profile this Mac doesn't have yet), and the sets the engine stored otherwise
   /// than sent (a cookie it refused or changed): those are what this Mac has, so they aren't sent back as its change.
+  /// Nothing more reaches the engine once `proceed` says no (checked before each write and read-back).
   @discardableResult
-  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile]) async -> (failed: Set<LiveRecordKey>, stored: [LiveRecordKey: LiveFields]) {
+  public func apply(_ plan: LiveApplyPlan, profiles: [BrowserProfile],
+                    while proceed: () -> Bool = { true }) async -> (failed: Set<LiveRecordKey>, stored: [LiveRecordKey: LiveFields]) {
     let byKey = Dictionary(profiles.map { (Self.profileKey($0), $0) }, uniquingKeysWith: { a, _ in a })
     var sites: [String: [String: [CookieRecord]]] = [:]
     var failed = Set<LiveRecordKey>()
@@ -110,6 +112,7 @@ public final class LiveCookies {
     for (profileKey, bySite) in sites {
       guard let profile = byKey[profileKey] else { continue }
       let kind = profile.engineProfile
+      guard proceed() else { break }
       let local = await store.allCookies(profile: kind)
       var writes: [CookieRecord] = []
       for (site, set) in bySite {
@@ -123,8 +126,11 @@ public final class LiveCookies {
         writes += ChromiumCookieRules.prepare(set).cookies
       }
       guard !writes.isEmpty else { continue }
+      guard proceed() else { break }
       _ = await store.importCookies(writes, profile: kind)
+      guard proceed() else { break }
       await store.flushCookies(profile: kind)
+      guard proceed() else { break }
       let read = Self.records(await store.allCookies(profile: kind), profileKey: profileKey)
       for site in bySite.keys {
         let key = Self.key(profileKey: profileKey, site: site)

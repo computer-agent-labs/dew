@@ -260,6 +260,36 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(server.requests.count, asked, "nothing asked of the server after the switch")
   }
 
+  /// The engine's cookie calls don't end when a task is cancelled: another Mac's cookies being applied when the account
+  /// switches (a read under way) aren't written once it returns, into what is then the next account's profiles. They
+  /// stay unapplied in this data, and the switch's wait (`finished()`) ends with that read.
+  func testACookieApplyUnderWayAtAnAccountSwitchWritesNothing() async throws {
+    try await a.start()
+    try await b.start()
+    let gated = HeldCookieStore(b.cookieStore)
+    b.live.cookies = LiveCookies(store: gated)
+    a.cookieStore.set("sid", "a-account", domain: ".shop.example")
+    await a.live.checkCookies()
+    try await a.round()
+    gated.holding = true
+    let running = Task { await b.live.syncNow() }
+    for _ in 0..<400 where !gated.isHeld { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertTrue(gated.isHeld, "the apply is reading the cookies")
+    b.backend.sync = b.sync
+    b.backend.stop()
+    let finished = Task { await b.live.finished(); return gated.isHeld }
+    gated.release()
+    let heldUntilTheEnd = await finished.value
+    await running.value
+    XCTAssertFalse(heldUntilTheEnd, "the switch's wait ends after the engine's read")
+    XCTAssertEqual(gated.imports, 0, "nothing written after the switch")
+    let stored = await b.cookieStore.allCookies(profile: .shared)
+    XCTAssertTrue(stored.isEmpty)
+    await b.session.waitForWrites()
+    let saved = try await LiveSyncLedger.load(accountID: FakeLiveServer.accountID, from: b.database)
+    XCTAssertTrue(saved.state.unapplied.contains { $0.hasPrefix(LiveSyncRecords.cookies + "/") }, "applied at this account's next open")
+  }
+
   func testHistoryVisitsAndClearsGoToTheOtherMac() async throws {
     let (_, _, _) = try await furnish(a)
     try await a.start()
@@ -375,4 +405,33 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertNotNil(b.page("New"))
     XCTAssertEqual(Set(b.workspace("Work")?.tabs.compactMap(\.title) ?? []), ["Root", "Child", "New"])
   }
+}
+
+/// A cookie store whose next read waits until `release()` (as an engine call can outlast its task's cancel).
+@MainActor
+private final class HeldCookieStore: LiveCookieStore {
+  let inner: FakeCookieStore
+  var holding = false
+  private(set) var isHeld = false
+  private(set) var imports = 0
+  private var gate: CheckedContinuation<Void, Never>?
+  init(_ inner: FakeCookieStore) { self.inner = inner }
+
+  func allCookies(profile: ProfileKind) async -> [CookieRecord] {
+    if holding {
+      holding = false
+      isHeld = true
+      await withCheckedContinuation { gate = $0 }
+      isHeld = false
+    }
+    return await inner.allCookies(profile: profile)
+  }
+
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    imports += 1
+    return await inner.importCookies(cookies, profile: profile)
+  }
+
+  func flushCookies(profile: ProfileKind) async {}
+  func release() { gate?.resume(); gate = nil }
 }

@@ -55,6 +55,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var running = false
   /// The sync running now (`stop()` cancels it, and its requests).
   @ObservationIgnored private var syncTask: Task<Void, Never>?
+  /// The sync `stop()` cancelled, until it has ended (`finished()`).
+  @ObservationIgnored private var stoppedTask: Task<Void, Never>?
   /// Its data closed (`stop()`): live sync never runs again on this object.
   @ObservationIgnored private var isStopped = false
   /// A sync is running, or live sync is starting (tests wait for it).
@@ -156,6 +158,7 @@ public final class LiveSyncService: LiveSyncTap {
   public func stop() {
     isStopped = true
     syncTask?.cancel()
+    stoppedTask = syncTask
     syncTask = nil
     runAgain = false
     if isActive { deactivate() }
@@ -164,6 +167,13 @@ public final class LiveSyncService: LiveSyncTap {
     willRemoveWorkspaces = nil
     isLoaded = nil
     didApply = nil
+  }
+
+  /// After `stop()`: the sync it cancelled has ended. An engine call it was waiting on doesn't end with the task, so
+  /// the switch waits for this before the engine lets go of this account's profiles (and opens the next one's).
+  public func finished() async {
+    await stoppedTask?.value
+    stoppedTask = nil
   }
 
   /// Writes the state now (the app quits: the session store's own last flush writes it too).
@@ -569,7 +579,11 @@ public final class LiveSyncService: LiveSyncTap {
     // After the profiles: a set of a profile that came in this sync has it now.
     if !cookiePlan.isEmpty, let cookies, sync?.autoSync.contains(.cookies) == true {
       var result = LiveApplyResult()
-      let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles)
+      // The engine's cookie calls go on after a cancel: each write checks live sync still runs for this data (an
+      // account switch stops it while a read is under way), and what wasn't written stays unapplied.
+      let proceed = { [weak self] in self?.isStopped == false && self?.isActive == true && self?.ledger === ledger }
+      let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles, while: proceed)
+      guard proceed() else { return }
       result.failed = failed
       // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
       for key in stored.keys { result.declined[key] = [LiveCookies.field] }

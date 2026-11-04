@@ -156,6 +156,8 @@ extension AppDelegate {
         window.contentView = nil
       }
     }
+    // A cookie call live sync's cancelled sync was waiting on ends while this account's profiles are still open.
+    await services?.liveSync?.finished()
     await engine.closeAccountProfiles()
     await services?.closeDatabase()
     services?.letGo()
