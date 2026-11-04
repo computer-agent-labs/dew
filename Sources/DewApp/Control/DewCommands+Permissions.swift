@@ -1,0 +1,186 @@
+import AppKit
+import DewCore
+
+/// Per-agent, per-site permission (`AgentPermissions`): what each command that reads or acts on a
+/// page's content checks first. Commands that don't touch a page's content (pages and workspaces, status, settings,
+/// help, opening and navigating) don't ask.
+extension DewCommands {
+  /// Exit status when the person didn't allow it (said no, or closed the question).
+  static let notAllowedCode: Int32 = 7
+  /// Exit status when the person hasn't answered yet: the question stays open in Dew for a while; try again.
+  static let unansweredCode: Int32 = 8
+
+  /// Waits until the caller may read and act on this page's site, asking the person the first time. The page can move
+  /// while the person is asked (a redirect, another command's `navigate`): its site is read again after, and asked
+  /// about again when it changed, so the command never runs on a site nobody allowed.
+  func requireAgentAccess(to summary: TabSummary) async throws {
+    guard isAsking else { return }
+    var site = await currentSite(of: summary)
+    for _ in 0..<5 {
+      guard let checked = site else { return }
+      try await requireAgentAccess(toSite: checked)
+      site = await currentSite(of: summary)
+      if site == checked { return }
+    }
+    throw Failure("the page kept going to other sites while Dew asked the person; try again")
+  }
+
+  /// The site a page shows now (`AgentSite.site`). A blank page a site opened (`window.open()`, `about:srcdoc`) shares
+  /// that site's origin and can reach its opener, so it's asked about as that site.
+  func currentSite(of summary: TabSummary) async -> String? {
+    let browser = (try? browserTab(summary)).flatMap { tab in (try? app)?.runtime.browser(for: tab) }
+    let url = browser?.state.url ?? summary.url
+    if let site = AgentSite.site(of: url) { return site }
+    // With its dialog open a page answers nothing; the command won't start then anyway (`answering`).
+    guard url?.scheme?.lowercased() == "about", let browser else { return nil }
+    // One with its dialog open answers nothing, but a screenshot would show it: asked about as an unknown page.
+    guard pageDialog(of: summary) == nil else { return AgentSite.unloadedPage }
+    return await blankPageSite(browser)
+  }
+
+  /// The site whose origin a blank page has (`self.origin`): nil for a truly blank one ("null"); one that doesn't say
+  /// within 2 s (busy) is asked about as an unknown page rather than let through.
+  func blankPageSite(_ browser: any BrowserHandle) async -> String? {
+    let answered = await withCheckedContinuation { (continuation: CheckedContinuation<String??, Never>) in
+      let once = Once(continuation)
+      Task { @MainActor [self] in once.resume(.some((try? await evaluate(browser, "self.origin")) as? String)) }
+      Task { @MainActor in
+        try? await Task.sleep(for: .seconds(2))
+        once.resume(.none)
+      }
+    }
+    guard let origin = answered ?? nil else { return AgentSite.unloadedPage }
+    return origin == "null" ? nil : AgentSite.site(of: URL(string: origin))
+  }
+
+  /// Whether this Dew asks agents at all (`AgentPermissions.asks`): not in dev copies and test runs, where none of the
+  /// checks (or their probes of blank pages) run.
+  var isAsking: Bool { delegate?.agentPermissions?.asks == true }
+
+  func requireAgentAccess(toSite site: String?) async throws {
+    guard let site, let permissions = delegate?.agentPermissions, permissions.asks else { return }
+    // Every command from the socket has a caller (`DewControlServer`). One without (run in-process, or from a task that
+    // lost its task-locals) isn't let through on that account.
+    guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this read or control \(site)") }
+    let notice = Self.notice ?? { _ in }
+    switch await permissions.access(for: caller, site: site, notice: { notice($0) }) {
+    case .allowed: return
+    case .denied:
+      throw Failure("""
+        the person didn't allow \(caller.name) to control \(site). Don't retry: ask them to allow it, \
+        or to remove the answer in Dew's Settings › Advanced › Agent access
+        """, code: Self.notAllowedCode)
+    case .closed:
+      throw Failure("""
+        the person closed Dew's question without answering, so \(caller.name) may not control \(site) this time. \
+        Ask them before trying again
+        """, code: Self.notAllowedCode)
+    case .unanswered:
+      throw Failure("""
+        Dew asked the person to let \(caller.name) control \(site) and they haven't answered yet. The question stays \
+        open in Dew for \(Int(AgentPermissions.openWithoutWaiters / 60)) minutes: ask them to answer it, then try again
+        """, code: Self.unansweredCode)
+    }
+  }
+
+  /// Answering a question a page asked (its alert, its request for the camera) acts on that page's site.
+  func requireAgentAccess(toQuestion modal: ModalPresenter.Modal, in presenter: ModalPresenter) async throws {
+    let origin: URL?
+    switch modal {
+    case .jsDialog(let r, _): origin = r.origin
+    case .permission(let r, _): origin = r.origin
+    case .mediaCapture(let r, _, _): origin = r.origin
+    case .httpAuth(let r): origin = r.origin
+    case .certificate(let r): origin = r.url
+    case .externalProtocol, .confirmation, .popup, .whatsNew: return
+    case .agentPermission: throw agentQuestionIsOpen()
+    }
+    try await requireAgentAccess(toSite: AgentSite.site(of: origin))
+    // The answer is still wanted (the person may have answered while the agent waited).
+    guard presenter.stack.contains(where: { $0.id == modal.id }) else { throw Failure("that question was answered meanwhile") }
+  }
+
+  /// What a window's screenshot shows: its pages (main, and the split screen's side) and the popups and Peeks over them.
+  func requireAgentAccess(toPagesIn window: AppState) async throws {
+    guard isAsking else { return }
+    for id in [window.primaryTabID, window.secondaryTabID].compactMap({ $0 }) {
+      if let summary = window.tab(id) { try await requireAgentAccess(to: summary) }
+    }
+    for case .popup(let handle, _) in window.modals.stack {
+      try await requireAgentAccess(toSite: await popupSite(handle))
+    }
+  }
+
+  /// `dew ui` input at a window point: the page under it, when it lands on one.
+  func requireAgentAccess(at point: NSPoint, in window: NSWindow) async throws {
+    guard let hit = window.contentView?.hitTest(point) else { return }
+    try await requireAgentAccess(toPageHolding: hit, in: window)
+  }
+
+  /// `dew ui type` / `key`: a page when it has the window's keyboard, not Dew's own fields.
+  func requireAgentAccessForKeys(in window: NSWindow) async throws {
+    guard let responder = window.firstResponder as? NSView, !(responder is NSTextView) else { return }
+    try await requireAgentAccess(toPageHolding: responder, in: window)
+  }
+
+  /// The page whose view holds `view`: one of the window's pages, a popup or Peek over them. A page view Dew can't tell
+  /// the page of is refused, rather than let through.
+  func requireAgentAccess(toPageHolding view: NSView, in window: NSWindow) async throws {
+    guard isAsking else { return }
+    guard let state = windowState(of: window) else {
+      if Self.isPageView(view) { throw Failure("that's a page Dew can't name, so dew can't click or type in it") }
+      return
+    }
+    for id in [state.primaryTabID, state.secondaryTabID].compactMap({ $0 }) {
+      guard let summary = state.tab(id), let tab = try? browserTab(summary), let page = state.runtime.browser(for: tab)?.view else { continue }
+      if view === page || view.isDescendant(of: page) { return try await requireAgentAccess(to: summary) }
+    }
+    if let popup = state.popupModalBrowser(containing: view) {
+      return try await requireAgentAccess(toSite: await popupSite(popup))
+    }
+    if Self.isPageView(view) { throw Failure("that's a page Dew can't name, so dew can't click or type in it") }
+  }
+
+  /// In a page's view (the engine's host view, `DewHostView`), or Dew's own UI.
+  static func isPageView(_ view: NSView) -> Bool {
+    var current: NSView? = view
+    while let v = current {
+      if NSStringFromClass(Swift.type(of: v)).contains("DewHostView") { return true }
+      current = v.superview
+    }
+    return false
+  }
+
+  /// A popup's or Peek's site. A blank one a site opened is that site's (as `currentSite`); one that won't say (busy,
+  /// or asking something of its own) is asked about as an unknown page rather than let through.
+  func popupSite(_ popup: any BrowserHandle) async -> String? {
+    if let site = AgentSite.site(of: popup.state.url) { return site }
+    guard popup.state.url == nil || popup.state.url?.scheme?.lowercased() == "about" else { return nil }
+    return await blankPageSite(popup)
+  }
+
+  func windowState(of window: NSWindow) -> AppState? {
+    guard let app = try? app else { return nil }
+    return app.allWindows.first { delegate?.services?.windows.controller(of: $0)?.window === window }
+  }
+
+  /// While Dew asks the person about an agent, nothing from `dew` may drive Dew's own UI, where it could answer.
+  func requireNoAgentQuestion() throws {
+    if delegate?.agentPermissions?.hasOpenQuestion == true { throw agentQuestionIsOpen() }
+  }
+
+  func agentQuestionIsOpen() -> Failure {
+    Failure("Dew is asking the person whether an agent may control a site, and only they can answer. Dew's own UI takes no clicks or keys from dew until then")
+  }
+}
+
+/// Resumes a continuation with whichever answer comes first (`blankPageSite`: the page, or the time limit).
+@MainActor
+private final class Once<Value: Sendable> {
+  private var continuation: CheckedContinuation<Value, Never>?
+  init(_ continuation: CheckedContinuation<Value, Never>) { self.continuation = continuation }
+  func resume(_ value: Value) {
+    continuation?.resume(returning: value)
+    continuation = nil
+  }
+}

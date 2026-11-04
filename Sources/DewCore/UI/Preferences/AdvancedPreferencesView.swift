@@ -8,6 +8,8 @@ import SwiftUI
 /// (the fade shows what the unloading did).
 struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
+  /// Opens a sub-page (Agent access).
+  let navigate: (PreferencesCategory) -> Void
   @State private var revision = 0
   @State private var connect = DewConnectModel()
 
@@ -40,6 +42,10 @@ struct AdvancedPreferencesView: View {
                        isOn: pref(.allowCommandLineControl))
         if revision >= 0, ctx.boolPreference(.allowCommandLineControl), connect.isAvailable {
           DewAgentRows(model: connect)
+        }
+        // Only once an agent has asked: with no answers there's nothing to see there.
+        if revision >= 0, ctx.boolPreference(.allowCommandLineControl), let grants = AgentGrantStore.current, !grants.grants.isEmpty {
+          SettingsLinkRow("Agent access", subtitle: AgentAccessView.summary(grants), id: "advanced.agentAccess") { navigate(.agentAccess) }
         }
       }
       .padding(.bottom, 16)

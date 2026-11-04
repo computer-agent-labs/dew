@@ -23,6 +23,8 @@ extension DewCommands {
     let since = try sinceOption(args)
     let format = try fileFormat(args, allowsHAR: false)
     if args.has("stop") { return stopWatching(summary, console: true) }
+    // A page's messages and requests are its site's content.
+    try await requireAgentAccess(to: summary)
     let logs = try await watch(summary, console: true, network: false)
     if args.has("reload") { try await reloadUnderWatch(summary) }
     // Following starts from now unless --since says how far back.
@@ -55,6 +57,7 @@ extension DewCommands {
     } ?? 64 * 1024
     if args.has("stop") { return stopWatching(summary, console: false) }
     if args.has("bodies"), args.has("follow") { throw Failure("--bodies can't go with --follow: ask for them afterwards", code: 2) }
+    try await requireAgentAccess(to: summary)
     let logs = try await watch(summary, console: false, network: true)
     if args.has("reload") { try await reloadUnderWatch(summary) }
     let from = since == nil && args.has("follow") ? Date() : logs.start(of: since, for: "network")

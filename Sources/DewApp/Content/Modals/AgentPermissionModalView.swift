@@ -1,0 +1,103 @@
+import DewCore
+import SwiftUI
+
+/// "Claude Code wants to control github.com" (`AgentPermissions`): the site-permission prompt's card, asked in the main
+/// window whichever page is in front, since the agent's page may be behind another or in another workspace. No button
+/// answers Return: the question comes up on its own, maybe while the person is typing. Esc is Don't allow.
+///
+/// Above the buttons the person picks what an allow covers: only this site (the default) or every site. "Allow once"
+/// is about the one command waiting, which is on this site anyway, so it's offered for this site only.
+struct AgentPermissionModalView: View {
+  let question: AgentQuestion
+  /// The answer, and whether "Every site" was chosen.
+  let answer: (AgentAnswer, Bool) -> Void
+  @State private var everySite = false
+
+  private var buttons: [ContentModalButton] {
+    let deny = ContentModalButton(title: "Don't allow", role: .cancelAction) { answer(.deny, false) }
+    let once = ContentModalButton(title: "Allow once", role: .secondaryAction) { answer(.once, false) }
+    // Nothing lasting to tie an answer to: once, or not.
+    guard question.allowsLastingAnswers else {
+      return [ContentModalButton(title: "Allow once", role: .mainAction, shortcutEnabled: false) { answer(.once, false) }, deny]
+    }
+    let everySite = everySite
+    return [ContentModalButton(title: "Allow for this session", role: .mainAction, shortcutEnabled: false) { answer(.session, everySite) },
+            ContentModalButton(title: "Always allow", role: .secondaryAction) { answer(.always, everySite) }]
+      + (everySite ? [] : [once]) + [deny]
+  }
+
+  static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    "\(question.agent.name) wants to control \(everySite && question.allowsEverySite ? "every site" : question.site)"
+  }
+
+  /// What "this session" is for this caller (`AgentIdentity.SessionKind`).
+  static func sessionText(_ agent: AgentIdentity) -> String {
+    switch (agent.sessionKind, agent.kind) {
+    case (.own, _): return "A session lasts until \(agent.name) quits."
+    case (.started, .app): return "A session lasts until that \(agent.name) window or tab closes."
+    case (.started, _): return "A session lasts until the \(agent.name) tab or connection that asked closes."
+    case (.none, _): return "Dew can't tell this program apart from others, so it can only allow it once."
+    }
+  }
+
+  static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    if question.site == AgentSite.unloadedPage {
+      return "It could read the page and click, type and run scripts in it, as you. Dew can't tell which site it's from, so it can only allow it once."
+    }
+    if everySite && question.allowsEverySite {
+      return "It could read and control **every site** you're signed in to, your mail and bank included: click, type and run scripts in them, as you. "
+        + sessionText(question.agent)
+    }
+    return "It could read your \(question.site) pages and click, type and run scripts in them, as you. " + sessionText(question.agent)
+  }
+
+  /// "Only github.com" for the site itself.
+  static func onlyLabel(_ site: String) -> String { site == "files" ? "Only files" : "Only \(site)" }
+
+  var body: some View {
+    ContentModalCard(title: Self.title(question, everySite: everySite), icon: .icon("terminal"), text: Self.text(question, everySite: everySite),
+                     buttons: buttons) {
+      if question.allowsEverySite {
+        AgentScopeChooser(only: Self.onlyLabel(question.site), everySite: $everySite)
+      }
+    }
+    .modalKeyHandling(buttons)
+    .accessibilityIdentifier("modal.agentPermission")
+  }
+}
+
+/// Only this site, or every site: two side-by-side choices, the selected one filled.
+private struct AgentScopeChooser: View {
+  @Environment(Palette.self) private var palette
+  let only: String
+  @Binding var everySite: Bool
+
+  var body: some View {
+    HStack(spacing: 2) {
+      option(only, selected: !everySite, id: "site") { everySite = false }
+      option("Every site", selected: everySite, id: "everySite") { everySite = true }
+    }
+    .padding(2)
+    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Allow on")
+  }
+
+  private func option(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title)
+        .font(.callout.weight(selected ? .semibold : .regular))
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .foregroundStyle(selected ? Color.white : Color.primary)
+        .frame(maxWidth: .infinity, minHeight: 24)
+        .padding(.horizontal, 6)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? palette.accent : Color.clear))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityIdentifier("agentPermission.scope.\(id)")
+    .e2eFrame("agentPermission.scope.\(id)")
+  }
+}

@@ -43,7 +43,7 @@ final class PreferencesRenderTests: XCTestCase {
   private static let categories: [(String, PreferencesCategory)] = [
     ("general", .general), ("pages-and-links", .pagesAndLinks), ("websites", .websiteSettings(.settings)),
     ("websites-data", .websiteSettings(.manageWebsiteData)), ("passwords", .passwordManager), ("profiles", .profiles),
-    ("shortcuts", .shortcuts), ("account", .account), ("advanced", .advanced),
+    ("shortcuts", .shortcuts), ("account", .account), ("advanced", .advanced), ("agent-access", .agentAccess),
   ]
 
   func testEveryCategoryRendersAt814PointsWideAndTheSameHeight() throws {

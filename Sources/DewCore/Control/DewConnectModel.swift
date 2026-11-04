@@ -249,6 +249,6 @@ public final class DewConnectModel {
 
   /// The main switch's subtitle: what it allows, or, off with agents still connected, that they wait for it.
   public func switchSubtitle(isOn: Bool) -> String {
-    !isOn && somethingConnected ? "Agents you've connected can't use Dew until this is on." : "They can open, read and control your pages."
+    !isOn && somethingConnected ? "Agents you've connected can't use Dew until this is on." : "They can open, read and control your pages. Each agent asks first."
   }
 }

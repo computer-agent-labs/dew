@@ -129,3 +129,12 @@ public struct DewStream: Codable, Sendable, Equatable {
 
   public init(_ stream: String) { self.stream = stream }
 }
+
+/// A line the app may send before its answer, which the tool prints to stderr at once: what a command is waiting for
+/// ("waiting for the person to let Claude Code control github.com"), so someone watching the agent's terminal sees it.
+/// Only the last line is the `DewResponse`.
+public struct DewNotice: Codable, Sendable, Equatable {
+  public var notice: String
+
+  public init(_ notice: String) { self.notice = notice }
+}

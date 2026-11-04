@@ -19,6 +19,7 @@ extension DewCommands {
   func javaScript(_ args: DewArguments) async throws -> Output {
     guard let script = args.rest(from: 0), !script.isEmpty else { throw Failure("usage: dew js <script>  (or: echo 'script' | dew js -)", code: 2) }
     let page = try tab(args[option: "tab"])
+    try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     return try await answering(page, midway: "a dialog opened while the script was running, so it may have done part of its work") { [self] in
       let result: Any?
@@ -84,6 +85,7 @@ extension DewCommands {
 
   func elements(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     return try await answering(page) { [self] in
       let answer = try await givingRefs { [self] start in try await evaluateInDewWorld(browser, Self.elementsScript(start: start, all: args.has("all"))) }
@@ -309,6 +311,7 @@ extension DewCommands {
   /// refused never starts one; whatever fails after that ends it.
   func pageInput(_ args: DewArguments, _ send: @escaping @MainActor (any BrowserHandle, TabSummary, InputProgress) async throws -> Output) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     let wait = try inputWait(args, page)
     let began = Date()
@@ -432,6 +435,7 @@ extension DewCommands {
 
   func scroll(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     let amount = args.positionals.first?.lowercased() ?? "600"
     let dy: Double?

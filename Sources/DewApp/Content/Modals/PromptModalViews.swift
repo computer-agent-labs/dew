@@ -28,6 +28,10 @@ struct PromptModalView: View {
       EmptyView()
     case .whatsNew(let releases):
       WhatsNewModalView(releases: releases, onDismiss: dismiss)
+    case .agentPermission(let question):
+      AgentPermissionModalView(question: question) { answer, everySite in
+        (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, answer, everySite: everySite)
+      }
     }
   }
 

@@ -27,10 +27,22 @@ protocol CommandLineExtras: AnyObject {
 
   // MARK: Who's calling
 
+  /// The caller as Dew knows it (an agent run it started, say).
+  func identity(for caller: AgentIdentity) -> AgentIdentity
+  /// The command's caller with its session (`--session`, `DEW_SESSION`, the agent's automatic one).
+  func caller(_ dew: DewCommands, for request: DewRequest, args: DewArguments, command: String) throws -> DewCaller
+  /// Refuses a command from an agent the person stopped, or one that could answer a question open to the person.
+  func admit(_ dew: DewCommands, _ caller: DewCaller, args: DewArguments) throws
+  /// Runs a command as `caller`, under its marker and Stop.
+  func run(_ dew: DewCommands, as caller: DewCaller, _ body: @escaping @MainActor () async -> DewResponse) async -> DewResponse
+  /// The agent run a caller is, for hub sessions' ownership (`DewCommands.agentRun`).
+  func agentRun(_ caller: DewCaller) -> String?
   /// Dew Agent's step a site's question holds up (`AgentQuestion.callID`).
   var currentDewAgentCall: String? { get }
   /// Dew Agent's own read of a page after a step is running (`DewAgentAutomaticRead`): it never asks the person.
   var automaticRead: Bool { get }
+  /// What Dew Agent hears when Dew's question about a site didn't allow its step; nil when it did.
+  func dewAgentRefusal(_ outcome: AgentPermissions.Outcome, wants: String, site: String) -> DewCommands.Failure?
 
   // MARK: Sessions
 

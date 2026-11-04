@@ -38,18 +38,7 @@ struct WebsitePreferencesView: View {
     case .settings: settings
     case .manageWebsiteData:
       VStack(alignment: .leading, spacing: 8) {
-        Button { navigate(.websiteSettings(.settings)) } label: {
-          HStack(spacing: 4) {
-            Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-            Text("Websites").font(SettingsMetrics.titleFont)
-          }
-          .foregroundColor(.secondary)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, SettingsMetrics.rowHorizontalPadding)
-        .accessibilityIdentifier("preferences.websites.settings")
-        .e2eFrame("preferences.websites.settings")
+        SettingsBackLink("Websites", id: "preferences.websites.settings") { navigate(.websiteSettings(.settings)) }
         WebsiteDataManagerView(env: env)
       }
       .frame(height: SettingsMetrics.pageHeight, alignment: .top)

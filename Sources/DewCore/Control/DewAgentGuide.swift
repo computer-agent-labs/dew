@@ -110,6 +110,9 @@ public enum DewAgentGuide {
     } else {
       person += " When a page needs them (a sign-in, a code, a CAPTCHA), ask them in your chat, and carry on once they say it's done."
     }
+    if catalogue.exitStatuses["7"] != nil {
+      person += " The first time you read or act on a site, Dew asks the person whether you may: exit 7 means they said no (don't retry; ask them in your chat), exit 8 that they haven't answered yet (ask them to answer Dew's question, then try again)."
+    }
     let sessions = features.sessions
       ? "\n- `dew session` keeps your pages in a workspace of their own, apart from the person's (`dew session --help`)."
       : ""
@@ -205,6 +208,8 @@ public enum DewAgentGuide {
       what can be clicked or typed into: @3) → click (args: ["@3"], wait: true when it loads a page) or type (args: \
       [text], into: "@2") → text or screenshot to check. Page tools work on the active page unless given tab (a number \
       from tabs, or an id from open with json: true). A page with an alert open does nothing until dialog answers it. \
+      The first time a tool reads or acts on a site, Dew may ask the person first: an error then says whether they said \
+      no (don't retry) or haven't answered yet (ask them, then try again). \
       Long answers are cut at max_chars (20000 unless a call says; 0 for none) and say the offset to read on from.
       """
   }

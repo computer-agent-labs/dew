@@ -472,6 +472,7 @@ extension DewCommands {
 
   func snapshot(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     var maxChars = Self.defaultMaxChars
     if let text = args[option: "max-chars"] {

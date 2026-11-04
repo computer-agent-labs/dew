@@ -6,13 +6,15 @@ import DewCore
 /// The `dew` command line tool's way in: a Unix socket in the profile (`DewWire.socketPath`),
 /// listening while Settings › Advanced › "Allow AI agents and the dew command" is on (registered on for dev and test
 /// launches). Only the user's own processes can connect: the socket is owner-only and each connection's peer must be
-/// this user (`getpeereid`). One request line in, one response line out (after any `DewStream` lines), then the
-/// connection closes; the work runs on the main actor (`DewCommands`).
+/// this user (`getpeereid`). One request line in, one response line out (after any `DewStream` and `DewNotice` lines),
+/// then the connection closes; the work runs on the main actor (`DewCommands`). Who connected is the app's to decide: the
+/// peer's pid (`LOCAL_PEERPID`) and its parents give the `AgentIdentity` each command runs for, never what the tool says.
 @MainActor
 final class DewControlServer {
   let path: String
   private let isEnabled: @MainActor () -> Bool
-  typealias Handler = @MainActor (DewRequest, _ stream: @escaping @Sendable (String) -> Void) async -> DewResponse
+  typealias Handler = @MainActor (DewRequest, AgentIdentity, _ stream: @escaping @Sendable (String) -> Void,
+                                  _ notice: @escaping @Sendable (String) -> Void) async -> DewResponse
   private let handle: Handler
   /// Runs when the socket closes (the switch went off, Dew quits): what watches pages for `dew` stops.
   var onStop: (@MainActor () -> Void)?
@@ -83,7 +85,10 @@ final class DewControlServer {
     setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
     var uid: uid_t = 0, gid: gid_t = 0
     guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { close(client); return }
-    // Stream lines and the answer leave in order, one at a time.
+    var peer: pid_t = 0
+    var peerSize = socklen_t(MemoryLayout<pid_t>.size)
+    guard getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &peer, &peerSize) == 0, peer > 0 else { close(client); return }
+    // Stream lines, notices and the answer leave in order, one at a time.
     let writes = DispatchQueue(label: "com.dewbrowser.macos.dew.write")
     var tv = timeval(tv_sec: 10, tv_usec: 0)
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -100,14 +105,19 @@ final class DewControlServer {
         reply(DewResponse(exitCode: 2, stderr: "dew: couldn't read the command"), to: client)
         return
       }
+      // Read while the tool waits: its parents are all still there.
+      let caller = AgentIdentity.resolve(peer: peer, in: LiveProcessTable())
       let hangup = DispatchSource.makeReadSource(fileDescriptor: dup(client), queue: queue)
       // Only touched on `writes`: a line after the answer mustn't reach whatever reuses the descriptor.
       let answered = Flag()
       let stream: @Sendable (String) -> Void = { text in
         writes.async { if !answered.isSet { write(Self.line(DewStream(text)), to: client) } }
       }
+      let notice: @Sendable (String) -> Void = { text in
+        writes.async { if !answered.isSet { write(Self.line(DewNotice(text)), to: client) } }
+      }
       let work = Task { @MainActor in
-        let response = await handle(request, stream)
+        let response = await handle(request, caller, stream, notice)
         writes.async {
           answered.isSet = true
           hangup.cancel()

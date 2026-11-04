@@ -587,12 +587,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   static let quitLog = Logger(subsystem: "com.dewbrowser.macos", category: "quit")
   private var engineShutDown = false
 
+  /// Asks the person before an agent reads or acts on a site through `dew` (`AgentPermissions`).
+  private(set) var agentPermissions: AgentPermissions?
+
   /// The `dew` command line tool's socket (`DewControlServer`), while Settings › Advanced allows it.
   private func startCommandLineControl(services: AppServices) {
     let commands = DewCommands(appDelegate: self)
+    let table = LiveProcessTable()
+    let store = AgentGrantStore(file: options.resolvedUserDataDirectory.appendingPathComponent("agent-grants.json"),
+                                isAlive: { $0.isAlive(in: table) })
+    AgentGrantStore.current = store
+    // The real app always asks. Dev copies don't, nor do test runs in a profile of their own (the suites' `dew` runs),
+    // unless `--agent-permissions=ask`; a relaunch of the real app with test switches doesn't get out of asking.
+    let defaultProfile = LaunchOptions.parse([]).resolvedUserDataDirectory.resolvingSymlinksInPath().standardizedFileURL
+    let ownProfile = options.userDataDirectory.map { $0.resolvingSymlinksInPath().standardizedFileURL != defaultProfile } ?? false
+    let isTestCopy = !LaunchOptions.isProductionIdentity || (options.e2eSuite != nil && ownProfile)
+    let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
+    // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
+    permissions.drawsAttention = !options.isDevOrTestLaunch
+    permissions.present = { [weak self] question in
+      // The window in front: the agent's page may be behind another or in another workspace.
+      self?.appState?.activeApp.modals.present(.agentPermission(question))
+    }
+    permissions.withdraw = { [weak self] question in
+      for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: ModalPresenter.Modal.agentPermission(question).id) }
+    }
+    agentPermissions = permissions
     let server = DewControlServer(profile: options.resolvedUserDataDirectory,
                                   isEnabled: { [weak services] in services?.preferences.allowCommandLineControl ?? false },
-                                  handle: { request, stream in await commands.handle(request, stream: stream) })
+                                  handle: { request, caller, stream, notice in
+                                    await commands.handle(request, caller: caller, stream: stream, notice: notice)
+                                  })
     server.onStop = { commands.stopWatchingPages() }
     services.commandLine = server
     server.update()

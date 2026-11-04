@@ -73,6 +73,8 @@ extension DewCommands {
     1: "failed (the message says why)", 2: "bad usage (`dew <command> --help`)", 3: "Dew isn't running or didn't start",
     4: "AI agents and the dew command are off in Dew: the person turns on Settings › Advanced › \"Allow AI agents and the dew command\"",
     5: "Dew is signed out or still in its setup: the person finishes that in Dew", 6: "a wait timed out (the page was still loading)",
+    7: "the person didn't allow this agent on this site: don't retry, ask them in your chat",
+    8: "the person hasn't answered Dew's question yet: ask them to answer it in Dew, then try again",
     13: "nothing new was picked (`picked --wait` waits for the person to pick something)",
     14: "the person ended picking without sending anything: ask them in your chat what they meant",
   ]

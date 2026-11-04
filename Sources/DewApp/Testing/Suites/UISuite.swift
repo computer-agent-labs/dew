@@ -784,6 +784,8 @@ final class UISuites: E2ESuiteProvider {
       addDewConnectTests(s)
 
       // MARK: Agents asked before they control a site, and the answers in Settings (UIDewAgentPermissionTests.swift)
+      addDewAgentPermissionTests(s)
+
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 

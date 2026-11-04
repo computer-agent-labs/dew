@@ -114,7 +114,7 @@ public struct PreferencesModalView: View {
     switch selected {
     case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail, appIcons: appIcons)
     // A build without AI has no AI tab: Advanced.
-    case .dewAgent: AdvancedPreferencesView(env: env)
+    case .dewAgent: AdvancedPreferencesView(env: env) { selected = $0 }
     case .pagesAndLinks: PagesAndLinksPreferencesView(env: env, sites: sites) { selected = $0 }
     case .websiteSettings(let section): WebsitePreferencesView(env: env, section: section, sites: sites) { selected = $0 }
     case .passwordManager:
@@ -129,7 +129,8 @@ public struct PreferencesModalView: View {
       }
     case .shortcuts: ShortcutsRemappingView(env: env)
     case .account: AccountPreferencesView(env: env)
-    case .advanced: AdvancedPreferencesView(env: env)
+    case .advanced: AdvancedPreferencesView(env: env) { selected = $0 }
+    case .agentAccess: AgentAccessView(store: AgentGrantStore.current) { selected = .advanced }
     }
   }
 }

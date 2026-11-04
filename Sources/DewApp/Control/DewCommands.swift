@@ -51,9 +51,19 @@ final class DewCommands {
   /// Sends the tool a line to print while the command runs (`DewStream`), for as long as its task runs: a task-local,
   /// since requests interleave across awaits on this one object. Nil for commands run in-process.
   @TaskLocal static var stream: (@Sendable (String) -> Void)?
+  /// Who the command being handled runs for (`DewControlServer`, from the socket's peer). Nil only for commands run
+  /// in-process.
+  @TaskLocal static var caller: AgentIdentity?
+  /// Sends the tool a line to print to stderr while the command waits (`DewNotice`).
+  @TaskLocal static var notice: (@Sendable (String) -> Void)?
 
-  func handle(_ request: DewRequest, stream: @escaping @Sendable (String) -> Void) async -> DewResponse {
-    await Self.$stream.withValue(stream) { await handle(request) }
+  func handle(_ request: DewRequest, caller: AgentIdentity, stream: @escaping @Sendable (String) -> Void,
+              notice: @escaping @Sendable (String) -> Void) async -> DewResponse {
+    await Self.$caller.withValue(caller) {
+      await Self.$stream.withValue(stream) {
+        await Self.$notice.withValue(notice) { await handle(request) }
+      }
+    }
   }
 
   func handle(_ request: DewRequest) async -> DewResponse {
@@ -515,7 +525,7 @@ extension DewCommands {
     Command(name: "scroll", usage: "scroll [<dy> | top | bottom] [--tab <page>] [--selector css]",
             summary: "Scrolls a page (CSS pixels; negative is up).") { dew, args in try await dew.scroll(args) },
     Command(name: "dialog", usage: "dialog [accept [<text>] | dismiss | button <title>]",
-            summary: "A question over the page (an alert, a permission, a confirmation): shows it, or answers it.") { dew, args in try dew.dialog(args) },
+            summary: "A question over the page (an alert, a permission, a confirmation): shows it, or answers it.") { dew, args in try await dew.dialog(args) },
     // A page's console and requests, as files (DewCommands+Logs.swift)
     Command(name: "console", usage: "console [--tab <page>] [--level debug|info|warning|error] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--jsonl] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
             summary: "A page's console (messages, errors with their stacks) written to a file in $TMPDIR/dew/: prints its path and a summary. Watching starts with the first look; --follow streams. Secrets in addresses are left out.") { dew, args in try await dew.console(args) },
@@ -612,6 +622,7 @@ extension DewCommands {
     case .certificate(let r): return "certificate error on \(r.url?.host ?? "a site")"
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
+    case .agentPermission(let q): return "\(AgentPermissionModalView.title(q)) (only the person can answer this)"
     }
   }
 
@@ -783,6 +794,8 @@ extension DewCommands {
       summary = created
     } else {
       summary = try tab(args[option: "tab"])
+      // A javascript: address runs in the page that's there.
+      if url.scheme?.lowercased() == "javascript" { try await requireAgentAccess(to: summary) }
       mark = try navigationMark(summary)
       app.navigate(tabID: summary.id, to: url)
     }
@@ -895,6 +908,7 @@ extension DewCommands {
     let env = try env
     guard let text = args.rest(from: 0), let shortcut = DewKeys.parse(text) else { throw Failure("usage: dew press <keys> (cmd+t, shift+cmd+n, D)", code: 2) }
     try requireBrowser()
+    try requireNoAgentQuestion()
     let state = env.guaranteedMappingState(env.focusSnapshot)
     let mapping = env.shortcuts.mapping(for: state)
     let matches = mapping.pairs.filter { $0.shortcut.key == shortcut.key && $0.shortcut.modifiers.intersection(.flagsThatMatter) == shortcut.modifiers }
@@ -1057,7 +1071,7 @@ extension DewCommands {
 
   // MARK: Questions over the page
 
-  func dialog(_ args: DewArguments) throws -> Output {
+  func dialog(_ args: DewArguments) async throws -> Output {
     let app = try app
     // A mini-window's page asks in the mini-window.
     let presenters = [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
@@ -1066,11 +1080,13 @@ extension DewCommands {
     }
     let verb = args.positionals.first?.lowercased()
     let name = Self.questionName(top)
+    if verb != nil, case .agentPermission = top { throw agentQuestionIsOpen() }
     try refuseAnswerForAgentTool(verb, top)
     switch verb {
     case nil:
       return Output(name, data: ["question": name, "count": presenters.reduce(0) { $0 + $1.stack.count }])
     case "accept", "allow", "ok", "yes":
+      try await requireAgentAccess(toQuestion: top, in: modals)
       modals.remove(id: top.id)
       switch top {
       case .jsDialog(let request, _): request.respond(accept: true, text: args.rest(from: 1) ?? request.defaultPrompt)
@@ -1081,16 +1097,20 @@ extension DewCommands {
       case .confirmation(let request):
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
-      case .httpAuth, .popup, .whatsNew:
+      case .httpAuth, .popup, .whatsNew, .agentPermission:
         modals.present(top)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }
       return Output("accepted: \(name)")
     case "dismiss", "deny", "cancel", "no":
-      modals.dismiss()
+      try await requireAgentAccess(toQuestion: top, in: modals)
+      // That one, by id: after the wait something else may be on top (another agent's question).
+      modals.remove(id: top.id)
+      ModalPresenter.answerDefault(top)
       return Output("dismissed: \(name)")
     case "button":
       guard case .confirmation(let request) = top, let title = args.rest(from: 1) else { throw Failure("usage: dew dialog button <title> (for a confirmation)", code: 2) }
+      try await requireAgentAccess(toQuestion: top, in: modals)
       guard let button = request.buttons.first(where: { $0.title.lowercased() == title.lowercased() }) else {
         throw Failure("its buttons are \(request.buttons.map(\.title).joined(separator: ", "))")
       }

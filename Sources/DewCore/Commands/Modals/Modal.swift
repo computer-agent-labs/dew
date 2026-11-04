@@ -128,6 +128,9 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   case general, dewAgent, pagesAndLinks
   case websiteSettings(WebsiteSection)
   case passwordManager, profiles, shortcuts, account, advanced
+  /// Advanced › Agent access: what agents may read and control (`AgentAccessView`), a page of its own under the Advanced
+  /// tab, as Websites › Data is under Websites.
+  case agentAccess
 
   public enum WebsiteSection: Hashable, Sendable { case settings, manageWebsiteData }
 
@@ -152,7 +155,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     case .profiles: return "Profiles"
     case .shortcuts: return "Shortcuts"
     case .account: return "Account"
-    case .advanced: return "Advanced"
+    case .advanced, .agentAccess: return "Advanced"
     }
   }
 
@@ -166,14 +169,16 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     case .profiles: return .symbol("person.2")
     case .shortcuts: return .symbol("keyboard")
     case .account: return .symbol("person.circle")
-    case .advanced: return .symbol("slider.horizontal.3")
+    case .advanced, .agentAccess: return .symbol("slider.horizontal.3")
     }
   }
 
-  /// Same tab regardless of the website sub-section (old quirk: Websites › Data doesn't highlight the tab is fixed here).
+  /// Same tab regardless of the website sub-section (old quirk: Websites › Data doesn't highlight the tab is fixed here),
+  /// and Agent access is Advanced's.
   public func isSameTab(as other: PreferencesCategory) -> Bool {
     switch (self, other) {
     case (.websiteSettings, .websiteSettings): return true
+    case (.advanced, .agentAccess), (.agentAccess, .advanced): return true
     default: return self == other
     }
   }

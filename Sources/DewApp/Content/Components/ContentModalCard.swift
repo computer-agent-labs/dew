@@ -175,6 +175,7 @@ struct ContentModalActionButton: View {
     .buttonStyle(ActionButtonStyle(button.role))
     .onHover { hovering = $0 }
     .accessibilityIdentifier("promptModal.button.\(button.title)")
+    .e2eFrame("promptModal.button.\(button.title)")
   }
 }
 

@@ -14,10 +14,12 @@ extension DewCommands {
     var scale = 1.0
     if args.has("page") || args[option: "tab"] != nil {
       let summary = try tab(args[option: "tab"])
+      try await requireAgentAccess(to: summary)
       image = try await pageImage(summary, full: args.has("full"))
       what = "page \(Self.shortID(summary.id))"
     } else {
       let window = try screenshotWindow(args)
+      if let state = windowState(of: window) { try await requireAgentAccess(toPagesIn: state) }
       image = try await windowImage(window)
       scale = window.backingScaleFactor
       what = "window"
@@ -177,6 +179,8 @@ extension DewCommands {
   func ui(_ args: DewArguments) async throws -> Output {
     let verb = args.positionals.first?.lowercased()
     let rest = args.rest(from: 1)
+    // Reading what's open drives nothing, so it goes on while an agent question is open.
+    if verb != nil, verb != "state" { try requireNoAgentQuestion() }
     switch verb {
     case nil, "state": return try uiState()
     case "click", "press":
@@ -187,7 +191,7 @@ extension DewCommands {
       return try await uiScroll(amount, at: args[option: "at"])
     case "type":
       guard let text = rest else { throw Failure("usage: dew ui type <text>", code: 2) }
-      return try uiType(text)
+      return try await uiType(text)
     case "key":
       guard let text = rest else { throw Failure("usage: dew ui key <keys>", code: 2) }
       return try await uiKey(text)
@@ -204,6 +208,8 @@ extension DewCommands {
     guard x >= 0, y >= 0, x <= window.frame.width, y <= window.frame.height else {
       throw Failure("\(Int(x)),\(Int(y)) is outside the window (\(Int(window.frame.width))×\(Int(window.frame.height)))")
     }
+    try await requireAgentAccess(at: NSPoint(x: x, y: window.frame.height - y), in: window)
+    try requireNoAgentQuestion()  // one may have opened while this one asked
     await WindowInput.click(at: NSPoint(x: x, y: window.frame.height - y), in: window, via: .send)
     return Output("clicked the window at \(Int(x)),\(Int(y))", data: ["x": x, "y": y])
   }
@@ -217,13 +223,17 @@ extension DewCommands {
       guard case .point(let x, let y) = DewArguments.coordinates(target) else { throw Failure("--at needs x,y (window points from the top-left)", code: 2) }
       point = NSPoint(x: x, y: window.frame.height - y)
     }
+    try await requireAgentAccess(at: point, in: window)
+    try requireNoAgentQuestion()
     WindowInput.scroll(dy: -dy, at: point, in: window)
     try? await Task.sleep(for: .milliseconds(150))
     return Output("scrolled the window by \(Int(dy)) at \(Int(point.x)),\(Int(window.frame.height - point.y))", data: ["dy": dy])
   }
 
-  func uiType(_ text: String) throws -> Output {
+  func uiType(_ text: String) async throws -> Output {
     let window = try screenshotWindow(DewArguments())
+    try await requireAgentAccessForKeys(in: window)
+    try requireNoAgentQuestion()
     guard let field = window.firstResponder as? NSTextView else {
       throw Failure("nothing in Dew's own UI is taking typing (dew ui click a field first; dew type types into pages)")
     }
@@ -233,6 +243,8 @@ extension DewCommands {
 
   func uiKey(_ text: String) async throws -> Output {
     let window = try screenshotWindow(DewArguments())
+    try await requireAgentAccessForKeys(in: window)
+    try requireNoAgentQuestion()
     let combos = text.split(separator: " ").map(String.init)
     let shortcuts = combos.compactMap(DewKeys.parse)
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }

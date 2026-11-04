@@ -274,6 +274,34 @@ public struct SettingsPicker<Selection: Hashable, Options: View>: View {
   }
 }
 
+/// A sub-page's way back to its tab (Websites › Data, Advanced › Agent access): a chevron and the tab's name.
+public struct SettingsBackLink: View {
+  private let title: String
+  private let id: String
+  private let action: () -> Void
+
+  public init(_ title: String, id: String, action: @escaping () -> Void) {
+    self.title = title
+    self.id = id
+    self.action = action
+  }
+
+  public var body: some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+        Text(title).font(SettingsMetrics.titleFont)
+      }
+      .foregroundColor(.secondary)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .padding(.leading, SettingsMetrics.rowHorizontalPadding)
+    .accessibilityIdentifier(id)
+    .e2eFrame(id)
+  }
+}
+
 /// A row that leads somewhere (another tab, a sub-page, a sheet): the title, the subtitle and a chevron, all clickable.
 public struct SettingsLinkRow: View {
   private let title: String

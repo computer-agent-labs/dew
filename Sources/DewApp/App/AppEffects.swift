@@ -22,10 +22,13 @@ final class ModalPresenter {
     case popup(any BrowserHandle, sourceTabID: UUID)
     /// After an update, or What's New… in the app menu (`WhatsNewModalView`).
     case whatsNew([WhatsNewHistory.Release])
+    /// "Claude Code wants to control github.com" (`AgentPermissions`): only the person answers it, never `dew`.
+    case agentPermission(AgentQuestion)
 
     var id: String {
       switch self {
       case .whatsNew: return "whatsNew"
+      case .agentPermission(let q): return "agent.\(q.id.uuidString)"
       case .confirmation(let c): return "confirm.\(c.title)"
       case .jsDialog(let r, _): return "js.\(ObjectIdentifier(r).hashValue)"
       case .permission(let r, _): return "perm.\(ObjectIdentifier(r).hashValue)"
@@ -128,6 +131,8 @@ final class ModalPresenter {
     case .externalProtocol(let r): r.respond(open: false, remember: false)
     case .certificate(let r): r.respond(proceed: false)
     case .confirmation, .popup, .whatsNew: break
+    // Closed without an answer (a click beside it, signing out): the waiting commands are refused, nothing is remembered.
+    case .agentPermission(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
     }
   }
 }

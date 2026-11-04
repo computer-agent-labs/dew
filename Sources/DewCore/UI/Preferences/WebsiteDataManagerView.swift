@@ -4,8 +4,6 @@ import SwiftUI
 /// other profile with data), multi-select, "Clear data (all websites)" /
 /// "Clear data (N websites)".
 struct WebsiteDataManagerView: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
 
   @State private var loaded = false
@@ -15,7 +13,6 @@ struct WebsiteDataManagerView: View {
   @State private var searchText = ""
   @State private var showDropDown = false
   @State private var toClear: Set<String> = []
-  @State private var profileHovered = false
 
   private var visibleRecords: [WebsiteDataRecord] {
     let records = stores.first { $0.0 == selectedStore }?.1 ?? []
@@ -28,81 +25,31 @@ struct WebsiteDataManagerView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text("Websites store data that can track you. Clearing it can sign you out.")
-        .font(SettingsMetrics.subtitleFont)
-        .foregroundColor(SettingsMetrics.secondaryText)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 6)
-        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
-
-      VStack(spacing: 10) {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-          PrefSearchField(placeholder: "Search websites", text: $searchText)
-          profileButton
-        }
-        if loaded && visibleRecords.isEmpty {
-          Text(searchText.isEmpty ? "No website data yet" : "No websites match “\(searchText)”")
-            .font(SettingsMetrics.titleFont)
-            .foregroundColor(SettingsMetrics.secondaryText)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if loaded {
-          ScrollView {
-            LazyVStack(spacing: 0) {
-              ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { index, record in
-                if index > 0 { SettingsHairline() }
-                WebsiteDataRow(record: record, selected: toClear.contains(record.domain), hoverEnabled: !showDropDown) {
-                  if toClear.contains(record.domain) { toClear.remove(record.domain) } else { toClear.insert(record.domain) }
-                }
-              }
-            }
-            .padding(1)
-          }
-          .settingsCard()
-        } else {
-          LoadingEllipsisText(text: "loading")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-      }
-
-      // Neutral, like "Log out" and "Reset"; the confirmation alert carries the warning.
-      SettingsButton(buttonTitle, id: "websites.clearData", action: clear)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.bottom, 10)
-        .animationWrapper(.interactiveSpring(), value: toClear.isEmpty)
-    }
-    .task { await load() }
-  }
-
-  private var profileButton: some View {
-    Button {
-      guard stores.count > 1 else { return }
-      showDropDown.toggle()
-    } label: {
-      HStack(spacing: 5) {
-        Text(profileTitle(selectedStore))
-        Image(systemName: "chevron.down")
-      }
-      .foregroundColor(.secondary)
-      .padding(.horizontal, 10)
-      .frame(height: 32)
-      .background(theme.accent.opacity(profileHovered ? 0.1 : 0))
-    }
-    .buttonStyle(.plain)
-    .cmdHover { profileHovered = $0 }
-    .popover(isPresented: Binding(get: { showDropDown && stores.count > 1 }, set: { showDropDown = $0 }), arrowEdge: .bottom) {
-      VStack(spacing: 0) {
+    SettingsListPage(intro: "Websites store data that can track you. Clearing it can sign you out.", searchPlaceholder: "Search websites",
+                     searchText: $searchText,
+                     state: !loaded ? .loading : visibleRecords.isEmpty
+                       ? .empty(searchText.isEmpty ? "No website data yet" : "No websites match “\(searchText)”") : .rows,
+                     actionTitle: buttonTitle, actionID: "websites.clearData", action: clear) {
+      SettingsMenuButton(title: profileTitle(selectedStore), hasChoices: stores.count > 1, isPresented: $showDropDown, id: "websites.profile") {
         ForEach(stores.map(\.0), id: \.self) { id in
-          ProfileCell(profile: storeProfile(id), selected: selectedStore == id) {
+          SettingsMenuCell(title: storeProfile(id).name, selected: selectedStore == id, select: {
             selectedStore = id
             toClear = []
             showDropDown = false
-          }
+          }) { ProfileBadge(profile: storeProfile(id), size: 18) }
+        }
+      }
+    } rows: {
+      ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { index, record in
+        if index > 0 { SettingsHairline() }
+        SettingsSelectableRow(icon: URL(string: "https://\(record.domain)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe"),
+                              title: record.domain, subtitle: record.kinds.sorted().joined(separator: ", "),
+                              selected: toClear.contains(record.domain), hoverEnabled: !showDropDown) {
+          if toClear.contains(record.domain) { toClear.remove(record.domain) } else { toClear.insert(record.domain) }
         }
       }
     }
-    .background(theme.background.highlighted(.low))
-    .smoothCornerRadius(5)
+    .task { await load() }
   }
 
   /// The profile of a store (nil: Personal).
@@ -138,67 +85,5 @@ struct WebsiteDataManagerView: View {
       }
       toClear = []
     }
-  }
-}
-
-private struct WebsiteDataRow: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
-  let record: WebsiteDataRecord
-  let selected: Bool
-  let hoverEnabled: Bool
-  let toggle: () -> Void
-  @State private var hovered = false
-
-  var body: some View {
-    Button(action: toggle) {
-      HStack(spacing: 0) {
-        IconGlyph(icon: URL(string: "https://\(record.domain)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe"), size: 17)
-          .padding(.trailing, 10)
-        SettingsRowText(title: record.domain, subtitle: record.kinds.sorted().joined(separator: ", "))
-        Spacer(minLength: 8)
-        if selected { Image(systemName: "checkmark").foregroundColor(theme.accent) }
-      }
-      .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
-      .padding(.vertical, 7)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(theme.accent.opacity(selected ? 0.12 : hovered ? 0.06 : 0))
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .cmdHover { hovering in
-      guard hoverEnabled else { return }
-      hovered = hovering
-    }
-  }
-}
-
-/// The profile's badge and name (primary when selected or hovered), 200 × 32. (No " – default": the default
-/// profile is the one new workspaces get, not always Personal.)
-private struct ProfileCell: View {
-  let profile: BrowserProfile
-  let selected: Bool
-  let select: () -> Void
-  @State private var hovering = false
-
-  var body: some View {
-    Button(action: select) {
-      HStack(spacing: 5) {
-        ProfileBadge(profile: profile, size: 18)
-        HStack(spacing: 0) {
-          Text(profile.name)
-            .foregroundColor(selected || hovering ? .primary : .secondary)
-        }
-        .font(.body.weight(.medium))
-        .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .padding(.vertical, 8)
-      .padding(.horizontal, 10)
-      .frame(width: 200, height: 32)
-      .smoothCornerRadius(6)
-      .contentShape(Rectangle())
-      .cmdHover { hovering = $0 }
-    }
-    .buttonStyle(.plain)
   }
 }
