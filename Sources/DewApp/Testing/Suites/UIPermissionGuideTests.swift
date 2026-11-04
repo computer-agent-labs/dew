@@ -109,34 +109,113 @@ extension UISuites {
 
     s.test("permission guide: Full Disk Access on while macOS offers its own reopen: Later, and Dew waits for the alert") { ctx in
       let guide = PermissionGuide.shared
-      let alertCheck = guide.alertIsUp
+      let alertCheck = guide.alertIsUp, frontCheck = guide.settingsIsFront
       ctx.onCleanup {
         guide.alertIsUp = alertCheck
+        guide.settingsIsFront = frontCheck
         guide.cancel()
       }
-      var alertUp = false, on = false, granted = 0
+      var alertUp = false, settingsFront = true, on = false, granted = 0
       guide.alertIsUp = { alertUp }
+      guide.settingsIsFront = { settingsFront }
       @MainActor func present() {
         on = false
         var request = PermissionGuide.Request(permission: .fullDiskAccess, onGranted: { granted += 1 }, isGranted: { on })
         request.returnsToDew = false
         guide.present(request)
       }
-      // No alert: the check, then on as for the rest.
-      present()
-      on = true
-      try await ctx.waitUntil("the check", timeout: 2) { guide.phase == .granted }
-      try await ctx.waitUntil("goes on without an alert", timeout: 4) { granted == 1 && !guide.isActive }
-      ctx.expect(!guide.asksForLater, "never said Later without the alert")
-      // macOS's alert up: the strip says Later and stays until it's gone.
-      present()
-      alertUp = true
-      on = true
-      try await ctx.waitUntil("says to click Later", timeout: 2) { guide.phase == .granted && guide.asksForLater }
-      await ctx.sleep(3)
-      ctx.expect(guide.isActive && granted == 1, "waits while the alert is up")
-      alertUp = false
-      try await ctx.waitUntil("goes on once the alert is gone", timeout: 2) { granted == 2 && !guide.isActive }
+      try await ctx.step("no alert: the check, then on as for the rest") {
+        present()
+        on = true
+        try await ctx.waitUntil("the check", timeout: 2) { guide.phase == .granted }
+        try await ctx.waitUntil("goes on without an alert", timeout: 4) { granted == 1 && !guide.isActive }
+        ctx.expect(!guide.asksForLater, "never said Later without the alert")
+      }
+      try await ctx.step("macOS's alert up: the strip says Later and stays until it's gone") {
+        present()
+        alertUp = true
+        on = true
+        try await ctx.waitUntil("says to click Later", timeout: 2) { guide.phase == .granted && guide.asksForLater }
+        await ctx.sleep(3)
+        ctx.expect(guide.isActive && granted == 1, "waits while the alert is up")
+        alertUp = false
+        try await ctx.waitUntil("goes on once the alert is gone", timeout: 2) { granted == 2 && !guide.isActive }
+      }
+      try await ctx.step("the alert a moment after the grant (within the wait): still Later, then on") {
+        present()
+        alertUp = false
+        on = true
+        try await ctx.waitUntil("the check", timeout: 2) { guide.phase == .granted }
+        await ctx.sleep(PermissionGuide.alertWait - 1)
+        ctx.expect(guide.isActive && !guide.asksForLater, "still waiting for an alert")
+        alertUp = true
+        try await ctx.waitUntil("says to click Later", timeout: 1) { guide.asksForLater }
+        alertUp = false
+        try await ctx.waitUntil("goes on once it's gone", timeout: 2) { granted == 3 && !guide.isActive }
+      }
+      try await ctx.step("seen with Dew in front, the alert behind it: no Later, on as for the rest") {
+        present()
+        settingsFront = false
+        alertUp = true
+        on = true
+        try await ctx.waitUntil("the check", timeout: 2) { guide.phase == .granted }
+        try await ctx.waitUntil("goes on without waiting for the alert", timeout: 2.5) { granted == 4 && !guide.isActive }
+        ctx.expect(!guide.asksForLater, "never said Later over Dew")
+      }
+      try await ctx.step("the user leaves System Settings while the alert is up: on there, without Dew pulled forward") {
+        present()
+        settingsFront = true
+        alertUp = true
+        on = true
+        try await ctx.waitUntil("says to click Later", timeout: 2) { guide.asksForLater }
+        settingsFront = false
+        try await ctx.waitUntil("goes on", timeout: 1) { granted == 5 && !guide.isActive }
+      }
+      try await ctx.step("the password prompt, then the alert a moment after it: Later throughout, on once both are gone") {
+        present()
+        settingsFront = true
+        alertUp = true
+        on = true
+        try await ctx.waitUntil("says to click Later", timeout: 2) { guide.asksForLater }
+        // The prompt fades out; the alert comes a moment later.
+        alertUp = false
+        await ctx.sleep(0.25)
+        ctx.expect(guide.isActive && granted == 5, "still waits between the two")
+        alertUp = true
+        await ctx.sleep(0.6)
+        ctx.expect(guide.isActive && guide.asksForLater && granted == 5, "says Later over the alert")
+        alertUp = false
+        try await ctx.waitUntil("goes on once the alert is gone", timeout: 2) { granted == 6 && !guide.isActive }
+      }
+    }
+
+    s.test("permission guide: macOS's reopen alert is told from System Settings' window list") { ctx in
+      let settings: pid_t = 501, own: pid_t = 502, helper: pid_t = 503, utility: pid_t = 504, app: pid_t = 505
+      let policies: [pid_t: NSApplication.ActivationPolicy] = [settings: .regular, own: .regular, helper: .prohibited,
+                                                               utility: .accessory, app: .regular]
+      let modal = Int(CGWindowLevelForKey(.modalPanelWindow)), floating = Int(CGWindowLevelForKey(.floatingWindow))
+      func window(_ pid: pid_t, _ id: Int, layer: Int, _ rect: CGRect, alpha: Double = 1) -> [String: Any] {
+        [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: CGWindowID(id), kCGWindowLayer as String: layer,
+         kCGWindowBounds as String: rect.dictionaryRepresentation, kCGWindowAlpha as String: alpha]
+      }
+      let main = window(settings, 1, layer: 0, CGRect(x: 200, y: 100, width: 715, height: 560))
+      let over = CGRect(x: 400, y: 250, width: 260, height: 200)
+      func up(_ extra: [String: Any]...) -> Bool {
+        SystemSettingsWindow.alertIsUp(in: [main] + extra, settingsPID: settings, ownPID: own) { policies[$0] }
+      }
+      ctx.expect(!up(), "System Settings alone")
+      ctx.expect(up(window(settings, 2, layer: 0, over)), "a sheet of System Settings' own")
+      ctx.expect(up(window(settings, 2, layer: modal, over)), "a modal panel of System Settings' own")
+      ctx.expect(up(window(helper, 2, layer: modal, over)), "an alert of a helper without a Dock icon")
+      ctx.expect(!up(window(utility, 2, layer: floating, over)), "not a menu bar utility's floating widget")
+      ctx.expect(!up(window(utility, 2, layer: 0, over)), "not a menu bar utility's window")
+      ctx.expect(!up(window(app, 2, layer: modal, over)), "not another app's own panel")
+      ctx.expect(!up(window(own, 2, layer: modal, over)), "not Dew's strip")
+      ctx.expect(!up(window(helper, 2, layer: modal, CGRect(x: 1200, y: 100, width: 260, height: 200))), "not one beside the window")
+      ctx.expect(!up(window(helper, 2, layer: modal, over, alpha: 0)), "not an invisible one")
+      ctx.expect(!up(window(helper, 2, layer: modal, CGRect(x: 400, y: 250, width: 40, height: 20))), "not a tooltip-sized one")
+      ctx.expect(!SystemSettingsWindow.alertIsUp(in: [window(helper, 2, layer: modal, over)], settingsPID: settings, ownPID: own) { policies[$0] },
+                 "nothing without System Settings' window")
     }
 
     s.test("permission guide: the strip docks inside System Settings along its bottom, from just over the sidebar") { ctx in
@@ -278,6 +357,27 @@ extension UISuites {
                    "System Settings stays in front while the alert is up")
         alertUp = false
         try await ctx.waitUntil("back in Dew once the alert is gone", timeout: 3) { granted && NSApp.isActive && !guide.isActive }
+      }
+
+      try await ctx.step("Full Disk Access first seen back in Dew (the Dock), the alert behind it: no Later over Dew") {
+        let alertCheck = guide.alertIsUp
+        defer { guide.alertIsUp = alertCheck }
+        var on = false, granted = false, saidLater = false
+        guide.alertIsUp = { true }
+        guide.present(PermissionGuide.Request(permission: .fullDiskAccess, onGranted: { granted = true }, isGranted: { on }))
+        try await ctx.waitUntil("docked", timeout: 10) {
+          guide.isDocked && guide.window?.isVisible == true
+            && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == SystemSettingsWindow.bundleID
+        }
+        AppActivation.activate(ignoringOtherApps: true)
+        try await ctx.waitUntil("back in Dew, still waiting", timeout: 4) { NSApp.isActive && guide.waitingInDew }
+        on = true
+        try await ctx.waitUntil("the check, then on in Dew", timeout: 4) {
+          if guide.asksForLater { saidLater = true }
+          return granted && !guide.isActive
+        }
+        ctx.expect(!saidLater, "never said to click Later over Dew")
+        ctx.expect(NSApp.isActive, "Dew stays in front")
       }
 
       try await ctx.step("Camera: the pane switches, the guide points at Dew's switch, and the grant brings Dew back") {

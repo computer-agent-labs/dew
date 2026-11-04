@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import Observation
+import os
 import DewCore
 import SwiftUI
 
@@ -57,6 +58,9 @@ final class PermissionGuide {
   private(set) var asksForLater = false
   /// Whether macOS's alert is up (`SystemSettingsWindow.alertIsUp`; tests replace it).
   @ObservationIgnored var alertIsUp: @MainActor () -> Bool = { SystemSettingsWindow.alertIsUp() }
+  /// Whether System Settings (or a system agent over it) is in front, for the alert's watch (`isSettingsFront`; tests
+  /// replace it).
+  @ObservationIgnored var settingsIsFront: @MainActor () -> Bool = { PermissionGuide.isSettingsFront() }
   /// System Settings' window was found and the strip is docked in it (else it stands on its own).
   private(set) var isDocked = false
   /// System Settings was closed (or its window is gone) without the grant.
@@ -68,6 +72,12 @@ final class PermissionGuide {
   @ObservationIgnored private var windowMissingSince: Date?
   /// How long the strip waits for System Settings' window before it stands on its own (another Space, full screen).
   static let windowWait: TimeInterval = 4
+  /// How long after a Full Disk Access grant seen in System Settings the strip waits for macOS's alert before Dew comes
+  /// back as for the rest.
+  static let alertWait: TimeInterval = 2.5
+  /// How long nothing is up over System Settings before its alert counts as gone.
+  static let alertGap: TimeInterval = 0.6
+  static let log = Logger(subsystem: "com.dewbrowser.macos", category: "permission-guide")
   static let openingToastID = "permissionGuide.opening"
   /// "Opening System Settings…" is said in Dew (`onOpening`) until the strip first shows.
   @ObservationIgnored private var saysOpening = false
@@ -300,15 +310,18 @@ final class PermissionGuide {
     }
     phase = .granted
     let current = session
-    let watchesAlert = request.permission.macOSOffersNeedlessReopen
-    let settingsWasFront = isSettingsFront()
-    // The check and its burst play (`PermissionGuideView`), then the user is back where they were and the caller goes on.
     // Full Disk Access: macOS may put up its own "Quit & Reopen" though Dew has it already (seen: Dew
-    // came back over it, the alert left behind). While it's up the strip says to click Later, and Dew comes back once
-    // it's gone; no alert within a moment, as for the rest. The user going to another app meanwhile ends it there.
+    // came back over it, the alert left behind). It comes with the switch, over System Settings: the grant seen there,
+    // the strip says to click Later while the alert is up, and Dew comes back once it's gone; no alert within a moment,
+    // as for the rest. Seen with Dew in front (back by the Dock, any alert behind it), there's nothing to click Later on
+    // in sight: as for the rest. The user going to another app meanwhile ends it there.
+    let watchesAlert = request.permission.macOSOffersNeedlessReopen && settingsIsFront()
+    // The check and its burst play (`PermissionGuideView`), then the user is back where they were and the caller goes on.
     Task { @MainActor [weak self] in
       let start = Date()
-      var sawAlert = false
+      /// When macOS's alert (or the password prompt before it) was last seen up.
+      var alertSeen: Date?
+      var noAlert = false
       while true {
         try? await Task.sleep(nanoseconds: 200_000_000)
         guard let self, self.session == current, self.request != nil else { return }
@@ -316,16 +329,27 @@ final class PermissionGuide {
         guard watchesAlert else {
           if elapsed >= 1.3 { break } else { continue }
         }
-        if settingsWasFront && !self.isSettingsFront() { return self.completeGranted(bringBack: false) }
+        if !self.settingsIsFront() { return self.completeGranted(bringBack: false) }
         if self.alertIsUp() {
-          sawAlert = true
+          if alertSeen == nil { Self.log.notice("macOS's reopen alert is up \(elapsed, format: .fixed(precision: 1)) s after the grant was seen") }
+          alertSeen = Date()
           if !self.asksForLater { self.asksForLater = true }
-        } else if sawAlert || elapsed >= 2.5 {
+        } else if let alertSeen {
+          // Gone for a moment, not between two windows (the password prompt fading out, then the alert).
+          if Date().timeIntervalSince(alertSeen) >= Self.alertGap { break }
+        } else if elapsed >= Self.alertWait {
+          Self.log.notice("no reopen alert within \(Self.alertWait, format: .fixed(precision: 1)) s of the grant")
+          noAlert = true
           break
         }
       }
       guard let self, self.session == current, let request = self.request else { return }
+      let alertIsUp = self.alertIsUp
       self.completeGranted(bringBack: request.returnsToDew)
+      guard noAlert else { return }
+      // An alert later than the wait is left behind Dew: logged, to see if the wait should be longer.
+      try? await Task.sleep(nanoseconds: 3_000_000_000)
+      if alertIsUp() { Self.log.notice("macOS's reopen alert came after the wait, behind Dew") }
     }
   }
 
@@ -339,7 +363,7 @@ final class PermissionGuide {
 
   /// System Settings in front, or a system agent over it (the password / Touch ID prompt after a drop, a macOS alert):
   /// not Dew, not another app the user went to.
-  private func isSettingsFront() -> Bool {
+  static func isSettingsFront() -> Bool {
     let front = NSWorkspace.shared.frontmostApplication
     return front?.bundleIdentifier == SystemSettingsWindow.bundleID
       || (front.map { $0.activationPolicy != .regular && $0 != NSRunningApplication.current } ?? false)
@@ -440,7 +464,7 @@ final class PermissionGuide {
       panel.orderFrontRegardless()
       return
     }
-    let settingsFront = isSettingsFront()
+    let settingsFront = Self.isSettingsFront()
     let running = SystemSettingsWindow.app != nil
     if running {
       missingSince = nil
