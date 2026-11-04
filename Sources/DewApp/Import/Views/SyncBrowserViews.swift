@@ -364,7 +364,7 @@ struct MigrateBrowserView: View {
   }
 }
 
-/// Options popover (old: profile picker "Import from:" + one toggle per data type), 280 pt wide. Each kind shows how
+/// Options popover (old: profile picker "Import from:" + one toggle per data type), 320 pt wide. Each kind shows how
 /// much there is and what macOS asks for it. Esc closes it.
 struct ImportOptionsView: View {
   @Environment(Palette.self) private var palette: Palette?
@@ -375,7 +375,7 @@ struct ImportOptionsView: View {
   var body: some View {
     ZStack {
       Color.clear.popoverFill(theme.background)
-      VStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 14) {
         if flow.profiles.count > 1 {
           HStack(alignment: .center, spacing: 10) {
             Text("Import from:")
@@ -389,7 +389,6 @@ struct ImportOptionsView: View {
             }
             .accentColor(theme.accent)
           }
-          .padding(.horizontal, 15)
         }
         ForEach(flow.kinds) { kind in
           PrefToggleRow(title: kind.title, subtitle: subtitle(kind), disabled: kind.count == 0, note: countText(kind), isOn: Binding(
@@ -397,12 +396,10 @@ struct ImportOptionsView: View {
             set: { on in
               if on { flow.selectedTypes.insert(kind.type) } else { flow.selectedTypes.remove(kind.type) }
             }))
-          .padding(5)
         }
       }
-      .padding(.vertical, 20)
-      .padding(.horizontal, 5)
-      .frame(width: 280)
+      .padding(16)
+      .frame(width: 320)
     }
     .onExitCommand { flow.showOptions = false }
   }

@@ -54,6 +54,10 @@ enum UIScenarios {
   static var pinnedByScenario: [String] = []
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
   static var sidebarWidthBefore: CGFloat?
+  /// The importer's locator before `importoptions*` pointed it at an empty home, and that home (their reset puts the
+  /// locator back and removes the home).
+  static var importLocatorBefore: BrowserImportLocator?
+  static var importHome: URL?
 
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
@@ -179,7 +183,7 @@ enum UIScenarios {
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
-      peek, wshud, sitesettings, importsheet, renamemodal, listmodal, lockedurl,
+      peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, renamemodal, listmodal, lockedurl,
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
@@ -674,6 +678,35 @@ enum UIScenarios {
         app.commandSystem?.env.modals.present(.preferencesList)
       case .importsheet:
         app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
+      case .importoptions, .importoptionsdark, .importoptionschrome:
+        // The import's options popover with counts as after a scan (Safari: 71 bookmarks, 6,144 pages, 113 sites, no
+        // open tabs; Chrome adds a second profile and passwords). An empty home, so nothing real is read or asked for.
+        guard let importer = app.commandSystem?.importer else { break }
+        app.preferences.colorScheme = self == .importoptionsdark ? .dark : .light
+        app.updatePalette()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-import-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        UIScenarios.importLocatorBefore = importer.locator
+        UIScenarios.importHome = home
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        let browser: ImportBrowser = self == .importoptionschrome ? .chrome : .safari
+        importer.presentImport(browser: browser)
+        guard let flow = importer.currentFlow else { break }
+        // The real count (of the empty home) finishes first, so it can't overwrite the fake one.
+        for _ in 0..<100 where flow.scanning { try? await Task.sleep(for: .milliseconds(100)) }
+        let counts: [ImportDataType: Int] = [.bookmarks: 71, .history: 6_144, .cookies: 113, .passwords: 42, .session: 0, .extensions: 5]
+        flow.kinds = browser.supportedTypes.map { type in
+          var kind = ImportKindOption(type: type, browser: browser)
+          kind.count = counts[type]
+          return kind
+        }
+        flow.selectedTypes = Set(browser.supportedTypes).subtracting([.session])
+        if browser == .chrome {
+          flow.profiles = [ImportProfile(name: "Personal", directory: home.appendingPathComponent("Default")),
+                           ImportProfile(name: "Work", directory: home.appendingPathComponent("Profile 1"))]
+          flow.profile = flow.profiles.first
+        }
+        flow.showOptions = true
       case .renamemodal:
         if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
       case .floatingopen, .floatingopendark:
@@ -1067,6 +1100,16 @@ enum UIScenarios {
         app.layout.showLeftPanel = true
       case .sitesettings, .importsheet, .renamemodal:
         app.commandSystem?.env.modals.dismiss()
+      case .importoptions, .importoptionsdark, .importoptionschrome:
+        guard let importer = app.commandSystem?.importer else { break }
+        importer.currentFlow?.showOptions = false
+        importer.dismiss()
+        if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
+        UIScenarios.importLocatorBefore = nil
+        if let home = UIScenarios.importHome { try? FileManager.default.removeItem(at: home) }
+        UIScenarios.importHome = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
       case .lockedurl:

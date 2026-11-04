@@ -23,9 +23,10 @@ public struct PrefSectionHeader: View {
   }
 }
 
-/// Old `ToggleView(alignment: .fillSpace, titleSide: .left, smallToggle: true)`: icon + title (+ subtitle), switch on
-/// the right at 0.8 scale. `disabled` is the old `disabled:` argument (the switch shows `disabledValue` in grey); a
-/// `.disabled(_:)` modifier on the row greys it but keeps the accent.
+/// Old `ToggleView(alignment: .fillSpace, titleSide: .left, smallToggle: true)`: icon + title (+ subtitle), a small
+/// switch on the right, centred on the title's line. The subtitle starts under the title, in Settings' smaller grey.
+/// `disabled` is the old `disabled:` argument (the switch shows `disabledValue` in grey); a `.disabled(_:)` modifier on
+/// the row greys it but keeps the accent.
 public struct PrefToggleRow: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -36,7 +37,7 @@ public struct PrefToggleRow: View {
   public var subtitle: String?
   public var disabled = false
   public var disabledValue = false
-  /// Small grey label after the title (e.g. "Not available in this build").
+  /// Grey label after the title, on its baseline (e.g. a count, or "Not available in this build").
   public var note: String?
   @Binding public var isOn: Bool
 
@@ -53,38 +54,56 @@ public struct PrefToggleRow: View {
   }
 
   public var body: some View {
-    HStack(alignment: .top, spacing: 10) {
+    HStack(alignment: .prefToggleTitle, spacing: 12) {
       VStack(alignment: .leading, spacing: 3) {
-        HStack {
+        HStack(alignment: .firstTextBaseline) {
           if let icon {
             IconGlyph(icon: .symbol(icon), size: nil)
               .frame(width: 15, alignment: .leading)
               .rotationEffect(iconRotation)
           }
           Text(title)
+            .font(SettingsMetrics.titleFont)
             .foregroundColor(.primary)
-            .fontWeight(.regular)
           if let note {
-            Text(note).font(.caption).foregroundColor(.secondary)
+            Text(note)
+              .font(SettingsMetrics.titleFont)
+              .foregroundColor(SettingsMetrics.secondaryText)
           }
         }
+        .alignmentGuide(.prefToggleTitle) { $0[VerticalAlignment.center] }
         if let subtitle, !subtitle.isEmpty {
           Text(subtitle)
-            .foregroundColor(.secondary)
-            .padding(.leading, 23)
+            .font(SettingsMetrics.subtitleFont)
+            .foregroundColor(SettingsMetrics.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, icon == nil ? 0 : 23)
         }
       }
-      Spacer()
+      // All the width left of the switch (with a Spacer, a subtitle could wrap at half of it).
+      .frame(maxWidth: .infinity, alignment: .leading)
       Toggle(isOn: Binding(get: { disabled ? disabledValue : isOn }, set: { isOn = $0 })) {}
         .toggleStyle(.switch)
+        .controlSize(.small)
+        .labelsHidden()
         .accentColor(disabled ? .secondary : theme.accent)
         .tint(disabled ? .secondary : theme.accent)
-        .scaleEffect(0.8, anchor: .trailing)
         .disabled(disabled)
+        .alignmentGuide(.prefToggleTitle) { $0[VerticalAlignment.center] }
+        .accessibilityLabel(title)
         .accessibilityIdentifier("preferences.toggle.\(title)")
         .e2eFrame("preferences.toggle.\(title)")
     }
   }
+}
+
+private extension VerticalAlignment {
+  /// The middle of a `PrefToggleRow`'s title line, where its switch sits.
+  enum PrefToggleTitle: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+  }
+
+  static let prefToggleTitle = VerticalAlignment(PrefToggleTitle.self)
 }
 
 /// Icon + title / subtitle of a picker row: the icon sits on the title's first baseline, 15 pt wide.
