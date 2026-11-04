@@ -242,18 +242,23 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   /// Synchronous shutdown for `applicationWillTerminate` (pumps Chromium until browsers are closed).
   func shutdownNow() { core.shutdown() }
 
+  /// A private page's id goes to the engine as "<parent>/<id>" when its parent is an isolated profile (the engine's
+  /// `dew::OffTheRecordParentID`), so every engine call keeps taking one profile id.
   static func coreProfile(_ p: ProfileKind) -> (DewProfileKind, String?) {
     switch p {
     case .shared: return (.shared, nil)
     case .isolated(let id): return (.isolated, id)
-    case .incognito(let id): return (.incognito, id)
+    case .incognito(let id, let parent): return (.incognito, parent.map { "\($0)/\(id)" } ?? id)
     }
   }
 
   static func profileKind(_ kind: DewProfileKind, _ id: String?) -> ProfileKind {
     switch kind {
     case .isolated: return .isolated(id: id ?? "default")
-    case .incognito: return .incognito(id: id ?? "default")
+    case .incognito:
+      let id = id ?? "default"
+      guard let slash = id.firstIndex(of: "/") else { return .incognito(id: id) }
+      return .incognito(id: String(id[id.index(after: slash)...]), parent: String(id[..<slash]))
     default: return .shared
     }
   }

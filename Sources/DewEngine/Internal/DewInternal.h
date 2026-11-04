@@ -66,6 +66,18 @@ struct PageDiscardExports {
   bool (*loadIfNecessary)(int browserID) = nullptr;
 };
 const PageDiscardExports& PageDiscard();
+// Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
+// (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
+// is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.
+bool OffTheRecordOfProfileSupported();
+// The name of a private page's context's cache_path, in its profile's folder (`kOffTheRecordFolderPrefix` + serial).
+extern NSString* const kOffTheRecordFolderPrefix;
+// A context's cache_path is an off-the-record profile's: empty (a child of the initial profile), or a private page's
+// in its profile's folder (patch 0010).
+bool IsOffTheRecordCachePath(const CefString& path);
+// A private page's profile id is "<parent>/<page id>" when its workspace is on an isolated profile (`CEFBrowserEngine.
+// coreProfile`): that parent's id, nil for a child of the shared profile.
+NSString* _Nullable OffTheRecordParentID(NSString* _Nullable profileID);
 // A browser whose request context is off the record (a private page's, or one Chrome created in it): the engine log
 // leaves out its URLs, origins, console text and downloads' files (DewClient.mm).
 bool IsOffTheRecord(DewBrowser* _Nullable b, CefRefPtr<CefBrowser> browser);
@@ -219,6 +231,12 @@ void DewForgetProfileExtensionStates(void);
                                     profileID:(NSString* _Nullable* _Nonnull)profileID;
 /// Chrome-created browsers of this isolated profile are closed while its extension sync runs (welcome tabs).
 - (BOOL)isIsolatedProfileSyncQuiet:(NSString*)profileID;
+/// An extension opened on a private page whose workspace is on this isolated profile: its copy there is allowed in
+/// incognito (Chrome reloads it), as `-allowExtensionInIncognito:` does in the shared profile; `changed` NO when there
+/// was nothing to do.
+- (void)allowExtensionInIncognito:(NSString*)identifier
+                inIsolatedProfile:(NSString*)profileID
+                       completion:(void (^)(BOOL changed))completion;
 /// Web Store install approved in an isolated profile: install it into the shared profile too (queued).
 - (void)mirrorWebStoreInstallToSharedProfile:(NSString*)identifier
                                     manifest:(NSString*)manifest

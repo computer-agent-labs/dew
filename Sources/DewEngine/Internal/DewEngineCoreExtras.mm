@@ -45,7 +45,7 @@ DewMediaKinds DeviceKind(cef_content_setting_types_t type) {
 }
 
 bool IsOffTheRecordContext(CefRefPtr<CefRequestContext> context) {
-  return !context->IsGlobal() && context->GetCachePath().empty();
+  return !context->IsGlobal() && dew::IsOffTheRecordCachePath(context->GetCachePath());
 }
 
 // Camera / microphone settings changed by the app (Website settings), per profile and site (`MediaRevisionKey`): a

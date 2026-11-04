@@ -1003,7 +1003,8 @@ public final class BrowserActions {
   /// isn't any more (`ownProfile` is ignored meanwhile).
   public func editWorkspace(_ ws: Workspace, title: String? = nil, icon: String? = nil, iconURL: URL?? = nil,
                             ownProfile: Bool? = nil, isPrivate: Bool? = nil, userInitiated: Bool = true) {
-    let profileBefore = ws.persistentProfile
+    guard !ws.isQuick else { return }
+    let profileBefore = ws.persistentProfile, parentBefore = ws.privateParentID
     let wasPrivate = ws.isPrivate
     if let title { ws.title = title }
     if let icon { ws.icon = icon }
@@ -1012,21 +1013,24 @@ public final class BrowserActions {
     if ws.isPrivate && !wasPrivate { pagesTurnedPrivate(ws.tabs) }
     if let ownProfile, !ws.isPrivate { ws.profileID = ownProfile ? (ws.profileID ?? ws.id) : nil }
     if userInitiated { ws.closesWhenEmpty = false }
-    workspaceProfileChanged(ws, from: profileBefore)
+    workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
     onWorkspaceEdited?(ws)
   }
 
   /// Puts a workspace on a profile (nil or `BrowserProfile.personalID`: Personal). Its open pages move to it at once; an
   /// incognito workspace goes there when Incognito is turned off.
   public func setProfile(_ profileID: UUID?, for ws: Workspace) {
-    let profileBefore = ws.persistentProfile
+    guard !ws.isQuick else { return }
+    let profileBefore = ws.persistentProfile, parentBefore = ws.privateParentID
     ws.profileID = profileID
-    workspaceProfileChanged(ws, from: profileBefore)
+    workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
     onWorkspaceEdited?(ws)
   }
 
-  private func workspaceProfileChanged(_ ws: Workspace, from profileBefore: ProfileKind?) {
-    guard ws.persistentProfile != profileBefore else { return }
+  /// `parentBefore`: its private pages' parent before (`Workspace.privateParentID`); a private workspace moved to
+  /// another profile moves its pages too.
+  private func workspaceProfileChanged(_ ws: Workspace, from profileBefore: ProfileKind?, parent parentBefore: String?) {
+    guard ws.persistentProfile != profileBefore || (ws.isPrivate && ws.privateParentID != parentBefore) else { return }
     // The workspace shows another set of applets: an open one gives the main pane back to its page.
     if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
     fx.workspaceProfileDidChange(ws)

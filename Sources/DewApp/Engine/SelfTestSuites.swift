@@ -3118,8 +3118,9 @@ extension SelfTestRunner {
 
   /// A workspace with separate cookies gets the extensions active there: the probe (unpacked) and uBlock Origin Lite
   /// (Web Store, network) are installed into its isolated profile when the profile loads, the probe's content script
-  /// runs in its pages, its popup runs in that profile, Chrome-created tabs carry that profile, a scope change
-  /// disables the copy, and uninstalling from the shared profile removes it.
+  /// runs in its pages, its popup runs in that profile, Chrome-created tabs carry that profile, a private page on the
+  /// profile runs the profile's copy (patch 0010), a scope change disables the copy, and uninstalling from the shared
+  /// profile removes it.
   func suiteIsolatedExtensions() async {
     let ext = engine.extensions
     let profileID = UUID().uuidString  // a workspace id
@@ -3194,6 +3195,42 @@ extension SelfTestRunner {
     }
     check("isoext-popup-in-tab-profile", popupProfile == "\(ProfileKind.isolated(id: profileID))" && popupReached == "true",
           "popup profile=\(popupProfile) storage write seen by the isolated tab=\(popupReached)")
+
+    // 3b. A private page of a workspace on this profile is an off-the-record child of it (Chromium patch 0010), as
+    //     Chrome's incognito is a profile's: the profile's own copy of the probe runs there once opened on the page
+    //     (allowed in incognito in that profile, the page loaded again), and its popup runs in that profile and acts on
+    //     the page. Without the patch the page is a child of the shared profile: not checked.
+    if DewEngineBootstrap.diagnostics(engine)["offTheRecordOfProfile"] as? Bool == true {
+      let privateProfile = ProfileKind.incognito(id: UUID().uuidString, parent: profileID)
+      let pp = harness.newTab(url: fixture("basic.html?isoprivate=1"), profile: privateProfile, select: false)
+      _ = await waitLoaded(pp.handle)
+      await sleepSeconds(1.5)
+      let csBefore = await eval(pp.handle, "document.documentElement.getAttribute('data-dewprobe')") ?? "nil"
+      let t1 = Date()
+      let popup = try? await ext.openAction(probeID, for: pp.handle, presentation: .hosted)
+      let cs = await evalWait(pp.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 15)
+      var privatePopupProfile = "nil", seen = "nil"
+      if let p = popup {
+        let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        pw.isReleasedWhenClosed = false
+        p.view.frame = pw.contentView!.bounds
+        pw.contentView!.addSubview(p.view)
+        pw.orderFront(nil)
+        p.setVisible(true)
+        privatePopupProfile = "\(p.profile)"
+        seen = await evalWait(pp.handle, "!!document.documentElement.getAttribute('data-dewprobe-popup')", equals: "true", timeout: 10) ?? "nil"
+        p.close(force: true)
+        pw.orderOut(nil)
+      }
+      check("isoext-private-page-is-the-profiles",
+            pp.handle.profile == privateProfile && csBefore == "null" && cs == "\"cs-ran\""
+              && privatePopupProfile == "\(ProfileKind.isolated(id: profileID))" && seen == "true",
+            "page=\(pp.handle.profile) cs before=\(csBefore) after=\(cs ?? "nil") in \(Int(Date().timeIntervalSince(t1) * 1000)) ms "
+              + "popup profile=\(privatePopupProfile) popup acted on the page=\(seen)")
+      pp.handle.close(force: true)
+    } else {
+      notes.append("isoext: engine without Chromium patch 0010: a private page on the profile isn't checked")
+    }
 
     // 5. Scope change: only the probe stays active in the workspace → the store copy is disabled, not removed.
     if let storeID {
@@ -3551,7 +3588,9 @@ extension SelfTestRunner {
     actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
     let h5 = await shown()
     let c5 = h5 != nil ? await documentCookie(h5!) : ""
-    check("toggle-incognito-private-page", h5?.profile == .incognito(id: tab.id.uuidString) && !c5.contains(sharedCookie) && !c5.contains(isolatedCookie)
+    // Off the record of the workspace's own profile (kept while private), with none of its cookies.
+    check("toggle-incognito-private-page", h5?.profile == .incognito(id: tab.id.uuidString, parent: ws.id.uuidString)
+            && !c5.contains(sharedCookie) && !c5.contains(isolatedCookie)
             && incognitoContextCount() == contextsBefore + 1,
           "profile=\(h5.map { "\($0.profile)" } ?? "nil") cookie=\(c5) contexts=\(incognitoContextCount())")
 

@@ -57,6 +57,29 @@ bool DownloadDangerSupported() {
   return DangerExports().guid && DangerExports().dangerType && DangerExports().keep && DangerExports().info;
 }
 
+bool OffTheRecordOfProfileSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    auto fn = handle ? (bool (*)())dlsym(handle, "dew_off_the_record_of_profile_supported") : nullptr;
+    return fn && fn();
+  }();
+  return supported;
+}
+
+NSString* const kOffTheRecordFolderPrefix = @"OffTheRecord-";
+
+bool IsOffTheRecordCachePath(const CefString& path) {
+  if (path.empty()) {
+    return true;
+  }
+  return [ToNS(path).lastPathComponent hasPrefix:kOffTheRecordFolderPrefix];
+}
+
+NSString* _Nullable OffTheRecordParentID(NSString* _Nullable profileID) {
+  NSRange slash = [profileID rangeOfString:@"/"];
+  return slash.location == NSNotFound || slash.location == 0 ? nil : [profileID substringToIndex:slash.location];
+}
+
 const PageDiscardExports& PageDiscard() {
   static const PageDiscardExports exports = [] {
     PageDiscardExports e;

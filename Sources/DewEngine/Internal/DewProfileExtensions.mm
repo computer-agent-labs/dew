@@ -673,6 +673,41 @@ static BOOL StoreResultMayInstall(NSString* result) {
 
 // MARK: Mirror install into the shared profile
 
+- (void)allowExtensionInIncognito:(NSString*)identifier
+                inIsolatedProfile:(NSString*)profileID
+                       completion:(void (^)(BOOL changed))completion {
+  if (getenv("DEW_ENGINE_NO_INCOGNITO_EXTENSIONS")) {
+    completion(NO);
+    return;
+  }
+  // One script: allowed already, or not changeable → nothing; else allow it and wait for Chrome's reload (≤ 5 s).
+  NSString* script = [NSString
+      stringWithFormat:@"(async () => { const id = %@; const find = async () => (await chrome.developerPrivate.getExtensionsInfo("
+                        "{includeDisabled: true, includeTerminated: true})).find(i => i.id === id); const i = await find(); "
+                        "if (!i || !i.incognitoAccess || !i.incognitoAccess.isEnabled || i.incognitoAccess.isActive) return 'unchanged'; "
+                        "await chrome.developerPrivate.updateExtensionConfiguration({extensionId: id, incognitoAccess: true}); "
+                        "const t0 = Date.now(); let back = false; do { await new Promise(r => setTimeout(r, 100)); "
+                        "const j = await find(); back = !!j && j.state === 'ENABLED'; } while (!back && Date.now() - t0 < 5000); "
+                        "return 'reloaded in ' + (Date.now() - t0) + ' ms' + (back ? '' : ', not back'); })()",
+                       DewJSONStringLiteral(identifier)];
+  [self withIsolatedManager:profileID
+                      block:^(DewBrowser* _Nullable page) {
+                        if (!page) {
+                          completion(NO);
+                          return;
+                        }
+                        Eval(page, script, NO, ^(id value, NSString* error) {
+                          NSString* result = [value isKindOfClass:NSString.class] ? value : nil;
+                          BOOL changed = result && ![result isEqualToString:@"unchanged"];
+                          if (changed || error) {
+                            Log("extensions: %s allowed in incognito in isolated profile %s (opened on a private page): %s%s",
+                                identifier.UTF8String, profileID.UTF8String, result.UTF8String ?: "", error.UTF8String ?: "");
+                          }
+                          completion(changed);
+                        });
+                      }];
+}
+
 - (void)mirrorWebStoreInstallToSharedProfile:(NSString*)identifier
                                     manifest:(NSString*)manifest
                                         name:(NSString*)name

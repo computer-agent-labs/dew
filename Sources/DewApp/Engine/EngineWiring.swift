@@ -126,8 +126,11 @@ enum EngineWiring {
 
   /// The open account's profiles (its folder's name), switched in place at an account switch
   /// (`BrowserEngine.closeAccountProfiles` and `openProfiles(ofAccount:)`). The engine self-test `accounts` uses two of its own.
+  /// The engine harness opens no account's data (`main.swift`): `--account-data` there puts any suite on account A's
+  /// profiles instead, as the app's are with account data (`run-selftest.sh profiles <out> --account-data`).
   static func accountProfile(_ options: LaunchOptions) -> String? {
     if let folder = options.accountDirectory { return folder.lastPathComponent }
+    if options.engineHarness, options.accountData == true { return SelfTestAccounts.folderA }
     if options.engineHarness, case let .some(.some(suite)) = options.passthroughSwitches["engine-selftest"],
        suite.split(separator: ",").contains("accounts") {
       return SelfTestAccounts.folderA

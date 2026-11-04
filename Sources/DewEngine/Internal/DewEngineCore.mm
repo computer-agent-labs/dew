@@ -701,7 +701,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   CefString(&cs.root_cache_path) = dew::ToStd(root);
   if (settings.accountProfile) {
     // Each account has profiles of its own (`requestContextForKind:`): Chromium's global profile is never a page's and
-    // keeps nothing on disk (it would be every account's). Private pages are off-the-record children of `Default`.
+    // keeps nothing on disk (it would be every account's). Private pages are off-the-record children of the account's
+    // shared profile with patch 0010, of `Default` without it.
   } else {
     CefString(&cs.cache_path) = dew::ToStd([root stringByAppendingPathComponent:@"Default"]);
   }
@@ -851,6 +852,9 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     return NO;  // off the record: its pages close with the switch
   }
   NSString* name = dew::ToNS(path).lastPathComponent;
+  if (dew::IsOffTheRecordCachePath(path)) {
+    name = dew::ToNS(path).stringByDeletingLastPathComponent.lastPathComponent;  // a private page's: its profile's
+  }
   return ![name isEqualToString:_accountProfile] && ![name hasPrefix:[_accountProfile stringByAppendingString:@"."]];
 }
 
@@ -889,11 +893,30 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
       if (it != _incognitoContexts.end()) {
         return it->second.context;
       }
-      // Empty cache_path: CEF creates a new off-the-record Chrome profile for this context alone
-      // (ChromeBrowserContext::ProfileCreated → Profile::OTRProfileID::CreateUniqueForCEF, parent = the shared
-      // profile): its own storage partition, network context and cookie jar; destroyed with the context.
+      // CEF creates a new off-the-record Chrome profile for this context alone (ChromeBrowserContext::ProfileCreated →
+      // Profile::OTRProfileID::CreateUniqueForCEF): its own storage partition, network context and cookie jar;
+      // destroyed with the context. Its parent is its workspace's profile, whose extensions (allowed in incognito) run
+      // on it, as Chrome's incognito is a profile's: an isolated one (`profileID` "<parent>/<page>") or the shared one,
+      // the open account's with account data. Patch 0010 takes the parent from a cache_path in its folder (nothing is
+      // written there; the serial keeps a page closed and reopened apart from its last context). Without the patch,
+      // and for the shared profile without account data, the parent is the global profile (empty cache_path;
+      // `Default`, whoever's account is open).
       NSString* readyKey = [NSString stringWithFormat:@"%@#%ld", DewProfileContextKey(kind, profileID), (long)++_incognitoSerial];
       CefRequestContextSettings rs;
+      NSString* parent = dew::OffTheRecordParentID(profileID);
+      if ((parent || _accountProfile) && dew::OffTheRecordOfProfileSupported()) {
+        // The parent's context is made first: CEF's keep-alive on it, not the private page's load, keeps it loaded.
+        NSString* folder;
+        if (parent) {
+          [self requestContextForKind:DewProfileKindIsolated profileID:parent];
+          folder = [[self resolvedRoot] stringByAppendingPathComponent:[self isolatedProfileFolderName:parent]];
+        } else {
+          [self accountContext];
+          folder = [self sharedProfilePath];
+        }
+        NSString* name = [NSString stringWithFormat:@"%@%ld", dew::kOffTheRecordFolderPrefix, (long)_incognitoSerial];
+        CefString(&rs.cache_path) = dew::ToStd([folder stringByAppendingPathComponent:name]);
+      }
       CefRefPtr<CefRequestContext> ctx = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(readyKey));
       _incognitoContexts[key] = IncognitoContext{ctx, readyKey};
       _incognitoCreated++;
@@ -1284,7 +1307,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
       return DewProfileKindIncognito;
     }
   }
-  if (path.empty()) {
+  if (dew::IsOffTheRecordCachePath(path)) {
     // Off the record but not one of ours (never expected: Chrome creates tabs in the context of the page / extension
     // that asked): track it so it is released with its browsers like the others.
     NSString* adopted = [NSString stringWithFormat:@"adopted-%ld", (long)++_incognitoSerial];
@@ -2486,6 +2509,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"incognitoContexts" : @(_incognitoContexts.size()),
     @"incognitoContextsCreated" : @(_incognitoCreated),
     @"incognitoContextsReleased" : @(_incognitoReleased),
+    @"offTheRecordOfProfile" : @(dew::OffTheRecordOfProfileSupported()),
   };
 }
 

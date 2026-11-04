@@ -146,7 +146,7 @@ bool IsOffTheRecord(DewBrowser* b, CefRefPtr<CefBrowser> browser) {
   }
   CefRefPtr<CefBrowserHost> host = browser ? browser->GetHost() : nullptr;
   CefRefPtr<CefRequestContext> context = host ? host->GetRequestContext() : nullptr;
-  return context && !context->IsGlobal() && context->GetCachePath().empty();
+  return context && !context->IsGlobal() && IsOffTheRecordCachePath(context->GetCachePath());
 }
 
 // `s` as the log shows it: "(private)" for an off-the-record browser.

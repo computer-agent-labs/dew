@@ -276,10 +276,18 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     return library.currentWorkspace !== self && !library.isShownInOtherWindow(self)
   }
 
-  /// Chromium profile for a page of this workspace: private → an off-the-record context of the page's own;
-  /// otherwise its profile's (Personal: the shared one).
+  /// Chromium profile for a page of this workspace: private → an off-the-record context of
+  /// the page's own, a child of the workspace's profile (its
+  /// extensions); otherwise its profile's (Personal: the shared one).
   public func profileKind(forPage tabID: UUID) -> ProfileKind {
-    persistentProfile ?? .incognito(id: tabID.uuidString)
+    persistentProfile ?? .incognito(id: tabID.uuidString, parent: privateParentID)
+  }
+
+  /// The profile a private page is an off-the-record child of: the workspace's profile's isolated id, nil for the shared
+  /// one (Personal). Only private pages use it.
+  public var privateParentID: String? {
+    guard case .isolated(let id) = BrowserProfile.engineProfile(for: profileID) else { return nil }
+    return id
   }
 
   /// The workspace's persistent Chromium profile, its profile's; nil when private (nothing is kept on disk, every page

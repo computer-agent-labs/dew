@@ -572,6 +572,9 @@ NSString* DewLoadUnpackedScript(NSString* path) {
                           forTab:(DewBrowser*)tab
                       completion:(void (^)(DewBrowser*, NSString*))completion {
   __weak DewEngineCore* weakSelf = self;
+  // A private page of a workspace on an isolated profile is an off-the-record child of that profile (patch 0010).
+  NSString* privateParent =
+      tab.profileKind == DewProfileKindIncognito && OffTheRecordOfProfileSupported() ? OffTheRecordParentID(tab.profileIdentifier) : nil;
   void (^open)(void) = ^{
     DewEngineCore* s = weakSelf;
     DewExtensionInfo* e = [s extensionWithIdentifier:identifier];
@@ -592,12 +595,12 @@ NSString* DewLoadUnpackedScript(NSString* path) {
     NSString* path = [e.popupPath hasPrefix:@"/"] ? [e.popupPath substringFromIndex:1] : e.popupPath;
     NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"chrome-extension://%@/%@", identifier, path]];
     // The popup runs in the tab's profile: a workspace with separate cookies has its own copy of the extension
-    // (installed by the extension sync) with its own state and login. A private page's popup runs in the shared
-    // profile, as Chrome runs a ("spanning") extension's pages for an incognito window: the extension is allowed in
-    // incognito (just now if it wasn't, below), so its APIs see the private page (the shim's "current window" is that
-    // page's window).
-    DewProfileKind kind = tab.profileKind == DewProfileKindIsolated ? DewProfileKindIsolated : DewProfileKindShared;
-    NSString* profileID = kind == DewProfileKindIsolated ? tab.profileIdentifier : nil;
+    // (installed by the extension sync) with its own state and login. A private page's popup runs in its parent
+    // profile (its workspace's: an isolated one, else the shared one), as Chrome runs a ("spanning") extension's pages
+    // for an incognito window: the extension is allowed in incognito (just now if it wasn't, below), so its APIs see
+    // the private page (the shim's "current window" is that page's window).
+    DewProfileKind kind = tab.profileKind == DewProfileKindIsolated || privateParent ? DewProfileKindIsolated : DewProfileKindShared;
+    NSString* profileID = tab.profileKind == DewProfileKindIsolated ? tab.profileIdentifier : privateParent;
     DewBrowser* popup = [[DewBrowser alloc] initWithEngine:s
                                              profileKind:kind
                                                profileID:profileID
@@ -633,13 +636,17 @@ NSString* DewLoadUnpackedScript(NSString* path) {
       open();
       return;
     }
-    [weakSelf allowExtensionInIncognito:identifier
-                             completion:^(BOOL changed) {
-                               if (changed && !tab.isClosed) {
-                                 [tab reloadIgnoringCache:NO];
-                               }
-                               open();
-                             }];
+    void (^allowed)(BOOL) = ^(BOOL changed) {
+      if (changed && !tab.isClosed) {
+        [tab reloadIgnoringCache:NO];
+      }
+      open();
+    };
+    if (privateParent) {
+      [weakSelf allowExtensionInIncognito:identifier inIsolatedProfile:privateParent completion:allowed];
+    } else {
+      [weakSelf allowExtensionInIncognito:identifier completion:allowed];
+    }
   };
   if ([self extensionWithIdentifier:identifier]) {
     start();

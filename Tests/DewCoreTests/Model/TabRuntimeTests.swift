@@ -2294,6 +2294,26 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(effects.profileChanges.count, 3, "separate cookies while private: same (private) profile")
   }
 
+  func testAPrivatePageIsOffTheRecordOfItsWorkspacesProfileAndMovesWithIt() {
+    let work = actions.createProfile(name: "Work")
+    actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
+    let shown = openTab("https://shown.com")
+    runtime.setVisibleTabs([shown])
+    XCTAssertEqual(mock(shown).profile, .incognito(id: shown.id.uuidString), "on Personal: off the record of the shared profile")
+
+    let before = effects.profileChanges.count
+    actions.setProfile(work.id, for: ws)
+    XCTAssertEqual(effects.profileChanges.count, before + 1, "a private workspace put on another profile moves its pages")
+    XCTAssertEqual(runtime.workspaceProfileDidChange(ws).map(\.id), [shown.id])
+    XCTAssertEqual(mock(shown).profile, .incognito(id: shown.id.uuidString, parent: work.id.uuidString),
+                   "off the record of the workspace's profile, as Chrome's incognito is a profile's")
+    XCTAssertEqual(runtime.workspaceProfileDidChange(ws), [], "nothing left to move")
+    actions.setProfile(work.id, for: ws)
+    XCTAssertEqual(effects.profileChanges.count, before + 1, "the same profile again moves nothing")
+    XCTAssertFalse(ProfileKind.incognito(id: "a", parent: "w").isSameJar(as: .incognito(id: "a")))
+    XCTAssertTrue(ProfileKind.incognito(id: "a", parent: "w").isSameJar(as: .incognito(id: "b", parent: "w")), "popups share their opener's")
+  }
+
   func testPrivatePopupChildrenAreNotMovedWithinThePrivateWorkspace() async {
     actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
     let source = openTab("https://a.com")

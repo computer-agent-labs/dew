@@ -39,23 +39,26 @@ public enum ProfileKind: Hashable, Sendable {
   case isolated(id: String)
   /// Off-the-record context of its own, keyed by an id (a private workspace's page: its tab id). Nothing is written to
   /// disk and two ids never share cookies or storage.
-  /// Pages it opens (popups, `window.open`, new tabs) stay in it; it is released when its last browser closes. The
-  /// shared profile's extensions run in it (they are allowed in incognito).
-  case incognito(id: String)
+  /// Pages it opens (popups, `window.open`, new tabs) stay in it; it is released when its last browser closes. It is
+  /// an off-the-record child of its workspace's profile, as Chrome's incognito is of a Chrome profile: `parent` is that
+  /// profile's isolated id, nil for the shared one. The parent's extensions run in it (those allowed in incognito).
+  /// An engine without Chromium patch 0010 makes every private page a child of the shared profile.
+  case incognito(id: String, parent: String? = nil)
 
   public var isIncognito: Bool {
     if case .incognito = self { return true }
     return false
   }
 
-  /// Same cookie jar as far as a workspace is concerned: the same persistent profile, or both off the record (a
-  /// private page and the popups it opened share one context; a page's workspace can't tell them apart). A page whose
-  /// browser isn't `isSameJar` as its workspace's profile is recreated there (Separate Profiles / Incognito toggled).
+  /// Same cookie jar as far as a workspace is concerned: the same persistent profile, or both off the record of the
+  /// same profile (a private page and the popups it opened share one context; a page's workspace can't tell them
+  /// apart). A page whose browser isn't `isSameJar` as its workspace's profile is recreated there (Separate Profiles /
+  /// Incognito toggled, or a private workspace moved to another profile).
   public func isSameJar(as other: ProfileKind) -> Bool {
     switch (self, other) {
     case (.shared, .shared): return true
     case (.isolated(let a), .isolated(let b)): return a == b
-    case (.incognito, .incognito): return true
+    case (.incognito(_, let a), .incognito(_, let b)): return a == b
     default: return false
     }
   }

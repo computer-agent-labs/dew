@@ -1856,7 +1856,7 @@ public final class TabRuntime {
       } else if let owner = onProfile.max(by: { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }) {
         workspace = owner
       }
-    case .incognito(let id):
+    case .incognito(let id, _):
       let uuid = UUID(uuidString: id)
       let closedFrom = uuid.flatMap { uuid in actions.recentlyClosed.first { $0.id == uuid }?.privateWorkspaceID }
       let open = library.workspaces.filter { $0.isPrivate && $0.archivedTimestamp == nil }
