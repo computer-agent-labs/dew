@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import Observation
@@ -99,6 +100,16 @@ public final class SyncService {
   @ObservationIgnored private var started = false
   /// The account behind a token, from the account's last `GET /v1/me` (when its profile doesn't have it).
   @ObservationIgnored private var refreshedUser: (token: String, id: UUID)?
+  /// Seconds since the last key press anywhere (a prompt the user didn't ask for waits until typing stops).
+  @ObservationIgnored public var secondsSinceLastKey: () -> TimeInterval = {
+    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+  }
+  /// How long the join question waits for typing to stop, and how often it looks.
+  nonisolated static let quietKeyboard: TimeInterval = 2
+  @ObservationIgnored public var quietPoll: Duration = .seconds(1)
+  /// The join question this service presented, and its wait for a quiet moment.
+  @ObservationIgnored private var joinModal: Modal?
+  @ObservationIgnored private var joinWait: Task<Void, Never>?
 
   public init(backend: DewBackend, defaults: UserDefaults, modals: ModalCenter?) {
     self.backend = backend
@@ -244,7 +255,87 @@ public final class SyncService {
       backend?.toast?("Sync is off", "Pick what to sync in Settings › Account.", "icloud.slash", false)
       return
     }
+    // A join waits for its answer: the question again (once answered, the sync it started goes on).
+    if live.awaitsJoinAnswer, let question = live.joinQuestion {
+      presentJoinQuestion(question)
+      return
+    }
+    // Waiting for the session of an account another Mac reset: asked now, whatever it has.
+    live.askWhileWaiting()
     await live.syncNow()
+  }
+
+  // MARK: Joining with a session of this Mac's own
+
+  public static let joinTitle = "Combine this Mac with your account?"
+
+  /// "This Mac: 4 workspaces, 37 pages" and "Your account: 6 workspaces, 52 pages" on lines of their own ("Your account:
+  /// empty" for an account another Mac reset that has nothing yet), then what each answer does, kept short.
+  public static func joinMessage(_ question: LiveJoinQuestion) -> String {
+    func count(_ c: LiveJoinQuestion.Count) -> String {
+      if c == .init() { return "empty" }
+      return "\(c.workspaces) \(c.workspaces == 1 ? "workspace" : "workspaces"), \(c.pages) \(c.pages == 1 ? "page" : "pages")"
+    }
+    return "This Mac: \(count(question.mac))\nYour account: \(count(question.account))\n\n"
+      + "Combine: keep both.\n"
+      + "Use your account's session: this Mac's workspaces and pages are replaced with the ones saved in your account."
+  }
+
+  /// Live sync's join question (`LiveSyncService.asksJoin`): shown when no other modal is up and typing has stopped
+  /// (a prompt the user didn't ask for never takes a keystroke); nil takes it away. Esc closes it unanswered: nothing
+  /// goes up, and it's asked again at the next launch, account switch or "Sync now". A new question (the account was
+  /// reset meanwhile) takes the place of one on screen at once: its buttons answer only the question they show.
+  public func showJoinQuestion(_ question: LiveJoinQuestion?) {
+    joinWait?.cancel()
+    joinWait = nil
+    let joinIsUp = joinModal.map { modals?.modal == $0 } ?? false
+    guard let question else {
+      if joinIsUp { modals?.dismiss() }
+      joinModal = nil
+      return
+    }
+    if joinIsUp || isQuietMoment() { presentJoinQuestion(question); return }
+    let poll = quietPoll
+    // Until it's answered: the counts may change meanwhile (a sync while typing), and the question shown is the
+    // current one.
+    joinWait = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: poll) } catch { return }
+        guard let self, let live = self.live, live.awaitsJoinAnswer, let current = live.joinQuestion else { return }
+        if self.isQuietMoment() {
+          self.joinWait = nil
+          self.presentJoinQuestion(current)
+          return
+        }
+      }
+    }
+  }
+
+  private func presentJoinQuestion(_ question: LiveJoinQuestion) {
+    joinWait?.cancel()
+    joinWait = nil
+    let answer = { [weak self] (choice: LiveJoinChoice) in
+      guard let self else { return }
+      if let joinModal = self.joinModal, self.modals?.modal == joinModal { self.modals?.dismiss() }
+      self.joinModal = nil
+      self.live?.answerJoin(choice, to: question)
+    }
+    let modal = Modal.sensitiveOperation(SensitiveOperation(
+      title: Self.joinTitle, message: Self.joinMessage(question), icon: .symbol("arrow.triangle.merge"),
+      // The second answer looks like Cancel (the secondary fill reads as disabled), without its Esc; so the dialog's own
+      // Cancel is given here (it adds one only when no button has that look). ⏎ is Combine, Esc is Cancel.
+      buttons: [
+        ModalButton(title: "Combine", style: .mainAction) { answer(.combine) },
+        ModalButton(title: "Use your account's session", style: .cancelAction, shortcutEnabled: false) { answer(.useAccount) },
+        ModalButton(title: "Cancel", style: .cancelAction) { [weak self] in self?.modals?.dismiss() },
+      ], large: true))
+    joinModal = modal
+    modals?.present(modal)
+  }
+
+  /// No modal (a sign-in, too, is left to finish) and no key pressed for `quietKeyboard` seconds.
+  func isQuietMoment() -> Bool {
+    modals?.modal == nil && secondsSinceLastKey() >= Self.quietKeyboard
   }
 
   // MARK: Live sync's results

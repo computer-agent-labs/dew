@@ -34,6 +34,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     get { lock.withLock { _offline } }
     set { lock.withLock { _offline = newValue } }
   }
+  /// The records API refuses the token (401), as for an expired session; `GET /v1/me` still answers.
+  var refusesRecords: Bool {
+    get { lock.withLock { _refusesRecords } }
+    set { lock.withLock { _refusesRecords = newValue } }
+  }
+  private var _refusesRecords = false
 
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
@@ -83,6 +89,10 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     let url = request.url!
     let method = request.httpMethod ?? "GET"
     if method == "POST", url.path == "/v1/sync/records", let beforePush { try await beforePush() }
+    if url.path == "/v1/sync/records", refusesRecords {
+      return (try! JSONSerialization.data(withJSONObject: ["error": ["code": "unauthorized", "message": "expired"]]),
+              HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil)!)
+    }
     let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
     func json(_ object: Any, _ status: Int = 200) -> (Data, HTTPURLResponse) {
       (try! JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
@@ -236,6 +246,8 @@ final class LiveMac {
   let server: FakeLiveServer
   var clock: Double
   var loaded: Set<UUID> = []
+  /// Set on every live sync this Mac makes (now and after a relaunch), before it runs.
+  var configureLive: ((LiveSyncService) -> Void)? { didSet { configureLive?(live) } }
 
   init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary()) async {
     self.deviceID = deviceID
@@ -273,6 +285,7 @@ final class LiveMac {
     live.cookieInterval = .seconds(3600)
     live.isLoaded = { [weak self] tab in self?.loaded.contains(tab.id) ?? false }
     live.now = { [weak self] in Date(timeIntervalSince1970: self?.clock ?? 0) }
+    configureLive?(live)
     return live
   }
 

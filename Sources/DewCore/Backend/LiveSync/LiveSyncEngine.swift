@@ -40,6 +40,11 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var joining = false
   /// The join started on a Mac that had no state for any account (a new Mac).
   public var joinedFresh = false
+  /// This Mac asked for "Reset account": the new epoch is its own, and it joins it at once (its session goes up again).
+  public var resetHere = false
+  /// Joining an epoch another Mac reset (since then, ms): nothing of this Mac's goes up while the account is empty, and
+  /// it asks once the account has a session (or after `LiveSyncService.resetWait`, or "Sync now").
+  public var afterReset: Double?
   /// The last sequence number pulled.
   public var cursor = 0
   public var base: [String: Base] = [:]

@@ -89,6 +89,9 @@ extension AppState {
       backend?.presentSignIn?()
       return
     }
+    // The epoch change that follows is this Mac's own: it joins the new epoch at once, while other Macs wait for its
+    // session before asking.
+    liveSync?.resettingAccount()
     Task { @MainActor [weak self] in
       do {
         try await backend.api.clearSync(token: token)
@@ -96,6 +99,7 @@ extension AppState {
         self?.showToast(ToastRequest(title: "Synced data deleted", subtitle: "Your pages on this Mac are unchanged.",
                                      icon: "icloud.slash", sentiment: .positive))
       } catch {
+        self?.liveSync?.resettingAccount(done: false)
         self?.showToast(ToastRequest(title: "Couldn't reset your account", subtitle: DewAPIError.from(error).errorDescription,
                                      icon: "exclamationmark.triangle.fill", sentiment: .negative))
       }

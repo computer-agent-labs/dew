@@ -248,6 +248,108 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expect(!live.isActive, "off again")
       }
 
+      s.test("join: a Mac with its own session asks before joining an account that has one; nothing goes up until Combine",
+             timeout: 120, requires: [.fixtures, .shellDriver]) { ctx in
+        try Self.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        // An account this profile never synced: its first sync is a join.
+        let email = "sync-join-\(UUID().uuidString.prefix(8).lowercased())@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        // How late a 0.1 s sleep wakes, five times (metrics: before, while asking, closed).
+        @MainActor func lateness(_ phase: String) async {
+          var latest = 0.0
+          for _ in 0..<5 {
+            let before = Date()
+            await ctx.sleep(0.1)
+            latest = max(latest, Date().timeIntervalSince(before) - 0.1)
+          }
+          ctx.metric("join.late_\(phase)_ms", latest * 1000)
+        }
+        await lateness("before")
+        let savedAutoSync = sync.autoSync, savedPoll = live.pollInterval, savedKeys = sync.secondsSinceLastKey
+        live.pollInterval = .seconds(1)
+        // The user's typing elsewhere doesn't hold the question back here.
+        sync.secondsSinceLastKey = { 60 }
+        sync.setAutoSync([], showNotification: false)
+        var made: [Workspace] = []
+        ctx.onCleanup {
+          if case .sensitiveOperation(let op) = env.modals.modal, op.title == SyncService.joinTitle { env.modals.dismiss() }
+          for ws in made where app.library.contains(ws) { app.library.removeFromWorkspaces(ws) }
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+          live.pollInterval = savedPoll
+          sync.secondsSinceLastKey = savedKeys
+        }
+
+        // This Mac's own workspace, and the account's session from another Mac.
+        let ws = Workspace(title: "Join E2E here", icon: "🧭")
+        app.library.insertIntoWorkspaces(ws, at: CreateWorkspaceUseCase.insertionIndex(in: app.library))
+        made.append(ws)
+        ws.addToTabs(BrowserTab(url: try ctx.fixture("/nav/a.html"), title: "Join here"))
+        let theirWS = UUID(), theirPage = UUID(), at = Date().timeIntervalSince1970 * 1000
+        func set(_ fields: [String: Any]) -> [String: Any] { fields.mapValues { [$0, at] } }
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "workspace", "id": theirWS.uuidString, "create": true, "set": set([
+            "title": "Join E2E there", "icon": "🛰️", "iconUrl": NSNull(), "profile": NSNull(), "autoClosing": false, "archived": NSNull(),
+            "order": (app.library.regularVisibleWorkspaces.last?.sortKey ?? 0) + 1024])],
+          ["collection": "page", "id": theirPage.uuidString, "create": true, "set": set([
+            "workspace": theirWS.uuidString, "parent": NSNull(), "order": 0, "url": try ctx.fixture("/nav/b.html").absoluteString,
+            "title": "Join there"])],
+        ]])
+        let deviceID = backend.config.deviceID
+        @MainActor func mine() async throws -> [JSONValue] {
+          let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return records.filter { $0["device"].string == deviceID }
+        }
+
+        sync.setAutoSync([.session], showNotification: false)
+        var question: SensitiveOperation?
+        try await ctx.waitUntil("the join asks", timeout: 15) {
+          if case .sensitiveOperation(let op) = env.modals.modal, op.title == SyncService.joinTitle { question = op }
+          return question != nil
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "join-question")
+        let op = try ctx.unwrap(question, "the question")
+        ctx.expectEqual(op.buttons.map(\.title), ["Combine", "Use your account's session", "Cancel"], "its two answers, and Cancel")
+        ctx.expect(op.message.contains("Your account: 1 workspace, 1 page"), "the account's counts", op.message)
+        ctx.expect(live.state.joining, "the join waits")
+        ctx.expect(app.library.workspace(withID: theirWS) == nil, "nothing of the account's applied yet")
+        // A few polls go by: nothing of this Mac's goes up.
+        await lateness("modal")
+        // Closed unanswered (Esc): still waiting, nothing goes up; "Sync now" shows it again.
+        env.modals.clickOut(keyboardShortcut: true)
+        ctx.expect(env.modals.modal == nil, "Esc closes it")
+        await lateness("closed")
+        await sync.syncNow()
+        try await ctx.waitUntil("Sync now shows it again", timeout: 10) {
+          if case .sensitiveOperation(let again) = env.modals.modal { return again.title == SyncService.joinTitle }
+          return false
+        }
+        let sentWhileAsking = try await mine().count
+        ctx.expectEqual(sentWhileAsking, 0, "nothing of this Mac's went up while it asks")
+
+        let combined = Date()
+        guard case .sensitiveOperation(let shown) = env.modals.modal else { try ctx.fail("the question isn't up") }
+        shown.buttons[0].action()
+        try await ctx.waitUntil("both sessions, here and on the server", timeout: 60) {
+          // Driven here, not by the poll's timer (a background app's timers may be held back).
+          await live.syncNow()
+          let ours = try await mine()
+          return app.library.workspace(withID: theirWS) != nil && ours.contains { $0["id"].string == ws.id.uuidString } && !live.state.joining
+        }
+        ctx.metric("join.combine_ms", Date().timeIntervalSince(combined) * 1000)
+        if let theirs = app.library.workspace(withID: theirWS) { made.append(theirs) }
+        ctx.expect(env.modals.modal == nil, "the question went away")
+        ctx.expectEqual(app.library.workspace(withID: theirWS)?.tabs.first?.title, "Join there", "the account's page")
+        sync.setAutoSync([], showNotification: false)
+      }
+
       s.test("cookies: a site's set reads back exactly as applied, and a page's cookies read the same each time (nothing is sent again)",
              requires: [.fixtures, .realEngine]) { ctx in
         try Self.refusePrivateRun(ctx)

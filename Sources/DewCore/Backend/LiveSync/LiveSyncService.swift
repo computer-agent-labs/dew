@@ -39,6 +39,28 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var isLoaded: (@MainActor (BrowserTab) -> Bool)?
   /// After the other Macs' changes went in (the app refreshes windows, timers, site settings, the history index).
   @ObservationIgnored public var didApply: (@MainActor (LiveSyncApplySummary) -> Void)?
+  /// Shows the join's question (`LiveJoinQuestion`), or takes it away (nil). Without it, a join combines.
+  @ObservationIgnored public var asksJoin: (@MainActor (LiveJoinQuestion?) -> Void)?
+  /// A join waits for `answerJoin` (this Mac and the account both have a session).
+  public private(set) var joinQuestion: LiveJoinQuestion?
+  /// The question is open and not answered yet (an answer's sync may still be on its way).
+  public var awaitsJoinAnswer: Bool { joinQuestion != nil && joinAnswer == nil }
+  /// Where "Use your account's session" backs up the database first (nil: next to it, in `Backups`).
+  @ObservationIgnored public var backupDirectory: URL?
+  /// The answer, for the join of this ledger and epoch only (another epoch's account asks again).
+  @ObservationIgnored private var joinAnswer: (ledger: ObjectIdentifier, epoch: Int?, choice: LiveJoinChoice)?
+  /// The question was shown on this object: the sync that follows doesn't show it again (a relaunch, an account switch
+  /// or "Sync now" does).
+  @ObservationIgnored private var joinAsked = false
+  /// After another Mac's "Reset account", how long this Mac waits for the account to have a session before it asks
+  /// anyway, with "Your account: empty" (the resetting Mac may never come back).
+  nonisolated static let resetWait: TimeInterval = 600
+  /// "Sync now" during that wait: ask now.
+  @ObservationIgnored private var askWhileEmpty = false
+  /// `resettingAccount` calls on this object (one during the first sync isn't taken for an old note).
+  @ObservationIgnored private var resetMarks = 0
+  /// Answers from the server (pulls and pushes) on this object: a note is only judged stale after one.
+  @ObservationIgnored private var serverAnswers = 0
 
   @ObservationIgnored public var urgentDelay: Duration = .seconds(1)
   @ObservationIgnored public var ambientDelay: Duration = .seconds(120)
@@ -127,9 +149,11 @@ public final class LiveSyncService: LiveSyncTap {
       // What changed while live sync was off (after a join that stopped half-way: once it's done).
       if self.ledger?.state.joining != true { self.noteEverything() }
       self.startPolling()
+      let marks = self.resetMarks, answers = self.serverAnswers
       // The server's sets first: a cookie read before them would look like this Mac's change, and win.
       await self.syncNow()
       guard self.isActive, self.accountID == id else { return }
+      if self.serverAnswers > answers { self.dropStaleResetNote(from: loaded.state, marks: marks) }
       self.startCookieChecks()
     }
   }
@@ -145,6 +169,14 @@ public final class LiveSyncService: LiveSyncTap {
     doorbell?.stop()
     doorbell = nil
     isDoorbellConnected = false
+    // Not answered: the join asks again when live sync next runs for this data.
+    joinAnswer = nil
+    joinAsked = false
+    askWhileEmpty = false
+    if joinQuestion != nil {
+      joinQuestion = nil
+      asksJoin?(nil)
+    }
     saveNow()
     if session?.liveTap === self { session?.liveTap = nil }
     ledger = nil
@@ -163,6 +195,7 @@ public final class LiveSyncService: LiveSyncTap {
     runAgain = false
     if isActive { deactivate() }
     cookies = nil
+    asksJoin = nil
     willRemoveTabs = nil
     willRemoveWorkspaces = nil
     isLoaded = nil
@@ -329,18 +362,27 @@ public final class LiveSyncService: LiveSyncTap {
       do {
         try await exchange(token: token, same: same)
       } catch is LiveEpochChanged {
-        // "Reset account" on another Mac: join the new epoch (the workspaces kept unsynced here stay so).
+        // "Reset account" on another Mac: join the new epoch (the workspaces kept unsynced here stay so). An answer
+        // given for the old epoch's account doesn't hold for the new one's: asked again.
+        joinAnswer = nil
+        joinAsked = false
         var fresh = LiveSyncState()
         fresh.detached = ledger.state.detached
+        // Another Mac's reset: this Mac's session doesn't go up into the emptied account; it waits for that Mac's and
+        // then asks. Its own reset: it goes up again at once.
+        if !ledger.state.resetHere { fresh.afterReset = nowMS }
         ledger.replace(with: fresh)
         try? await history?.markAllUnsynced()
         guard same() else { return }
         try await exchange(token: token, same: same)
       }
       guard same() else { return }
-      lastSynced = now()
-      lastError = nil
-      sync?.noteSynced()
+      // A join waiting for its answer, or for a reset account's session, hasn't synced (nothing went up).
+      if !ledger.state.joining {
+        lastSynced = now()
+        lastError = nil
+        sync?.noteSynced()
+      }
     } catch let error as DewAPIError where error.isUnauthorized {
       await account.checkIn()
     } catch {
@@ -359,9 +401,11 @@ public final class LiveSyncService: LiveSyncTap {
       let fresh = ledger.state.base.isEmpty
       var state = LiveSyncState()
       state.epoch = (try await api.pullRecords(after: 0, limit: 1, token: token)).epoch
+      serverAnswers += 1
       state.joining = true
       state.joinedFresh = fresh
       state.detached = ledger.state.detached
+      state.afterReset = ledger.state.afterReset
       guard same() else { return }
       ledger.replace(with: state)
       writeState()
@@ -387,6 +431,7 @@ public final class LiveSyncService: LiveSyncTap {
       let sent = ledger.state.pending
       let page = try await api.pushRecords(changes + visits, deviceID: config.deviceID, epoch: ledger.state.epoch,
                                            after: ledger.state.cursor, token: token)
+      serverAnswers += 1
       guard same() else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
@@ -454,6 +499,7 @@ public final class LiveSyncService: LiveSyncTap {
     var keys = Set<String>()
     while same() {
       let page = try await api.pullRecords(after: cursor, token: token)
+      serverAnswers += 1
       guard same() else { return (nil, keys) }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true {
@@ -470,35 +516,225 @@ public final class LiveSyncService: LiveSyncTap {
   }
 
   /// A join, resumed where it stopped: the rest of the server's records (they win), then what only this Mac has goes
-  /// up. A new Mac's untouched "Home" workspace gives way to the account's.
+  /// up. A new Mac's untouched "Home" workspace gives way to the account's. When this Mac has workspaces or pages the
+  /// account doesn't, and the account has a session, the join waits for `answerJoin` first (asked once per launch):
+  /// nothing is applied or sent until then.
   private func finishJoin(token: String, same: () -> Bool) async throws {
     guard let ledger else { return }
     let doorbell = try await pullPages(after: ledger.state.cursor, token: token, same: same).doorbell
     guard same() else { return }
-    if ledger.state.joinedFresh {
+    var choice = LiveJoinChoice.combine
+    var asking: LiveJoinQuestion?
+    if asksJoin != nil, let found = self.question(for: ledger.state, evenIfEmpty: true) {
+      if found.account != .init() {
+        asking = found
+      } else if let since = ledger.state.afterReset {
+        // Another Mac reset the account and hasn't sent its session yet: wait (nothing goes up), then ask anyway.
+        guard askWhileEmpty || nowMS - since >= Self.resetWait * 1000 else { return }
+        asking = found
+      }
+    }
+    if let question = asking {
+      guard let answer = joinAnswer, answer.ledger == ObjectIdentifier(ledger), answer.epoch == ledger.state.epoch else {
+        joinQuestion = question
+        if !joinAsked {
+          joinAsked = true
+          asksJoin?(question)
+        }
+        return
+      }
+      choice = answer.choice
+      if choice == .useAccount {
+        do {
+          try await backUp()
+        } catch {
+          // Nothing changed: asked again.
+          joinAnswer = nil
+          if same() { asksJoin?(question) }
+          throw error
+        }
+        guard same() else { return }
+      }
+    }
+    joinAnswer = nil
+    if joinQuestion != nil {
+      joinQuestion = nil
+      asksJoin?(nil)
+    }
+    if choice == .useAccount {
+      // This Mac's own changes to the session give way: the account's records apply whole.
+      ledger.mutate { state -> Set<String> in
+        let keys = Set(state.pending.keys).union(state.held.keys).filter { LiveRecordKey(string: $0).map(Self.isSession) ?? false }
+        for k in keys {
+          state.pending[k] = nil
+          state.held[k] = nil
+        }
+        return keys
+      }
+    } else if ledger.state.joinedFresh {
       let theirs = Set(ledger.state.base.filter { $0.key.hasPrefix(LiveSyncRecords.workspace + "/") && !$0.value.isDeleted }.keys
         .compactMap { LiveRecordKey(string: $0)?.id })
       if !theirs.isEmpty { dropUntouchedHome(theirs) }
     }
+    askWhileEmpty = false
     ledger.mutate { state -> Set<String> in
       state.joining = false
       state.joinedFresh = false
+      state.afterReset = nil
       return []
     }
     // Everything at once, now that it's all here: what a record points at (a page's workspace and folder, a workspace's
     // profile) is there whatever order the rows came in.
-    await applyUnapplied()
+    // This Mac's own items go first, so the account's land as they are (beside them, a page's order would be spaced
+    // out again, and go up). No suspension until the account's are in: a window never shows the library between.
+    let current = library.currentWorkspace
+    let removed = choice == .useAccount ? removeOwnSession() : LiveSyncApplySummary()
+    await applyUnapplied(after: removed)
+    // The workspace shown went: the account's first (not a private one, which the removal may have fallen back to).
+    if choice == .useAccount, current.map({ !library.workspaces.contains($0) }) ?? true {
+      let shown = library.regularVisibleWorkspaces
+      library.currentWorkspace = shown.first { !$0.isPrivate } ?? shown.first
+    }
     noteEverything()
     ringable(doorbell, token: token)
   }
 
+  /// A new Mac's untouched "Home" (its first launch's: only a New Page).
+  private func untouchedHomes() -> [Workspace] {
+    library.workspaces.filter { ws in
+      ws.title == "Home" && ws.icon == "🏠" && ws.onlyContainsFreshNewPage && ws.folders.isEmpty && !ws.isSpecial && !ws.isPrivate
+    }
+  }
+
   private func dropUntouchedHome(_ theirs: Set<String>) {
-    for ws in library.workspaces where ws.title == "Home" && ws.icon == "🏠" && ws.onlyContainsFreshNewPage && ws.folders.isEmpty
-      && !ws.isSpecial && !ws.isPrivate && !theirs.contains(ws.id.uuidString) {
+    for ws in untouchedHomes() where !theirs.contains(ws.id.uuidString) {
       willRemoveWorkspaces?([ws])
       library.removeFromWorkspaces(ws)
       if library.currentWorkspace === ws { library.currentWorkspace = library.regularVisibleWorkspaces.first }
     }
+  }
+
+  // MARK: Joining with a session of this Mac's own
+
+  /// What "Use your account's session" replaces: the sidebar. Profiles, sites, rules and settings merge as in
+  /// "Combine"; history, cookies, private workspaces and the workspaces kept unsynced aren't records of it.
+  nonisolated static let sessionCollections: Set<String> = [LiveSyncRecords.workspace, LiveSyncRecords.page, LiveSyncRecords.folder,
+                                                            LiveSyncRecords.divider, LiveSyncRecords.applet]
+
+  nonisolated static func isSession(_ key: LiveRecordKey) -> Bool { sessionCollections.contains(key.collection) }
+
+  /// The question a join asks, or nil when it doesn't matter: the account has workspaces or pages, and this Mac has
+  /// some the account doesn't (an untouched Home doesn't count). A Mac whose session is all in the account already (one
+  /// that loaded it before) has nothing to combine.
+  /// `evenIfEmpty`: an account another Mac reset that has no session yet, asked about anyway.
+  func question(for state: LiveSyncState, evenIfEmpty: Bool = false) -> LiveJoinQuestion? {
+    var account = LiveJoinQuestion.Count()
+    for (k, base) in state.base where !base.isDeleted && !LiveSyncRecords.isIncognitoStub(base.fields) {
+      if k.hasPrefix(LiveSyncRecords.workspace + "/") { account.workspaces += 1 } else if k.hasPrefix(LiveSyncRecords.page + "/") { account.pages += 1 }
+    }
+    guard evenIfEmpty || account.workspaces + account.pages > 0 else { return nil }
+    let homes = Set(untouchedHomes().map(\.id.uuidString))
+    let mine = LiveSyncRecords.all(sources).keys.filter {
+      ($0.collection == LiveSyncRecords.workspace && !homes.contains($0.id)) || $0.collection == LiveSyncRecords.page
+    }
+    guard mine.contains(where: { state.base[$0.string] == nil }) else { return nil }
+    let workspaces = mine.filter { $0.collection == LiveSyncRecords.workspace }.count
+    return LiveJoinQuestion(mac: .init(workspaces: workspaces, pages: mine.count - workspaces), account: account, epoch: state.epoch)
+  }
+
+  /// The join's answer: the sync that's waiting for it goes on ("Combine": the plain merge; "Use your account's
+  /// session": a backup, then the account's session replaces this Mac's). `question`: the one the answer was given to.
+  /// One asked before a reset doesn't answer for the reset account: it's shown again, with that account's counts.
+  public func answerJoin(_ choice: LiveJoinChoice, to question: LiveJoinQuestion) {
+    guard isActive, !isStopped, let ledger, let current = joinQuestion, joinAnswer == nil else { return }
+    guard question.epoch == current.epoch, current.epoch == ledger.state.epoch else {
+      asksJoin?(current)
+      return
+    }
+    joinAnswer = (ObjectIdentifier(ledger), current.epoch, choice)
+    Task { await syncNow() }
+  }
+
+  /// After another Mac's "Reset account": the join waits for that Mac's session (nothing of this Mac's goes up).
+  public var waitsForResetAccount: Bool { ledger.map { $0.state.joining && $0.state.afterReset != nil && joinQuestion == nil } ?? false }
+
+  /// "Sync now" during that wait: the next sync asks, whatever the account has.
+  public func askWhileWaiting() {
+    if waitsForResetAccount { askWhileEmpty = true }
+  }
+
+  /// "Reset account" here, about to clear the account (`done: false`: it failed). The epoch change that follows is this
+  /// Mac's own: it joins the new epoch at once, without waiting. Saved, so a quit in between doesn't make it wait. With
+  /// live sync off, it's written to this data's saved state for when it next runs.
+  public func resettingAccount(done: Bool = true) {
+    resetMarks += 1
+    if let ledger {
+      ledger.mutate { state -> Set<String> in
+        state.resetHere = done
+        return []
+      }
+      writeState()
+    } else if let database = session?.database {
+      let record = LiveMetaRecord(key: LiveMetaRecord.resetHere, value: done ? "1" : nil)
+      Task.detached { try? await database.writer.write { db in try record.upsert(db) } }
+    }
+  }
+
+  /// A "Reset account" noted before this launch (or before an account switch) whose request never reached the server
+  /// (quit or killed while it was on its way, or failed after the switch): the first sync reached the server (a refused
+  /// token doesn't count) and found the same epoch, and no request can still be on its way, so the note goes. Kept, it would take a later reset on another Mac for this
+  /// Mac's own, and send this Mac's session into the emptied account first.
+  private func dropStaleResetNote(from loaded: LiveSyncState, marks: Int) {
+    guard loaded.resetHere, marks == resetMarks, lastError == nil, let ledger, ledger.state.resetHere,
+          ledger.state.epoch != nil, ledger.state.epoch == loaded.epoch else { return }
+    ledger.mutate { state -> Set<String> in
+      state.resetHere = false
+      return []
+    }
+    writeState()
+  }
+
+  /// The database as it is, before "Use your account's session" changes it (`SessionBackup`).
+  private func backUp() async throws {
+    guard let session else { return }
+    await session.waitForWrites()
+    guard let directory = backupDirectory ?? SessionBackup.directory(beside: session.database) else { return }
+    let url = try await SessionBackup.copy(session.database, to: directory, now: now())
+    Logger(subsystem: "com.dewbrowser.macos", category: "live-sync").notice("backed up before the account's session: \(url.lastPathComponent, privacy: .public)")
+  }
+
+  /// Before the account's records go in: this Mac's workspaces, pages, folders, dividers and applets the account
+  /// doesn't have go (private and kept-unsynced workspaces aren't records, and stay).
+  /// A workspace another Mac turned incognito (its record a stub), or one kept unsynced already, stays with everything
+  /// in it, as in "Combine". This Mac's own "always open in" rules for the workspaces that go, go with them.
+  private func removeOwnSession() -> LiveSyncApplySummary {
+    var summary = LiveSyncApplySummary()
+    guard let ledger else { return summary }
+    let state = ledger.state
+    var kept = Set<String>()
+    for ws in library.workspaces + library.archivedWorkspaces {
+      let id = ws.id.uuidString
+      let stub = state.base[LiveRecordKey(LiveSyncRecords.workspace, id).string].map { !$0.isDeleted && LiveSyncRecords.isIncognitoStub($0.fields) }
+      guard stub == true || state.detached.contains(id) else { continue }
+      kept.insert(LiveRecordKey(LiveSyncRecords.workspace, id).string)
+      for tab in ws.tabs { kept.insert(LiveRecordKey(LiveSyncRecords.page, tab.id.uuidString).string) }
+      for folder in ws.folders {
+        kept.insert(LiveRecordKey(LiveSyncRecords.folder, folder.id.uuidString).string)
+        for d in folder.dividers { kept.insert(LiveRecordKey(LiveSyncRecords.divider, d.id.uuidString).string) }
+      }
+    }
+    var plan = LiveApplyPlan()
+    for key in LiveSyncRecords.all(sources).keys where Self.isSession(key) && !kept.contains(key.string)
+      && state.base[key.string]?.isDeleted != false {
+      plan.deletes.insert(key)
+    }
+    let gone = Set(plan.deletes.filter { $0.collection == LiveSyncRecords.workspace }.map(\.id))
+    for rule in library.linkRules where gone.contains(rule.workspaceID.uuidString)
+      && state.base[LiveRecordKey(LiveSyncRecords.rule, rule.id.uuidString).string]?.isDeleted != false {
+      plan.deletes.insert(LiveRecordKey(LiveSyncRecords.rule, rule.id.uuidString))
+    }
+    apply(plan, summary: &summary)
+    return summary
   }
 
   /// The cursor is older than a delete the server pruned: everything again, page by page, and what the server no longer
@@ -511,6 +747,7 @@ public final class LiveSyncService: LiveSyncTap {
     while true {
       guard same() else { return }
       let page = try await api.pullRecords(after: cursor, token: token)
+      serverAnswers += 1
       guard same(), page.reset != true else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       present.formUnion(try await take(page.records, cursor: nil))
@@ -562,9 +799,10 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// What was taken in and isn't applied yet goes to the model and the engine's cookies; what they can't take (a page
   /// of a workspace this Mac doesn't have, cookies of a profile it doesn't have yet) is tried again after the next sync.
-  private func applyUnapplied() async {
+  /// `earlier`: what this sync changed already, told to the app with the rest.
+  private func applyUnapplied(after earlier: LiveSyncApplySummary = LiveSyncApplySummary()) async {
     guard let ledger, !ledger.state.joining else { return }
-    var summary = LiveSyncApplySummary()
+    var summary = earlier
     summary.historyChanged = historyTaken
     historyTaken = false
     var plan = LiveSyncEngine.unappliedPlan(ledger.state)

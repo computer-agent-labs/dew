@@ -26,6 +26,8 @@ extension AppState {
       self.undoStack.removeAll { _ in true }
     }
     live.didApply = { [weak self] summary in self?.finishLiveSync(summary) }
+    // A join where this Mac and the account both have a session asks how to join.
+    live.asksJoin = { [weak sync] question in sync?.showJoinQuestion(question) }
     liveSync = live
     sync.live = live
   }
