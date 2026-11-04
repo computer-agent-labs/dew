@@ -75,6 +75,9 @@ extension DewCommands {
     5: "Dew is signed out or still in its setup: the person finishes that in Dew", 6: "a wait timed out (the page was still loading)",
     7: "the person didn't allow this agent on this site: don't retry, ask them in your chat",
     8: "the person hasn't answered Dew's question yet: ask them to answer it in Dew, then try again",
+    10: "the person stopped this agent in Dew: don't retry, ask them in your chat; they resume it from Dew's menu bar item",
+    11: "the person answered `ask-human` with Can't: ask them in your chat what to do instead",
+    12: "a question to the person is open in Dew (`ask-human`): wait for its answer before acting on that page",
     13: "nothing new was picked (`picked --wait` waits for the person to pick something)",
     14: "the person ended picking without sending anything: ask them in your chat what they meant",
   ]

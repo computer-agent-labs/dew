@@ -137,6 +137,8 @@ struct RootView: View {
     TopBarView(geometry: geo)
       .frame(width: geo.topBar.width, height: geo.topBar.height)
       .offset(y: geo.topBar.minY)
+    // An agent's marker label on each card's top edge, over the row it sits in.
+    AgentEdgeLabels(geometry: geo)
     SplitHandleView(frame: geo.handle, gutterWidth: ShellGeometry.handleColumn)
     // Docked on the frame, or floating as a panel over the page card and the rest of the chrome; hidden past the window's
     // edge, never removed, so showing it moves everything in it as one (`SidebarContainer`).

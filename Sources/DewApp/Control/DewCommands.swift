@@ -14,6 +14,8 @@ final class DewCommands {
   init(appDelegate: AppDelegate) {
     delegate = appDelegate
     trackMenus()
+    installPresenceHooks()
+    AppExtras.commandLine?.install(self)
   }
 
 
@@ -21,6 +23,8 @@ final class DewCommands {
   struct Output {
     var text: String
     var data: Any
+    /// An answer that isn't a failure but has its own exit status (`dew ask-human`'s Can't).
+    var code: Int32 = 0
     init(_ text: String, data: Any? = nil) { self.text = text; self.data = data ?? ["message": text] }
   }
 
@@ -81,32 +85,49 @@ final class DewCommands {
     let keepsFocusAway = Self.commandsThatKeepFocusAway.contains(command.name)
     if keepsFocusAway { AppActivation.dewCommandsRunning += 1 }
     defer { if keepsFocusAway { AppActivation.dewCommandsRunning -= 1 } }
+    let args: DewArguments
+    let caller: DewCaller
     do {
       cwd = URL(fileURLWithPath: request.cwd, isDirectory: true)
       environment = request.environment ?? [:]
-      let args = try DewArguments(parsing: argv)
+      args = try DewArguments(parsing: argv)
       if args.has("help") || args.has("h") {
         return DewResponse(stdout: "usage: dew \(command.usage)\n\n\(command.summary)")
       }
       if Self.forAgentTool { try refuseForAgentTool(command.name, args) }
-      if command.name == "batch" { return await batch(request, args) }
-      // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
-      let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
-      let output = try await command.handler(self, args)
-      if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
-        return try windowed(output, window, json: request.json, command: name)
-      }
-      if request.json {
-        return DewResponse(stdout: Self.json(output.data))
-      }
-      return DewResponse(stdout: output.text)
-    } catch let problem as DewOutputWindow.Problem {
-      return DewResponse(exitCode: problem.isUsage ? 2 : 1, stderr: "dew \(name): \(problem)")
-    } catch let failure as Failure {
-      return DewResponse(exitCode: failure.code, stdout: request.json ? failure.data.map(Self.json) ?? "" : "", stderr: "dew \(name): \(failure.message)")
-    } catch let error as DewArguments.ParseError {
-      return DewResponse(exitCode: 2, stderr: "dew \(name): \(error)\nusage: dew \(command.usage)")
+      // Who it's from: its session, and whether the person stopped it.
+      caller = try AppExtras.commandLine?.caller(self, for: request, args: args, command: command.name)
+        ?? DewCaller(command: command.name, identity: Self.caller)
+        try checkNotStopped(caller)
+      try checkNoOpenQuestion(caller, args: args)
     } catch {
+      return response(to: error, name: name, usage: command.usage, json: request.json)
+    }
+    return await run(as: caller) { [self] in
+      do {
+        if command.name == "batch" { return await batch(request, args) }
+        // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
+        let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
+        let output = try await command.handler(self, args)
+        if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
+          return try windowed(output, window, json: request.json, command: name)
+        }
+        return DewResponse(exitCode: output.code, stdout: request.json ? Self.json(output.data) : output.text)
+      } catch {
+        return response(to: error, name: name, usage: command.usage, json: request.json)
+      }
+    }
+  }
+
+  func response(to error: any Error, name: String, usage: String, json: Bool) -> DewResponse {
+    switch error {
+    case let problem as DewOutputWindow.Problem:
+      return DewResponse(exitCode: problem.isUsage ? 2 : 1, stderr: "dew \(name): \(problem)")
+    case let failure as Failure:
+      return DewResponse(exitCode: failure.code, stdout: json ? failure.data.map(Self.json) ?? "" : "", stderr: "dew \(name): \(failure.message)")
+    case let error as DewArguments.ParseError:
+      return DewResponse(exitCode: 2, stderr: "dew \(name): \(error)\nusage: dew \(usage)")
+    default:
       return DewResponse(exitCode: 1, stderr: "dew \(name): \(error)")
     }
   }
@@ -179,11 +200,11 @@ final class DewCommands {
   func windowed(_ output: Output, _ window: DewOutputWindow, json: Bool, command: String) throws -> DewResponse {
     guard json else {
       let cut = try window.cut(output.text)
-      return DewResponse(stdout: cut.content, stderr: cut.note.map { "dew \(command): \($0)" } ?? "")
+      return DewResponse(exitCode: output.code, stdout: cut.content, stderr: cut.note.map { "dew \(command): \($0)" } ?? "")
     }
     let text = output.data as? String
     let cut = try window.cut(text ?? Self.compactJSON(output.data))
-    return DewResponse(stdout: Self.json([
+    return DewResponse(exitCode: output.code, stdout: Self.json([
       "content": cut.content, "format": text == nil ? "json" : "text", "offset": cut.offset, "total": cut.total, "more": cut.more,
       "nextOffset": orNull(cut.nextOffset),
     ] as [String: Any]))
@@ -259,6 +280,7 @@ final class DewCommands {
   /// a title will do only with `partialTitles`.
   func workspace(_ ref: String?, partialTitles: Bool = true) throws -> WorkspaceSummary {
     let app = try app
+    if ref == nil, let ws = sessionWorkspace, let own = app.workspaces.first(where: { $0.id == ws.id }) { return own }
     guard let ref, ref != "current" else {
       guard let id = app.currentWorkspaceID, let current = app.workspaces.first(where: { $0.id == id }) else { throw Failure("no workspace is open") }
       return current
@@ -279,19 +301,28 @@ final class DewCommands {
   /// The current workspace's pages in sidebar order, numbered from 1 as `dew tabs` shows them.
   func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
     let app = try app
-    guard let workspaceID = workspaceID ?? app.currentWorkspaceID else { return [] }
+    guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
     return app.tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion }
   }
 
   /// A page: "active" (default), "main", "side", a number from `dew tabs`, or an id (at least its first 4 characters).
+  /// In an agent session, "active", "main", "side" and numbers are the session's pages. The page gets the agent marker
+  /// (`touchPage`).
   func tab(_ ref: String?) throws -> TabSummary {
+    let summary = try resolveTab(ref)
+    try touchPage(summary)
+    return summary
+  }
+
+  private func resolveTab(_ ref: String?) throws -> TabSummary {
     let app = try app
     let ref = ref ?? "active"
     let id: UUID?
+    let inSession = sessionWorkspace != nil
     switch ref.lowercased() {
-    case "active", "current", "focused": id = app.activeTabID ?? app.primaryTabID
-    case "main", "primary": id = app.primaryTabID
-    case "side", "secondary": id = app.secondaryTabID
+    case "active", "current", "focused": id = inSession ? try sessionPage(side: false) : app.activeTabID ?? app.primaryTabID
+    case "main", "primary": id = inSession ? try sessionPage(side: false) : app.primaryTabID
+    case "side", "secondary": id = inSession ? try sessionPage(side: true) : app.secondaryTabID
     default:
       let tabs = try listedTabs(in: nil)
       switch DewReference.find(ref, numbered: tabs.map(\.id), among: app.tabs.map { .init(id: $0.id) }) {
@@ -447,8 +478,8 @@ extension DewCommands {
   static let aliases: [String: String] = [
     "ls": "tabs", "pages": "tabs", "page": "tab", "goto": "navigate", "nav": "navigate", "eval": "js", "shot": "screenshot",
     "screen": "screenshot", "setting": "settings", "shortcut": "shortcuts", "ws": "workspaces", "workspace": "workspaces",
-    "dialogs": "dialog", "--help": "help", "-h": "help", "logs": "console", "requests": "network",
-  ]
+    "dialogs": "dialog", "--help": "help", "-h": "help", "logs": "console", "requests": "network", "ask": "ask-human",
+  ].merging(AppExtras.commandLine?.aliases ?? [:]) { $1 }
 
   /// Every command: these, and in Dew's own build those for agents in Dew (`CommandLineExtras.commands`: `session`, `say`…).
   static let commands: [Command] = AppExtras.commandLine?.commands(ownCommands) ?? ownCommands
@@ -537,6 +568,10 @@ extension DewCommands {
     Command(name: "ui", usage: "ui [state | click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]",
             summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it.") { dew, args in try await dew.ui(args) },
     Command(name: "modal", usage: "modal [close]", summary: "What's open over the window (command bar, Settings, an alert), or closes it.") { dew, args in try dew.modal(args) },
+    Command(name: "ask-human", usage: "ask-human <message> [--tab <page>] [--reply] [--timeout s]",
+            summary: "Asks the person to do a step on a page (sign in, 2FA…): a banner with Done and Can't; waits for the answer (exit 0, 11 can't, 6 timeout).") { dew, args in
+      try await dew.askHuman(args)
+    },
     Command(name: "focus", usage: "focus", summary: "Brings Dew to the front.") { dew, _ in
       try dew.delegate?.services?.windows.showActiveWindow() ?? { throw Failure("no window") }()
       NSApp.activate()
@@ -760,10 +795,15 @@ extension DewCommands {
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew open <url or search>", code: 2) }
     let url = try url(from: text)
     let asked = Date()
-    let workspaceID = try args[option: "workspace"].map { try workspace($0).id }
-    guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background"),
+    if args[option: "workspace"] == nil { try ensureAutomaticSession() }
+    let workspaceID = try args[option: "workspace"].map { try workspace($0).id } ?? sessionWorkspace?.id
+    // In a session, never by switching the person's window: the session's own window shows it (`showInSession`).
+    let inSession = workspaceID != nil && workspaceID == sessionWorkspace?.id
+    guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background") && !inSession,
                                                                  createLast: true, workspaceID: workspaceID)),
           var summary = app.tab(id) else { throw Failure("couldn't open the page") }
+    if inSession, !args.has("background"), !args.has("side") { showInSession(id) }
+    try touchPage(summary)
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
     return try await settleAfter(args, summary, began: asked, Output("opened \(Self.shortID(id)) \(url.absoluteString)",
                                                        data: ["id": id.uuidString, "url": summary.url?.absoluteString ?? url.absoluteString]))
@@ -786,11 +826,18 @@ extension DewCommands {
     let url = try url(from: text)
     var summary: TabSummary
     var mark = NavigationMark(url: nil)
-    if args[option: "tab"] == nil, (app.activeTabID ?? app.primaryTabID) == nil {
-      // Nothing open: a new page, as the command bar would.
-      guard let id = app.createTab(url: url, options: TabOpenOptions(createLast: true)), let created = app.tab(id) else {
+    // An agent without a session navigating "the page": a page of its own, in its automatic session, not the person's.
+    if args[option: "tab"] == nil { try ensureAutomaticSession() }
+    let session = sessionWorkspace
+    let nothingOpen = session.map { $0.tabs.allSatisfy(\.liveState.pendingDeletion) } ?? ((app.activeTabID ?? app.primaryTabID) == nil)
+    if args[option: "tab"] == nil, nothingOpen {
+      // Nothing open: a new page, as the command bar would (in a session, there).
+      guard let id = app.createTab(url: url, options: TabOpenOptions(switchToTab: session == nil, createLast: true, workspaceID: session?.id)),
+            let created = app.tab(id) else {
         throw Failure("couldn't open the page")
       }
+      if session != nil { showInSession(id) }
+      try touchPage(created)
       summary = created
     } else {
       summary = try tab(args[option: "tab"])

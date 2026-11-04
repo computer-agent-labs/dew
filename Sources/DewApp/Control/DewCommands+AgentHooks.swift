@@ -1,0 +1,150 @@
+import AppKit
+import DewCore
+
+/// A command's one answer: the first of the command's own and Stop's.
+@MainActor
+final class OneReply {
+  private var continuation: CheckedContinuation<DewResponse, Never>?
+  private var early: DewResponse?
+  private var sent = false
+
+  func wait(_ continuation: CheckedContinuation<DewResponse, Never>) {
+    if let early { continuation.resume(returning: early) } else { self.continuation = continuation }
+  }
+
+  func send(_ response: DewResponse) {
+    guard !sent else { return }
+    sent = true
+    if let continuation { continuation.resume(returning: response) } else { early = response }
+  }
+}
+
+/// Agents as `dew`'s commands meet them: the marker on the pages a command acts on and the person's Stop
+/// (`AgentPresence`), here; and in Dew's own build (`CommandLineExtras`) agents' sessions, their pointer and the person
+/// taking a page over. Without that a command runs on the pages in front, with nobody to wait for.
+extension DewCommands {
+  /// Exit statuses of their own.
+  enum AgentExit {
+    /// The person stopped this agent or session in Dew; nothing runs until they resume it. (7 and 8 are the agent
+    /// permission prompt's: not allowed, and not answered yet.)
+    static let stopped: Int32 = 10
+    /// `dew ask-human`: the person answered Can't.
+    static let cant: Int32 = 11
+    /// A question to the person is open: on this page (page commands), or anywhere (`dew ui`, `dew press`, which could
+    /// otherwise answer it for them).
+    static let asking: Int32 = 12
+  }
+
+  private var agents: (any CommandLineExtras)? { AppExtras.commandLine }
+  var presence: AgentPresence { AgentPresence.shared }
+
+  /// What a stopped caller may still run: nothing that acts. `catalogue` is how `dew mcp` lists its tools, so a stopped
+  /// agent's server still starts, and its calls say they're stopped (exit 10).
+  static let allowedWhileStopped: Set<String> = ["help", "version", "status", "catalogue"]
+
+  /// What the agents' marks, questions and panel need of the app: showing a page, whether one is still open, and the
+  /// menu bar's Agents item. Through the delegate, never `self`: the app's one `DewCommands` lives on the delegate
+  /// (`AppDelegate.dewCommands`), while others may be made and dropped. Dew's own build then adds its own
+  /// (`CommandLineExtras.install`), showing a page of the Agents hub in its thread.
+  func installPresenceHooks() {
+    presence.showPage = { [weak delegate] tabID in
+      guard let delegate, let app = delegate.appState else { return }
+      delegate.services?.windows.showActiveWindow()
+      app.goToTab(tabID)
+      NSApp.activate()
+    }
+    // Not for dev instances and test runs: the menu bar is the person's screen.
+    if delegate?.options.isDevOrTestLaunch == false { AgentStatusItem.shared.install() }
+  }
+
+  /// Refuses a stopped caller's command (exit 10) before anything runs.
+  func checkNotStopped(_ caller: DewCaller) throws {
+    guard presence.isStopped(caller.allKeys), !Self.allowedWhileStopped.contains(caller.command) else { return }
+    throw Self.stoppedFailure(caller)
+  }
+
+  /// While a question to the person is open, these could answer it for them (a click on Done, keys into its reply): a
+  /// page's question, or `other` (one of the hub's).
+  func checkNoOpenQuestion(_ caller: DewCaller, args: DewArguments, other: String? = nil) throws {
+    let pageAsks = !presence.questions.isEmpty
+    guard pageAsks || other != nil else { return }
+    // Dew's own UI, and picking (which takes the pointer): the person's while they answer. `ui state` only reads.
+    let verb = args.positionals.first?.lowercased()
+    let acts = caller.command == "press" || (caller.command == "ui" && verb != nil && verb != "state")
+      || (caller.command == "picked" && args.has("pick"))
+    guard acts else { return }
+    let what = pageAsks ? "a question in Dew (dew ask-human)" : other ?? ""
+    throw Failure("the person is answering \(what): dew \(caller.command) waits until they have", code: AgentExit.asking)
+  }
+
+  static func stoppedFailure(_ caller: DewCaller) -> Failure {
+    Failure("\(caller.label) was stopped in Dew by the person. Nothing runs until they resume it there (the agents menu in "
+            + "the menu bar); ask them before trying again", code: AgentExit.stopped)
+  }
+
+  /// Runs a command as `caller`: `DewCaller.current` while it runs, in the panel, with Stop and its pages marked
+  /// (`markedRun`); in Dew's own build in its session too.
+  func run(as caller: DewCaller, _ body: @escaping @MainActor () async -> DewResponse) async -> DewResponse {
+    if let agents { return await agents.run(self, as: caller, body) }
+    if let outer = DewCaller.current, outer !== caller { caller.enclosing = outer }
+    return await markedRun(as: caller, colour: nil, body)
+  }
+
+  /// Runs a command as its caller: in the panel while it runs, its pages marked. Stop answers at once (exit 10) and cancels
+  /// it, without waiting for what it's waiting on (a script `Runtime.terminateExecution` is ending, say).
+  func markedRun(as caller: DewCaller, colour: AgentColour?, _ body: @escaping @MainActor () async -> DewResponse) async -> DewResponse {
+    let id = UUID()
+    let reply = OneReply()
+    let task = Task { @MainActor in
+      let response = await DewCaller.$current.withValue(caller) { await body() }
+      reply.send(response)
+    }
+    presence.began(caller.startKey, label: caller.label, colour: colour, id: id) {
+      // A script it's running in a page now ends; nothing is sent to a page it isn't running one in.
+      if let browser = caller.evaluating { Task { _ = try? await browser.devToolsMethod("Runtime.terminateExecution", params: [:]) } }
+      task.cancel()
+      let failure = Self.stoppedFailure(caller)
+      reply.send(DewResponse(exitCode: failure.code, stderr: "dew \(caller.command): \(failure.message)"))
+    }
+    let response = await withTaskCancellationHandler {
+      await withCheckedContinuation { reply.wait($0) }
+    } onCancel: { task.cancel() }
+    presence.finished(caller.startKey, id: id, pages: caller.touched)
+    return response
+  }
+
+  /// The agent run a caller is, for hub sessions' ownership: nil without agents.
+  static func agentRun(_ caller: DewCaller) -> String? { AppExtras.commandLine?.agentRun(caller) }
+
+  // MARK: Sessions
+
+  /// The workspace of the caller's session (nil: none, the pages in front are its).
+  var sessionWorkspace: Workspace? { agents?.sessionWorkspace(self) }
+  /// The pages of the caller's hub session's chat.
+  func sessionThreadPages() -> [BrowserTab]? { agents?.sessionThreadPages(self) }
+  func sessionPage(side: Bool) throws -> UUID? { try agents?.sessionPage(self, side: side) }
+  func showInSession(_ tabID: UUID) { agents?.showInSession(self, tabID) }
+  func isOwnSessionPage(_ tabID: UUID) -> Bool { agents?.isOwnSessionPage(self, tabID) ?? true }
+  func ensureAutomaticSession() throws { try agents?.ensureAutomaticSession(self) }
+  func noteSessionStep(_ text: String) { agents?.noteSessionStep(self, text) }
+
+  /// A page the command acts on: noted as the command's (`DewCaller.touched`, whose permission questions its answer
+  /// says), with the agent's marker.
+  func touchPage(_ summary: TabSummary) throws {
+    if let agents { return try agents.touchPage(self, summary) }
+    if let caller = DewCaller.current { markTouched(summary, by: caller, colour: nil) }
+  }
+
+  /// The page gets the caller's marker, the first time the command acts on it.
+  func markTouched(_ summary: TabSummary, by caller: DewCaller, colour: AgentColour?) {
+    if caller.touch(summary.id) { presence.touched(summary.id, by: caller.key, label: caller.label, colour: colour) }
+  }
+
+  func refuseOtherThreadsPage(_ tabID: UUID) throws { try agents?.refuseOtherThreadsPage(self, tabID) }
+
+  /// The page `summary` as the command meets it: the page itself, or for an agent's command that changes one of the
+  /// person's pages, its copy in the agent's chat in Agents (`AgentPageCopy`).
+  func ownCopy(of summary: TabSummary, at address: URL? = nil) throws -> TabSummary {
+    try agents?.ownCopy(self, of: summary, at: address) ?? summary
+  }
+}

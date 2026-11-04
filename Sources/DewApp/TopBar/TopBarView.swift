@@ -547,6 +547,9 @@ struct TitleBarPill: View {
   /// The title held down: it presses in.
   @State private var pressingTitle = false
   @State private var showingSitePreferences = false
+  /// The pill's and its title's leading edges (window points), for the empty part of the row (`publishTitleGap`).
+  @State private var pillMinX: CGFloat?
+  @State private var titleMinX: CGFloat?
 
   enum HoverZone { case left, center, right }
   private let iconWidth: CGFloat = 24
@@ -570,8 +573,7 @@ struct TitleBarPill: View {
     ZStack {
       HStack(spacing: 5) {
         // As wide as the left side's controls, so the title stays clear of them (centred while there is room).
-        Spacer(minLength: CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth
-                 + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0) + (showsNavigation ? navigationWidth : 0))
+        Spacer(minLength: leftControlsWidth)
         HStack(spacing: 5) {
           if showsWorkspace, miniWindow || app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
             Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
@@ -608,6 +610,9 @@ struct TitleBarPill: View {
         }
         // Faded on the band, unless its colour is a mid-tone the faded text doesn't read on (`ToolbarInk.strong`).
         .opacity(ink?.textOpacity(0.8) ?? 0.8)
+        // Where the title starts: an agent's marker label may use the row up to there (`AgentEdgeLabel`).
+        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { titleMinX = $0; publishTitleGap() }
+        .e2eFrame("\(miniWindow ? "miniWindow" : "topbar").title.\(tab.id.uuidString)")
         Spacer(minLength: CGFloat(rightButtons.count) * iconWidth)
       }
       .frame(height: 30)
@@ -635,6 +640,7 @@ struct TitleBarPill: View {
       }
       .layoutPriority(-1)
     }
+    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { pillMinX = $0; publishTitleGap() }
     .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
     .onHover { hoveringButtons = $0 }
     .topBarToolTip([TopBarToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
@@ -668,6 +674,23 @@ struct TitleBarPill: View {
     .onChange(of: tab.id) { showingSitePreferences = false }
     .accessibilityIdentifier("topbar.titleBar")
     .e2eFrame(miniWindow ? "miniWindow.titleBar.\(tab.id.uuidString)" : side ? "topbar.side.titleBar" : "topbar.titleBar")
+  }
+
+  /// The left title-bar button `.summary` (Dew Agent "Summarize"); New Pages only while they have a report. Never on an
+  /// incognito page: Dew Agent is off there, so the button could only say so (2026-10-12).
+  /// The left-hand controls' width (back / forward, the focus indicator, the summary button, the incognito tag): the
+  /// title keeps clear of them.
+  private var leftControlsWidth: CGFloat {
+    CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth
+      + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0) + (showsNavigation ? navigationWidth : 0)
+  }
+
+  /// The row between the left-hand controls and the title, for an agent's marker label on the card's edge. Not a
+  /// mini-window's (its page has no card).
+  private func publishTitleGap() {
+    guard !miniWindow, let pillMinX, let titleMinX else { return }
+    let leading = pillMinX + leftControlsWidth + 5
+    AgentPresence.shared.setTitleGap(titleMinX > leading ? leading...titleMinX : nil, for: tab.id)
   }
 
   private var showsIncognitoTag: Bool { app.runtime.isPrivate(tab) }

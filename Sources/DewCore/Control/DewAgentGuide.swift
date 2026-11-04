@@ -113,6 +113,9 @@ public enum DewAgentGuide {
     if catalogue.exitStatuses["7"] != nil {
       person += " The first time you read or act on a site, Dew asks the person whether you may: exit 7 means they said no (don't retry; ask them in your chat), exit 8 that they haven't answered yet (ask them to answer Dew's question, then try again)."
     }
+    if catalogue.exitStatuses["10"] != nil {
+      person += " The person can stop you from Dew: exit 10 means they did (don't retry; ask them in your chat). Exit 11 means they answered `ask-human` with Can't, and 12 that a question to them is still open."
+    }
     let sessions = features.sessions
       ? "\n- `dew session` keeps your pages in a workspace of their own, apart from the person's (`dew session --help`)."
       : ""

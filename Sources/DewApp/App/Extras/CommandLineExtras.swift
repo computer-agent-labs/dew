@@ -72,6 +72,7 @@ protocol CommandLineExtras: AnyObject {
 
   /// The chat in Agents a question on `tabID` also goes to (a page of an outside agent's chat there).
   func questionThread(_ dew: DewCommands, _ tabID: UUID) -> UUID?
-  /// Puts a question into that chat.
+  /// Puts a question into that chat, and its answer once given.
   func noteThreadQuestion(_ dew: DewCommands, _ thread: UUID, questionID: UUID, message: String)
+  func noteThreadAnswer(_ dew: DewCommands, _ thread: UUID, questionID: UUID, answer: AgentPresence.Answer)
 }

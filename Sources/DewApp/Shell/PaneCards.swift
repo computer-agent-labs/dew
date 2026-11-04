@@ -34,7 +34,8 @@ struct PaneCard: View {
     let contentRadius = max(0, cornerRadius - inset)
     ZStack(alignment: .topLeading) {
       PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band,
-                  peekInset: peekInset)
+                  peekInset: peekInset,
+                  agentLabelOnEdge: tab.flatMap { AgentEdgeLabel.room(for: $0.id, card: card, band: band) } != nil)
       if band > 0 {
         // The band: the page's top colour, so the bar and the page are one piece, with a faint divider along its bottom.
         // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window
@@ -440,6 +441,8 @@ struct PaneContent: View {
   var topInset: CGFloat = 0
   /// Behind a Peek, how far the card is cut back (`PaneCard`): SwiftUI's clip doesn't reach the page's own view.
   var peekInset: CGFloat = 0
+  /// An agent's marker label is on the card's edge (`AgentEdgeLabels`), not over the page.
+  var agentLabelOnEdge = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -486,6 +489,9 @@ struct PaneContent: View {
           if tab.liveState.isFinding {
             FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
           }
+          // An agent acting on the page, or asking the person something on it (`dew`).
+          // Over the whole card, band included: the glow runs round the card's edge.
+          AgentPageOverlay(tab: tab, cornerRadius: cornerRadius, topInset: topInset, labelOnEdge: agentLabelOnEdge)
           if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
             PageLinkPreview(link: link, page: tab.url, isPrivate: app.runtime.isPrivate(tab))
               .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))

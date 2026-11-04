@@ -6,6 +6,10 @@ import DewCore
 extension DewCommands {
   /// Runs `script` in the page; the result, decoded from JSON (nil for undefined).
   func evaluate(_ browser: any BrowserHandle, _ script: String) async throws -> Any? {
+    // While it runs, Stop may end it (`DewCommands.run(as:)`).
+    let caller = DewCaller.current
+    caller?.beginEvaluating(browser)
+    defer { caller?.endEvaluating() }
     guard let json = try await browser.evaluateJavaScript(script), let data = json.data(using: .utf8) else { return nil }
     return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
   }

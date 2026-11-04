@@ -9,9 +9,11 @@ import DewCore
 extension UISuites {
   /// `dew` as a recognised agent sends it: straight to the app's command handler, with the caller identity the socket
   /// would give (`DewCommands.caller`).
+  /// `session`: the `DEW_SESSION` its environment would carry.
   @MainActor func dewAs(_ identity: AgentIdentity, _ commands: DewCommands, _ argv: [String],
-                        client: String? = nil) async -> (status: Int32, json: Any?, stderr: String) {
-    let request = DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: true, client: client)
+                        client: String? = nil, session: String? = nil) async -> (status: Int32, json: Any?, stderr: String) {
+    var request = DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: true, client: client)
+    request.session = session
     let response = await DewCommands.$caller.withValue(identity) { [request] in
       await commands.handle(request)
     }

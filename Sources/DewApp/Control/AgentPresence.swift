@@ -1,0 +1,298 @@
+import AppKit
+import DewCore
+import Observation
+
+/// What Dew shows of the agents driving it through `dew`: which pages an agent is acting on (the marker on the page
+/// card, `AgentPageOverlay`), the agents active lately with Stop (`AgentsPanel`, from the menu bar), and the questions an
+/// agent has put to the person (`dew ask-human`, a banner on the page). One for the app: every window's cards read it.
+/// Dew's own build adds the sessions (`dew session`, AgentPresence+Sessions.swift).
+@MainActor
+@Observable
+final class AgentPresence {
+  static let shared = AgentPresence()
+
+  /// How long a page keeps its marker after the last command on it ends: an agent's click, look and next click read as
+  /// one stretch of work rather than a flicker.
+  static let linger: TimeInterval = 3
+  /// How long an agent stays in the panel after its last command.
+  static let listedFor: TimeInterval = 10 * 60
+
+  /// A page an agent is acting on.
+  struct PageMark: Equatable {
+    var key: AgentCallerKey
+    var label: String
+    var colour: AgentColour?
+    /// Commands on it now.
+    var running: Int
+    /// With none running: when the marker goes (the last command's end + `linger`).
+    var until: Date?
+  }
+
+  /// An agent seen lately, as the panel lists it.
+  struct Agent: Identifiable, Equatable {
+    var key: AgentCallerKey
+    var id: AgentCallerKey { key }
+    var label: String
+    var colour: AgentColour?
+    var lastActive: Date
+    var running: Int
+  }
+
+  enum Answer: Equatable {
+    case done(String?)
+    case cant(String?)
+    case timedOut
+    /// Taken back: the agent gave up (its `dew` went away) or the person stopped it.
+    case withdrawn
+    /// The page was closed before an answer.
+    case pageClosed
+    /// The page already had a question open: this one wasn't put.
+    case busy
+  }
+
+  /// A question an agent put to the person on a page.
+  struct Question: Identifiable {
+    let id: UUID
+    let tabID: UUID
+    let message: String
+    let key: AgentCallerKey
+    let label: String
+    let colour: AgentColour?
+    let allowsReply: Bool
+    let askedAt = Date()
+    fileprivate let continuation: CheckedContinuation<Answer, Never>
+  }
+
+  private(set) var marks: [UUID: PageMark] = [:]
+  private(set) var agents: [AgentCallerKey: Agent] = [:]
+  private(set) var stopped: Set<AgentCallerKey> = []
+  private(set) var questions: [UUID: Question] = [:]
+  /// While above 0, pages don't draw their markers: a `dew screenshot` of the window shows the page, not the agent's own
+  /// glow and label over it (`withMarkersHidden`).
+  private(set) var markersHidden = 0
+  /// The empty part of each page's title row, left of its title (window points, x): where its marker label goes, on the
+  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitleBarPill`).
+  private(set) var titleGaps: [UUID: ClosedRange<CGFloat>] = [:]
+  /// Ticks the panel's "lately" filter (`listed`) when nothing else changes.
+  private(set) var clock = Date()
+
+  /// What ends each running command, by caller, so Stop can end them.
+  @ObservationIgnored private var stoppers: [AgentCallerKey: [UUID: @MainActor () -> Void]] = [:]
+  /// The agent runs (identity process keys) seen using each session: stopping one stops the other, and the panel shows
+  /// them as one row. Kept until Dew quits.
+  private(set) var links: [UUID: [String: String]] = [:]
+  /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
+  @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
+  /// Called after any change the menu bar item cares about.
+  @ObservationIgnored var onChange: (@MainActor () -> Void)?
+  @ObservationIgnored private var clockTask: Task<Void, Never>?
+
+  // MARK: Commands
+
+  /// Agents active within `listedFor`, stopped ones, and ones with a question open: most recent first. An agent run
+  /// that used a session is that session's row (its commands counted there).
+  var listed: [Agent] {
+    let asking = Set(questions.values.map(\.key))
+    var rows = agents
+    for (session, runs) in links {
+      let processes = runs.keys
+      guard var row = rows[.session(session)] else { continue }
+      for process in processes {
+        guard let run = rows.removeValue(forKey: .agent(process)) else { continue }
+        row.running += run.running
+        row.lastActive = max(row.lastActive, run.lastActive)
+      }
+      rows[.session(session)] = row
+    }
+    return rows.values
+      .filter { clock.timeIntervalSince($0.lastActive) < Self.listedFor || $0.running > 0 || isStopped([$0.key]) || asking.contains($0.key) }
+      .sorted { $0.lastActive > $1.lastActive }
+  }
+
+  /// Records that an agent run used a session.
+  /// Records that an agent run used a session, with the agent's name (for its row, should it need one of its own).
+  func link(session: UUID, process: String?, name: String?) {
+    guard let process, links[session]?[process] == nil else { return }
+    links[session, default: [:]][process] = name ?? process
+  }
+
+  /// The keys stopping one also stops: a session's runs, a run's sessions.
+  func related(_ key: AgentCallerKey) -> Set<AgentCallerKey> {
+    var keys: Set<AgentCallerKey> = [key]
+    switch key {
+    case .session(let id): for process in (links[id] ?? [:]).keys { keys.insert(.agent(process)) }
+    case .agent(let process): for (id, runs) in links where runs[process] != nil { keys.insert(.session(id)) }
+    case .anonymous: break
+    }
+    return keys
+  }
+
+  /// Whether a caller with these keys (its session, its run) is stopped, directly or through a linked key: an agent
+  /// stopped in one session doesn't carry on in another.
+  func isStopped(_ keys: Set<AgentCallerKey>) -> Bool {
+    keys.contains { key in !related(key).isDisjoint(with: stopped) }
+  }
+
+  /// A command started: its caller shows in the panel.
+  func began(_ key: AgentCallerKey, label: String, colour: AgentColour?, id: UUID, stop: @escaping @MainActor () -> Void) {
+    var agent = agents[key] ?? Agent(key: key, label: label, colour: colour, lastActive: Date(), running: 0)
+    agent.label = label
+    agent.colour = colour
+    agent.lastActive = Date()
+    agent.running += 1
+    agents[key] = agent
+    stoppers[key, default: [:]][id] = stop
+    keepClockGoing()
+    onChange?()
+  }
+
+  /// The command acts on this page: it shows the marker until the command ends (and `linger` after).
+  func touched(_ tabID: UUID, by key: AgentCallerKey, label: String, colour: AgentColour?) {
+    var mark = marks[tabID] ?? PageMark(key: key, label: label, colour: colour, running: 0)
+    mark.key = key
+    mark.label = label
+    mark.colour = colour
+    mark.running += 1
+    marks[tabID] = mark
+  }
+
+  /// A command ended: its pages' markers go `linger` later unless another command takes them up.
+  func finished(_ key: AgentCallerKey, id: UUID, pages: [UUID]) {
+    stoppers[key]?[id] = nil
+    if var agent = agents[key] {
+      agent.running = max(0, agent.running - 1)
+      agent.lastActive = Date()
+      agents[key] = agent
+    }
+    for tabID in pages {
+      guard var mark = marks[tabID] else { continue }
+      mark.running = max(0, mark.running - 1)
+      marks[tabID] = mark
+      guard mark.running == 0 else { continue }
+      marks[tabID]?.until = Date().addingTimeInterval(Self.linger)
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(Self.linger))
+        // A later command's end set a later time: its own task takes the marker away.
+        guard let self, let mark = self.marks[tabID], mark.running == 0, let due = mark.until, due <= Date() else { return }
+        self.marks[tabID] = nil
+      }
+    }
+    onChange?()
+  }
+
+  /// The pages a caller is acting on now.
+  func pages(of key: AgentCallerKey) -> [UUID] {
+    marks.filter { $0.value.key == key && $0.value.running > 0 }.map(\.key)
+  }
+
+  /// Runs `body` with the markers hidden (a frame's time to take them off first, when any shows).
+  func withMarkersHidden<T>(_ body: () async throws -> T) async rethrows -> T {
+    markersHidden += 1
+    defer { markersHidden -= 1 }
+    if !marks.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+    return try await body()
+  }
+
+  func setTitleGap(_ gap: ClosedRange<CGFloat>?, for tabID: UUID) {
+    guard titleGaps[tabID] != gap else { return }
+    titleGaps[tabID] = gap
+  }
+
+  // MARK: Stop
+
+  /// The person's Stop: the caller's next commands are refused (exit 10) until they resume it, what it's running now is
+  /// cancelled (with a script it's running in a page, `DewCommands.run(as:)`), and its open questions are taken back;
+  /// the same for the keys linked to it (`related`).
+  func stop(_ key: AgentCallerKey) {
+    stopped.insert(key)
+    let keys = related(key)
+    for k in keys { for stop in (stoppers[k] ?? [:]).values { stop() } }
+    for question in questions.values where keys.contains(question.key) { resolve(question.id, .withdrawn) }
+    for (tabID, mark) in marks where keys.contains(mark.key) { marks[tabID] = nil }
+    if agents[key] == nil { agents[key] = Agent(key: key, label: key.description, colour: nil, lastActive: Date(), running: 0) }
+    onChange?()
+  }
+
+  func resume(_ key: AgentCallerKey) {
+    stopped.subtract(related(key))
+    onChange?()
+  }
+
+  /// A session that ended leaves the panel.
+  /// A session that ended leaves the panel, with the rows of the runs that used it. A stop on it stays on those runs:
+  /// archiving a stopped session's workspace doesn't let its agent go, and each such run keeps a row (made now if it
+  /// never had one of its own, under that agent's name) so Resume is still there.
+  func forget(_ key: AgentCallerKey, colour: AgentColour? = nil) {
+    let row = agents.removeValue(forKey: key)
+    if case .session(let id) = key {
+      let runs = links.removeValue(forKey: id) ?? [:]
+      if stopped.contains(key) { stopped.formUnion(runs.keys.map(AgentCallerKey.agent)) }
+      for (process, name) in runs {
+        let run = AgentCallerKey.agent(process)
+        if !stopped.contains(run) {
+          agents[run] = nil
+        } else if agents[run] == nil {
+          agents[run] = Agent(key: run, label: name, colour: colour ?? row?.colour, lastActive: row?.lastActive ?? Date(), running: 0)
+        }
+      }
+    }
+    stopped.remove(key)
+    onChange?()
+  }
+
+  // MARK: Questions
+
+  /// Puts a question on a page and waits for the person's answer, the timeout, or the caller going away (cancellation).
+  func ask(tabID: UUID, message: String, key: AgentCallerKey, label: String, colour: AgentColour?, allowsReply: Bool,
+           timeout: TimeInterval) async -> Answer {
+    let questionID = UUID()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
+        // Checked and put in one go, before anything awaits: a second question can't slip in between.
+        guard questions[tabID] == nil else { return continuation.resume(returning: .busy) }
+        let question = Question(id: questionID, tabID: tabID, message: message, key: key, label: label, colour: colour, allowsReply: allowsReply,
+                                continuation: continuation)
+        questions[tabID] = question
+        onChange?()
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(timeout))
+          self?.resolve(question.id, .timedOut)
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in self?.resolve(questionID, .withdrawn) }
+    }
+  }
+
+  /// Answers a question once; later answers (a click after the timeout) do nothing.
+  func resolve(_ questionID: UUID, _ answer: Answer) {
+    guard let (tabID, question) = questions.first(where: { $0.value.id == questionID }) else { return }
+    questions[tabID] = nil
+    question.continuation.resume(returning: answer)
+    onChange?()
+  }
+
+  func question(on tabID: UUID) -> Question? { questions[tabID] }
+
+  // MARK: Clock
+
+  /// Ticks once a minute while anything is listed, so agents leave the panel `listedFor` after their last command.
+  private func keepClockGoing() {
+    clock = Date()
+    guard clockTask == nil else { return }
+    clockTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(60))
+        guard let self else { return }
+        self.clock = Date()
+        self.onChange?()
+        if self.listed.isEmpty { self.clockTask = nil; return }
+      }
+    }
+  }
+}
+
+
+extension AgentColour {
+  var color: NSColor { NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1) }
+}

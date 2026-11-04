@@ -20,7 +20,8 @@ extension DewCommands {
     } else {
       let window = try screenshotWindow(args)
       if let state = windowState(of: window) { try await requireAgentAccess(toPagesIn: state) }
-      image = try await windowImage(window)
+      // Without the agent marker (the page, not the glow and label of this very command).
+      image = try await presence.withMarkersHidden { try await windowImage(window) }
       scale = window.backingScaleFactor
       what = "window"
     }

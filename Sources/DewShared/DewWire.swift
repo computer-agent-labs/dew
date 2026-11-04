@@ -94,20 +94,27 @@ public struct DewRequest: Codable, Sendable, Equatable {
   /// The shell's variables `dew connect` reads (`connectVariables`): where agents keep their settings, and the PATH. Only
   /// sent for `connect` and `disconnect`.
   public var environment: [String: String]?
+  /// The agent session the command belongs to (`DEW_SESSION`); a `--session` in `argv` wins.
+  public var session: String?
 
   public static let agentToolClient = "mcp"
   public static let connectVariables = ["PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"]
 
-  public init(argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil, environment: [String: String]? = nil) {
-    self.argv = argv; self.cwd = cwd; self.json = json; self.timeout = timeout; self.client = client; self.environment = environment
+  public init(argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil,
+              environment: [String: String]? = nil, session: String? = nil) {
+    self.argv = argv; self.cwd = cwd; self.json = json; self.timeout = timeout; self.client = client
+    self.environment = environment; self.session = session
   }
 
-  /// What `dew` sends, from a shell or for `dew mcp`: the one place for what the tool fills in itself.
+  /// What `dew` sends, from a shell or for `dew mcp`: the one place for what the tool fills in itself. The session is
+  /// the tool's `DEW_SESSION` unless the caller passes one.
   public static func fromTool(_ argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil,
+                              session: String? = nil,
                               environment: [String: String] = ProcessInfo.processInfo.environment) -> DewRequest {
     let connects = ["connect", "disconnect"].contains(argv.first?.lowercased() ?? "")
+    let session = session ?? environment["DEW_SESSION"].flatMap { $0.isEmpty ? nil : $0 }
     return DewRequest(argv: argv, cwd: cwd, json: json, timeout: timeout, client: client,
-                      environment: connects ? environment.filter { connectVariables.contains($0.key) } : nil)
+                      environment: connects ? environment.filter { connectVariables.contains($0.key) } : nil, session: session)
   }
 }
 

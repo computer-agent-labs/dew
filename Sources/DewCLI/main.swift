@@ -21,6 +21,7 @@ let usage = """
 
   Options:
     --profile DIR     a profile other than the app's own (a dev instance: build/dev-app/<name>); also DEW_PROFILE
+    --session NAME    an agent session's name or id (dew session start); also DEW_SESSION
     --app PATH        the Dew.app to start (default: the one this dew is in, else the installed Dew)
     --json            machine-readable output
     --timeout S       how long to wait for an answer (default 120)
@@ -40,6 +41,8 @@ var appOption: String?
 var json = false
 var timeout: TimeInterval = 120
 var noLaunch = false
+/// `--session` before the command; after it, it goes to the app with the rest.
+var sessionOption: String?
 
 /// A `--timeout`'s seconds, or the usage error.
 func seconds(_ text: String) -> TimeInterval {
@@ -78,6 +81,8 @@ while index < args.count {
       timeout = max(timeout, seconds(given) + 10)
       commandArgs += ["--timeout", given]
     }
+  } else if commandArgs.isEmpty, arg == "--session" || arg.hasPrefix("--session=") {
+    sessionOption = value()
   } else if arg == "--json" {
     json = true
   } else if arg == "--no-launch" {
@@ -239,10 +244,19 @@ if commandArgs.first == "batch", !options.contains("--help") {
   }
 }
 
+// A question to the person says it's waiting every 20 s (`DewNotice`): each read waits at least a bit longer than that,
+// however short a --timeout before the command (the command's own --timeout is how long the person has).
+if commandArgs.first == "ask-human" || commandArgs.first == "ask" { timeout = max(timeout, 30) }
+
 let fd = attempt { try target.connectOrLaunch() }
-let response = attempt { try target.send(DewRequest.fromTool(commandArgs, cwd: FileManager.default.currentDirectoryPath, json: json, timeout: timeout), over: fd, timeout: timeout) { line in
+var lastNotice: String?
+let request = DewRequest.fromTool(commandArgs, cwd: FileManager.default.currentDirectoryPath, json: json, timeout: timeout, session: sessionOption)
+let response = attempt { try target.send(request, over: fd, timeout: timeout) { line in
   switch line {
-  case .notice(let text): FileHandle.standardError.write(Data(("dew: " + text + "\n").utf8))
+  case .notice(let text):
+    // Once each: the same one again (a wait that keeps saying it's waiting) only keeps the read alive.
+    if text != lastNotice { FileHandle.standardError.write(Data(("dew: " + text + "\n").utf8)) }
+    lastNotice = text
   case .stream(let text): FileHandle.standardOutput.write(Data((text.hasSuffix("\n") ? text : text + "\n").utf8))
   }
 } }

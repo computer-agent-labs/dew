@@ -90,9 +90,10 @@ final class BrowserWindows {
   }
 
   /// Builds a window on `workspace` and shows it: in front and key, or behind the active one (`makeKey` false: restored
-  /// at launch). Out of full screen either way.
+  /// at launch), or behind every app's windows (`behindEverything`: an agent session's, opened while the person works in
+  /// another app). Out of full screen either way.
   @discardableResult
-  func openWindow(showing workspace: Workspace?, frame: NSRect?, makeKey: Bool = true) -> AppState {
+  func openWindow(showing workspace: Workspace?, frame: NSRect?, makeKey: Bool = true, behindEverything: Bool = false) -> AppState {
     let app = AppState(services: services, workspace: workspace)
     add(app)
     let controller = MainWindowController(app: app, frame: frame)
@@ -105,7 +106,9 @@ final class BrowserWindows {
       // Behind the others, and out of full screen: a full-screen window would take the screen (and the keyboard) from
       // the first window as it opens.
       app.isKeyWindow = false
-      if let front = active?.window, front.isVisible, front !== controller.window {
+      if behindEverything {
+        controller.window?.orderBack(nil)
+      } else if let front = active?.window, front.isVisible, front !== controller.window {
         controller.window?.order(.below, relativeTo: front.windowNumber)
       } else {
         controller.window?.orderFront(nil)
