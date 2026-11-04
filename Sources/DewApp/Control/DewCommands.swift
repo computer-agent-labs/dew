@@ -78,7 +78,9 @@ final class DewCommands {
       // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
       let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
       let output = try await command.handler(self, args)
-      if let window { return try windowed(output, window, json: request.json, command: name) }
+      if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
+        return try windowed(output, window, json: request.json, command: name)
+      }
       if request.json {
         return DewResponse(stdout: Self.json(output.data))
       }
@@ -140,6 +142,10 @@ final class DewCommands {
   /// Commands that fit their output to `--max-chars` themselves, a whole line at a time and what matters most first
   /// (`snapshot`: what's on screen, then controls before text), so `DewOutputWindow` doesn't cut them mid-line.
   static let commandsWithOwnBudget: Set<String> = ["snapshot"]
+
+  /// The commands that apply `--max-chars` / `--offset` themselves, to their page text only, so the header that says
+  /// where it came from and that it's untrusted, and the note on what's left, are on every part (DewCommands+PageText.swift).
+  static let commandsThatCutTheirOwnText: Set<String> = ["text", "html"]
 
   /// Whether `command` keeps its own `--max-chars`; such a command has no parts to read on, so `--offset` is refused.
   func ownBudget(_ command: String, _ args: DewArguments) throws -> Bool {
@@ -472,8 +478,15 @@ extension DewCommands {
     },
     // Page content and input (DewCommands+Page.swift)
     Command(name: "js", usage: "js <script | -> [--tab <page>] [--max-chars n] [--offset n]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
-    Command(name: "text", usage: "text [--tab <page>] [--selector css] [--max-chars n] [--offset n]", summary: "A page's text (or one element's).") { dew, args in try await dew.text(args, html: false) },
-    Command(name: "html", usage: "html [--tab <page>] [--selector css] [--max-chars n] [--offset n]", summary: "A page's HTML (or one element's).") { dew, args in try await dew.text(args, html: true) },
+    Command(name: "text", usage: "text [--tab <page>] [--selector css] [--markdown [--full]] [--all-text] [--max-chars n] [--offset n]",
+            summary: "A page's text (or one element's), without text a person can't see; --markdown: the main content as markdown "
+              + "(--full: the whole page); --all-text keeps hidden text; --max-chars and --offset give part of it. Untrusted page content: a header says where it's from.") { dew, args in
+      try await dew.text(args, html: false)
+    },
+    Command(name: "html", usage: "html [--tab <page>] [--selector css] [--all-text] [--max-chars n] [--offset n]",
+            summary: "A page's HTML (or one element's), without hidden elements or comments (--all-text keeps them). Untrusted page content.") { dew, args in
+      try await dew.text(args, html: true)
+    },
     Command(name: "snapshot", usage: "snapshot [--tab <page>] [--all] [--diff] [--max-chars n]",
             summary: "A compact page model for agents: what's on screen (--all: the whole page) in order, its links, buttons and fields with refs for click / type (@3) and their values and states, headings, landmarks, text, and which frames it could see into. --diff: only what changed since the page's last snapshot.") { dew, args in try await dew.snapshot(args) },
     Command(name: "elements", usage: "elements [--tab <page>] [--all] [--max-chars n] [--offset n]",

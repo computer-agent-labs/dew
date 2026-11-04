@@ -35,19 +35,6 @@ extension DewCommands {
     }
   }
 
-  func text(_ args: DewArguments, html: Bool) async throws -> Output {
-    let page = try tab(args[option: "tab"])
-    let browser = try await browser(page)
-    let selector = args[option: "selector"] ?? args.positionals.first
-    let target = selector.map { "document.querySelector(\(Self.jsString($0)))" } ?? (html ? "document.documentElement" : "document.body")
-    let property = html ? "outerHTML" : "innerText"
-    return try await answering(page) { [self] in
-      let value = try await evaluate(browser, "(() => { const el = \(target); return el ? el.\(property) : null })()")
-      guard let text = value as? String else { throw Failure(selector.map { "nothing matches \($0)" } ?? "the page has no document yet") }
-      return Output(text, data: text)
-    }
-  }
-
   /// What can be clicked or typed into (on screen, or everywhere with `all`), with the refs `dew snapshot` gives them:
   /// the same registry in Dew's world (`refRegistry`), so `@3` is one thing whichever listed it. A few cheap queries, not
   /// the snapshot's walk.

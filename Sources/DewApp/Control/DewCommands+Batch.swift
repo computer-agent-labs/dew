@@ -116,7 +116,8 @@ extension DewCommands {
 
   /// A step's arguments, checked as `handle` would before anything runs: a command (not `batch`), options it knows, a
   /// usable window. A step with `--offset` and no `--max-chars` of its own (the one an agent writes after "truncated: …
-  /// use --offset N") gets the batch's, so it reads the next part rather than all the rest.
+  /// use --offset N") gets the batch's, so it reads the next part rather than all the rest; so does every `text` and
+  /// `html` step without one.
   private func prepare(_ argv: [String], maxChars: Int?) throws -> PreparedStep {
     let name = argv[0].lowercased()
     if name == "sleep" {
@@ -136,8 +137,12 @@ extension DewCommands {
       withCap.insert(contentsOf: ["--\(DewOutputWindow.maxCharsOption)", String(max(maxChars, Self.snapshotMinChars))], at: 1)
       return PreparedStep(argv: withCap, ownMaxChars: true)
     }
-    guard let window = try DewOutputWindow(args) else { return PreparedStep(argv: argv, ownMaxChars: false) }
-    guard window.maxChars == nil, let maxChars else { return PreparedStep(argv: argv, ownMaxChars: true) }
+    let window = try DewOutputWindow(args)
+    // `text` and `html` cut their own text, so they get the cap as an option: their output can't be cut afterwards
+    // without cutting its header off.
+    let cutsItsOwn = Self.commandsThatCutTheirOwnText.contains(command)
+    guard window != nil || (cutsItsOwn && maxChars != nil) else { return PreparedStep(argv: argv, ownMaxChars: false) }
+    guard window?.maxChars == nil, let maxChars else { return PreparedStep(argv: argv, ownMaxChars: true) }
     var withCap = argv
     withCap.insert(contentsOf: ["--\(DewOutputWindow.maxCharsOption)", String(maxChars)], at: 1)
     return PreparedStep(argv: withCap, ownMaxChars: true)
