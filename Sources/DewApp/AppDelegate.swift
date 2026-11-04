@@ -138,9 +138,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         glassIntro = intro
         intro.play()
       } else {
-        // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`).
+        // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`). Only at launch: a
+        // Log out later shows the card without it.
         signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
-                                        heldBack: introHeldBack)
+                                        heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         controller.showAndRestoreFullScreen()
       }
