@@ -97,11 +97,22 @@ extension DewCommands {
     case .certificate(let r): origin = r.url
     // Opening another app from the page acts for its site as a click there would.
     case .externalProtocol(let r): origin = r.origin
+    case .fileAccess(let r): origin = r.origin
+    // Picking a device gives the page's site the device.
+    case .deviceChooser: origin = nil
     case .confirmation, .popup, .whatsNew: return
     case .agentPermission, .agentSwitch, .agentFiles: throw agentQuestionIsOpen()
     }
-    if case .externalProtocol = modal, origin == nil, let asker = presenter.asker(of: modal), let page = try app.tab(asker) {
-      // A link with no initiator to go by: the page it's over.
+    let asksForItsPage: Bool
+    switch modal {
+    case .externalProtocol, .deviceChooser: asksForItsPage = true
+    default: asksForItsPage = false
+    }
+    if case .deviceChooser = modal, presenter.asker(of: modal).flatMap({ try? app.tab($0) }) == nil {
+      throw Failure("Dew can't tell which page this device chooser is for, so it doesn't answer it from here: the person does, in Dew")
+    }
+    if asksForItsPage, origin == nil, let asker = presenter.asker(of: modal), let page = try app.tab(asker) {
+      // A link with no initiator to go by, or a device chooser: the page it's over.
       try await requireAgentAccess(to: page)
     } else {
       try await requireAgentAccess(toSite: AgentSite.site(of: origin))

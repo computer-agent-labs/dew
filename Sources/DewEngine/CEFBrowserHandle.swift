@@ -262,15 +262,25 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   // MARK: DewBrowserDelegate
 
   func browserDidStartMainDocument(_ browser: DewBrowser) {
+    for question in fileAccessQuestions.allObjects { question.pageDidCommit(core.documentURL) }
     delegate?.browserDidStartMainDocument(self)
   }
+
+  /// File access questions still up, withdrawn when the page goes to another site.
+  private let fileAccessQuestions = NSHashTable<CEFFileAccessQuestion>.weakObjects()
   func browserDidCancelMainFrameNavigation(_ browser: DewBrowser) {
     delegate?.browserDidCancelMainFrameNavigation(self)
   }
 
   func browser(_ browser: DewBrowser, didChangeState fields: DewStateFields) {
+    // A failed main-frame load puts an error page in the document's place (CEF reports no commit for it).
+    if fields.contains(.loading), core.loadFailureCount != seenLoadFailures {
+      seenLoadFailures = core.loadFailureCount
+      for question in fileAccessQuestions.allObjects { question.withdraw() }
+    }
     delegate?.browserDidUpdateState(self, changed: BrowserState.Fields(rawValue: Int(fields.rawValue)))
   }
+  private var seenLoadFailures = 0
 
   func browser(_ browser: DewBrowser, didUpdateFavicon image: NSImage?) {
     delegate?.browser(self, didUpdateFavicon: image)
@@ -332,6 +342,19 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, requestsPermission request: DewPermissionRequest) {
     guard let delegate else { request.respond(with: .deny, remember: false); return }
     delegate.browser(self, requestsPermission: CEFPermissionRequest(core: request))
+  }
+
+  @objc(browser:requestsDeviceChooser:)
+  func browser(_ browser: DewBrowser, requestsDeviceChooser request: DewDeviceChooserRequest) {
+    guard let delegate else { request.dismiss(); return }
+    delegate.browser(self, requestsDeviceChooser: CEFDeviceChooserRequest(core: request))
+  }
+
+  @objc(browser:asksSiteQuestion:)
+  func browser(_ browser: DewBrowser, asksSiteQuestion question: DewSiteQuestion) {
+    guard let delegate, let fileAccess = CEFFileAccessQuestion(core: question) else { question.answer(-1); return }
+    fileAccessQuestions.add(fileAccess)
+    delegate.browser(self, asksFileAccess: fileAccess)
   }
 
   func browser(_ browser: DewBrowser, requestsPrompt request: DewPromptRequest) {

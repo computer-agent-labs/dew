@@ -19,6 +19,10 @@ final class ModalPresenter {
     case httpAuth(any HTTPAuthRequest)
     case externalProtocol(any ExternalProtocolRequest)
     case certificate(any CertificateErrorRequest)
+    /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth).
+    case deviceChooser(any DeviceChooserRequest)
+    /// A site's question about files on the Mac (File System Access).
+    case fileAccess(any FileAccessQuestion)
     case popup(any BrowserHandle, sourceTabID: UUID)
     /// After an update, or What's New… in the app menu (`WhatsNewModalView`).
     case whatsNew([WhatsNewHistory.Release])
@@ -60,6 +64,8 @@ final class ModalPresenter {
       case .httpAuth(let r): return "auth.\(ObjectIdentifier(r).hashValue)"
       case .externalProtocol(let r): return "ext.\(ObjectIdentifier(r).hashValue)"
       case .certificate(let r): return "cert.\(ObjectIdentifier(r).hashValue)"
+      case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
+      case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
       case .popup(let b, _): return "popup.\(b.id.rawValue)"
       }
     }
@@ -79,9 +85,13 @@ final class ModalPresenter {
     askers = askers.filter { id, _ in stack.contains { $0.id == id } }
     askers[modal.id] = tabID
     // A dialog its page no longer waits for (it went to another site or closed) goes, from wherever it shows now.
-    if case .jsDialog(let request, _) = modal {
-      let id = modal.id
-      request.onEngineCancel = { [weak self] in self?.remove(id: id) }
+    // So do a device chooser and a file question (the page went away, or to another site).
+    let id = modal.id
+    switch modal {
+    case .jsDialog(let request, _): request.onEngineCancel = { [weak self] in self?.remove(id: id) }
+    case .deviceChooser(let request): request.onClose = { [weak self] in self?.remove(id: id) }
+    case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
+    default: break
     }
   }
 
@@ -105,7 +115,7 @@ final class ModalPresenter {
   /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login, a certificate) keep the whole window.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture: break
+    case .permission, .mediaCapture, .deviceChooser, .fileAccess: break
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
@@ -155,6 +165,8 @@ final class ModalPresenter {
     case .httpAuth(let r): r.respond(username: nil, password: nil)
     case .externalProtocol(let r): r.respond(open: false, remember: false)
     case .certificate(let r): r.respond(proceed: false)
+    case .deviceChooser(let r): r.dismiss()
+    case .fileAccess(let r): r.respond(.dismiss)
     case .confirmation, .popup, .whatsNew: break
     // Closed without an answer (a click beside it, signing out): the waiting commands are refused, nothing is remembered.
     case .agentPermission(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
@@ -611,6 +623,16 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
+  }
+
+  /// A device chooser stays up while its page asks: Chromium closing it (the page went away) takes it down, from
+  /// whichever window's questions it is in then (`ModalPresenter.present`).
+  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) {
+    modals(for: tab).present(.deviceChooser(deviceChooser), for: tab?.id)
+  }
+
+  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) {
+    modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
   }
 
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) {

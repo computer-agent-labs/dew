@@ -89,6 +89,13 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   private(set) var heldDialogs: [any JSDialogRequest] = []
   var httpAuthCredentials: (username: String, password: String)?
   var certificateProceed = false
+  /// What file choosers are answered with (nil cancels them).
+  var fileChooserAnswer: [URL]?
+  /// Device choosers and file access questions (patch 0018) are handed here; unset → dismissed.
+  var onDeviceChooser: ((any DeviceChooserRequest) -> Void)?
+  var onFileAccess: ((any FileAccessQuestion) -> Void)?
+  private(set) var deviceChoosers: [any DeviceChooserRequest] = []
+  private(set) var fileAccessQuestions: [any FileAccessQuestion] = []
   var handleKeys: (KeyRecord) -> Bool = { _ in false }
   var onClose: (() -> Void)?
   var onCloseRequest: (() -> Void)?
@@ -138,7 +145,15 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   }
   func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {
     fileChooserRequests += 1
-    request.respond(urls: nil)
+    request.respond(urls: fileChooserAnswer)
+  }
+  func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) {
+    deviceChoosers.append(request)
+    if let onDeviceChooser { onDeviceChooser(request) } else { request.dismiss() }
+  }
+  func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) {
+    fileAccessQuestions.append(question)
+    if let onFileAccess { onFileAccess(question) } else { question.respond(.dismiss) }
   }
   func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest) {
     externalProtocolRequests.append(request.url)

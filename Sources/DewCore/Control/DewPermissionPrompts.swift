@@ -49,6 +49,22 @@ public enum DewPermissionPrompts {
     return phrase(kinds.map(name(of:)))
   }
 
+  /// What a site's question about files asks for: "to see files in “Project”", "to change files in “Project”", "to save
+  /// “setup.exe”, a type of file that can harm your Mac".
+  @MainActor public static func wants(fileAccess q: any FileAccessQuestion) -> String {
+    let name = q.files.first?.name ?? "a file"
+    let isFolder = q.files.first?.isDirectory ?? q.isDirectory
+    switch q.kind {
+    case .access, .restore:
+      let write = q.files.contains { $0.access != .read }
+      let names = q.files.count > 1 ? "\(q.files.count) files and folders" : "“\(name)”"
+      if isFolder || q.files.count > 1 { return write ? "to change files in \(names)" : "to see files in \(names)" }
+      return write ? "to save changes to \(names)" : "to see \(names)"
+    case .restrictedFolder: return "a \(q.isDirectory ? "folder" : "file") with system files"
+    case .dangerousFile: return "to save “\(name)”, a type of file that can harm your Mac"
+    }
+  }
+
   /// The banner's question when an agent puts a prompt to the person.
   public static func question(wants: String) -> String { "This page wants \(wants)" }
 

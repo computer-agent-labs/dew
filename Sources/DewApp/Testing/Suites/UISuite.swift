@@ -911,6 +911,10 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: extensions see its page as the active tab (UIMiniWindowExtensionTests.swift)
       addMiniWindowExtensionTests(s)
 
+      // MARK: A site's device chooser is Dew's own (UISiteDeviceTests.swift, patch 0018)
+      addSiteDeviceTests(s)
+      addSiteDeviceMoveTests(s)
+
       // MARK: Mini-window: closed with a header tooltip up, nothing is left behind (UIMiniWindowLeftoverTests.swift)
       addMiniWindowLeftoverTests(s)
 

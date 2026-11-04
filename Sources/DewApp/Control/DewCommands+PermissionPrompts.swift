@@ -47,6 +47,17 @@ extension DewCommands {
       data["site"] = orNull((r.site ?? r.origin)?.host)
       data["wants"] = DewPermissionPrompts.wants(r.kinds)
       data["permissions"] = r.kinds.map(\.rawValue).sorted()
+    case .deviceChooser(let r):
+      data["kind"] = "permission"
+      data["site"] = NSNull()
+      data["wants"] = question.modal.promptWants
+      data["permissions"] = ["device"]
+      data["devices"] = r.state.options.map(\.name)
+    case .fileAccess(let r):
+      data["kind"] = "permission"
+      data["site"] = orNull(r.origin?.host)
+      data["wants"] = question.modal.promptWants
+      data["permissions"] = ["files"]
     case .jsDialog: data["kind"] = "dialog"
     case .confirmation: data["kind"] = "confirmation"
     default: data["kind"] = question.modal.isAgentQuestion ? "agent" : "other"

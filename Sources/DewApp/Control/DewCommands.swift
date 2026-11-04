@@ -700,6 +700,10 @@ extension DewCommands {
     case .httpAuth(let r): return "sign-in for \(r.origin?.host ?? "a site")"
     case .externalProtocol(let r): return "open \(r.url.scheme ?? "an app") link"
     case .certificate(let r): return "certificate error on \(r.url?.host ?? "a site")"
+    case .deviceChooser(let r):
+      let s = r.state
+      return "\(s.title) [\(s.options.isEmpty ? (s.isScanning ? s.scanningLabel : s.noOptionsText) : s.options.map(\.name).joined(separator: " | "))]"
+    case .fileAccess(let r): return "\(r.origin?.host ?? "a page") asks about files (\(r.kind.rawValue)): \(r.files.map(\.name).joined(separator: ", "))"
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
     case .agentPermission(let q): return "\(AgentPermissionModalView.title(q)) (only the person can answer this)"
@@ -1261,8 +1265,8 @@ extension DewCommands {
       case .confirmation(let request):
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
-      // A permission never gets here (`personOnly`).
-      case .permission, .mediaCapture, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles:
+      // A permission (a device chooser and a file question included) never gets here (`personOnly`).
+      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }

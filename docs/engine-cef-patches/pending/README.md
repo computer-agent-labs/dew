@@ -18,6 +18,10 @@ Also waiting: `0013-extension-action-state.patch`: extensions' live action state
 Also waiting: `0017-extension-action-without-toolbar.patch`: `chrome.action.openPopup()` and popup-less
 actions through Dew's own popup handling. Without it the app shows manifest popups only, as before.
 
+Also waiting: `0018-device-choosers-and-file-access-prompts.patch`: device choosers (WebUSB, WebHID,
+Web Serial, Web Bluetooth) and File System Access questions in Dew's own prompts. Without it Chromium shows its own, in
+a hidden window.
+
 Before that, none waited: `0009-page-discard-in-place.patch` waited here from 2026-10-30 (so the new first run could
 publish on the dev engine) until the release engine switched to the official build, which holds it. Until the shared
 dev dist is rebuilt with 0009 (on hold), dev E2E runs that include the discard suites report them ENV-BLOCKED (exit 3).

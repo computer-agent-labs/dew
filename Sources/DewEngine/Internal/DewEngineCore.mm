@@ -829,6 +829,7 @@ void DewActivateApp(void) {
   }
   dew::PumpSetRunning(true);
   dew::InstallExtensionPopupHandler();
+  dew::InstallSiteQuestionHandlers();
   dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
           dew::BrowserPipe::Get()->IsReady());
   return engine;
@@ -2915,6 +2916,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"incognitoContextsReleased" : @(_incognitoReleased),
     @"offTheRecordOfProfile" : @(dew::OffTheRecordOfProfileSupported()),
     @"extensionActions" : @(dew::ExtensionClickPatch().run != nullptr),
+    @"siteQuestions" : @(dew::SiteQuestionsSupported()),
   };
 }
 

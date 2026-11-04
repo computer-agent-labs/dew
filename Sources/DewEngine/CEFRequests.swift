@@ -341,3 +341,101 @@ final class CEFExtensionPromptRequest: ExtensionPromptRequest {
   }
   func respond(allow: Bool) { core.respondAllow(allow) }
 }
+
+/// Chromium's device chooser, shown by the app (patch 0018).
+@MainActor
+final class CEFDeviceChooserRequest: DeviceChooserRequest {
+  let core: DewDeviceChooserRequest
+  init(core: DewDeviceChooserRequest) {
+    self.core = core
+    core.onChange = { [weak self] in self?.onChange?() }
+    core.onClose = { [weak self] in self?.onClose?() }
+  }
+  var onChange: (@MainActor () -> Void)?
+  var onClose: (@MainActor () -> Void)?
+
+  var state: DeviceChooserState { Self.state(core.state) }
+
+  static func state(_ d: [String: Any]) -> DeviceChooserState {
+    func text(_ key: String, _ fallback: String) -> String {
+      (d[key] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+    }
+    func flag(_ key: String) -> Bool { d[key] as? Bool ?? false }
+    let options = (d["options"] as? [[String: Any]] ?? []).map {
+      DeviceChooserState.Option(name: $0["name"] as? String ?? "", isConnected: $0["connected"] as? Bool ?? false,
+                                isPaired: $0["paired"] as? Bool ?? false, signal: $0["signal"] as? Int)
+    }
+    return DeviceChooserState(title: text("title", "A site wants to connect to a device"), options: options,
+                              noOptionsText: text("noOptionsText", "No compatible devices found."),
+                              okLabel: text("okLabel", "Connect"), cancelLabel: text("cancelLabel", "Cancel"),
+                              scanningLabel: text("scanningLabel", "Scanning…"), allowsMultiple: flag("multiple"),
+                              canRescan: flag("rescan"), isPrompt: flag("listDisabled") && flag("bothButtonsAlwaysEnabled"),
+                              adapterOff: flag("adapterOff"), notAllowed: flag("notAllowed"), isScanning: flag("scanning"))
+  }
+
+  func select(_ indices: [Int]) { core.selectIndices(indices.map { NSNumber(value: $0) }) }
+  func cancel() { core.cancel() }
+  func dismiss() { core.dismiss() }
+  func rescan() { core.rescan() }
+}
+
+/// A File System Access question Chromium would ask in its own dialog, asked by the app (patch 0018).
+@MainActor
+final class CEFFileAccessQuestion: FileAccessQuestion {
+  let core: DewSiteQuestion
+  let kind: FileAccessQuestionKind
+  init?(core: DewSiteQuestion) {
+    switch core.question["kind"] as? String {
+    case "fileAccess": kind = .access
+    case "fileAccessRestore": kind = .restore
+    case "restrictedFolder": kind = .restrictedFolder
+    case "dangerousFile": kind = .dangerousFile
+    default: return nil
+    }
+    self.core = core
+  }
+  var origin: URL? { (core.question["origin"] as? String).flatMap(URL.init(string:)) }
+  var isDirectory: Bool { core.question["directory"] as? Bool ?? false }
+  var onClose: (@MainActor () -> Void)?
+
+  /// Its page went to `url`: a question from another site no longer applies (Chrome closes its dialog on such a
+  /// navigation). Dismissed, and taken down.
+  func pageDidCommit(_ url: URL?) {
+    guard let origin, !Self.sameOrigin(origin, url) else { return }
+    withdraw()
+  }
+
+  /// The page it was asked for is gone (another site's document, or an error page in its place): dismissed, taken down.
+  func withdraw() {
+    guard !core.hasAnswered else { return }
+    core.answer(-1)
+    onClose?()
+  }
+
+  static func sameOrigin(_ a: URL, _ b: URL?) -> Bool {
+    guard let b else { return false }
+    return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host()?.lowercased() == b.host()?.lowercased()
+      && (a.port ?? Self.defaultPort(a)) == (b.port ?? Self.defaultPort(b))
+  }
+
+  private static func defaultPort(_ url: URL) -> Int? {
+    switch url.scheme?.lowercased() { case "https": return 443; case "http": return 80; default: return nil }
+  }
+  var files: [FileAccessFile] {
+    (core.question["files"] as? [[String: Any]] ?? []).map {
+      let path = $0["path"] as? String ?? ""
+      return FileAccessFile(path: path, name: $0["name"] as? String ?? (path as NSString).lastPathComponent,
+                            isDirectory: $0["directory"] as? Bool ?? false,
+                            access: ($0["access"] as? String).flatMap(FileAccessFile.Access.init(rawValue:)))
+    }
+  }
+
+  func respond(_ answer: FileAccessAnswer) {
+    switch answer {
+    case .allowEveryVisit: core.answer(kind == .restore ? 2 : 1)
+    case .allow: core.answer(1)
+    case .deny: core.answer(0)
+    case .dismiss: core.answer(-1)
+    }
+  }
+}

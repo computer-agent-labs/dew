@@ -85,9 +85,11 @@ extension ModalPresenter.Modal {
     }
   }
 
+  /// A site's device chooser and its questions about files count as permissions too: what they give (a device, the
+  /// person's files) is the person's to give.
   var isPermissionPrompt: Bool {
     switch self {
-    case .permission, .mediaCapture: return true
+    case .permission, .mediaCapture, .deviceChooser, .fileAccess: return true
     default: return false
     }
   }
@@ -97,6 +99,8 @@ extension ModalPresenter.Modal {
     switch self {
     case .permission(let r, _): return DewPermissionPrompts.wants(r.kinds)
     case .mediaCapture(let r, _, _): return DewPermissionPrompts.wants(r.kinds)
+    case .deviceChooser: return "to connect to a device (USB, HID, serial or Bluetooth)"
+    case .fileAccess(let r): return DewPermissionPrompts.wants(fileAccess: r)
     default: return nil
     }
   }

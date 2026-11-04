@@ -54,6 +54,11 @@ NS_SWIFT_UI_ACTOR
                        body:(NSString*)body
                      origin:(nullable NSURL*)origin
                 isMainFrame:(BOOL)isMainFrame;
+@optional
+/// A device chooser (Chromium patch 0018); unimplemented → cancelled.
+- (void)browser:(DewBrowser*)browser requestsDeviceChooser:(DewDeviceChooserRequest*)request;
+/// A question about files (Chromium patch 0018); unimplemented → dismissed.
+- (void)browser:(DewBrowser*)browser asksSiteQuestion:(DewSiteQuestion*)question;
 @end
 
 NS_SWIFT_UI_ACTOR

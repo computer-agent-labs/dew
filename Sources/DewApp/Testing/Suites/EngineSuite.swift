@@ -1269,6 +1269,145 @@ final class EngineSuites: E2ESuiteProvider {
         }
       }
 
+      // Chromium patch 0018: device choosers (WebUSB, WebHID, Web Serial; Web Bluetooth goes the same way) reach the app,
+      // which shows its own; Chromium's bubble went to the page's hidden ghost window.
+      s.test("dialogs: device choosers are the app's (WebUSB, WebHID; patch 0018)", requires: web) { ctx in
+        try ctx.requireSiteQuestionsPatch()
+        let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/devices.html"))
+        var held: (any DeviceChooserRequest)?
+        br.probe.onDeviceChooser = { held = $0 }
+        ctx.onCleanup { held?.dismiss() }
+        // Not Web Serial: its chooser also lists Bluetooth serial ports, and on a test Mac (no Bluetooth) IOBluetooth's
+        // first use never returns on the main thread, in Chrome's chooser as in Dew's. Its chooser is the same code.
+        for kind in ["usb", "hid"] {
+          try await ctx.step(kind) {
+            held = nil
+            let before = br.probe.deviceChoosers.count
+            try await ctx.click("#\(kind)", in: br)
+            try await ctx.waitUntil("the app gets the \(kind) chooser", timeout: 10) { br.probe.deviceChoosers.count > before }
+            let chooser = try ctx.unwrap(held, "chooser held")
+            let state = chooser.state
+            ctx.expect(!state.title.isEmpty && !state.okLabel.isEmpty, "Chromium's title and labels", "\(state)")
+            chooser.cancel()
+            let r = try await ctx.waitForJS(br.handle, "window.__result.\(kind)", timeout: 10)
+            // WebUSB rejects (NotFoundError); WebHID resolves with no devices.
+            let cancelled = kind == "hid" ? r["ok"].bool == true && r["value"].int == 0
+                                          : r["ok"].bool == false && r["error"].string == "NotFoundError"
+            ctx.expect(cancelled, "cancelled: the page gets no device", r.brief())
+          }
+        }
+      }
+
+      // A chooser or file question its page no longer asks (it went elsewhere) is withdrawn: the app takes it down and a
+      // late answer does nothing.
+      s.test("dialogs: a device chooser and a file question go when their page goes to another site (patch 0018)", requires: web) { ctx in
+        try ctx.requireSiteQuestionsPatch()
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("dew-e2e-fsa-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        let page = try ctx.fixture("/dialogs/devices.html")
+        // Another site: the same fixture server by another name.
+        var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/dialogs/index.html"), resolvingAgainstBaseURL: false), "url")
+        other.host = "localhost"
+        let elsewhere = try ctx.unwrap(other.url, "other site")
+        let br = try await ctx.openBrowser(page)
+        @MainActor final class Held {
+          var chooser: (any DeviceChooserRequest)?
+          var question: (any FileAccessQuestion)?
+          var closed: [String] = []
+        }
+        let held = Held()
+        br.probe.onDeviceChooser = { r in
+          held.chooser = r
+          r.onClose = { held.closed.append("chooser") }
+        }
+        br.probe.onFileAccess = { q in
+          held.question = q
+          q.onClose = { held.closed.append("question") }
+        }
+        br.probe.fileChooserAnswer = [folder]
+        ctx.onCleanup { held.chooser?.dismiss(); held.question?.respond(.dismiss) }
+
+        try await ctx.step("a device chooser") {
+          try await ctx.click("#usb", in: br)
+          try await ctx.waitUntil("the app gets the chooser", timeout: 10) { held.chooser != nil }
+          br.handle.load(elsewhere)
+          try await ctx.waitUntil("the chooser is withdrawn", timeout: 10) { held.closed.contains("chooser") }
+          held.chooser?.select([0])   // late: does nothing (and nothing to crash on)
+        }
+        try await ctx.step("a file question") {
+          br.handle.load(page)
+          _ = try await ctx.waitForJS(br.handle, "window.__ready === true", timeout: 10)
+          try await ctx.click("#folder", in: br)
+          try await ctx.waitUntil("the app gets the question", timeout: 15) { held.question != nil }
+          br.handle.load(elsewhere)
+          try await ctx.waitUntil("the question is withdrawn", timeout: 10) { held.closed.contains("question") }
+          held.question?.respond(.allow)   // late: does nothing
+        }
+        try await ctx.step("a file question when the page fails to load (an error page, no commit reported)") {
+          held.question = nil
+          held.closed.removeAll()
+          br.handle.load(page)
+          _ = try await ctx.waitForJS(br.handle, "window.__ready === true", timeout: 10)
+          try await ctx.click("#folder", in: br)
+          try await ctx.waitUntil("the app gets the question", timeout: 15) { held.question != nil }
+          br.handle.load(try ctx.unwrap(URL(string: "http://127.0.0.1:1/"), "unreachable"))
+          try await ctx.waitUntil("the question is withdrawn", timeout: 15) { held.closed.contains("question") }
+        }
+      }
+
+      // Chromium patch 0018: File System Access asks in the app ("Let the site view files?", a folder a site can't
+      // have); Chromium's tab-modal dialogs went to the hidden ghost window and the request waited forever.
+      s.test("dialogs: a site's folder access is asked by the app (File System Access; patch 0018)", requires: web) { ctx in
+        try ctx.requireSiteQuestionsPatch()
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("dew-e2e-fsa-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: folder.appendingPathComponent("a.txt"))
+        try Data("b".utf8).write(to: folder.appendingPathComponent("b.txt"))
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/devices.html"))
+        var answer = FileAccessAnswer.allow
+        br.probe.onFileAccess = { $0.respond(answer) }
+        br.probe.fileChooserAnswer = [folder]
+        try await ctx.step("allowed") {
+          try await ctx.click("#folder", in: br)
+          let r = try await ctx.waitForJS(br.handle, "window.__result.folder", timeout: 15)
+          ctx.expect(r["ok"].bool == true, "showDirectoryPicker() resolves", r.brief())
+          ctx.expectEqual(r["value"]["entries"].array?.compactMap(\.string), ["a.txt", "b.txt"], "the site reads the folder")
+          let q = try ctx.unwrap(br.probe.fileAccessQuestions.last, "the app was asked")
+          ctx.expect(q.kind == .access && q.files.first?.name == folder.lastPathComponent && q.files.first?.access == .read
+                     && q.files.first?.isDirectory == true, "asked to let the site view the folder", "\(q.kind) \(q.files)")
+        }
+        try await ctx.step("not allowed") {
+          // Another folder: this one's read access is the site's already, so only writing would be asked.
+          let other = folder.appendingPathExtension("rw")
+          try fm.createDirectory(at: other, withIntermediateDirectories: true)
+          ctx.onCleanup { try? fm.removeItem(at: other) }
+          br.probe.fileChooserAnswer = [other]
+          answer = .deny
+          _ = try await ctx.js(br.handle, "delete window.__result.folderrw, true")
+          let asked = br.probe.fileAccessQuestions.count
+          try await ctx.click("#folderrw", in: br)
+          let r = try await ctx.waitForJS(br.handle, "window.__result.folderrw", timeout: 15)
+          ctx.expect(r["ok"].bool == false, "showDirectoryPicker({mode: 'readwrite'}) fails", r.brief())
+          ctx.expect(br.probe.fileAccessQuestions.count == asked + 1 && br.probe.fileAccessQuestions.last?.files.first?.access == .readwrite,
+                     "asked to let the site edit the folder", "\(br.probe.fileAccessQuestions.map(\.files))")
+        }
+        try await ctx.step("a folder a site can't have") {
+          answer = .deny
+          br.probe.fileChooserAnswer = [fm.homeDirectoryForCurrentUser]
+          _ = try await ctx.js(br.handle, "delete window.__result.folder, true")
+          let asked = br.probe.fileAccessQuestions.count
+          try await ctx.click("#folder", in: br)
+          let r = try await ctx.waitForJS(br.handle, "window.__result.folder", timeout: 15)
+          ctx.expect(r["ok"].bool == false && r["error"].string == "AbortError", "cancelled: the picker fails", r.brief())
+          ctx.expect(br.probe.fileAccessQuestions.count == asked + 1 && br.probe.fileAccessQuestions.last?.kind == .restrictedFolder,
+                     "the app says the site can't have it", "\(br.probe.fileAccessQuestions.map(\.kind))")
+        }
+      }
+
       s.test("extensions: action state + hosted popup reports the active tab", requires: web) { ctx in
         let ext: ExtensionInfo
         do { ext = try await ctx.probeExtension() } catch { try ctx.fail("ExtensionsController lists/loads the probe extension: \(error)") }
@@ -1583,6 +1722,13 @@ extension E2EContext {
   }
 
   /// The probe extension (loaded by the harness with --load-extension, or loaded here).
+  /// Chromium patch 0018's exports are in the engine (device choosers and file access questions); ENV otherwise.
+  func requireSiteQuestionsPatch() throws {
+    if DewEngineBootstrap.diagnostics(engine)["siteQuestions"] as? Bool != true {
+      try envBlocked("this engine has no Chromium patch 0018 (device choosers and file access questions)")
+    }
+  }
+
   func probeExtension() async throws -> ExtensionInfo {
     await engine.extensions.refresh()
     if let e = engine.extensions.installed.first(where: { $0.name == "Dew E2E Probe" }) { return e }

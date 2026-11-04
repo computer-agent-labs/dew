@@ -113,6 +113,13 @@ struct ExtensionClickExports {
 const ExtensionClickExports& ExtensionClickPatch();
 // Registers the engine's chrome.action.openPopup() handler with patch 0017 (logs its absence). After CefInitialize.
 void InstallExtensionPopupHandler();
+// The loaded CEF framework's image, for the Dew patches' exports (null if it isn't loaded).
+void* FrameworkImage();
+// Registers the engine's device chooser and question handlers with Chromium patch 0018 (logs its absence). After
+// CefInitialize.
+void InstallSiteQuestionHandlers();
+// Patch 0018's exports are in the loaded CEF framework.
+bool SiteQuestionsSupported();
 // Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.

@@ -53,6 +53,10 @@ const DownloadDangerExports& DangerExports() {
 }  // namespace
 
 namespace dew {
+void* FrameworkImage() {
+  return FrameworkHandle();
+}
+
 bool DownloadDangerSupported() {
   return DangerExports().guid && DangerExports().dangerType && DangerExports().keep && DangerExports().info;
 }

@@ -20,6 +20,8 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) { request.respond(selectedIndex: nil) }
   func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) { request.respond(urls: nil) }
   func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest) { request.respond(open: false, remember: false) }
+  func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) { request.dismiss() }
+  func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) { question.respond(.dismiss) }
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) {}
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {}
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) {}

@@ -434,6 +434,108 @@ public enum FileChooserMode: Sendable { case open, openMultiple, openFolder, sav
   func respond(urls: [URL]?)   // nil → cancel
 }
 
+/// A site asks to connect to a device (WebUSB, WebHID, Web Serial, Web Bluetooth): the app shows the chooser. Its state
+/// changes while it is up (devices come and go, a scan runs): `onChange`. `onClose`: the page stopped asking (it went
+/// away); the app takes the chooser down and answering does nothing. Answer once (`select`, `cancel` or `dismiss`); a
+/// request dropped unanswered is dismissed.
+@MainActor public protocol DeviceChooserRequest: AnyObject {
+  var state: DeviceChooserState { get }
+  var onChange: (@MainActor () -> Void)? { get set }
+  var onClose: (@MainActor () -> Void)? { get set }
+  /// Indices into `state.options` (one, or several when `allowsMultiple`; none for a prompt: Allow).
+  func select(_ indices: [Int])
+  /// The Cancel button (a prompt's Block).
+  func cancel()
+  /// Closed without an answer (a click beside it, the page left the screen).
+  func dismiss()
+  /// Looks for devices again (`state.canRescan`).
+  func rescan()
+}
+
+public struct DeviceChooserState: Sendable, Equatable {
+  public struct Option: Sendable, Equatable {
+    public var name: String
+    public var isConnected: Bool
+    public var isPaired: Bool
+    /// Bluetooth signal strength, 0–4 (nil: not shown).
+    public var signal: Int?
+    public init(name: String, isConnected: Bool = false, isPaired: Bool = false, signal: Int? = nil) {
+      self.name = name; self.isConnected = isConnected; self.isPaired = isPaired; self.signal = signal
+    }
+  }
+  /// Chromium's title, which names the site ("example.com wants to connect").
+  public var title: String
+  public var options: [Option]
+  public var noOptionsText: String
+  public var okLabel: String
+  public var cancelLabel: String
+  public var scanningLabel: String
+  public var allowsMultiple: Bool
+  public var canRescan: Bool
+  /// Bluetooth scanning's permission prompt: the list is only shown, the buttons are Allow / Block.
+  public var isPrompt: Bool
+  /// Bluetooth is off on the Mac / macOS doesn't allow Dew to use it.
+  public var adapterOff: Bool
+  public var notAllowed: Bool
+  public var isScanning: Bool
+  public init(title: String, options: [Option] = [], noOptionsText: String = "No compatible devices found.",
+              okLabel: String = "Connect", cancelLabel: String = "Cancel", scanningLabel: String = "Scanning…",
+              allowsMultiple: Bool = false, canRescan: Bool = false, isPrompt: Bool = false, adapterOff: Bool = false,
+              notAllowed: Bool = false, isScanning: Bool = false) {
+    self.title = title; self.options = options; self.noOptionsText = noOptionsText; self.okLabel = okLabel
+    self.cancelLabel = cancelLabel; self.scanningLabel = scanningLabel; self.allowsMultiple = allowsMultiple
+    self.canRescan = canRescan; self.isPrompt = isPrompt; self.adapterOff = adapterOff; self.notAllowed = notAllowed
+    self.isScanning = isScanning
+  }
+}
+
+/// A site's question about files on the Mac (File System Access), which Chromium would ask in a dialog of its own.
+public enum FileAccessQuestionKind: String, Sendable {
+  /// Let the site view / edit `files` (a folder it was given, a file it wants to save to).
+  case access
+  /// The same, for files the site had before: "Allow on every visit" is an answer too.
+  case restore
+  /// The person picked a folder or file a site can't have (system files, the home folder): pick another or cancel.
+  case restrictedFolder
+  /// A file to save whose type can harm the Mac: save anyway or cancel.
+  case dangerousFile
+}
+
+public enum FileAccessAnswer: Sendable {
+  /// Allow (this time, for `restore`), pick another (`restrictedFolder`), save anyway (`dangerousFile`).
+  case allow
+  /// `restore` only: on every visit.
+  case allowEveryVisit
+  /// Don't allow / cancel.
+  case deny
+  /// Closed without an answer.
+  case dismiss
+}
+
+@MainActor public protocol FileAccessQuestion: AnyObject {
+  var kind: FileAccessQuestionKind { get }
+  var origin: URL? { get }
+  var files: [FileAccessFile] { get }
+  /// `restrictedFolder`: the site asked for a folder (else a file).
+  var isDirectory: Bool { get }
+  /// The page went to another site: the question no longer applies (the engine answered it dismissed); the app takes
+  /// it down.
+  var onClose: (@MainActor () -> Void)? { get set }
+  /// Answer once; a question dropped unanswered is dismissed.
+  func respond(_ answer: FileAccessAnswer)
+}
+
+public struct FileAccessFile: Sendable, Equatable {
+  public enum Access: String, Sendable { case read, write, readwrite }
+  public var path: String
+  public var name: String
+  public var isDirectory: Bool
+  public var access: Access?
+  public init(path: String, name: String, isDirectory: Bool, access: Access?) {
+    self.path = path; self.name = name; self.isDirectory = isDirectory; self.access = access
+  }
+}
+
 @MainActor public protocol ExternalProtocolRequest: AnyObject {
   var url: URL { get }
   var origin: URL? { get }
@@ -612,6 +714,10 @@ public enum ActivationReason: Sendable, Equatable {
   func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest)
   func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest)
   func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest)
+  /// A device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth). Default: dismissed.
+  func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest)
+  /// A question about files on the Mac (File System Access). Default: dismissed.
+  func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion)
   /// Chromium wants this browser brought to front (the app decides: switch tab/workspace, activate app, or ignore).
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason)
   /// Hovered link URL (nil when hover ends) — "Preview URL when hovering".

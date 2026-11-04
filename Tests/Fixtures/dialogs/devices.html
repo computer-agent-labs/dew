@@ -1,0 +1,44 @@
+<!doctype html>
+<html data-fixture="dialogs.devices">
+<head>
+<meta charset="utf-8">
+<title>Device choosers and file access</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Device choosers and file access</h1>
+<p>Chromium patch 0018: the app shows these instead of Chromium's own bubbles and dialogs.</p>
+<div class="row"><button id="usb">navigator.usb.requestDevice()</button><button id="hid">navigator.hid.requestDevice()</button><button id="serial">navigator.serial.requestPort()</button></div>
+<div class="row"><button id="folder">showDirectoryPicker()</button><button id="folderrw">showDirectoryPicker({mode: 'readwrite'})</button></div>
+<div id="log"></div>
+<script>
+(function () {
+  function done(key, promise) {
+    promise.then(function (v) { F.report(key, {ok: true, value: v}); },
+                 function (e) { F.report(key, {ok: false, error: e.name, message: e.message}); });
+  }
+  document.getElementById('usb').onclick = function () {
+    done('usb', navigator.usb.requestDevice({filters: []}).then(function (d) { return d.productName || 'device'; }));
+  };
+  document.getElementById('hid').onclick = function () {
+    done('hid', navigator.hid.requestDevice({filters: []}).then(function (ds) { return ds.length; }));
+  };
+  document.getElementById('serial').onclick = function () {
+    done('serial', navigator.serial.requestPort().then(function () { return 'port'; }));
+  };
+  function folder(mode) {
+    return window.showDirectoryPicker({mode: mode}).then(async function (dir) {
+      const names = [];
+      for await (const [name] of dir.entries()) names.push(name);
+      return {name: dir.name, entries: names.sort()};
+    });
+  }
+  document.getElementById('folder').onclick = function () { done('folder', folder('read')); };
+  document.getElementById('folderrw').onclick = function () { done('folderrw', folder('readwrite')); };
+  F.ready();
+})();
+</script>
+</body>
+</html>

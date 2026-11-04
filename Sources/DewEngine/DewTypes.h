@@ -191,6 +191,38 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic) BOOL isPopup;
 @end
 
+/// A site asks to connect to a device (WebUSB, WebHID, Web Serial, Web Bluetooth) in Chromium's device chooser, which
+/// the app shows instead (Chromium patch 0018). `state` is Chromium's chooser (`title`, `options` [{`name`, `connected`,
+/// `paired`, `signal`}], `noOptionsText`, `okLabel`, `cancelLabel`, `scanningLabel`, `multiple`, `rescan`,
+/// `bothButtonsAlwaysEnabled`, `listDisabled`, `adapterOff`, `notAllowed`, `scanning`); it changes while the chooser is
+/// up (`onChange`). `onClose`: the page stopped asking (it went away): answering does nothing then. Answer once; a
+/// request dropped unanswered is dismissed.
+NS_SWIFT_UI_ACTOR
+@interface DewDeviceChooserRequest : NSObject
+@property(nonatomic, readonly, copy) NSDictionary<NSString*, id>* state;
+@property(nonatomic, readonly) BOOL isFinished;
+@property(nonatomic, copy, nullable) void (^onChange)(void);
+@property(nonatomic, copy, nullable) void (^onClose)(void);
+/// Indices into `state[@"options"]` (none for a prompt whose list is only shown: Allow).
+- (void)selectIndices:(NSArray<NSNumber*>*)indices;
+- (void)cancel;
+/// Closed without choosing (a click beside it).
+- (void)dismiss;
+- (void)rescan;
+@end
+
+/// A site's question Chromium would ask in a dialog of its own, which the app asks instead (Chromium patch 0018):
+/// `question[@"kind"]` is `fileAccess` (`files` [{`path`, `name`, `directory`, `access`: read / write / readwrite}]:
+/// 1 allow, 0 don't), `fileAccessRestore` (the same, granted before: 2 on every visit, 1 this time, 0 don't),
+/// `restrictedFolder` (`directory`: 1 pick another, 0 cancel) or `dangerousFile` (`files`: 1 save anyway, 0 cancel);
+/// `origin` the site. Answer once; a question dropped unanswered is dismissed (-1).
+NS_SWIFT_UI_ACTOR
+@interface DewSiteQuestion : NSObject
+@property(nonatomic, readonly, copy) NSDictionary<NSString*, id>* question;
+@property(nonatomic, readonly) BOOL hasAnswered;
+- (void)answer:(NSInteger)answer;
+@end
+
 /// A pending permission prompt. `respond` must be called exactly once; if the object is
 /// deallocated without a response the request is dismissed.
 NS_SWIFT_UI_ACTOR
