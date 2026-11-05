@@ -16,8 +16,8 @@ let usage = """
     dew install [DIR] [--force] put `dew` on your PATH (a link in /usr/local/bin, else ~/.local/bin); --force replaces
                                 a different `dew` already there
     dew where                   the app, profile and socket this dew talks to
-    dew mcp                     Dew as an MCP server on stdin and stdout, for Claude Code, Claude Desktop, Cursor, Codex
-    dew mcp --config            what to add to those apps' settings to use it
+    dew connect [<agent>…]      connect your AI agents (Claude Code, Codex…) to Dew: Dew's skill where they read it;
+                                shows the plan and asks first. dew disconnect undoes it\(cliExtras?.usageLines ?? "")
 
   Options:
     --profile DIR     a profile other than the app's own (a dev instance: build/dev-app/<name>); also DEW_PROFILE

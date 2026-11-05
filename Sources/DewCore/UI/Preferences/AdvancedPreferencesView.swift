@@ -10,6 +10,8 @@ struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
   @State private var revision = 0
   @State private var install = DewCommandInstall()
+  @State private var connect = DewConnectModel()
+  @State private var showsConnect = false
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
@@ -39,7 +41,18 @@ struct AdvancedPreferencesView: View {
                        isOn: pref(.allowCommandLineControl))
         if revision >= 0, ctx.boolPreference(.allowCommandLineControl), install.isAvailable {
           DewCommandRow(install: install)
+          if connect.isAvailable {
+            SettingsRow("Connect your AI agents", subtitle: "So Claude Code, Codex, Claude Desktop and others can use Dew.") {
+              SettingsButton(showsConnect ? "Hide" : "Connect…", id: "dewConnect") {
+                showsConnect.toggle()
+                if showsConnect { Task { await connect.load() } }
+              }
+            }
+          }
         }
+      }
+      if showsConnect, ctx.boolPreference(.allowCommandLineControl) {
+        DewConnectGroup(model: connect) { install.refresh() }
       }
     }
   }
@@ -70,6 +83,42 @@ struct DewCommandRow: View {
     case .failed(let message):
       SettingsRow("Couldn't install the dew command", subtitle: "\(message) Run this in Terminal to choose what to do: \(install.terminalCommand)") {
         SettingsButton("Try again", id: "dewInstall") { Task { await install.install() } }
+      }
+    }
+  }
+}
+
+/// Settings › Advanced › "Connect your AI agents": a switch per agent found, saying what Connect does for it, the MCP
+/// switch, and Connect / Disconnect (`DewConnectModel`).
+struct DewConnectGroup: View {
+  let model: DewConnectModel
+  /// After a change: the dew command may be installed now.
+  let changed: () -> Void
+
+  var body: some View {
+    SettingsGroup("AI agents") {
+      if model.isLoading && model.machine == nil {
+        SettingsRow("Looking for agents…")
+      } else if model.detected.isEmpty {
+        SettingsRow("No AI agents found on this Mac", subtitle: "Dew looks for Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Windsurf, VS Code and Claude Desktop.")
+      } else {
+        ForEach(model.detected, id: \.self) { agent in
+          SettingsToggle(agent.displayName, subtitle: model.summary(for: agent), id: "connect.\(agent.rawValue)",
+                         isOn: Binding(get: { model.chosen.contains(agent) }, set: { on in
+                           if on { model.chosen.insert(agent) } else { model.chosen.remove(agent) }
+                         }))
+        }
+        SettingsToggle("MCP server for every agent", subtitle: model.mcpNote, id: "connect.mcp",
+                       isOn: Binding(get: { model.mcpEverywhere }, set: { model.mcpEverywhere = $0 }))
+        SettingsRow(model.result == nil ? "The dew command" : "Done", subtitle: model.status) {
+          HStack(spacing: 8) {
+            if model.canDisconnect {
+              SettingsButton("Disconnect", id: "dewDisconnect") { model.disconnect(); changed() }
+            }
+            SettingsButton("Connect", prominent: true, id: "dewConnectApply") { model.connect(); changed() }
+              .settingsUnavailable(!(model.plan?.changes ?? false) || (model.plan?.blocked ?? true))
+          }
+        }
       }
     }
   }

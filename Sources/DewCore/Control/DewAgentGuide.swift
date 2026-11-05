@@ -23,6 +23,14 @@ public enum DewAgentGuide {
     return base.appendingPathComponent(agent == .claude ? ".claude/skills/dew" : ".agents/skills/dew", isDirectory: true)
   }
 
+  /// The skill's one copy for `dew connect`'s links: `<profile>/agent-skills/dew`, which the app rewrites at each launch, so
+  /// every linked agent reads what the running Dew can do. In the profile, so a dev instance never rewrites the person's.
+  public static let skillCopyFolder = "agent-skills"
+
+  public static func skillCopy(in profile: URL) -> URL {
+    profile.appendingPathComponent("\(skillCopyFolder)/dew", isDirectory: true)
+  }
+
   /// The agents this person seems to have: Claude Code with `~/.claude`, Codex with `~/.codex` or `~/.agents`. Claude Code
   /// when it's neither.
   public static func agentsPresent(home: URL, fileManager: FileManager = .default) -> [Agent] {
@@ -123,8 +131,8 @@ public enum DewAgentGuide {
       screen. Their sign-ins are there, so act as carefully as you would at their keyboard: don't buy, send, post or \
       delete anything they didn't ask for.
 
-      Written by `dew skill install` from Dew \(catalogue.version); run it again after Dew updates (changes made here are \
-      replaced).
+      Written by Dew \(catalogue.version). Linked here by `dew connect`, it's kept up to date as Dew updates; a copy from \
+      `dew skill install` isn't, so run that again after an update (changes made here are replaced).
 
       ## The loop
 
@@ -182,7 +190,8 @@ public enum DewAgentGuide {
       Use the `dew` command to drive the Dew browser (the person's own, running in the background; their sign-ins are \
       there). The loop: `dew open <url> --wait`, \(look) `dew click @3 --wait`, `dew type "text" --into @2 --submit`, then check with `dew text` or \
       `dew screenshot` (prints a PNG's path). Put `--wait` on the action that loads a page. `dew help` lists every \
-      command and `dew <command> --help` explains one. Exit statuses: \(exitStatuses(catalogue)).
+      command and `dew <command> --help` explains one. Exit statuses: \(exitStatuses(catalogue)). `dew connect` gives \
+      each agent on this Mac Dew's skill.
 
       """
   }

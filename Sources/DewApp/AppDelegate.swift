@@ -593,6 +593,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     services.commandLine = server
     server.update()
     DewCommands.saveCatalogue(in: options.resolvedUserDataDirectory)
+    // Connect's and the agents' skill: which Dew this is, its skill file saved, and its plain copies kept current.
+    DewCommands.profile = (options.resolvedUserDataDirectory, isOwn: options.userDataDirectory == nil)
+    DewConnectModel.thisDew = { DewCommands.thisDew() }
+    DewCommands.saveSkill()
   }
 
   func applicationWillTerminate(_ notification: Notification) {

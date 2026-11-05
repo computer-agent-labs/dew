@@ -1,0 +1,500 @@
+import XCTest
+@testable import DewCore
+
+/// `dew connect`: each settings format edited in place (other settings, comments and layout kept), entries that aren't
+/// Dew's left alone, backups, removal, and the whole plan on a made-up home folder.
+final class DewConnectTests: XCTestCase {
+  var root: URL!
+  var home: URL { root.appendingPathComponent("home", isDirectory: true) }
+
+  override func setUpWithError() throws {
+    root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-connect-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  }
+
+  override func tearDownWithError() throws {
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  // MARK: JSON and JSONC
+
+  let entry: DewJSONC.Ordered = .object([("command", .string("/usr/local/bin/dew")), ("args", .strings(["mcp"]))])
+
+  func plain(_ data: Data) throws -> [String: Any] {
+    try XCTUnwrap(JSONSerialization.jsonObject(with: DewJSONC.strict(data)) as? [String: Any])
+  }
+
+  func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
+
+  func testJSONMakesTheFileAndTheSection() throws {
+    let added = try DewJSONC(Data()).setting("mcpServers", "dew", to: entry)
+    XCTAssertEqual(text(added), "{\n  \"mcpServers\": {\n    \"dew\": {\n      \"command\": \"/usr/local/bin/dew\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}\n")
+    let section = try plain(added)["mcpServers"] as? [String: Any]
+    XCTAssertEqual((section?["dew"] as? [String: Any])?["command"] as? String, "/usr/local/bin/dew")
+  }
+
+  func testJSONCKeepsCommentsOtherServersAndIndentation() throws {
+    let source = """
+      {
+          // The person's own note.
+          "theme": "dark",
+          "mcpServers": {
+              /* a server they added */
+              "other": { "command": "other", "args": [] },
+          },
+          "editor.fontSize": 13, // trailing
+      }
+
+      """
+    let added = try DewJSONC(Data(source.utf8)).setting("mcpServers", "dew", to: entry)
+    let result = text(added)
+    for line in ["    // The person's own note.", "        /* a server they added */", "        \"other\": { \"command\": \"other\", \"args\": [] },",
+                 "    \"editor.fontSize\": 13, // trailing"] {
+      XCTAssertTrue(result.contains(line + "\n"), "kept: \(line)")
+    }
+    XCTAssertTrue(result.contains("        \"dew\": {\n            \"command\": \"/usr/local/bin/dew\",\n            \"args\": [\"mcp\"]\n        }"), result)
+    let parsed = try plain(added)
+    XCTAssertEqual(parsed["theme"] as? String, "dark")
+    XCTAssertEqual((parsed["mcpServers"] as? [String: Any])?.keys.sorted(), ["dew", "other"])
+    // Taking it out again gives back the file it was.
+    XCTAssertEqual(text(try DewJSONC(added).removing("mcpServers", "dew")), source)
+  }
+
+  func testJSONReplacesOnlyTheEntrysValue() throws {
+    let source = "{\n  \"mcpServers\": {\n    \"dew\": {\"command\": \"old\"},\n    \"b\": {}\n  },\n  \"x\": 1\n}\n"
+    let replaced = text(try DewJSONC(Data(source.utf8)).setting("mcpServers", "dew", to: entry))
+    XCTAssertTrue(replaced.hasPrefix("{\n  \"mcpServers\": {\n    \"dew\": {\n      \"command\": \"/usr/local/bin/dew\""), replaced)
+    XCTAssertTrue(replaced.hasSuffix("},\n    \"b\": {}\n  },\n  \"x\": 1\n}\n"), replaced)
+  }
+
+  func testJSONAddsToAnEmptySectionAndRemovesAnyMember() throws {
+    let empty = text(try DewJSONC(Data("{\"servers\": {}}".utf8)).setting("servers", "dew", to: entry))
+    XCTAssertNotNil((try plain(Data(empty.utf8))["servers"] as? [String: Any])?["dew"])
+    for source in ["{\"s\": {\"dew\": 1, \"a\": 2}}", "{\"s\": {\"a\": 2, \"dew\": 1}}", "{\"s\": {\"a\": 2, \"dew\": 1,}}", "{\"s\": {\"dew\": 1}}"] {
+      let removed = try DewJSONC(Data(source.utf8)).removing("s", "dew")
+      // Strict JSON stays strict (Claude Code's and Claude Desktop's files aren't JSONC).
+      let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: source.hasSuffix(",}}") ? DewJSONC.strict(removed) : removed) as? [String: Any], source)
+      XCTAssertNil((parsed["s"] as? [String: Any])?["dew"], source)
+      XCTAssertEqual((parsed["s"] as? [String: Any])?["a"] as? Int, source.contains("\"a\"") ? 2 : nil, source)
+    }
+  }
+
+  func testJSONRefusesWhatItCantEditSafely() {
+    XCTAssertThrowsError(try DewJSONC(Data("{\"mcpServers\": {\"dew\": 1, \"dew\": 2}}".utf8)).setting("mcpServers", "dew", to: entry))
+    XCTAssertThrowsError(try DewJSONC(Data("{\"mcpServers\": []}".utf8)).setting("mcpServers", "dew", to: entry))
+    XCTAssertThrowsError(try DewJSONC(Data("[1, 2]".utf8)))
+    XCTAssertThrowsError(try DewJSONC(Data("{\"a\": ".utf8)))
+    XCTAssertThrowsError(try DewJSONC(Data("{\"a\": 1} {}".utf8)))
+  }
+
+  // MARK: TOML
+
+  let tomlEntry: [(String, DewTOML.Value)] = [("command", .string("/usr/local/bin/dew")), ("args", .strings(["mcp"])), ("tool_timeout_sec", .int(600))]
+
+  func testTOMLAddsATableAndKeepsEverythingElse() throws {
+    let source = """
+      # Codex settings
+      model = "o4"
+      notes = \"\"\"
+      [mcp_servers.dew]
+      not a table: it's in a string
+      \"\"\"
+
+      [mcp_servers.other]
+      command = "other" # theirs
+      args = [
+        "--flag",
+      ]
+
+      """
+    let added = text(try DewTOML(Data(source.utf8)).setting(server: "dew", to: tomlEntry))
+    XCTAssertEqual(added, source + "\n[mcp_servers.dew]\ncommand = \"/usr/local/bin/dew\"\nargs = [\"mcp\"]\ntool_timeout_sec = 600\n")
+    let table = try XCTUnwrap(try DewTOML(Data(added.utf8)).server("dew"))
+    XCTAssertEqual(table.command, "/usr/local/bin/dew")
+    XCTAssertEqual(table.args, ["mcp"])
+    XCTAssertEqual(try DewTOML(Data(added.utf8)).server("other")?.args, ["--flag"])
+    // Removing it gives back the file.
+    XCTAssertEqual(text(try DewTOML(Data(added.utf8)).removing(server: "dew")), source)
+    XCTAssertEqual(text(try DewTOML(Data()).setting(server: "dew", to: tomlEntry)), "[mcp_servers.dew]\ncommand = \"/usr/local/bin/dew\"\nargs = [\"mcp\"]\ntool_timeout_sec = 600\n")
+  }
+
+  func testTOMLReplacesTheTableWhereItIs() throws {
+    let source = "[mcp_servers.dew]\ncommand = 'dew'\nargs = [\"mcp\"]\n\n[mcp_servers.dew.env]\nA = \"1\"\n\n# next\n[profile]\nx = 1\n"
+    let table = try XCTUnwrap(try DewTOML(Data(source.utf8)).server("dew"))
+    XCTAssertEqual(table.command, "dew")
+    XCTAssertEqual(table.lines, 0..<6)
+    let replaced = text(try DewTOML(Data(source.utf8)).setting(server: "dew", to: tomlEntry))
+    XCTAssertEqual(replaced, "[mcp_servers.dew]\ncommand = \"/usr/local/bin/dew\"\nargs = [\"mcp\"]\ntool_timeout_sec = 600\n\n# next\n[profile]\nx = 1\n")
+  }
+
+  func testTOMLRefusesInlineAndDottedServers() {
+    for source in ["mcp_servers = { dew = { command = \"dew\" } }\n", "mcp_servers.dew.command = \"dew\"\n",
+                   "[mcp_servers]\ndew = { command = \"dew\" }\n", "[mcp_servers]\ndew.command = \"dew\"\n",
+                   "[mcp_servers.dew]\ncommand = \"a\"\n[x]\n[mcp_servers.dew.env]\n", "[mcp_servers.dew]\n[mcp_servers.dew]\n"] {
+      XCTAssertThrowsError(try DewTOML(Data(source.utf8)).setting(server: "dew", to: tomlEntry), source)
+    }
+    XCTAssertThrowsError(try DewTOML(Data("[unclosed\n".utf8)))
+  }
+
+  // MARK: The plan, on a made-up home
+
+  func makeDew(production: Bool = true, profile: URL? = nil) throws -> DewConnect.Dew {
+    let app = root.appendingPathComponent("Dew.app", isDirectory: true)
+    let tool = DewInstaller.tool(inApp: app)
+    try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: tool.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    let skill = DewAgentGuide.skillCopy(in: root.appendingPathComponent("profile"))
+    return DewConnect.Dew(tool: tool, app: app, profile: profile, isProduction: production, skill: skill,
+                          skillText: "---\nname: dew\nmetadata:\n  \(DewAgentGuide.marker)\n---\n# Dew\n", toolCount: 30)
+  }
+
+  func machine(_ environment: [String: String] = [:]) -> DewConnect.Machine {
+    DewConnect.Machine(home: home, environment: environment, commandFolders: [home.appendingPathComponent(".local/bin")])
+  }
+
+  func make(_ paths: String...) throws {
+    for path in paths { try FileManager.default.createDirectory(at: home.appendingPathComponent(path), withIntermediateDirectories: true) }
+  }
+
+  func write(_ text: String, to path: String) throws {
+    let url = home.appendingPathComponent(path)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(text.utf8).write(to: url)
+  }
+
+  func read(_ path: String) throws -> String { try String(contentsOf: home.appendingPathComponent(path), encoding: .utf8) }
+
+  func link(_ path: String) -> String? { try? FileManager.default.destinationOfSymbolicLink(atPath: home.appendingPathComponent(path).path) }
+
+  func actions(_ plan: DewConnect.Plan) -> [String] {
+    plan.steps.map { "\($0.kind == .command ? "command" : $0.agents.map(\.rawValue).joined(separator: "+")) \($0.kind.rawValue) \($0.action.rawValue)" }
+  }
+
+  func testFindsAgentsByTheirFolders() throws {
+    try make(".claude", ".codex", "Library/Application Support/Claude", ".cursor", ".config/opencode")
+    XCTAssertEqual(DewConnect.detected(on: machine()), [.claudeCode, .codex, .cursor, .opencode, .claudeDesktop])
+    // Where the person moved them.
+    let moved = machine(["CODEX_HOME": root.appendingPathComponent("codex").path, "XDG_CONFIG_HOME": root.appendingPathComponent("xdg").path])
+    XCTAssertEqual(DewConnect.detected(on: moved), [.claudeCode, .cursor, .claudeDesktop])
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("codex"), withIntermediateDirectories: true)
+    XCTAssertEqual(DewConnect.detected(on: moved), [.claudeCode, .codex, .cursor, .claudeDesktop])
+  }
+
+  func testConnectsSkillsForShellsAndMCPForClaudeDesktop() throws {
+    try make(".claude", ".codex", "Library/Application Support/Claude")
+    try write("{\n  \"globalShortcut\": \"\",\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\"}\n  }\n}\n",
+              to: "Library/Application Support/Claude/claude_desktop_config.json")
+    let dew = try makeDew()
+    let plan = DewConnect.plan(.init(), dew: dew, on: machine())
+    XCTAssertEqual(actions(plan), ["command command add", "claude-code skill add", "codex skill add", "claude-desktop mcp add"])
+    XCTAssertTrue(DewConnect.text(plan, done: false, machine: machine(), dew: dew).contains("an MCP server's 30 tools"))
+
+    let done = DewConnect.apply(plan, dew: dew, on: machine(), now: Date(timeIntervalSince1970: 0))
+    XCTAssertFalse(done.steps.contains { $0.action == .failed }, "\(done.steps)")
+    XCTAssertEqual(link(".local/bin/dew"), dew.tool.path)
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+    XCTAssertTrue(try read(".claude/skills/dew/SKILL.md").contains("# Dew"))
+    let config = try plain(Data(try read("Library/Application Support/Claude/claude_desktop_config.json").utf8))
+    let servers = try XCTUnwrap(config["mcpServers"] as? [String: Any])
+    XCTAssertEqual(servers["dew"] as? NSDictionary, ["command": home.appendingPathComponent(".local/bin/dew").path, "args": ["mcp"]])
+    XCTAssertNotNil(servers["other"])
+    XCTAssertEqual(config["globalShortcut"] as? String, "")
+    // The file it was, in Dew's own folder, the person's alone.
+    let backup = try XCTUnwrap(done.steps.last?.backup)
+    XCTAssertTrue(backup.hasPrefix(dew.backups.path + "/claude_desktop_config.json-") && backup.hasSuffix("/\(Self.stamp(0))"), backup)
+    XCTAssertTrue(try String(contentsOfFile: backup, encoding: .utf8).contains("\"other\""))
+    XCTAssertEqual(try permissions(backup), 0o600)
+    XCTAssertEqual(try permissions(URL(fileURLWithPath: backup).deletingLastPathComponent().path), 0o700)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("Library/Application Support/Claude").path), ["claude_desktop_config.json"])
+    // Again: nothing to do.
+    let again = DewConnect.plan(.init(), dew: dew, on: machine())
+    XCTAssertFalse(again.changes, "\(actions(again))")
+  }
+
+  func permissions(_ path: String) throws -> Int {
+    try XCTUnwrap(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber).intValue
+  }
+
+  static func stamp(_ seconds: TimeInterval) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyyMMdd-HHmmss"
+    return formatter.string(from: Date(timeIntervalSince1970: seconds))
+  }
+
+  func testMCPEverywhereAndNowhere() throws {
+    try make(".codex", ".gemini", "Library/Application Support/Code/User", ".config/opencode", "Library/Application Support/Claude")
+    try write("model = \"o4\"\n", to: ".codex/config.toml")
+    let dew = try makeDew()
+    let everywhere = DewConnect.apply(DewConnect.plan(.init(mcp: true), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(actions(everywhere).filter { $0.contains("mcp") },
+                   ["codex mcp add", "gemini mcp add", "opencode mcp add", "vscode mcp add", "claude-desktop mcp add"])
+    let command = home.appendingPathComponent(".local/bin/dew").path
+    XCTAssertEqual(try read(".codex/config.toml"), "model = \"o4\"\n\n[mcp_servers.dew]\ncommand = \"\(command)\"\nargs = [\"mcp\"]\ntool_timeout_sec = 600\n")
+    let vscode = try plain(Data(try read("Library/Application Support/Code/User/mcp.json").utf8))
+    XCTAssertEqual((vscode["servers"] as? [String: Any])?["dew"] as? NSDictionary, ["type": "stdio", "command": command, "args": ["mcp"]])
+    let opencode = try plain(Data(try read(".config/opencode/opencode.json").utf8))
+    XCTAssertEqual((opencode["mcp"] as? [String: Any])?["dew"] as? NSDictionary, ["type": "local", "command": [command, "mcp"], "enabled": true])
+    // One link for every agent but Claude Code: they all read ~/.agents/skills.
+    XCTAssertEqual(actions(everywhere).filter { $0.contains("skill") }, ["codex+gemini+opencode+vscode skill add"])
+    XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+    // A new settings file is the person's alone.
+    let permissions = try FileManager.default.attributesOfItem(atPath: home.appendingPathComponent(".gemini/settings.json").path)[.posixPermissions] as? NSNumber
+    XCTAssertEqual(permissions?.intValue, 0o600)
+
+    let nowhere = DewConnect.plan(.init(agents: [.claudeDesktop, .codex], mcp: false), dew: dew, on: machine())
+    XCTAssertEqual(actions(nowhere), ["command command unchanged", "codex skill unchanged"])
+  }
+
+  func testLeavesWhatIsntDewsAlone() throws {
+    try make(".claude/skills/dew", ".cursor")
+    try write("my own skill", to: ".claude/skills/dew/SKILL.md")
+    try write("{\"mcpServers\": {\"dew\": {\"command\": \"/opt/dew-the-other-tool\"}}}", to: ".cursor/mcp.json")
+    let dew = try makeDew()
+    let plan = DewConnect.plan(.init(mcp: true), dew: dew, on: machine())
+    XCTAssertEqual(actions(plan), ["command command add", "claude-code skill left-alone", "cursor skill add", "claude-code mcp add", "cursor mcp left-alone"])
+    XCTAssertTrue(DewConnect.text(plan, done: false, machine: machine(), dew: dew).contains("~/.cursor/mcp.json left alone: a different \"dew\" server; --replace replaces it"))
+    _ = DewConnect.apply(plan, dew: dew, on: machine())
+    XCTAssertEqual(try read(".claude/skills/dew/SKILL.md"), "my own skill")
+    XCTAssertTrue(try read(".cursor/mcp.json").contains("dew-the-other-tool"))
+    // --replace replaces them.
+    let replaced = DewConnect.apply(DewConnect.plan(.init(mcp: true, replace: true), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(actions(replaced).filter { $0.contains("update") }, ["claude-code skill update", "cursor mcp update"])
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    // The skill it replaced is kept, and the result says where.
+    let kept = try XCTUnwrap(replaced.steps.first { $0.kind == .skill && $0.action == .update }?.backup)
+    XCTAssertTrue(kept.hasPrefix(dew.backups.path + "/skills/"), kept)
+    XCTAssertEqual(try String(contentsOfFile: kept + "/SKILL.md", encoding: .utf8), "my own skill")
+    XCTAssertTrue(DewConnect.text(replaced, done: true, machine: machine(), dew: dew).contains("What was replaced is kept in"))
+    // Removing never takes what isn't Dew's: the replaced ones are Dew's now.
+    XCTAssertFalse(try read(".cursor/mcp.json").contains("dew-the-other-tool"))
+  }
+
+  func testUpdatesDewsOwnEntriesAndKeepsWhatThePersonAdded() throws {
+    try make(".claude", ".claude/skills/dew")
+    // A copy from `dew skill install`, and an entry from `claude mcp add` with an old path.
+    try write("---\nmetadata:\n  \(DewAgentGuide.marker)\n---\nold", to: ".claude/skills/dew/SKILL.md")
+    try write("{\"mcpServers\": {\"dew\": {\"type\": \"stdio\", \"command\": \"/old/dew\", \"args\": [\"mcp\"], \"env\": {\"A\": \"1\"}}}}", to: ".claude.json")
+    let dew = try makeDew()
+    let plan = DewConnect.plan(.init(mcp: true), dew: dew, on: machine())
+    XCTAssertEqual(actions(plan), ["command command add", "claude-code skill update", "claude-code mcp update"])
+    _ = DewConnect.apply(plan, dew: dew, on: machine())
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    let entry = try XCTUnwrap((try plain(Data(try read(".claude.json").utf8))["mcpServers"] as? [String: Any])?["dew"] as? [String: Any])
+    XCTAssertEqual(entry["command"] as? String, home.appendingPathComponent(".local/bin/dew").path)
+    XCTAssertEqual(entry["env"] as? NSDictionary, ["A": "1"])
+  }
+
+  func testDisconnectTakesOutOnlyDews() throws {
+    try make(".claude", ".codex", "Library/Application Support/Claude")
+    try write("[mcp_servers.other]\ncommand = \"o\"\n", to: ".codex/config.toml")
+    let dew = try makeDew()
+    _ = DewConnect.apply(DewConnect.plan(.init(mcp: true), dew: dew, on: machine()), dew: dew, on: machine())
+    try make(".agents/skills/other")
+    try write("theirs", to: ".agents/skills/other/SKILL.md")
+    let plan = DewConnect.plan(.init(remove: true), dew: dew, on: machine())
+    XCTAssertEqual(actions(plan), ["claude-code skill remove", "codex+cursor+gemini+opencode+windsurf+vscode skill remove",
+                                   "claude-code mcp remove", "codex mcp remove", "claude-desktop mcp remove"])
+    let done = DewConnect.apply(plan, dew: dew, on: machine())
+    XCTAssertFalse(done.steps.contains { $0.action == .failed }, "\(done.steps)")
+    // A second backup in the same second gets a name of its own.
+    XCTAssertEqual(Set(done.steps.compactMap(\.backup)).count, done.steps.compactMap(\.backup).count)
+    XCTAssertNil(link(".claude/skills/dew"))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents/skills/dew").path))
+    XCTAssertEqual(try read(".codex/config.toml"), "[mcp_servers.other]\ncommand = \"o\"\n")
+    XCTAssertEqual(try read(".agents/skills/other/SKILL.md"), "theirs")
+    XCTAssertNil((try plain(Data(try read(".claude.json").utf8))["mcpServers"] as? [String: Any])?["dew"])
+    // The dew command and the skill's copy stay (dew install's, and the app's).
+    XCTAssertNotNil(link(".local/bin/dew"))
+    XCTAssertFalse(DewConnect.plan(.init(remove: true), dew: dew, on: machine()).changes)
+  }
+
+  func testTheRestOfAFileMayChangeAfterThePlanButNotDewsEntry() throws {
+    try make(".claude")
+    let path = ".claude.json"
+    try write("{\"numStartups\": 1}", to: path)
+    let dew = try makeDew()
+    let plan = DewConnect.plan(.init(agents: [.claudeCode], mcp: true), dew: dew, on: machine())
+    // Claude Code saves its file all the time: the plan, its fingerprint and the write go by Dew's entry alone.
+    try write("{\"numStartups\": 2}", to: path)
+    XCTAssertEqual(DewConnect.plan(.init(agents: [.claudeCode], mcp: true), dew: dew, on: machine()).fingerprint, plan.fingerprint)
+    let done = DewConnect.apply(plan, dew: dew, on: machine())
+    XCTAssertFalse(done.steps.contains { $0.action == .failed }, "\(done.steps)")
+    let written = try plain(Data(try read(path).utf8))
+    XCTAssertEqual(written["numStartups"] as? Int, 2, "the newer file was the one changed")
+    XCTAssertNotNil((written["mcpServers"] as? [String: Any])?["dew"])
+
+    // A dew entry that appeared meanwhile isn't overwritten.
+    try write("{}", to: path)
+    let again = DewConnect.plan(.init(agents: [.claudeCode], mcp: true), dew: dew, on: machine())
+    try write("{\"mcpServers\": {\"dew\": {\"command\": \"/elsewhere/dew\", \"args\": [\"mcp\"]}}}", to: path)
+    XCTAssertNotEqual(DewConnect.plan(.init(agents: [.claudeCode], mcp: true), dew: dew, on: machine()).fingerprint, again.fingerprint)
+    XCTAssertEqual(DewConnect.apply(again, dew: dew, on: machine()).steps.last?.action, .failed)
+    XCTAssertTrue(try read(path).contains("/elsewhere/dew"))
+  }
+
+  func testBackupsArePrivateAndOnlyTheLastFewStay() throws {
+    try make("Library/Application Support/Claude")
+    let path = "Library/Application Support/Claude/claude_desktop_config.json"
+    let dew = try makeDew()
+    var backups: [String] = []
+    for run in 0..<7 {
+      try write("{\"run\": \(run)}", to: path)
+      let done = DewConnect.apply(DewConnect.plan(.init(), dew: dew, on: machine()), dew: dew, on: machine(), now: Date(timeIntervalSince1970: 0))
+      backups.append(try XCTUnwrap(done.steps.last?.backup))
+    }
+    let folder = URL(fileURLWithPath: backups[0]).deletingLastPathComponent()
+    let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    XCTAssertEqual(kept.count, DewConnect.keptBackups)
+    XCTAssertEqual(try String(contentsOfFile: try XCTUnwrap(backups.last), encoding: .utf8), "{\"run\": 6}")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: backups[0]))
+  }
+
+  func testUpdatingDewsCodexEntryKeepsThePersonsEnv() throws {
+    try make(".codex")
+    // As `dew mcp --config` printed it, with an env the person added in both of Codex's ways.
+    try write("""
+      [mcp_servers.dew]
+      command = "/old/dew"
+      args = ["mcp"]
+      tool_timeout_sec = 600
+      env.DEW_SESSION = "work"
+
+      [mcp_servers.dew.env]
+      HTTPS_PROXY = "http://proxy"
+
+      [profile]
+      x = 1
+
+      """, to: ".codex/config.toml")
+    let dew = try makeDew()
+    let done = DewConnect.apply(DewConnect.plan(.init(agents: [.codex], mcp: true), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(actions(done).last, "codex mcp update")
+    XCTAssertEqual(try read(".codex/config.toml"), """
+      [mcp_servers.dew]
+      command = "\(home.path)/.local/bin/dew"
+      args = ["mcp"]
+      tool_timeout_sec = 600
+      env.DEW_SESSION = "work"
+
+      [mcp_servers.dew.env]
+      HTTPS_PROXY = "http://proxy"
+
+      [profile]
+      x = 1
+
+      """)
+  }
+
+  func testTOMLUpdatingAddsMissingKeysUnderTheHeader() throws {
+    let source = "# top\n[mcp_servers.dew]\n# theirs\ncommand = 'dew'\nargs = [\n  \"mcp\",\n]\n[mcp_servers.dew.env]\nA = \"1\"\n"
+    let updated = text(try DewTOML(Data(source.utf8)).updating(server: "dew", with: tomlEntry))
+    XCTAssertEqual(updated, "# top\n[mcp_servers.dew]\ntool_timeout_sec = 600\n# theirs\ncommand = \"/usr/local/bin/dew\"\nargs = [\"mcp\"]\n[mcp_servers.dew.env]\nA = \"1\"\n")
+  }
+
+  func testJSONKeepsAByteOrderMark() throws {
+    let source = Data([0xEF, 0xBB, 0xBF]) + Data("{\"a\": 1}\n".utf8)
+    let added = try DewJSONC(source).setting("mcpServers", "dew", to: entry)
+    XCTAssertTrue(added.starts(with: [0xEF, 0xBB, 0xBF]))
+    XCTAssertEqual(try DewJSONC(added).removing("mcpServers", "dew").prefix(3), Data([0xEF, 0xBB, 0xBF]))
+  }
+
+  func testUnreadableSettingsBlockThePlan() throws {
+    try make(".cursor")
+    try write("{ not json", to: ".cursor/mcp.json")
+    let dew = try makeDew()
+    let plan = DewConnect.plan(.init(mcp: true), dew: dew, on: machine())
+    XCTAssertTrue(plan.blocked)
+    _ = DewConnect.apply(plan, dew: dew, on: machine())
+    XCTAssertNil(link(".local/bin/dew"), "nothing changes while something is blocked")
+  }
+
+  func testLinkedSettingsStayLinks() throws {
+    try make(".cursor", "dotfiles")
+    try write("{}\n", to: "dotfiles/cursor-mcp.json")
+    try FileManager.default.createSymbolicLink(atPath: home.appendingPathComponent(".cursor/mcp.json").path,
+                                               withDestinationPath: home.appendingPathComponent("dotfiles/cursor-mcp.json").path)
+    let dew = try makeDew()
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.cursor], mcp: true), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertNotNil(link(".cursor/mcp.json"))
+    XCTAssertTrue(try read("dotfiles/cursor-mcp.json").contains("\"dew\""))
+  }
+
+  func testClaudeConfigDirMovesClaudeCodesFiles() throws {
+    let custom = root.appendingPathComponent("claude-config")
+    try FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
+    let dew = try makeDew()
+    let moved = machine(["CLAUDE_CONFIG_DIR": custom.path])
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode], mcp: true), dew: dew, on: moved), dew: dew, on: moved)
+    XCTAssertEqual(try? FileManager.default.destinationOfSymbolicLink(atPath: custom.appendingPathComponent("skills/dew").path), dew.skill.path)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: custom.appendingPathComponent(".claude.json").path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude.json").path))
+  }
+
+  func testAProjectGetsCopiesAndABareDew() throws {
+    let project = root.appendingPathComponent("repo")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    // A dev build, whose MCP entries elsewhere name it: nothing of this Mac's goes into the repository.
+    try make(".local/bin")
+    try FileManager.default.createSymbolicLink(atPath: home.appendingPathComponent(".local/bin/dew").path, withDestinationPath: "/Applications/Dew.app/Contents/Helpers/dew")
+    let dew = try makeDew(production: false, profile: root.appendingPathComponent("dev-profile"))
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode, .vscode], mcp: true, project: project), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(try String(contentsOf: project.appendingPathComponent(".claude/skills/dew/SKILL.md"), encoding: .utf8), dew.skillText)
+    XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: project.appendingPathComponent(".claude/skills/dew").path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: project.appendingPathComponent(".agents/skills/dew/SKILL.md").path))
+    let mcp = try plain(Data(contentsOf: project.appendingPathComponent(".mcp.json")))
+    XCTAssertEqual((mcp["mcpServers"] as? [String: Any])?["dew"] as? NSDictionary, ["type": "stdio", "command": "dew", "args": ["mcp"]])
+  }
+
+  func testADevBuildNamesItselfAndLeavesThePersonsLinkAlone() throws {
+    try make("Library/Application Support/Claude", ".local/bin")
+    let installed = root.appendingPathComponent("Installed.app/Contents/Helpers/dew")
+    try FileManager.default.createSymbolicLink(atPath: home.appendingPathComponent(".local/bin/dew").path, withDestinationPath: installed.path)
+    let profile = root.appendingPathComponent("dev-profile")
+    let dew = try makeDew(production: false, profile: profile)
+    let plan = DewConnect.plan(.init(), dew: dew, on: machine())
+    XCTAssertEqual(actions(plan), ["command command unchanged", "claude-desktop mcp add"])
+    _ = DewConnect.apply(plan, dew: dew, on: machine())
+    XCTAssertEqual(link(".local/bin/dew"), installed.path)
+    let entry = (try plain(Data(try read("Library/Application Support/Claude/claude_desktop_config.json").utf8))["mcpServers"] as? [String: Any])?["dew"] as? [String: Any]
+    // Its own dew: the installed Dew's may be older and have no `dew mcp`.
+    XCTAssertEqual(entry?["command"] as? String, dew.tool.path)
+    XCTAssertEqual(entry?["args"] as? [String], ["--profile", profile.path, "mcp"])
+  }
+
+  func testALinkAMoveLeftDanglingIsRepointedByTheAppsOwnDew() throws {
+    try make(".claude/skills", ".agents/skills")
+    let gone = root.appendingPathComponent("old-data/agent-skills/dew").path
+    for folder in [".claude/skills/dew", ".agents/skills/dew"] {
+      try FileManager.default.createSymbolicLink(atPath: home.appendingPathComponent(folder).path, withDestinationPath: gone)
+    }
+    DewConnect.repointMovedSkills(dew: try makeDew(production: false, profile: root.appendingPathComponent("dev")), on: machine())
+    XCTAssertEqual(link(".claude/skills/dew"), gone, "a dev instance leaves them")
+    let dew = try makeDew()
+    DewConnect.repointMovedSkills(dew: dew, on: machine())
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+  }
+
+  func testPathNotes() throws {
+    let other = root.appendingPathComponent("other-bin")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: other.appendingPathComponent("dew").path, contents: Data(), attributes: [.posixPermissions: 0o755])
+    let dew = try makeDew()
+    let local = home.appendingPathComponent(".local/bin").path
+    let shadowed = DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine(["PATH": "\(other.path):\(local):/usr/bin"]))
+    XCTAssertEqual(shadowed.notes.count, 1)
+    XCTAssertTrue(shadowed.notes[0].hasPrefix("Another dew at \(other.path)/dew comes first on your PATH"), shadowed.notes[0])
+    let missing = DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine(["PATH": "/usr/bin"]))
+    XCTAssertEqual(missing.notes, ["~/.local/bin isn't on your PATH, so agents can't run dew yet. Add this to your shell profile: export PATH=\"$HOME/.local/bin:$PATH\""])
+    XCTAssertTrue(DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine(["PATH": "\(local):/usr/bin"])).notes.isEmpty)
+  }
+
+  func testAgentNames() {
+    XCTAssertEqual(DewConnect.Agent(named: "claude"), .claudeCode)
+    XCTAssertEqual(DewConnect.Agent(named: "Gemini-CLI"), .gemini)
+    XCTAssertEqual(DewConnect.Agent(named: "desktop"), .claudeDesktop)
+    XCTAssertNil(DewConnect.Agent(named: "emacs"))
+  }
+}

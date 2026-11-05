@@ -91,16 +91,23 @@ public struct DewRequest: Codable, Sendable, Equatable {
   /// Who sent it, when it isn't a shell: `agentToolClient` for a call through `dew mcp`, which the app holds to what an
   /// agent may do (`DewCommands.refuseForAgentTool`).
   public var client: String?
+  /// The shell's variables `dew connect` reads (`connectVariables`): where agents keep their settings, and the PATH. Only
+  /// sent for `connect` and `disconnect`.
+  public var environment: [String: String]?
 
   public static let agentToolClient = "mcp"
+  public static let connectVariables = ["PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"]
 
-  public init(argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil) {
-    self.argv = argv; self.cwd = cwd; self.json = json; self.timeout = timeout; self.client = client
+  public init(argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil, environment: [String: String]? = nil) {
+    self.argv = argv; self.cwd = cwd; self.json = json; self.timeout = timeout; self.client = client; self.environment = environment
   }
 
   /// What `dew` sends, from a shell or for `dew mcp`: the one place for what the tool fills in itself.
-  public static func fromTool(_ argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil) -> DewRequest {
-    DewRequest(argv: argv, cwd: cwd, json: json, timeout: timeout, client: client)
+  public static func fromTool(_ argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil,
+                              environment: [String: String] = ProcessInfo.processInfo.environment) -> DewRequest {
+    let connects = ["connect", "disconnect"].contains(argv.first?.lowercased() ?? "")
+    return DewRequest(argv: argv, cwd: cwd, json: json, timeout: timeout, client: client,
+                      environment: connects ? environment.filter { connectVariables.contains($0.key) } : nil)
   }
 }
 

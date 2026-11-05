@@ -32,6 +32,13 @@ public final class DewCommandInstall {
     }
   }
 
+  /// The link as it is now (`dew connect` from Settings may have made it). A PATH line already found stays.
+  public func refresh() {
+    guard let link = DewInstaller.installedLink(to: tool, in: Self.directoriesOverride ?? directories) else { return }
+    if case .installed(let known, _, _) = state, known == link { return }
+    state = .installed(link: link, pathLine: nil, checkedPATH: false)
+  }
+
   /// This build has the tool in it (not previews or unit tests of the view).
   public var isAvailable: Bool { FileManager.default.isExecutableFile(atPath: tool.path) }
 
@@ -52,16 +59,23 @@ public final class DewCommandInstall {
   }
 
   /// The PATH a new Terminal would have: the user's login shell asked once (its profile may set it; an app's own PATH
-  /// is launchd's). Nil when the shell doesn't answer within 3 s. Output goes to a file: something a profile leaves
-  /// running can't hold it open.
+  /// is launchd's). Nil when the shell doesn't answer within 3 s.
   public nonisolated static func loginShellPATH() async -> String? {
-    await Task.detached(priority: .utility) { () -> String? in
+    await loginShellVariables(["PATH"])?["PATH"]
+  }
+
+  /// `names` as a new Terminal would have them (`dew connect` in Settings reads where agents keep their settings this
+  /// way). Output goes to a file: something a profile leaves running can't hold it open. Unset ones are left out.
+  public nonisolated static func loginShellVariables(_ names: [String]) async -> [String: String]? {
+    await Task.detached(priority: .utility) { () -> [String: String]? in
       let output = FileManager.default.temporaryDirectory.appendingPathComponent("dew-path-\(UUID().uuidString)")
       guard FileManager.default.createFile(atPath: output.path, contents: nil), let handle = try? FileHandle(forWritingTo: output) else { return nil }
       defer { try? FileManager.default.removeItem(at: output) }
       let process = Process()
       process.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
-      process.arguments = ["-lic", "printf '\(pathMarker)%s\(pathMarker)' \"$PATH\""]
+      let formats = names.map { _ in "%s" }.joined(separator: pathMarker)
+      let values = names.map { "\"$\($0)\"" }.joined(separator: " ")
+      process.arguments = ["-lic", "printf '\(pathMarker)\(formats)\(pathMarker)' \(values)"]
       process.standardInput = FileHandle.nullDevice
       process.standardOutput = handle
       process.standardError = FileHandle.nullDevice
@@ -70,7 +84,8 @@ public final class DewCommandInstall {
       DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if process.isRunning { kill(pid, SIGKILL) } }
       process.waitUntilExit()
       try? handle.close()
-      return parsePATH(String(decoding: (try? Data(contentsOf: output)) ?? Data(), as: UTF8.self))
+      guard let found = parseVariables(String(decoding: (try? Data(contentsOf: output)) ?? Data(), as: UTF8.self), count: names.count) else { return nil }
+      return Dictionary(uniqueKeysWithValues: zip(names, found).filter { !$0.1.isEmpty })
     }.value
   }
 
@@ -78,7 +93,14 @@ public final class DewCommandInstall {
 
   /// The PATH between the markers (a profile can print anything around it).
   nonisolated static func parsePATH(_ output: String) -> String? {
+    parseVariables(output, count: 1)?.first
+  }
+
+  /// `count` values between the markers.
+  nonisolated static func parseVariables(_ output: String, count: Int) -> [String]? {
     let parts = output.components(separatedBy: pathMarker)
-    return parts.count >= 3 ? parts[1] : nil
+    // Text a profile prints, the values, then more text: the values are the last `count` before the last marker.
+    guard parts.count >= count + 2 else { return nil }
+    return Array(parts[(parts.count - 1 - count)..<(parts.count - 1)])
   }
 }

@@ -73,6 +73,7 @@ final class DewCommands {
     defer { if keepsFocusAway { AppActivation.dewCommandsRunning -= 1 } }
     do {
       cwd = URL(fileURLWithPath: request.cwd, isDirectory: true)
+      environment = request.environment ?? [:]
       let args = try DewArguments(parsing: argv)
       if args.has("help") || args.has("h") {
         return DewResponse(stdout: "usage: dew \(command.usage)\n\n\(command.summary)")
@@ -137,6 +138,8 @@ final class DewCommands {
 
   /// The shell's working directory, for relative paths.
   var cwd = URL(fileURLWithPath: NSHomeDirectory())
+  /// The shell's `DewRequest.connectVariables`, for `connect`.
+  var environment: [String: String] = [:]
 
   func path(_ argument: String) -> URL {
     let expanded = (argument as NSString).expandingTildeInPath
@@ -422,7 +425,7 @@ final class DewCommands {
       Pages are "active" (default), "main", "side", a number from `dew tabs`, or an id (its first 4 characters will do).
       Workspaces are a number from `dew workspaces`, a title, or an id. Every command takes --max-chars n and --offset n
       for part of its output.
-
+      \(AppExtras.commandLine?.helpLine.map { $0 + "\n" } ?? "")
       \(Self.table(rows))
       """
   }
@@ -480,6 +483,12 @@ extension DewCommands {
       // `handle` runs it: it answers with every step's output and its own exit status.
       throw Failure("batch runs from handle")
     },
+    // Connecting the agents on this Mac (DewCommands+Connect.swift). The MCP
+    // server is the private repository's: its build adds `connect`'s MCP flags and words (`CommandLineExtras.commands`).
+    Command(name: "connect", usage: "connect [<agent>…] [--project] [--dry-run] [--yes] [--replace]",
+            summary: "Connects your AI agents to Dew: puts dew on the PATH and links Dew's skill into ~/.claude/skills (Claude Code) and ~/.agents/skills (the others read it). Shows the plan first. Agents: claude-code, codex, cursor, gemini, opencode, windsurf, vscode; the ones on this Mac by default.") { dew, args in try await dew.connect(args, remove: false) },
+    Command(name: "disconnect", usage: "disconnect [<agent>…] [--project] [--dry-run] [--yes]",
+            summary: "Takes out what dew connect added: Dew's skill links, nothing else.") { dew, args in try await dew.connect(args, remove: true) },
     // Page content and input (DewCommands+Page.swift)
     Command(name: "js", usage: "js <script | -> [--tab <page>] [--max-chars n] [--offset n]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
     Command(name: "text", usage: "text [--tab <page>] [--selector css] [--markdown [--full]] [--all-text] [--max-chars n] [--offset n]",

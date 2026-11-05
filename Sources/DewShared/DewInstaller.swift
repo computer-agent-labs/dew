@@ -46,6 +46,38 @@ public enum DewInstaller {
     throw Failure.notWritable(paths: directories.map(\.path))
   }
 
+  /// What `install(_:into:)` would do, without doing it (`dew connect`'s plan).
+  public enum Planned: Equatable {
+    /// The link is there.
+    case installed(URL)
+    /// A link would be made here.
+    case willInstall(URL)
+    /// Another Dew.app's link is here (one that moved, or another build's), in a folder `install` can write: it re-points
+    /// it.
+    case otherDew(URL)
+    /// A `dew` that isn't Dew's is here: `install` stops at it.
+    case notDews(URL)
+    case notWritable
+  }
+
+  public static func plan(_ tool: URL, into directories: [URL]) -> Planned {
+    let files = FileManager.default
+    for directory in directories {
+      let link = directory.appendingPathComponent(toolName)
+      if pointsAt(tool, link: link) { return .installed(link) }
+      if occupied(link) {
+        guard isDewsLink(link) else { return .notDews(link) }
+        if files.isWritableFile(atPath: directory.path) { return .otherDew(link) }
+        continue
+      }
+      // The folder, or the nearest one there that it would be made in.
+      var existing = directory.standardizedFileURL
+      while !files.fileExists(atPath: existing.path), existing.path != "/" { existing.deleteLastPathComponent() }
+      if files.isWritableFile(atPath: existing.path) { return .willInstall(link) }
+    }
+    return .notWritable
+  }
+
   /// Links in `directories` to `app`'s old tool (`oldTool(inApp:)`) made to point at its tool, where their folder can
   /// be written; returns them. Run at every launch, so a link made before the tool moved keeps working after the update.
   @discardableResult
