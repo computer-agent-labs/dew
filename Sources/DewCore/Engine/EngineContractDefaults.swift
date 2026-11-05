@@ -78,6 +78,7 @@ public extension BrowserHandle {
   func rendererProcessIDs() async -> [Int32] { [] }
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String { throw DevToolsUnavailable() }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
+  func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
   func discard() -> Bool { false }

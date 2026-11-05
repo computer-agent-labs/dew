@@ -528,6 +528,11 @@ public enum ActivationReason: Sendable, Equatable {
   /// DevTools protocol events on that same session (`Network.requestWillBeSent` once `Network.enable` was called through
   /// `devToolsMethod`), for as long as the returned token is kept: `dew`'s `--settled`. Nil when the engine has none.
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject?
+  /// A DevTools session on this page for a client outside Dew (`dew cdp`): flat, so its
+  /// messages carry its `sessionId`, and apart from the page's own, so what the client turns on stays its own and goes
+  /// when the session is closed. Every message on it, and on the sessions it attaches (the page's frames and workers),
+  /// goes to `receive` raw and in order, and nowhere else. Throws when the engine has none.
+  func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession
 
   /// Frees the hidden page in place (`BrowserEngine.canDiscardPages`): its document and, when nothing else uses it,
   /// its renderer go; the browser keeps its history and each entry's page state (scroll position, typed form fields)
@@ -544,6 +549,17 @@ public enum ActivationReason: Sendable, Equatable {
 
   /// Closes the page (runs beforeunload unless `force`). Delegate gets `browserDidClose` afterwards.
   func close(force: Bool)
+}
+
+/// A page's DevTools session for a client outside Dew (`BrowserHandle.openDevToolsSession`).
+@MainActor public protocol PageDevToolsSession: AnyObject {
+  var sessionID: String { get }
+  /// The page's target as `Target.getTargetInfo` gave it when the session opened (`targetId`, `type`, `url`…).
+  var targetInfo: [String: Any] { get }
+  /// A raw protocol message for this session or one it attached (its `sessionId` in it). False when the page is gone.
+  @discardableResult func send(_ message: Data) -> Bool
+  /// Detaches: what the session turned on in the page is undone, and nothing more comes to its `receive`.
+  func close()
 }
 
 @MainActor public protocol BrowserHandleDelegate: AnyObject {

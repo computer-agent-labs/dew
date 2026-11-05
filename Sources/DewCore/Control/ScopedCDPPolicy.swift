@@ -1,0 +1,150 @@
+import Foundation
+
+/// What a `dew cdp` client may send. The client sees one workspace's pages; each page's
+/// session reaches the whole browser through some domains (`Target`, `Browser`, the profile's cookies and storage), so
+/// those are refused or kept to the page's own site, and everything else a page does is forwarded as it is.
+public enum ScopedCDPPolicy {
+  public enum Verdict: Equatable, Sendable {
+    case forward
+    /// The router answers it: `Page.close` (Dew closes the page), `Page.bringToFront` (the page the workspace shows,
+    /// never Dew's window over the person's).
+    case handle
+    case refuse(String)
+  }
+
+  /// Domains that act on the page whose session it is, and nothing else: forwarded (with the exceptions below).
+  static let pageDomains: Set<String> = [
+    "Accessibility", "Animation", "Audits", "CSS", "Console", "DOM", "DOMDebugger", "DOMSnapshot", "Debugger",
+    "DeviceOrientation", "Emulation", "EventBreakpoints", "Fetch", "HeapProfiler", "IO", "Input", "Inspector",
+    "LayerTree", "Log", "Media", "Network", "Overlay", "Page", "Performance", "PerformanceTimeline", "Preload",
+    "Profiler", "Runtime", "Schema", "Security", "WebAudio",
+  ]
+
+  /// The refusal's words: "not available through Dew's workspace endpoint: <why>".
+  public static func refusal(_ why: String) -> String { "not available through Dew's workspace endpoint: \(why)" }
+
+  /// A command on a page's session (or a frame's or worker's it attached). `pageURL`: what the page shows now.
+  public static func pageCommand(_ method: String, params: [String: Any], pageURL: URL?) -> Verdict {
+    let parts = method.split(separator: ".", maxSplits: 1)
+    guard parts.count == 2 else { return .refuse(refusal("\(method) isn't a method")) }
+    let domain = String(parts[0])
+    let site = AgentSite.site(of: pageURL)
+    switch method {
+    case "Page.navigate":
+      let url = params["url"] as? String ?? ""
+      return isWebURL(url) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
+    case "Page.close", "Page.bringToFront":
+      return .handle
+    case "Page.setDownloadBehavior":
+      return .refuse(refusal("downloads stay the person's, in Dew"))
+    case "Network.getAllCookies":
+      return .refuse(refusal("that's every site's cookies; Network.getCookies gives this page's"))
+    case "Network.clearBrowserCookies", "Network.clearBrowserCache":
+      return .refuse(refusal("that clears the person's whole browser"))
+    case "Network.getCookies":
+      let urls = params["urls"] as? [String] ?? []
+      return sameSite(urls.map { URL(string: $0) }, as: site, what: "cookies")
+    case "Network.setCookie", "Network.deleteCookies":
+      return sameSite([cookieURL(params)], as: site, what: "cookies")
+    case "Network.setCookies":
+      let cookies = params["cookies"] as? [[String: Any]] ?? []
+      return sameSite(cookies.map(cookieURL), as: site, what: "cookies")
+    case "Storage.getStorageKeyForFrame":
+      return .forward
+    case "Target.setAutoAttach":
+      return .forward
+    case "Target.getTargetInfo":
+      return params["targetId"] == nil ? .forward : .refuse(refusal("Target.getTargetInfo of another target: ask the browser session"))
+    case "Target.detachFromTarget":
+      // The router lets a page detach the frames and workers it attached; anything else stops there.
+      return .forward
+    default:
+      break
+    }
+    if domain == "DOMStorage" {
+      guard let storage = params["storageId"] as? [String: Any] else { return .forward }
+      let origin = storage["securityOrigin"] as? String ?? (storage["storageKey"] as? String).map(storageKeyOrigin)
+      return sameSite([origin.flatMap(URL.init(string:))], as: site, what: "storage")
+    }
+    if pageDomains.contains(domain) { return .forward }
+    switch domain {
+    case "Target": return .refuse(refusal("only this workspace's pages are open to the client: use the browser session's Target methods"))
+    case "Browser": return .refuse(refusal("Browser is the whole browser's"))
+    case "Storage", "IndexedDB", "CacheStorage", "FileSystem", "ServiceWorker", "BackgroundService", "SharedStorage":
+      return .refuse(refusal("\(domain) reaches every site's data"))
+    case "Autofill", "WebAuthn", "FedCm", "PWA", "Extensions":
+      return .refuse(refusal("\(domain) reaches the person's saved data or apps"))
+    default:
+      return .refuse(refusal("\(domain) reaches beyond this workspace's pages"))
+    }
+  }
+
+  /// Why a command on the browser session that Dew doesn't answer is refused.
+  public static func browserRefusal(_ method: String) -> String {
+    switch method {
+    case "Browser.grantPermissions", "Browser.setPermission", "Browser.resetPermissions":
+      return refusal("site permissions stay the person's: a page asks them in Dew")
+    case "Target.createBrowserContext", "Target.disposeBrowserContext":
+      return refusal("the client gets this workspace only, no browser contexts of its own")
+    case "Storage.setCookies", "Storage.clearCookies", "Storage.deleteCookies":
+      return refusal("that changes every site's cookies; use Network.setCookie on a page of that site")
+    case "Browser.setWindowBounds":
+      return refusal("Dew's windows stay where the person put them")
+    default:
+      let domain = method.split(separator: ".").first.map(String.init) ?? method
+      return refusal("\(domain) on the browser session reaches beyond this workspace's pages")
+    }
+  }
+
+  /// A URL a client may open: the web, `data:`, `about:blank`. Never the Mac's files, the engine's own pages
+  /// (`chrome:`, some of which show history or passwords), extensions or DevTools.
+  public static func isWebURL(_ string: String) -> Bool {
+    guard let url = URL(string: string), let scheme = url.scheme?.lowercased() else { return false }
+    switch scheme {
+    case "http", "https": return url.host?.isEmpty == false
+    case "data": return true
+    case "about": return string.lowercased().hasPrefix("about:blank")
+    default: return false
+    }
+  }
+
+  /// Whether a page is the client's to see: one on the web (or not loaded yet, or blank). A page the person took to a
+  /// file or an engine page leaves the client's view until it's back on the web.
+  public static func showsWebPage(_ url: URL?) -> Bool {
+    guard let url, let scheme = url.scheme?.lowercased() else { return true }
+    switch scheme {
+    case "http", "https", "data", "about": return true
+    case "blob": return URL(string: String(url.absoluteString.dropFirst(5))).map { showsWebPage($0) && $0.scheme != nil } ?? false
+    default: return false
+    }
+  }
+
+  /// Every URL is on the page's site (none at all is the page's own: `Network.getCookies` without `urls`).
+  static func sameSite(_ urls: [URL?], as site: String?, what: String) -> Verdict {
+    for url in urls {
+      let other = AgentSite.site(of: url)
+      guard let other, other == site else {
+        let theirs = other ?? url?.absoluteString ?? "a page Dew can't tell"
+        return .refuse(refusal("\(what) of \(theirs), not this page's site (\(site ?? "none"))"))
+      }
+    }
+    return .forward
+  }
+
+  /// The URL a cookie belongs to: its `url`, else `https://<domain><path>`. Nil when it says neither.
+  static func cookieURL(_ cookie: [String: Any]) -> URL? {
+    if let url = cookie["url"] as? String, !url.isEmpty { return URL(string: url) }
+    guard var domain = cookie["domain"] as? String, !domain.isEmpty else { return nil }
+    if domain.hasPrefix(".") { domain.removeFirst() }
+    return URL(string: "https://\(domain)\(cookie["path"] as? String ?? "/")")
+  }
+
+  /// A storage key's origin: "https://example.com/^0https://other.com" → "https://example.com/".
+  static func storageKeyOrigin(_ key: String) -> String {
+    String(key.prefix { $0 != "^" })
+  }
+
+  static func shortURL(_ string: String) -> String {
+    string.isEmpty ? "an empty URL" : String(string.prefix(80))
+  }
+}

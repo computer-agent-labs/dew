@@ -477,6 +477,20 @@ final class DewShell {
             String(decoding: output, as: UTF8.self))
   }
 
+  /// Any command, run by the shell (so its parent is the shell): what it printed.
+  func exec(_ argv: [String], in folder: URL) async -> String {
+    count += 1
+    let base = folder.appendingPathComponent("shell-\(ObjectIdentifier(self).hashValue)-\(count)").path
+    let line = "\(argv.map(Self.quoted).joined(separator: " ")) >\(Self.quoted(base + ".out")) 2>/dev/null; mv \(Self.quoted(base + ".out")) \(Self.quoted(base + ".done"))\n"
+    input.fileHandleForWriting.write(Data(line.utf8))
+    let started = Date()
+    while !FileManager.default.fileExists(atPath: base + ".done") {
+      guard Date().timeIntervalSince(started) < 30 else { return "" }
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    return (try? String(contentsOfFile: base + ".done", encoding: .utf8)) ?? ""
+  }
+
   func end() {
     guard process.isRunning else { return }
     process.terminate()

@@ -622,7 +622,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   handle: { request, caller, stream, notice in
                                     await commands.handle(request, caller: caller, stream: stream, notice: notice)
                                   })
-    server.onStop = { commands.stopWatchingPages() }
+    server.onStop = {
+      commands.stopWatchingPages()
+      AppExtras.commandLineStart?.commandLineStopped()
+    }
     services.commandLine = server
     server.update()
     DewCommands.saveCatalogue(in: options.resolvedUserDataDirectory)

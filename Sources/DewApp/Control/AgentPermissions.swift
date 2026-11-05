@@ -26,16 +26,22 @@ class AgentAsk: Identifiable {
 final class AgentQuestion: AgentAsk {
   let site: String
   let kind: AgentGrant.Kind
+  /// What the person knows it as: a workspace's name for `.workspace` (`site` is its id).
+  let title: String?
 
-  init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) {
-    self.site = site; self.kind = kind
+  init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil) {
+    self.site = site; self.kind = kind; self.title = title
     super.init(agent: agent)
   }
 
-  /// "control github.com", "use tools from shop.example": the question's and the refusals' words.
-  var wants: String { Self.wants(kind, site) }
-  static func wants(_ kind: AgentGrant.Kind, _ site: String) -> String {
-    kind == .tools ? "use tools from \(site)" : "control \(site)"
+  /// "control github.com", "use tools from shop.example", "fully control “fix login”": the question's and the refusals' words.
+  var wants: String { Self.wants(kind, site, title: title) }
+  static func wants(_ kind: AgentGrant.Kind, _ site: String, title: String? = nil) -> String {
+    switch kind {
+    case .tools: return "use tools from \(site)"
+    case .workspace: return "fully control “\(title ?? "a workspace")”"
+    case .control: return "control \(site)"
+    }
   }
 
   /// Whether an answer may outlive the question ("For this session", "Always", a remembered "Don't allow"): not for a
@@ -105,7 +111,8 @@ final class AgentPermissions {
 
   /// Whether `agent` may read and act on `site` (or use its tools): what the person said before, or asks now and waits.
   /// `notice` tells the tool what it's waiting for.
-  func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, notice: (String) -> Void) async -> Outcome {
+  func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil,
+              notice: (String) -> Void) async -> Outcome {
     guard asks else { return .allowed }
     switch store.access(for: agent, site: site, kind: kind) {
     case .allowed: return .allowed
@@ -120,8 +127,8 @@ final class AgentPermissions {
     let question = questions.first {
       $0.agent.key == agent.key && $0.site == site && $0.kind == kind
         && ($0.agent.session == agent.session || $0.agent.sessionKind == .none && agent.sessionKind == .none)
-    } ?? open(agent, site, kind)
-    notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site)): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
+    } ?? open(agent, site, kind, title)
+    notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site, title: title)): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
     return await wait(on: question)
   }
 
@@ -133,7 +140,7 @@ final class AgentPermissions {
     let everySite = everySite && question.allowsEverySite && (answer == .session || answer == .always)
     func grant(_ scope: AgentGrant.Scope, allowed: Bool = true) {
       store.record(AgentGrant(agentKey: agent.key, agentName: agent.name, site: question.site, scope: scope, allowed: allowed,
-                              kind: question.kind, everySite: everySite),
+                              kind: question.kind, everySite: everySite, title: question.title),
                    session: agent.session)
     }
     // A caller with no lasting process (`AgentIdentity.SessionKind.none`) gets no answer that outlives this question.
@@ -201,8 +208,8 @@ final class AgentPermissions {
 
   // MARK: Questions and their waiters
 
-  private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind) -> AgentQuestion {
-    let question = AgentQuestion(agent: agent, site: site, kind: kind)
+  private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind, _ title: String?) -> AgentQuestion {
+    let question = AgentQuestion(agent: agent, site: site, kind: kind, title: title)
     questions.append(question)
     show(question, title: "\(agent.name) wants to \(question.wants)")
     return question

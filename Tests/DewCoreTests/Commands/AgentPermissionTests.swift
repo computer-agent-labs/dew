@@ -385,6 +385,30 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(store.access(for: claude, site: "github.com"), .ask, "removed: asks again")
   }
 
+  /// `dew cdp`: full control of one workspace is its own answer, per workspace; a site's answer doesn't cover it, every
+  /// site's does (there's nothing more a workspace's pages could reach).
+  func testFullControlOfAWorkspaceIsAskedPerWorkspace() {
+    let store = makeStore()
+    let ws = UUID(), other = UUID()
+    let site = AgentGrant.workspace(ws)
+    XCTAssertEqual(store.access(for: claude, site: site, kind: .workspace), .ask)
+    store.record(grant(.always, site: "github.com"), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: site, kind: .workspace), .ask, "a site's answer isn't the workspace's")
+    store.record(AgentGrant(agentKey: "claude-code", agentName: "Claude Code", site: site, scope: .session(claude.session), allowed: true,
+                            kind: .workspace, title: "fix login"), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: site, kind: .workspace), .allowed)
+    XCTAssertEqual(store.access(for: claude, site: AgentGrant.workspace(other), kind: .workspace), .ask, "another workspace asks")
+    XCTAssertEqual(store.access(for: claude, site: "gitlab.com"), .ask, "it allows no site to plain dew commands")
+    XCTAssertEqual(store.grants.first { $0.kind == .workspace }?.title, "fix login")
+    XCTAssertEqual(AgentAccessView.title(store.grants.first { $0.kind == .workspace }!), "Workspace “fix login”")
+    XCTAssertEqual(AgentAccessView.covers([store.grants.first { $0.kind == .workspace }!]), "Full control · This session")
+    store.record(grant(.session(claude.session), everySite: true), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: AgentGrant.workspace(other), kind: .workspace), .allowed, "every site covers any workspace")
+    XCTAssertEqual(store.access(for: claude, site: "tools-site", kind: .tools), .ask, "but still not a site's tools")
+    let saved = try! JSONEncoder().encode(store.grants)
+    XCTAssertEqual(try! JSONDecoder().decode([AgentGrant].self, from: saved), store.grants, "kept with its title")
+  }
+
   func testEverySiteForThisSessionEndsWithTheProcess() {
     var running: Set<AgentSession> = [claude.session]
     let store = makeStore(alive: { running.contains($0) })

@@ -23,6 +23,11 @@ struct AgentPermissionModalView: View {
       return [ContentModalButton(title: "Allow once", role: .mainAction, shortcutEnabled: false) { answer(.once, false) }, deny]
     }
     let everySite = everySite
+    // A workspace's endpoint lasts as long as the agent runs: no answer for one command.
+    if question.kind == .workspace {
+      return [ContentModalButton(title: "Allow for this session", role: .mainAction, shortcutEnabled: false) { answer(.session, false) },
+              ContentModalButton(title: "Always allow", role: .secondaryAction) { answer(.always, false) }, deny]
+    }
     return [ContentModalButton(title: "Allow for this session", role: .mainAction, shortcutEnabled: false) { answer(.session, everySite) },
             ContentModalButton(title: "Always allow", role: .secondaryAction) { answer(.always, everySite) }]
       + (everySite ? [] : [once]) + [deny]
@@ -43,6 +48,10 @@ struct AgentPermissionModalView: View {
   }
 
   static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    if question.kind == .workspace {
+      return "It could open **any site** in this workspace, signed in as you, and read and change those pages. "
+        + "Your other workspaces stay out of its reach. " + sessionText(question.agent)
+    }
     if question.kind == .tools {
       let unknown = question.site == AgentSite.unloadedPage
       return "\(unknown ? "The page" : question.site) describes its tools and runs them itself, as you. "

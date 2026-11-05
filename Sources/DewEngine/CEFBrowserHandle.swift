@@ -196,6 +196,17 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     return token
   }
 
+  func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession {
+    func object(_ json: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:] }
+    let info = object(try await devToolsMethod("Target.getTargetInfo", params: [:]))["targetInfo"] as? [String: Any] ?? [:]
+    guard let target = info["targetId"] as? String else { throw EngineError.failed("Target.getTargetInfo: no target") }
+    // The page's own session may attach to its own target: a second, flat session on the same page.
+    let attached = object(try await devToolsMethod("Target.attachToTarget", params: ["targetId": target, "flatten": true]))
+    guard let id = attached["sessionId"] as? String else { throw EngineError.failed("Target.attachToTarget: no session") }
+    core.routeDevToolsSession(id) { message in MainActor.assumeIsolated { receive(message) } }
+    return CEFPageDevToolsSession(core: core, sessionID: id, targetInfo: info)
+  }
+
   /// CDP `Emulation.setUserAgentOverride` on the page's own DevTools session (kept for the browser's life, so it holds
   /// across navigations); an empty user agent removes the override.
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) {
@@ -406,6 +417,31 @@ public enum EngineError: Error, CustomStringConvertible {
     case .unsupported(let m): return "Unsupported: \(m)"
     case .failed(let m): return m
     }
+  }
+}
+
+@MainActor
+private final class CEFPageDevToolsSession: PageDevToolsSession {
+  let sessionID: String
+  let targetInfo: [String: Any]
+  private weak var core: DewBrowser?
+  private var closed = false
+
+  init(core: DewBrowser, sessionID: String, targetInfo: [String: Any]) {
+    self.core = core; self.sessionID = sessionID; self.targetInfo = targetInfo
+  }
+
+  func send(_ message: Data) -> Bool {
+    guard !closed, let core else { return false }
+    return core.sendDevToolsMessage(message)
+  }
+
+  func close() {
+    guard !closed else { return }
+    closed = true
+    core?.routeDevToolsSession(sessionID, handler: nil)
+    let params = (try? JSONSerialization.data(withJSONObject: ["sessionId": sessionID])).flatMap { String(data: $0, encoding: .utf8) }
+    core?.executeDevToolsMethod("Target.detachFromTarget", paramsJSON: params) { _, _ in }
   }
 }
 

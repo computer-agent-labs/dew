@@ -47,7 +47,13 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
     case control
     /// Use the tools the site offers agents itself (`dew tools`, WebMCP): the site describes and runs them.
     case tools
+    /// Fully control one workspace through Chrome's DevTools protocol (`dew cdp`): any site in it, signed in as the
+    /// person. `site` is `workspace(_:)` of its id, `title` its name when asked.
+    case workspace
   }
+
+  /// The `site` of a `.workspace` answer.
+  public static func workspace(_ id: UUID) -> String { "workspace:\(id.uuidString)" }
 
   public enum Scope: Codable, Hashable, Sendable {
     /// Every run of this agent (by `AgentIdentity.key`), until revoked.
@@ -68,12 +74,14 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
   /// "Every site" on the question: allowed on every page, unloaded ones included, whatever `site` says. A flag of its
   /// own, so no page's site can ever stand for it. Only ever an allow, and only for control.
   public var everySite: Bool
+  /// What the person saw it called: a workspace's name for `.workspace` (its id is `site`).
+  public var title: String?
   public var created: Date
 
   public init(agentKey: String, agentName: String, site: String, scope: Scope, allowed: Bool, kind: Kind = .control,
-              everySite: Bool = false, created: Date = Date()) {
+              everySite: Bool = false, title: String? = nil, created: Date = Date()) {
     self.agentKey = agentKey; self.agentName = agentName; self.site = site; self.scope = scope; self.allowed = allowed
-    self.kind = kind; self.everySite = everySite && allowed && kind == .control; self.created = created
+    self.kind = kind; self.everySite = everySite && allowed && kind == .control; self.title = title; self.created = created
   }
 
   public init(from decoder: Decoder) throws {
@@ -83,11 +91,18 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
               allowed: try c.decode(Bool.self, forKey: .allowed),
               kind: try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .control,
               everySite: try c.decodeIfPresent(Bool.self, forKey: .everySite) ?? false,
+              title: try c.decodeIfPresent(String.self, forKey: .title),
               created: try c.decode(Date.self, forKey: .created))
   }
 
   /// What the answer covers, for the id and for one answer replacing another: every site, or one, or one's tools.
-  var target: String { kind == .tools ? "tools:\(site)" : everySite ? "every" : "site:\(site)" }
+  var target: String {
+    switch kind {
+    case .tools: return "tools:\(site)"
+    case .workspace: return site
+    case .control: return everySite ? "every" : "site:\(site)"
+    }
+  }
 
   public var id: String {
     switch scope {
@@ -114,7 +129,9 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
   }
 
   func applies(to agent: AgentIdentity, site: String, kind: Kind) -> Bool {
-    guard agentKey == agent.key, self.kind == kind, everySite || self.site == site else { return false }
+    // Allowed on every site covers a workspace too: there's nothing more a workspace's pages could reach.
+    let covers = self.kind == kind || everySite && allowed && kind == .workspace
+    guard agentKey == agent.key, covers, everySite || self.site == site else { return false }
     return session.map { $0 == agent.session } ?? true
   }
 }
@@ -199,7 +216,7 @@ public final class AgentGrantStore {
   public var byAgent: [(agentKey: String, agentName: String, grants: [AgentGrant])] {
     let groups = Dictionary(grouping: grants, by: \.agentKey)
     return groups.map { key, grants in
-      let order = { (grant: AgentGrant) in (grant.everySite ? 0 : 1, grant.site, grant.kind == .tools ? 1 : 0, grant.created) }
+      let order = { (grant: AgentGrant) in (grant.everySite ? 0 : grant.kind == .workspace ? 1 : 2, grant.site, grant.kind == .tools ? 1 : 0, grant.created) }
       return (key, grants.max { $0.created < $1.created }?.agentName ?? key, grants.sorted { order($0) < order($1) })
     }
     .sorted { $0.agentName.localizedCaseInsensitiveCompare($1.agentName) == .orderedAscending }

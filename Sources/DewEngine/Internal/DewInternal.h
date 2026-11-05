@@ -374,6 +374,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onDismissPermissionPrompt:(uint64_t)promptId;
 - (void)onDevToolsResult:(int)messageId success:(BOOL)success json:(const std::string&)json;
 - (void)onDevToolsEvent:(const std::string&)method params:(const std::string&)params;
+- (void)onRoutedDevToolsMessage:(NSData*)message root:(NSString*)root;
 - (void)onMediaAccessVideo:(BOOL)video audio:(BOOL)audio;
 - (NSArray<DewContextMenuAction*>*)contextActionsFor:(DewContextMenuContext*)context;
 - (void)contextActionSelected:(NSString*)identifier context:(DewContextMenuContext*)context;

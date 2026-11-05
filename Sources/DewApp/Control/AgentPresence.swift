@@ -169,20 +169,24 @@ final class AgentPresence {
       agent.lastActive = Date()
       agents[key] = agent
     }
-    for tabID in pages {
-      guard var mark = marks[tabID] else { continue }
-      mark.running = max(0, mark.running - 1)
-      marks[tabID] = mark
-      guard mark.running == 0 else { continue }
-      marks[tabID]?.until = Date().addingTimeInterval(Self.linger)
-      Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .seconds(Self.linger))
-        // A later command's end set a later time: its own task takes the marker away.
-        guard let self, let mark = self.marks[tabID], mark.running == 0, let due = mark.until, due <= Date() else { return }
-        self.marks[tabID] = nil
-      }
-    }
+    for tabID in pages { released(tabID) }
     onChange?()
+  }
+
+  /// What acted on the page (a command, a `dew cdp` client's burst) is done with it: its marker goes `linger` later
+  /// unless something else takes it up.
+  func released(_ tabID: UUID) {
+    guard var mark = marks[tabID] else { return }
+    mark.running = max(0, mark.running - 1)
+    marks[tabID] = mark
+    guard mark.running == 0 else { return }
+    marks[tabID]?.until = Date().addingTimeInterval(Self.linger)
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(Self.linger))
+      // A later command's end set a later time: its own task takes the marker away.
+      guard let self, let mark = self.marks[tabID], mark.running == 0, let due = mark.until, due <= Date() else { return }
+      self.marks[tabID] = nil
+    }
   }
 
   /// The pages a caller is acting on now.

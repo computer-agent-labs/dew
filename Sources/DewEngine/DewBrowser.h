@@ -194,6 +194,12 @@ NS_SWIFT_UI_ACTOR
 /// DevTools protocol events on that same session (once their domain is enabled), on the main thread. One handler per
 /// browser; nil removes it.
 - (void)setDevToolsEventHandler:(void (^_Nullable)(NSString* method, NSString* params))handler;
+/// A raw protocol message for a flat session Dew attached to this page (`Target.attachToTarget` with `flatten`, sent
+/// through `executeDevToolsMethod`), carrying its `sessionId`. NO when the page has no engine browser (yet, or any more).
+- (BOOL)sendDevToolsMessage:(NSData*)json;
+/// Every message on that session, and on the sessions it attaches (its frames and workers), goes to `handler` whole and
+/// in order, on the main thread, and nowhere else (`dew cdp`'s clients). nil stops it.
+- (void)routeDevToolsSession:(NSString*)sessionID handler:(void (^_Nullable)(NSData* message))handler;
 
 - (void)showDevTools;
 - (void)printPage;

@@ -52,7 +52,10 @@ struct AgentAccessView: View {
     }
   }
 
-  static func title(_ grant: AgentGrant) -> String { grant.everySite ? "Every site" : grant.site }
+  static func title(_ grant: AgentGrant) -> String {
+    if grant.kind == .workspace { return "Workspace “\(grant.title ?? "untitled")”" }
+    return grant.everySite ? "Every site" : grant.site
+  }
 
   /// How long an answer holds, when it's not for good: an answer that lasts is always an allow (Don't allow and Allow
   /// once last a session or a command), so "Always" says nothing and is left out (2026-11-04). Every site goes by
@@ -71,7 +74,9 @@ struct AgentAccessView: View {
   /// "Access, Tools", "Access, Tools · This session"; answers that hold differently each say theirs, "Access · This
   /// session, Tools".
   static func covers(_ grants: [AgentGrant]) -> String {
-    let name = { (grant: AgentGrant) in grant.kind == .tools ? "Tools" : "Access" }
+    let name = { (grant: AgentGrant) in
+      switch grant.kind { case .tools: "Tools"; case .workspace: "Full control"; case .control: "Access" }
+    }
     let limits = grants.map(describe)
     if Set(limits).count == 1 {
       return ([grants.map(name).joined(separator: ", ")] + [limits[0]].compactMap { $0 }).joined(separator: " · ")
@@ -155,6 +160,7 @@ struct AgentAccessView: View {
   /// The site's icon, as Data's rows have; a globe for every site.
   static func icon(_ grant: AgentGrant) -> IconSpec {
     // Files, the engine's own pages and addresses (`AgentSite.site`) have no favicon to fetch.
+    if grant.kind == .workspace { return .symbol("macwindow") }
     guard !grant.everySite, grant.site.contains("."), !grant.site.contains(":"), let page = URL(string: "https://\(grant.site)") else {
       return .symbol("globe")
     }

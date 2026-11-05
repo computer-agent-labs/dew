@@ -26,6 +26,8 @@
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_helpers.h"
 
+#include <mutex>
+
 using namespace dew;
 
 // A width change must have settled this long before the page top is captured (window drags, split-screen and sidebar
@@ -557,6 +559,71 @@ struct ProcessQuery {
   void (^completion)(NSArray<NSNumber*>*) = nil;
 };
 
+namespace {
+// Flat DevTools sessions Dew attached to a page for a client outside Dew (`dew cdp`), and the sessions each one
+// attached in turn (its frames and workers): session id → the attached one's id. Read on whatever thread CEF delivers
+// messages on, written there and on the main thread.
+struct RoutedDevToolsSessions {
+  std::mutex lock;
+  std::map<std::string, std::string> roots;
+
+  bool Empty() {
+    std::lock_guard<std::mutex> guard(lock);
+    return roots.empty();
+  }
+  std::string RootFor(const std::string& session) {
+    std::lock_guard<std::mutex> guard(lock);
+    auto it = roots.find(session);
+    return it == roots.end() ? std::string() : it->second;
+  }
+  void Add(const std::string& session, const std::string& root) {
+    std::lock_guard<std::mutex> guard(lock);
+    roots[session] = root;
+  }
+  void Remove(const std::string& session) {
+    std::lock_guard<std::mutex> guard(lock);
+    roots.erase(session);
+  }
+  void RemoveRoot(const std::string& root) {
+    std::lock_guard<std::mutex> guard(lock);
+    for (auto it = roots.begin(); it != roots.end();) {
+      it = it->second == root ? roots.erase(it) : std::next(it);
+    }
+  }
+  void Clear() {
+    std::lock_guard<std::mutex> guard(lock);
+    roots.clear();
+  }
+};
+
+// The top-level `sessionId` of a protocol message, without parsing the whole of it when it can: Chromium appends it as
+// the message's last entry, so a screenshot's megabytes aren't read twice. Empty when the message has none.
+std::string TopLevelSessionID(const char* message, size_t size) {
+  static const char kKey[] = "\"sessionId\":\"";
+  const size_t key = sizeof(kKey) - 1;
+  // `…,"sessionId":"<id>"}`: a string right before the last brace is a top-level value (a nested one ends `"}}`).
+  if (size > key + 2 && message[size - 1] == '}' && message[size - 2] == '"') {
+    const size_t end = size - 2;
+    const size_t floor = size > 256 ? size - 256 : 0;
+    size_t start = end;
+    while (start > floor && message[start - 1] != '"') {
+      --start;
+    }
+    if (start >= floor + key && memcmp(message + start - key, kKey, key) == 0) {
+      return std::string(message + start, end - start);
+    }
+  }
+  if (!memmem(message, size, kKey, key)) {
+    return std::string();
+  }
+  NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:(void*)message length:size freeWhenDone:NO]
+                                                    options:0
+                                                      error:nil];
+  NSString* sid = [d isKindOfClass:NSDictionary.class] ? d[@"sessionId"] : nil;
+  return [sid isKindOfClass:NSString.class] ? ToStd(sid) : std::string();
+}
+}  // namespace
+
 @implementation DewBrowser {
   __weak DewEngineCore* _engine;
   CefRefPtr<CefRequestContext> _requestContext;
@@ -694,6 +761,8 @@ struct ProcessQuery {
   NSMutableArray<void (^)(void)>* _afterCreate;
   std::map<int, PendingPopup> _pendingPopups;
   std::map<int, DevToolsCallback> _devToolsCallbacks;
+  std::shared_ptr<RoutedDevToolsSessions> _routedSessions;
+  NSMutableDictionary<NSString*, void (^)(NSData*)>* _routedSessionHandlers;
   int _nextDevToolsId;
   double _devToolsTimeout;
   std::set<std::string> _editableFrames;
@@ -796,6 +865,8 @@ struct ProcessQuery {
     [_hostView addSubview:_container];
     _createdAtMs = NowMs();
     _devToolsTimeout = 20.0;
+    _routedSessions = std::make_shared<RoutedDevToolsSessions>();
+    _routedSessionHandlers = [NSMutableDictionary dictionary];
   }
   return self;
 }
@@ -1957,6 +2028,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _devToolsCallbacks.clear();
   _devToolsRegistration = nullptr;
+  _routedSessions->Clear();
+  [_routedSessionHandlers removeAllObjects];
   if (_hostView.window) {
     @try {
       [_hostView.window removeObserver:self forKeyPath:@"firstResponder" context:(void*)kFirstResponderContext];
@@ -4252,7 +4325,46 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   }
   class Observer : public CefDevToolsMessageObserver {
    public:
-    explicit Observer(DewBrowser* b) : browser_(b) {}
+    Observer(DewBrowser* b, std::shared_ptr<RoutedDevToolsSessions> routes) : browser_(b), routes_(std::move(routes)) {}
+    // Messages on sessions Dew attached for a client outside Dew go to that client alone, in order, whole.
+    bool OnDevToolsMessage(CefRefPtr<CefBrowser> browser, const void* message, size_t message_size) override {
+      if (routes_->Empty()) {
+        return false;
+      }
+      const char* bytes = static_cast<const char*>(message);
+      std::string session = TopLevelSessionID(bytes, message_size);
+      if (session.empty()) {
+        return false;
+      }
+      std::string root = routes_->RootFor(session);
+      if (root.empty()) {
+        return false;
+      }
+      NSData* data = [NSData dataWithBytes:message length:message_size];
+      // The sessions it attaches are routed from their first message on, which follows this one.
+      static const char kAttached[] = "\"Target.attachedToTarget\"";
+      static const char kDetached[] = "\"Target.detachedFromTarget\"";
+      const bool attached = memmem(bytes, message_size, kAttached, sizeof(kAttached) - 1) != nullptr;
+      const bool detached = !attached && memmem(bytes, message_size, kDetached, sizeof(kDetached) - 1) != nullptr;
+      if (attached || detached) {
+        NSDictionary* d = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSDictionary* params = [d isKindOfClass:NSDictionary.class] ? d[@"params"] : nil;
+        NSString* child = [params isKindOfClass:NSDictionary.class] ? params[@"sessionId"] : nil;
+        if ([child isKindOfClass:NSString.class] && [d[@"method"] isKindOfClass:NSString.class]) {
+          if ([d[@"method"] isEqualToString:@"Target.attachedToTarget"]) {
+            routes_->Add(ToStd(child), root);
+          } else if ([d[@"method"] isEqualToString:@"Target.detachedFromTarget"]) {
+            routes_->Remove(ToStd(child));
+          }
+        }
+      }
+      DewBrowser* b = browser_;
+      NSString* rootID = ToNS(root);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [b onRoutedDevToolsMessage:data root:rootID];
+      });
+      return true;
+    }
     void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser,
                                 int message_id,
                                 bool success,
@@ -4285,9 +4397,10 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 
    private:
     __weak DewBrowser* browser_;
+    std::shared_ptr<RoutedDevToolsSessions> routes_;
     IMPLEMENT_REFCOUNTING(Observer);
   };
-  _devToolsRegistration = _cefBrowser->GetHost()->AddDevToolsMessageObserver(new Observer(self));
+  _devToolsRegistration = _cefBrowser->GetHost()->AddDevToolsMessageObserver(new Observer(self, _routedSessions));
 }
 
 - (void)executeDevToolsMethod:(NSString*)method
@@ -4359,6 +4472,33 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 
 - (void)setDevToolsEventHandler:(void (^)(NSString*, NSString*))handler {
   _devToolsEventHandler = [handler copy];
+}
+
+- (BOOL)sendDevToolsMessage:(NSData*)json {
+  if (!_cefBrowser) {
+    return NO;
+  }
+  [self registerDevToolsObserver];
+  return _cefBrowser->GetHost()->SendDevToolsMessage(json.bytes, json.length);
+}
+
+- (void)routeDevToolsSession:(NSString*)sessionID handler:(void (^)(NSData*))handler {
+  const std::string session = ToStd(sessionID);
+  if (handler) {
+    [self registerDevToolsObserver];
+    _routedSessionHandlers[sessionID] = [handler copy];
+    _routedSessions->Add(session, session);
+  } else {
+    [_routedSessionHandlers removeObjectForKey:sessionID];
+    _routedSessions->RemoveRoot(session);
+  }
+}
+
+- (void)onRoutedDevToolsMessage:(NSData*)message root:(NSString*)root {
+  void (^handler)(NSData*) = _routedSessionHandlers[root];
+  if (handler) {
+    handler(message);
+  }
 }
 
 - (void)setPendingFileChooserPath:(NSString*)path {
