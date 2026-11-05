@@ -77,22 +77,76 @@ public final class RightPanelState {
   /// side view's share of the window (`fitToWindow()`).
   public var sideViewType: SideViewType {
     didSet {
+      if !changingExtensionSidePanel, case .modal(.extensionSidePanel(let id)) = oldValue, sideViewType != oldValue {
+        extensionSidePanelLeft(id)
+      }
       if persists { ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType) }
       fitToWindow()
     }
   }
 
-  /// What's saved for `sideViewType` (an extension popup as `.extensions`).
+  /// What's saved for `sideViewType` (an extension popup as `.extensions`, an extension's side panel as what it took
+  /// the panel from).
   private var persistedSideViewType: SideViewType {
     if case .modal(.extensionPopup) = sideViewType { return .extensions }
+    if let saved = extensionSidePanelReturn { return saved.sideViewType }
     return sideViewType
+  }
+
+  // MARK: Extension side panels
+
+  /// What the panel showed before an extension's side panel took it (and whether it was open), given back when the
+  /// extension's panel goes (`hideExtensionSidePanel()`). Nil while no extension's side panel shows.
+  public private(set) var extensionSidePanelReturn: (sideViewType: SideViewType, showing: Bool)?
+  /// The user closed the panel, or put another side view in it, while `extensionID`'s side panel showed: the extension's
+  /// panel is closed (not kept for the page). Not called for `showExtensionSidePanel` / `hideExtensionSidePanel`.
+  @ObservationIgnored public var extensionSidePanelDidLeave: ((_ extensionID: String) -> Void)?
+  @ObservationIgnored private var changingExtensionSidePanel = false
+
+  /// The extension whose side panel the panel shows, if any.
+  public var extensionSidePanelID: String? {
+    if case .modal(.extensionSidePanel(let id)) = sideViewType { return id }
+    return nil
+  }
+
+  /// Shows `extensionID`'s side panel: it takes the panel (a side page, a side view or nothing), which comes back with
+  /// `hideExtensionSidePanel()`. Another extension's panel showing is replaced; what it had taken the panel from stays the
+  /// one to give back.
+  public func showExtensionSidePanel(_ extensionID: String) {
+    changingExtensionSidePanel = true
+    defer { changingExtensionSidePanel = false }
+    if extensionSidePanelReturn == nil {
+      extensionSidePanelReturn = (sideViewType, isShowingOrOpening)
+    }
+    sideViewType = .modal(.extensionSidePanel(extensionID: extensionID))
+    if !isShowingOrOpening { setShowing(true) }
+  }
+
+  /// The extension's side panel goes: the panel shows what it showed before (closed if it was closed).
+  public func hideExtensionSidePanel() {
+    guard let saved = extensionSidePanelReturn else { return }
+    changingExtensionSidePanel = true
+    defer { changingExtensionSidePanel = false }
+    extensionSidePanelReturn = nil
+    if saved.showing {
+      sideViewType = saved.sideViewType
+    } else {
+      setShowing(false)
+      sideViewType = saved.sideViewType
+    }
+  }
+
+  /// The user took the panel from an extension's side panel (another side view, or closed it).
+  private func extensionSidePanelLeft(_ extensionID: String) {
+    extensionSidePanelReturn = nil
+    extensionSidePanelDidLeave?(extensionID)
   }
 
   /// Saves the panel (this window became the active one).
   public func persistNow() {
     guard persists else { return }
     ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType)
-    ShellDefaults.set(showing, defaults, DefaultsKey.showing)
+    ShellDefaults.set(extensionSidePanelReturn?.showing ?? showing, defaults, DefaultsKey.showing)
     ShellDefaults.set(Double(savedWidth), defaults, DefaultsKey.width)
   }
 
@@ -183,6 +237,15 @@ public final class RightPanelState {
     if !newValue, case .modal(.extensionPopup) = sideViewType, showing {
       sideViewType = .extensions
     }
+    // Closed by the user while an extension's side panel showed (a drag below the minimum has already made it 0 wide):
+    // the extension's panel closes and the panel keeps what it showed before for next time.
+    if !newValue, !changingExtensionSidePanel, case .modal(.extensionSidePanel(let id)) = sideViewType {
+      let previous = extensionSidePanelReturn?.sideViewType ?? .home
+      changingExtensionSidePanel = true
+      sideViewType = previous
+      changingExtensionSidePanel = false
+      extensionSidePanelLeft(id)
+    }
 
     // A pending open step is cancelled: closing within those 10 ms (the panel still "not showing") keeps it shut.
     let wasOpening = pendingOpen != nil
@@ -220,7 +283,8 @@ public final class RightPanelState {
 
     // Persisted from the requested value (see `savedWidth`).
     let requestedShowing = proposed >= Self.minWidth && proposed.isFinite
-    if persists { ShellDefaults.set(requestedShowing, defaults, DefaultsKey.showing) }
+    // An extension's side panel isn't restored at launch: what it took the panel from is.
+    if persists { ShellDefaults.set(extensionSidePanelReturn?.showing ?? requestedShowing, defaults, DefaultsKey.showing) }
     if requestedShowing {
       if persists { ShellDefaults.set(Double(proposed), defaults, DefaultsKey.width) }
       savedWidth = proposed

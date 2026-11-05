@@ -13,6 +13,8 @@ final class CEFExtensionsController: ExtensionsController {
   var reportsActionChanges: Bool { engine?.core.extensionActionChangesSupported ?? false }
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)?
   var onPopupRequest: (@MainActor (String, any BrowserHandle, @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)?
+  var onSidePanelRequest: (@MainActor (ExtensionSidePanelRequest) -> Void)?
+  var onSidePanelOptionsChange: (@MainActor (_ extensionID: String, _ tab: (any BrowserHandle)?) -> Void)?
 
   init(engine: CEFBrowserEngine) {
     self.engine = engine
@@ -267,5 +269,47 @@ final class CEFExtensionsController: ExtensionsController {
       guard let popup, let engine else { return nil }
       return engine.handle(for: popup)
     }
+  }
+
+  // MARK: Side panels (Chromium patch 0014)
+
+  var supportsSidePanels: Bool { engine?.core.extensionSidePanelsSupported ?? false }
+
+  func sidePanelLookup(_ id: String, for tab: any BrowserHandle) -> ExtensionSidePanelLookup {
+    guard let core = engine?.core, core.extensionSidePanelsSupported, let h = tab as? CEFBrowserHandle else { return .none }
+    guard let panel = core.sidePanel(forExtension: id, tab: h.core) else { return .unknown }
+    guard let url = panel.url else { return .none }
+    return .panel(ExtensionSidePanelOptions(url: url, isPageSpecific: panel.pageSpecific, isAllowedHere: panel.allowedHere))
+  }
+
+  func sidePanelOpensOnAction(_ id: String, for tab: any BrowserHandle) -> Bool {
+    guard let core = engine?.core, let h = tab as? CEFBrowserHandle else { return false }
+    return core.sidePanelOpensOnAction(forExtension: id, tab: h.core)
+  }
+
+  func openSidePanel(_ id: String, url: URL, for tab: any BrowserHandle) async throws -> any BrowserHandle {
+    guard let engine, let h = tab as? CEFBrowserHandle else { throw EngineError.failed("engine gone") }
+    let (panel, error): (DewBrowser?, String?) = await withCheckedContinuation { c in
+      engine.core.openHostedExtensionSidePanel(id, url: url, forTab: h.core) { p, e in c.resume(returning: (p, e)) }
+    }
+    guard let panel else { throw EngineError.failed(error ?? "side panel failed") }
+    return engine.handle(for: panel)
+  }
+
+  func sidePanelDidChange(_ id: String, url: URL, for tab: any BrowserHandle, isPageSpecific: Bool, opened: Bool) {
+    guard let core = engine?.core, let h = tab as? CEFBrowserHandle else { return }
+    core.extensionSidePanel(id, url: url, forTab: h.core, pageSpecific: isPageSpecific, didOpen: opened)
+  }
+
+  func deliverSidePanelRequest(_ request: Int, extensionID: String, tab: DewBrowser, scope: Int) {
+    guard let engine, let onSidePanelRequest else { return }
+    let kind: ExtensionSidePanelRequest.Kind = request == 2 ? .close : request == 1 ? .open : .toggle
+    let scope: ExtensionSidePanelRequest.Scope = scope == 1 ? .page : scope == 2 ? .window : .fromOptions
+    onSidePanelRequest(ExtensionSidePanelRequest(kind: kind, extensionID: extensionID, tab: engine.handle(for: tab), scope: scope))
+  }
+
+  func deliverSidePanelOptionsChange(_ extensionID: String, tab: DewBrowser?) {
+    guard let engine, let onSidePanelOptionsChange else { return }
+    onSidePanelOptionsChange(extensionID, tab.flatMap { engine.existingHandle(for: $0) })
   }
 }

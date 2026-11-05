@@ -77,12 +77,14 @@ struct TopBarView: View {
           .allowsHitTesting(!peek)
           .transition(.opacity)
         // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
-        // title pill (nothing before them over a side view: downloads…).
+        // title pill, or an extension's side panel's icon and name (nothing before them over another side view: downloads…).
         HStack(spacing: Self.buttonsSpacing) {
           if sideWidth != nil {
             Group {
               if app.splitScreenShowsSideTab, let sideTab = app.currentWorkspace?.secondaryTab {
                 TopBarNavigation(tab: sideTab, side: true, showsWorkspace: false)
+              } else if let id = app.rightPanel.extensionSidePanelID, app.rightPanel.showing, let extensions = app.extensions {
+                extensions.sidePanelTitle(id)
               } else {
                 Color.clear
               }

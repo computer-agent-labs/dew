@@ -11,6 +11,8 @@
 // chrome.tabs.query({currentWindow|lastFocusedWindow}) / windows.getCurrent resolve to the target tab.
 #import "DewInternal.h"
 
+#include <dlfcn.h>
+
 using namespace dew;
 
 static NSArray<DewExtensionInfo*>* g_extensions = @[];
@@ -27,6 +29,87 @@ static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
 // "Allow in Incognito" per extension from the last listing: 1 on, 0 off, -1 not changeable.
 static NSMutableDictionary<NSString*, NSNumber*>* g_incognito = nil;
 static BOOL g_incognitoUpdating = NO;
+
+// Chromium patch 0014's exports: extension side panels shown by the app (all null without the patch). UI thread only.
+struct SidePanelExports {
+  void (*setHandlers)(void (*handler)(int request, int browserID, const char* extensionID, int scope),
+                      void (*optionsHandler)(const char* extensionID, int browserID)) = nullptr;
+  // 1 a panel (URL into `out`, `*pageSpecific`), 0 none or disabled there, -1 unknown page / extension.
+  int (*options)(int browserID, const char* extensionID, char* out, size_t outSize, int* pageSpecific) = nullptr;
+  int (*opensOnAction)(int browserID, const char* extensionID) = nullptr;  // 1 / 0 / -1
+  bool (*didChange)(int browserID, const char* extensionID, int pageSpecific, const char* url, bool opened) = nullptr;
+};
+
+static const SidePanelExports& SidePanelPatch() {
+  static const SidePanelExports exports = [] {
+    SidePanelExports e;
+    void* handle = FrameworkImage();
+    if (!handle) {
+      return e;
+    }
+    e.setHandlers = (void (*)(void (*)(int, int, const char*, int), void (*)(const char*, int)))dlsym(
+        handle, "dew_extension_side_panel_set_handlers");
+    e.options = (int (*)(int, const char*, char*, size_t, int*))dlsym(handle, "dew_extension_side_panel_options");
+    e.opensOnAction = (int (*)(int, const char*))dlsym(handle, "dew_extension_side_panel_opens_on_action");
+    e.didChange = (bool (*)(int, const char*, int, const char*, bool))dlsym(handle, "dew_extension_side_panel_did_change");
+    if (!e.setHandlers || !e.options || !e.opensOnAction || !e.didChange) {
+      e = SidePanelExports();
+    }
+    return e;
+  }();
+  return exports;
+}
+
+// The page an extension's side panel request is about. A hosted popup or panel asking (sidePanel.open() from the
+// popup's button): the page it is for.
+static DewBrowser* _Nullable SidePanelPage(DewEngineCore* engine, int browserID) {
+  DewBrowser* tab = [engine browserForCefIdentifier:browserID];
+  if (tab.extensionTargetTabId) {
+    tab = [engine browserForCefIdentifier:(int)tab.extensionTargetTabId];
+  }
+  return tab.isInternal || tab.isClosed ? nil : tab;
+}
+
+// Chrome asks for an extension's side panel (patch 0014): never inside Chrome's call (the API answers at once).
+static void OnExtensionSidePanelRequest(int request, int browserID, const char* extensionID, int scope) {
+  NSString* identifier = extensionID ? @(extensionID) : @"";
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewEngineCore* engine = [DewEngineCore current];
+    DewBrowser* tab = SidePanelPage(engine, browserID);
+    Log("extension side panel request %d (%s, scope %d) on browser %d%s", request, identifier.UTF8String, scope, browserID,
+        tab ? "" : ": no page");
+    id<DewEngineDelegate> delegate = engine.delegate;
+    if (tab && identifier.length &&
+        [delegate respondsToSelector:@selector(engine:extensionSidePanelRequest:extension:forTab:scope:)]) {
+      [delegate engine:engine extensionSidePanelRequest:request extension:identifier forTab:tab scope:scope];
+    }
+  });
+}
+
+static void OnExtensionSidePanelOptionsChange(const char* extensionID, int browserID) {
+  NSString* identifier = extensionID ? @(extensionID) : @"";
+  dispatch_async(dispatch_get_main_queue(), ^{
+    DewEngineCore* engine = [DewEngineCore current];
+    DewBrowser* tab = browserID ? SidePanelPage(engine, browserID) : nil;
+    id<DewEngineDelegate> delegate = engine.delegate;
+    if (identifier.length && [delegate respondsToSelector:@selector(engine:extensionSidePanelOptionsDidChange:forTab:)]) {
+      [delegate engine:engine extensionSidePanelOptionsDidChange:identifier forTab:tab];
+    }
+  });
+}
+
+static void InstallExtensionSidePanelHandlers() {
+  static BOOL installed = NO;
+  if (installed) {
+    return;
+  }
+  installed = YES;
+  if (SidePanelPatch().setHandlers) {
+    SidePanelPatch().setHandlers(&OnExtensionSidePanelRequest, &OnExtensionSidePanelOptionsChange);
+  } else {
+    Log("extension side panels: no patch 0014 exports; Chrome's own side panel (hidden in Dew's windows)");
+  }
+}
 
 @implementation DewEngineCore (Extensions)
 
@@ -162,6 +245,7 @@ static BOOL g_incognitoUpdating = NO;
 }
 
 - (void)warmUpExtensions {
+  InstallExtensionSidePanelHandlers();
   [self extensionsStarted];
 }
 
@@ -653,6 +737,137 @@ NSString* DewLoadUnpackedScript(NSString* path) {
   [self runManagement:@"chrome.developerPrivate.autoUpdate().then(() => true)" completion:completion];
 }
 
+// MARK: Side panels (patch 0014)
+
+- (BOOL)extensionSidePanelsSupported {
+  return SidePanelPatch().options != nullptr;
+}
+
+- (DewExtensionSidePanel*)sidePanelForExtension:(NSString*)identifier tab:(DewBrowser*)tab {
+  const SidePanelExports& patch = SidePanelPatch();
+  if (!patch.options || !identifier.length || tab.isClosed) {
+    return nil;
+  }
+  InstallExtensionSidePanelHandlers();
+  char buffer[4096] = {0};
+  int pageSpecific = 0;
+  const int found = patch.options((int)tab.cefIdentifier, identifier.UTF8String, buffer, sizeof(buffer), &pageSpecific);
+  if (found < 0) {
+    return nil;
+  }
+  DewExtensionSidePanel* panel = [DewExtensionSidePanel new];
+  NSURL* url = found >= 1 ? [NSURL URLWithString:@(buffer)] : nil;
+  // Always one of the extension's own pages.
+  if ([url.scheme isEqualToString:@"chrome-extension"] && [url.host isEqualToString:identifier]) {
+    panel.url = url;
+    panel.pageSpecific = pageSpecific != 0;
+    panel.allowedHere = found == 1;
+  }
+  return panel;
+}
+
+- (BOOL)sidePanelOpensOnActionForExtension:(NSString*)identifier tab:(DewBrowser*)tab {
+  const SidePanelExports& patch = SidePanelPatch();
+  return patch.opensOnAction && identifier.length && !tab.isClosed &&
+         patch.opensOnAction((int)tab.cefIdentifier, identifier.UTF8String) == 1;
+}
+
+- (void)extensionSidePanel:(NSString*)identifier
+                       url:(NSURL*)url
+                    forTab:(DewBrowser*)tab
+              pageSpecific:(BOOL)pageSpecific
+                   didOpen:(BOOL)opened {
+  const SidePanelExports& patch = SidePanelPatch();
+  if (patch.didChange && identifier.length && !tab.isClosed) {
+    patch.didChange((int)tab.cefIdentifier, identifier.UTF8String, pageSpecific ? 1 : 0, url.absoluteString.UTF8String ?: "",
+                    opened);
+  }
+}
+
+// As a hosted popup (openHostedExtensionPopup): the page `url` in the tab's profile, its renderer's shim resolving
+// "current window" to the page Chrome takes as last focused, here at each call (the panel stays while the page in front
+// changes), never the panel's own window.
+- (void)openHostedExtensionSidePanel:(NSString*)identifier
+                                 url:(NSURL*)url
+                              forTab:(DewBrowser*)tab
+                          completion:(void (^)(DewBrowser* _Nullable, NSString* _Nullable))completion {
+  __weak DewEngineCore* weakSelf = self;
+  NSString* privateParent =
+      tab.profileKind == DewProfileKindIncognito && OffTheRecordOfProfileSupported() ? OffTheRecordParentID(tab.profileIdentifier) : nil;
+  void (^open)(void) = ^{
+    DewEngineCore* s = weakSelf;
+    DewExtensionInfo* e = [s extensionWithIdentifier:identifier];
+    if (!s || !e) {
+      completion(nil, @"extension not installed");
+      return;
+    }
+    if (!e.enabled) {
+      completion(nil, @"extension disabled");
+      return;
+    }
+    if (tab.isClosed) {
+      completion(nil, @"page closed");
+      return;
+    }
+    if (![url.scheme isEqualToString:@"chrome-extension"] || ![url.host isEqualToString:identifier]) {
+      completion(nil, @"not the extension's page");
+      return;
+    }
+    // The tab's profile, as for popups: a separate-cookies workspace's copy of the extension; a private page's parent
+    // profile, with the extension allowed in incognito (below).
+    DewProfileKind kind = tab.profileKind == DewProfileKindIsolated || privateParent ? DewProfileKindIsolated : DewProfileKindShared;
+    NSString* profileID = tab.profileKind == DewProfileKindIsolated ? tab.profileIdentifier : privateParent;
+    DewBrowser* panel = [[DewBrowser alloc] initWithEngine:s
+                                             profileKind:kind
+                                               profileID:profileID
+                                          requestContext:[s requestContextForKind:kind profileID:profileID]
+                                         backgroundColor:NSColor.whiteColor
+                                                  active:YES
+                                                internal:NO];
+    panel.extensionTargetTabId = tab.cefIdentifier;
+    [tab makeChromeLastActive];
+    [s registerBrowser:panel];
+    CefRefPtr<CefDictionaryValue> extra = [s makeExtraInfo];
+    if (!extra) {
+      extra = CefDictionaryValue::Create();
+    }
+    extra->SetInt("popupTargetTab", (int)tab.cefIdentifier);
+    extra->SetInt("popupTargetWindow", 0);
+    extra->SetBool("popupTargetFollows", true);
+    if (tab.profileKind == DewProfileKindIncognito) {
+      extra->SetBool("popupTargetPrivate", true);
+      extra->SetString("popupTargetURL", ToStd(tab.url.absoluteString ?: @""));
+      extra->SetString("popupTargetTitle", ToStd(tab.title ?: @""));
+    }
+    [panel createWithURL:url extraInfo:extra];
+    Log("extension side panel %s for browser %ld: handle %ld", identifier.UTF8String, (long)tab.cefIdentifier,
+        (long)panel.handleIdentifier);
+    completion(panel, nil);
+  };
+  void (^start)(void) = ^{
+    if (tab.profileKind != DewProfileKindIncognito) {
+      open();
+      return;
+    }
+    void (^allowed)(BOOL) = ^(BOOL changed) {
+      if (changed && !tab.isClosed) {
+        [tab reloadIgnoringCache:NO];
+      }
+      open();
+    };
+    if (privateParent) {
+      [weakSelf allowExtensionInIncognito:identifier inIsolatedProfile:privateParent completion:allowed];
+    } else {
+      [weakSelf allowExtensionInIncognito:identifier completion:allowed];
+    }
+  };
+  if ([self extensionWithIdentifier:identifier]) {
+    start();
+  } else {
+    [self refreshExtensionsWithCompletion:start];
+  }
+}
+
 // MARK: Action state / hosted popups
 
 // Action changes reported by patch 0013, coalesced per run loop turn ("<id>\t<browser>").
@@ -831,8 +1046,9 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
       }
       if (shown == 2) {
         // The action toggles the extension's side panel (sidePanel.setPanelBehavior({openPanelOnActionClick})): Chrome
-        // grants nothing and opens the panel. Dew hosts no extension side panels yet (the place to hook them): the
-        // popup, when the extension has one for the page, as before patch 0017; else nothing.
+        // grants nothing and opens the panel. The app toggles Dew's side panel for such a click before it gets here
+        // (patch 0014, `ExtensionSidePanels.toggleOnAction`); without 0014: the popup, when the extension has one for
+        // the page, as before patch 0017; else nothing.
         if (!HostedPopupURL(e, tab)) {
           completion(nil, @"the extension's action opens its side panel, which Dew doesn't have");
           return;

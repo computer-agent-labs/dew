@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import DewCore
+import DewEngine
 import SQLite3
 
 /// Command-bar track features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
@@ -217,6 +218,317 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("⏎ saved the login", timeout: 5) {
           (try? passwords.controller.store.password(host: host, username: "e2e-mini-user")) == "e2e-mini-pass"
         }
+      }
+
+      s.test("extensions: side panel options asked about a private page first, a click there opens it (the default panel open elsewhere too), then set after it's gone", timeout: 120,
+             requires: web) { ctx in
+        // Patch 0014's options observer is made by the first page asked about. Asked about a private page first, it once
+        // kept that page's profile, freed with its last page: the next setOptions({tabId}) would look tabs up in it.
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+        let panels = extensions.sidePanels
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        guard extensions.controller.supportsSidePanels else { try ctx.envBlocked("engine without Chromium patch 0014 (extension side panels)") }
+        let ext = try await ctx.sidePanelExtension()
+        let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
+        try await ctx.waitUntil("side panel extension in the extensions model", timeout: 10) { extensions.model.info(ext.id) != nil }
+        // Active everywhere, the private workspace included.
+        extensions.model.move(ext.id, to: .global, from: workspace)
+        await extensions.model.syncChromeEnabledState(for: workspace)
+        let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
+        if app.rightPanel.isShowingOrOpening { app.rightPanel.showing = false }
+
+        let released = { (DewEngineBootstrap.diagnostics(ctx.engine)["incognitoContextsReleased"] as? Int) ?? 0 }
+        let releasedBefore = released()
+        var privateWorkspace: Workspace?
+        var privatePage: (any BrowserHandle)?
+        try await ctx.step("a private page asked about first: a panel there, the extension not allowed yet") {
+          privateWorkspace = app.actions.createPrivateWorkspace()
+          let ws = try ctx.unwrap(privateWorkspace, "private workspace")
+          let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/a.html"), switchToTab: false), "private page")
+          app.runtime.ensureBrowser(for: tab)
+          privatePage = try ctx.unwrap(app.runtime.browser(for: tab), "private page browser")
+          let handle = try ctx.unwrap(privatePage, "private page")
+          try await ctx.waitUntil("Chromium knows the private page", timeout: 15) {
+            extensions.controller.sidePanelLookup(ext.id, for: handle) != .unknown
+          }
+          let before = extensions.controller.sidePanel(ext.id, for: handle)
+          ctx.expect(before.map { !$0.isAllowedHere } ?? false, "a panel there, not allowed yet (not in incognito)", String(describing: before))
+          try await ctx.waitUntil("its click opens it there (openPanelOnActionClick)", timeout: 15) {
+            extensions.controller.sidePanelOpensOnAction(ext.id, for: handle)
+          }
+        }
+
+        try await ctx.step("the default panel open on a normal page doesn't follow onto that private page; a click there opens it") {
+          let ws = try ctx.unwrap(privateWorkspace, "private workspace")
+          let handle = try ctx.unwrap(privatePage, "private page")
+          app.actions.goToWorkspace(from)
+          let normal = try ctx.unwrap(app.actions.createTab(in: from, url: try ctx.fixture("/extension/page.html", ["p": "normal"]),
+                                                            switchToTab: true), "normal page")
+          app.runtime.ensureBrowser(for: normal)
+          let normalHandle = try ctx.unwrap(app.runtime.browser(for: normal), "normal page browser")
+          try await ctx.waitUntil("the normal page in front", timeout: 10) { extensions.activeBrowser() === normalHandle }
+          try await ctx.waitUntil("Chromium knows the normal page", timeout: 15) {
+            extensions.controller.sidePanelLookup(ext.id, for: normalHandle) != .unknown
+          }
+          extensions.togglePopup(ext.id)
+          try await ctx.waitUntil("the default panel on the normal page", timeout: 15) {
+            panels.shown?.extensionID == ext.id && panels.shown?.isPageSpecific == false
+          }
+          let first = try ctx.unwrap(panels.shown, "default panel")
+
+          app.actions.goToWorkspace(ws)
+          try await ctx.waitUntil("the private page in front", timeout: 10) { extensions.activeBrowser() === handle }
+          try await ctx.waitUntil("the default panel doesn't follow onto it (not allowed there)", timeout: 10) { panels.shown == nil }
+          extensions.togglePopup(ext.id)
+          try await ctx.waitUntil("its panel on the first click there", timeout: 20) {
+            panels.shown?.extensionID == ext.id && app.rightPanel.showing
+          }
+          ctx.expect(extensions.popup == nil, "no popup instead")
+          ctx.expect(panels.shown !== first, "a new default panel (the one from the normal page replaced)")
+          ctx.expect(extensions.controller.sidePanel(ext.id, for: handle)?.isAllowedHere == true, "the extension may run there now")
+          panels.closeShown()
+          try await ctx.waitUntil("closed", timeout: 10) { panels.shown == nil && !app.rightPanel.isShowingOrOpening }
+
+          app.actions.goToWorkspace(from)
+          app.deleteWorkspace(ws.id, undoable: false)
+          privatePage = nil
+          await d.e2eCloseTab(id: normal.id.uuidString)
+          try await ctx.waitUntil("the private page's profile released", timeout: 20) { released() > releasedBefore }
+        }
+
+        try await ctx.step("setOptions({tabId}) on a page afterwards: heard, nothing breaks") {
+          if app.rightPanel.isShowingOrOpening { app.rightPanel.showing = false }
+          let id = await d.e2eCreateTab(url: try ctx.fixture("/extension/page.html", ["p": "after-private"]),
+                                        workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, id) }
+          let page = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
+          let r = try await ctx.waitForJS(page, "window.__result && window.__result.csResponse && window.__result", timeout: 15)
+          let tabID = try ctx.unwrap(r["csResponse"]["tabId"].int, "extension tab id")
+          try await ctx.waitUntil("openPanelOnActionClick set", timeout: 15) { extensions.controller.sidePanelOpensOnAction(ext.id, for: page) }
+          extensions.togglePopup(ext.id)
+          try await ctx.waitUntil("the default panel", timeout: 10) { panels.shown?.extensionID == ext.id }
+          let panel = try ctx.unwrap(panels.shown, "default panel")
+          _ = try await ctx.waitForJS(panel.handle, "typeof window.__openFor === 'function'", timeout: 15)
+          _ = try await ctx.js(panel.handle, "(chrome.sidePanel.setOptions({tabId: \(tabID), path: 'panel.html?own=after', enabled: true}), true)")
+          try await ctx.waitUntil("the page's own panel takes over", timeout: 10) { panels.shown?.isPageSpecific == true }
+          let alive = try await ctx.js(try ctx.unwrap(panels.shown?.handle, "own panel"), "1 + 1")
+          ctx.expectEqual(alive.int, 2, "the app and its pages are still there")
+          panels.closeShown()
+          try await ctx.waitUntil("closed", timeout: 10) { panels.shown == nil && !app.rightPanel.isShowingOrOpening }
+          await d.e2eCloseTab(id: id)
+        }
+      }
+
+      s.test("extensions: side panels in the right panel, the default one across pages, a page's own only with it", timeout: 150,
+             requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+        let panels = extensions.sidePanels
+        let model = extensions.model
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        guard extensions.controller.supportsSidePanels else { try ctx.envBlocked("engine without Chromium patch 0014 (extension side panels)") }
+        let ext = try await ctx.sidePanelExtension()
+        try await ctx.waitUntil("side panel extension in the extensions model", timeout: 10) { model.info(ext.id) != nil }
+        let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
+        model.move(ext.id, to: .workspace(workspace), from: workspace)
+        await model.syncChromeEnabledState(for: workspace)
+        try await ctx.waitUntil("side panel extension enabled in Chrome", timeout: 10) {
+          await extensions.controller.refresh()
+          return extensions.controller.installed.first { $0.id == ext.id }?.isEnabled == true
+        }
+        if app.rightPanel.isShowingOrOpening { app.rightPanel.showing = false }
+
+        /// A page and its extension tab id (the probe's content script on extension/page.html reports it).
+        @MainActor func page(_ query: String) async throws -> (id: String, browser: any BrowserHandle, tabID: Int) {
+          let id = await d.e2eCreateTab(url: try ctx.fixture("/extension/page.html", ["p": query]), workspaceID: d.e2eCurrentWorkspaceID(),
+                                        parentID: nil, select: true)
+          try await ctx.waitUntil("page \(query) displayed", timeout: 10) { ctx.isDisplayed(d, w, id) }
+          let browser = try ctx.unwrap(d.e2eBrowser(tabID: id), "page \(query) browser")
+          let r = try await ctx.waitForJS(browser, "window.__result && window.__result.csResponse && window.__result", timeout: 15)
+          return (id, browser, try ctx.unwrap(r["csResponse"]["tabId"].int, "page \(query) extension tab id"))
+        }
+        /// An async call in a panel page: its value.
+        @MainActor func call(_ handle: any BrowserHandle, _ expression: String, gesture: Bool = false) async throws -> JSONValue {
+          let key = "__dewE2E\(Int.random(in: 0..<1_000_000))"
+          _ = try await ctx.js(handle, "(window.\(key) = undefined, Promise.resolve(\(expression)).then(v => window.\(key) = {v: v === undefined ? null : v}, e => window.\(key) = {e: String(e)}), true)",
+                               userGesture: gesture)
+          let r = try await ctx.waitForJS(handle, "window.\(key)", timeout: 15)
+          if let e = r["e"].string { try ctx.fail("\(expression): \(e)") }
+          return r["v"]
+        }
+        @MainActor func shownPanel(_ what: String) async throws -> ExtensionSidePanels.Session {
+          try await ctx.waitUntil("\(what) in the right panel", timeout: 10) {
+            panels.shown?.extensionID == ext.id && app.rightPanel.extensionSidePanelID == ext.id && app.rightPanel.showing
+          }
+          let panel = try ctx.unwrap(panels.shown, what)
+          _ = try await ctx.waitForJS(panel.handle, "typeof window.__current === 'function'", timeout: 15)
+          return panel
+        }
+
+        let a = try await page("a")
+        var defaultPanel: ExtensionSidePanels.Session?
+        try await ctx.step("a click on its action opens its default panel in the right panel (openPanelOnActionClick)") {
+          // Its service worker sets the behaviour when it starts.
+          try await ctx.waitUntil("openPanelOnActionClick set", timeout: 15) { extensions.controller.sidePanelOpensOnAction(ext.id, for: a.browser) }
+          extensions.togglePopup(ext.id)
+          let panel = try await shownPanel("the default panel")
+          defaultPanel = panel
+          ctx.expect(!panel.isPageSpecific, "the extension's default panel")
+          ctx.expect(panel.url.path().hasSuffix("/panel.html"), "its manifest's side_panel.default_path", panel.url.absoluteString)
+          ctx.expect(extensions.popup == nil, "no popup")
+          try await ctx.waitUntil("its page laid out in the right panel", timeout: 5) { E2EViewFrames.frame("extension.sidePanel.page", in: w) != nil }
+          let current = try await call(panel.handle, "window.__current()")
+          ctx.expectEqual(current["id"].int, a.tabID, "its current tab is the page in front")
+          ctx.expect(current["self"] == .null, "tabs.getCurrent() is undefined, as in Chrome's side panel", current.brief())
+          ctx.expect(current["currentWindow"].int == current["windowId"].int, "windows.getCurrent() is the page's window", current.brief())
+          await ctx.sleep(0.6)
+          ctx.capture(w, "extension-side-panel")
+        }
+
+        let b = try await page("b")
+        try await ctx.step("the default panel stays as the page in front changes, and follows it") {
+          let panel = try await shownPanel("the default panel on another page")
+          ctx.expect(panel === defaultPanel, "the same panel (not reopened)")
+          let current = try await call(panel.handle, "window.__current()")
+          ctx.expectEqual(current["id"].int, b.tabID, "its current tab is the new page in front")
+        }
+
+        var ownPanel: ExtensionSidePanels.Session?
+        try await ctx.step("a page's own panel (setOptions({tabId}) + open() on a click) shows only while its page is in front") {
+          await d.e2eSelectTab(id: a.id)
+          _ = try await shownPanel("the default panel on page a")
+          let handle = try ctx.unwrap(defaultPanel?.handle, "default panel")
+          let refused = try await call(handle, "chrome.sidePanel.open({tabId: \(a.tabID)}).then(() => 'ok', e => String(e && e.message))")
+          ctx.expect(refused.string?.contains("user gesture") ?? false, "open() without a user gesture is refused, as Chrome does", refused.brief())
+          ctx.expect(panels.shown === defaultPanel, "nothing else changed")
+          let opened = try await call(handle, "window.__openFor(\(a.tabID), 'panel.html?own=a')", gesture: true)
+          ctx.expectEqual(opened.string, "ok", "setOptions({tabId}) + open({tabId}) on a click")
+          try await ctx.waitUntil("page a's own panel shows", timeout: 10) { panels.shown?.isPageSpecific == true }
+          let own = try await shownPanel("page a's own panel")
+          ownPanel = own
+          ctx.expect(own.url.query()?.contains("own=a") ?? false, "its path for the page", own.url.absoluteString)
+          let current = try await call(own.handle, "window.__current()")
+          ctx.expectEqual(current["id"].int, a.tabID, "its current tab is its page")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "extension-side-panel-page")
+
+          await d.e2eSelectTab(id: b.id)
+          try await ctx.waitUntil("page b shows the default panel again", timeout: 10) { panels.shown === defaultPanel }
+          await d.e2eSelectTab(id: a.id)
+          try await ctx.waitUntil("page a's own panel comes back", timeout: 10) { panels.shown === ownPanel }
+          let kept = try await call(own.handle, "location.search")
+          ctx.expectEqual(kept.string, "?own=a", "kept alive behind its page, not reloaded elsewhere")
+        }
+
+        /// Page a's own panel showing (opened again from the default panel on page b, with a click).
+        @MainActor func showOwnPanelOfA(_ what: String) async throws -> ExtensionSidePanels.Session {
+          await d.e2eSelectTab(id: b.id)
+          if panels.shown == nil { extensions.togglePopup(ext.id) }
+          let panel = try await shownPanel("the default panel on page b (\(what))")
+          await d.e2eSelectTab(id: a.id)
+          if panels.shown?.isPageSpecific != true {
+            _ = try await call(panel.handle, "window.__openFor(\(a.tabID), 'panel.html?own=a')", gesture: true)
+          }
+          try await ctx.waitUntil("page a's own panel (\(what))", timeout: 10) { panels.shown?.isPageSpecific == true }
+          return try await shownPanel("page a's own panel (\(what))")
+        }
+        @MainActor func closedEvents(_ panel: ExtensionSidePanels.Session) async throws -> Int {
+          try await call(panel.handle, "window.__events()").array?.filter { $0["type"].string == "closed" && $0["tabId"].int == a.tabID }.count ?? 0
+        }
+
+        try await ctx.step("closing the right panel over a page's own panel closes it, and the extension hears it") {
+          let own = try await showOwnPanelOfA("before closing the right panel")
+          let before = try await closedEvents(own)
+          app.rightPanel.showing = false
+          try await ctx.waitUntil("no panel, the right panel stays closed", timeout: 10) {
+            panels.shown == nil && !app.rightPanel.isShowingOrOpening && app.rightPanel.extensionSidePanelID == nil
+          }
+          await d.e2eSelectTab(id: b.id)
+          await d.e2eSelectTab(id: a.id)
+          await ctx.sleep(0.5)
+          ctx.expect(panels.shown == nil && !app.rightPanel.isShowingOrOpening, "it doesn't come back with its page")
+          let reopened = try await showOwnPanelOfA("after closing the right panel")
+          ctx.expect(reopened !== own, "a new panel (the old one closed)")
+          ctx.expect(try await closedEvents(reopened) > before, "onClosed for page a's own panel")
+        }
+
+        try await ctx.step("another side view over a page's own panel replaces it") {
+          let own = try ctx.unwrap(panels.shown, "page a's own panel")
+          let before = try await closedEvents(own)
+          app.rightPanel.toggleSideView(.downloadManager)
+          try await ctx.waitUntil("downloads in the right panel, no panel", timeout: 10) {
+            panels.shown == nil && app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+          }
+          await d.e2eSelectTab(id: b.id)
+          await d.e2eSelectTab(id: a.id)
+          await ctx.sleep(0.5)
+          ctx.expect(panels.shown == nil && app.rightPanel.sideViewType == .downloadManager, "downloads stay")
+          app.rightPanel.showing = false
+          let reopened = try await showOwnPanelOfA("after downloads")
+          ctx.expect(try await closedEvents(reopened) > before, "onClosed for page a's own panel")
+        }
+
+        try await ctx.step("onOpened for both panels; close({tabId}) closes the side panel, as Chrome's") {
+          let own = try ctx.unwrap(panels.shown?.isPageSpecific == true ? panels.shown : nil, "page a's own panel")
+          let events = try await call(own.handle, "window.__events()")
+          let opened = events.array?.filter { $0["type"].string == "opened" } ?? []
+          ctx.expect(opened.contains { $0["tabId"] == .null && $0["path"].string == "/panel.html" }, "onOpened for the default panel", events.brief())
+          ctx.expect(opened.contains { $0["tabId"].int == a.tabID }, "onOpened for page a's own panel, with its tab", events.brief())
+          // The panel goes as it answers: its answer is kept for the record.
+          _ = try await ctx.js(own.handle, "(window.__closeFor(\(a.tabID)).then(r => chrome.storage.local.set({closeResult: r})), true)")
+          do {
+            try await ctx.waitUntil("no panel, the right panel closed", timeout: 10) {
+              panels.shown == nil && !app.rightPanel.isShowingOrOpening && app.rightPanel.extensionSidePanelID == nil
+            }
+          } catch {
+            let answer = try? await call(own.handle, "chrome.storage.local.get('closeResult')")
+            ctx.log("close({tabId}) answered \(answer?.brief() ?? "-"); shown \(panels.shown.map { "\($0.url)" } ?? "none"), right panel \(app.rightPanel.sideViewType.rawValue) showing \(app.rightPanel.showing)")
+            throw error
+          }
+          await d.e2eSelectTab(id: b.id)
+          await ctx.sleep(0.5)
+          ctx.expect(panels.shown == nil, "the default panel went with it")
+        }
+
+        try await ctx.step("its icon and name on the side card's band; the split screen button closes it, the right panel back as it was (closed)") {
+          extensions.togglePopup(ext.id)
+          let panel = try await shownPanel("the default panel on page b")
+          let events = try await call(panel.handle, "window.__events()")
+          ctx.expect(events.array?.contains { $0["type"].string == "closed" && $0["tabId"].int == a.tabID } ?? false,
+                     "onClosed for page a's own panel", events.brief())
+          try await ctx.waitUntil("its icon and name on the band, left of the band's buttons", timeout: 5) {
+            guard let title = E2EViewFrames.frame("extension.sidePanel.title", in: w),
+                  let button = E2EViewFrames.frame("topbar.splitScreen", in: w) else { return false }
+            return title.maxX <= button.minX && abs(title.midY - button.midY) <= 4
+          }
+          await ctx.sleep(0.4)
+          ctx.capture(w, "extension-side-panel-band")
+          if ctx.canUseRealInput(w), let frame = E2EViewFrames.frame("topbar.splitScreen", in: w) {
+            await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+          } else {
+            app.toggleSplitScreen()
+          }
+          try await ctx.waitUntil("no panel, the right panel closed", timeout: 10) {
+            panels.shown == nil && !app.rightPanel.isShowingOrOpening && app.rightPanel.extensionSidePanelID == nil
+          }
+        }
+
+        try await ctx.step("over a side view: the panel takes the right panel, window.close() gives it back") {
+          app.rightPanel.toggleSideView(.downloadManager)
+          try await ctx.waitUntil("downloads in the right panel", timeout: 5) { app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager }
+          extensions.togglePopup(ext.id)
+          let panel = try await shownPanel("the default panel over downloads")
+          _ = try await ctx.js(panel.handle, "(window.close(), true)")
+          try await ctx.waitUntil("downloads back", timeout: 10) {
+            panels.shown == nil && app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+          }
+          app.rightPanel.showing = false
+        }
+
+        for id in [a.id, b.id] { await d.e2eCloseTab(id: id) }
       }
 
       s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 120,

@@ -835,6 +835,64 @@ public enum ExtensionPopupPresentation: Sendable {
   case native(anchorInScreen: NSPoint)
 }
 
+/// An extension's side panel for a page (`chrome.sidePanel`).
+public struct ExtensionSidePanelOptions: Hashable, Sendable {
+  /// The panel page (chrome-extension://<id>/<path>).
+  public var url: URL
+  /// From options for that page (`sidePanel.setOptions({tabId})`): the page's own panel, shown only with it. Else the
+  /// extension's default panel, which stays as the page in front changes.
+  public var isPageSpecific: Bool
+  /// False on a private page where the extension may not run in incognito yet: it shows only when the person opens it
+  /// (which allows the extension there, as opening its popup does), never by itself.
+  public var isAllowedHere: Bool
+  public init(url: URL, isPageSpecific: Bool, isAllowedHere: Bool = true) {
+    self.url = url
+    self.isPageSpecific = isPageSpecific
+    self.isAllowedHere = isAllowedHere
+  }
+}
+
+/// What the engine knows of an extension's side panel for a page.
+public enum ExtensionSidePanelLookup: Sendable, Equatable {
+  case panel(ExtensionSidePanelOptions)
+  /// None there (or disabled there, or not on a private page for an extension that may not run in incognito).
+  case none
+  /// The engine doesn't know the page yet (just made) or the extension: ask again later.
+  case unknown
+}
+
+/// An extension asking for its side panel (Chrome's own side panel never shows when the engine delivers these).
+@MainActor public struct ExtensionSidePanelRequest {
+  public enum Kind: Sendable, Equatable {
+    /// A click on its action with `openPanelOnActionClick`.
+    case toggle
+    /// `sidePanel.open()` (Chrome checked the user gesture).
+    case open
+    /// `sidePanel.close()`.
+    case close
+  }
+  /// Which panel Chrome means.
+  public enum Scope: Sendable, Equatable {
+    /// The one the page's options give.
+    case fromOptions
+    /// The page's own (`sidePanel.open({tabId})` with options for that page).
+    case page
+    /// The extension's default panel (`sidePanel.open({windowId})`, or a page without options of its own).
+    case window
+  }
+  public var kind: Kind
+  public var extensionID: String
+  /// The page it's for (the page a popup or panel asking is for).
+  public var tab: any BrowserHandle
+  public var scope: Scope
+  public init(kind: Kind, extensionID: String, tab: any BrowserHandle, scope: Scope) {
+    self.kind = kind
+    self.extensionID = extensionID
+    self.tab = tab
+    self.scope = scope
+  }
+}
+
 @MainActor public protocol ExtensionsController: AnyObject {
   /// Installed extensions for the shared profile.
   var installed: [ExtensionInfo] { get }
@@ -881,6 +939,23 @@ public enum ExtensionPopupPresentation: Sendable {
   var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? { get set }
   /// Re-applies `isolatedProfileExtensions` to the loaded isolated profiles (scope / install changes).
   func isolatedProfileExtensionsDidChange()
+
+  // MARK: Side panels (`chrome.sidePanel`; the app shows them)
+
+  /// The engine hands extension side panels to the app (`onSidePanelRequest`); false: they don't show at all.
+  var supportsSidePanels: Bool { get }
+  /// An extension asks to open, close or toggle its side panel.
+  var onSidePanelRequest: (@MainActor (ExtensionSidePanelRequest) -> Void)? { get set }
+  /// An extension changed its side panel options (`sidePanel.setOptions`): for that page, or nil for its default ones.
+  var onSidePanelOptionsChange: (@MainActor (_ extensionID: String, _ tab: (any BrowserHandle)?) -> Void)? { get set }
+  /// The side panel the extension has for `tab` (`sidePanel(_:for:)` when only a panel matters).
+  func sidePanelLookup(_ id: String, for tab: any BrowserHandle) -> ExtensionSidePanelLookup
+  /// A click on the extension's action toggles its side panel on `tab` (`openPanelOnActionClick`).
+  func sidePanelOpensOnAction(_ id: String, for tab: any BrowserHandle) -> Bool
+  /// Opens the panel page `url` in a handle to embed, in `tab`'s profile: its "current window" is the page in front.
+  func openSidePanel(_ id: String, url: URL, for tab: any BrowserHandle) async throws -> any BrowserHandle
+  /// The app showed (`opened`) or hid the panel `url` for `tab`: the extension hears `sidePanel.onOpened` / `onClosed`.
+  func sidePanelDidChange(_ id: String, url: URL, for tab: any BrowserHandle, isPageSpecific: Bool, opened: Bool)
 }
 
 public enum ContentSettingKind: String, Sendable, CaseIterable {

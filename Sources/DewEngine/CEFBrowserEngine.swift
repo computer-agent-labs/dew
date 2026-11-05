@@ -325,4 +325,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
               open: @escaping (@escaping (DewBrowser?, String?) -> Void) -> Void) -> Bool {
     extensionsController.deliverPopupRequest(identifier, tab: tab, open: open)
   }
+
+  func engine(_ engine: DewEngineCore, extensionSidePanelRequest request: Int, extension identifier: String, forTab tab: DewBrowser,
+              scope: Int) {
+    extensionsController.deliverSidePanelRequest(request, extensionID: identifier, tab: tab, scope: scope)
+  }
+
+  func engine(_ engine: DewEngineCore, extensionSidePanelOptionsDidChange identifier: String, forTab tab: DewBrowser?) {
+    extensionsController.deliverSidePanelOptionsChange(identifier, tab: tab)
+  }
 }

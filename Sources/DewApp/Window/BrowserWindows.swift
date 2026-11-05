@@ -223,6 +223,8 @@ final class BrowserWindows {
     if let previous, previous.currentWorkspace !== app.currentWorkspace { services.extensions?.workspaceDidChange() }
     if let previous, !previous.isClosed { previous.refreshDisplayedTabs(immediately: true) }
     app.refreshDisplayedTabs(immediately: true)
+    // Its page in front may be another than the last window's with the same workspace: the side panel follows it.
+    services.extensions?.sidePanels.activePageDidChange()
     controller(of: app)?.windowBecameActive()
     saveWindows()
   }

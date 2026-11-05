@@ -336,6 +336,90 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertFalse(panel.showing)
   }
 
+  // MARK: - Extension side panels
+
+  func testExtensionSidePanelTakesAClosedPanelAndGivesItBack() {
+    let panel = makePanel(windowWidth: nil, sideViewType: .downloadManager)
+    panel.showExtensionSidePanel("ext")
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.sideViewType, .modal(.extensionSidePanel(extensionID: "ext")))
+    XCTAssertEqual(panel.extensionSidePanelID, "ext")
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(testDefaults.string(forKey: "sideViewType"), "downloadManager", "saved as what it took the panel from")
+    XCTAssertEqual(testDefaults.object(forKey: "showRightPanel") as? Bool, false, "not restored open at launch")
+
+    panel.hideExtensionSidePanel()
+    XCTAssertEqual(panel.sideViewType, .downloadManager)
+    XCTAssertFalse(panel.showing)
+    XCTAssertNil(panel.extensionSidePanelReturn)
+  }
+
+  func testExtensionSidePanelReplacesASideViewUntilItGoes() {
+    let panel = makePanel(windowWidth: nil)
+    panel.width = 400
+    panel.sideViewType = .sideWebView
+    var left: [String] = []
+    panel.extensionSidePanelDidLeave = { left.append($0) }
+
+    panel.showExtensionSidePanel("a")
+    panel.showExtensionSidePanel("b")
+    XCTAssertEqual(panel.extensionSidePanelID, "b")
+    XCTAssertEqual(panel.extensionSidePanelReturn?.sideViewType, .sideWebView, "still what the first took the panel from")
+
+    panel.hideExtensionSidePanel()
+    XCTAssertEqual(panel.sideViewType, .sideWebView)
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(left, [], "the panel's own changes aren't the user's")
+  }
+
+  func testClosingThePanelOverAnExtensionSidePanelClosesIt() {
+    let panel = makePanel(windowWidth: nil)
+    panel.width = 400
+    panel.sideViewType = .extensions
+    var left: [String] = []
+    panel.extensionSidePanelDidLeave = { left.append($0) }
+    panel.showExtensionSidePanel("ext")
+
+    panel.showing = false
+
+    XCTAssertEqual(left, ["ext"])
+    XCTAssertFalse(panel.showing)
+    XCTAssertEqual(panel.sideViewType, .extensions, "opens on what it showed before next time")
+    XCTAssertNil(panel.extensionSidePanelReturn)
+  }
+
+  func testDraggingThePanelClosedOverAnExtensionSidePanelClosesIt() {
+    let panel = makePanel(windowWidth: nil)
+    panel.width = 400
+    var left: [String] = []
+    panel.extensionSidePanelDidLeave = { left.append($0) }
+    panel.showExtensionSidePanel("ext")
+
+    panel.width = 100          // the drag: below the minimum, 0 wide already
+    panel.showing = false      // its end (ShellChrome)
+
+    XCTAssertEqual(left, ["ext"])
+    XCTAssertEqual(panel.sideViewType, .home)
+    XCTAssertNil(panel.extensionSidePanelID)
+  }
+
+  func testAnotherSideViewOverAnExtensionSidePanelClosesIt() {
+    let panel = makePanel(windowWidth: nil)
+    panel.width = 400
+    var left: [String] = []
+    panel.extensionSidePanelDidLeave = { left.append($0) }
+    panel.showExtensionSidePanel("ext")
+
+    panel.toggleSideView(.downloadManager)
+
+    XCTAssertEqual(left, ["ext"])
+    XCTAssertEqual(panel.sideViewType, .downloadManager)
+    XCTAssertTrue(panel.showing)
+    XCTAssertNil(panel.extensionSidePanelReturn)
+    panel.hideExtensionSidePanel()
+    XCTAssertEqual(panel.sideViewType, .downloadManager, "nothing to give back any more")
+  }
+
   func testRubberBandAgainstWindowFraction() {
     let panel = makePanel(windowWidth: 1000) // max 400
     XCTAssertEqual(panel.maxWidth, 400)

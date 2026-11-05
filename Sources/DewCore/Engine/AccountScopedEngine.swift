@@ -162,6 +162,8 @@ final class AccountScopedExtensions: ExtensionsController {
     wrapped.onPopupRequest = nil
     wrapped.isolatedProfileExtensions = nil
     wrapped.onActionChange = nil
+    wrapped.onSidePanelRequest = nil
+    wrapped.onSidePanelOptionsChange = nil
   }
 
   private func open() throws {
@@ -237,6 +239,34 @@ final class AccountScopedExtensions: ExtensionsController {
   func isolatedProfileExtensionsDidChange() {
     guard (try? open()) != nil else { return }
     wrapped.isolatedProfileExtensionsDidChange()
+  }
+
+  var supportsSidePanels: Bool { wrapped.supportsSidePanels }
+  var onSidePanelRequest: (@MainActor (ExtensionSidePanelRequest) -> Void)? {
+    get { isOpen ? wrapped.onSidePanelRequest : nil }
+    set { if isOpen { wrapped.onSidePanelRequest = newValue } }
+  }
+  var onSidePanelOptionsChange: (@MainActor (_ extensionID: String, _ tab: (any BrowserHandle)?) -> Void)? {
+    get { isOpen ? wrapped.onSidePanelOptionsChange : nil }
+    set { if isOpen { wrapped.onSidePanelOptionsChange = newValue } }
+  }
+
+  func sidePanelLookup(_ id: String, for tab: any BrowserHandle) -> ExtensionSidePanelLookup {
+    isOpen ? wrapped.sidePanelLookup(id, for: tab) : .none
+  }
+
+  func sidePanelOpensOnAction(_ id: String, for tab: any BrowserHandle) -> Bool {
+    isOpen && wrapped.sidePanelOpensOnAction(id, for: tab)
+  }
+
+  func openSidePanel(_ id: String, url: URL, for tab: any BrowserHandle) async throws -> any BrowserHandle {
+    try open()
+    return try await wrapped.openSidePanel(id, url: url, for: tab)
+  }
+
+  func sidePanelDidChange(_ id: String, url: URL, for tab: any BrowserHandle, isPageSpecific: Bool, opened: Bool) {
+    // A panel closing as the account's data closes still tells the extension.
+    wrapped.sidePanelDidChange(id, url: url, for: tab, isPageSpecific: isPageSpecific, opened: opened)
   }
 }
 

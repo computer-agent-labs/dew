@@ -5,12 +5,15 @@ import CoreGraphics
 public enum SideViewModal: Hashable, Sendable {
   /// An extension's toolbar popup docked in the side view.
   case extensionPopup(extensionID: String)
+  /// An extension's side panel (`chrome.sidePanel`), shown in the right panel for the page in front.
+  case extensionSidePanel(extensionID: String)
   /// Any other modal moved to the side; `screenName` is the modal's screen name.
   case other(screenName: String)
 
   public var screenName: String {
     switch self {
     case .extensionPopup: return "extensionPopup"
+    case .extensionSidePanel: return "extensionSidePanel"
     case .other(let screenName): return screenName
     }
   }
@@ -29,7 +32,7 @@ public enum SideViewType: Hashable, Sendable, CaseIterable, RawRepresentable {
   case assistant
   case modal(SideViewModal)
 
-  /// Every case except modal.
+  /// The side views in order (modal excluded).
   public static var allCases: [SideViewType] {
     [.home, .sideWebView, .assistant, .cheatSheet, .extensions, .downloadManager]
   }

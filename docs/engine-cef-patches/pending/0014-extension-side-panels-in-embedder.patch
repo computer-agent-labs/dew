@@ -1,0 +1,452 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -578,6 +578,8 @@
+     "libcef/browser/chrome/extensions/chrome_extension_util.h",
+     "libcef/browser/chrome/extensions/chrome_mime_handler_view_guest_delegate_cef.cc",
+     "libcef/browser/chrome/extensions/chrome_mime_handler_view_guest_delegate_cef.h",
++    "libcef/browser/chrome/extensions/dew_side_panel.cc",
++    "libcef/browser/chrome/extensions/dew_side_panel.h",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.cc",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.h",
+     "libcef/browser/chrome/views/browser_platform_delegate_chrome_views.cc",
+diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
+--- a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "cef/libcef/browser/chrome/extensions/dew_side_panel.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/extensions/extension_side_panel_utils.h"
+@@ -30,11 +31,26 @@
+   return entry.has_value() && entry.value()->key() == key;
+ }
+ 
++// Dew: the page `browser_window` shows (its active tab), or null.
++content::WebContents* DewActivePage(
++    BrowserWindowInterface* browser_window) {
++  tabs::TabInterface* tab =
++      browser_window ? browser_window->GetActiveTabInterface() : nullptr;
++  return tab ? tab->GetContents() : nullptr;
++}
++
+ }  // namespace
+ 
+ // Defined in extension_side_panel_utils.h
+ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
+                               const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kToggle,
++          DewActivePage(browser_window),
++          extension_id, cef::DewSidePanelScope::kFromOptions)) {
++    return;
++  }
+   auto* organizer_controller =
+       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
+           ? OrganizerPanelStateController::From(browser_window)
+@@ -55,6 +71,13 @@
+ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
+                                   content::WebContents* web_contents,
+                                   const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kOpen,
++          web_contents ? web_contents : DewActivePage(&browser_window),
++          extension_id, cef::DewSidePanelScope::kWindow)) {
++    return;
++  }
+   auto* organizer_controller =
+       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
+           ? OrganizerPanelStateController::From(&browser_window)
+@@ -131,6 +154,13 @@
+ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+                                       content::WebContents& web_contents,
+                                       const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kOpen,
++          &web_contents,
++          extension_id, cef::DewSidePanelScope::kPage)) {
++    return;
++  }
+   auto* organizer_controller =
+       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
+           ? OrganizerPanelStateController::From(&browser_window)
+@@ -159,6 +189,13 @@
+ // Declared in extension_side_panel_utils.h
+ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
+                                    const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kClose,
++          DewActivePage(browser_window),
++          extension_id, cef::DewSidePanelScope::kWindow)) {
++    return;
++  }
+   auto* organizer_controller =
+       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
+           ? OrganizerPanelStateController::From(browser_window)
+@@ -201,6 +238,13 @@
+ void CloseContextualExtensionSidePanel(BrowserWindowInterface* browser_window,
+                                        content::WebContents* web_contents,
+                                        const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kClose,
++          web_contents,
++          extension_id, cef::DewSidePanelScope::kPage)) {
++    return;
++  }
+   auto* organizer_controller =
+       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
+           ? OrganizerPanelStateController::From(browser_window)
+diff --git a/cef/libcef/browser/chrome/extensions/dew_side_panel.cc b/cef/libcef/browser/chrome/extensions/dew_side_panel.cc
+new file mode 100644
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_side_panel.cc
+@@ -0,0 +1,301 @@
++// Dew: extension side panels shown by the embedder (patch 0014).
++//
++// Chrome shows an extension's side panel in its browser window's side panel
++// column. The app's pages are Chrome windows it never shows (their contents
++// are moved into the app's own views), so that panel was either invisible or,
++// in a window Chrome created itself, drawn over the page. With the app's
++// handler registered, every request for an extension side panel (action
++// click, context menu, sidePanel.open() and sidePanel.close()) goes to the app
++// instead, which shows the extension's panel page in its own UI. The app
++// looks these up with dlsym (UI thread only).
++
++#include "cef/libcef/browser/chrome/extensions/dew_side_panel.h"
++
++#include <string.h>
++
++#include <map>
++#include <memory>
++#include <optional>
++
++#include "base/logging.h"
++#include "base/memory/raw_ptr.h"
++#include "base/no_destructor.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
++#include "chrome/browser/extensions/extension_tab_util.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/common/extensions/api/side_panel.h"
++#include "components/sessions/content/session_tab_helper.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/web_contents.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extension_util.h"
++#include "extensions/common/extension.h"
++#include "url/gurl.h"
++
++namespace cef {
++
++namespace {
++
++// |request| (DewSidePanelRequest) for the page |browser_id| (a CefBrowser
++// id), the extension and |scope| (DewSidePanelScope).
++using DewSidePanelHandler = void (*)(int request,
++                                         int browser_id,
++                                         const char* extension_id,
++                                         int scope);
++// An extension's side panel options changed (sidePanel.setOptions): for the
++// page |browser_id|, or 0 for its default options or a page the app doesn't
++// know.
++using DewSidePanelOptionsHandler = void (*)(const char* extension_id,
++                                                int browser_id);
++
++DewSidePanelHandler g_side_panel_handler = nullptr;
++DewSidePanelOptionsHandler g_side_panel_options_handler = nullptr;
++
++// Tells the app about option changes of one profile's SidePanelService
++// (incognito profiles share their original profile's). It looks pages up in
++// that original profile, which lives as long as the service: never in the
++// off-the-record profile that asked first, which can go before it.
++class OptionsObserver : public extensions::SidePanelService::Observer {
++ public:
++  OptionsObserver(extensions::SidePanelService* service,
++                  content::BrowserContext* context)
++      : service_(service),
++        context_(Profile::FromBrowserContext(context)->GetOriginalProfile()) {
++    service_->AddObserver(this);
++  }
++
++  void OnPanelOptionsChanged(
++      const extensions::ExtensionId& extension_id,
++      const extensions::api::side_panel::PanelOptions& options) override {
++    if (!g_side_panel_options_handler) {
++      return;
++    }
++    int browser_id = 0;
++    if (options.tab_id) {
++      // Chrome's tab id is the page's SessionID; the app knows its pages by
++      // CefBrowser id.
++      content::WebContents* contents = nullptr;
++      if (extensions::ExtensionTabUtil::GetTabById(
++              *options.tab_id, context_, /*include_incognito=*/true,
++              /*out_window=*/nullptr, &contents, /*out_tab_index=*/nullptr) &&
++          contents) {
++        auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++        browser_id = browser ? browser->GetIdentifier() : 0;
++      }
++    }
++    g_side_panel_options_handler(extension_id.c_str(), browser_id);
++  }
++
++  void OnSidePanelServiceShutdown() override {
++    service_->RemoveObserver(this);
++    // Deletes this (removed already: the service's notification skips it).
++    extensions::SidePanelService* const service = service_;
++    Observers()->erase(service);
++  }
++
++  static std::map<extensions::SidePanelService*,
++                  std::unique_ptr<OptionsObserver>>*
++  Observers() {
++    static base::NoDestructor<std::map<extensions::SidePanelService*,
++                                       std::unique_ptr<OptionsObserver>>>
++        observers;
++    return observers.get();
++  }
++
++ private:
++  const raw_ptr<extensions::SidePanelService> service_;
++  const raw_ptr<content::BrowserContext> context_;
++};
++
++// Watches the profile of |contents| for option changes (once per profile).
++void ObserveOptions(content::WebContents* contents) {
++  if (!contents) {
++    return;
++  }
++  content::BrowserContext* context = contents->GetBrowserContext();
++  extensions::SidePanelService* service =
++      extensions::SidePanelService::Get(context);
++  if (!service || OptionsObserver::Observers()->count(service)) {
++    return;
++  }
++  (*OptionsObserver::Observers())[service] =
++      std::make_unique<OptionsObserver>(service, context);
++}
++
++content::WebContents* DewSidePanelPage(int browser_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return nullptr;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  return browser ? browser->GetWebContents() : nullptr;
++}
++
++const extensions::Extension* DewSidePanelExtension(
++    content::WebContents* contents,
++    const char* extension_id) {
++  if (!contents || !extension_id) {
++    return nullptr;
++  }
++  return extensions::ExtensionRegistry::Get(contents->GetBrowserContext())
++      ->enabled_extensions()
++      .GetByID(extension_id);
++}
++
++// The extension may run where the page is: a private page only when it may run
++// in incognito (Chrome shows none of its panel in an incognito window
++// otherwise). The app allows it there when the person opens its panel on a
++// private page, as it does for a popup.
++bool DewSidePanelAllowed(content::WebContents* contents,
++                             const extensions::Extension* extension) {
++  content::BrowserContext* context = contents->GetBrowserContext();
++  return !context->IsOffTheRecord() ||
++         extensions::util::IsIncognitoEnabled(extension, context);
++}
++
++}  // namespace
++
++bool DewHandleExtensionSidePanel(DewSidePanelRequest request,
++                                     content::WebContents* page,
++                                     const std::string& extension_id,
++                                     DewSidePanelScope scope) {
++  if (!g_side_panel_handler) {
++    return false;
++  }
++  ObserveOptions(page);
++  auto browser =
++      page ? CefBrowserHostBase::GetBrowserForContents(page) : nullptr;
++  if (!browser) {
++    LOG(WARNING) << "Dew: side panel request " << static_cast<int>(request)
++                 << " for " << extension_id
++                 << " on a page the app doesn't have";
++    return true;
++  }
++  g_side_panel_handler(static_cast<int>(request), browser->GetIdentifier(),
++                       extension_id.c_str(), static_cast<int>(scope));
++  return true;
++}
++
++}  // namespace cef
++
++// Registers the app's handlers (null for both: Chrome's side panel again).
++// |handler| gets every request for an extension's side panel, which Chrome
++// then never shows itself; |options_handler| hears of sidePanel.setOptions()
++// calls (for profiles the app asked about or got requests for).
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_side_panel_set_handlers(
++    void (*handler)(int request,
++                    int browser_id,
++                    const char* extension_id,
++                    int scope),
++    void (*options_handler)(const char* extension_id, int browser_id)) {
++  cef::g_side_panel_handler = handler;
++  cef::g_side_panel_options_handler = options_handler;
++}
++
++// The side panel |extension_id| has for the page |browser_id|: 1 when it has
++// an enabled one there (its URL copied into |out|; *|page_specific| set when
++// it comes from options for that page, sidePanel.setOptions({tabId}), else
++// cleared: the extension's default panel); 2 the same, but the page is private
++// and the extension may not run in incognito (yet); 0 when it has none there or
++// it's disabled there; -1 when the page (not in Chromium yet) or the extension
++// (or not enabled) is unknown, or |out| is too small.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_side_panel_options(int browser_id,
++                                     const char* extension_id,
++                                     char* out,
++                                     size_t out_size,
++                                     int* page_specific) {
++  content::WebContents* contents = cef::DewSidePanelPage(browser_id);
++  const extensions::Extension* extension =
++      cef::DewSidePanelExtension(contents, extension_id);
++  extensions::SidePanelService* service =
++      extension ? extensions::SidePanelService::Get(
++                      contents->GetBrowserContext())
++                : nullptr;
++  if (!service || !out || out_size == 0) {
++    return -1;
++  }
++  cef::ObserveOptions(contents);
++  const int tab_id = sessions::SessionTabHelper::IdForTab(contents).id();
++  extensions::api::side_panel::PanelOptions options =
++      service->GetOptions(*extension, tab_id);
++  if (!options.path || !options.enabled.value_or(false)) {
++    out[0] = 0;
++    return 0;
++  }
++  const std::string url = extension->GetResourceURL(*options.path).spec();
++  if (url.size() >= out_size) {
++    return -1;
++  }
++  strlcpy(out, url.c_str(), out_size);
++  if (page_specific) {
++    extensions::api::side_panel::PanelOptions specific =
++        service->GetSpecificOptionsForTab(*extension, tab_id);
++    *page_specific =
++        specific.path.has_value() && specific.enabled.value_or(false) ? 1 : 0;
++  }
++  return cef::DewSidePanelAllowed(contents, extension) ? 1 : 2;
++}
++
++// 1 when a click on |extension_id|'s action opens its side panel on the page
++// |browser_id| (sidePanel.setPanelBehavior({openPanelOnActionClick: true})
++// and a panel there), 0 when not, -1 when the page or extension is unknown.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_side_panel_opens_on_action(int browser_id,
++                                             const char* extension_id) {
++  content::WebContents* contents = cef::DewSidePanelPage(browser_id);
++  const extensions::Extension* extension =
++      cef::DewSidePanelExtension(contents, extension_id);
++  extensions::SidePanelService* service =
++      extension ? extensions::SidePanelService::Get(
++                      contents->GetBrowserContext())
++                : nullptr;
++  if (!service) {
++    return -1;
++  }
++  // Not limited to where the extension may run: a click on a private page is
++  // the person opening its panel there, which allows it (as for a popup).
++  cef::ObserveOptions(contents);
++  return service->HasSidePanelActionForTab(
++             *extension, sessions::SessionTabHelper::IdForTab(contents).id())
++             ? 1
++             : 0;
++}
++
++// The app showed (|opened|) or closed |extension_id|'s panel |url| for the
++// page |browser_id| (|page_specific|: the page's own panel, else the
++// extension's default one): sidePanel.onOpened / onClosed, as Chrome sends
++// them for its own side panel. False when the page or extension is unknown.
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_side_panel_did_change(int browser_id,
++                                        const char* extension_id,
++                                        int page_specific,
++                                        const char* url,
++                                        bool opened) {
++  content::WebContents* contents = cef::DewSidePanelPage(browser_id);
++  const extensions::Extension* extension =
++      cef::DewSidePanelExtension(contents, extension_id);
++  extensions::SidePanelService* service =
++      extension ? extensions::SidePanelService::Get(
++                      contents->GetBrowserContext())
++                : nullptr;
++  if (!service) {
++    return false;
++  }
++  const int window_id =
++      sessions::SessionTabHelper::IdForWindowContainingTab(contents).id();
++  std::optional<int> tab_id;
++  if (page_specific) {
++    tab_id = sessions::SessionTabHelper::IdForTab(contents).id();
++  }
++  const GURL panel_url(url ? url : "");
++  const std::string path(panel_url.path());
++  if (opened) {
++    service->DispatchOnOpenedEvent(extension->id(), window_id, tab_id, path);
++  } else {
++    service->DispatchOnClosedEvent(extension->id(), window_id, tab_id, path);
++  }
++  return true;
++}
+diff --git a/cef/libcef/browser/chrome/extensions/dew_side_panel.h b/cef/libcef/browser/chrome/extensions/dew_side_panel.h
+new file mode 100644
+--- /dev/null
++++ b/cef/libcef/browser/chrome/extensions/dew_side_panel.h
+@@ -0,0 +1,35 @@
++// Dew: extension side panels shown by the embedder (patch 0014).
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_SIDE_PANEL_H_
++#define CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_SIDE_PANEL_H_
++#pragma once
++
++#include <string>
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace cef {
++
++// What Chrome asks of an extension's side panel: a click on its action (with
++// openPanelOnActionClick) or its context menu item toggles it,
++// sidePanel.open() opens it, sidePanel.close() closes it.
++enum class DewSidePanelRequest { kToggle = 0, kOpen = 1, kClose = 2 };
++
++// Which panel: the one the page's options give (a toggle), the page's own
++// (tab-specific options), or the window's (the extension's default options).
++enum class DewSidePanelScope { kFromOptions = 0, kPage = 1, kWindow = 2 };
++
++// True when the app registered a handler
++// (dew_extension_side_panel_set_handlers): it is told about |request| for
++// the page |page| and Chrome's own side panel never shows, in any window.
++// False otherwise (Chrome's side panel as usual).
++bool DewHandleExtensionSidePanel(DewSidePanelRequest request,
++                                     content::WebContents* page,
++                                     const std::string& extension_id,
++                                     DewSidePanelScope scope);
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_SIDE_PANEL_H_

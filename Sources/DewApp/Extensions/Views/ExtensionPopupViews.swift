@@ -6,6 +6,12 @@ extension ExtensionsSystem {
   /// Docked popup for the right panel (show while `sidePopupExtensionID != nil`).
   func sidePopupView() -> some View { ExtensionSidePopupView(system: self) }
 
+  /// An extension's side panel in the right panel (`.modal(.extensionSidePanel)`).
+  func sidePanelView(_ extensionID: String) -> some View { ExtensionSidePanelView(system: self, extensionID: extensionID) }
+
+  /// Its icon and name for the side card's toolbar band.
+  func sidePanelTitle(_ extensionID: String) -> some View { ExtensionSidePanelTitle(system: self, extensionID: extensionID) }
+
   /// The popup hanging from its icon in the sidebar. Put it over the pages and the sidebar, below modals.
   func anchoredPopupLayer(windowSize: CGSize, topBarBottom: CGFloat) -> some View {
     ExtensionAnchoredPopupLayer(system: self, windowSize: windowSize, topBarBottom: topBarBottom)
@@ -18,6 +24,8 @@ struct ExtensionBrowserHost: NSViewRepresentable {
   var cornerRadius: CGFloat = 8
   /// Round the bottom corners only (the page under a header).
   var roundsTopCorners = true
+  /// Give the page the keyboard when it's put on screen (popups; a side panel coming back with its page doesn't).
+  var focusesContent = true
 
   func makeNSView(context: Context) -> ExtensionBrowserContainer {
     let container = ExtensionBrowserContainer()
@@ -37,12 +45,14 @@ struct ExtensionBrowserHost: NSViewRepresentable {
 
   private func attach(to container: NSView) {
     let view = handle.view
+    // Another page the container showed (a side panel's page changing with the page in front) goes.
+    container.subviews.filter { $0 !== view }.forEach { $0.removeFromSuperview() }
     view.removeFromSuperview()
     view.frame = container.bounds
     view.autoresizingMask = [.width, .height]
     container.addSubview(view)
     handle.setVisible(true)
-    handle.focusContent()
+    if focusesContent { handle.focusContent() }
   }
 
   static func dismantleNSView(_ container: ExtensionBrowserContainer, coordinator: ()) {
@@ -397,6 +407,54 @@ struct ExtensionSidePopupView: View {
       .background { if !LiquidGlass.isAvailable { theme.background } }
       .smoothCornerRadius(8)
     }
+  }
+}
+
+/// An extension's side panel (`chrome.sidePanel`) in the right panel: the panel page fills it, as wide as the right panel
+/// (Chrome's side panel gives it the column's width, resizable). Its icon and name are on the side card's toolbar band
+/// (`ExtensionSidePanelTitle`); closing the right panel closes it (no close button of its own).
+struct ExtensionSidePanelView: View {
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
+  let system: ExtensionsSystem
+  let extensionID: String
+
+  var body: some View {
+    Group {
+      if let session = system.sidePanels.shownSession(extensionID) {
+        ExtensionBrowserHost(handle: session.handle, cornerRadius: 8, roundsTopCorners: true, focusesContent: false)
+          .padding(6)
+          .e2eFrame("extension.sidePanel.page")
+      } else {
+        Color.clear
+      }
+    }
+    // On the side panel's glass from macOS 26: no background of its own.
+    .background { if !LiquidGlass.isAvailable { theme.background } }
+    .accessibilityIdentifier("extension.sidePanel")
+  }
+}
+
+/// The extension's icon and name at the left of the side card's toolbar band, before its buttons, while its side panel
+/// shows: one line, cut off before the buttons in a narrow panel.
+struct ExtensionSidePanelTitle: View {
+  let system: ExtensionsSystem
+  let extensionID: String
+
+  var body: some View {
+    HStack(spacing: 6) {
+      ExtensionPopupIcon(system: system, id: extensionID, size: 16)
+      Text(system.model.info(extensionID)?.name ?? "")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.primary)
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
+    .padding(.leading, 6)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("extension.sidePanel.title")
+    .e2eFrame("extension.sidePanel.title")
   }
 }
 

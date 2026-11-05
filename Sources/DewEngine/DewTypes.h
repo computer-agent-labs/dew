@@ -460,6 +460,17 @@ NS_SWIFT_UI_ACTOR
 - (void)respondAllow:(BOOL)allow;
 @end
 
+/// An extension's side panel for a page (chrome.sidePanel, Chromium patch 0014).
+NS_SWIFT_UI_ACTOR
+@interface DewExtensionSidePanel : NSObject
+/// The panel page (chrome-extension://<id>/<path>, the query included); nil: the extension has no panel for the page.
+@property(nonatomic, copy, nullable) NSURL* url;
+/// From options for that page (`sidePanel.setOptions({tabId})`); NO: the extension's default panel.
+@property(nonatomic) BOOL pageSpecific;
+/// NO: the page is private and the extension may not run in incognito yet (opening the panel allows it, as a popup does).
+@property(nonatomic) BOOL allowedHere;
+@end
+
 /// A pending Chrome Web Store install (webstorePrivate) waiting for the Dew prompt.
 NS_SWIFT_UI_ACTOR
 @interface DewExtensionInstallRequest : NSObject

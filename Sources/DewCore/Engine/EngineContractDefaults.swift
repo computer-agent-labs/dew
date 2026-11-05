@@ -83,12 +83,38 @@ public extension ExtensionsController {
     get { nil }
     set {}
   }
+  var supportsSidePanels: Bool { false }
+  var onSidePanelRequest: (@MainActor (ExtensionSidePanelRequest) -> Void)? {
+    get { nil }
+    set {}
+  }
+  var onSidePanelOptionsChange: (@MainActor (_ extensionID: String, _ tab: (any BrowserHandle)?) -> Void)? {
+    get { nil }
+    set {}
+  }
+  func sidePanelLookup(_ id: String, for tab: any BrowserHandle) -> ExtensionSidePanelLookup { .none }
+  /// The side panel the extension has for `tab`; nil when it has none there (or the engine doesn't know yet).
+  func sidePanel(_ id: String, for tab: any BrowserHandle) -> ExtensionSidePanelOptions? {
+    if case .panel(let options) = sidePanelLookup(id, for: tab) { return options }
+    return nil
+  }
+  func sidePanelOpensOnAction(_ id: String, for tab: any BrowserHandle) -> Bool { false }
+  func openSidePanel(_ id: String, url: URL, for tab: any BrowserHandle) async throws -> any BrowserHandle {
+    throw SidePanelsUnavailable()
+  }
+  func sidePanelDidChange(_ id: String, url: URL, for tab: any BrowserHandle, isPageSpecific: Bool, opened: Bool) {}
 }
 
 /// An engine without Annotated Page Content (`BrowserHandle.pageContent`).
 public struct PageContentUnavailable: Error, CustomStringConvertible {
   public init() {}
   public var description: String { "this engine has no page content" }
+}
+
+/// An engine that doesn't hand extension side panels to the app (`ExtensionsController.supportsSidePanels`).
+public struct SidePanelsUnavailable: Error, CustomStringConvertible {
+  public init() {}
+  public var description: String { "this engine doesn't show extension side panels" }
 }
 
 /// An engine that has no DevTools protocol (`BrowserHandle.devToolsMethod`).

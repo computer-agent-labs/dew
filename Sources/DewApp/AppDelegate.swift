@@ -411,6 +411,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       app.refreshDisplayedTabs()
     }
+    // Side panels show in the active window's right panel; a window that has one gives its right panel back when it goes
+    // there, or when the panel moves to another window (one shows at a time). A closed window's is gone with it.
+    let sidePanelWindow = SidePanelWindowBox()
+    extensions.sidePanels.showInRightPanel = { [weak self, weak extensions] id in
+      guard let active = self?.appState else { return }
+      let previous = sidePanelWindow.value
+      if let id, previous === active, active.rightPanel.extensionSidePanelID == id { return }
+      if let previous, previous !== active || id == nil {
+        withAppAnimation(.fastSnap) { previous.rightPanel.hideExtensionSidePanel() }
+        previous.refreshDisplayedTabs()
+        sidePanelWindow.value = nil
+      }
+      guard let id else { return }
+      active.rightPanel.extensionSidePanelDidLeave = { [weak extensions] id in extensions?.sidePanels.rightPanelLeft(id) }
+      withAppAnimation(.fastSnap) { active.rightPanel.showExtensionSidePanel(id) }
+      active.refreshDisplayedTabs()
+      sidePanelWindow.value = active
+    }
     extensions.revealLeftPanel = { [weak self] in
       guard let app = self?.appState, !app.layout.showLeftPanel else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
@@ -901,4 +919,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.rightPanel.sideViewType = .extensions
     app.rightPanel.showing = true
   }
+}
+
+/// The window whose right panel shows an extension's side panel.
+@MainActor
+private final class SidePanelWindowBox {
+  weak var value: AppState?
 }

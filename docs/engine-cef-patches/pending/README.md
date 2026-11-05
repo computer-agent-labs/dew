@@ -15,6 +15,8 @@ stay `frame "<origin>", not seen into: cross-origin`.
 
 Also waiting: `0013-extension-action-state.patch`: extensions' live action state for Dew's own buttons — `setIcon`, badges (`setBadgeText` / `setBadgeBackgroundColor` / `setBadgeTextColor`), `setTitle`, per page and by default, and a callback on each change. Without it the pinned buttons show the manifest's icon and no badge, as before (Bitwarden's count and locked icon, Video Speed Controller's off icon don't show).
 
+Also waiting: `0014-extension-side-panels-in-embedder.patch`: extension side panels shown in Dew's right panel, Chrome's own never. Without it the app has no extension side panels, as before.
+
 Also waiting: `0017-extension-action-without-toolbar.patch`: `chrome.action.openPopup()` and popup-less
 actions through Dew's own popup handling. Without it the app shows manifest popups only, as before.
 

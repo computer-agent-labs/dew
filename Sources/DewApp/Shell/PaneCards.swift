@@ -368,6 +368,8 @@ struct SidePaneCard: View {
         case .downloadManager: DownloadsSideView()
         case .extensions: ExtensionsSideSlot(showsPopup: false)
         case .modal(.extensionPopup): ExtensionsSideSlot(showsPopup: true)
+        case .modal(.extensionSidePanel(let id)):
+          if let extensions = app.extensions { extensions.sidePanelView(id) } else { SplitScreenHomeView() }
         case .cheatSheet:
           if let commands = app.commandSystem { commands.cheatSheetView() } else { SplitScreenHomeView() }
         default: SplitScreenHomeView()

@@ -17,6 +17,18 @@ NS_SWIFT_UI_ACTOR
 - (void)engineExtensionsDidChange:(DewEngineCore*)engine;
 - (void)engine:(DewEngineCore*)engine extensionInstallRequest:(DewExtensionInstallRequest*)request;
 @optional
+/// An extension asks for its side panel on `tab` (Chromium patch 0014; Chrome's own side panel never shows): `request` 0
+/// toggles it (a click on its action with openPanelOnActionClick), 1 opens it (`sidePanel.open()`), 2 closes it
+/// (`sidePanel.close()`); `scope` 0 = the panel the page's options give, 1 = the page's own panel, 2 = the extension's
+/// default (window) panel.
+- (void)engine:(DewEngineCore*)engine
+    extensionSidePanelRequest:(NSInteger)request
+                    extension:(NSString*)identifier
+                       forTab:(DewBrowser*)tab
+                        scope:(NSInteger)scope;
+/// An extension changed its side panel options (`sidePanel.setOptions()`): for `tab`, or nil for its default options
+/// (or a page the engine doesn't know).
+- (void)engine:(DewEngineCore*)engine extensionSidePanelOptionsDidChange:(NSString*)identifier forTab:(nullable DewBrowser*)tab;
 /// "Ask me first" downloads: return YES to choose the folder asynchronously and call `completion` with it (the engine
 /// saves under a de-duplicated "name (n).ext" there) or nil to cancel the download. NO: the synchronous destination.
 - (BOOL)engine:(DewEngineCore*)engine
@@ -255,6 +267,29 @@ NS_SWIFT_UI_ACTOR
 
 /// Chrome's own New Tab pages opened within `seconds` (after a Web Store install) are closed silently.
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;
+
+// MARK: Extension side panels (Chromium patch 0014; without it none of these do anything)
+/// The loaded CEF framework has patch 0014: requests for extension side panels reach the delegate.
+@property(nonatomic, readonly) BOOL extensionSidePanelsSupported;
+/// The side panel the extension has for `tab` (its options for that page, else its default ones); `url` nil when it has
+/// none there (or it's disabled there, or may not run on a private page). Nil when Chromium doesn't know the page yet
+/// (just made) or the extension (not installed or not enabled).
+- (nullable DewExtensionSidePanel*)sidePanelForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
+/// A click on the extension's action toggles its side panel on `tab` (`openPanelOnActionClick` and a panel there).
+- (BOOL)sidePanelOpensOnActionForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
+/// Opens the panel page `url` in a new browser handle in `tab`'s profile, as a hosted popup is opened, whose
+/// chrome.tabs/windows "current window" is the page Chrome takes as last focused (the page in front) at each call, not
+/// the panel's own window, and `tabs.getCurrent()` is undefined, as in Chrome's side panel.
+- (void)openHostedExtensionSidePanel:(NSString*)identifier
+                                 url:(NSURL*)url
+                              forTab:(DewBrowser*)tab
+                          completion:(void (^)(DewBrowser* _Nullable panel, NSString* _Nullable error))completion;
+/// The app showed (`opened`) or hid the panel `url` for `tab`: `sidePanel.onOpened` / `onClosed`.
+- (void)extensionSidePanel:(NSString*)identifier
+                       url:(NSURL*)url
+                    forTab:(DewBrowser*)tab
+              pageSpecific:(BOOL)pageSpecific
+                   didOpen:(BOOL)opened;
 
 // MARK: Extensions in isolated profiles (workspaces with separate cookies)
 /// Isolated profiles whose Chromium profile has loaded (ProfileKind.isolated ids).

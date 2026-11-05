@@ -33,6 +33,8 @@ final class ExtensionsSystem {
   @ObservationIgnored let commands: CommandSystem
   @ObservationIgnored let controller: any ExtensionsController
   let model: ExtensionsModel
+  /// Extensions' side panels in the right panel (`chrome.sidePanel`).
+  let sidePanels = ExtensionSidePanels()
   private(set) var popup: PopupSession?
   /// The current workspace's title-row extension icons in window coordinates (top-left origin), for the anchored popup.
   private(set) var iconFrames: [String: CGRect] = [:]
@@ -120,6 +122,9 @@ final class ExtensionsSystem {
     controller.onActionChange = { [weak self] id, browser in self?.actionDidChange(id, browser: browser) }
     controller.onExtensionPrompt = { [weak self] request in self?.presentExtensionPrompt(request) }
     controller.onPopupRequest = { [weak self] id, tab, open in self?.popupRequested(id, tab: tab, open: open) ?? false }
+    sidePanels.system = self
+    controller.onSidePanelRequest = { [weak self] request in self?.sidePanels.handle(request) }
+    controller.onSidePanelOptionsChange = { [weak self] id, tab in self?.sidePanels.optionsDidChange(id, tab: tab) }
     // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
     // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
     controller.isolatedProfileExtensions = { [weak self] profileID in
@@ -249,6 +254,7 @@ final class ExtensionsSystem {
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
     announceNewPermissions()
+    sidePanels.extensionsDidChange()
     activateDefaultsEverywhere()
     guard let id = model.newlyInstalledID, id != previousNew else { return }
     handleNewlyInstalledDefaultCandidate(id)
@@ -261,6 +267,7 @@ final class ExtensionsSystem {
   func workspaceDidChange() {
     pendingOpen = nil
     closePopup(returnToManager: true)
+    sidePanels.activePageDidChange()
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
@@ -273,6 +280,7 @@ final class ExtensionsSystem {
     case .anchored: closePopup()
     default: break
     }
+    sidePanels.activePageDidChange()
   }
 
   /// The main window is closing (a mini-window can keep the app running): the popup hanging from its sidebar goes too.
@@ -300,6 +308,8 @@ final class ExtensionsSystem {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
     }
+    // `openPanelOnActionClick`: the click toggles the extension's side panel (Chrome's toolbar does this first).
+    if sidePanels.toggleOnAction(id, tab: tab) { return }
     present(id, tab: tab, placement: override) { [controller] in
       (try? await controller.openAction(id, for: tab, presentation: .hosted)) ?? nil
     }
@@ -375,9 +385,10 @@ final class ExtensionsSystem {
     handle.setAutoResize(minimum: CGSize(width: min(Self.popupMinWidth, max.width), height: min(25, max.height)), maximum: max)
   }
 
-  /// The popup's browser when `responder` is (inside) its web view (keyboard focus: typing in a popup's field is typing,
-  /// not shortcuts).
+  /// The popup's (or the side panel's) browser when `responder` is (inside) its web view (keyboard focus: typing in a
+  /// popup's field is typing, not shortcuts).
   func popupBrowser(containing responder: NSResponder) -> (any BrowserHandle)? {
+    if let panel = sidePanels.browser(containing: responder) { return panel }
     guard let handle = popup?.handle, var view = responder as? NSView else { return nil }
     let root = handle.view
     while true {

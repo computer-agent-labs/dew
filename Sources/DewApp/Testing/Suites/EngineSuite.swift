@@ -1760,6 +1760,25 @@ extension E2EContext {
     return try await waitForJS(br.handle, "window.__probeAnswer", timeout: 25)
   }
 
+  /// A file of the checkout the app runs from: the one it was built in, else the one beside the app (a run on the Mac
+  /// host keeps the app beside the uploaded checkout, `repo`).
+  func checkoutFile(_ path: String) throws -> URL {
+    let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let beside = Bundle.main.bundleURL.deletingLastPathComponent()
+    let candidates = [built, beside.appendingPathComponent("repo"), beside].map { $0.appendingPathComponent(path) }
+    return try unwrap(candidates.first { FileManager.default.fileExists(atPath: $0.path) }, "\(path) in the checkout")
+  }
+
+  /// The side panel fixture (`Tests/Fixtures/extension/sidepanel`), loaded unpacked once per launch.
+  func sidePanelExtension() async throws -> ExtensionInfo {
+    await engine.extensions.refresh()
+    if let e = engine.extensions.installed.first(where: { $0.name == "Dew E2E Side Panel" }) { return e }
+    let id = try await engine.extensions.loadUnpacked(at: try checkoutFile("Tests/Fixtures/extension/sidepanel"))
+    await engine.extensions.refresh()
+    return try unwrap(engine.extensions.installed.first { $0.id == id }, "side panel extension loaded (\(id))")
+  }
+
   /// Asks the probe extension (via its content script on extension/page.html) to talk to a native messaging host:
   /// `{id, port: {acked, origin, parentPid} | {error}, oneShot: {echo, …} | {error}}`.
   func askNativeHost(_ br: E2EBrowser, _ host: String) async throws -> JSONValue {

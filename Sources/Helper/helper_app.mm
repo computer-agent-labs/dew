@@ -52,6 +52,8 @@ struct BrowserData {
   std::vector<UserScript> scripts;
   int popup_target_tab = 0;  // hosted extension popup: chrome.tabs shims resolve to this tab
   int popup_target_window = 0;
+  // A hosted extension side panel: "current window" follows the page in front (Chrome's last focused) at each call.
+  bool popup_target_follows = false;
   // The target is a private page (an off-the-record profile of its own, invisible to Chrome's tabs API): its URL and
   // title stand in for it.
   bool popup_target_private = false;
@@ -1185,14 +1187,18 @@ const char kPopupShim[] = R"JS((function (T) {
   const getWin = wins && wins.get ? wins.get.bind(wins) : null;
   // CEF's toolbar-less Chrome-style windows are Chrome "popup" windows, so both types count; never the popup's own.
   const getCurrent = wins && wins.getCurrent ? wins.getCurrent.bind(wins) : null;
-  const target = (async () => {
+  const own = getCurrent && !P ? getCurrent().then(w => w.id, () => null) : Promise.resolve(null);
+  const resolve = async () => {
     if (!getLastFocused || P) return null;
     try {
-      const own = getCurrent ? await getCurrent().then(w => w.id, () => null) : null;
       const w = await getLastFocused({ windowTypes: ['normal', 'popup'] });
-      return w && w.id !== own ? w.id : null;
+      return w && w.id !== await own ? w.id : null;
     } catch (e) { return null; }
-  })();
+  };
+  // A side panel stays while the page in front changes (Chrome's own is in the window, whose active tab changes): its
+  // "current window" is the page Chrome takes as last focused at each call, which the engine keeps the Dew page in front.
+  const pinned = resolve();
+  const target = () => (T && T.follows ? resolve() : pinned);
   const wrap = fn => function (...args) {
     const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
     const p = fn.apply(this, args);
@@ -1209,7 +1215,7 @@ const char kPopupShim[] = R"JS((function (T) {
       return q.active === false || q.incognito === false ? [] : [privateTab()];
     }
     if (q.currentWindow === true || q.lastFocusedWindow === true) {
-      const w = await target;
+      const w = await target();
       if (w !== null) { delete q.currentWindow; delete q.lastFocusedWindow; q.windowId = w; }
     }
     return query(q);
@@ -1222,7 +1228,7 @@ const char kPopupShim[] = R"JS((function (T) {
   if (getWin) {
     const current = wrap(async function (o) {
       if (P) return privateWindow(o);
-      const w = await target;
+      const w = await target();
       return w !== null ? getWin(w, o || {}) : getLastFocused(o || {});
     });
     define(wins, 'getCurrent', current);
@@ -1267,6 +1273,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (extra_info->HasKey("popupTargetTab")) {
         d.popup_target_tab = extra_info->GetInt("popupTargetTab");
         d.popup_target_window = extra_info->GetInt("popupTargetWindow");
+        d.popup_target_follows = extra_info->HasKey("popupTargetFollows") && extra_info->GetBool("popupTargetFollows");
       }
       if (extra_info->HasKey("shown") && d.shown < 0) {
         d.shown = extra_info->GetBool("shown") ? 1 : 0;  // a later "dew.shown" here is newer
@@ -1349,6 +1356,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (it->second.popup_target_tab > 0 && url.rfind("chrome-extension://", 0) == 0) {
       CefRefPtr<CefV8Value> target = CefV8Value::CreateObject(nullptr, nullptr);
       target->SetValue("tab", CefV8Value::CreateInt(it->second.popup_target_tab), V8_PROPERTY_ATTRIBUTE_NONE);
+      target->SetValue("follows", CefV8Value::CreateBool(it->second.popup_target_follows), V8_PROPERTY_ATTRIBUTE_NONE);
       if (it->second.popup_target_private) {
         CefRefPtr<CefV8Value> page = CefV8Value::CreateObject(nullptr, nullptr);
         page->SetValue("url", CefV8Value::CreateString(it->second.popup_target_url), V8_PROPERTY_ATTRIBUTE_NONE);

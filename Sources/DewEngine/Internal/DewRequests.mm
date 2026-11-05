@@ -222,6 +222,9 @@ const ExtensionActionExports& ExtensionAction() {
 }
 @end
 
+@implementation DewExtensionSidePanel
+@end
+
 @implementation DewExtensionActionState
 @end
 
