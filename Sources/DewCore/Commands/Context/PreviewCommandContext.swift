@@ -166,6 +166,7 @@ public final class PreviewCommandContext: CommandContext {
   public func makeSubtab(_ tabID: UUID) { record("makeSubtab(\(tabID))") }
   public func removeSubtab(_ tabID: UUID) { record("removeSubtab(\(tabID))") }
   public func newFolder() { record("newFolder") }
+  public func tidyWorkspace(_ workspaceID: UUID) { record("tidyWorkspace(\(workspaceID))") }
   public func goToNextTab(primary: Bool) { record("goToNextTab(primary:\(primary))") }
   public func goToPreviousTab(primary: Bool) { record("goToPreviousTab(primary:\(primary))") }
   public func goToPreviousLastAccessedTab(from tabID: UUID) { record("goToPreviousLastAccessedTab") }

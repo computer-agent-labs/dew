@@ -86,6 +86,7 @@ public protocol CommandContext: AnyObject {
   func makeSubtab(_ tabID: UUID)
   func removeSubtab(_ tabID: UUID)
   func newFolder()
+  func tidyWorkspace(_ workspaceID: UUID)
   func goToNextTab(primary: Bool)
   func goToPreviousTab(primary: Bool)
   func goToPreviousLastAccessedTab(from tabID: UUID)
@@ -333,6 +334,8 @@ public extension CommandContext {
   /// New Folder: one holding the selected pages (a divider when they're all in one folder), else an empty one at the end
   /// of Main; its name ready to type.
   func newFolder() {}
+  /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
+  func tidyWorkspace(_ workspaceID: UUID) {}
 }
 
 public extension CommandContext {

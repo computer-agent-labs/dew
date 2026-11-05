@@ -43,8 +43,25 @@ public struct ConfirmationRequest: Sendable {
   public var buttons: [Button]
   /// Mirror the icon.
   public var flipsIcon: Bool
-  public init(title: String, message: String, icon: String, flipsIcon: Bool = false, buttons: [Button]) {
-    self.title = title; self.message = message; self.icon = icon; self.flipsIcon = flipsIcon; self.buttons = buttons
+  /// A list under the message, left-aligned (what the confirmation is about: Tidy's pages that could go).
+  public var items: [Item]
+  public struct Item: Sendable, Hashable {
+    /// SF Symbol name.
+    public var icon: String
+    public var title: String
+    public var detail: String?
+    public init(icon: String, title: String, detail: String? = nil) {
+      self.icon = icon; self.title = title; self.detail = detail
+    }
+  }
+  /// The most rows the list shows; the others are counted under it ("and 12 more"), so the buttons stay on screen.
+  public static let shownItemLimit = 8
+  /// The rows shown, and how many more there are.
+  public var shownItems: (items: [Item], more: Int) {
+    items.count <= Self.shownItemLimit ? (items, 0) : (Array(items.prefix(Self.shownItemLimit - 1)), items.count - Self.shownItemLimit + 1)
+  }
+  public init(title: String, message: String, icon: String, flipsIcon: Bool = false, items: [Item] = [], buttons: [Button]) {
+    self.title = title; self.message = message; self.icon = icon; self.flipsIcon = flipsIcon; self.items = items; self.buttons = buttons
   }
 }
 

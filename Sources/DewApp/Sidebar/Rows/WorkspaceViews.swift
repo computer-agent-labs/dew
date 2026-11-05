@@ -180,6 +180,8 @@ struct WorkspaceTitleView: View {
   @State private var closedAt: Date?
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
+  /// Narrower than this, Tidy shows only while the row is hovered, as its icon without its name.
+  static let tidyLabelMinRowWidth: CGFloat = 200
 
   private var fill: Color {
     if pressed { return palette.frameHighlight.opacity(0.6) }
@@ -227,6 +229,11 @@ struct WorkspaceTitleView: View {
       .dewPointerStyle(.link)
       .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
       .accessibilityIdentifier("workspaceTitle.settings")
+      // A narrow row shows Tidy only while hovered, and its icon only, so the name keeps its room.
+      if let tidy = AppExtras.sidebar?.tidy(workspace, app: app), tidy.tidying
+          || tidy.canTidy && (width >= Self.tidyLabelMinRowWidth || hovering || editing != nil) {
+        TidyButton(tidy: tidy, workspace: workspace, compact: width < Self.tidyLabelMinRowWidth)
+      }
       // ≤ 3 pinned icons, the ⋮ overflow when the row is narrow or more are pinned (on this row's width).
       ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hovering || editing != nil)
         .padding(.trailing, Metrics.tabPadding)
@@ -259,6 +266,60 @@ struct WorkspaceTitleView: View {
       app.library.workspace(withID: old)?.liveState.editingAttribute = nil
       closedAt = nil
     }
+  }
+}
+
+/// Tidy (Arc Max's Tidy Tabs) on the workspace's title row, while it has enough loose pages: Dew Agent's plan puts them in
+/// order (`SidebarExtras.tidy`). Above the pages, as Arc's broom was above its Today tabs, so the list changes below it rather
+/// than under the pointer. Not a broom and with its name: in May 2024 Arc moved its broom away from Clear because people
+/// pressed it expecting their tabs to clear; Dew's Clean up is the top bar's tornado.
+struct TidyButton: View {
+  let tidy: TidyBroomState
+  let workspace: Workspace
+  /// The icon only (a narrow row).
+  var compact = false
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  @State private var hovering = false
+
+  var body: some View {
+    let busy = tidy.tidying
+    Button {
+      app.tidyWorkspace(workspace.id)
+    } label: {
+      HStack(spacing: 4) {
+        if busy {
+          ProgressView().controlSize(.mini)
+        } else {
+          Image(systemName: "wand.and.stars")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(hovering ? palette.accent : .secondary)
+        }
+        if !compact {
+          Text(busy ? "Tidying" : "Tidy")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .fixedSize()
+        }
+      }
+      .padding(.horizontal, compact ? 6 : 7)
+      .frame(height: Metrics.tabPillHeight - 12)
+      .background(palette.accent.opacity(hovering ? 0.12 : 0))
+      .smoothCornerRadius(7)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(busy)
+    .topBarToolTip([TopBarToolTip(compact ? "Tidy: put related pages together" : "Put related pages together")],
+                   placement: .trailing)
+    .onHover { hovering = $0 && !app.sidebar.isDragging }
+    .animationWrapper(.easeInOut(duration: 0.2), value: hovering)
+    .padding(.trailing, 4)
+    .accessibilityLabel(busy ? "Tidying" : "Tidy")
+    .accessibilityHint("Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
+    .accessibilityIdentifier("sidebar.tidy")
+    .e2eFrame("sidebar.tidy")
   }
 }
 

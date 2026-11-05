@@ -163,6 +163,7 @@ struct ExtensionOverflowMenu: View {
     .fixedSize()
     .opacity(visible ? 1 : 0)
     .animationWrapper(.slowSmooth, value: visible)
+    .e2eFrame("extension.menu.\(workspaceID.uuidString)")
   }
 }
 

@@ -30,6 +30,7 @@ public extension CommandID {
   static let createPrivateWorkspace: CommandID = "createPrivateWorkspace"
   /// Typo preserved (`clearWorkspace` command).
   static let clearWorkspace: CommandID = "clearWorkpace"
+  static let tidyWorkspace: CommandID = "tidyWorkspace"
   static let previousWorkspace: CommandID = "previousWorkspace"
   static let nextWorkspace: CommandID = "nextWorkspace"
   static let moveWorkspaceUp: CommandID = "moveWorkspaceUp"

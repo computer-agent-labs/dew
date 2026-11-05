@@ -105,6 +105,18 @@ extension Commands {
         guard let workspace = inv.context.currentWorkspace else { return }
         inv.env.confirmClearWorkspace(workspace)
       },
+
+      // Tidy, not near Clean up: people pressing a broom expect their pages to clear.
+      CommandDefinition(.tidyWorkspace, row: { env in
+        let workspace = env.context.currentWorkspace
+        // In Quick it's Organize: proposals to review.
+        return CommandRow(title: workspace?.isQuick == true ? "Organize Quick" : "Tidy pages", subtitle: workspace?.title,
+                          icon: .symbol("wand.and.stars"),
+                          category: .workspaces, keywords: "tidy organize organise sort group folders dewAgent", priority: .medium)
+      }) { inv in
+        guard let workspace = inv.context.currentWorkspace else { return }
+        inv.context.tidyWorkspace(workspace.id)
+      },
     ]
   }
 }
