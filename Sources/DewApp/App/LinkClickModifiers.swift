@@ -10,14 +10,31 @@ final class LinkClickModifiers {
   static let clickWindow: TimeInterval = 1
 
   private var last: (flags: NSEvent.ModifierFlags, time: TimeInterval)?
+  /// Where the last mouse-down landed (Tidy Downloads: a download the person started from a page).
+  private var lastDown: (window: NSWindow?, location: NSPoint, time: TimeInterval)?
   private var monitor: Any?
 
   private init() {
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
       nonisolated(unsafe) let e = event
-      MainActor.assumeIsolated { self?.last = (e.modifierFlags, e.timestamp) }
+      MainActor.assumeIsolated {
+        self?.last = (e.modifierFlags, e.timestamp)
+        if e.type == .leftMouseDown { self?.lastDown = (e.window, e.locationInWindow, e.timestamp) }
+      }
       return event
     }
+  }
+
+  /// The last mouse-down (a person's, or the tests' posted one: a page can't make one) landed on `view` in the last
+  /// `seconds`: the view is shown, and it (or a view inside it) is what's under that point, not another page's view in
+  /// the same place or Dew's own overlays over it (a toast, the sidebar).
+  func clicked(in view: NSView, within seconds: TimeInterval) -> Bool {
+    guard let down = lastDown, let window = down.window, window === view.window, !view.isHiddenOrHasHiddenAncestor,
+          ProcessInfo.processInfo.systemUptime - down.time <= seconds,
+          view.bounds.contains(view.convert(down.location, from: nil)), let content = window.contentView else { return false }
+    let point = content.superview.map { $0.convert(down.location, from: nil) } ?? down.location
+    guard let hit = content.hitTest(point) else { return false }
+    return hit === view || hit.isDescendant(of: view)
   }
 
   /// The keys held at the last click while its link may still be opening, with the keys held now.

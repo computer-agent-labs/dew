@@ -114,17 +114,22 @@ public final class DewAgentSettings {
   public var magicRename: Bool { didSet { defaults.set(magicRename, forKey: Keys.magicRename) } }
   /// Preferences › Dew Agent › "Magic Previews" (`magicPreviews`, default on).
   public var magicPreviews: Bool { didSet { defaults.set(magicPreviews, forKey: Keys.magicPreviews) } }
+  /// Settings › Dew Agent › "Rename downloads": finished downloads with names that say nothing get clear ones
+  /// (`tidyDownloads`, default on like the other Dew Agent features; Arc's Tidy Downloads).
+  public var tidyDownloads: Bool { didSet { defaults.set(tidyDownloads, forKey: Keys.tidyDownloads) } }
 
   public init(defaults: UserDefaults) {
     self.defaults = defaults
     modelID = defaults.string(forKey: Keys.model) ?? Self.defaultModelID
     magicRename = defaults.object(forKey: Keys.magicRename) as? Bool ?? true
     magicPreviews = defaults.object(forKey: Keys.magicPreviews) as? Bool ?? true
+    tidyDownloads = defaults.object(forKey: Keys.tidyDownloads) as? Bool ?? true
   }
 
   public enum Keys {
     public static let model = "dewAgentModel"
     public static let magicRename = "magicRename"
     public static let magicPreviews = "magicPreviews"
+    public static let tidyDownloads = "tidyDownloads"
   }
 }

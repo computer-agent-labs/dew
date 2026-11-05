@@ -81,6 +81,16 @@ private struct ToastCardView: View {
           .lineLimit(3)
       }
 
+      if let struck = toast.struckText, !struck.isEmpty {
+        Text(struck)
+          .font(.callout)
+          .strikethrough()
+          .foregroundStyle(.tertiary)
+          .padding(.leading, 30)
+          .lineLimit(1)
+          .truncationMode(.middle)
+      }
+
       if !toast.keys.isEmpty {
         HStack(spacing: 6) {
           if let label = toast.keysLabel {

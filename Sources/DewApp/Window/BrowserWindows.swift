@@ -483,8 +483,11 @@ final class BrowserWindows {
   }
 
   /// The window whose toasts follow `item` (the one active when it started), else the active one.
-  private func effects(showingDownload item: any DownloadItem) -> AppEffects {
-    let ids = ["download.\(item.id)", "download.\(item.id).danger"]
+  private func effects(showingDownload item: any DownloadItem) -> AppEffects { effects(showingDownloadID: item.id) }
+
+  /// By the download's id: the window showing one of its toasts (in progress, flagged, complete), else the active one.
+  func effects(showingDownloadID id: Int) -> AppEffects {
+    let ids = ["download.\(id)", "download.\(id).danger", "download.\(id).done"]
     return entries.first { entry in entry.app.toasts.toasts.contains { ids.contains($0.id) } }?.app.effects ?? activeEffects
   }
 }

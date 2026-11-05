@@ -335,7 +335,7 @@ public enum LiveSyncRecords {
 
   static func dewAgentRecord(_ a: DewAgentSettings) -> LiveFields {
     ["model": .string(a.modelID), "magicRename": .bool(a.magicRename),
-     "magicPreviews": .bool(a.magicPreviews)]
+     "magicPreviews": .bool(a.magicPreviews), "tidyDownloads": .bool(a.tidyDownloads)]
   }
 
   // MARK: Values

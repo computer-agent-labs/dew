@@ -34,7 +34,7 @@
 //   /redirect?to=URL&code=302    single redirect;  /redirect-loop?n=i  infinite redirect loop
 //   /download/attachment?name=f&size=n&type=mime   Content-Disposition: attachment
 //   /download/slow?size=n&rate=bytesPerSec&name=f  throttled attachment with Content-Length
-//   /download/pdf?name=f.pdf     tiny valid PDF as attachment
+//   /download/pdf?name=f.pdf&title=t   tiny valid PDF as attachment (title: its document Title metadata)
 //   /auth/basic?user=u&pass=p    HTTP Basic auth (realm "Dew E2E")
 //   /echo/headers                JSON of request headers
 //   /cookie/set?name=n&value=v&maxAge=s   sets a persistent cookie; /cookie/get → JSON of cookies
@@ -172,7 +172,7 @@ function solidPNG(w, h, rgb) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr), pngChunk('IDAT', zlib.deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
-function tinyPDF(text) {
+function tinyPDF(text, title) {
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -180,6 +180,7 @@ function tinyPDF(text) {
     null,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
+  if (title) objs.push(`<< /Title (${title.replace(/[()\\]/g, '')}) >>`);
   const stream = `BT /F1 18 Tf 20 70 Td (${text.replace(/[()\\]/g, '')}) Tj ET`;
   objs[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
   let out = '%PDF-1.4\n';
@@ -187,7 +188,7 @@ function tinyPDF(text) {
   objs.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
   const xref = out.length;
   out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
-  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R${title ? ` /Info ${objs.length} 0 R` : ''} >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, 'latin1');
 }
 
@@ -376,7 +377,7 @@ async function route(req, res, url, isAlt) {
   }
   if (p === '/download/pdf') {
     const name = (q.get('name') || 'document.pdf').replace(/["\\\r\n]/g, '_');
-    return send(res, 200, tinyPDF('Dew E2E PDF'), {'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"`});
+    return send(res, 200, tinyPDF('Dew E2E PDF', q.get('title') || ''), {'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"`});
   }
   if (p === '/download/slow') {
     const name = (q.get('name') || 'large.bin').replace(/["\\\r\n]/g, '_');

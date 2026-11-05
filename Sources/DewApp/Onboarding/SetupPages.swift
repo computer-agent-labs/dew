@@ -464,7 +464,7 @@ private struct BasicsColumn: View {
         // The two switches share a row.
         HStack(spacing: 10) {
           adBlockerTile
-          SetupBasicsTile(id: "ai", label: "AI", detail: "Tab names, previews", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
+          SetupBasicsTile(id: "ai", label: "AI", detail: "Names, previews", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
             SetupBasicsValue(text: system.aiOn ? "On" : "Off", symbol: "sparkles", color: system.aiOn ? SetupColors.grape : .secondary)
           }
         }

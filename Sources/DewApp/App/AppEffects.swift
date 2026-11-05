@@ -165,7 +165,8 @@ final class ModalPresenter {
 @Observable
 final class DownloadEntry: Identifiable {
   let id: Int
-  let filename: String
+  /// The file's name as it is now (Dew Agent may have renamed it, `tidied`).
+  var filename: String
   var destination: URL?
   var received: Int64 = 0
   var total: Int64 = -1
@@ -173,19 +174,43 @@ final class DownloadEntry: Identifiable {
   /// Safe Browsing flagged the file: it waits for Keep (`item.keepDangerous()`) or delete (`item.cancel()`).
   var danger: DownloadDanger = .none
   let startedAt = Date()
+  /// Dew Agent gave the file a clear name (Tidy Downloads); nil once undone.
+  var tidied: DownloadRename?
+  /// The page it came from, as it was when the download started (Tidy Downloads names the file from it), and whether
+  /// Dew Agent is off for it (a private page, or no page known): then nothing of it is sent.
+  @ObservationIgnored var source: DownloadSource
+  @ObservationIgnored var dewAgentIsOff = true
+  /// Safe Browsing flagged it at some point (kept or not): Tidy Downloads leaves its name.
+  @ObservationIgnored var wasFlagged = false
+  /// Reading the clicked link's text in the page (Tidy Downloads waits for it before naming the file).
+  @ObservationIgnored var linkTextRead: Task<Void, Never>?
+  /// Tidy Downloads looked at it already (the engine may report the end more than once).
+  @ObservationIgnored var tidyAsked = false
+  /// Opened in a Dew page (a PDF): the file keeps its name, so that page can load it again.
+  @ObservationIgnored var openedInDew = false
+  /// Where the file is when Dew moved it (a rename, an undo); the engine keeps reporting where it finished.
+  @ObservationIgnored private var movedTo: URL?
   @ObservationIgnored weak var item: (any DownloadItem)?
   init(item: any DownloadItem) {
     id = item.id
     filename = item.suggestedFilename
+    source = DownloadSource(originalName: item.suggestedFilename)
     self.item = item
     update(from: item)
   }
   func update(from item: any DownloadItem) {
-    destination = item.destination
+    destination = movedTo ?? item.destination
     received = item.receivedBytes
     total = item.totalBytes
     state = item.state
     danger = item.danger
+    if danger != .none { wasFlagged = true }
+  }
+  /// Dew renamed the file (`tidied` set or cleared by the caller).
+  func moved(to url: URL) {
+    movedTo = url
+    destination = url
+    filename = url.lastPathComponent
   }
   var progress: Double { total > 0 ? Double(received) / Double(total) : 0 }
   var isActive: Bool { state == .inProgress || state == .paused }
@@ -212,6 +237,7 @@ final class DownloadsModel {
     return e
   }
   func entry(for item: any DownloadItem) -> DownloadEntry? { entries.first { $0.id == item.id } }
+  func entry(id: Int) -> DownloadEntry? { entries.first { $0.id == id } }
   func clearInactive() { entries.removeAll { !$0.isActive } }
 }
 
@@ -612,7 +638,22 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func downloadStarted(_ item: any DownloadItem) {
-    app.downloads.start(item)
+    let entry = app.downloads.start(item)
+    // Tidy Downloads names the file from its page as it is now (the page may move on before the file is complete). A
+    // download no page is known for counts as private: nothing of it goes to Dew Agent.
+    if let (tab, off) = item.originatingBrowser.flatMap(app.runtime.downloadSource) {
+      entry.dewAgentIsOff = off
+      // A page that is the download itself (a new page that turned into it) says nothing more than the file's name.
+      if tab.url != item.url {
+        entry.source.pageTitle = tab.title
+        entry.source.pageURL = tab.url
+      }
+      // The link or button a person clicked on that page just before: read in Dew's isolated world, only after a real
+      // click on the page's view in the last 10 s (a download a script or redirect starts after that click still gets
+      // its text; one with no click gets none), only while Rename downloads is on.
+      // A clear name isn't renamed: the page isn't read at all.
+      if !off { AppExtras.downloadRename?.downloadStarted(entry, item: item, from: tab, in: app) }
+    }
     app.toasts.post(Toast(id: "download.\(item.id)", title: "Downloading…", text: item.suggestedFilename, icon: "arrow.down.circle.fill",
                           iconColorRole: .accent, sticky: true, showsDismissButton: true, progress: 0))
   }
@@ -635,17 +676,15 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     case .completed:
       app.toasts.dismiss(id: id)
       let isPDF = item.mimeType == "application/pdf" || item.suggestedFilename.lowercased().hasSuffix(".pdf")
-      let dest = item.destination
-      app.toasts.post(Toast(id: id + ".done", title: "Download complete!", text: item.suggestedFilename, icon: "arrow.down.circle.fill",
+      app.toasts.post(Toast(id: id + ".done", title: "Download complete!", text: entry.filename, icon: "arrow.down.circle.fill",
                             iconColorRole: .success,
-                            action: Toast.Action(title: isPDF ? "Open PDF" : "Show in Finder") { [weak app] in
-        guard let dest else { return }
-        if isPDF, let app, let ws = app.currentWorkspace {
-          app.actions.createTab(in: ws, url: dest, switchToTab: true, parent: ws.primaryTab)
-        } else {
-          NSWorkspace.shared.activateFileViewerSelecting([dest])
-        }
+                            action: Toast.Action(title: isPDF ? "Open PDF" : "Show in Finder") { [weak self, weak entry] in
+        if let entry { self?.openOrShow(entry, isPDF: isPDF) }
       }))
+      if !entry.tidyAsked {
+        entry.tidyAsked = true
+        AppExtras.downloadRename?.downloadFinished(entry, in: app)
+      }
     case .failed, .cancelled:
       app.toasts.dismiss(id: id)
       app.toasts.dismiss(id: id + ".danger")
@@ -653,6 +692,52 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: item.suggestedFilename, icon: "rays", iconColorRole: .failure))
       }
     }
+  }
+
+  /// A finished download's file, where it is now: a PDF opens in a page of the current workspace (and keeps its name from
+  /// then on), anything else shows in Finder.
+  func openOrShow(_ entry: DownloadEntry, isPDF: Bool) {
+    guard let destination = entry.destination else { return }
+    if isPDF, let ws = app.currentWorkspace {
+      entry.openedInDew = true
+      app.actions.createTab(in: ws, url: destination, switchToTab: true, parent: ws.primaryTab)
+    } else {
+      NSWorkspace.shared.activateFileViewerSelecting([destination])
+    }
+  }
+
+  // MARK: Tidy Downloads
+
+  // MARK: Tidy Downloads (`DownloadExtras`)
+
+  /// The renamed download's toast: in place of "Download complete!" when it's still up.
+  func showTidied(_ entry: DownloadEntry) {
+    guard let rename = entry.tidied else { return }
+    let id = "download.\(entry.id)"
+    let isPDF = rename.renamed.pathExtension.lowercased() == "pdf"
+    app.toasts.dismiss(id: id + ".done")
+    app.toasts.post(Toast(id: id + ".tidied", title: "Download renamed", text: entry.filename, struckText: rename.original.lastPathComponent,
+                          icon: "arrow.down.circle.fill", iconColorRole: .success, showsDismissButton: true,
+                          action: Toast.Action(title: "Undo", plain: true) { [weak self, weak entry] in
+                            if let entry { self?.undoTidy(entry) }
+                          },
+                          secondaryAction: Toast.Action(title: isPDF ? "Open PDF" : "Show in Finder") { [weak self, weak entry] in
+                            if let entry { self?.openOrShow(entry, isPDF: isPDF) }
+                          }))
+  }
+
+  /// Undo on the renamed download's toast or row: the file gets its first name back.
+  func undoTidy(_ entry: DownloadEntry) {
+    guard let rename = entry.tidied, let downloads = AppExtras.downloadRename, downloads.renames(in: app) else { return }
+    app.toasts.dismiss(id: "download.\(entry.id).tidied")
+    guard let url = downloads.undoRename(rename, in: app) else {
+      entry.tidied = nil
+      app.toasts.post(Toast(title: "Can’t undo the rename", text: "\(rename.renamed.lastPathComponent) has moved.", icon: "exclamationmark.triangle.fill",
+                            iconColorRole: .failure))
+      return
+    }
+    entry.tidied = nil
+    entry.moved(to: url)
   }
 
   /// Keep on a flagged download (its warning toast or downloads row). Applied at once, warning toast included.

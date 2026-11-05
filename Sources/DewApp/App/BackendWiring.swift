@@ -103,6 +103,8 @@ extension AppDelegate {
       }
       return true
     }
+    // Dew Agent's features on this backend (rewording, Rename downloads, the chat, Tidy) and billing's pages.
+    AppExtras.backendWiring?.backendWired(backend, app: app, env: env)
     app.runtime.profilePhoto = (isAvailable: { [weak backend] in backend?.account.isSignedIn == true },
                                 set: { [weak backend] url in Task { await backend?.setProfilePhoto(url) } })
     // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.

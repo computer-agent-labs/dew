@@ -549,6 +549,14 @@ public final class TabRuntime {
 
   public func popupSource(of popup: any BrowserHandle) -> BrowserTab? { popups[registeredID(of: popup)].flatMap(findTab) }
 
+  /// The page a download came from: the one whose browser started it (a popup's: the page that opened it), and whether
+  /// Dew Agent is off for it (a private page or popup). Nil when no page has that browser.
+  public func downloadSource(_ browser: BrowserID) -> (tab: BrowserTab, dewAgentIsOff: Bool)? {
+    if let tab = tabIDByBrowser[browser].flatMap(findTab) { return (tab, dewAgentIsOff(on: tab)) }
+    if let tab = popups[browser].flatMap(findTab) { return (tab, dewAgentIsOff(on: tab) || popupHandles[browser]?.profile.isIncognito == true) }
+    return nil
+  }
+
   /// The popup browser presented for `tab` (clicking the source tab re-presents it).
   public func popupHandle(for tab: BrowserTab) -> (any BrowserHandle)? {
     tab.liveState.popupBrowserID.flatMap { popupHandles[$0] }

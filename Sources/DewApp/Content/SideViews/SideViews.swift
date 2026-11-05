@@ -81,7 +81,8 @@ struct SplitScreenHomeView: View {
 }
 
 /// Downloads side view: file icon, name
-/// (strike-through if cancelled), relative time, Open/Show, hover-to-cancel, 3 pt progress.
+/// (strike-through if cancelled), relative time (a name Dew Agent gave: the first one, struck through, and Undo),
+/// Open/Show, hover-to-cancel, 3 pt progress.
 struct DownloadsSideView: View {
   @Environment(AppState.self) private var app
 
@@ -161,6 +162,15 @@ private struct DownloadRow: View {
             Text(entry.danger == .uncommon ? "Not commonly downloaded" : "May be harmful")
               .foregroundStyle(Color.alert)
               .lineLimit(1)
+          } else if let tidied = entry.tidied {
+            // Tidy Downloads: the name it came with, struck through (Arc's "Download renamed to:" card).
+            Text(tidied.original.lastPathComponent)
+              .strikethrough()
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+              .help("Renamed by Dew Agent from \(tidied.original.lastPathComponent)")
+              .accessibilityIdentifier("sideView.downloads.originalName")
           } else {
             Text(RelativeTimeCopy.string(for: entry.startedAt))
               .foregroundStyle(.secondary)
@@ -171,6 +181,14 @@ private struct DownloadRow: View {
         Spacer(minLength: 0)
 
         if entry.state == .completed {
+          if entry.tidied != nil {
+            Button("Undo") { app.effects.undoTidy(entry) }
+              .buttonStyle(.plain)
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(Color.secondary)
+              .help("Give the file its first name back")
+              .accessibilityIdentifier("sideView.downloads.undoRename")
+          }
           Button(isPDF ? "Open" : "Show", action: openOrShow)
             .buttonStyle(.plain)
             .font(.system(size: 12, weight: .medium))
@@ -210,12 +228,5 @@ private struct DownloadRow: View {
     .accessibilityIdentifier("sideView.downloads.row")
   }
 
-  private func openOrShow() {
-    guard let destination = entry.destination else { return }
-    if isPDF, let workspace = app.currentWorkspace {
-      app.actions.createTab(in: workspace, url: destination, switchToTab: true, parent: workspace.primaryTab)
-    } else {
-      NSWorkspace.shared.activateFileViewerSelecting([destination])
-    }
-  }
+  private func openOrShow() { app.effects.openOrShow(entry, isPDF: isPDF) }
 }

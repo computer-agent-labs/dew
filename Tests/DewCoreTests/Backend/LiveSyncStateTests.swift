@@ -46,6 +46,7 @@ final class LiveSyncStateTests: XCTestCase {
     mac.preferences.colorScheme = .dark
     mac.preferences.prefer60FPS = false
     mac.backend.dewAgentSettings.magicRename = false
+    mac.backend.dewAgentSettings.tidyDownloads = false
     let visit = Date(timeIntervalSince1970: mac.clock - 3600)
     _ = try await mac.history.recordVisit(.init(url: URL(string: "https://example.com/root")!, title: "Root", visitTime: visit))
     _ = try await mac.history.recordVisit(.init(url: URL(string: "https://old.example")!, title: "Old",
@@ -85,6 +86,7 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.preferences.colorScheme, .dark)
     XCTAssertTrue(b.preferences.prefer60FPS, "120 FPS is this Mac's own")
     XCTAssertFalse(b.backend.dewAgentSettings.magicRename)
+    XCTAssertFalse(b.backend.dewAgentSettings.tidyDownloads, "Rename downloads goes with the account")
     let visits = try await b.history.visits(for: URL(string: "https://example.com/root")!)
     XCTAssertEqual(visits.count, 1)
     let old = try await b.history.visits(for: URL(string: "https://old.example")!)

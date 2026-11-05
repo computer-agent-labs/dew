@@ -433,16 +433,17 @@ final class OnboardingSystem {
 
   var extensionDefaults: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
 
-  /// Dew Agent renaming pages and previewing links (Preferences › Dew Agent): on when both are.
+  /// Dew Agent renaming pages and downloads and previewing links (Preferences › Dew Agent): on when all are.
   var aiOn: Bool {
     guard let dewAgent = env.backend?.dewAgentSettings else { return true }
-    return dewAgent.magicRename && dewAgent.magicPreviews
+    return dewAgent.magicRename && dewAgent.magicPreviews && dewAgent.tidyDownloads
   }
 
   func setAI(_ on: Bool) {
     guard let dewAgent = env.backend?.dewAgentSettings else { return }
     dewAgent.magicRename = on
     dewAgent.magicPreviews = on
+    dewAgent.tidyDownloads = on
   }
 
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }

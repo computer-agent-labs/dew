@@ -518,6 +518,7 @@ public struct LiveSyncApplier {
         if let v = f["model"]?.string, v != a.modelID { a.modelID = v }
         if let v = f["magicRename"]?.bool, v != a.magicRename { a.magicRename = v }
         if let v = f["magicPreviews"]?.bool, v != a.magicPreviews { a.magicPreviews = v }
+        if let v = f["tidyDownloads"]?.bool, v != a.tidyDownloads { a.tidyDownloads = v }
         summary.changed += 1
       }
     }

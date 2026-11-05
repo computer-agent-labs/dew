@@ -33,6 +33,8 @@ public struct Toast: Identifiable, Sendable {
   public let id: String
   public var title: String
   public var text: String
+  /// A line under `text`, struck through: what a name was before ("Download renamed": the file's old name).
+  public var struckText: String?
   /// SF Symbol name.
   public var icon: String
   public var iconColorRole: IconColorRole
@@ -55,6 +57,7 @@ public struct Toast: Identifiable, Sendable {
     id: String = UUID().uuidString,
     title: String,
     text: String = "",
+    struckText: String? = nil,
     icon: String = Toast.defaultIcon,
     iconColorRole: IconColorRole = .accent,
     sticky: Bool = false,
@@ -68,6 +71,7 @@ public struct Toast: Identifiable, Sendable {
     self.id = id
     self.title = title
     self.text = text
+    self.struckText = struckText
     self.icon = icon
     self.iconColorRole = iconColorRole
     self.sticky = sticky
