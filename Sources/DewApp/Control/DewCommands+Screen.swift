@@ -18,7 +18,7 @@ extension DewCommands {
       try await requireAgentAccess(to: summary)
       image = try await pageImage(summary, full: args.has("full"))
       what = "page \(Self.shortID(summary.id))"
-      // The agent's pointer is Dew's, over the page: only on request.
+      // The agent's pointer and what agents point out are Dew's, over the page: only on request.
       if args.has("cursor") {
         let marked = await drawAgentMarks(on: summary, image)
         image = marked.image
@@ -496,6 +496,12 @@ extension DewCommands {
        let drawn = AgentCursorDrawing.draw(cursor, colour: cursor.colour?.color ?? .controlAccentColor, on: image) {
       image = drawn
       drew.append("the agent's pointer")
+    }
+    if let app = delegate?.appState, let view = (try? await browser(summary))?.view,
+       let drawn = AgentPointDrawing.draw(summary.id, viewSize: view.bounds.size, palette: app.palette,
+                                          scheme: view.effectiveAppearance.isDark ? .dark : .light, on: image) {
+      image = drawn
+      drew.append("what's pointed out")
     }
     return (image, drew)
   }

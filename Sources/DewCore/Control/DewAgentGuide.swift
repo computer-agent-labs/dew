@@ -84,6 +84,9 @@ public enum DewAgentGuide {
     var sessions: Bool
     /// `dialog ask`: a page's permission goes to the person.
     var askPrompts: Bool
+    /// `point`, and `ask-human --point`: showing the person where on the page.
+    var point: Bool
+    var askPoint: Bool
 
     init(_ commands: [DewCommandInfo]) {
       let names = Set(commands.map(\.name))
@@ -93,6 +96,8 @@ public enum DewAgentGuide {
       askHuman = names.contains("ask-human")
       sessions = names.contains("session")
       askPrompts = commands.first { $0.name == "dialog" }?.usage.contains("ask") ?? false
+      point = names.contains("point")
+      askPoint = commands.first { $0.name == "ask-human" }?.options.contains { $0.name == "point" } ?? false
     }
   }
 
@@ -113,8 +118,12 @@ public enum DewAgentGuide {
     var person = "Exit 5 means Dew is signed out or in its setup: ask the person to finish it in Dew."
     if features.askHuman {
       person += " When a page needs them (a sign-in, a code, a CAPTCHA, a choice), `dew ask-human` asks them in Dew and waits for their answer (`dew ask-human --help`)."
+      if features.askPoint { person += " Add `--point <target>` to show them where (the CAPTCHA, the field)." }
     } else {
       person += " When a page needs them (a sign-in, a code, a CAPTCHA), ask them in your chat, and carry on once they say it's done."
+    }
+    if features.point {
+      person += " `dew point <target> \"label\"` points something out to them on the page (a box, a note, an arrow: `dew point --help`)."
     }
     if catalogue.exitStatuses["7"] != nil {
       person += " The first time you read or act on a site, or use its tools, Dew asks the person whether you may: exit 7 means they said no (don't retry; ask them in your chat), exit 8 that they haven't answered yet (ask them to answer Dew's question, then try again)."

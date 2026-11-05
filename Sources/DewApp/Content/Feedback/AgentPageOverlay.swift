@@ -28,6 +28,7 @@ struct AgentPageOverlay: View {
         if let mark, question == nil || notice != nil, presence.markersHidden == 0, !labelOnEdge {
           AgentMarkerLabel(tab: tab, mark: mark, colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent))
             .e2eFrame("agent.marker.page.\(tab.id.uuidString)")
+            .keepsAgentDrawingClear(tab.id, "marker")
             .transition(.opacity.combined(with: .offset(y: -4)))
         }
       }
@@ -35,8 +36,9 @@ struct AgentPageOverlay: View {
       .padding(.horizontal, 10)
       .frame(maxWidth: .infinity, alignment: .leading)
       if let question, notice == nil {
-        AgentQuestionBanner(question: question)
+        AgentQuestionBanner(question: question, pointsOut: presence.pointedQuestions.contains(question.id))
           .id(question.id)
+          .keepsAgentDrawingClear(tab.id, "question")
           .padding(.top, topInset + 12)
           .padding(.horizontal, 16)
           .transition(.opacity.combined(with: .move(edge: .top)))
@@ -281,6 +283,8 @@ struct AgentMarkerLabel: View {
 /// Skip answers the agent as "Can't" (`dew ask-human`'s exit 11).
 struct AgentQuestionBanner: View {
   let question: AgentPresence.Question
+  /// It was asked with `--point`: the place is marked on the page (drawn, not something VoiceOver reads).
+  var pointsOut = false
   @State private var reply = ""
   @Environment(Palette.self) private var palette
 
@@ -306,6 +310,7 @@ struct AgentQuestionBanner: View {
                  announcement: "\(question.label) needs you: \(question.message)", buttons: buttons)
       .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
       .accessibilityIdentifier("agent.question")
+      .accessibilityHint(pointsOut ? "\(question.label) marked the place on the page" : "")
       .e2eFrame("agent.question")
   }
 
@@ -320,5 +325,15 @@ extension AgentPresence {
   static func colour(of key: AgentCallerKey?, _ colour: AgentColour?, else fallback: Color) -> Color {
     if key == .agent(DewCaller.processKey(.dewAgent)) { return .dewAgent }
     return colour.map { Color(nsColor: $0.color) } ?? fallback
+  }
+}
+
+extension View {
+  /// Dew's own thing over a page, which what agents draw there keeps off (`AgentPresence.keepClear`, `AgentPointOverlay`).
+  func keepsAgentDrawingClear(_ tabID: UUID, _ name: String) -> some View {
+    onGeometryChange(for: CGRect.self) { $0.frame(in: .named(AgentPointOverlay.cardSpace)) } action: { frame in
+      AgentPresence.shared.keepClear[tabID, default: [:]][name] = frame
+    }
+    .onDisappear { AgentPresence.shared.keepClear[tabID]?[name] = nil }
   }
 }

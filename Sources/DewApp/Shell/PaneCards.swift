@@ -801,6 +801,10 @@ struct PaneContent: View {
       if tab.liveState.isFinding {
         FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
       }
+      // What an agent points out to the person (`dew point`), under its pointer, over the page view's frame.
+      AgentPointOverlay(tab: tab, origin: contentFrame.origin)
+        .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+        .offset(x: contentFrame.minX, y: contentFrame.minY)
       // The agent's pointer and the box round what it's about to act on, over the page view's frame (not in the page).
       AgentCursorOverlay(tab: tab)
         .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
@@ -815,6 +819,8 @@ struct PaneContent: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    // Where the agent's marker and a question's banner are, for what agents point out (`AgentPointOverlay`).
+    .coordinateSpace(.named(AgentPointOverlay.cardSpace))
   }
 }
 

@@ -1,0 +1,74 @@
+import AppKit
+import DewCore
+
+/// What agents point out to the person on pages (`dew point`, `dew ask-human --point`), drawn by `AgentPointOverlay` in
+/// Dew's layer over the page. Which ones are up and until when is
+/// `AgentPointingBook`'s; where each is on the page comes from the page (`DewCommands+Point`), in its CSS pixels, so the
+/// overlay places it at whatever size and zoom the view has when it draws.
+extension AgentPresence {
+  struct Pointing: Equatable, Sendable {
+    var style: AgentPointing.Style
+    /// The tag's label, or the note.
+    var text: String?
+    /// Who drew it, in the session's colour.
+    var agent: String
+    var colour: AgentColour?
+    /// The element's (or area's) box in the top document's CSS pixels; nil while it isn't on the page (removed, hidden).
+    var rect: CGRect?
+    /// The page's viewport then (`AgentCursorGeometry.PageFacts` without a rect).
+    var innerWidth: Double
+    var visualScale: Double = 1
+    var visualOffset: CGPoint = .zero
+    /// Where the note goes, CSS pixels in the viewport (`--at`); nil: Dew places it.
+    var noteAt: CGPoint?
+    /// From a question's banner (`ask-human --point`): an arrow from it.
+    var fromQuestion = false
+    /// Its id is taken while the page is asked where it is (`DewCommands.place`): nothing to draw or list yet.
+    var pending = false
+
+    var facts: AgentCursorGeometry.PageFacts {
+      AgentCursorGeometry.PageFacts(rect: rect, point: nil, innerWidth: innerWidth, visualScale: visualScale, visualOffset: visualOffset)
+    }
+  }
+
+  typealias PointingBook = AgentPointingBook<AgentCallerKey, Pointing>
+
+  /// What's up on a page, oldest first.
+  func pointings(on tabID: UUID) -> [PointingBook.Entry] { pointingBook.entries(on: tabID) }
+
+  func changePointings(_ change: (inout PointingBook) -> Void) {
+    var book = pointingBook
+    change(&book)
+    guard book != pointingBook else { return }
+    let before = Set(pointingBook.pages.keys)
+    pointingBook = book
+    // Apart from the book, which changes with every move: a question's banner reads only this.
+    let questions = Set(book.pages.values.joined().compactMap(\.question))
+    if questions != pointedQuestions { pointedQuestions = questions }
+    keepPointingClockGoing()
+    // A page with none left stops being watched.
+    for page in before.subtracting(book.pages.keys) { pointingsEnded?(page) }
+  }
+
+  /// The page moved them (scrolled, zoomed, laid out again): their boxes now, by id.
+  func pointingsMoved(on tabID: UUID, rects: [String: CGRect?], innerWidth: Double, visualScale: Double, visualOffset: CGPoint) {
+    changePointings { book in
+      for (id, rect) in rects {
+        book.update(id, on: tabID) {
+          $0.rect = rect; $0.innerWidth = innerWidth; $0.visualScale = visualScale; $0.visualOffset = visualOffset
+        }
+      }
+    }
+  }
+
+  /// Takes them down as their time comes.
+  private func keepPointingClockGoing() {
+    pointingClock?.cancel()
+    guard let next = pointingBook.nextExpiry else { pointingClock = nil; return }
+    pointingClock = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(max(0.05, next.timeIntervalSinceNow)))
+      guard !Task.isCancelled, let self else { return }
+      self.changePointings { $0.expire(now: Date()) }
+    }
+  }
+}

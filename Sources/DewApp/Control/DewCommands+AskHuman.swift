@@ -12,7 +12,7 @@ extension DewCommands {
   func askHuman(_ args: DewArguments) async throws -> Output {
     try requireBrowser()
     guard let message = args.rest(from: 0)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
-      throw Failure("usage: dew ask-human \"MESSAGE\" [--tab <page>] [--reply] [--timeout s]", code: 2)
+      throw Failure("usage: dew ask-human \"MESSAGE\" [--point <target>] [--tab <page>] [--reply] [--timeout s]", code: 2)
     }
     let summary = try tab(args[option: "tab"])
     if presence.question(on: summary.id) != nil {
@@ -21,8 +21,18 @@ extension DewCommands {
     let timeout = try timeout(args, default: 600)
     let caller = DewCaller.current ?? DewCaller(command: "ask-human", sessionID: nil, identity: nil)
     let page = summary.overriddenTitle ?? summary.title
+    // Where on the page: brought into view and shown, with an arrow from the banner, until the person answers.
     let questionID = UUID()
+    if let target = args[option: "point"] {
+      try await requireAgentAccess(to: summary)
+      let spec = AgentPresence.Pointing(style: .box, text: nil, agent: Self.author(caller), colour: caller.colour, rect: nil, innerWidth: 1,
+                                        fromQuestion: true)
+      _ = try await place(target, spec, id: "ask", page: summary, browser: try await browser(summary), key: caller.key, life: nil,
+                          question: questionID, scroll: true)
+    }
     let answer = await putToPerson(summary, message: message, allowsReply: args.has("reply"), questionID: questionID, timeout: timeout)
+    // Not answered (busy, timed out, taken back): it goes with the question all the same.
+    presence.changePointings { $0.answered(questionID) }
     let reply: (String?) -> Any = { orNull($0.flatMap { $0.isEmpty ? nil : $0 }) }
     switch answer {
     case .done(let text):

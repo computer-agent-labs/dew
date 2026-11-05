@@ -323,9 +323,9 @@ extension UISuites {
     var env: [String: String] { short.isEmpty ? [:] : ["DEW_SESSION": short] }
   }
 
-  /// An agent's page (agent/cursor.html), the one in front of the person, so what it shows is in their window: its
-  /// session's, in a build with sessions (Dew's own); else the agent's own, by its process.
-  @MainActor func cursorPage(_ ctx: E2EContext, _ name: String) async throws -> CursorPage {
+  /// An agent's page (agent/cursor.html, or `fixture`), the one in front of the person, so what it shows is in their
+  /// window: its session's, in a build with sessions (Dew's own); else the agent's own, by its process.
+  @MainActor func cursorPage(_ ctx: E2EContext, _ name: String, fixture: String = "/agent/cursor.html") async throws -> CursorPage {
     let (d, w) = try await ctx.shell()
     let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
     let app = try ctx.unwrap(delegate.appState, "app state")
@@ -345,11 +345,13 @@ extension UISuites {
         _ = await dew(["session", "end", short], [:])
       }
     }
-    let opened = await dew(["open", try ctx.fixture("/agent/cursor.html").absoluteString, "--wait", "--timeout", "15"], [:])
+    let opened = await dew(["open", try ctx.fixture(fixture).absoluteString, "--wait", "--timeout", "15"], [:])
     let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page")
     let tab = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: id)!), "its tab")
-    try await ctx.waitUntil("the frames loaded", timeout: 10) {
-      await dew(["js", "!!document.querySelector('#same').contentDocument?.querySelector('#inner')", "--tab", id], [:]).json as? Bool == true
+    if fixture == "/agent/cursor.html" {
+      try await ctx.waitUntil("the frames loaded", timeout: 10) {
+        await dew(["js", "!!document.querySelector('#same').contentDocument?.querySelector('#inner')", "--tab", id], [:]).json as? Bool == true
+      }
     }
     let view = try ctx.unwrap(app.runtime.browser(for: tab)?.view, "the page's view")
     try ctx.require(view.window === w, "the page is in the person's window")

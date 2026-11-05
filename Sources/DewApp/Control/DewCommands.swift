@@ -630,13 +630,17 @@ extension DewCommands {
             summary: "A page's requests (method, URL, status, type, size, time) written to a file in $TMPDIR/dew/ (--har: a HAR): prints its path and a summary. Cookies, credentials and tokens are left out.") { dew, args in try await dew.network(args) },
     // Screen and the app's own UI (DewCommands+Screen.swift)
     Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full] [--cursor]",
-            summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it). Neither shows the agent's pointer over the page; --cursor draws it into a page's (where it last acted).") { dew, args in try await dew.screenshot(args) },
+            summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it). Neither shows the agent's pointer or what's pointed out over the page; --cursor draws them into a page's.") { dew, args in try await dew.screenshot(args) },
     Command(name: "ui", usage: uiUsage,
             summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it. With Dew in the background a click on a menu lists its items instead of opening it; pick runs one.") { dew, args in try await dew.asAgentInput { try await dew.ui(args) } },
     Command(name: "modal", usage: "modal [close]", summary: "What's open over the window (command bar, Settings, an alert), or closes it.") { dew, args in try dew.modal(args) },
-    Command(name: "ask-human", usage: "ask-human <message> [--tab <page>] [--reply] [--timeout s]",
-            summary: "Asks the person to do a step on a page (sign in, 2FA…): a banner with Done and Can't; waits for the answer (exit 0, 11 can't, 6 timeout).") { dew, args in
+    Command(name: "ask-human", usage: "ask-human <message> [--point <@n | css | text=… | x,y | x,y,w,h>] [--tab <page>] [--reply] [--timeout s]",
+            summary: "Asks the person to do a step on a page (sign in, 2FA, a CAPTCHA…): a banner with Done and Can't; --point shows them where. Waits for the answer (exit 0, 11 can't, 6 timeout).") { dew, args in
       try await dew.askHuman(args)
+    },
+    Command(name: "point", usage: "point <@n | css | text=… | x,y | x,y,w,h> [\"label\" | --note \"text\" [--arrow] [--at x,y]] [--id name] [--for s] [--tab <page>] | point --clear [id] | point",
+            summary: "Points something out to the person: a box with a short label, a note beside it, or a note with an arrow, drawn by Dew over the page (not in it). Goes after --for (120 s), on a new page, or with --clear; no args lists them.") { dew, args in
+      try await dew.pointOut(args)
     },
     Command(name: "focus", usage: "focus", summary: "Brings Dew to the front.") { dew, _ in
       try dew.delegate?.services?.windows.showActiveWindow() ?? { throw Failure("no window") }()

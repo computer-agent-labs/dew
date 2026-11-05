@@ -10,13 +10,24 @@ extension DewCommands {
 
   /// Runs `script` in Dew's isolated world in the page's main frame; the result, decoded from JSON (nil for undefined).
   func evaluateInDewWorld(_ browser: any BrowserHandle, _ script: String) async throws -> Any? {
+    try await evaluate(browser, script, inContext: try await dewWorld(browser))
+  }
+
+  /// The execution context of Dew's world in the page's top document, noted as Dew's (`DewWorldContexts`): a `dew cdp`
+  /// client can't run anything in it.
+  func dewWorld(_ browser: any BrowserHandle) async throws -> Int {
     let tree = Self.object(try await browser.devToolsMethod("Page.getFrameTree", params: [:]))
     guard let frame = ((tree["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String else {
       throw Failure("the page has no document yet")
     }
     // The same world each time (DevTools keeps one per name and frame); a new document gets a fresh context in it.
-    let world = Self.object(try await browser.devToolsMethod("Page.createIsolatedWorld", params: ["frameId": frame, "worldName": "dew"]))
+    let world = Self.object(try await browser.devToolsMethod("Page.createIsolatedWorld", params: ["frameId": frame, "worldName": ScopedCDPPolicy.dewWorld]))
     guard let context = (world["executionContextId"] as? NSNumber)?.intValue else { throw Failure("the page has no document yet") }
+    DewWorldContexts.shared.note(context, in: browser)
+    return context
+  }
+
+  func evaluate(_ browser: any BrowserHandle, _ script: String, inContext context: Int) async throws -> Any? {
     let answer = Self.object(try await browser.devToolsMethod("Runtime.evaluate", params: [
       "expression": script, "contextId": context, "returnByValue": true, "awaitPromise": true,
     ]))

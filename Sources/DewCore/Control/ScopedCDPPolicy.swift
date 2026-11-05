@@ -65,6 +65,92 @@ public enum ScopedCDPPolicy {
   /// The refusal's words: "not available through Dew's workspace endpoint: <why>".
   public static func refusal(_ why: String) -> String { "not available through Dew's workspace endpoint: \(why)" }
 
+  // MARK: Dew's own world
+
+  /// The isolated world Dew's own scripts run in (`DewCommands.dewWorld`): refs, and the watcher that tells Dew where what
+  /// agents point out is (`dew point`). A client running code there could move any agent's boxes, so it can't name the
+  /// world (`pageCommand`) or one of its contexts (`reachesDewsWorld`).
+  public static let dewWorld = "dew"
+  /// Dew Agent's Tidy Downloads reads the clicked link's text in a world of its own (`DewAgentTidyDownloads.readClickedText`).
+  public static let tidyWorld = "dew-tidy"
+
+  /// Whether a world by this name is Dew's: "dew" and any "dew-…".
+  public static func isDewsWorld(_ name: String?) -> Bool {
+    guard let name else { return false }
+    return name == dewWorld || name.hasPrefix(dewWorld + "-")
+  }
+
+  /// The commands that run in, or hand out objects from, a context they name, and the parameters that name it: a number
+  /// (per page) and, for some, a unique id.
+  static let contextParameters: [String: (id: String, unique: String?)] = [
+    "Runtime.evaluate": ("contextId", "uniqueContextId"),
+    "Runtime.callFunctionOn": ("executionContextId", "uniqueContextId"),
+    "Runtime.compileScript": ("executionContextId", nil),
+    "Runtime.runScript": ("executionContextId", nil),
+    "Runtime.globalLexicalScopeNames": ("executionContextId", nil),
+    "Runtime.addBinding": ("executionContextId", nil),
+    "DOM.resolveNode": ("executionContextId", nil),
+  ]
+
+  /// Whether a page command names one of Dew's world's contexts (`ids`, `uniqueIDs`: what the page said of them,
+  /// `dewWorldContext(created:)`, and what Dew knows of its own), or hands over an object that lives in one (it runs
+  /// there: `Runtime.callFunctionOn` on an object, `objectContexts`). An object id that isn't V8's exact form is refused
+  /// too: V8 reads its parts loosely (spaces, signs), so one Dew can't read could still be Dew's.
+  public static func reachesDewsWorld(_ method: String, params: [String: Any], ids: Set<Int>, uniqueIDs: Set<String>) -> Bool {
+    guard let objects = objectContexts(params) else { return true }
+    if !objects.isDisjoint(with: ids) { return true }
+    guard let names = contextParameters[method] else { return false }
+    if let id = (params[names.id] as? NSNumber)?.intValue, ids.contains(id) { return true }
+    if let unique = names.unique.flatMap({ params[$0] as? String }), uniqueIDs.contains(unique) { return true }
+    return false
+  }
+
+  /// The contexts of the objects a command hands over (`objectId`, `prototypeObjectId`, `promiseObjectId`,
+  /// `errorObjectId`, and `callFunctionOn`'s arguments): V8's ids say which (`<isolate>.<context>.<n>`). Nil when one of
+  /// them isn't in that exact form. An object from a page's own world, as `DOM.resolveNode` gives, is the client's to use.
+  public static func objectContexts(_ params: [String: Any]) -> Set<Int>? {
+    var values = ["objectId", "prototypeObjectId", "promiseObjectId", "errorObjectId"].compactMap { params[$0] }
+    values += (params["arguments"] as? [[String: Any]] ?? []).compactMap { $0["objectId"] }
+    var contexts: Set<Int> = []
+    for value in values {
+      guard let text = value as? String, let context = objectContext(text) else { return nil }
+      contexts.insert(context)
+    }
+    return contexts
+  }
+
+  /// `<isolate>.<context>.<n>`, nothing else: an optionally negative number, then two numbers, ASCII digits only.
+  static func objectContext(_ objectID: String) -> Int? {
+    let parts = objectID.split(separator: ".", omittingEmptySubsequences: false)
+    func digits(_ part: Substring) -> Bool { !part.isEmpty && part.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }
+    guard parts.count == 3, digits(parts[0].hasPrefix("-") ? parts[0].dropFirst() : parts[0]), digits(parts[1]), digits(parts[2])
+    else { return nil }
+    return Int(parts[1])
+  }
+
+  /// The context a page command runs in when it names one (`contextParameters`): its number, its unique id, or both;
+  /// nil when it names none (it runs in the page's own).
+  public static func namedContext(_ method: String, params: [String: Any]) -> (id: Int?, unique: String?)? {
+    guard let names = contextParameters[method] else { return nil }
+    let id = (params[names.id] as? NSNumber)?.intValue
+    let unique = names.unique.flatMap { params[$0] as? String }
+    return id == nil && unique == nil ? nil : (id, unique)
+  }
+
+  /// A context the page announced (`Runtime.executionContextCreated`'s params): its id, unique id, and whether it's one of
+  /// Dew's worlds.
+  public static func createdContext(_ params: [String: Any]) -> (id: Int, unique: String?, dews: Bool)? {
+    guard let context = params["context"] as? [String: Any], let id = (context["id"] as? NSNumber)?.intValue else { return nil }
+    return (id, context["uniqueId"] as? String, isDewsWorld(context["name"] as? String))
+  }
+
+  /// A context of Dew's world the page announced (`Runtime.executionContextCreated`'s params): its id and unique id.
+  public static func dewWorldContext(created params: [String: Any]) -> (id: Int, unique: String?)? {
+    guard let context = params["context"] as? [String: Any], isDewsWorld(context["name"] as? String),
+          let id = (context["id"] as? NSNumber)?.intValue else { return nil }
+    return (id, context["uniqueId"] as? String)
+  }
+
   /// A command on a page's session (or a frame's or worker's it attached). `pageURL`: what the page shows now.
   public static func pageCommand(_ method: String, params: [String: Any], pageURL: URL?) -> Verdict {
     let parts = method.split(separator: ".", maxSplits: 1)
@@ -77,9 +163,19 @@ public enum ScopedCDPPolicy {
       return isWebURL(url) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
     case "Page.close", "Page.bringToFront":
       return .handle
+    // An object found in the heap can be one of Dew's world's (`dew point`'s watcher): the client reaches the page's own
+    // through Runtime.
+    case "HeapProfiler.getObjectByHeapObjectId":
+      return .refuse(refusal("an object from the heap can be Dew's own; Runtime reaches the page's"))
     case "Input.dispatchDragEvent":
       let files = (params["data"] as? [String: Any])?["files"] as? [Any] ?? []
       return files.isEmpty ? .forward : .refuse(refusal("dragging files onto a page; use DOM.setFileInputFiles, which asks the person"))
+    // Dew's own world (refs, what agents point out, `dew point`'s binding) is Dew's: a client making one by its name (as
+    // a world or a new document's script's), or giving it a binding, could stand in for it.
+    case "Page.createIsolatedWorld" where isDewsWorld(params["worldName"] as? String),
+         "Page.addScriptToEvaluateOnNewDocument" where isDewsWorld(params["worldName"] as? String),
+         "Runtime.addBinding" where isDewsWorld(params["executionContextName"] as? String):
+      return .refuse(refusal("the \"\(dewWorld)\" worlds are Dew's own; name yours something else"))
     case "Page.setDownloadBehavior":
       return .refuse(refusal("downloads stay the person's, in Dew"))
     case "Network.getAllCookies":

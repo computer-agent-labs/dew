@@ -102,6 +102,18 @@ final class AgentPresence {
   @ObservationIgnored var pageViews: [UUID: WeakView] = [:]
   @ObservationIgnored var pauseWaiters: [UUID: [UUID: PauseWaiter]] = [:]
   @ObservationIgnored lazy var takeoverWatch = AgentTakeoverWatch(presence: self)
+  // MARK: What agents point out (AgentPresence+Pointing.swift)
+
+  var pointingBook = PointingBook()
+  /// The questions with a pointing up (`ask-human --point`): the banner's VoiceOver hint.
+  var pointedQuestions: Set<UUID> = []
+  @ObservationIgnored var pointingClock: Task<Void, Never>?
+  /// A page has none up any more: its watch goes (`DewCommands+Point`).
+  @ObservationIgnored var pointingsEnded: (@MainActor (UUID) -> Void)?
+  /// Where Dew's own things over each page are (its marker, a question's banner): what an agent draws
+  /// keeps off them (`AgentPointOverlay`). In the card's space (`AgentPointOverlay.cardSpace`).
+  var keepClear: [UUID: [String: CGRect]] = [:]
+
   /// Whether a page is still open (not closed, not waiting in undo): set by `DewCommands`.
   @ObservationIgnored var pageIsOpen: (@MainActor (UUID) -> Bool)?
 
@@ -258,6 +270,7 @@ final class AgentPresence {
     for k in keys { for stop in (stoppers[k] ?? [:]).values { stop() } }
     for question in questions.values where keys.contains(question.key) { resolve(question.id, .withdrawn) }
     for (tabID, mark) in marks where keys.contains(mark.key) { marks[tabID] = nil; cursors[tabID] = nil }
+    changePointings { $0.ended(keys) }
     stopTakeovers(of: keys, .stopped)
     if agents[key] == nil { agents[key] = Agent(key: key, label: key.description, colour: nil, lastActive: Date(), running: 0) }
     onChange?()
@@ -287,6 +300,7 @@ final class AgentPresence {
       }
     }
     stopped.remove(key)
+    changePointings { $0.ended([key]) }
     stopTakeovers(of: [key], .sessionEnded)
     onChange?()
   }
@@ -319,6 +333,7 @@ final class AgentPresence {
   func resolve(_ questionID: UUID, _ answer: Answer) {
     guard let (tabID, question) = questions.first(where: { $0.value.id == questionID }) else { return }
     questions[tabID] = nil
+    changePointings { $0.answered(questionID) }
     question.continuation.resume(returning: answer)
     onChange?()
   }

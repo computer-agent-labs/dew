@@ -1,0 +1,255 @@
+import CoreGraphics
+import DewCore
+import XCTest
+
+/// `dew point`'s rules: the text Dew draws for an agent, how long each stays, and where its parts go over the page.
+final class AgentPointingTests: XCTestCase {
+  typealias Book = AgentPointingBook<String, Int>
+  let page = UUID(), other = UUID()
+  let now = Date(timeIntervalSince1970: 1_000)
+
+  // MARK: Text
+
+  func testTextIsOneLinePlainAndCapped() {
+    XCTAssertEqual(try AgentPointing.text("  Solve\nthis\t one ", limit: 40, what: "label").get(), "Solve this one")
+    // Direction overrides and zero-width characters could make it read as something else: they go.
+    XCTAssertEqual(try AgentPointing.text("Pay \u{202E}here\u{202C}\u{200B}", limit: 40, what: "label").get(), "Pay here")
+    XCTAssertEqual(try AgentPointing.text(String(repeating: "a", count: 40), limit: 40, what: "label").get().count, 40)
+    XCTAssertEqual(AgentPointing.text(String(repeating: "a", count: 41), limit: 40, what: "label"),
+                   .failure(AgentPointing.TextProblem(description: "the label is 41 characters: 40 at most")))
+    XCTAssertEqual(AgentPointing.text(" \n ", limit: 40, what: "note"), .failure(AgentPointing.TextProblem(description: "the note is empty")))
+  }
+
+  func testNoWebAddresses() {
+    for text in ["Go to https://example.com", "see www.example.com", "HTTP://X", "evil.com/login", "Sign in at paypal-secure.co",
+                 "evil . com", "evil[.]com", "evil[dot]com", "evil (dot) com", "evil。com", "(go to EVIL.COM.)", "pаypal.com", "192.168.1.1:8080",
+                 "localhost:3000", "bank.xn--p1ai"] {
+      XCTAssertEqual(AgentPointing.text(text, limit: 140, what: "note"),
+                     .failure(AgentPointing.TextProblem(description: "the note can't have a web address in it")), text)
+    }
+    // Words with dots that aren't places: kept.
+    for text in ["Use v1.2 of the form", "e.g. your work email", "It costs $3.50", "Type the code, then press Done.", "U.S. only",
+                 "Sign in here...", "dot your i's", "Sign in. Click Continue", "Done. Next, the code",
+                 "Click the green dot to start", "Tap the dot at the top", "The red dot in the corner", "Press the dot now",
+                 "Dot dot dot"] {
+      XCTAssertNoThrow(try AgentPointing.text(text, limit: 140, what: "note").get(), text)
+    }
+  }
+
+  func testInvisibleCharactersGoButEmojiStayWhole() {
+    // A Hangul filler, a soft hyphen, a word joiner and a tag character: gone.
+    XCTAssertEqual(try AgentPointing.text("Pay\u{3164}\u{00AD}here\u{2060}\u{E0041}", limit: 40, what: "label").get(), "Payhere")
+    XCTAssertEqual(try AgentPointing.text("\u{3164}\u{3164}", limit: 40, what: "label").map { $0 }, .failure(
+      AgentPointing.TextProblem(description: "the label is empty")))
+    // A joined emoji and one with its selector: whole.
+    XCTAssertEqual(try AgentPointing.text("Ask 👩‍💻 ❤️", limit: 40, what: "label").get(), "Ask 👩‍💻 ❤️")
+    // A joiner that joins no emoji: gone.
+    XCTAssertEqual(try AgentPointing.text("a\u{200D}b", limit: 40, what: "label").get(), "ab")
+    // Wide spaces are spaces.
+    XCTAssertEqual(try AgentPointing.text("Solve\u{3000}this", limit: 40, what: "label").get(), "Solve this")
+  }
+
+  func testLifeAndIDs() {
+    XCTAssertEqual(try AgentPointing.life(nil).get(), AgentPointing.defaultLife)
+    XCTAssertEqual(try AgentPointing.life("30").get(), 30)
+    XCTAssertEqual(try AgentPointing.life("600").get(), 600)
+    for bad in ["0", "601", "-5", "soon", "nan", "inf"] { XCTAssertThrowsError(try AgentPointing.life(bad).get(), bad) }
+    XCTAssertTrue(AgentPointing.isUsableID("captcha-1"))
+    XCTAssertFalse(AgentPointing.isUsableID(""))
+    XCTAssertFalse(AgentPointing.isUsableID("a b"))
+    XCTAssertFalse(AgentPointing.isUsableID("é"))
+    XCTAssertFalse(AgentPointing.isUsableID(String(repeating: "x", count: 25)))
+  }
+
+  // MARK: Lifetimes
+
+  func testIDsAreNumberedAndReplaced() throws {
+    var book = Book()
+    XCTAssertEqual(try book.add(1, id: nil, on: page, key: "a", life: 60, now: now).get().id, "1")
+    XCTAssertEqual(try book.add(2, id: nil, on: page, key: "a", life: 60, now: now).get().id, "2")
+    XCTAssertEqual(try book.add(3, id: "captcha", on: page, key: "a", life: 60, now: now).get().id, "captcha")
+    // The same id again replaces it.
+    let again = try book.add(4, id: "captcha", on: page, key: "a", life: 60, now: now).get()
+    XCTAssertEqual(again.replaced?.item, 3)
+    XCTAssertEqual(book.entries(on: page).map(\.item), [1, 2, 4])
+    // A gap is filled first.
+    book.clear("1", on: page, keys: ["a"])
+    XCTAssertEqual(try book.add(5, id: nil, on: page, key: "a", life: 60, now: now).get().id, "1")
+    // Each page numbers its own.
+    XCTAssertEqual(try book.add(6, id: nil, on: other, key: "a", life: 60, now: now).get().id, "1")
+  }
+
+  func testAnotherAgentsIDAndTheCap() {
+    var book = Book()
+    _ = book.add(1, id: "x", on: page, key: "a", life: 60, now: now)
+    XCTAssertEqual(book.add(2, id: "x", on: page, key: "b", life: 60, now: now).map { $0.id }, .failure(.notYours))
+    for n in 2...AgentPointing.perPage { _ = book.add(n, id: nil, on: page, key: "a", life: 60, now: now) }
+    XCTAssertEqual(book.entries(on: page).count, AgentPointing.perPage)
+    XCTAssertEqual(book.add(99, id: nil, on: page, key: "a", life: 60, now: now).map { $0.id }, .failure(.full))
+    // Replacing one is still allowed when full.
+    XCTAssertEqual(book.add(100, id: "x", on: page, key: "a", life: 60, now: now).map { $0.id }, .success("x"))
+  }
+
+  func testWhatEndsThem() {
+    var book = Book()
+    _ = book.add(1, id: "a1", on: page, key: "a", life: 30, now: now)
+    _ = book.add(2, id: "a2", on: page, key: "a", life: 90, now: now)
+    _ = book.add(3, id: "b1", on: page, key: "b", life: 30, now: now)
+    _ = book.add(4, id: "q", on: other, key: "a", life: nil, question: UUID(), now: now)
+    XCTAssertEqual(book.nextExpiry, now.addingTimeInterval(30))
+    // Time: the question's has none.
+    XCTAssertEqual(book.expire(now: now.addingTimeInterval(30)), 2)
+    XCTAssertEqual(book.entries(on: page).map { $0.id }, ["a2"])
+    XCTAssertEqual(book.nextExpiry, now.addingTimeInterval(90))
+    XCTAssertEqual(book.entries(on: other).map { $0.id }, ["q"])
+    // Clearing is the agent's own only.
+    _ = book.add(5, id: "b2", on: page, key: "b", life: 30, now: now)
+    XCTAssertEqual(book.clear(nil, on: page, keys: ["a"]), 1)
+    XCTAssertEqual(book.entries(on: page).map { $0.id }, ["b2"])
+    // Stop or the session ending: on every page.
+    XCTAssertEqual(book.ended(["b"]), 1)
+    XCTAssertTrue(book.entries(on: page).isEmpty)
+    XCTAssertNil(book.pages[page], "a page with none left is gone")
+  }
+
+  func testQuestionsAndPages() {
+    var book = Book()
+    let question = UUID()
+    _ = book.add(1, id: "ask", on: page, key: "a", life: nil, question: question, now: now)
+    _ = book.add(2, id: "x", on: page, key: "a", life: 60, now: now)
+    XCTAssertNil(book.entries(on: page).first?.until)
+    XCTAssertEqual(book.answered(question), 1)
+    XCTAssertEqual(book.entries(on: page).map { $0.id }, ["x"])
+    // A new document takes the rest.
+    XCTAssertEqual(book.pageChanged(page), 1)
+    XCTAssertTrue(book.entries(on: page).isEmpty)
+  }
+
+  func testUpdateMovesOnlyWhatsThere() {
+    var book = Book()
+    _ = book.add(1, id: "x", on: page, key: "a", life: 60, now: now)
+    XCTAssertTrue(book.update("x", on: page) { $0 = 7 })
+    XCTAssertFalse(book.update("y", on: page) { $0 = 8 })
+    XCTAssertEqual(book.entries(on: page).map(\.item), [7])
+  }
+
+  // MARK: Layout
+
+  let view = CGSize(width: 1000, height: 700)
+
+  func testTagSitsAboveTheBoxElseBelowAndInView() {
+    let size = CGSize(width: 160, height: 23)
+    let box = CGRect(x: 100, y: 200, width: 300, height: 40)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: box, view: view), CGRect(x: 240, y: 173, width: 160, height: 23),
+                   "above its top right")
+    // No room above: below.
+    let top = CGRect(x: 100, y: 5, width: 300, height: 40)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: top, view: view).minY, 49)
+    // Off the marker.
+    let marker = CGRect(x: 300, y: 160, width: 200, height: 30)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: box, view: view, avoid: [marker]).minY, 244)
+    // A small box at the left edge: pulled in.
+    let left = CGRect(x: 2, y: 200, width: 40, height: 40)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: left, view: view).minX, AgentPointingLayout.margin)
+  }
+
+  func testNoteGoesBesideTheBox() {
+    let size = CGSize(width: 240, height: 80)
+    let box = CGRect(x: 100, y: 300, width: 200, height: 40)
+    let note = AgentPointingLayout.note(size: size, box: box, view: view)
+    XCTAssertEqual(note.minX, box.maxX + AgentPointingLayout.noteGap, "right of it")
+    XCTAssertEqual(note.midY, box.midY)
+    // No room on the right: left.
+    let right = CGRect(x: 700, y: 300, width: 200, height: 40)
+    XCTAssertEqual(AgentPointingLayout.note(size: size, box: right, view: view).maxX, right.minX - AgentPointingLayout.noteGap)
+    // Wide: below.
+    let wide = CGRect(x: 50, y: 100, width: 900, height: 40)
+    XCTAssertEqual(AgentPointingLayout.note(size: size, box: wide, view: view).minY, wide.maxY + AgentPointingLayout.noteGap)
+    // For an arrow: off its lower right corner, further off.
+    let far = AgentPointingLayout.note(size: size, box: box, view: view, far: true)
+    XCTAssertEqual(far.minY, box.maxY + AgentPointingLayout.arrowGap * 0.6)
+    XCTAssertGreaterThan(far.maxX, box.maxX)
+    // At the bottom right: off its upper left corner.
+    let corner = CGRect(x: 700, y: 600, width: 200, height: 40)
+    let up = AgentPointingLayout.note(size: size, box: corner, view: view, far: true)
+    XCTAssertLessThan(up.maxY, corner.minY)
+    XCTAssertLessThan(up.minX, corner.minX)
+  }
+
+  func testNoteWithNowhereWholeHidesLeastOfTheBox() {
+    let size = CGSize(width: 240, height: 80)
+    let box = CGRect(x: 20, y: 20, width: 960, height: 660)
+    let note = AgentPointingLayout.note(size: size, box: box, view: view)
+    XCTAssertTrue(CGRect(origin: .zero, size: view).insetBy(dx: AgentPointingLayout.margin, dy: AgentPointingLayout.margin).contains(note))
+  }
+
+  func testArrowRunsFromNoteEdgeToBoxEdge() throws {
+    let note = CGRect(x: 400, y: 300, width: 200, height: 60)
+    let box = CGRect(x: 100, y: 310, width: 200, height: 40)
+    let arrow = try XCTUnwrap(AgentPointingLayout.arrow(from: note, to: box))
+    XCTAssertEqual(arrow.start.x, note.minX, accuracy: 0.5, "leaves the note's left edge")
+    XCTAssertEqual(arrow.end.x, box.maxX + 4, accuracy: 0.5, "ends just off the box's right edge")
+    XCTAssertEqual(cos(arrow.angle), -1, accuracy: 0.001, "arriving square to it, leftward")
+    XCTAssertEqual(arrow.neck.y, arrow.end.y, accuracy: 0.01, "straight under the head")
+    XCTAssertEqual(arrow.neck.x - arrow.end.x, AgentPointingLayout.arrowNeck, accuracy: 0.01)
+    XCTAssertEqual(arrow.control1.y, arrow.start.y, accuracy: 0.01, "leaving square to the note's edge")
+    XCTAssertFalse(arrow.fades)
+    XCTAssertNil(AgentPointingLayout.arrow(from: note, to: note.insetBy(dx: 10, dy: 10)), "none when they touch")
+  }
+
+  func testOffViewSign() {
+    XCTAssertNil(AgentPointingLayout.offView(CGRect(x: 10, y: 690, width: 50, height: 50), view: view), "partly in view")
+    let below = try? XCTUnwrap(AgentPointingLayout.offView(CGRect(x: 300, y: 1200, width: 50, height: 50), view: view))
+    XCTAssertEqual(below?.edge, .bottom)
+    XCTAssertEqual(below?.along, 325)
+    XCTAssertEqual(AgentPointingLayout.offView(CGRect(x: 300, y: -200, width: 50, height: 50), view: view)?.edge, .top)
+    XCTAssertEqual(AgentPointingLayout.offView(CGRect(x: -400, y: 300, width: 50, height: 50), view: view)?.edge, .left)
+    XCTAssertEqual(AgentPointingLayout.offView(CGRect(x: 1400, y: 300, width: 50, height: 50), view: view)?.edge, .right)
+    // Along the edge, kept off the corners.
+    XCTAssertEqual(AgentPointingLayout.offView(CGRect(x: -900, y: 1200, width: 50, height: 50), view: view)?.along,
+                   AgentPointingLayout.margin + 40)
+  }
+
+  func testEdgeSignsSpreadApart() {
+    // Two off the top at the same place: side by side, in order, gap between.
+    let both = AgentPointingLayout.spread([("1", .top, 500, 100), ("2", .top, 500, 120)], view: view)
+    XCTAssertEqual(both["1"], 500)
+    XCTAssertEqual(both["2"], 500 + 50 + 6 + 60)
+    // Apart already: left where they are.
+    let apart = AgentPointingLayout.spread([("1", .top, 200, 100), ("2", .bottom, 200, 100), ("3", .top, 700, 100)], view: view)
+    XCTAssertEqual(apart, ["1": 200, "2": 200, "3": 700])
+    // Crowded at the far end: pushed back in, still apart.
+    let end = AgentPointingLayout.spread([("1", .right, 680, 22), ("2", .right, 680, 22)], view: view)
+    XCTAssertEqual(end["2"], 700 - AgentPointingLayout.margin - 11)
+    XCTAssertEqual(end["1"], 700 - AgentPointingLayout.margin - 22 - 6 - 11)
+  }
+
+  func testWhatComesToNothingIsUndone() throws {
+    var book = Book()
+    // Two at once get different ids: the first is in the list while the page is asked.
+    let first = try book.add(0, id: nil, on: page, key: "a", life: 60, now: now).get()
+    let second = try book.add(0, id: nil, on: page, key: "b", life: 60, now: now).get()
+    XCTAssertEqual([first.id, second.id], ["1", "2"])
+    // The first isn't on the page: it goes, the second stays.
+    book.undo(first, on: page)
+    XCTAssertEqual(book.entries(on: page).map { $0.id }, ["2"])
+    // The second is found: it gets its item, by its serial.
+    XCTAssertTrue(book.update(second.id, on: page, serial: second.serial) { $0 = 5 })
+    XCTAssertEqual(book.entries(on: page).map(\.item), [5])
+    // Replacing one and coming to nothing puts the old one back.
+    let replacing = try book.add(9, id: "2", on: page, key: "b", life: 60, now: now).get()
+    book.undo(replacing, on: page)
+    XCTAssertEqual(book.entries(on: page).map(\.item), [5])
+    // One taken down meanwhile (a new document, Stop) isn't changed or brought back.
+    let gone = try book.add(7, id: "x", on: page, key: "a", life: 60, now: now).get()
+    book.pageChanged(page)
+    XCTAssertFalse(book.update(gone.id, on: page, serial: gone.serial) { $0 = 8 })
+    book.undo(gone, on: page)
+    XCTAssertTrue(book.entries(on: page).isEmpty)
+    // A later one under the same id isn't the earlier call's to change.
+    let earlier = try book.add(1, id: "y", on: page, key: "a", life: 60, now: now).get()
+    _ = book.add(2, id: "y", on: page, key: "a", life: 60, now: now)
+    XCTAssertFalse(book.update("y", on: page, serial: earlier.serial) { $0 = 3 })
+    XCTAssertEqual(book.entries(on: page).map(\.item), [2])
+  }
+}

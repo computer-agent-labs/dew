@@ -362,12 +362,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if name == WebNotificationFilter.messageName { app?.notificationBlocked(tabID: tabID); return }
       passwords?.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
     }
-    app.runtime.onDocumentLoadStarted = { [weak passwords] id in passwords?.tabDidNavigate(id) }
+    DewWorldContexts.shared.pageOf = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
+    app.runtime.onDocumentLoadStarted = { [weak passwords] id in
+      passwords?.tabDidNavigate(id)
+      // What an agent pointed out was on the document that's gone, and so were Dew's world's contexts.
+      AgentPresence.shared.changePointings { $0.pageChanged(id) }
+      DewWorldContexts.shared.forget(id)
+    }
     app.runtime.onDocumentLoaded = { [weak app] id in
       app?.notificationMuting.documentChanged(id)
       app?.updateNotificationMuting()
     }
     app.runtime.onBrowserGone = { [weak passwords, weak app] id in
+      AgentPresence.shared.changePointings { $0.pageChanged(id) }
+      DewWorldContexts.shared.forget(id)
       passwords?.tabDidClose(id)
       app?.notificationMuting.documentChanged(id)
     }

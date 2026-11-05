@@ -11,7 +11,7 @@ public struct DewArguments: Sendable, Equatable {
   /// Options that take a value (`--tab 2`, `--tab=2`), and their one-letter forms.
   public static let valueOptions: Set<String> = ["tab", "workspace", "window", "output", "timeout", "selector", "limit", "at", "into", "icon",
                                                  "max-chars", "offset", "level", "since", "body-limit", "session", "agent",
-                                                 "expect"]
+                                                 "expect", "note", "id", "for", "point"]
   static let shortForms: [Character: String] = ["o": "output", "t": "tab", "w": "workspace", "s": "selector", "n": "limit"]
   /// Options that take none. Anything else is refused rather than dropped: `dew type --hello` or a misspelt `--sumbit` mustn't
   /// quietly do something else. Text that starts with `--` goes after a `--`.
@@ -19,7 +19,8 @@ public struct DewArguments: Sendable, Equatable {
                                                   "right", "double", "submit", "page", "full", "keep-going", "diff", "settled",
                                                   "follow", "har", "jsonl", "failed", "bodies", "reload", "stop", "pick", "keep",
                                                   "markdown", "all-text", "project", "force", "yes", "dry-run", "replace", "mcp", "no-mcp",
-                                                  "go", "no-window", "reply", "close", "cursor"]
+                                                  "go", "no-window", "reply", "close", "cursor",
+                                                  "arrow", "clear"]
 
   public enum ParseError: Error, Equatable, CustomStringConvertible {
     case missingValue(String)

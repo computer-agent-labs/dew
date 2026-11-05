@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>CDP contexts</title>
+<p>The page, another site's frame and a worker, for a client's evaluates by the contexts Chrome announces.</p>
+<iframe id="other" style="width:300px;height:120px;border:0"></iframe>
+<script>
+  addEventListener('pageshow', e => { window.__persisted = e.persisted; });
+  // Another site: the fixture server is 127.0.0.1, this frame localhost (its own process).
+  document.getElementById('other').src = 'http://localhost:' + location.port + '/agent/cdp-contexts-frame.html';
+  window.__worker = new Worker('cdp-contexts-worker.js');
+</script>
