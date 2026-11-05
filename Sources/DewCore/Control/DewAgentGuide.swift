@@ -196,7 +196,7 @@ public enum DewAgentGuide {
       what can be clicked or typed into: @3) → click (args: ["@3"], wait: true when it loads a page) or type (args: \
       [text], into: "@2") → text or screenshot to check. Page tools work on the active page unless given tab (a number \
       from tabs, or an id from open with json: true). A page with an alert open does nothing until dialog answers it. \
-      Long answers are cut at max_chars and the whole saved to a file whose path comes back.
+      Long answers are cut at max_chars (20000 unless a call says; 0 for none) and say the offset to read on from.
       """
   }
 }

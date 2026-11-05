@@ -27,7 +27,7 @@ public enum DewAgentPolicy {
     shortcut.modifiers.contains(.command) && String(shortcut.key.character).lowercased() == "v"
   }
 
-  /// What `dew ui` an agent may do: read its state, and scroll. A list of what's allowed, so a new verb (or another name
+  /// What `dew ui` an agent may do: read its state (`ui`, `ui state`), and scroll. A list of what's allowed, so a new verb (or another name
   /// for one, `press` for `click`) isn't let through.
-  public static let uiVerbs: Set<String> = ["scroll"]
+  public static let uiVerbs: Set<String> = ["state", "scroll"]
 }

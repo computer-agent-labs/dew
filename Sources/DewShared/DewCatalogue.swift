@@ -44,11 +44,14 @@ public struct DewCommandInfo: Codable, Sendable, Equatable {
   public var readOnly: Bool
   /// Answers with a picture: `--json` gives its `path` (and `width`, `height`, `scale`).
   public var image: Bool
+  /// Its `--max-chars` is a budget of its own (`snapshot` fits what matters most into it) and it takes no `--offset`.
+  /// Every other command takes both, and the app cuts its answer (`DewOutputWindow`).
+  public var ownBudget: Bool
 
   public init(name: String, usage: String, summary: String, options: [DewOptionInfo], takesArguments: Bool, isTool: Bool = true,
-              personOnly: [String] = [], readOnly: Bool = false, image: Bool = false) {
+              personOnly: [String] = [], readOnly: Bool = false, image: Bool = false, ownBudget: Bool = false) {
     self.name = name; self.usage = usage; self.summary = summary; self.options = options; self.takesArguments = takesArguments
-    self.isTool = isTool; self.personOnly = personOnly; self.readOnly = readOnly; self.image = image
+    self.isTool = isTool; self.personOnly = personOnly; self.readOnly = readOnly; self.image = image; self.ownBudget = ownBudget
   }
 
   /// A newer tool may talk to an older Dew (`--app`), and the other way round: what's missing takes its default.
@@ -63,6 +66,7 @@ public struct DewCommandInfo: Codable, Sendable, Equatable {
     personOnly = try c.decodeIfPresent([String].self, forKey: .personOnly) ?? []
     readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
     image = try c.decodeIfPresent(Bool.self, forKey: .image) ?? false
+    ownBudget = try c.decodeIfPresent(Bool.self, forKey: .ownBudget) ?? false
   }
 }
 

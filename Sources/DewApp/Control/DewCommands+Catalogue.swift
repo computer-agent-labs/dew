@@ -39,10 +39,13 @@ extension DewCommands {
        text.split(separator: " ").compactMap({ DewKeys.parse(String($0)) }).contains(where: DewAgentPolicy.isPaste) {
       throw Failure("an agent can't paste the person's clipboard into a page: type the text instead")
     }
-    // Pictures from an agent go to Dew's own folder: a path could be any file of the person's.
+    // Pictures from an agent go to Dew's own folder, and other output comes back in the call: a path could be any file
+    // of the person's.
     if Self.imageCommands.contains(name), !args.positionals.isEmpty || args[option: "output"] != nil {
       throw Failure("through dew mcp a screenshot goes to Dew's own folder: leave out the file")
     }
+    if args[option: "output"] != nil { throw Failure("through dew mcp the output comes back in the answer: leave out -o") }
+    // Logs with their cookie and sign-in header values are the person's (`console`, `network`).
   }
 
   /// `run` and `press` through `dew mcp`: one of the person's commands is refused (`DewAgentPolicy`).
@@ -62,7 +65,7 @@ extension DewCommands {
 
   /// Change nothing (MCP's `readOnlyHint`). A screenshot only writes its own file.
   static let readOnlyCommands: Set<String> = ["version", "status", "windows", "tabs", "tab", "wait", "commands", "history", "text", "html",
-                                              "elements", "screenshot"]
+                                              "elements", "screenshot", "snapshot"]
 
   /// What `dew`'s exit statuses mean, for agents (`dew mcp`'s errors, the skill). A command that exits with a new one says
   /// what it means here.
@@ -70,13 +73,14 @@ extension DewCommands {
     1: "failed (the message says why)", 2: "bad usage (`dew <command> --help`)", 3: "Dew isn't running or didn't start",
     4: "command line control is off: the person turns on Settings › Advanced › \"Control Dew from the command line\"",
     5: "Dew is signed out or still in its setup: the person finishes that in Dew", 6: "a wait timed out (the page was still loading)",
-    7: "the person didn't allow this agent here: don't try again; ask them in your chat if it's needed",
-    8: "the person hasn't answered yet (the question stays open in Dew): ask them in your chat, or try again later, not in a loop",
+    13: "nothing new was picked (`picked --wait` waits for the person to pick something)",
+    14: "the person ended picking without sending anything: ask them in your chat what they meant",
   ]
 
-  /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped. (The
-  /// skill still lists them for a shell, where Ctrl-C stops it.)
-  static let notToolOptions: Set<String> = ["follow"]
+  /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped (the skill
+  /// still lists it for a shell, where Ctrl-C stops it); `--output`
+  /// names a file (the answer comes back in the call). The last two are refused for an agent's call too.
+  static let notToolOptions: Set<String> = ["follow", "output"]
 
   /// Answer with a picture: `--json` names its file.
   static let imageCommands: Set<String> = ["screenshot"]
@@ -88,7 +92,7 @@ extension DewCommands {
                                                    switchOptions: DewArguments.switchOptions).filter { !notToolOptions.contains($0.name) },
                      takesArguments: DewCatalogue.takesArguments(usage: command.usage), isTool: !notAgentTools.contains(command.name),
                      personOnly: personOnlyVerbs[command.name] ?? [], readOnly: readOnlyCommands.contains(command.name),
-                     image: imageCommands.contains(command.name))
+                     image: imageCommands.contains(command.name), ownBudget: commandsWithOwnBudget.contains(command.name))
     }
     return DewCatalogue(version: AppVersion.display(), commands: commands, instructions: DewAgentGuide.mcpInstructions(commands),
                         exitStatuses: Dictionary(uniqueKeysWithValues: exitStatuses.map { (String($0.key), $0.value) }))
