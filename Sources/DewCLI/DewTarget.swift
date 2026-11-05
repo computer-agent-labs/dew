@@ -22,6 +22,12 @@ struct DewTarget: Sendable {
   var socketPath: String { DewWire.socketPath(forProfile: profile) }
 
   var controlIsOffMessage: String { "Dew doesn't allow \(allowed) yet. Open Dew and turn on \(switchPlace), then try again." }
+
+  /// Off, and Dew isn't open to ask: a running Dew asks the person itself (`AgentSwitchGate`), and `dew launch` opens it.
+  var controlIsOffAndClosedMessage: String {
+    "Dew isn't open, and AI agents are off in it. Run `dew launch` to open "
+      + "Dew, then try again: Dew asks the person to allow it."
+  }
   /// The pid of the Dew that holds the profile (`ProfileLock` writes it into `Dew.lock`), if it's alive. Only read:
   /// taking the lock, even briefly, could make a Dew that's starting think another copy has it.
   func runningPID() -> pid_t? {
@@ -125,11 +131,12 @@ struct DewTarget: Sendable {
     return settings[DewWire.commandLineControlKey] as? Bool == false
   }
 
-  /// Connects, starting Dew first when allowed; waits for it to listen.
+  /// Connects, starting Dew first when allowed; waits for it to listen. With the switch off a running Dew still listens,
+  /// to ask the person (`AgentSwitchGate`), but a closed one isn't started for that: `dew launch` opens it.
   func connectOrLaunch(justLaunched: Bool = false) throws -> Int32 {
     if let fd = connectSocket() { return fd }
-    if commandLineControlIsOff() { throw Failure(controlIsOffMessage, code: 4) }
     let pid = runningPID()
+    if pid == nil && !justLaunched && commandLineControlIsOff() { throw Failure(controlIsOffAndClosedMessage, code: 4) }
     var launched = justLaunched
     if pid == nil && !launched {
       guard !noLaunch else { throw Failure("Dew isn't running on \(profile.path) (--no-launch)", code: 3) }
@@ -149,6 +156,8 @@ struct DewTarget: Sendable {
       usleep(100_000)
     }
     if launched && runningPID() == nil { throw Failure("Dew didn't start (\(appURL?.path ?? "no app"))", code: 3) }
+    // Off in a Dew that doesn't ask (a dev copy, a test run, an older Dew): the person turns it on.
+    if commandLineControlIsOff() { throw Failure(controlIsOffMessage, code: 4) }
     throw Failure("""
       Dew is running but isn't taking commands at \(socketPath). Check that Settings › Advanced › \
       "Allow AI agents and the dew command" is on, then try again.

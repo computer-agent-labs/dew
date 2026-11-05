@@ -7,25 +7,36 @@ enum AgentAnswer: String, CaseIterable {
   case once, session, always, deny
 }
 
-/// One open question: an agent (in one session), a site and what for, and the commands waiting for the answer.
+/// One open question to the person about an agent, and the commands waiting for its answer: about a site
+/// (`AgentQuestion`), or about letting agents use Dew at all (`AgentSwitchQuestion`).
 @MainActor
-final class AgentQuestion: Identifiable {
+class AgentAsk: Identifiable {
   let id = UUID()
   let agent: AgentIdentity
-  let site: String
-  let kind: AgentGrant.Kind
   fileprivate var waiters: [UUID: CheckedContinuation<AgentPermissions.Outcome, Never>] = [:]
   fileprivate var withdrawal: Task<Void, Never>?
 
-  init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) { self.agent = agent; self.site = site; self.kind = kind }
+  init(agent: AgentIdentity) { self.agent = agent }
+
+  var isWaitedFor: Bool { !waiters.isEmpty }
+}
+
+/// One open question about a site: an agent (in one session), a site and what for.
+@MainActor
+final class AgentQuestion: AgentAsk {
+  let site: String
+  let kind: AgentGrant.Kind
+
+  init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) {
+    self.site = site; self.kind = kind
+    super.init(agent: agent)
+  }
 
   /// "control github.com", "use tools from shop.example": the question's and the refusals' words.
   var wants: String { Self.wants(kind, site) }
   static func wants(_ kind: AgentGrant.Kind, _ site: String) -> String {
     kind == .tools ? "use tools from \(site)" : "control \(site)"
   }
-
-  var isWaitedFor: Bool { !waiters.isEmpty }
 
   /// Whether an answer may outlive the question ("For this session", "Always", a remembered "Don't allow"): not for a
   /// caller with no lasting process (`AgentIdentity.SessionKind.none`), nor a page whose site can't be told.
@@ -34,6 +45,13 @@ final class AgentQuestion: Identifiable {
   /// Whether the person may allow the agent on every site from this question: where an answer may last, and only for
   /// "For this session" and "Always" (`AgentPermissionModalView`). Never for a site's tools.
   var allowsEverySite: Bool { allowsLastingAnswers && kind == .control }
+}
+
+/// "Let Claude Code use Dew?": asked while Settings › Advanced "Allow AI agents and the dew command" is off
+/// (`AgentSwitchGate`). There's one switch, so one such question at a time, whoever asks: it names the first.
+@MainActor
+final class AgentSwitchQuestion: AgentAsk {
+  static func title(_ agent: AgentIdentity) -> String { "Let \(agent.name) use Dew?" }
 }
 
 /// Per-agent, per-site permission for `dew`. Commands that read
@@ -56,20 +74,26 @@ final class AgentPermissions {
   /// `--agent-permissions=ask` turns it on there, and the permission E2E sets it for its tests. Always on in the real app.
   var asks: Bool
   /// Shows a question (the main window's question layer) and takes it away.
-  var present: (AgentQuestion) -> Void = { _ in }
-  var withdraw: (AgentQuestion) -> Void = { _ in }
+  var present: (AgentAsk) -> Void = { _ in }
+  var withdraw: (AgentAsk) -> Void = { _ in }
+  /// Turns on Settings › Advanced "Allow AI agents and the dew command" (the person allowed it from the question).
+  var turnOn: () -> Void = {}
   /// Whether to bounce the Dock and post a notification when Dew is in the background: the real app only, never a dev copy
   /// or a test run (`AppDelegate.startCommandLineControl`).
   var drawsAttention = true
 
   private(set) var questions: [AgentQuestion] = []
+  /// "Let Claude Code use Dew?", while it's open.
+  private(set) var switchQuestion: AgentSwitchQuestion?
+  /// What a command gets while the switch is off, and the quiet after a Not now.
+  private(set) var gate = AgentSwitchGate()
 
   init(store: AgentGrantStore, asks: Bool) {
     self.store = store
     self.asks = asks
   }
 
-  var hasOpenQuestion: Bool { !questions.isEmpty }
+  var hasOpenQuestion: Bool { !questions.isEmpty || switchQuestion != nil }
 
   enum Outcome: Equatable {
     case allowed
@@ -121,16 +145,10 @@ final class AgentPermissions {
     // The commands waiting now go ahead; with none waiting, the next one does.
     case .once: if lasts && !question.isWaitedFor { grant(.once(agent.session, until: Date().addingTimeInterval(Self.lateOnceLasts))) }
     }
-    let waiters = question.waiters
-    question.waiters = [:]
-    close(question)
-    for waiter in waiters.values { waiter.resume(returning: answer == .deny ? .denied : .allowed) }
+    settle(question, answer == .deny ? .denied : .allowed)
     // Other questions the answer now covers (the same agent asking about another site, answered with every site) go.
     for other in questions where store.access(for: other.agent, site: other.site, kind: other.kind) == .allowed {
-      let waiters = other.waiters
-      other.waiters = [:]
-      close(other)
-      for waiter in waiters.values { waiter.resume(returning: .allowed) }
+      settle(other, .allowed)
     }
   }
 
@@ -138,32 +156,87 @@ final class AgentPermissions {
   /// next one asks again.
   func dismissed(_ question: AgentQuestion) {
     guard questions.contains(where: { $0 === question }) else { return }
-    let waiters = question.waiters
-    question.waiters = [:]
-    close(question)
-    for waiter in waiters.values { waiter.resume(returning: .closed) }
+    settle(question, .closed)
   }
+
+  // MARK: Letting agents use Dew
+
+  /// While the switch is off (`AgentSwitchGate.Decision.ask`): asks the person to let `agent` use Dew, or waits on the
+  /// question already open, whoever asked it. Allow turns the switch on (`turnOn`) before the waiting commands go ahead.
+  func askToTurnOn(for agent: AgentIdentity, notice: (String) -> Void) async -> Outcome {
+    let question = switchQuestion ?? {
+      let question = AgentSwitchQuestion(agent: agent)
+      switchQuestion = question
+      show(question, title: AgentSwitchQuestion.title(agent))
+      return question
+    }()
+    notice("waiting for the person to let AI agents use Dew: Dew is asking them (up to \(Int(Self.waitLimit)) s)")
+    return await wait(on: question)
+  }
+
+  /// Allow or Not now. Not now starts the gate's quiet period.
+  func answer(_ question: AgentSwitchQuestion, allow: Bool) {
+    guard switchQuestion === question else { return }
+    guard allow else {
+      gate.declined()
+      return settle(question, .denied)
+    }
+    turnOn()
+    switchTurnedOn()
+  }
+
+  /// Closed without an answer (a click beside it, signing out): as Not now.
+  func dismissed(_ question: AgentSwitchQuestion) {
+    guard switchQuestion === question else { return }
+    gate.declined()
+    settle(question, .closed)
+  }
+
+  /// The switch went on, from the question or from Settings: the question is settled as allowed, and a later Off asks
+  /// again at once.
+  func switchTurnedOn() {
+    gate.turnedOn()
+    if let switchQuestion { settle(switchQuestion, .allowed) }
+  }
+
+  // MARK: Questions and their waiters
 
   private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind) -> AgentQuestion {
     let question = AgentQuestion(agent: agent, site: site, kind: kind)
     questions.append(question)
-    present(question)
-    if drawsAttention && !NSApp.isActive {
-      NSApp.requestUserAttention(.informationalRequest)
-      AgentPermissionNotification.post(for: question)
-    }
+    show(question, title: "\(agent.name) wants to \(question.wants)")
     return question
   }
 
-  private func close(_ question: AgentQuestion) {
-    question.withdrawal?.cancel()
-    questions.removeAll { $0 === question }
-    withdraw(question)
-    AgentPermissionNotification.remove(for: question)
+  /// Shows a question, with a Dock bounce and a notification when Dew is in the background.
+  private func show(_ ask: AgentAsk, title: String) {
+    present(ask)
+    if drawsAttention && !NSApp.isActive {
+      NSApp.requestUserAttention(.informationalRequest)
+      AgentPermissionNotification.post(for: ask, title: title)
+    }
+  }
+
+  private func isOpen(_ ask: AgentAsk) -> Bool { questions.contains { $0 === ask } || switchQuestion === ask }
+
+  /// Closes a question and gives its waiting commands the outcome.
+  private func settle(_ ask: AgentAsk, _ outcome: Outcome) {
+    let waiters = ask.waiters
+    ask.waiters = [:]
+    close(ask)
+    for waiter in waiters.values { waiter.resume(returning: outcome) }
+  }
+
+  private func close(_ ask: AgentAsk) {
+    ask.withdrawal?.cancel()
+    questions.removeAll { $0 === ask }
+    if switchQuestion === ask { switchQuestion = nil }
+    withdraw(ask)
+    AgentPermissionNotification.remove(for: ask)
   }
 
   /// Waits for the answer, up to `waitLimit`, or until the tool leaves (the command's task is cancelled).
-  private func wait(on question: AgentQuestion) async -> Outcome {
+  private func wait(on question: AgentAsk) async -> Outcome {
     let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
@@ -183,10 +256,10 @@ final class AgentPermissions {
     }
   }
 
-  private func stopWaiting(_ id: UUID, on question: AgentQuestion) {
+  private func stopWaiting(_ id: UUID, on question: AgentAsk) {
     guard let waiter = question.waiters.removeValue(forKey: id) else { return }
     waiter.resume(returning: .unanswered)
-    guard !question.isWaitedFor, questions.contains(where: { $0 === question }) else { return }
+    guard !question.isWaitedFor, isOpen(question) else { return }
     question.withdrawal = Task { @MainActor [weak self, weak question] in
       try? await Task.sleep(for: .seconds(Self.openWithoutWaiters))
       guard !Task.isCancelled, let question, !question.isWaitedFor else { return }
@@ -200,12 +273,11 @@ final class AgentPermissions {
 /// never asks macOS for this itself, and doesn't take over the notification centre's delegate, which Chromium holds
 /// for pages' notifications.
 enum AgentPermissionNotification {
-  static func identifier(_ question: AgentQuestion) -> String { "dew.agent-permission.\(question.id.uuidString)" }
+  static func identifier(_ question: AgentAsk) -> String { "dew.agent-permission.\(question.id.uuidString)" }
 
-  @MainActor static func post(for question: AgentQuestion) {
+  @MainActor static func post(for question: AgentAsk, title: String) {
     guard Bundle.main.bundleIdentifier != nil else { return }
     let id = identifier(question)
-    let title = "\(question.agent.name) wants to \(question.wants)"
     let center = UNUserNotificationCenter.current()
     center.getNotificationSettings { settings in
       guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
@@ -217,7 +289,7 @@ enum AgentPermissionNotification {
     }
   }
 
-  @MainActor static func remove(for question: AgentQuestion) {
+  @MainActor static func remove(for question: AgentAsk) {
     guard Bundle.main.bundleIdentifier != nil else { return }
     let id = identifier(question)
     UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])

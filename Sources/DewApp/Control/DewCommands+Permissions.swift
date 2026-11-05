@@ -96,7 +96,7 @@ extension DewCommands {
     case .httpAuth(let r): origin = r.origin
     case .certificate(let r): origin = r.url
     case .externalProtocol, .confirmation, .popup, .whatsNew: return
-    case .agentPermission: throw agentQuestionIsOpen()
+    case .agentPermission, .agentSwitch: throw agentQuestionIsOpen()
     }
     try await requireAgentAccess(toSite: AgentSite.site(of: origin))
     // The answer is still wanted (the person may have answered while the agent waited).

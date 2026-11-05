@@ -170,7 +170,7 @@ let socketPath = target.socketPath
     print("\(directory.path) isn't on your PATH yet. Add this to your shell profile, then open a new terminal:")
     print("  \(DewInstaller.pathLine(for: directory))")
   }
-  if target.commandLineControlIsOff() { print("Next: open Dew and turn on Settings › Advanced › \"Allow AI agents and the dew command\".") }
+  if target.commandLineControlIsOff() { print("Next: run dew launch, then dew status, and allow it when Dew asks.") }
   exit(0)
 }
 
@@ -192,12 +192,11 @@ case "where":
 case "launch":
   if let fd = target.connectSocket() { close(fd); print("Dew is already running."); exit(0) }
   let wasRunning = target.runningPID() != nil
-  // With the switch off, Dew comes to the front: that's where it gets turned on.
+  // With the switch off, Dew comes to the front: that's where it asks the person to turn it on.
   let isOff = target.commandLineControlIsOff()
   if !wasRunning { attempt { try target.launch(foreground: isOff || commandArgs.contains("--foreground")) } }
-  if isOff { fail(target.controlIsOffMessage, code: 4) }
   close(attempt { try target.connectOrLaunch(justLaunched: !wasRunning) })
-  print("Dew is running.")
+  print(isOff ? "Dew is running. AI agents are off in it, so your next command asks the person to allow them." : "Dew is running.")
   exit(0)
 default:
   break

@@ -65,7 +65,10 @@ final class DewCommands {
               notice: @escaping @Sendable (String) -> Void) async -> DewResponse {
     await Self.$caller.withValue(caller) {
       await Self.$stream.withValue(stream) {
-        await Self.$notice.withValue(notice) { await handle(request) }
+        await Self.$notice.withValue(notice) {
+          if let refused = await admitWhileOff(request, caller: caller, notice: notice) { return refused }
+          return await handle(request)
+        }
       }
     }
   }
@@ -680,6 +683,7 @@ extension DewCommands {
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
     case .agentPermission(let q): return "\(AgentPermissionModalView.title(q)) (only the person can answer this)"
+    case .agentSwitch(let q): return "\(AgentSwitchQuestion.title(q.agent)) (only the person can answer this)"
     }
   }
 
@@ -1149,7 +1153,7 @@ extension DewCommands {
     }
     let verb = args.positionals.first?.lowercased()
     let name = Self.questionName(top)
-    if verb != nil, case .agentPermission = top { throw agentQuestionIsOpen() }
+    if verb != nil, top.isAgentQuestion { throw agentQuestionIsOpen() }
     try refuseAnswerForAgentTool(verb, top)
     switch verb {
     case nil:
@@ -1166,7 +1170,7 @@ extension DewCommands {
       case .confirmation(let request):
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
-      case .httpAuth, .popup, .whatsNew, .agentPermission:
+      case .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch:
         modals.present(top)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }

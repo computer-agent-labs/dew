@@ -786,6 +786,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Agents asked before they control a site, and the answers in Settings (UIDewAgentPermissionTests.swift)
       addDewAgentPermissionTests(s)
 
+      // With AI agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
+      addDewAgentSwitchTests(s)
+
       // MARK: Agents: sessions, the marker and Stop, dew ask-human (UIAgentTests.swift)
       s.addTests(at: "agents")
 

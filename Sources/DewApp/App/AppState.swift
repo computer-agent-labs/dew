@@ -481,6 +481,7 @@ final class AppState {
       break
     case .allowCommandLineControl:
       services.commandLine?.update()
+      if preferences.allowCommandLineControl { (NSApp.delegate as? AppDelegate)?.agentPermissions?.switchTurnedOn() }
     }
   }
 

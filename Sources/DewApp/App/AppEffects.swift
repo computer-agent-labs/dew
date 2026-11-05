@@ -24,11 +24,31 @@ final class ModalPresenter {
     case whatsNew([WhatsNewHistory.Release])
     /// "Claude Code wants to control github.com" (`AgentPermissions`): only the person answers it, never `dew`.
     case agentPermission(AgentQuestion)
+    /// "Let Claude Code use Dew?" while AI agents are off (`AgentPermissions.askToTurnOn`): only the person answers it.
+    case agentSwitch(AgentSwitchQuestion)
+
+    /// Dew's own questions about agents, which only the person answers.
+    var isAgentQuestion: Bool {
+      switch self {
+      case .agentPermission, .agentSwitch: return true
+      default: return false
+      }
+    }
+
+    /// An agent's question as the modal that shows it.
+    static func agent(_ ask: AgentAsk) -> Modal? {
+      switch ask {
+      case let question as AgentQuestion: return .agentPermission(question)
+      case let question as AgentSwitchQuestion: return .agentSwitch(question)
+      default: return nil
+      }
+    }
 
     var id: String {
       switch self {
       case .whatsNew: return "whatsNew"
       case .agentPermission(let q): return "agent.\(q.id.uuidString)"
+      case .agentSwitch(let q): return "agentSwitch.\(q.id.uuidString)"
       case .confirmation(let c): return "confirm.\(c.title)"
       case .jsDialog(let r, _): return "js.\(ObjectIdentifier(r).hashValue)"
       case .permission(let r, _): return "perm.\(ObjectIdentifier(r).hashValue)"
@@ -133,6 +153,8 @@ final class ModalPresenter {
     case .confirmation, .popup, .whatsNew: break
     // Closed without an answer (a click beside it, signing out): the waiting commands are refused, nothing is remembered.
     case .agentPermission(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
+    // As Not now.
+    case .agentSwitch(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
     }
   }
 }

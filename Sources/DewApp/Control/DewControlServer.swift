@@ -5,35 +5,43 @@ import DewCore
 
 /// The `dew` command line tool's way in: a Unix socket in the profile (`DewWire.socketPath`),
 /// listening while Settings › Advanced › "Allow AI agents and the dew command" is on (registered on for dev and test
-/// launches). Only the user's own processes can connect: the socket is owner-only and each connection's peer must be
-/// this user (`getpeereid`). One request line in, one response line out (after any `DewStream` and `DewNotice` lines),
+/// launches), and while it's off in a Dew that asks the person to turn it on (`AgentSwitchGate`, `listensWhenOff`).
+/// Only the user's own processes can connect: the socket is owner-only and each connection's peer must be this user
+/// (`getpeereid`). One request line in, one response line out (after any `DewStream` and `DewNotice` lines),
 /// then the connection closes; the work runs on the main actor (`DewCommands`). Who connected is the app's to decide: the
 /// peer's pid (`LOCAL_PEERPID`) and its parents give the `AgentIdentity` each command runs for, never what the tool says.
 @MainActor
 final class DewControlServer {
   let path: String
   private let isEnabled: @MainActor () -> Bool
+  private let listensWhenOff: @MainActor () -> Bool
+  private var wasEnabled = false
   typealias Handler = @MainActor (DewRequest, AgentIdentity, _ stream: @escaping @Sendable (String) -> Void,
                                   _ notice: @escaping @Sendable (String) -> Void) async -> DewResponse
   private let handle: Handler
-  /// Runs when the socket closes (the switch went off, Dew quits): what watches pages for `dew` stops.
+  /// Runs when the switch goes off (the socket closing or not) and when Dew quits: what watches pages for `dew` stops.
   var onStop: (@MainActor () -> Void)?
   private var listener: Int32 = -1
   private var acceptSource: DispatchSourceRead?
   private nonisolated static let queue = DispatchQueue(label: "com.dewbrowser.macos.dew", qos: .userInitiated, attributes: .concurrent)
   nonisolated static let log = Logger(subsystem: "com.dewbrowser.macos", category: "dew")
 
-  init(profile: URL, isEnabled: @escaping @MainActor () -> Bool, handle: @escaping Handler) {
+  init(profile: URL, isEnabled: @escaping @MainActor () -> Bool, listensWhenOff: @escaping @MainActor () -> Bool = { false },
+       handle: @escaping Handler) {
     self.path = DewWire.socketPath(forProfile: profile)
     self.isEnabled = isEnabled
+    self.listensWhenOff = listensWhenOff
     self.handle = handle
   }
 
   var isListening: Bool { listener >= 0 }
 
-  /// Listens when the setting is on, stops when it's off.
+  /// Listens when the setting is on (or when it's off and Dew asks), stops otherwise.
   func update() {
-    if isEnabled() { start() } else { stop() }
+    let enabled = isEnabled()
+    defer { wasEnabled = enabled }
+    if enabled || listensWhenOff() { start() } else { return stop() }
+    if wasEnabled && !enabled { onStop?() }
   }
 
   func start() {

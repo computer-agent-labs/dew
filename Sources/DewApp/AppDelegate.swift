@@ -607,14 +607,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     permissions.drawsAttention = !options.isDevOrTestLaunch
     permissions.present = { [weak self] question in
       // The window in front: the agent's page may be behind another or in another workspace.
-      self?.appState?.activeApp.modals.present(.agentPermission(question))
+      if let modal = ModalPresenter.Modal.agent(question) { self?.appState?.activeApp.modals.present(modal) }
     }
     permissions.withdraw = { [weak self] question in
-      for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: ModalPresenter.Modal.agentPermission(question).id) }
+      guard let modal = ModalPresenter.Modal.agent(question) else { return }
+      for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: modal.id) }
     }
+    permissions.turnOn = { [weak self] in self?.appState?.setBoolPreference(.allowCommandLineControl, true) }
     agentPermissions = permissions
     let server = DewControlServer(profile: options.resolvedUserDataDirectory,
                                   isEnabled: { [weak services] in services?.preferences.allowCommandLineControl ?? false },
+                                  // Off, a Dew that asks keeps listening, only to ask (`AgentSwitchGate`).
+                                  listensWhenOff: { [weak permissions] in permissions?.asks == true },
                                   handle: { request, caller, stream, notice in
                                     await commands.handle(request, caller: caller, stream: stream, notice: notice)
                                   })

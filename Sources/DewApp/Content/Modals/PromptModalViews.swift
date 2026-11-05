@@ -32,6 +32,10 @@ struct PromptModalView: View {
       AgentPermissionModalView(question: question) { answer, everySite in
         (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, answer, everySite: everySite)
       }
+    case .agentSwitch(let question):
+      AgentSwitchModalView(question: question) { allow in
+        (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, allow: allow)
+      }
     }
   }
 
