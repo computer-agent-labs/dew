@@ -777,6 +777,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The dew command line tool, run as a user or agent runs it (UIDewCommandLineTests.swift)
       addDewCommandLineTests(s)
 
+      // MARK: "Send to Agent" and dew picked (Private/)
+      s.addTests(at: "agents.connect")
+
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 

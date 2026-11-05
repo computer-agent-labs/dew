@@ -89,6 +89,10 @@ while index < args.count {
   }
   index += 1
 }
+// `picked --wait` waits for the person (5 minutes unless its own --timeout says, which the loop above covers).
+if commandArgs.first == "picked", commandArgs.contains(where: { $0 == "--wait" || $0 == "--pick" }), !commandArgs.contains("--timeout") {
+  timeout = max(timeout, 310)
+}
 
 // MARK: The app and its profile
 

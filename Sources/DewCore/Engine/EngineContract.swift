@@ -352,8 +352,12 @@ public struct ContextMenuContext: Sendable, Equatable {
   public var selectionText: String?
   public var isEditable: Bool
   public var pageURL: URL?
-  public init(linkURL: URL? = nil, imageURL: URL? = nil, selectionText: String? = nil, isEditable: Bool = false, pageURL: URL? = nil) {
+  /// Where the menu was opened: the page view's points from its top-left (nil when the engine doesn't say).
+  public var point: CGPoint?
+  public init(linkURL: URL? = nil, imageURL: URL? = nil, selectionText: String? = nil, isEditable: Bool = false, pageURL: URL? = nil,
+              point: CGPoint? = nil) {
     self.linkURL = linkURL; self.imageURL = imageURL; self.selectionText = selectionText; self.isEditable = isEditable; self.pageURL = pageURL
+    self.point = point
   }
 }
 

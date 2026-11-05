@@ -284,6 +284,10 @@ extension AppState: CommandContext {
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
   func togglePictureInPicture(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.togglePictureInPicture() }
   func showDevTools(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevTools() }
+  func startAgentPick(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    AppExtras.appChat?.startPick(tab, hiding: false, in: self)
+  }
   func printPage(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.printPage() }
 
   func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {

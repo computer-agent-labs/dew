@@ -597,6 +597,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     Self.quitLog.notice("quit: will terminate")
     services?.commandLine?.stop()
+    AppExtras.core?.terminating(services)
     appState?.shutdown()
   }
 

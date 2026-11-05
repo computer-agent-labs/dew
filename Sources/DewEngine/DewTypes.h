@@ -298,6 +298,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, copy, nullable) NSString* selectionText;
 @property(nonatomic) BOOL isEditable;
 @property(nonatomic, copy, nullable) NSURL* pageURL;
+/// Where the menu was opened: the page view's points from its top-left ("Send to Agent" picks what's there).
+@property(nonatomic) CGPoint point;
 @end
 
 /// An empty identifier is a separator.

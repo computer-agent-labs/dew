@@ -104,6 +104,8 @@ public protocol CommandContext: AnyObject {
   func setAudioMuted(_ tabID: UUID, muted: Bool)
   func togglePictureInPicture(_ tabID: UUID)
   func showDevTools(_ tabID: UUID)
+  /// "Send to agent": picking mode over the page.
+  func startAgentPick(_ tabID: UUID)
   func printPage(_ tabID: UUID)
   /// Run page JavaScript in the tab's focused frames (`mainFrameOnly` for Google Docs/Sheets).
   func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool)

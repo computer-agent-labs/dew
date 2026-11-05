@@ -48,6 +48,18 @@ extension Commands {
         inv.context.showDevTools(tabID)
       },
 
+      // Picking mode over the page: what the person points at goes to their agent (`dew picked`). No
+      // default shortcut: ⇧⌘C is popular web apps' (Figma, Slack, Gmail, Docs), and Chrome's
+      // inspect-element key on the Mac, ⌥⌘C, would read as DevTools'. One can be set in Settings › Shortcuts.
+      CommandDefinition(.sendToAgent, row: { env in
+        CommandRow(title: "Send to agent", subtitle: "Point at something on the page for your agent", icon: .symbol("scope"),
+                   disabled: env.context.primaryTabID == nil, category: .advanced,
+                   keywords: "pick element select area inspect ai claude codex cursor dew picked", priority: .medium)
+      }) { inv in
+        guard let tabID = inv.tabID(.activeTab) else { return }
+        inv.context.startAgentPick(tabID)
+      },
+
       CommandDefinition(.toggleFocus, row: { env in
         let chrome = env.context.chrome
         let icon = chrome.rightPanelShowing && chrome.sideView == nil ? "rectangle.lefthalf.inset.fill" : "rectangle.inset.fill"

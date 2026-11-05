@@ -16,7 +16,7 @@ public struct DewArguments: Sendable, Equatable {
   /// quietly do something else. Text that starts with `--` goes after a `--`.
   public static let switchOptions: Set<String> = ["help", "h", "all", "side", "background", "wait", "hard", "private", "temporary",
                                                   "right", "double", "submit", "page", "full", "keep-going", "diff", "settled",
-                                                  "follow", "har", "jsonl", "failed", "bodies", "reload", "stop"]
+                                                  "follow", "har", "jsonl", "failed", "bodies", "reload", "stop", "pick", "keep"]
 
   public enum ParseError: Error, Equatable, CustomStringConvertible {
     case missingValue(String)

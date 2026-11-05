@@ -278,22 +278,7 @@ extension DewCommands {
     }
     let find: String
     if target.lowercased().hasPrefix("text=") {
-      let text = Self.jsString(String(target.dropFirst(5)).lowercased())
-      // What can be clicked before anything else, and the smallest match: a wrapper holds its children's text too, and
-      // clicking the middle of one would click whatever is there.
-      find = """
-        (() => {
-          const want = \(text);
-          const clickable = [...document.querySelectorAll('a, button, [role=button], [role=link], [role=tab], [role=menuitem], input[type=submit], input[type=button], label, summary, [onclick]')];
-          const everything = [...document.querySelectorAll('body *')];
-          const label = el => String(el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-          const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
-          const shown = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden'; };
-          const smallest = (list, test) => list.filter(el => test(label(el)) && shown(el)).sort((a, b) => area(a) - area(b))[0];
-          const exact = text => text === want, contains = text => text.includes(want);
-          return smallest(clickable, exact) || smallest(clickable, contains) || smallest(everything, exact) || smallest(everything, contains);
-        })()
-        """
+      find = Self.textFinder(Self.jsString(String(target.dropFirst(5)).lowercased()))
     } else {
       find = "document.querySelector(\(Self.jsString(target)))"
     }
@@ -311,6 +296,25 @@ extension DewCommands {
       throw Failure("nothing on the page matches \(target)")
     }
     return (x, y, found["name"] as? String ?? target)
+  }
+
+  /// The element `text=<want>` names (`want` a JS expression, lower case): what can be clicked before anything else, and
+  /// the smallest match: a wrapper holds its children's text too, and clicking the middle of one would click whatever is
+  /// there. A pick's `text=` target is checked with the same rule (`AgentPickScripts`).
+  static func textFinder(_ want: String) -> String {
+    """
+    (() => {
+      const want = \(want);
+      const clickable = [...document.querySelectorAll('a, button, [role=button], [role=link], [role=tab], [role=menuitem], input[type=submit], input[type=button], label, summary, [onclick]')];
+      const everything = [...document.querySelectorAll('body *')];
+      const label = el => String(el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
+      const shown = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden'; };
+      const smallest = (list, test) => list.filter(el => test(label(el)) && shown(el)).sort((a, b) => area(a) - area(b))[0];
+      const exact = text => text === want, contains = text => text.includes(want);
+      return smallest(clickable, exact) || smallest(clickable, contains) || smallest(everything, exact) || smallest(everything, contains);
+    })()
+    """
   }
 
   /// What click, type and key share: the page awake, what stops them (`answering`), `--wait` and `--settled` after. The

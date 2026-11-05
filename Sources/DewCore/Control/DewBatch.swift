@@ -210,8 +210,9 @@ public enum DewBatch {
 
   /// Exit codes that stop a batch even with `--keep-going`: what only the person can answer, where later steps would only
   /// ask again or be refused again. 4 the switch went off, 5 signed out or in setup, 7 the person didn't allow it, 8 a
-  /// question for the person is waiting. (6, the batch's own time running out, stops it too: see `DewCommands.batch`.)
-  public static let exitsThatStop: Set<Int32> = [4, 5, 7, 8]
+  /// question for the person is waiting, 14 the person ended picking with nothing sent (`dew picked --wait`). (6, the
+  /// batch's own time running out, stops it too: see `DewCommands.batch`.)
+  public static let exitsThatStop: Set<Int32> = [4, 5, 7, 8, 14]
 
   /// Whether a step that ended with `exitCode` ends the batch.
   public static func stops(after exitCode: Int32, keepGoing: Bool) -> Bool {

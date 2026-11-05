@@ -130,6 +130,7 @@ DewContextMenuContext* ContextFromParams(CefRefPtr<CefContextMenuParams> params)
   ctx.selectionText = sel.length ? sel : nil;
   ctx.isEditable = params->IsEditable();
   ctx.pageURL = ToURL(params->GetPageUrl());
+  ctx.point = CGPointMake(params->GetXCoord(), params->GetYCoord());
   return ctx;
 }
 

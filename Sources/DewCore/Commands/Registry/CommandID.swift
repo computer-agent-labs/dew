@@ -177,6 +177,7 @@ public extension CommandID {
 
   // MARK: Advanced
   static let showInspectorMain: CommandID = "showInspectorMain"
+  static let sendToAgent: CommandID = "sendToAgent"
   static let toggleFocus: CommandID = "toggleFocus"
   static let clearTabs: CommandID = "clearTabs"
   static let clearHistory: CommandID = "clearHistory"

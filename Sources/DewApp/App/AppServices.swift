@@ -120,6 +120,7 @@ final class AppServices {
     undoStack = UndoStack()
     downloads = DownloadsModel()
     windows = BrowserWindows(services: self)
+    AppExtras.core?.runtimeReady(self)
     actions.effects = windows
     runtime.host = windows
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.

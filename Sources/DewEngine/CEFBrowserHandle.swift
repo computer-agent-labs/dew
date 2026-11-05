@@ -378,7 +378,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, didChangeFocus focused: Bool) { delegate?.browser(self, didChangeFocus: focused) }
 
   static func context(_ c: DewContextMenuContext) -> ContextMenuContext {
-    ContextMenuContext(linkURL: c.linkURL, imageURL: c.imageURL, selectionText: c.selectionText, isEditable: c.isEditable, pageURL: c.pageURL)
+    ContextMenuContext(linkURL: c.linkURL, imageURL: c.imageURL, selectionText: c.selectionText, isEditable: c.isEditable, pageURL: c.pageURL, point: c.point)
   }
 
   func browser(_ browser: DewBrowser, contextMenuActionsFor context: DewContextMenuContext) -> [DewContextMenuAction] {
