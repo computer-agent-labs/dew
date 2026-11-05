@@ -483,8 +483,10 @@ extension DewCommands {
       // `handle` runs it: it answers with every step's output and its own exit status.
       throw Failure("batch runs from handle")
     },
-    // Connecting the agents on this Mac (DewCommands+Connect.swift). The MCP
+    // Agents' skill, and connecting the ones on this Mac (DewCommands+Skill.swift, DewCommands+Connect.swift). The MCP
     // server is the private repository's: its build adds `connect`'s MCP flags and words (`CommandLineExtras.commands`).
+    Command(name: "skill", usage: "skill [print | install [claude | codex]… [--project] [--force] | agents-md]",
+            summary: "The skill that teaches Claude Code and Codex to use dew: prints it, installs it (~/.claude/skills, ~/.agents/skills; the project's with --project), or prints lines for an AGENTS.md.") { dew, args in try dew.skill(args) },
     Command(name: "connect", usage: "connect [<agent>…] [--project] [--dry-run] [--yes] [--replace]",
             summary: "Connects your AI agents to Dew: puts dew on the PATH and links Dew's skill into ~/.claude/skills (Claude Code) and ~/.agents/skills (the others read it). Shows the plan first. Agents: claude-code, codex, cursor, gemini, opencode, windsurf, vscode; the ones on this Mac by default.") { dew, args in try await dew.connect(args, remove: false) },
     Command(name: "disconnect", usage: "disconnect [<agent>…] [--project] [--dry-run] [--yes]",

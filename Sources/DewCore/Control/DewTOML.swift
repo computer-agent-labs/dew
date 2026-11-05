@@ -121,11 +121,30 @@ public struct DewTOML {
     var result = lines
     for (key, range) in found.sorted(by: { $0.lines.lowerBound > $1.lines.lowerBound }) {
       guard let value = values.first(where: { $0.0 == key })?.1 else { continue }
-      result.replaceSubrange(range, with: ["\(key) = \(value.rendered)"])
+      // A comment at the end of a one-line value stays with it.
+      let comment = range.count == 1 ? Self.trailingComment(lines[range.lowerBound]).map { " " + $0 } ?? "" : ""
+      result.replaceSubrange(range, with: ["\(key) = \(value.rendered)\(comment)"])
     }
     let missing = values.filter { value in !found.contains { $0.key == value.0 } }.map { "\($0.0) = \($0.1.rendered)" }
     result.insert(contentsOf: missing, at: table.lines.lowerBound + 1)
     return try checked(result, name: name)
+  }
+
+  /// A line's `# comment`, outside its strings.
+  static func trailingComment(_ line: String) -> String? {
+    var quote: Character?
+    var escaped = false
+    for index in line.indices {
+      let char = line[index]
+      if let open = quote {
+        if escaped { escaped = false } else if open == "\"" && char == "\\" { escaped = true } else if char == open { quote = nil }
+      } else if char == "\"" || char == "'" {
+        quote = char
+      } else if char == "#" {
+        return String(line[index...])
+      }
+    }
+    return nil
   }
 
   /// The file without `[mcp_servers.<name>]` (the same file when it isn't there).

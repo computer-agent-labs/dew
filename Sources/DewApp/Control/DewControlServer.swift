@@ -4,7 +4,7 @@ import os
 import DewCore
 
 /// The `dew` command line tool's way in: a Unix socket in the profile (`DewWire.socketPath`),
-/// listening while Settings › Advanced › "Control Dew from the command line" is on (registered on for dev and test
+/// listening while Settings › Advanced › "Allow AI agents and the dew command" is on (registered on for dev and test
 /// launches). Only the user's own processes can connect: the socket is owner-only and each connection's peer must be
 /// this user (`getpeereid`). One request line in, one response line out (after any `DewStream` lines), then the
 /// connection closes; the work runs on the main actor (`DewCommands`).

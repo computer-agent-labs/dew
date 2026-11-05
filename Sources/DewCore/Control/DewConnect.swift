@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// `dew connect` and Settings › Advanced › "Connect your AI agents…": one step that puts `dew` on the
-/// PATH, links Dew's skill into each agent's skills folder and, where it's the better fit, adds `dew mcp` to the agent's
+/// `dew connect` and Settings › Advanced › "AI agents": one step that puts `dew` on the PATH, links
+/// Dew's skill into the skills folders the agents read and, where it's the better fit, adds `dew mcp` to the agent's
 /// MCP settings. Planned first and shown; nothing changes until it's applied. Only Dew's own links and entries are ever
 /// replaced or removed: anything else is reported and left as it is.
 ///
@@ -108,8 +108,12 @@ public enum DewConnect {
     /// Replace a `dew` entry or skill that isn't Dew's.
     public var replace = false
     public var remove = false
+    /// What to plan: by default all of it; Settings' switches each change one part (a skills folder, or MCP entries).
+    public var parts: Set<Step.Kind> = [.command, .skill, .mcp]
 
-    public init(agents: [Agent] = [], mcp: Bool? = nil, project: URL? = nil, replace: Bool = false, remove: Bool = false) {
+    public init(agents: [Agent] = [], mcp: Bool? = nil, project: URL? = nil, replace: Bool = false, remove: Bool = false,
+                parts: Set<Step.Kind> = [.command, .skill, .mcp]) {
+      self.parts = parts
       self.agents = agents
       self.mcp = mcp
       self.project = project
@@ -268,7 +272,7 @@ public enum DewConnect {
     var command = DewInstaller.toolName
     var extraArguments: [String] = []
     var ownTool = false
-    if !request.remove {
+    if !request.remove, request.parts.contains(.command) || request.parts.contains(.mcp) {
       let planned = DewInstaller.plan(dew.tool, into: machine.commandFolders)
       var link: URL?
       switch planned {
@@ -294,28 +298,37 @@ public enum DewConnect {
         add(Step(agents: [], kind: .command, action: .blocked, path: machine.commandFolders.map(\.path).joined(separator: " or "),
                  reason: "Dew can't write there"), .none)
       }
-      if let link { notes += pathNotes(link: link, tool: dew.tool, machine: machine) }
+      if let link { notes += pathCheck(link: link, tool: dew.tool, machine: machine).notes }
       // A project's entries are for everyone who clones it: a bare `dew`, and nothing of this Mac's.
       if request.project == nil { command = ownTool ? dew.tool.path : link?.path ?? dew.tool.path }
     }
     if let profile = dew.profile { extraArguments = ["--profile", profile.path] + extraArguments }
     let arguments = (request.project == nil ? extraArguments : []) + ["mcp"]
 
-    // The skills folders, each once, for every agent that reads it.
-    var folders: [(URL, [Agent])] = []
-    for agent in agents where agent.hasShell {
+    // The skills folders, each once, named for every agent here that reads it: the ones chosen and the others. A folder
+    // belongs to its group: connecting Codex gives Cursor the skill too, and disconnecting Cursor takes it from Codex too
+    // (one row per place Dew writes).
+    let found = request.project == nil ? Set(detected(on: machine)) : []
+    var folders: [URL] = []
+    var readers: [URL: Set<Agent>] = [:]
+    for agent in Agent.allCases where request.parts.contains(.skill) && agent.hasShell && (agents.contains(agent) || found.contains(agent)) {
       guard let skills = places(agent, on: machine, project: request.project).skills else { continue }
       let folder = skills.appendingPathComponent("dew", isDirectory: true)
-      if let index = folders.firstIndex(where: { $0.0 == folder }) { folders[index].1.append(agent) } else { folders.append((folder, [agent])) }
+      if agents.contains(agent), !folders.contains(folder) { folders.append(folder) }
+      readers[folder, default: []].insert(agent)
     }
-    for (folder, readers) in folders {
-      let (step, job) = request.project == nil ? skillLink(folder, agents: readers, dew: dew, request: request)
-        : skillCopy(folder, agents: readers, dew: dew, request: request)
+    for folder in folders {
+      let all = Agent.allCases.filter { readers[folder]?.contains($0) == true }
+      let made = request.project == nil ? skillLink(folder, agents: all, dew: dew, request: request)
+        : skillCopy(folder, agents: all, dew: dew, request: request)
+      var step = made.0
+      let job = made.1
+      if all.count > 1, step?.reason == nil, [.add, .remove].contains(step?.action) { step?.reason = "they share it" }
       if let step { add(step, job) }
     }
     for agent in agents {
       let places = places(agent, on: machine, project: request.project)
-      guard let settings = places.settings, request.remove || (request.mcp ?? !agent.hasShell) else { continue }
+      guard request.parts.contains(.mcp), let settings = places.settings, request.remove || (request.mcp ?? !agent.hasShell) else { continue }
       let desired = entry(places.style, command: command, arguments: arguments)
       guard let (step, job, edit) = mcpChange(settings, places: places, agent: agent, desired: desired, request: request) else { continue }
       add(step, job)
@@ -323,27 +336,34 @@ public enum DewConnect {
       signature += Data(edit.entry.utf8) + wanted
     }
 
-    let digest = SHA256.hash(data: Data((try? JSONEncoder().encode(steps)) ?? Data()) + signature)
+    // Sorted keys: an encoder's own key order changes from one encoding to the next, and the plan shown must match the plan
+    // done.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let digest = SHA256.hash(data: Data((try? encoder.encode(steps)) ?? Data()) + signature)
     let fingerprint = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     return Plan(agents: agents, steps: steps, work: work, notes: notes, removing: request.remove, fingerprint: fingerprint)
   }
 
-  /// Whether `dew` will be found: the link's folder isn't on the PATH, or another `dew` comes first.
-  static func pathNotes(link: URL, tool: URL, machine: Machine) -> [String] {
-    guard let path = machine.environment["PATH"] else { return [] }
+  /// Whether agents that run `dew` get this one: the link's folder is on the PATH, and no other `dew` comes first.
+  public enum PathState: Equatable, Sendable { case fine, unknown, shadowed, missing }
+
+  /// The PATH's state for `link`, and what the plan says about it.
+  static func pathCheck(link: URL, tool: URL, machine: Machine) -> (state: PathState, notes: [String]) {
+    guard let path = machine.environment["PATH"] else { return (.unknown, []) }
     let folder = link.deletingLastPathComponent()
     var notes: [String] = []
     let ours = tool.resolvingSymlinksInPath().standardizedFileURL.path
     for entry in path.split(separator: ":") where entry.hasPrefix("/") {
       let directory = URL(fileURLWithPath: String(entry), isDirectory: true)
-      if DewInstaller.isOnPATH(folder, path: directory.path) { return notes }
+      if DewInstaller.isOnPATH(folder, path: directory.path) { return (notes.isEmpty ? .fine : .shadowed, notes) }
       let other = directory.appendingPathComponent(DewInstaller.toolName)
       if FileManager.default.isExecutableFile(atPath: other.path), other.resolvingSymlinksInPath().standardizedFileURL.path != ours {
         notes.append("Another dew at \(machine.shown(other)) comes first on your PATH, so agents that run dew get that one. Remove it, or put \(machine.shown(folder)) before it.")
       }
     }
     notes.append("\(machine.shown(folder)) isn't on your PATH, so agents can't run dew yet. Add this to your shell profile: \(DewInstaller.pathLine(for: folder, home: machine.home))")
-    return notes
+    return (.missing, notes)
   }
 
   /// A skill folder that's Dew's: a link to a Dew profile's copy, or a folder with only Dew's `SKILL.md` in it (from
@@ -422,6 +442,9 @@ public enum DewConnect {
     return URL(fileURLWithPath: first).lastPathComponent == DewInstaller.toolName && line.dropFirst().contains("mcp")
   }
 
+  /// A removal's note on a settings file it couldn't read: skipped, not blocking the rest.
+  static let unreadable = "Dew can't read it, so there's nothing of Dew's to take out"
+
   static func mcpChange(_ settings: URL, places: Places, agent: Agent, desired: [(String, DewJSONC.Ordered)],
                         request: Request) -> (Step, Work, EntryEdit)? {
     // A link (dotfiles kept in a repository) is followed, so the link stays.
@@ -430,8 +453,9 @@ public enum DewConnect {
     let before: Data?
     if exists(file) {
       guard let data = try? Data(contentsOf: file) else {
-        let edit = EntryEdit(action: .blocked, reason: "Dew can't read it", after: nil, entry: "")
-        return (Step(agents: [agent], kind: .mcp, action: .blocked, path: settings.path, reason: edit.reason), .none, edit)
+        // Taking Dew out of a file it can't read: there's nothing of Dew's it could take out.
+        let edit = EntryEdit(action: request.remove ? .leftAlone : .blocked, reason: request.remove ? unreadable : "Dew can't read it", after: nil, entry: "")
+        return (Step(agents: [agent], kind: .mcp, action: edit.action, path: settings.path, reason: edit.reason), .none, edit)
       }
       before = data
     } else {
@@ -443,7 +467,7 @@ public enum DewConnect {
       guard let found = try redo(before) else { return nil }
       edit = found
     } catch {
-      edit = EntryEdit(action: .blocked, reason: "\(error)", after: nil, entry: "")
+      edit = EntryEdit(action: request.remove ? .leftAlone : .blocked, reason: request.remove ? "\(unreadable): \(error)" : "\(error)", after: nil, entry: "")
     }
     let step = Step(agents: [agent], kind: .mcp, action: edit.action, path: settings.path, reason: edit.reason)
     return (step, step.changes ? .edit(file, entry: edit.entry, redo: redo) : .none, edit)
@@ -735,10 +759,10 @@ public enum DewConnect {
     case (.command, .add): return done ? "installed at \(path)" : "install at \(path)"
     case (.command, .update): return done ? "\(path) now points at this Dew" : "point \(path) at this Dew"
     case (.command, _): return "at \(path)" + (step.reason.map { " (\($0))" } ?? "")
-    case (.skill, .add): return done ? "skill at \(path)" : "skill: add \(path)"
+    case (.skill, .add): return (done ? "skill at \(path)" : "skill: add \(path)") + (step.reason.map { " (\($0))" } ?? "")
     case (.skill, .update): return done ? "skill at \(path), updated" : "skill: update \(path)"
     case (.skill, .unchanged): return "skill already at \(path)"
-    case (.skill, .remove): return done ? "skill removed from \(path)" : "skill: remove \(path)"
+    case (.skill, .remove): return (done ? "skill removed from \(path)" : "skill: remove \(path)") + (step.reason.map { " (\($0))" } ?? "")
     case (.mcp, .add): return done ? "MCP server added to \(path)" : "MCP: add \"dew\" to \(path)"
     case (.mcp, .update): return done ? "MCP server updated in \(path)" : "MCP: update \"dew\" in \(path)"
     case (.mcp, .unchanged): return "MCP server already in \(path)"

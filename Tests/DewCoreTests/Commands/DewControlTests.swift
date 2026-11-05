@@ -388,35 +388,10 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(DewInstaller.pathLine(for: URL(fileURLWithPath: "/opt/bin"), home: home), "export PATH=\"/opt/bin:$PATH\"")
   }
 
-  func testSettingsRowSaysWhatToDoNext() async throws {
-    let root = try scratch()
-    let dir = root.appendingPathComponent("bin")
-    let onPath = dir.path
-    var install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { "/usr/bin:\(onPath)/" })
-    XCTAssertEqual(install.state, .notInstalled)
-    await install.install()
-    let link = dir.appendingPathComponent("dew")
-    XCTAssertEqual(install.state, .installed(link: link, pathLine: nil, checkedPATH: true))
-
-    try FileManager.default.removeItem(at: link)
-    install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { "/usr/bin" })
-    await install.install()
-    XCTAssertEqual(install.state, .installed(link: link, pathLine: DewInstaller.pathLine(for: dir), checkedPATH: true))
-
-    // Installed earlier: found without asking the shell.
-    install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { XCTFail("ran the shell"); return nil })
-    XCTAssertEqual(install.state, .installed(link: link, pathLine: nil, checkedPATH: false))
-
-    try FileManager.default.removeItem(at: link)
-    try Data().write(to: link)
-    install = DewCommandInstall(tool: tool, directories: [dir], loginPATH: { nil })
-    await install.install()
-    XCTAssertEqual(install.state, .failed("There's already a different dew at \(link.path)."))
-  }
-
-  func testLoginShellPATHIsFoundAmongWhatAProfilePrints() {
-    XCTAssertEqual(DewCommandInstall.parsePATH("hello from zshrc\n__DEW_PATH__/usr/bin:/bin__DEW_PATH__"), "/usr/bin:/bin")
-    XCTAssertNil(DewCommandInstall.parsePATH("no markers"))
+  func testLoginShellVariablesAreFoundAmongWhatAProfilePrints() {
+    XCTAssertEqual(DewCommandInstall.parseVariables("hello from zshrc\n__DEW_PATH__/usr/bin:/bin__DEW_PATH__", count: 1), ["/usr/bin:/bin"])
+    XCTAssertEqual(DewCommandInstall.parseVariables("__DEW_PATH__/usr/bin__DEW_PATH____DEW_PATH__ bye", count: 2), ["/usr/bin", ""])
+    XCTAssertNil(DewCommandInstall.parseVariables("no markers", count: 1))
   }
 
   func testDataFolders() {

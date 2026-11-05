@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// `dew connect` and Settings › Advanced › "Connect your AI agents", on a made-up home folder with
+/// `dew connect` and Settings › Advanced › "AI agents", on a made-up home folder with
 /// every agent's folder in it: the person's own agents' settings are never touched by a run.
 extension UISuites {
   func addDewConnectTests(_ s: E2ESuite) {
-    // Without `dew mcp` (a build without the private repository, `DewExtras.hasPrivateFeatures`): skills only, and --mcp
+    // Without `dew mcp` (a build without the private repository, `DewConnectModel.mcpAvailable`): skills only, and --mcp
     // is refused.
     s.test("dew cli: dew connect links the skill for agents with a shell, adds dew mcp to Claude Desktop, and disconnect takes out only Dew's",
            requires: [.shellDriver]) { [self] ctx in
@@ -38,7 +38,7 @@ extension UISuites {
         return "\(agents.isEmpty ? "command" : agents) \(step["kind"] as? String ?? "") \(step["action"] as? String ?? "")"
       }
       let others = DewConnect.Agent.allCases.filter { $0.hasShell && $0 != .claudeCode }.map(\.rawValue).joined(separator: "+")
-      let mcp = DewExtras.hasPrivateFeatures
+      let mcp = DewConnectModel.mcpAvailable
       ctx.expectEqual(steps, ["command command add", "claude-code skill add", "\(others) skill add"] + (mcp ? ["claude-desktop mcp add"] : []),
                       "the skill for agents with a shell (one link for all but Claude Code), the MCP server for Claude Desktop")
       if mcp { ctx.expect((plan["text"] as? String)?.contains("tools would load into every conversation") == true, "the plan says why") }
@@ -103,52 +103,92 @@ extension UISuites {
       ctx.expectEqual(read(".gemini/skills/other/SKILL.md"), "someone else's", "another skill stays")
     }
 
-    s.test("dew cli: Settings' Connect your AI agents shows the agents found, connects them and disconnects them",
+    s.test("dew cli: Settings' agent rows sit under the switch, one per place Dew writes, and each connects or disconnects it at once",
            requires: [.shellDriver, .captures]) { [self] ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-\(UUID().uuidString)", isDirectory: true)
       try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-      let home = try fakeHome(ctx, in: scratch, agents: [".claude", ".codex", "Library/Application Support/Claude"])
+      let home = try fakeHome(ctx, in: scratch, agents: [".claude", ".codex", ".cursor", ".gemini", "Library/Application Support/Claude"])
       let on = app.preferences.allowCommandLineControl
       ctx.onCleanup {
         app.setBoolPreference(.allowCommandLineControl, on)
         env.modals.dismiss()
         try? FileManager.default.removeItem(at: scratch)
       }
+      @MainActor func link(_ path: String) -> String? { try? FileManager.default.destinationOfSymbolicLink(atPath: home.appendingPathComponent(path).path) }
+      let desktop = home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
+      @MainActor func desktopHasDew() -> Bool { (try? String(contentsOf: desktop, encoding: .utf8))?.contains("\"dew\"") == true }
+      @MainActor func flip(_ id: String) async throws {
+        let frame = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.advanced.list")
+        await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      }
+      // Claude Desktop's row and the MCP server's are the private repository's (`DewConnectModel.mcpAvailable`).
+      let mcp = DewConnectModel.mcpAvailable
+      /// The Settings window, scrolled to the end of the group (nothing under the page's bottom fade).
+      @MainActor func shot(_ name: String, last: String = "preferences.toggle.connect.mcp") async {
+        _ = try? await ctx.visibleControl(last, in: w, "the group's last row", scrollingIn: "preferences.advanced.list")
+        if let list = E2EViewFrames.frame("preferences.advanced.list", in: w) {
+          E2EInput.scroll(dy: -2000, at: NSPoint(x: list.midX, y: list.midY), in: w)
+        }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        guard let image = E2ECapture.windowImage(w), let content = w.contentView,
+              let tabs = E2EViewFrames.frame("preferences.category.General", in: w),
+              let list = E2EViewFrames.frame("preferences.advanced.list", in: w) else { return }
+        let sheet = tabs.union(list).insetBy(dx: -40, dy: -24)
+        let crop = NSRect(x: sheet.minX, y: sheet.minY, width: sheet.width, height: sheet.height + 46)
+        let scale = CGFloat(image.width) / content.bounds.width
+        let r = CGRect(x: crop.minX * scale, y: (content.bounds.height - crop.maxY) * scale, width: crop.width * scale, height: crop.height * scale)
+        if let png = E2ECapture.pngData(image.cropping(to: r.integral) ?? image) { _ = ctx.attach(png, name: "\(name).png", allowedWhenPrivate: true) }
+      }
+
       app.setBoolPreference(.allowCommandLineControl, true)
       env.modals.present(.accountPreferences(.advanced))
-      let open = try await ctx.visibleControl("preferences.button.dewConnect", in: w, "Connect… button", scrollingIn: "preferences.advanced.list")
-      await E2EInput.click(at: NSPoint(x: open.midX, y: open.midY), in: w)
-      _ = try await ctx.visibleControl("preferences.button.dewConnectApply", in: w, "the Connect button", scrollingIn: "preferences.advanced.list")
-      // Claude Desktop's MCP server is the private repository's (`DewExtras.hasPrivateFeatures`).
-      let mcp = DewExtras.hasPrivateFeatures
-      for agent in ["claude-code", "codex"] + (mcp ? ["claude-desktop"] : []) {
-        ctx.expect(E2EViewFrames.frame("preferences.toggle.connect.\(agent)", in: w) != nil, "a switch for \(agent)")
+      // Under the switch: the dew command first, then a row per place (Claude Code's folder, the one the others share,
+      // Claude Desktop's file), then the MCP server for every agent.
+      _ = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.advanced.list")
+      for id in ["skill.claude", "skill.agents", "mcp.claude-desktop", "mcp"] {
+        _ = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.advanced.list")
       }
-      ctx.expect(E2EViewFrames.frame("preferences.toggle.connect.cursor", in: w) == nil, "none for an agent that isn't here")
-      ctx.capture(w, "connect agents plan")
+      ctx.expect(E2EViewFrames.frame("preferences.button.dewConnect", in: w) == nil, "no Connect… button: the rows are under the switch")
+      if !mcp {
+        ctx.expect(E2EViewFrames.frame("preferences.toggle.connect.mcp", in: w) == nil, "no MCP row without dew mcp")
+      }
+      await shot("connect-1-nothing-connected")
 
-      let apply = try await ctx.visibleControl("preferences.button.dewConnectApply", in: w, "the Connect button", scrollingIn: "preferences.advanced.list")
-      await E2EInput.click(at: NSPoint(x: apply.midX, y: apply.midY), in: w)
-      let claude = home.appendingPathComponent(".claude/skills/dew")
-      try await ctx.waitUntil("the skill was linked", timeout: 8) { (try? FileManager.default.destinationOfSymbolicLink(atPath: claude.path)) != nil }
-      ctx.expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents/skills/dew/SKILL.md").path), "for Codex too")
+      try await flip("skill.agents")
+      try await ctx.waitUntil("the shared folder's link was made", timeout: 8) { link(".agents/skills/dew") != nil }
+      ctx.expect(link(".claude/skills/dew") == nil, "and nothing else")
       if mcp {
-        let desktop = try? String(contentsOf: home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json"), encoding: .utf8)
-        ctx.expect(desktop?.contains("\"dew\"") == true, "and the MCP server for Claude Desktop", desktop ?? "")
+        try await flip("mcp.claude-desktop")
+        try await ctx.waitUntil("Claude Desktop's entry was added", timeout: 8) { desktopHasDew() }
       }
-      _ = try await ctx.visibleControl("preferences.button.dewDisconnect", in: w, "the Disconnect button", scrollingIn: "preferences.advanced.list")
-      ctx.capture(w, "connect agents done")
+      await shot("connect-2-codex-group-and-claude-desktop")
 
-      let disconnect = try await ctx.visibleControl("preferences.button.dewDisconnect", in: w, "the Disconnect button", scrollingIn: "preferences.advanced.list")
-      await E2EInput.click(at: NSPoint(x: disconnect.midX, y: disconnect.midY), in: w)
-      try await ctx.waitUntil("the skill link was taken out", timeout: 8) { (try? FileManager.default.destinationOfSymbolicLink(atPath: claude.path)) == nil }
+      try await flip("skill.agents")
+      try await ctx.waitUntil("the shared link went with its group", timeout: 8) { link(".agents/skills/dew") == nil }
+      if mcp { ctx.expect(desktopHasDew(), "Claude Desktop's stays") }
+      await shot("connect-3-shared-group-disconnected")
+
+      // A settings file Dew can't read: its row says so and can't change; the others still work.
+      if mcp { try "{ oops".write(to: desktop, atomically: true, encoding: .utf8) }
+      try await flip("skill.claude")
+      try await ctx.waitUntil("Claude Code's link was made", timeout: 8) { link(".claude/skills/dew") != nil }
       if mcp {
-        let after = try? String(contentsOf: home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json"), encoding: .utf8)
-        ctx.expect(after?.contains("\"dew\"") == false, "and Claude Desktop's entry", after ?? "")
+        try await flip("mcp.claude-desktop")
+        try await Task.sleep(nanoseconds: 800_000_000)
+        ctx.expectEqual(try? String(contentsOf: desktop, encoding: .utf8), "{ oops", "the file Dew can't read wasn't touched")
+        await shot("connect-4-unreadable-settings")
       }
+
+      // Off: only the switch, and it says the connected agents stay set up; nothing is disconnected.
+      let main = try await ctx.visibleControl("preferences.toggle.commandLine", in: w, "the main switch", scrollingIn: "preferences.advanced.list")
+      await E2EInput.click(at: NSPoint(x: main.midX, y: main.midY), in: w)
+      try await ctx.waitUntil("the switch went off", timeout: 3) { !app.preferences.allowCommandLineControl }
+      try await ctx.waitUntil("the rows went", timeout: 3) { E2EViewFrames.frame("preferences.toggle.connect.skill.claude", in: w) == nil }
+      ctx.expect(link(".claude/skills/dew") != nil, "Claude Code is still connected")
+      await shot("connect-5-switch-off", last: "preferences.toggle.commandLine")
     }
   }
 

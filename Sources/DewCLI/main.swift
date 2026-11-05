@@ -9,7 +9,7 @@ import Foundation
 let usage = """
   usage: dew [--profile DIR] [--json] [--timeout SECONDS] <command> [arguments]
 
-  Drives Dew from the command line, once Settings › Advanced › "Control Dew from the command line" is on. Every
+  Drives Dew from the command line, once Settings › Advanced › "Allow AI agents and the dew command" is on. Every
   runs in the app; while Dew is running, `dew help` lists them all.
 
     dew launch [--foreground]   start Dew (behind the app you're using unless --foreground) and wait until it's ready
@@ -165,7 +165,7 @@ let socketPath = target.socketPath
     print("\(directory.path) isn't on your PATH yet. Add this to your shell profile, then open a new terminal:")
     print("  \(DewInstaller.pathLine(for: directory))")
   }
-  if target.commandLineControlIsOff() { print("Next: open Dew and turn on Settings › Advanced › \"Control Dew from the command line\".") }
+  if target.commandLineControlIsOff() { print("Next: open Dew and turn on Settings › Advanced › \"Allow AI agents and the dew command\".") }
   exit(0)
 }
 
@@ -205,7 +205,7 @@ if commandArgs.first == "help" || options.contains("--help") {
   guard let fd = target.connectSocket() else {
     print(usage)
     print(target.runningPID() == nil ? "\n  Dew isn't running, so that's the short list: `dew launch`, then `dew help`."
-          : "\n  Dew isn't taking commands, so that's the short list: turn on Settings › Advanced › \"Control Dew from the command line\".")
+          : "\n  Dew isn't taking commands, so that's the short list: turn on Settings › Advanced › \"Allow AI agents and the dew command\".")
     exit(0)
   }
   close(fd)

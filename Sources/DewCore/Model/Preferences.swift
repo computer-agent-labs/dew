@@ -50,7 +50,7 @@ public final class Preferences {
   /// an applet or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
   public var peekAppletLinks: Bool { didSet { defaults.set(peekAppletLinks, forKey: Keys.peekAppletLinks) } }
   public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
-  /// Settings › Advanced "Control Dew from the command line": the `dew` tool (and agents run with it) can use the pages,
+  /// Settings › Advanced "Allow AI agents and the dew command": the `dew` tool (and agents run with it) can use the pages,
   /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on.
   public var allowCommandLineControl: Bool {
     didSet { defaults.set(allowCommandLineControl, forKey: Keys.allowCommandLineControl) }

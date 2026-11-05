@@ -45,7 +45,7 @@ struct DewTarget: Sendable {
     return fd
   }
 
-  /// Sends `request` and reads the answer: its last line. Any line before it (`DewLine`: a notice of what the app waits for,
+  /// Sends `request` and reads the answer: its last line. Lines before it (`DewLine`: a notice of what the app waits for,
   /// or a streamed part of the answer) go to `heard` as they come.
   func send(_ request: DewRequest, over fd: Int32, timeout: TimeInterval, heard: ((DewLine) -> Void)? = nil) throws -> DewResponse {
     var data = (try? JSONEncoder().encode(request)) ?? Data()
@@ -151,7 +151,7 @@ struct DewTarget: Sendable {
     if launched && runningPID() == nil { throw Failure("Dew didn't start (\(appURL?.path ?? "no app"))", code: 3) }
     throw Failure("""
       Dew is running but isn't taking commands at \(socketPath). Check that Settings › Advanced › \
-      "Control Dew from the command line" is on, then try again.
+      "Allow AI agents and the dew command" is on, then try again.
       """, code: 4)
   }
 

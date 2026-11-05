@@ -1,0 +1,52 @@
+import AppKit
+import DewCore
+
+/// `dew skill`: what agents learn about `dew` from the app itself (`DewCommands.catalogue`).
+extension DewCommands {
+  /// `dew skill` prints the skill; `skill install [claude | codex]… [--project] [--force]` writes it; `skill agents-md`
+  /// prints the lines for an `AGENTS.md`.
+  func skill(_ args: DewArguments) throws -> Output {
+    let catalogue = Self.catalogue()
+    let verb = args.positionals.first?.lowercased() ?? "print"
+    switch verb {
+    case "print", "show":
+      return Output(DewAgentGuide.skill(catalogue), data: ["skill": DewAgentGuide.skill(catalogue)])
+    case "agents-md", "agents", "agents.md":
+      return Output(DewAgentGuide.agentsSnippet(catalogue), data: ["text": DewAgentGuide.agentsSnippet(catalogue)])
+    case "install":
+      let home = Self.skillHomeOverride ?? FileManager.default.homeDirectoryForCurrentUser
+      var agents: [DewAgentGuide.Agent] = []
+      for name in args.positionals.dropFirst() {
+        guard let agent = DewAgentGuide.Agent(rawValue: name.lowercased()) ?? (name.lowercased() == "claude-code" ? .claude : nil) else {
+          throw Failure("no agent \"\(name)\": claude or codex", code: 2)
+        }
+        if !agents.contains(agent) { agents.append(agent) }
+      }
+      if agents.isEmpty { agents = DewAgentGuide.agentsPresent(home: home) }
+      let project = args.has("project") ? DewAgentGuide.projectRoot(from: cwd) : nil
+      let text = DewAgentGuide.skill(catalogue)
+      var lines: [String] = [], written: [[String: Any]] = [], refused = false
+      for agent in agents {
+        let folder = DewAgentGuide.skillFolder(for: agent, home: home, project: project)
+        let result: DewAgentGuide.InstallResult
+        do { result = try DewAgentGuide.install(text, in: folder, force: args.has("force")) } catch {
+          throw Failure("couldn't write \(folder.path): \(error.localizedDescription)")
+        }
+        let (what, file): (String, URL)
+        switch result {
+        case .wrote(let url): (what, file) = ("wrote", url)
+        case .updated(let url): (what, file) = ("updated", url)
+        case .unchanged(let url): (what, file) = ("already up to date", url)
+        case .notOurs(let url): (what, file) = ("left alone (not Dew's; --force replaces it)", url); refused = true
+        }
+        lines.append("\(agent.displayName): \(what) \(file.path)")
+        written.append(["agent": agent.rawValue, "path": file.path, "result": what])
+      }
+      if refused { throw Failure(lines.joined(separator: "\n")) }
+      lines.append("For a project's AGENTS.md: dew skill agents-md." + (DewConnectModel.mcpAvailable ? " For MCP clients: dew mcp --config." : ""))
+      return Output(lines.joined(separator: "\n"), data: written)
+    default:
+      throw Failure("no \"skill \(verb)\": print, install or agents-md", code: 2)
+    }
+  }
+}

@@ -244,7 +244,8 @@ final class DewConnectTests: XCTestCase {
     XCTAssertEqual(permissions?.intValue, 0o600)
 
     let nowhere = DewConnect.plan(.init(agents: [.claudeDesktop, .codex], mcp: false), dew: dew, on: machine())
-    XCTAssertEqual(actions(nowhere), ["command command unchanged", "codex skill unchanged"])
+    // The skill's folder is named for every agent here that reads it.
+    XCTAssertEqual(actions(nowhere), ["command command unchanged", "codex+gemini+opencode+vscode skill unchanged"])
   }
 
   func testLeavesWhatIsntDewsAlone() throws {
@@ -388,9 +389,11 @@ final class DewConnectTests: XCTestCase {
   }
 
   func testTOMLUpdatingAddsMissingKeysUnderTheHeader() throws {
-    let source = "# top\n[mcp_servers.dew]\n# theirs\ncommand = 'dew'\nargs = [\n  \"mcp\",\n]\n[mcp_servers.dew.env]\nA = \"1\"\n"
+    let source = "# top\n[mcp_servers.dew]\n# theirs\ncommand = 'dew' # the # one\nargs = [\n  \"mcp\",\n]\n[mcp_servers.dew.env]\nA = \"1\"\n"
     let updated = text(try DewTOML(Data(source.utf8)).updating(server: "dew", with: tomlEntry))
-    XCTAssertEqual(updated, "# top\n[mcp_servers.dew]\ntool_timeout_sec = 600\n# theirs\ncommand = \"/usr/local/bin/dew\"\nargs = [\"mcp\"]\n[mcp_servers.dew.env]\nA = \"1\"\n")
+    XCTAssertEqual(updated, "# top\n[mcp_servers.dew]\ntool_timeout_sec = 600\n# theirs\ncommand = \"/usr/local/bin/dew\" # the # one\nargs = [\"mcp\"]\n[mcp_servers.dew.env]\nA = \"1\"\n")
+    XCTAssertNil(DewTOML.trailingComment("command = \"a # b\""))
+    XCTAssertEqual(DewTOML.trailingComment("x = 'a#b' # c"), "# c")
   }
 
   func testJSONKeepsAByteOrderMark() throws {
@@ -475,6 +478,166 @@ final class DewConnectTests: XCTestCase {
     DewConnect.repointMovedSkills(dew: dew, on: machine())
     XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
     XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+  }
+
+  func testTheSamePlanHasTheSameFingerprint() throws {
+    try make(".claude", ".codex", ".cursor", "Library/Application Support/Claude")
+    try write("model = \"o4\"\n", to: ".codex/config.toml")
+    let dew = try makeDew()
+    for request in [DewConnect.Request(), DewConnect.Request(agents: [.codex], mcp: true), DewConnect.Request(remove: true)] {
+      let prints = Set((0..<20).map { _ in DewConnect.plan(request, dew: dew, on: machine()).fingerprint })
+      XCTAssertEqual(prints.count, 1, "\(request)")
+    }
+  }
+
+  func testASharedSkillFolderBelongsToItsGroup() throws {
+    try make(".codex", ".cursor", ".gemini")
+    let dew = try makeDew()
+    // Connecting Codex gives the others here the skill too, and says so.
+    let connected = DewConnect.apply(DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(actions(connected), ["command command add", "codex+cursor+gemini skill add"])
+    XCTAssertTrue(DewConnect.text(connected, done: true, machine: machine(), dew: dew).contains("Codex, Cursor, Gemini CLI: skill at ~/.agents/skills/dew (they share it)"))
+    // Disconnecting Cursor takes it from the group, and the plan says so.
+    let cursor = DewConnect.plan(.init(agents: [.cursor], remove: true), dew: dew, on: machine())
+    XCTAssertEqual(actions(cursor), ["codex+cursor+gemini skill remove"])
+    XCTAssertTrue(DewConnect.text(cursor, done: false, machine: machine(), dew: dew).contains("Codex, Cursor, Gemini CLI: skill: remove ~/.agents/skills/dew (they share it)"))
+    _ = DewConnect.apply(cursor, dew: dew, on: machine())
+    XCTAssertNil(link(".agents/skills/dew"))
+  }
+
+  func testARequestCanBeOnePart() throws {
+    try make(".codex", "Library/Application Support/Claude")
+    let dew = try makeDew()
+    XCTAssertEqual(actions(DewConnect.plan(.init(agents: [.codex], mcp: true, parts: [.mcp]), dew: dew, on: machine())), ["command command add", "codex mcp add"])
+    XCTAssertEqual(actions(DewConnect.plan(.init(agents: [.codex], mcp: true, parts: [.command, .skill]), dew: dew, on: machine())), ["command command add", "codex skill add"])
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.codex], mcp: true), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(actions(DewConnect.plan(.init(agents: [.codex], remove: true, parts: [.mcp]), dew: dew, on: machine())), ["codex mcp remove"])
+  }
+
+  @MainActor
+  func testSettingsRowsArePlacesAndTheirSwitchesApply() async throws {
+    try make(".claude", ".codex", ".cursor", "Library/Application Support/Claude")
+    try write("{\"theme\": \"dark\"}", to: "Library/Application Support/Claude/claude_desktop_config.json")
+    let dew = try makeDew()
+    DewConnectModel.thisDew = { dew }
+    DewConnectModel.homeOverride = home
+    let mcpAvailable = DewConnectModel.mcpAvailable
+    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil; DewConnectModel.mcpAvailable = mcpAvailable }
+    // Without `dew mcp` (the public repository's build): no MCP rows, so Claude Desktop isn't listed.
+    DewConnectModel.mcpAvailable = false
+    let skillsOnly = DewConnectModel()
+    await skillsOnly.load()
+    XCTAssertEqual(skillsOnly.rows.map(\.id), ["skill.claude", "skill.agents"])
+    XCTAssertFalse(skillsOnly.mcpEverywhere)
+    DewConnectModel.mcpAvailable = true
+    let model = DewConnectModel()
+    await model.load()
+    XCTAssertEqual(model.rows.map(\.id), ["skill.claude", "skill.agents", "mcp.claude-desktop"])
+    XCTAssertEqual(model.rows.map(\.title), ["Claude Code", "Codex, Cursor", "Claude Desktop"])
+    XCTAssertEqual(model.rows.map(\.connected), [false, false, false])
+    XCTAssertTrue(model.canInstallCommand)
+    XCTAssertTrue(model.commandStatus.hasPrefix("Not installed"), model.commandStatus)
+    XCTAssertEqual(model.subtitle(for: model.rows[1]), "Skill, in one shared folder")
+    XCTAssertEqual(model.subtitle(for: model.rows[0]), "Skill")
+    XCTAssertEqual(model.subtitle(for: model.rows[2]), "MCP server")
+    XCTAssertEqual(model.commandStatus, "Not installed")
+    XCTAssertEqual(model.mcpNote, "Adds 30 tools to every chat. The skill is lighter.")
+
+    // A switch applies at once, and only its place.
+    model.set(model.rows[1], connected: true)
+    XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+    XCTAssertNil(link(".claude/skills/dew"))
+    XCTAssertEqual(model.rows.map(\.connected), [false, true, false])
+    XCTAssertEqual(model.subtitle(for: model.rows[1]), "Skill, in one shared folder")
+    XCTAssertEqual(model.commandStatus, "In ~/.local/bin")
+    model.set(model.rows[2], connected: true)
+    XCTAssertEqual(model.subtitle(for: model.rows[2]), "Restart Claude Desktop to apply")
+    XCTAssertEqual(model.switchSubtitle(isOn: false), "Agents you've connected can't use Dew until this is on.")
+    XCTAssertEqual(model.switchSubtitle(isOn: true), "They can open, read and control your pages.")
+
+    // The MCP server for the connected agents with a shell; off takes it out again.
+    model.setMCPEverywhere(true)
+    XCTAssertTrue(try read(".codex/config.toml").contains("[mcp_servers.dew]"))
+    XCTAssertEqual(model.subtitle(for: model.rows[1]), "Restart Codex and Cursor to apply")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude.json").path), "Claude Code isn't connected")
+    model.setMCPEverywhere(false)
+    XCTAssertFalse(try read(".codex/config.toml").contains("[mcp_servers.dew]"))
+
+    // A settings file Dew can't read: only its row can't change.
+    try write("{ oops", to: "Library/Application Support/Claude/claude_desktop_config.json")
+    model.set(model.rows[0], connected: true)
+    // Claude Desktop's can't be read, so it can't be said to be connected: its row says why, and can't change.
+    XCTAssertEqual(model.rows.map(\.connected), [true, true, false])
+    XCTAssertNotNil(model.rows[2].problem)
+    XCTAssertNil(model.rows[0].problem)
+    XCTAssertEqual(model.subtitle(for: model.rows[2]), "Can't read its settings file")
+    model.set(model.rows[1], connected: false)
+    XCTAssertNil(link(".agents/skills/dew"))
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+  }
+
+  @MainActor
+  func testASharedRowTurnsOffPastWhatIsntDews() async throws {
+    try make(".codex", ".cursor", ".gemini")
+    // The person's own `dew` server in Cursor, and a Gemini CLI settings file Dew can't read.
+    try write(#"{"mcpServers": {"dew": {"command": "/opt/other/dew-thing", "args": ["serve"]}}}"#, to: ".cursor/mcp.json")
+    try write("{ oops", to: ".gemini/settings.json")
+    let dew = try makeDew()
+    DewConnectModel.thisDew = { dew }
+    DewConnectModel.homeOverride = home
+    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil }
+    let model = DewConnectModel()
+    await model.load()
+    let shared = try XCTUnwrap(model.rows.first { $0.id == "skill.agents" })
+    XCTAssertNil(shared.problem, "skill only: the MCP files don't matter")
+    model.set(shared, connected: true)
+    let on = try XCTUnwrap(model.rows.first { $0.id == "skill.agents" })
+    XCTAssertTrue(on.connected)
+    XCTAssertNil(on.problem, "taking it out skips what isn't Dew's or can't be read")
+    model.set(on, connected: false)
+    XCTAssertNil(link(".agents/skills/dew"))
+    XCTAssertTrue(try read(".cursor/mcp.json").contains("dew-thing"), "the person's own server stays")
+    XCTAssertEqual(try read(".gemini/settings.json"), "{ oops")
+
+    // The terminal alike: nothing blocks, nothing tells them to replace their own server.
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine()), dew: dew, on: machine())
+    let plan = DewConnect.plan(.init(agents: [.cursor], remove: true), dew: dew, on: machine())
+    XCTAssertFalse(plan.blocked)
+    XCTAssertEqual(actions(plan), ["codex+cursor+gemini skill remove", "cursor mcp left-alone"])
+    XCTAssertFalse(DewConnect.text(plan, done: false, machine: machine(), dew: dew).contains("--replace"))
+    let gemini = DewConnect.plan(.init(agents: [.gemini], remove: true), dew: dew, on: machine())
+    XCTAssertFalse(gemini.blocked)
+    XCTAssertEqual(gemini.steps.last?.action, .leftAlone)
+    XCTAssertTrue(gemini.steps.last?.reason?.hasPrefix(DewConnect.unreadable) == true, "\(gemini.steps)")
+  }
+
+  @MainActor
+  func testMCPForAllAgentsIsOnOnlyWhenAllHaveIt() async throws {
+    try make(".codex", ".cursor")
+    let dew = try makeDew()
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine()), dew: dew, on: machine())
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.codex], mcp: true, parts: [.mcp]), dew: dew, on: machine()), dew: dew, on: machine())
+    DewConnectModel.thisDew = { dew }
+    DewConnectModel.homeOverride = home
+    let mcpAvailable = DewConnectModel.mcpAvailable
+    DewConnectModel.mcpAvailable = true
+    defer { DewConnectModel.thisDew = nil; DewConnectModel.homeOverride = nil; DewConnectModel.mcpAvailable = mcpAvailable }
+    let model = DewConnectModel()
+    await model.load()
+    XCTAssertFalse(model.mcpEverywhere, "Codex has it, Cursor doesn't")
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.cursor], mcp: true, parts: [.mcp]), dew: dew, on: machine()), dew: dew, on: machine())
+    await model.load()
+    XCTAssertTrue(model.mcpEverywhere)
+    XCTAssertEqual(model.subtitle(for: model.rows[0]), "Skill and MCP server")
+
+    // Switched off, Settings only glances: Dew's skill links (and Claude Desktop's entry), no shell, no rows.
+    let off = DewConnectModel()
+    off.glance()
+    XCTAssertTrue(off.rows.isEmpty)
+    XCTAssertEqual(off.switchSubtitle(isOn: false), "Agents you've connected can't use Dew until this is on.")
+    _ = DewConnect.apply(DewConnect.plan(.init(remove: true), dew: dew, on: machine()), dew: dew, on: machine())
+    off.glance()
+    XCTAssertEqual(off.switchSubtitle(isOn: false), "They can open, read and control your pages.")
   }
 
   func testPathNotes() throws {

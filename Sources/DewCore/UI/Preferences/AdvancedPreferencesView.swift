@@ -9,9 +9,7 @@ import SwiftUI
 struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
   @State private var revision = 0
-  @State private var install = DewCommandInstall()
   @State private var connect = DewConnectModel()
-  @State private var showsConnect = false
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
@@ -35,90 +33,54 @@ struct AdvancedPreferencesView: View {
                          : "Uses less battery. Reload YouTube to apply.",
                        disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
       }
-      SettingsGroup("Command line") {
-        SettingsToggle("Control Dew from the command line",
-                       subtitle: "The dew command, and agents you run with it, can open and read your pages, change settings and take screenshots.",
+      // One switch for the dew command and the agents that use it; on, the agents' rows under it (2026-11-04).
+      SettingsGroup("AI agents") {
+        SettingsToggle("Allow AI agents and the dew command",
+                       subtitle: connect.switchSubtitle(isOn: revision >= 0 && ctx.boolPreference(.allowCommandLineControl)), id: "commandLine",
                        isOn: pref(.allowCommandLineControl))
-        if revision >= 0, ctx.boolPreference(.allowCommandLineControl), install.isAvailable {
-          DewCommandRow(install: install)
-          if connect.isAvailable {
-            SettingsRow("Connect your AI agents", subtitle: "So Claude Code, Codex, Claude Desktop and others can use Dew.") {
-              SettingsButton(showsConnect ? "Hide" : "Connect…", id: "dewConnect") {
-                showsConnect.toggle()
-                if showsConnect { Task { await connect.load() } }
-              }
-            }
-          }
+        if revision >= 0, ctx.boolPreference(.allowCommandLineControl), connect.isAvailable {
+          DewAgentRows(model: connect)
         }
       }
-      if showsConnect, ctx.boolPreference(.allowCommandLineControl) {
-        DewConnectGroup(model: connect) { install.refresh() }
+      .padding(.bottom, 16)
+      // On: every agent's settings, and the login shell's variables. Off: only whether one is still connected.
+      .task(id: ctx.boolPreference(.allowCommandLineControl)) {
+        guard connect.isAvailable else { return }
+        if ctx.boolPreference(.allowCommandLineControl) { await connect.load() } else { connect.glance() }
       }
     }
   }
 }
 
-/// Settings › Advanced › Command line: gets `dew` onto the PATH, or says how in Terminal when the button can't.
-struct DewCommandRow: View {
-  let install: DewCommandInstall
-
-  private func shown(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
-
-  var body: some View {
-    switch install.state {
-    case .notInstalled:
-      SettingsRow("Install the dew command", subtitle: "So you can run it in Terminal. Or run this there: \(install.terminalCommand)") {
-        SettingsButton("Install", id: "dewInstall") { Task { await install.install() } }
-      }
-    case .installed(let link, let pathLine?, _):
-      SettingsRow("The dew command is installed at \(shown(link))", subtitle: "Add this to your shell profile, then open a new Terminal window: \(pathLine)") {
-        SettingsButton("Copy", id: "dewCopyPathLine") {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(pathLine, forType: .string)
-        }
-      }
-    case .installed(let link, nil, let checkedPATH):
-      SettingsRow("The dew command is installed at \(shown(link))",
-                  subtitle: checkedPATH ? "Try dew status in Terminal." : "Try dew status in Terminal. If it isn't found, add \(shown(link.deletingLastPathComponent())) to your PATH.")
-    case .failed(let message):
-      SettingsRow("Couldn't install the dew command", subtitle: "\(message) Run this in Terminal to choose what to do: \(install.terminalCommand)") {
-        SettingsButton("Try again", id: "dewInstall") { Task { await install.install() } }
-      }
-    }
-  }
-}
-
-/// Settings › Advanced › "Connect your AI agents": a switch per agent found, saying what Connect does for it, the MCP
-/// switch, and Connect / Disconnect (`DewConnectModel`).
-struct DewConnectGroup: View {
+/// Settings › Advanced › "AI agents", under its switch (`DewConnectModel`): the dew command, then a switch
+/// per place Dew writes that connects or disconnects it at once, then the MCP server for the agents that have a shell.
+struct DewAgentRows: View {
   let model: DewConnectModel
-  /// After a change: the dew command may be installed now.
-  let changed: () -> Void
 
   var body: some View {
-    SettingsGroup("AI agents") {
-      if model.isLoading && model.machine == nil {
-        SettingsRow("Looking for agents…")
-      } else if model.detected.isEmpty {
-        SettingsRow("No AI agents found on this Mac", subtitle: "Dew looks for Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Windsurf, VS Code and Claude Desktop.")
-      } else {
-        ForEach(model.detected, id: \.self) { agent in
-          SettingsToggle(agent.displayName, subtitle: model.summary(for: agent), id: "connect.\(agent.rawValue)",
-                         isOn: Binding(get: { model.chosen.contains(agent) }, set: { on in
-                           if on { model.chosen.insert(agent) } else { model.chosen.remove(agent) }
-                         }))
-        }
-        SettingsToggle("MCP server for every agent", subtitle: model.mcpNote, id: "connect.mcp",
-                       isOn: Binding(get: { model.mcpEverywhere }, set: { model.mcpEverywhere = $0 }))
-        SettingsRow(model.result == nil ? "The dew command" : "Done", subtitle: model.status) {
-          HStack(spacing: 8) {
-            if model.canDisconnect {
-              SettingsButton("Disconnect", id: "dewDisconnect") { model.disconnect(); changed() }
-            }
-            SettingsButton("Connect", prominent: true, id: "dewConnectApply") { model.connect(); changed() }
-              .settingsUnavailable(!(model.plan?.changes ?? false) || (model.plan?.blocked ?? true))
+    if model.isLoading && model.machine == nil {
+      SettingsRow("Looking for agents…")
+    } else {
+      SettingsRow("dew command", subtitle: model.commandStatus) {
+        if model.canInstallCommand {
+          SettingsButton("Install", id: "dewConnectInstall") { model.installCommand() }
+        } else if let line = model.pathLine {
+          SettingsButton("Copy", id: "dewCopyPathLine") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(line, forType: .string)
           }
         }
+      }
+      if model.rows.isEmpty {
+        SettingsRow("No AI agents found", subtitle: "Dew looks for Claude Code, Codex, Cursor and others.")
+      }
+      ForEach(model.rows) { row in
+        SettingsToggle(row.title, subtitle: model.subtitle(for: row), id: "connect.\(row.id)", disabled: row.problem != nil, disabledValue: row.connected,
+                       isOn: Binding(get: { row.connected }, set: { model.set(row, connected: $0) }))
+      }
+      if model.rows.contains(where: { $0.kind == .skill }) {
+        SettingsToggle("MCP server for all agents", subtitle: model.mcpNote, id: "connect.mcp",
+                       isOn: Binding(get: { model.mcpEverywhere }, set: { model.setMCPEverywhere($0) }))
       }
     }
   }
