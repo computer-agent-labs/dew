@@ -245,6 +245,7 @@ struct FolderRowView: View {
           .tabActionStyle(.icon, hovering: $hoveringCaret)
           .animationWrapper(.interactiveSpring(), value: folder.isCollapsed)
           .frame(width: Metrics.leftIconWidth)
+          .e2eFrame("folderRow.caret.\(folder.id.uuidString)")
         FolderItemIcon(icon: folder.icon, fallback: PageFolder.defaultSymbol, size: Metrics.faviconSize + 2,
                        tint: palette.accent, open: !folder.isCollapsed)
           .e2eFrame("folderRow.icon.\(folder.id.uuidString)")
@@ -262,6 +263,9 @@ struct FolderRowView: View {
         }
       }
       .padding(.horizontal, Metrics.tabPadding)
+      // A page pill's room around its icons (`TabRowView.label`): the caret's hover box is inset in the pill like a page
+      // caret's, never touching its top and bottom edges.
+      .padding(.vertical, Metrics.tabPadding)
     }
     .frame(height: Metrics.tabPillHeight)
     .contentShape(Rectangle())

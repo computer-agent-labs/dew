@@ -294,6 +294,16 @@ extension UISuites {
       ctx.expect(abs(caret.width - Metrics.leftIconWidth) < 0.5 && abs(caret.height - 26) < 0.5,
                  "the caret's box is a page caret's 25 × 26 pt", "\(caret.size)")
       ctx.capture(w, "divider-caret-hovered")
+      // The folder's caret too: a page caret's 25 × 26 pt, level with the folder's icon, not the pill's full 36 pt.
+      let folderCaret = try ctx.unwrap(E2EViewFrames.frame("folderRow.caret.\(folder.id.uuidString)", in: w), "Work's caret")
+      let folderIcon = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "Work's icon")
+      await E2EInput.hover(to: NSPoint(x: folderCaret.midX, y: folderCaret.midY), in: w)
+      await ctx.sleep(0.4)
+      ctx.expect(abs(folderCaret.width - Metrics.leftIconWidth) < 0.5 && abs(folderCaret.height - 26) < 0.5,
+                 "the folder caret's box is a page caret's 25 × 26 pt", "\(folderCaret.size)")
+      ctx.expect(abs(folderCaret.midY - folderIcon.midY) < 0.5, "the folder caret's box is level with its icon",
+                 "\(folderCaret) and \(folderIcon)")
+      ctx.capture(w, "folder-caret-hovered")
       await E2EInput.hover(to: NSPoint(x: (w.contentView?.bounds.maxX ?? 0) - 40, y: row.midY), in: w)
       await ctx.sleep(0.3)
 
