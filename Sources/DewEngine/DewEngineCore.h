@@ -177,6 +177,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL canDiscardPages;
 /// Pages can draw <select> and other popups themselves instead of a native menu (Chromium patch 0011).
 @property(nonatomic, readonly) BOOL canKeepPopupsInPage;
+/// Pages give Chromium's Annotated Page Content (Chromium patch 0012, `-[DewBrowser pageContentWithFlags:completion:]`).
+@property(nonatomic, readonly) BOOL canReadPageContent;
 
 // MARK: Browser-level DevTools (in-process pipe)
 @property(nonatomic, readonly) BOOL hasBrowserPipe;

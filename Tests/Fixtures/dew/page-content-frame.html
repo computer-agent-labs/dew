@@ -1,0 +1,14 @@
+<!doctype html>
+<html data-fixture="dew.page-content-frame">
+<head><meta charset="utf-8"><title>Another site</title></head>
+<body>
+<form><label>Card <input value="4111 1111"></label>
+<label>Secret <input type="password" value="frame-secret"></label>
+<label>Card number <input autocomplete="cc-number" value="5555 4444 3333 1111"></label>
+<button type="button" onclick="parent.postMessage('paid', '*')">Pay</button></form>
+<div role="button" tabindex="0">Tip</div>
+<div role="checkbox" aria-checked="true" tabindex="0">Remember card</div>
+<div role="link" tabindex="0">Terms</div>
+<p style="position:absolute;left:-9999px">Off this frame's page</p>
+</body>
+</html>

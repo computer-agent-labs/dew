@@ -115,6 +115,17 @@ const PopupsInPageExports& PopupsInPage() {
   }();
   return exports;
 }
+
+const PageContentExports& PageContent() {
+  static const PageContentExports exports = [] {
+    PageContentExports e;
+    if (void* handle = FrameworkHandle()) {
+      e.get = (decltype(e.get))dlsym(handle, "dew_page_content");
+    }
+    return e;
+  }();
+  return exports;
+}
 }  // namespace dew
 
 @implementation DewPopupFeatures

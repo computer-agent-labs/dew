@@ -876,6 +876,10 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   return !_shutDown && dew::PopupsInPage().hold;
 }
 
+- (BOOL)canReadPageContent {
+  return !_shutDown && dew::PageContent().get;
+}
+
 - (NSInteger)nextHandleIdentifier {
   return _nextHandle++;
 }
@@ -2500,6 +2504,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"chromiumPatches" : dew::ChromiumPatches(),
     @"canDiscardPages" : @(self.canDiscardPages),
     @"canKeepPopupsInPage" : @(self.canKeepPopupsInPage),
+    @"canReadPageContent" : @(self.canReadPageContent),
     @"ghostWindows" : @(ghosts),
     @"appWindows" : @(NSApp.windows.count),
     @"pumpWorkCount" : @(dew::PumpWorkCount()),

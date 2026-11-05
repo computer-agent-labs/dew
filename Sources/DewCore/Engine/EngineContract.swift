@@ -546,6 +546,10 @@ public enum ActivationReason: Sendable, Equatable {
   /// click on a `<select>` doesn't wait in a native menu until someone picks. A popup already open stays as it opened.
   /// False when the engine can't.
   @discardableResult func keepPopupsInPage(_ on: Bool) -> Bool
+  /// Chromium's Annotated Page Content for the page (`BrowserEngine.canReadPageContent`): its page model from layout,
+  /// every frame's (out-of-process ones too), with what takes input and its geometry, and password and one-time-code
+  /// values left out by Chromium itself. Throws `PageContentUnavailable` when the engine can't.
+  func pageContent() async throws -> PageContentReply
 
   /// Closes the page (runs beforeunload unless `force`). Delegate gets `browserDidClose` afterwards.
   func close(force: Bool)
@@ -757,6 +761,9 @@ public enum BrowserColorScheme: Sendable {
   /// Pages can draw `<select>` and other popups themselves (`BrowserHandle.keepPopupsInPage`); without it a `<select>`
   /// opens a native menu.
   var canKeepPopupsInPage: Bool { get }
+  /// Pages give Chromium's Annotated Page Content (`BrowserHandle.pageContent`); without it `dew snapshot` can't see into
+  /// another site's frames.
+  var canReadPageContent: Bool { get }
   /// e.g. "Chromium 154.0.8037.58 (CEF 154.0.28)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle

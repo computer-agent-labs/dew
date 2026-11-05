@@ -73,6 +73,13 @@ struct PopupsInPageExports {
   void (*release)(int hold) = nullptr;
 };
 const PopupsInPageExports& PopupsInPage();
+// Chromium patch 0012's export: the page's Annotated Page Content (null without the patch). UI thread only; `done`
+// runs once on the UI thread with the serialized proto, or an error.
+struct PageContentExports {
+  int (*get)(int browserID, int flags, void (*done)(void* context, const char* data, size_t size, double ms, const char* error),
+             void* context) = nullptr;  // 1 started, -1 unknown browser
+};
+const PageContentExports& PageContent();
 // Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.

@@ -8,6 +8,11 @@ Waiting now: `0011-popups-in-page.patch`: a page draws `<select>` and other popu
 drives it. Without it `dew click` on a drop-down list focuses it and points to `dew select` instead of opening a native
 menu.
 
+Also waiting: `0012-page-content.patch`: one export,
+`dew_page_content`, giving the page's Annotated Page Content (Chromium's own page model, every frame's, out-of-process
+ones too, secret values left out by Blink). `dew snapshot` reads another site's frames from it. Without it those frames
+stay `frame "<origin>", not seen into: cross-origin`.
+
 Before that, none waited: `0009-page-discard-in-place.patch` waited here from 2026-10-30 (so the new first run could
 publish on the dev engine) until the release engine switched to the official build, which holds it. Until the shared
 dev dist is rebuilt with 0009 (on hold), dev E2E runs that include the discard suites report them ENV-BLOCKED (exit 3).

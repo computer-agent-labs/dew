@@ -514,6 +514,108 @@ extension UISuites {
       ctx.expect(pin.stdout.contains("PIN") && agree.stdout.contains("I agree"), "a field goes by its label", pin.stdout + agree.stdout)
     }
 
+    s.test("dew cli: snapshot reads another site's frame through the engine, without refs, and a click at its point lands there, scrolled and zoomed",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      let (textDew, _) = try await dewTool(ctx, delegate, json: false)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew frames")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/page-content.html").absoluteString, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      try await ctx.waitUntil("the page and its frames loaded", timeout: 10) { await dew("js", "document.readyState", "--tab", id).json as? String == "complete" }
+      try? await Task.sleep(for: .seconds(1))
+      let browser = try ctx.unwrap(UUID(uuidString: id).flatMap { app.findTab($0) }.flatMap { app.runtime.browser(for: $0) }, "the page's browser")
+      ctx.onCleanup { browser.setZoomLevel(0) }
+
+      @MainActor func snapshot(_ extra: String...) async throws -> (items: [[String: Any]], data: [String: Any]) {
+        let result = await dewArgs(["snapshot", "--tab", id] + extra)
+        try ctx.require(result.status == 0, "dew snapshot", result.stderr)
+        let data = try ctx.unwrap(result.json as? [String: Any], "the snapshot")
+        ctx.expect(!result.stdout.contains("frame-secret") && !result.stdout.contains("not-a-real-secret"), "no password, the frame's or the page's", result.stdout)
+        ctx.expect(!result.stdout.contains("5555") && !result.stdout.contains("4111"), "nothing typed in the frame's fields, its card number included", result.stdout)
+        return (data["items"] as? [[String: Any]] ?? [], data)
+      }
+      func control(_ name: String, in items: [[String: Any]]) -> [String: Any]? {
+        items.first { $0["kind"] as? String == "control" && $0["name"] as? String == name }
+      }
+      let first = try await snapshot()
+      let frames = first.items.filter { $0["kind"] as? String == "frame" }
+      guard ctx.engine.canReadPageContent else {
+        ctx.expect(frames.count == 1 && frames.first?["seenInto"] as? Bool == false, "without patch 0012 the frame isn't seen into", "\(frames)")
+        ctx.expect((first.data["cost"] as? [String: Any])?["engine"] == nil, "and the engine isn't asked")
+        return
+      }
+      // Another site, so another process: what the page's own DevTools session can't reach.
+      ctx.expect(await browser.rendererProcessIDs().count >= 2, "the frame has a process of its own")
+      ctx.expect(frames.count == 1 && frames.first?["seenInto"] as? Bool == true && (frames.first?["reason"] as? String ?? "").contains("click by x,y"),
+                 "one frame (the hidden ones aren't listed), read, saying how to click in it", "\(frames)")
+      ctx.expect((frames.first?["url"] as? String ?? "").hasPrefix("http://localhost:"), "tagged with its origin", "\(frames)")
+      // The script leaves the hidden frames of the same site out; the engine has them: the visible one's content it is.
+      ctx.expect(control("Pay", in: first.items) != nil && control("Decoy button", in: first.items) == nil
+                 && !first.items.contains { $0["name"] as? String == "Decoy text" }, "the visible frame's content, not a hidden one's", "\(first.items)")
+      let pay = try ctx.unwrap(control("Pay", in: first.items), "the frame's button")
+      ctx.expect(pay["ref"] == nil, "no ref in another site's frame")
+      ctx.expectEqual(control("Secret", in: first.items)?["value"] as? String, "••••", "the frame's password is set, not shown")
+      ctx.expectEqual(control("Card number", in: first.items)?["value"] as? String, "••••", "and its card number")
+      ctx.expectEqual(control("Tip", in: first.items)?["role"] as? String, "button", "role=button")
+      ctx.expectEqual(control("Remember card", in: first.items)?["role"] as? String, "checkbox", "role=checkbox")
+      ctx.expectEqual(control("Terms", in: first.items)?["role"] as? String, "link", "role=link")
+      ctx.expect(!first.items.contains { ($0["name"] as? String ?? "").contains("Off this frame") }, "what's placed off the frame's page isn't there")
+      ctx.expect(control("Sign in", in: first.items)?["ref"] != nil, "the page's own controls keep their refs")
+      let point = try ctx.unwrap(pay["point"] as? [Int], "where to click it")
+      let text = await textDew(["snapshot", "--tab", id]).stdout
+      ctx.expect(text.contains("button \"Pay\" at \(point[0]),\(point[1])") && text.contains("read by the engine"),
+                 "the text says where to click it, and why there's no ref", text)
+      // Unchanged, the frame's content is no change.
+      let unchanged = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
+      ctx.expect(unchanged.map { diff in ["added", "gone", "changed", "appeared", "disappeared"].allSatisfy { (diff[$0] as? [Any])?.isEmpty != false } } == true,
+                 "--diff sees nothing new", "\(String(describing: unchanged))")
+      @MainActor func clickPay(_ items: [[String: Any]], _ count: Int, _ how: String) async throws {
+        let at = try ctx.unwrap(control("Pay", in: items)?["point"] as? [Int], "Pay's point \(how)")
+        ctx.expectEqual(await dew("click", "\(at[0]),\(at[1])", "--tab", id).status, 0, "dew click at the point \(how)")
+        try await ctx.waitUntil("the click reached the frame's button \(how)", timeout: 5) {
+          await dew("js", "window.__paid || 0", "--tab", id).json as? Int == count
+        }
+      }
+      try await clickPay(first.items, 1, "")
+
+      // Scrolled: the points follow, and a frame scrolled above the viewport is off screen, not off the page.
+      _ = await dew("js", "scrollTo(0, 60), scrollY", "--tab", id)
+      let scrolled = try await snapshot()
+      ctx.expectEqual((control("Pay", in: scrolled.items)?["point"] as? [Int])?[1], point[1] - 60, "the point moved with the page")
+      try await clickPay(scrolled.items, 2, "scrolled")
+      _ = await dew("js", "scrollTo(0, 900), scrollY", "--tab", id)
+      let above = try await snapshot("--all")
+      ctx.expect(control("Pay", in: above.items).map { $0["onScreen"] as? Bool == false } == true,
+                 "--all, scrolled past it: the frame's button is there, off screen", "\(String(describing: control("Pay", in: above.items)))")
+      _ = await dew("js", "scrollTo(0, 0), scrollY", "--tab", id)
+
+      // Zoomed to 150%: the engine's device pixels turn into the page's CSS pixels.
+      let dpr = (await dew("js", "devicePixelRatio", "--tab", id).json as? NSNumber)?.doubleValue ?? 1
+      browser.setZoomLevel(log(1.5) / log(1.2))
+      try await ctx.waitUntil("the page is zoomed", timeout: 5) {
+        ((await dew("js", "devicePixelRatio", "--tab", id).json as? NSNumber)?.doubleValue ?? dpr) > dpr * 1.4
+      }
+      let zoomed = try await snapshot()
+      try await clickPay(zoomed.items, 3, "zoomed")
+      browser.setZoomLevel(0)
+
+      // A page that isn't a website (the agent's own blank page) has no site the agent was let into: another site's
+      // frame in it stays unread.
+      _ = await dew("navigate", "about:blank", "--tab", id, "--wait", "--timeout", "10")
+      let frameURL = try ctx.fixture("/dew/page-content-frame.html").absoluteString.replacingOccurrences(of: "127.0.0.1", with: "localhost")
+      _ = await dew("js", "document.body.innerHTML = '<iframe src=\"\(frameURL)\" style=\"width:400px;height:200px\"></iframe>', 1", "--tab", id)
+      try? await Task.sleep(for: .seconds(2))
+      let blank = try await snapshot()
+      ctx.expect(blank.items.contains { $0["kind"] as? String == "frame" && $0["seenInto"] as? Bool == false } && control("Pay", in: blank.items) == nil
+                 && (blank.data["cost"] as? [String: Any])?["engine"] == nil, "in a blank page, another site's frame stays unread", "\(blank.items)")
+    }
+
     s.test("dew cli: snapshot, its diff, refs bound to their document, and --settled",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()
@@ -545,7 +647,9 @@ extension UISuites {
       let hidden = items.filter { ($0["name"] as? String ?? "").contains("Hidden") }
       ctx.expect(hidden.isEmpty, "no hidden text", "\(hidden)")
       let frames = items.filter { $0["kind"] as? String == "frame" }
-      ctx.expectEqual(frames.compactMap { $0["seenInto"] as? Bool }.sorted { !$0 && $1 }, [false, true], "one frame seen into, one not: \(frames)")
+      // The cross-origin one is read by the engine when it has Annotated Page Content (patch 0012).
+      ctx.expectEqual(frames.compactMap { $0["seenInto"] as? Bool }.sorted { !$0 && $1 }, ctx.engine.canReadPageContent ? [true, true] : [false, true],
+                      "frames seen into: \(frames)")
       ctx.expect(item("Inner button") != nil, "the same-origin frame's button is in it")
       ctx.expect(item("Far below") == nil && (snap["moreControls"] as? Int ?? 0) > 0, "what's below the viewport isn't, and it says there's more")
       ctx.expect(item("Chat") != nil, "a fixed button inside a box that's off screen is on screen, so it's there")

@@ -2009,6 +2009,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     return;
   }
   [self setPopupsInPage:NO];
+  [self failPageContent];
   _closed = YES;
   Log("browser %ld closed (requestedByApp=%d)", (long)_handleIdentifier, _closeRequestedByApp);
   _pingID = 0;
@@ -2886,6 +2887,66 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   const int hold = e.hold(_cefBrowser->GetIdentifier());
   _popupsInPageHold = hold > 0 ? hold : 0;
   return hold > 0;
+}
+
+// MARK: Page content (Chromium patch 0012)
+
+namespace {
+// The export's callbacks by number, with the browser that asked: one that comes after its browser closed finds nothing
+// (the close answered it), and one Chromium never calls is answered at the close.
+struct PageContentCallback {
+  NSInteger browser = 0;
+  void (^completion)(NSData*, double, NSString*) = nil;
+};
+
+std::map<intptr_t, PageContentCallback>& PageContentCallbacks() {
+  static std::map<intptr_t, PageContentCallback> callbacks;
+  return callbacks;
+}
+
+void PageContentDone(void* context, const char* data, size_t size, double ms, const char* error) {
+  auto& callbacks = PageContentCallbacks();
+  auto it = callbacks.find(reinterpret_cast<intptr_t>(context));
+  if (it == callbacks.end()) {
+    return;
+  }
+  void (^completion)(NSData*, double, NSString*) = it->second.completion;
+  callbacks.erase(it);
+  completion(data ? [NSData dataWithBytes:data length:size] : nil, ms, error ? (@(error) ?: @"page content failed") : nil);
+}
+}  // namespace
+
+- (BOOL)pageContentWithFlags:(int)flags
+                  completion:(void (^)(NSData* _Nullable, double, NSString* _Nullable))completion {
+  const dew::PageContentExports& e = dew::PageContent();
+  if (!e.get || _closed || !_cefBrowser) {
+    return NO;
+  }
+  static intptr_t next = 0;
+  const intptr_t number = ++next;
+  PageContentCallbacks()[number] = {_handleIdentifier, [completion copy]};
+  if (e.get(_cefBrowser->GetIdentifier(), flags, PageContentDone, reinterpret_cast<void*>(number)) != 1) {
+    PageContentCallbacks().erase(number);
+    return NO;
+  }
+  return YES;
+}
+
+// Page content asked for and not answered yet: answered now, so nothing waits on (or holds) a closed page.
+- (void)failPageContent {
+  auto& callbacks = PageContentCallbacks();
+  std::vector<void (^)(NSData*, double, NSString*)> pending;
+  for (auto it = callbacks.begin(); it != callbacks.end();) {
+    if (it->second.browser == _handleIdentifier) {
+      pending.push_back(it->second.completion);
+      it = callbacks.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  for (auto completion : pending) {
+    completion(nil, 0, @"the page closed");
+  }
 }
 
 // MARK: Discard (Chromium patch 0009)

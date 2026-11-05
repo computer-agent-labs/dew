@@ -144,6 +144,9 @@ final class DewCommands {
   /// The page call giving out refs now (`givingRefs`), which the next waits for.
   var refsBeingGiven: Task<Void, Never>?
   var lastSnapshots: [UUID: DewSnapshot] = [:]
+  /// Pages whose engine didn't answer for their frames in time: until when `snapshot` doesn't ask it again, for which
+  /// document (a navigation asks again).
+  var engineFramesQuietUntil: [UUID: (until: Date, document: String)] = [:]
 
   /// Pages `dew console` / `dew network` watch (`PageLogs`).
   var pageLogs: [UUID: PageLogs] = [:]

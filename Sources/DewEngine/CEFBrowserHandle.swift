@@ -234,6 +234,23 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func reloadIfDiscarded() { core.reloadIfDiscarded() }
   func keepPopupsInPage(_ on: Bool) -> Bool { core.setPopupsInPage(on) }
 
+  /// Actionable (geometry, what takes input), now (not at the page's next frame), node ids only where they're needed.
+  func pageContent() async throws -> PageContentReply {
+    let flags: Int32 = 1 | 2 | 4
+    let began = Date()
+    let reply: Result<PageContentReply, Error> = await withCheckedContinuation { c in
+      let started = core.pageContent(withFlags: flags) { proto, ms, error in
+        if let proto, error == nil {
+          c.resume(returning: .success(PageContentReply(proto: proto, engineMilliseconds: ms, milliseconds: Date().timeIntervalSince(began) * 1000)))
+        } else {
+          c.resume(returning: .failure(EngineError.failed("page content: \(error ?? "no answer")")))
+        }
+      }
+      if !started { c.resume(returning: .failure(PageContentUnavailable())) }
+    }
+    return try reply.get()
+  }
+
   func close(force: Bool) { core.close(force) }
 
   // MARK: DewBrowserDelegate

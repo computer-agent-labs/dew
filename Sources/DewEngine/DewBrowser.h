@@ -218,6 +218,12 @@ NS_SWIFT_UI_ACTOR
 /// opened then shows in its screenshots and takes DevTools keys, and a click on a <select> doesn't wait in a native
 /// menu's run loop. NO when the framework lacks the patch or the browser isn't created yet.
 - (BOOL)setPopupsInPage:(BOOL)on;
+/// The page's Annotated Page Content (Chromium patch 0012): Chromium's own page model from layout, every frame's,
+/// out-of-process ones too, as a serialized `optimization_guide.proto.AnnotatedPageContent`. `flags`: 1 actionable
+/// (geometry and what takes clicks), 2 now rather than at the page's next frame, 4 node ids only where they're needed.
+/// NO (and no completion) when the framework lacks the patch or the browser isn't created yet.
+- (BOOL)pageContentWithFlags:(int)flags
+                  completion:(void (^)(NSData* _Nullable proto, double milliseconds, NSString* _Nullable error))completion;
 - (void)reloadIfDiscarded;
 - (void)close:(BOOL)force;
 

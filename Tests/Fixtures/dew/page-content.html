@@ -1,0 +1,43 @@
+<!doctype html>
+<html data-fixture="dew.page-content">
+<head>
+<meta charset="utf-8">
+<title>Dew page content</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+iframe { display: block; width: 420px; height: 220px; }
+.masked { -webkit-text-security: disc; }
+</style>
+</head>
+<body>
+<h1>Sign in</h1>
+<form aria-label="Sign in">
+  <label for="user">Username</label> <input id="user" name="user" value="ada">
+  <label for="pass">Password</label> <input id="pass" name="pass" type="password" value="not-a-real-secret">
+  <label for="pin">PIN</label> <input id="pin" name="pin" class="masked" value="4321">
+  <label><input type="checkbox" id="keep" checked> Keep me signed in</label>
+  <button type="submit">Sign in</button>
+</form>
+<p>Sign in with another site:</p>
+<!-- The same site's frames, hidden: the page script leaves them out, the engine doesn't. -->
+<iframe class="other decoy" title="Transparent" style="opacity:0"></iframe>
+<iframe class="other decoy" title="No size" style="width:0;height:0;border:0"></iframe>
+<iframe class="other" id="cross" title="Another site"></iframe>
+<p style="position:absolute;left:-9999px">Placed off the page</p>
+<div hidden>Hidden text</div>
+<div style="height:1500px"></div>
+<p>The end</p>
+<script>
+// Another site's form in a frame of its own: localhost is another site than the page's 127.0.0.1, so the frame gets a
+// process of its own (127.0.0.1 on the other port would be the same site, and the same process).
+const other = FIXTURE.altOrigin.replace('127.0.0.1', 'localhost');
+for (const f of document.querySelectorAll('iframe.other')) {
+  f.src = other + (f.classList.contains('decoy') ? '/dew/page-content-decoy.html' : '/dew/page-content-frame.html');
+}
+// What a click in it did: the frame says so.
+addEventListener('message', e => { if (e.data === 'paid') window.__paid = (window.__paid || 0) + 1; });
+</script>
+</body>
+</html>

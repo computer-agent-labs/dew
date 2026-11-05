@@ -57,6 +57,7 @@ public extension BrowserEngine {
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
   var canDiscardPages: Bool { false }
   var canKeepPopupsInPage: Bool { false }
+  var canReadPageContent: Bool { false }
 }
 
 public extension ExtensionsController {
@@ -66,6 +67,12 @@ public extension ExtensionsController {
     set {}
   }
   func isolatedProfileExtensionsDidChange() {}
+}
+
+/// An engine without Annotated Page Content (`BrowserHandle.pageContent`).
+public struct PageContentUnavailable: Error, CustomStringConvertible {
+  public init() {}
+  public var description: String { "this engine has no page content" }
 }
 
 /// An engine that has no DevTools protocol (`BrowserHandle.devToolsMethod`).
@@ -84,6 +91,7 @@ public extension BrowserHandle {
   func discard() -> Bool { false }
   func reloadIfDiscarded() {}
   func keepPopupsInPage(_ on: Bool) -> Bool { false }
+  func pageContent() async throws -> PageContentReply { throw PageContentUnavailable() }
   var lastPicture: PagePicture? { nil }
   func retryFailedLoad() {}
 }

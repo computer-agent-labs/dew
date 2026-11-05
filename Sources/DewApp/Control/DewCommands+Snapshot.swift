@@ -343,7 +343,9 @@ extension DewCommands {
           if (!doc || !doc.documentElement) {
             let origin = src;
             try { origin = new URL(src, location.href).origin; } catch (e) {}
-            items.push({ k: 'f', d: c.depth, url: origin, in: false, why: 'cross-origin', off: !inView || undefined });
+            // Where it is, so the engine's model of it can be told from another frame of the same site.
+            const box = [Math.round(x0), Math.round(y0), Math.round(r.width), Math.round(r.height)];
+            items.push({ k: 'f', d: c.depth, url: origin, in: false, why: 'cross-origin', off: !inView || undefined, box });
             return;
           }
           items.push({ k: 'f', d: c.depth, url: shortURL(src), in: true, off: !inView || undefined });
@@ -427,8 +429,8 @@ extension DewCommands {
       const alive = prev.filter(n => { const r = R.refs.get(n), el = r && r.deref(); return !!el && el.isConnected && !!frameOffset(el); });
       // Nodes the page has let go of: their numbers stay this document's (`spans`), their entries go.
       for (const [n, r] of R.refs) if (!r.deref()) R.refs.delete(n);
-      return { doc: R.doc, next: R.next, url: location.href, title: document.title, viewport: [vw, vh],
-               scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive,
+      return { doc: R.doc, next: R.next, url: location.href, title: document.title, viewport: [vw, vh], dpr: devicePixelRatio,
+               scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive,
                visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
     })(\#(all), \#(previous))
     """#
@@ -541,10 +543,12 @@ extension DewCommands {
       let answer = try await givingRefs { [self] start in
         try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, all: args.has("all"), previous: asked))
       }
-      guard let json = answer as? [String: Any], let snapshot = DewSnapshot(json: json) else { throw Failure("the page has no document yet") }
+      guard let json = answer as? [String: Any], let scripted = DewSnapshot(json: json) else { throw Failure("the page has no document yet") }
+      let snapshot = await fillingEngineFrames(scripted, page.id, browser)
       // What's kept for closed pages goes (a big page's snapshot isn't small).
       if let app = try? app {
         lastSnapshots = lastSnapshots.filter { app.tab($0.key) != nil }
+        engineFramesQuietUntil = engineFramesQuietUntil.filter { app.tab($0.key) != nil && $0.value.until > Date() }
       }
       lastSnapshots[page.id] = snapshot
       if args.has("diff") {
@@ -563,6 +567,45 @@ extension DewCommands {
       let full = snapshot.text(maxChars: maxChars)
       return Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
     }
+  }
+
+  // MARK: Frames from the engine
+
+  /// Tests: what `dew snapshot` is like without the engine's frames.
+  static var engineFramesOff = false
+  /// How long the engine's page model may take before the snapshot goes without it (it answers in well under 100 ms on
+  /// a big page; a frame whose renderer is stuck holds it up), and how long a page that didn't answer isn't asked again.
+  static let engineFramesWait: Double = 1
+  static let engineFramesQuiet: TimeInterval = 60
+
+  /// `snapshot` with what's in the frames the page script couldn't see into (another origin's), from Chromium's
+  /// Annotated Page Content (`BrowserHandle.pageContent`, patch 0012). Only asked for when there is such a frame, so a
+  /// page without one costs nothing more, and only on a website: the agent's access was asked for the page's site, and
+  /// covers what's in its frames, but a page that isn't one (about:blank, data:, the agent's own) has no site to ask
+  /// for, so another site's frame in it stays unread. Without the patch, or when the engine doesn't answer in time, the
+  /// snapshot stays as the script made it (and that page isn't asked again for a minute).
+  func fillingEngineFrames(_ snapshot: DewSnapshot, _ pageID: UUID, _ browser: any BrowserHandle) async -> DewSnapshot {
+    guard !Self.engineFramesOff, snapshot.items.contains(where: { $0.kind == .frame && $0.seenInto == false }),
+          let scheme = URL(string: snapshot.url)?.scheme?.lowercased(), scheme == "https" || scheme == "http",
+          (try? app.runtime.engine.canReadPageContent) == true else { return snapshot }
+    if let quiet = engineFramesQuietUntil[pageID], quiet.until > Date(), quiet.document == snapshot.document {
+      return snapshot.sayingEngineDidntAnswer()
+    }
+    let began = Date()
+    guard let reply = await within(Self.engineFramesWait, { try await browser.pageContent() }) else {
+      engineFramesQuietUntil[pageID] = (Date().addingTimeInterval(Self.engineFramesQuiet), snapshot.document)
+      return snapshot.sayingEngineDidntAnswer()
+    }
+    engineFramesQuietUntil[pageID] = nil
+    guard let page = try? AnnotatedPage(proto: reply.proto) else { return snapshot }
+    let mapping = Date()
+    let view = DewSnapshot.EngineView(devicePixelRatio: snapshot.devicePixelRatio, scrollX: snapshot.scrollX, scrollY: snapshot.scrollY)
+    var filled = snapshot.filling(DewSnapshot.engineFrames(page, all: snapshot.all, view: view))
+    let done = Date()
+    func ms(_ from: Date, _ to: Date) -> Double { (to.timeIntervalSince(from) * 10_000).rounded() / 10 }
+    filled.engineCost = ["engineMs": (reply.engineMilliseconds * 10).rounded() / 10, "callMs": ms(began, mapping),
+                         "mapMs": ms(mapping, done), "bytes": Double(reply.proto.count)]
+    return filled
   }
 
   // MARK: Settled

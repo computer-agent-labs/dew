@@ -26,6 +26,12 @@ public struct DewSnapshot: Equatable, Sendable {
     public var seenInto: Bool?
     public var reason: String?
     public var onScreen: Bool
+    /// A control with no ref (in a frame read by the engine): the middle of what of it is on screen, in the page's
+    /// viewport, for `dew click x,y`.
+    public var point: [Int]?
+    /// A frame the page script couldn't see into: where it is in the viewport (x, y, width, height), to find it in the
+    /// engine's page model. Not part of the output.
+    public var box: [Int]?
 
     public init(kind: Kind, depth: Int = 0, ref: Int? = nil, role: String = "", name: String = "", value: String? = nil,
                 states: [String] = [], level: Int? = nil, url: String? = nil, seenInto: Bool? = nil, reason: String? = nil,
@@ -55,6 +61,12 @@ public struct DewSnapshot: Equatable, Sendable {
   /// The page script's time on the page's main thread, and the nodes it looked at.
   public var milliseconds: Double
   public var visited: Int
+  /// What the engine's part took (ms, bytes), when frames the page script couldn't see into were read by it.
+  public var engineCost: [String: Double] = [:]
+  /// Device pixels per CSS pixel (the screen's scale times the page's zoom), and the horizontal scroll: what turns the
+  /// engine's geometry into the page's.
+  public var devicePixelRatio: Double = 1
+  public var scrollX = 0
 
   public init(document: String, url: String = "", title: String = "", viewport: [Int] = [], scrollY: Int = 0, scrollHeight: Int = 0,
               all: Bool = false, items: [Item] = [], firstRef: Int = 1, nextRef: Int = 1, moreControls: Int = 0, alive: Set<Int> = [],
@@ -71,10 +83,12 @@ public struct DewSnapshot: Equatable, Sendable {
     let kinds: [String: Kind] = ["c": .control, "h": .heading, "l": .landmark, "t": .text, "f": .frame]
     let items = raw.compactMap { item -> Item? in
       guard let kind = (item["k"] as? String).flatMap({ kinds[$0] }) else { return nil }
-      return Item(kind: kind, depth: int(item["d"]) ?? 0, ref: int(item["ref"]), role: item["role"] as? String ?? "",
-                  name: item["name"] as? String ?? "", value: item["value"] as? String, states: item["st"] as? [String] ?? [],
-                  level: int(item["lvl"]), url: item["url"] as? String, seenInto: item["in"] as? Bool, reason: item["why"] as? String,
-                  onScreen: item["off"] as? Bool != true)
+      var out = Item(kind: kind, depth: int(item["d"]) ?? 0, ref: int(item["ref"]), role: item["role"] as? String ?? "",
+                     name: item["name"] as? String ?? "", value: item["value"] as? String, states: item["st"] as? [String] ?? [],
+                     level: int(item["lvl"]), url: item["url"] as? String, seenInto: item["in"] as? Bool, reason: item["why"] as? String,
+                     onScreen: item["off"] as? Bool != true)
+      out.box = (item["box"] as? [NSNumber])?.map(\.intValue)
+      return out
     }
     self.init(document: document, url: json["url"] as? String ?? "", title: json["title"] as? String ?? "",
               viewport: (json["viewport"] as? [NSNumber])?.map(\.intValue) ?? [], scrollY: int(json["scrollY"]) ?? 0,
@@ -82,6 +96,8 @@ public struct DewSnapshot: Equatable, Sendable {
               firstRef: int(json["first"]) ?? 1, nextRef: int(json["next"]) ?? 1, moreControls: int(json["more"]) ?? 0,
               alive: Set((json["alive"] as? [NSNumber])?.map(\.intValue) ?? []),
               milliseconds: (json["ms"] as? NSNumber)?.doubleValue ?? 0, visited: int(json["visited"]) ?? 0)
+    devicePixelRatio = (json["dpr"] as? NSNumber)?.doubleValue ?? 1
+    scrollX = int(json["scrollX"]) ?? 0
   }
 
   // MARK: Text
@@ -107,11 +123,13 @@ public struct DewSnapshot: Equatable, Sendable {
   public static func line(_ item: Item) -> String {
     switch item.kind {
     case .control:
-      var line = "@\(item.ref ?? 0) \(item.role)"
+      // No ref: in a frame Dew can read but not act in by ref (another site's, through the engine's page model).
+      var line = item.ref.map { "@\($0) \(item.role)" } ?? item.role
       if !item.name.isEmpty { line += " " + quote(item.name) }
       if let value = item.value { line += " = " + quote(value) }
       if let url = item.url, !url.isEmpty { line += " → " + url }
       if !item.states.isEmpty { line += " (" + item.states.joined(separator: ", ") + ")" }
+      if item.ref == nil, let point = item.point, point.count == 2 { line += " at \(point[0]),\(point[1])" }
       return line
     case .heading:
       return "h\(item.level ?? 2) " + quote(item.name)
@@ -121,7 +139,8 @@ public struct DewSnapshot: Equatable, Sendable {
       return quote(item.name)
     case .frame:
       let address = quote(item.url ?? "")
-      return item.seenInto == true ? "frame \(address)" : "frame \(address), not seen into: \(item.reason ?? "cross-origin")"
+      guard item.seenInto == true else { return "frame \(address), not seen into: \(item.reason ?? "cross-origin")" }
+      return item.reason.map { "frame \(address) (\($0))" } ?? "frame \(address)"
     }
   }
 
@@ -180,7 +199,13 @@ public struct DewSnapshot: Equatable, Sendable {
     let frames = items.filter { $0.kind == .frame }
     if !frames.isEmpty {
       let seen = frames.filter { $0.seenInto == true }.count
-      lines.append("frames: \(seen) seen into, \(frames.count - seen) not (dew can't see into another site's frame)")
+      let byEngine = frames.filter { $0.reason == Self.engineFrameReason }.count
+      if byEngine > 0 {
+        lines.append("frames: \(seen) seen into (\(byEngine) of them another site's, read by the engine: what's in them has no ref, "
+                     + "click it by x,y as shown), \(frames.count - seen) not")
+      } else {
+        lines.append("frames: \(seen) seen into, \(frames.count - seen) not (dew can't see into another site's frame)")
+      }
     }
     return lines.joined(separator: "\n")
   }
@@ -245,14 +270,20 @@ public struct DewSnapshot: Equatable, Sendable {
       guard let ref = item.ref, after[ref] == nil else { continue }
       if new.alive.contains(ref) { diff.notShown.append(item) } else { diff.gone.append(item) }
     }
-    // Text by what it says, counting repeats: one more "Saved" line is one appeared.
-    func key(_ item: Item) -> String { "\(item.kind.rawValue)|\(line(item))" }
+    // Text by what it says, counting repeats: one more "Saved" line is one appeared. So are controls with no ref (in a
+    // frame read by the engine), without where they are: scrolling doesn't change them.
+    func key(_ item: Item) -> String {
+      var bare = item
+      bare.point = nil
+      return "\(item.kind.rawValue)|\(line(bare))"
+    }
+    func byText(_ item: Item) -> Bool { item.kind != .landmark && (item.kind != .control || item.ref == nil) }
     var counts: [String: Int] = [:]
-    for item in old.items where item.kind != .control && item.kind != .landmark { counts[key(item), default: 0] += 1 }
-    for item in new.items where item.kind != .control && item.kind != .landmark {
+    for item in old.items where byText(item) { counts[key(item), default: 0] += 1 }
+    for item in new.items where byText(item) {
       if let count = counts[key(item)], count > 0 { counts[key(item)] = count - 1 } else { diff.appeared.append(item) }
     }
-    for item in old.items.reversed() where item.kind != .control && item.kind != .landmark {
+    for item in old.items.reversed() where byText(item) {
       if let count = counts[key(item)], count > 0 {
         counts[key(item)] = count - 1
         diff.disappeared.insert(item, at: 0)
@@ -323,6 +354,7 @@ public struct DewSnapshot: Equatable, Sendable {
     if let seenInto = item.seenInto { data["seenInto"] = seenInto }
     if let reason = item.reason { data["reason"] = reason }
     if !item.onScreen { data["onScreen"] = false }
+    if let point = item.point { data["point"] = point }
     return data
   }
 
@@ -331,7 +363,7 @@ public struct DewSnapshot: Equatable, Sendable {
     [
       "document": document, "url": url, "title": title, "viewport": viewport, "scrollY": scrollY, "scrollHeight": scrollHeight,
       "all": all, "lastRef": nextRef - 1, "items": kept.map(Self.data), "leftOut": dropped,
-      "moreControls": moreControls, "untrusted": "names, values and text are the page's own words", "cost": ["ms": milliseconds, "nodes": visited],
+      "moreControls": moreControls, "untrusted": "names, values and text are the page's own words", "cost": (["ms": milliseconds, "nodes": visited] as [String: Any]).merging(engineCost.isEmpty ? [:] : ["engine": engineCost]) { a, _ in a },
     ]
   }
 
