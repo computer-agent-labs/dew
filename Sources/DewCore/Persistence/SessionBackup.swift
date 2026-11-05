@@ -2,10 +2,29 @@ import Foundation
 import GRDB
 
 /// A copy of the database before live sync replaces this Mac's session with the account's
-/// (`<data>/Backups/before-account-session-<time>.sqlite`, beside snapshot sync's earlier `before-cloud-session-` ones).
+/// (`<data>/Backups/before-account-session-<time>.sqlite`).
 /// Without incognito workspaces: nothing of private browsing in another copy, and the replace never touches them.
 public enum SessionBackup {
   public nonisolated static let prefix = "before-account-session-"
+  /// Snapshot sync's backups (through 0.0.41), nothing reads them since live sync: removed at launch.
+  public nonisolated static let snapshotSyncPrefix = "before-cloud-session-"
+
+  /// Removes snapshot sync's backups (and their `-wal`, `-shm` or `-journal`) from every `Backups` it wrote to: the
+  /// root's, from before accounts had their own data or with `--account-data=off`, and each account folder's. The
+  /// folders and everything else in them stay; whatever can't be listed or removed is left, for the next launch.
+  public nonisolated static func removeSnapshotSyncBackups(root: URL) {
+    let fm = FileManager.default
+    let accounts = root.appendingPathComponent(AccountDataFolders.directoryName, isDirectory: true)
+    let folders = ((try? fm.contentsOfDirectory(atPath: accounts.path)) ?? [])
+      .filter { $0 != AccountDataFolders.websiteDataDirectoryName }
+      .map { accounts.appendingPathComponent($0, isDirectory: true) }
+    for folder in [root] + folders {
+      let backups = folder.appendingPathComponent("Backups", isDirectory: true)
+      for name in (try? fm.contentsOfDirectory(atPath: backups.path)) ?? [] where name.hasPrefix(snapshotSyncPrefix) {
+        try? fm.removeItem(at: backups.appendingPathComponent(name, isDirectory: false))
+      }
+    }
+  }
 
   /// `Backups` beside the database's file (nil: in memory).
   public nonisolated static func directory(beside database: AppDatabase) -> URL? {

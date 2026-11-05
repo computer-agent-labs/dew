@@ -68,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       alert.runModal()
       NSApp.terminate(nil)
     }
+    let root = options.resolvedUserDataDirectory
+    Task.detached(priority: .utility) { SessionBackup.removeSnapshotSyncBackups(root: root) }
   }
 
   /// Everything the open account's data is shown with: its database and library, the windows, commands, extensions,
