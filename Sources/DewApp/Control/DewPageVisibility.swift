@@ -10,6 +10,7 @@ import Foundation
 /// const why = V.text(textNode, el, s);  // '' or why this run of text is hidden (el: the element holding it)
 /// V.state(el)                            // element()'s answer for el, from the top of the page down to it
 /// V.style(el)                            // its computed style, cached
+/// V.masked(el)                           // its text is drawn masked (as dots): shown, but a secret
 /// ```
 ///
 /// `element` answers for the element and everything in it (`display-none`, `transparent`, `not-revealed`, `zero-size`,
@@ -282,7 +283,9 @@ enum DewPageVisibility {
         if (!behind || readableOnSomething(box, el, fill, behind)) return '';
         return 'low-contrast';
       };
-      return { element, text, state, style, top };
+      // Drawn masked, as dots (-webkit-text-security, inherited): shown, but what it says is a secret.
+      const masked = el => { const s = style(el), v = s.webkitTextSecurity || s.getPropertyValue('-webkit-text-security') || ''; return v !== '' && v !== 'none'; };
+      return { element, text, state, style, top, masked };
     };
     """#
 }

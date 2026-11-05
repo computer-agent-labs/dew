@@ -286,7 +286,13 @@ extension DewCommands {
         if (!el) return null;
         el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
         const r = el.getBoundingClientRect();
-        const name = String(el.getAttribute('aria-label') || el.innerText || el.value || el.tagName).replace(/\\s+/g, ' ').trim().slice(0, 60);
+        \(Self.pageHelpers)
+        // Never what a field holds or what's drawn masked: it may be a secret (a password, a PIN, an account number), and
+        // this name is printed. A field goes by its label.
+        const field = el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset'].includes((el.type || '').toLowerCase()));
+        const labels = el.labels ? [...el.labels].map(l => textOf(l)).join(' ') : '';
+        const name = String(el.getAttribute('aria-label') || (field ? labels : textOf(el) || el.value) || el.tagName)
+          .replace(/\\s+/g, ' ').trim().slice(0, 60);
         return { x: r.left + r.width / 2, y: r.top + r.height / 2, name };
       })()
       """
@@ -312,7 +318,13 @@ extension DewCommands {
       const want = \(want);
       const clickable = [...document.querySelectorAll('a, button, [role=button], [role=link], [role=tab], [role=menuitem], input[type=submit], input[type=button], label, summary, [onclick]')];
       const everything = [...document.querySelectorAll('body *')];
-      const label = el => String(el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      \(pageHelpers)
+      // What it says, never what a field holds or what's drawn masked: text= can't be used to guess a secret. A field goes
+      // by its label; a button by its value.
+      const field = el => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset'].includes((el.type || '').toLowerCase()));
+      const label = el => String(el.getAttribute('aria-label')
+        || (field(el) ? (el.labels ? [...el.labels].map(l => textOf(l, Infinity)).join(' ') : '') : textOf(el, Infinity) || el.value || ''))
+        .replace(/\\s+/g, ' ').trim().toLowerCase();
       const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
       const shown = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden'; };
       const smallest = (list, test) => list.filter(el => test(label(el)) && shown(el)).sort((a, b) => area(a) - area(b))[0];

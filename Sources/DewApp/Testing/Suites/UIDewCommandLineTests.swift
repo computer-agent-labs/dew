@@ -449,6 +449,71 @@ extension UISuites {
       ctx.expectEqual(await dew("js", "window.__n", "--tab", id).json as? Int, 0, "the step after it didn't run")
     }
 
+    s.test("dew cli: a secret field's value never leaves the page: passwords, CSS-masked fields, one-time codes, card numbers",
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew secrets")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/secrets.html").absoluteString, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      let secrets = ["pw-fixture-1", "pin-fixture-2", "note-fixture-3", "otp-fixture-4", "cc-fixture-5", "box-fixture-6", "acct-fixture-7",
+                     "btn-fixture-8", "acct-fixture-9", "fixture-10"]
+      // Shown uppercase too (text-transform): checked both ways.
+      func leaks(_ text: String) -> [String] { secrets.filter { text.contains($0) || text.contains($0.uppercased()) } }
+
+      let snapshot = await dew("snapshot", "--tab", id)
+      try ctx.require(snapshot.status == 0, "dew snapshot", snapshot.stderr)
+      let items = (snapshot.json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      func value(_ name: String) -> String? { items.first { $0["kind"] as? String == "control" && $0["name"] as? String == name }?["value"] as? String }
+      ctx.expectEqual(leaks(snapshot.stdout), [], "no secret in the snapshot")
+      for name in ["Password", "PIN", "Note", "Code", "Card", "Box"] { ctx.expectEqual(value(name), "••••", "\(name) shows as set, not what it holds") }
+      ctx.expectEqual(value("Empty PIN"), "", "an empty masked field shows as empty")
+      ctx.expectEqual(value("Username"), "ada-visible", "an ordinary field's value is still there")
+      ctx.expect(items.contains { $0["name"] as? String == "Sign in" && $0["role"] as? String == "button" }, "a submit button keeps its value as its name")
+      ctx.expect(items.contains { $0["kind"] as? String == "text" && $0["name"] as? String == "Account •••• •••• ends in 42" },
+                 "text drawn masked outside a field shows as dots", "\(items.filter { $0["kind"] as? String == "text" })")
+      ctx.expectEqual(leaks(await dew("snapshot", "--tab", id, "--all").stdout), [], "nor with --all")
+      ctx.expectEqual(leaks(await dew("elements", "--tab", id, "--all").stdout), [], "nor in dew elements")
+      for read in [["text"], ["text", "--markdown"], ["text", "--all-text"]] {
+        let answer = await dewArgs(read + ["--tab", id])
+        ctx.expect(answer.status == 0 && leaks(answer.stdout).isEmpty, "nor in dew \(read.joined(separator: " "))", answer.stdout + answer.stderr)
+      }
+      // html is the page's markup: a field's value attribute stays as the page wrote it, its text doesn't.
+      let html = await dew("html", "--tab", id)
+      ctx.expectEqual(["note-fixture-3", "box-fixture-6", "acct-fixture-7", "btn-fixture-8"].filter { html.stdout.contains($0) }, [],
+                      "no masked text in dew html")
+      _ = await dew("js", "document.getElementById('acct').textContent = 'acct-fixture-9'", "--tab", id)
+      let changed = await dew("snapshot", "--diff", "--tab", id)
+      ctx.expectEqual(leaks(changed.stdout), [], "nor in --diff after masked text changed")
+      // text= matches what a page says, never what a field holds or what's drawn masked: no way to guess a secret.
+      for guess in ["pw-fixture-1", "pin-fixture-2", "acct-fixture-9", "btn-fixture-8", "BTN-FIXTURE-8"] {
+        ctx.expectEqual(await dew("click", "text=\(guess)", "--tab", id).status, 1, "dew click text=\(guess) finds nothing")
+      }
+      ctx.expectEqual(await dew("click", "text=Password", "--tab", id).status, 0, "a field is still found by its label")
+      for field in ["#pass", "#pin", "#note", "#box", "#mbtn"] {
+        let clicked = await dew("click", field, "--tab", id)
+        ctx.expect(clicked.status == 0 && leaks(clicked.stdout + clicked.stderr).isEmpty, "dew click \(field) doesn't name it by what it holds", clicked.stdout)
+      }
+      // A pick hands the agent the element's name, text and the HTML around it: masked text is dots there too. (The
+      // picker's own script, at each element's middle, in a build with the agents' picker: `agentPickScript`.)
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let browser = try ctx.unwrap(UUID(uuidString: id).flatMap { app.findTab($0) }.flatMap { app.runtime.browser(for: $0) }, "the page's browser")
+      for target in ["#acct", "#mbtn"] {
+        guard let pickScript = Self.agentPickScript else { break }
+        let at = try ctx.unwrap(await dew("js", "(() => { const r = document.querySelector('\(target)').getBoundingClientRect(); "
+                                            + "return [r.left + r.width / 2, r.top + r.height / 2, devicePixelRatio]; })()", "--tab", id).json as? [Double],
+                                "where \(target) is")
+        let picked = try await browser.evaluateJavaScript(pickScript(CGPoint(x: at[0], y: at[1]), at[2])) ?? ""
+        ctx.expect(picked.contains("••••") && leaks(picked).isEmpty, "a pick of \(target) gives dots, not what it says", picked)
+      }
+      let pin = await dew("click", "#pin", "--tab", id), agree = await dew("click", "#agree", "--tab", id)
+      ctx.expect(pin.stdout.contains("PIN") && agree.stdout.contains("I agree"), "a field goes by its label", pin.stdout + agree.stdout)
+    }
+
     s.test("dew cli: snapshot, its diff, refs bound to their document, and --settled",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()

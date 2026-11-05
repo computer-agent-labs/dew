@@ -56,12 +56,60 @@ extension DewCommands {
     """#
   }
 
+  /// Text drawn masked, as dots: `masked(el)` and `textOf(el, limit)`, innerText with masked runs as ••••. Shared by the
+  /// page scripts below and `dew picked`'s (`AgentPickScripts`), so a secret shown as dots is one everywhere.
+  static let maskedText = #"""
+    // Text drawn masked, as dots (-webkit-text-security, inherited: a PIN field, an account number shown as ••••): what
+    // it says never leaves the page, as a value, a name or text.
+    const maskedStyle = s => { const v = s.webkitTextSecurity || s.getPropertyValue('-webkit-text-security') || ''; return v !== '' && v !== 'none'; };
+    const masks = new Map(), drawnBoxes = new Map();
+    const maskedStyleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
+    const masked = el => { let m = masks.get(el); if (m === undefined) { m = maskedStyle(maskedStyleOf(el)); masks.set(el, m); } return m; };
+    const drawn = el => {
+      let d = drawnBoxes.get(el);
+      if (d === undefined) { d = !el.checkVisibility || el.checkVisibility({ visibilityProperty: true }) || maskedStyleOf(el).display === 'contents'; drawnBoxes.set(el, d); }
+      return d;
+    };
+    // innerText, with masked text as ••••. Its text runs are looked at only as far as `limit` characters of what it shows
+    // need (a name shows 80; a run innerText leaves out doesn't count), and whether a run is drawn only once one is
+    // masked: most names have none.
+    const textOf = (el, limit = 400) => {
+      const text = el.innerText !== undefined ? el.innerText : el.textContent;
+      if (!text || !/\S/.test(text)) return text || '';
+      if (masked(el)) return '••••';
+      // innerText collapses white space: so does the comparison.
+      const shown = text.replace(/\s+/g, ' '), head = limit === Infinity ? '' : shown.slice(0, limit * 4);
+      const said = n => n.data.replace(/\s+/g, ' ').trim();
+      const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const runs = [];
+      let seen = 0, hit = false;
+      for (let n = walker.nextNode(); n && seen <= limit; n = walker.nextNode()) {
+        const p = n.parentElement;
+        // A text area's text is what it holds, not text innerText gives.
+        if (!p || p.tagName === 'TEXTAREA' || !/\S/.test(n.data)) continue;
+        const m = masked(p);
+        // Any masked run counts (its text may show transformed, uppercase say, so it can't be looked up in innerText);
+        // the rebuild below leaves out the runs that aren't drawn.
+        hit = hit || m;
+        runs.push([n, p, m]);
+        if (limit === Infinity || head.includes(said(n))) seen += said(n).length;
+      }
+      if (!hit) return text;
+      const parts = [];
+      for (const [n, p, m] of runs) {
+        if (!drawn(p)) continue;
+        if (!m) parts.push(n.data); else if (parts[parts.length - 1] !== '••••') parts.push('••••');
+      }
+      return parts.join(' ');
+    };
+    """#
+
   /// What the page scripts share: roles, names, values and states the way the accessibility tree would give them (near
   /// enough), and points through frames and shadow roots.
   static let pageHelpers = #"""
     const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-    const textOf = el => el.innerText !== undefined ? el.innerText : el.textContent;
     const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
+    \#(maskedText)
     const INPUT_ROLES = { button: 'button', submit: 'button', reset: 'button', image: 'button', file: 'button', color: 'button',
       checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox' };
     const CONTROL_ROLES = new Set(['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
@@ -96,18 +144,24 @@ extension DewCommands {
       }
       return clip(n.trim() ? n : (el.getAttribute('title') || el.getAttribute('placeholder') || ''), 80);
     };
+    // A field whose value is a secret: a password, one masked like one with CSS (-webkit-text-security, which Chromium's
+    // own page model redacts too; an editable box's too), or one the page marks as a password, a one-time code or card
+    // details (the autocomplete rule `dew picked` uses).
+    const secretField = el => (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password')
+      || /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/i.test(el.getAttribute('autocomplete') || '')
+      || masked(el);
     const valueOf = (el, role) => {
       const tag = el.tagName;
       if (tag === 'INPUT') {
         const t = (el.type || 'text').toLowerCase();
         if (['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'hidden'].includes(t)) return undefined;
-        if (t === 'password') return el.value ? '••••' : '';
+        if (secretField(el)) return el.value ? '••••' : '';
         if (t === 'file') return clip([...(el.files || [])].map(f => f.name).join(', '), 80);
         return clip(el.value, 80);
       }
-      if (tag === 'TEXTAREA') return clip(el.value, 120);
+      if (tag === 'TEXTAREA') return secretField(el) ? (el.value ? '••••' : '') : clip(el.value, 120);
       if (tag === 'SELECT') return clip([...el.selectedOptions].map(o => o.label || o.text).join(', '), 80);
-      if (role === 'textbox' && el.isContentEditable) return clip(textOf(el), 120);
+      if (role === 'textbox' && el.isContentEditable) return secretField(el) ? (textOf(el).trim() ? '••••' : '') : clip(textOf(el), 120);
       const v = el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow');
       return v === null ? undefined : clip(v, 40);
     };
@@ -249,7 +303,7 @@ extension DewCommands {
         for (const k of kids(node)) {
           if (k.nodeType === 1) visit(k, c);
           else if (k.nodeType === 3 && c.mode === 0 && c.textShows) {
-            const data = k.data;
+            const data = c.masked && /\S/.test(k.data) ? '••••' : k.data;
             if (/^\s*$/.test(data)) { if (pending) pending += ' '; }
             else { if (!pending) pendingDepth = c.depth; pending += data; }
           }
@@ -261,7 +315,7 @@ extension DewCommands {
         if (SKIP.has(tag)) return;
         const style = styleOf(el), display = style.display;
         if (display === 'none' || style.contentVisibility === 'hidden') return;
-        if (display === 'contents') return walkKids(el, c);
+        if (display === 'contents') return walkKids(el, { ...c, masked: maskedStyle(style) });
         // Transparent: so is everything in it.
         if (parseFloat(style.opacity) === 0) return;
         const r = el.getBoundingClientRect();
@@ -304,7 +358,7 @@ extension DewCommands {
         const generic = !role && tag !== 'LABEL' && tag !== 'BODY' && tag !== 'HTML' &&
           (el.hasAttribute('onclick') || (el.tabIndex >= 0 && el.hasAttribute('tabindex')) || (pointer && !c.pointer));
         const control = !(tag === 'INPUT' && el.type === 'hidden') && (CONTROL_ROLES.has(role) || generic);
-        const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer };
+        const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer, masked: maskedStyle(style) };
         if (control) {
           if (shows) {
             flush();

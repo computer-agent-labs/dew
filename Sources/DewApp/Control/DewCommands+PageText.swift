@@ -117,12 +117,13 @@ extension DewCommands {
         const KEEP = new Set(['display-none', 'visibility-hidden', 'not-revealed']);
         const el = target || document.documentElement;
         const walkRoot = target || document.body || el;
-        const comments = [];
+        const comments = [], maskedNodes = new Set();
         const visit = (node, up) => {
           for (const k of kids(node)) {
             if (k.nodeType === 8) { comments.push(k); continue; }
             if (k.nodeType === 3) {
               if (!k.parentElement || /^\s*$/.test(k.data)) continue;
+              if (V.masked(k.parentElement)) maskedNodes.add(k);
               const why = V.text(k, k.parentElement, up);
               if (why && !KEEP.has(why)) { note(why, k.parentElement, k, k.data); hiddenNodes.add(k); }
               continue;
@@ -144,6 +145,7 @@ extension DewCommands {
           const ak = a.childNodes, bk = [...b.childNodes];
           for (let i = 0; i < ak.length && i < bk.length; i++) {
             if (hiddenNodes.has(ak[i])) bk[i].remove();
+            else if (maskedNodes.has(ak[i])) bk[i].data = '••••';
             else if (ak[i].nodeType === 1) prune(ak[i], bk[i]);
           }
         };
@@ -263,6 +265,8 @@ extension DewCommands {
             if (!pre && /^\s*$/.test(k.data)) { inline(' '); continue; }
             const el = k.parentElement || node;
             if (checkText(k, el, up) && !o.all) continue;
+            // Drawn as dots: what it says stays in the page, with --all too.
+            if (V.masked(el)) { inline(' •••• '); continue; }
             const ws = V.style(el).whiteSpace || '';
             let t = k.data;
             if (pre) { inline(t); continue; }
