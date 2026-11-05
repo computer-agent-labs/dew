@@ -17,6 +17,9 @@ public final class ModelChangeLog {
   /// The keys of site rows taken out (`SiteRecord.key(for:)`).
   public private(set) var removedSites: Set<String> = []
   public private(set) var dirtyLinkRules: Set<UUID> = []
+  public private(set) var dirtyTweaks: Set<UUID> = []
+  /// Shelves' rows (`ShelfItem.id`).
+  public private(set) var dirtyBookmarks: Set<String> = []
   /// `SettingKey`s.
   public private(set) var dirtySettings: Set<String> = []
   public private(set) var currentWorkspaceDirty = false
@@ -32,7 +35,7 @@ public final class ModelChangeLog {
 
   public var isEmpty: Bool {
     dirtyTabs.isEmpty && dirtyWorkspaces.isEmpty && dirtyFolders.isEmpty && dirtyDividers.isEmpty && dirtyApplets.isEmpty
-      && dirtyProfiles.isEmpty && dirtySites.isEmpty && removedSites.isEmpty && dirtyLinkRules.isEmpty && dirtySettings.isEmpty
+      && dirtyProfiles.isEmpty && dirtySites.isEmpty && removedSites.isEmpty && dirtyLinkRules.isEmpty && dirtyTweaks.isEmpty && dirtyBookmarks.isEmpty && dirtySettings.isEmpty
       && !currentWorkspaceDirty && !libraryDirty
   }
 
@@ -52,6 +55,8 @@ public final class ModelChangeLog {
   public func touch(_ site: PagePreference) { record { dirtySites[ObjectIdentifier(site)] = site } }
   public func removeSite(key: String) { record { removedSites.insert(key) } }
   public func touchLinkRule(_ id: UUID) { record { dirtyLinkRules.insert(id) } }
+  public func touchTweak(_ id: UUID) { record { dirtyTweaks.insert(id) } }
+  public func touchBookmark(_ id: String) { record { dirtyBookmarks.insert(id) } }
   public func touchSetting(_ key: String) { record { dirtySettings.insert(key) } }
   public func touchCurrentWorkspace() { record { currentWorkspaceDirty = true } }
   public func touchLibrary() { record { libraryDirty = true } }
@@ -72,6 +77,8 @@ public final class ModelChangeLog {
     public var sites: [PagePreference] = []
     public var removedSites: Set<String> = []
     public var linkRules: Set<UUID> = []
+    public var tweaks: Set<UUID> = []
+    public var bookmarks: Set<String> = []
     public var settings: Set<String> = []
     public var currentWorkspace = false
     public var library = false
@@ -80,7 +87,7 @@ public final class ModelChangeLog {
   public func drain() -> Drained {
     let d = Drained(tabs: Array(dirtyTabs.values), workspaces: Array(dirtyWorkspaces.values), folders: Array(dirtyFolders.values),
                     dividers: Array(dirtyDividers.values), applets: Array(dirtyApplets.values), profiles: dirtyProfiles,
-                    sites: Array(dirtySites.values), removedSites: removedSites, linkRules: dirtyLinkRules, settings: dirtySettings,
+                    sites: Array(dirtySites.values), removedSites: removedSites, linkRules: dirtyLinkRules, tweaks: dirtyTweaks, bookmarks: dirtyBookmarks, settings: dirtySettings,
                     currentWorkspace: currentWorkspaceDirty, library: libraryDirty)
     dirtyTabs.removeAll(keepingCapacity: true)
     dirtyWorkspaces.removeAll(keepingCapacity: true)
@@ -91,6 +98,8 @@ public final class ModelChangeLog {
     dirtySites.removeAll(keepingCapacity: true)
     removedSites.removeAll(keepingCapacity: true)
     dirtyLinkRules.removeAll(keepingCapacity: true)
+    dirtyTweaks.removeAll(keepingCapacity: true)
+    dirtyBookmarks.removeAll(keepingCapacity: true)
     dirtySettings.removeAll(keepingCapacity: true)
     currentWorkspaceDirty = false
     libraryDirty = false

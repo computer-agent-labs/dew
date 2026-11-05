@@ -116,6 +116,40 @@ public struct LinkRuleRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public var workspaceId: String
 }
 
+/// A tweak (`Tweak`), in Settings › Tweaks' order (`sortKey`). The recipe and versions as JSON, as live sync sends them.
+public struct TweakRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "tweak"
+  public var id: String
+  public var sortKey: Double
+  /// `TweakRecipe.value`.
+  public var recipe: String
+  public var isOn: Bool
+  public var version: Int
+  /// `[TweakVersion.value]`, newest first.
+  public var versions: String
+  /// `TweakSource.value`.
+  public var source: String
+  /// Seconds since 1970, in whole milliseconds (`Tweak.instant`).
+  public var createdAt: Double
+  public var updatedAt: Double
+}
+
+/// A row of Shelves (`ShelfItem`): a shelf (a folder at the top), a folder or a page, in its
+/// folder's order (`sortKey`).
+public struct BookmarkRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "bookmark"
+  public var id: String
+  public var parentId: String?
+  public var sortKey: Double
+  /// `ShelfItem.Kind`: "folder" or "page".
+  public var kind: String
+  public var title: String
+  public var url: String?
+  public var icon: String?
+  public var addedAt: Date
+  public var source: String?
+}
+
 /// A setting the library keeps (`SettingKey`): its value as JSON.
 public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "setting"
@@ -128,7 +162,9 @@ public enum SettingKey {
   public static let defaultProfileId = "defaultProfileId"
   public static let linkPreviewMode = "linkPreviewMode"
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
-  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds]
+  /// `BrowserLibrary.tweaksOff`.
+  public static let tweaksOff = "tweaksOff"
+  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds, tweaksOff]
 }
 
 public struct AppStateRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
@@ -287,6 +323,10 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteSiteHosts: [String] = []
   public var upsertLinkRules: [LinkRuleRecord] = []
   public var deleteLinkRuleIds: [String] = []
+  public var upsertTweaks: [TweakRecord] = []
+  public var deleteTweakIds: [String] = []
+  public var upsertBookmarks: [BookmarkRecord] = []
+  public var deleteBookmarkIds: [String] = []
   public var settings: [SettingRecord] = []
   public var appState: [AppStateRecord] = []
   /// When non-nil, replaces every row the library holds besides the workspaces' (`ModelChangeLog.touchLibrary`).
@@ -300,6 +340,7 @@ public struct ChangeBatch: Sendable, Equatable {
     public var deletedProfiles: [DeletedProfileRecord]
     public var sites: [SiteRecord]
     public var linkRules: [LinkRuleRecord]
+    public var tweaks: [TweakRecord]
     public var settings: [SettingRecord]
 
     public func replace(_ db: Database) throws {
@@ -308,12 +349,14 @@ public struct ChangeBatch: Sendable, Equatable {
       _ = try DeletedProfileRecord.deleteAll(db)
       _ = try SiteRecord.deleteAll(db)
       _ = try LinkRuleRecord.deleteAll(db)
+      _ = try TweakRecord.deleteAll(db)
       _ = try SettingRecord.deleteAll(db)
       for row in applets { try row.insert(db) }
       for row in profiles { try row.insert(db) }
       for row in deletedProfiles { try row.insert(db) }
       for row in sites { try row.insert(db) }
       for row in linkRules { try row.insert(db) }
+      for row in tweaks { try row.insert(db) }
       for row in settings { try row.insert(db) }
     }
   }
@@ -332,6 +375,8 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteProfileIds { _ = try ProfileRecord.deleteOne(db, key: id) }
     for host in deleteSiteHosts { _ = try SiteRecord.deleteOne(db, key: host) }
     for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
+    for id in deleteTweakIds { _ = try TweakRecord.deleteOne(db, key: id) }
+    for id in deleteBookmarkIds { _ = try BookmarkRecord.deleteOne(db, key: id) }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
     for folder in upsertFolders { try folder.upsert(db) }
@@ -341,6 +386,8 @@ public struct ChangeBatch: Sendable, Equatable {
     for profile in deletedProfiles { try profile.upsert(db) }
     for site in upsertSites { try site.upsert(db) }
     for rule in upsertLinkRules { try rule.upsert(db) }
+    for tweak in upsertTweaks { try tweak.upsert(db) }
+    for bookmark in upsertBookmarks { try bookmark.upsert(db) }
     for setting in settings { try setting.upsert(db) }
     for s in appState { try s.upsert(db) }
     try libraryRows?.replace(db)

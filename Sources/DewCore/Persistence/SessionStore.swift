@@ -202,6 +202,15 @@ public final class SessionStore {
       // An incognito workspace too: the app reopens in it, as it reopens in a quick one.
       batch.appState.append(AppStateRecord(key: AppStateKey.currentWorkspaceId, value: library.currentWorkspace?.id.uuidString))
     }
+    // Shelves aren't among the library rows a whole library rewrites (an import or cloud session swaps no shelves):
+    // written item by item, before that.
+    for id in drained.bookmarks.sorted() {
+      if let item = library.shelfItem(id) {
+        batch.upsertBookmarks.append(record(for: item))
+      } else {
+        batch.deleteBookmarkIds.append(id)
+      }
+    }
     guard !drained.library else {
       batch.libraryRows = libraryRows(library)
       return batch
@@ -236,6 +245,13 @@ public final class SessionStore {
         batch.deleteLinkRuleIds.append(id.uuidString)
       }
     }
+    for id in drained.tweaks {
+      if let tweak = library.tweak(withID: id) {
+        batch.upsertTweaks.append(record(for: tweak))
+      } else {
+        batch.deleteTweakIds.append(id.uuidString)
+      }
+    }
     batch.settings = drained.settings.intersection(SettingKey.all).sorted().map { settingRecord($0, library) }
     return batch
   }
@@ -248,6 +264,7 @@ public final class SessionStore {
       deletedProfiles: library.deletedProfileIDs.map { DeletedProfileRecord(id: $0.uuidString) },
       sites: siteRecords(library.pagePreferences, default: library.defaultPagePreference),
       linkRules: library.linkRules.map(record(for:)),
+      tweaks: library.tweaks.map(record(for:)),
       settings: SettingKey.all.map { settingRecord($0, library) })
   }
 
@@ -261,6 +278,7 @@ public final class SessionStore {
     let value: String? = switch key {
     case SettingKey.defaultProfileId: DewStorageMigration.encode(library.defaultProfileID.uuidString)
     case SettingKey.linkPreviewMode: DewStorageMigration.encode(library.linkPreviewMode.rawValue)
+    case SettingKey.tweaksOff: library.tweaksOff ? DewStorageMigration.encode(true) : nil
     case SettingKey.globalPinnedExtensionIds:
       library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
     default: nil
@@ -287,6 +305,40 @@ public final class SessionStore {
   static func record(for rule: LinkRule) -> LinkRuleRecord {
     LinkRuleRecord(id: rule.id.uuidString, sortKey: rule.sortKey, match: rule.match.rawValue, text: rule.text,
                    workspaceId: rule.workspaceID.uuidString)
+  }
+
+  static func record(for tweak: Tweak) -> TweakRecord {
+    TweakRecord(id: tweak.id.uuidString, sortKey: tweak.sortKey, recipe: json(tweak.recipe.value), isOn: tweak.isOn, version: tweak.version,
+                versions: json(.array(tweak.versions.map(\.value))), source: json(tweak.source.value),
+                createdAt: tweak.createdAt.timeIntervalSince1970, updatedAt: tweak.updatedAt.timeIntervalSince1970)
+  }
+
+  static func tweak(from r: TweakRecord) -> Tweak? {
+    guard let id = UUID(uuidString: r.id), let recipe = value(r.recipe).flatMap(TweakRecipe.init(value:)) else { return nil }
+    return Tweak(id: id, recipe: recipe, isOn: r.isOn, version: r.version,
+                 versions: (value(r.versions)?.array ?? []).compactMap(TweakVersion.init(value:)), source: TweakSource(value: value(r.source)),
+                 createdAt: Date(timeIntervalSince1970: r.createdAt), updatedAt: Date(timeIntervalSince1970: r.updatedAt), sortKey: r.sortKey)
+  }
+
+  static func record(for item: ShelfItem) -> BookmarkRecord {
+    BookmarkRecord(id: item.id, parentId: item.parentID, sortKey: item.sortKey, kind: item.kind.rawValue, title: item.title,
+                   url: item.url?.absoluteString, icon: item.icon, addedAt: item.addedAt, source: item.source)
+  }
+
+  static func shelfItem(from r: BookmarkRecord) -> ShelfItem? {
+    guard let kind = ShelfItem.Kind(rawValue: r.kind) else { return nil }
+    let url = r.url.flatMap(URL.init(string:))
+    if kind == .page, url == nil { return nil }
+    return ShelfItem(id: r.id, parentID: r.parentId, sortKey: r.sortKey, kind: kind, title: r.title, url: kind == .page ? url : nil,
+                     icon: r.icon, addedAt: r.addedAt, source: r.source)
+  }
+
+  private static func json(_ value: LiveValue) -> String {
+    (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
+  }
+
+  private static func value(_ json: String) -> LiveValue? {
+    try? JSONDecoder().decode(LiveValue.self, from: Data(json.utf8))
   }
 
   static func record(for folder: PageFolder, in ws: Workspace) -> FolderRecord {
@@ -384,6 +436,10 @@ public final class SessionStore {
     var deletedProfiles: [DeletedProfileRecord]
     var sites: [SiteRecord]
     var linkRules: [LinkRuleRecord]
+    var tweaks: [TweakRecord]
+    var bookmarks: [BookmarkRecord]
+    /// Every bookmark row's id, read or not: the ones `bookmarks` couldn't take are held (`restoreShelves`).
+    var bookmarkIDs: [String]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
 
@@ -397,6 +453,9 @@ public final class SessionStore {
                  deletedProfiles: try DeletedProfileRecord.fetchAll(db),
                  sites: try SiteRecord.fetchAll(db),
                  linkRules: try LinkRuleRecord.order(Column("sortKey")).fetchAll(db),
+                 tweaks: try TweakRecord.order(Column("sortKey")).fetchAll(db),
+                 bookmarks: try BookmarkRecord.fetchAll(db),
+                 bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
                  settings: try SettingRecord.fetchAll(db),
                  appState: try AppStateRecord.fetchAll(db))
     }
@@ -507,7 +566,11 @@ public final class SessionStore {
       library.restoreApplets(applets(rows.applets, excluding: pageIDs, owners: Set(library.profiles.map(\.id))))
       library.restoreLinkRules(rows.linkRules.compactMap(linkRule(from:)),
                                previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
+      library.restoreTweaks(rows.tweaks.compactMap(tweak(from:)), off: setting(SettingKey.tweaksOff, as: Bool.self) ?? false)
     }
+    // Outside `withoutRecording`: what it moves is logged, so the move is saved.
+    let shelfItems = rows.bookmarks.compactMap(shelfItem(from:))
+    library.restoreShelves(shelfItems, held: Set(rows.bookmarkIDs).subtracting(shelfItems.map(\.id)))
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     library.adoptLegacyLinkRules()
     settleLegacyQuickWorkspaces(legacyQuick, in: library)
@@ -539,7 +602,8 @@ public final class SessionStore {
   /// deleted, since rows are written item by item and nothing else would ever delete them. A kept row whose id isn't
   /// written the way saving writes it (lowercase) gets that id, so saving it updates that row rather than adding one.
   public static func deleteRowsLeftOut(by library: BrowserLibrary, in database: AppDatabase) throws {
-    let kept = (rules: Set(library.linkRules.map(\.id)), applets: Set(library.allApplets.map(\.id)), profiles: Set(library.profiles.map(\.id)))
+    let kept = (rules: Set(library.linkRules.map(\.id)), applets: Set(library.allApplets.map(\.id)), profiles: Set(library.profiles.map(\.id)),
+                tweaks: Set(library.tweaks.map(\.id)))
     try database.writer.write { db in
       func tidy(_ table: String, keeping ids: Set<UUID>) throws {
         var written = Set<UUID>()
@@ -557,6 +621,9 @@ public final class SessionStore {
       try tidy(LinkRuleRecord.databaseTableName, keeping: kept.rules)
       try tidy(AppletRecord.databaseTableName, keeping: kept.applets)
       try tidy(ProfileRecord.databaseTableName, keeping: kept.profiles)
+      try tidy(TweakRecord.databaseTableName, keeping: kept.tweaks)
+      // Shelves' rows are never deleted here: the ones that couldn't sit where they were were moved (and saved there),
+      // and the ones this build can't read are held as they are (`restoreShelves`).
     }
   }
 

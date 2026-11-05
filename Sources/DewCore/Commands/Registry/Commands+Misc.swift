@@ -222,6 +222,22 @@ extension Commands {
         CommandRow(title: "Website settings", icon: .symbol("doc.badge.gearshape.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.preferencesList, keyboardShortcut: inv.keyboardShortcut) },
 
+      // Both shown once there's a tweak.
+      CommandDefinition(.showTweaks, row: { env in
+        guard let library = env.context.tweakLibrary, !library.tweaks.isEmpty else { return nil }
+        return CommandRow(title: "Tweaks", subtitle: "\(library.tweaks.count) \("tweak".pluralize(count: library.tweaks.count))",
+                          icon: .symbol("wand.and.stars"), category: .settingsPrivacy, keywords: "settings tweaks customize personalize", priority: .low)
+      }) { inv in inv.modals.present(.accountPreferences(.tweaks), keyboardShortcut: inv.keyboardShortcut) },
+
+      CommandDefinition(.turnOffAllTweaks, row: { env in
+        guard let library = env.context.tweakLibrary, !library.tweaks.isEmpty else { return nil }
+        return CommandRow(title: library.tweaksAllOff ? "Turn tweaks back on" : "Turn off all tweaks", icon: .symbol("wand.and.stars.inverse"),
+                          category: .settingsPrivacy, keywords: "settings tweaks disable pause stop", priority: .low)
+      }) { inv in
+        guard let library = inv.context.tweakLibrary, !library.tweaks.isEmpty else { return }
+        library.setAllTweaksOff(!library.tweaksAllOff)
+      },
+
       CommandDefinition(.changePasswordManager, row: { _ in
         CommandRow(title: "Change password manager", icon: .symbol("key.fill"), category: .passwordsCredentials,
                    keywords: "set default icloud autofill", priority: .low)

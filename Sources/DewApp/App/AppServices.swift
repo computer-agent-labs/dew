@@ -94,6 +94,10 @@ final class AppServices {
   /// The display ⌥⌘N's bar was last shown on (`QuickSearchPanel.screen`): what's picked in it opens there.
   @ObservationIgnored var quickSearchScreen: (@MainActor () -> NSScreen?)?
 
+  /// Whether ⌥ was held as Dew opened: read once, at the first library's load, so another account's data opened later
+  /// in the same launch starts the same way.
+  static let openedWithOption = NSEvent.modifierFlags.contains(.option)
+
   init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard, machineDefaults: UserDefaults? = nil,
        accountData: AccountData? = nil) throws {
     self.engine = engine
@@ -106,6 +110,8 @@ final class AppServices {
     let library = try SessionStore.loadLibrary(from: database)
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
+    // ⌥ held while Dew opened: it starts with every tweak off, the way out of one that breaks things.
+    library.tweaksHeldThisLaunch = Self.openedWithOption
     self.library = library
     // Custom icons saved under another folder (the Mac's root, before each account had its own data) are this folder's.
     WorkspaceIconFiles.relocate(library.workspaces + library.archivedWorkspaces, to: userDataDirectory)

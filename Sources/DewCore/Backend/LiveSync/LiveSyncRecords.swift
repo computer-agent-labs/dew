@@ -27,6 +27,8 @@ public enum LiveSyncRecords {
   public nonisolated static let applet = "applet"
   public nonisolated static let site = "site"
   public nonisolated static let rule = "rule"
+  /// A tweak (`Tweak`).
+  public nonisolated static let tweak = "tweak"
   public nonisolated static let settings = "settings"
   public nonisolated static let visit = "visit"
   /// A range of history cleared on a Mac (`LiveHistory`).
@@ -34,16 +36,19 @@ public enum LiveSyncRecords {
   public nonisolated static let cookies = "cookies"
 
   /// In the order they're applied: what a record points at comes first.
-  public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, settings, visit, historyClear,
-                                               cookies]
+  public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, tweak, settings, visit,
+                                               historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
-  public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, settings]
+  public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, tweak, settings]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
   public nonisolated static let libraryID = "library"
   public nonisolated static let preferencesID = "preferences"
   public nonisolated static let dewAgentID = "dewAgent"
+  /// "Turn off all tweaks" (`BrowserLibrary.tweaksOff`): a record of its own, not a field of `library`'s, so a Mac whose
+  /// build had no tweaks yet never sends its library record back without it (`v8-tweaks`).
+  public nonisolated static let tweaksID = "tweaks"
   /// The change log's setting keys for the settings kept outside the library (`ModelChangeLog.touchSetting`).
   public nonisolated static let preferencesSetting = "live.preferences"
   public nonisolated static let dewAgentSetting = "live.dewAgent"
@@ -96,7 +101,9 @@ public enum LiveSyncRecords {
     for id in drained.linkRules {
       out[LiveRecordKey(rule, id.uuidString)] = .some(library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) })
     }
-    if !drained.settings.isDisjoint(with: SettingKey.all) { out[LiveRecordKey(settings, libraryID)] = .some(libraryRecord(library)) }
+    if !drained.settings.isDisjoint(with: librarySettings) { out[LiveRecordKey(settings, libraryID)] = .some(libraryRecord(library)) }
+    if drained.settings.contains(SettingKey.tweaksOff) { out[LiveRecordKey(settings, tweaksID)] = .some(tweaksRecord(library)) }
+    for id in drained.tweaks { out[LiveRecordKey(tweak, id.uuidString)] = .some(library.tweak(withID: id).flatMap { tweakRecord($0, in: library) }) }
     if drained.settings.contains(preferencesSetting), let p = sources.preferences {
       out[LiveRecordKey(settings, preferencesID)] = .some(preferencesRecord(p))
     }
@@ -121,7 +128,9 @@ public enum LiveSyncRecords {
     for row in library.pagePreferences { if let id = siteID(row.host) { out[LiveRecordKey(site, id)] = siteFields(row) } }
     out[LiveRecordKey(site, defaultSiteID)] = siteFields(library.defaultPagePreference)
     for r in library.linkRules { if let fields = ruleRecord(r, in: library) { out[LiveRecordKey(rule, r.id.uuidString)] = fields } }
+    for t in library.tweaks { if let fields = tweakRecord(t, in: library) { out[LiveRecordKey(tweak, t.id.uuidString)] = fields } }
     out[LiveRecordKey(settings, libraryID)] = libraryRecord(library)
+    out[LiveRecordKey(settings, tweaksID)] = tweaksRecord(library)
     if let p = sources.preferences { out[LiveRecordKey(settings, preferencesID)] = preferencesRecord(p) }
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
     return out
@@ -145,9 +154,11 @@ public enum LiveSyncRecords {
       if key.id == defaultSiteID { return siteFields(library.defaultPagePreference) }
       return library.pagePreferences.first { siteID($0.host) == key.id }.map(siteFields)
     case rule: return library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) }
+    case tweak: return id.flatMap(library.tweak(withID:)).flatMap { tweakRecord($0, in: library) }
     case settings:
       switch key.id {
       case libraryID: return libraryRecord(library)
+      case tweaksID: return tweaksRecord(library)
       case preferencesID: return sources.preferences.map(preferencesRecord)
       case dewAgentID: return sources.dewAgent.map(dewAgentRecord)
       default: return nil
@@ -307,6 +318,21 @@ public enum LiveSyncRecords {
     return ["match": .string(r.match.rawValue), "text": .string(r.text), "workspace": .string(r.workspaceID.uuidString),
             "order": .number(r.sortKey)]
   }
+
+  /// A tweak, unless it's only for an incognito workspace. The recipe whole (`TweakRecipe.value`), so a rename and a new
+  /// step from two Macs give one recipe, not a mix; its switch is a field of its own, so turning it off on one Mac and
+  /// changing it on another both hold.
+  static func tweakRecord(_ t: Tweak, in library: BrowserLibrary) -> LiveFields? {
+    if let ws = t.recipe.scope.workspaceID, library.workspace(withID: ws)?.isPrivate == true { return nil }
+    return ["recipe": t.recipe.value, "on": .bool(t.isOn), "version": .number(Double(t.version)),
+            "versions": .array(t.versions.map(\.value)), "source": t.source.value, "created": .number(t.createdAt.timeIntervalSince1970),
+            "updated": .number(t.updatedAt.timeIntervalSince1970), "order": .number(t.sortKey)]
+  }
+
+  static func tweaksRecord(_ library: BrowserLibrary) -> LiveFields { ["off": .bool(library.tweaksOff)] }
+
+  /// The library settings `library`'s record holds (`tweaksOff` has a record of its own).
+  nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff])
 
   static func libraryRecord(_ library: BrowserLibrary) -> LiveFields {
     ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue),

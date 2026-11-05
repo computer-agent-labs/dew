@@ -231,6 +231,10 @@ public extension CommandID {
   static let accountPreferences: CommandID = "accountPreferences"
   static let setDefaultBrowser: CommandID = "setDefaultBrowser"
   static let showWebsiteSettings: CommandID = "showWebsiteSettings"
+  /// Settings › Tweaks.
+  static let showTweaks: CommandID = "showTweaks"
+  /// "Turn off all tweaks", or back on (`BrowserLibrary.tweaksOff`).
+  static let turnOffAllTweaks: CommandID = "turnOffAllTweaks"
   static let changeAdBlocker: CommandID = "changeAdBlocker"
   static let autoHideTopbar: CommandID = "autoHideTopbar"
   static let editAutoSyncPreferences: CommandID = "editAutoSyncPreferences"

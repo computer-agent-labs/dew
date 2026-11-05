@@ -57,6 +57,22 @@ public final class BrowserLibrary {
     }
   }
 
+  /// Tweaks (`Tweak`), in Settings › Tweaks' order (`sortKey`). Changed through `BrowserLibrary+Tweaks.swift`.
+  public internal(set) var tweaks: [Tweak] = []
+  /// Shelves (`ShelfItem`): every bookmark and folder, by id. Changed through
+  /// `BrowserLibrary+Shelves.swift`.
+  public internal(set) var shelfItems: [String: ShelfItem] = [:]
+  /// `shelfItems` by folder, in order (`BrowserLibrary+Shelves.swift`): built when first asked for, then kept up to date
+  /// item by item (`storeShelfItem`).
+  @ObservationIgnored var shelfIndexCache: [String: [ShelfItem]]?
+  /// "Turn off all tweaks": none runs, whatever its own switch. Kept with the library's settings, so it reaches every Mac
+  /// (a tweak that breaks a page there breaks it on the others too).
+  public var tweaksOff = false {
+    didSet { if oldValue != tweaksOff { changeLog.touchSetting(SettingKey.tweaksOff) } }
+  }
+  /// ⌥ was held while Dew opened: no tweak runs until the person turns them back on. This launch only, never saved.
+  public var tweaksHeldThisLaunch = false
+
   /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace
   /// (`BrowserTab.appletLibrary`).
@@ -80,13 +96,6 @@ public final class BrowserLibrary {
   /// Live sync: the workspaces another Mac turned incognito, kept here as they were and not synced, by id. Read from live
   /// sync's saved state (`LiveSyncState.detached`, which live sync sets this to read); none without live sync.
   @ObservationIgnored public var liveSyncDetachedWorkspaces: @MainActor () -> Set<String> = { [] }
-
-  /// Shelves (`ShelfItem`): every bookmark and folder, by id. Changed through
-  /// `BrowserLibrary+Shelves.swift`.
-  public internal(set) var shelfItems: [String: ShelfItem] = [:]
-  /// `shelfItems` by folder, in order (`BrowserLibrary+Shelves.swift`): built when first asked for, then kept up to date
-  /// item by item (`storeShelfItem`).
-  @ObservationIgnored var shelfIndexCache: [String: [ShelfItem]]?
 
   @ObservationIgnored public let changeLog: ModelChangeLog
 

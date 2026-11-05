@@ -216,6 +216,9 @@ public protocol CommandContext: AnyObject {
   /// Saves an edited rule in its place.
   func updateLinkRule(_ rule: LinkRule)
   func removeLinkRule(id: UUID)
+  /// Settings › Tweaks and the tweak commands: the library whose tweaks they show and change (`BrowserLibrary+Tweaks`).
+  /// Default: none.
+  var tweakLibrary: BrowserLibrary? { get }
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
   func makeDefaultBrowser() async -> Bool
 
@@ -324,6 +327,7 @@ public extension CommandContext {
   func saveLinkRule(_ rule: LinkRule) {}
   func updateLinkRule(_ rule: LinkRule) {}
   func removeLinkRule(id: UUID) {}
+  var tweakLibrary: BrowserLibrary? { nil }
 }
 
 public extension CommandContext {

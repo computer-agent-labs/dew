@@ -11,11 +11,14 @@
 //
 // `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
 // a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. A change that's too large (16 KB, a
-// `cookies` record 64 KB) or not a change at all is left out and listed in the push's `rejected`, as is a cookie set
+// `cookies` or `tweak` record 64 KB), a tweak field the server doesn't know, or not a change at all is left out and listed in the push's `rejected`, as is a cookie set
 // whose `base` is older than the mock's (`stale`). Visits in a cleared range sent later are kept, as on the server. No
 // WebSocket doorbell: the app polls the mock.
 
 import {buildPreset, PRESETS, recordsOf} from './presets.mjs';
+
+// A tweak's fields, as the server allows them.
+const TWEAK_FIELDS = new Set(['recipe', 'on', 'version', 'versions', 'source', 'created', 'updated', 'order']);
 
 export function createSyncRoutes(ctx) {
   const {sendJSON, state} = ctx;
@@ -81,7 +84,8 @@ export function createSyncRoutes(ctx) {
     if (c.delete !== undefined) return typeof c.delete === 'number' && c.set === undefined ? null : 'invalid';
     if (!c.set || typeof c.set !== 'object' || Array.isArray(c.set) || Object.keys(c.set).length === 0) return 'invalid';
     if (Object.values(c.set).some((pair) => !Array.isArray(pair) || pair.length !== 2 || typeof pair[1] !== 'number')) return 'invalid';
-    return JSON.stringify(c.set).length > (c.collection === 'cookies' ? 64 : 16) * 1024 ? 'too_large' : null;
+    if (c.collection === 'tweak' && Object.keys(c.set).some((f) => !TWEAK_FIELDS.has(f))) return 'invalid';
+    return JSON.stringify(c.set).length > (c.collection === 'cookies' || c.collection === 'tweak' ? 64 : 16) * 1024 ? 'too_large' : null;
   }
   const given = (c) => {
     const o = c && typeof c === 'object' && !Array.isArray(c) ? c : {};

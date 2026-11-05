@@ -537,6 +537,7 @@ extension AppState: CommandContext {
   func saveLinkRule(_ rule: LinkRule) { library.saveLinkRule(rule) }
   func updateLinkRule(_ rule: LinkRule) { library.updateLinkRule(rule) }
   func removeLinkRule(id: UUID) { library.removeLinkRule(id: id) }
+  var tweakLibrary: BrowserLibrary? { library }
 
   func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
 

@@ -8,11 +8,12 @@ public enum DewAgentPolicy {
   public static let personOnlyPrefixes = ["settings.", "delete", "clear", "import", "reset", "migrate"]
 
   /// The rest by name: signing in and out, saved passwords and cards, settings without the prefix, sharing outside Dew,
-  /// the microphone, the clipboard, and the debug state.
+  /// the microphone, the clipboard, the debug state, and turning tweaks on and off (only the person keeps a tweak, and
+  /// only they turn them back on).
   public static let personOnlyCommands: Set<CommandID> = [
     .logOut, .signIn, .openPasswordManager, .viewDewPasswords, .addNewCreditCard, .viewCardCredentials, .changePasswordManager,
     .setDefaultBrowser, .changeAdBlocker, .autoHideTopbar, .editAutoSyncPreferences, .toggleNudges,
-    .toggleRecordingForAssistant, .pasteAndMatchStyle, .importUnpackedExtension, .saveState, .loadState,
+    .toggleRecordingForAssistant, .pasteAndMatchStyle, .importUnpackedExtension, .saveState, .loadState, .turnOffAllTweaks,
   ]
 
   /// One of Dew's commands an agent can't run (`run`, `press`).

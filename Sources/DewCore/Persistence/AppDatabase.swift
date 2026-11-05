@@ -188,6 +188,28 @@ public struct AppDatabase: Sendable {
         try db.execute(sql: "UPDATE \(table) SET url = 'dew' || substr(url, 6) WHERE url LIKE 'sigma:%'")
       }
     }
+    // Tweaks (`Tweak`).
+    m.registerMigration("v8-tweaks") { db in
+      try db.create(table: "tweak") { t in
+        t.primaryKey("id", .text)
+        t.column("sortKey", .double).notNull()
+        t.column("recipe", .text).notNull()
+        t.column("isOn", .boolean).notNull().defaults(to: true)
+        t.column("version", .integer).notNull().defaults(to: 1)
+        t.column("versions", .text).notNull().defaults(to: "[]")
+        t.column("source", .text).notNull().defaults(to: "{}")
+        t.column("createdAt", .double).notNull()
+        t.column("updatedAt", .double).notNull()
+      }
+      try applyLearnedRecords(db, keys: "key LIKE 'tweak/%' OR key = 'settings/tweaks'")
+    }
     return m
+  }
+
+  /// Live sync records of a kind an earlier build didn't know (it took them in and left them, with nothing to apply them
+  /// to) are applied with the next sync, now that they mean something here, rather than taken for ones deleted on this
+  /// Mac and deleted everywhere. `keys` is the SQL condition on `liveRecord.key`.
+  static func applyLearnedRecords(_ db: Database, keys: String) throws {
+    try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")
   }
 }

@@ -49,6 +49,7 @@ public struct LiveSyncApplier {
     run.applets()
     run.sites()
     run.rules()
+    run.tweaks()
     run.settings()
     return (run.result, run.summary)
   }
@@ -491,7 +492,35 @@ public struct LiveSyncApplier {
       }
     }
 
+    mutating func tweaks() {
+      for key in deletes(LiveSyncRecords.tweak) {
+        guard let id = UUID(uuidString: key.id), library.tweak(withID: id) != nil else { continue }
+        library.removeTweak(id: id)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.tweak) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        let existing = library.tweak(withID: id)
+        guard let recipe = f["recipe"].flatMap(TweakRecipe.init(value:)) ?? existing?.recipe else { fail(key); continue }
+        var t = existing ?? Tweak(id: id, recipe: recipe)
+        t.recipe = recipe
+        if let v = f["on"]?.bool { t.isOn = v }
+        if let v = f["version"]?.number { t.version = max(1, Int(v)) }
+        if let v = f["versions"]?.array { t.versions = Array(v.compactMap(TweakVersion.init(value:)).prefix(TweakVersion.kept - 1)) }
+        if let v = f["source"] { t.source = TweakSource(value: v) }
+        if let v = f["created"]?.date { t.createdAt = Tweak.instant(v) }
+        if let v = f["updated"]?.date { t.updatedAt = Tweak.instant(v) }
+        if let v = f["order"]?.number { t.sortKey = v }
+        library.takeSyncedTweak(t)
+        if existing == nil { summary.created += 1 } else { summary.changed += 1 }
+      }
+    }
+
     mutating func settings() {
+      if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.tweaksID)], let off = f["off"]?.bool {
+        library.tweaksOff = off
+        summary.changed += 1
+      }
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID)] {
         if let id = f["defaultProfile"]?.uuid, library.profiles.contains(where: { $0.id == id }) { library.defaultProfileID = id }
         if let mode = f["linkPreviewMode"]?.string.flatMap(LinkPreviewMode.init(rawValue:)) { library.linkPreviewMode = mode }

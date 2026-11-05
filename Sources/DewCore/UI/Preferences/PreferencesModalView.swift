@@ -34,10 +34,10 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no AI, no password manager, no profiles) opens General instead.
+    // A tab this build leaves out (no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
-      || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+      || (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -99,11 +99,13 @@ public struct PreferencesModalView: View {
     .e2eFrame("preferences.category.\(category.name)")
   }
 
-  /// Passwords and Profiles come from the app; a build (or test) without them has no tab for them.
+  /// Passwords and Profiles come from the app; a build (or test) without them has no tab for them. Tweaks shows once
+  /// there's a tweak (nothing makes one from here), and stays while it's open.
   private func isAvailable(_ category: PreferencesCategory) -> Bool {
     switch category {
     case .passwordManager: return passwords != nil
     case .profiles: return profiles != nil
+    case .tweaks: return selected == .tweaks || env.context.tweakLibrary?.tweaks.isEmpty == false
     // A build without AI has no AI tab.
     case .dewAgent: return false
     default: return true
@@ -128,6 +130,8 @@ public struct PreferencesModalView: View {
         PreferencesPlaceholder(text: "Profiles aren't available in this build yet.")
       }
     case .shortcuts: ShortcutsRemappingView(env: env)
+    case .tweaks:
+      if let library = env.context.tweakLibrary { TweaksPreferencesView(library: library) } else { PreferencesPlaceholder(text: "No tweaks yet.") }
     case .account: AccountPreferencesView(env: env)
     case .advanced: AdvancedPreferencesView(env: env)
     case .agentAccess: AgentAccessView(store: AgentGrantStore.current) { selected = .advanced }
