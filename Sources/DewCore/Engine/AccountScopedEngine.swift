@@ -158,6 +158,7 @@ final class AccountScopedExtensions: ExtensionsController {
     // The next account's extensions system sets its own (it's built after this one closed).
     wrapped.onChange = nil
     wrapped.onInstallRequest = nil
+    wrapped.onExtensionPrompt = nil
     wrapped.isolatedProfileExtensions = nil
     wrapped.onActionChange = nil
   }
@@ -180,6 +181,10 @@ final class AccountScopedExtensions: ExtensionsController {
     get { isOpen ? wrapped.onInstallRequest : nil }
     set { if isOpen { wrapped.onInstallRequest = newValue } }
   }
+  var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? {
+    get { isOpen ? wrapped.onExtensionPrompt : nil }
+    set { if isOpen { wrapped.onExtensionPrompt = newValue } }
+  }
   var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
     get { isOpen ? wrapped.isolatedProfileExtensions : nil }
     set { if isOpen { wrapped.isolatedProfileExtensions = newValue } }
@@ -198,6 +203,11 @@ final class AccountScopedExtensions: ExtensionsController {
   func setEnabled(_ id: String, enabled: Bool) async throws {
     try open()
     try await wrapped.setEnabled(id, enabled: enabled)
+  }
+
+  func acceptNewPermissions(_ id: String) async throws {
+    try open()
+    try await wrapped.acceptNewPermissions(id)
   }
 
   func uninstall(_ id: String) async throws {

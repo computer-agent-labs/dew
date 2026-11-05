@@ -315,4 +315,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   func engine(_ engine: DewEngineCore, extensionInstallRequest request: DewExtensionInstallRequest) {
     extensionsController.deliverInstallRequest(request)
   }
+
+  func engine(_ engine: DewEngineCore, extensionPrompt prompt: DewExtensionPrompt) {
+    extensionsController.deliverExtensionPrompt(prompt)
+  }
 }

@@ -340,6 +340,11 @@ struct ExtensionManagerTile: View {
           .padding(.top, 10)
         Spacer(minLength: 0)
         Text(info.name).fontWeight(.medium).multilineTextAlignment(.center).foregroundColor(.primary)
+        if info.needsPermissionApproval {
+          // Chrome turned it off until its update's new permissions are accepted: a click opens Dew's prompt.
+          Text("Needs your OK").font(.caption).fontWeight(.medium).foregroundColor(.orange)
+            .e2eFrame("extension.tile.needsPermissions.\(info.id)")
+        }
       }
       .padding(10)
       .padding(.bottom, 5)
@@ -347,7 +352,9 @@ struct ExtensionManagerTile: View {
       .smoothCornerRadius(5)
       .contentShape(Rectangle())
       .onTapGesture {
-        if scope == .disabled, let workspaceID {
+        if info.needsPermissionApproval {
+          system.reviewNewPermissions(info.id, activate: scope == .disabled)
+        } else if scope == .disabled, let workspaceID {
           model.enableInWorkspace(info.id, workspace: workspaceID)
           Task { await model.syncChromeEnabledState(for: workspaceID) }
         } else {
@@ -387,6 +394,10 @@ struct ExtensionTileMenu: View {
     let model = system.model
     let enabled = scope != .disabled
     let global = scope == .global
+    if info.needsPermissionApproval {
+      Button("Allow new permissions…") { system.reviewNewPermissions(info.id, activate: scope == .disabled) }
+      Divider()
+    }
     if enabled {
       Button("Options") { system.openOptions(info.id) }.disabled(info.optionsURL == nil)
       Divider()

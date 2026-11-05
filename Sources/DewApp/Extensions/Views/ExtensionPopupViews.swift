@@ -437,3 +437,86 @@ struct ExtensionInstallPromptView: View {
       ])
   }
 }
+
+/// An extension Chrome turned off until the new permissions its update asks for are accepted (Chrome's "permissions
+/// increase"; its bubble and re-enable dialog never show in Dew). "Allow and turn on" grants them through Chrome's own
+/// re-enable path, its confirmation answered by the engine.
+struct ExtensionPermissionsPromptView: View {
+  let system: ExtensionsSystem
+  let extensionID: String
+
+  var body: some View {
+    let info = system.model.info(extensionID)
+    let name = info?.name ?? "This extension"
+    let permissions = info?.newPermissions ?? []
+    let icon: IconSpec = system.iconFileURL(extensionID).map { .image($0, fallback: "puzzlepiece.extension.fill") }
+      ?? .symbol("puzzlepiece.extension.fill")
+    ModalDialogView(
+      title: "\(name) is off", icon: icon,
+      text: permissions.isEmpty ? "Its update asks for new permissions." : "Its update asks to:",
+      buttons: [
+        ModalButton(title: "Allow and turn on", style: .mainAction) { [system] in
+          system.answerNewPermissions(extensionID, allow: true)
+        },
+        ModalButton(title: "Remove \(name)", style: .secondaryAction) { [system] in
+          system.answerNewPermissions(extensionID, allow: false, remove: true)
+        },
+        ModalButton(title: "Not now", style: .cancelAction) { [system] in system.answerNewPermissions(extensionID, allow: false) },
+      ]
+    ) {
+      if !permissions.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach(permissions, id: \.self) { permission in
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange).font(.caption)
+              Text(permission).fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .e2eFrame("extension.permissionsPrompt.list")
+      }
+    }
+    .e2eFrame("extension.permissionsPrompt.\(extensionID)")
+  }
+}
+
+/// An extension asked for something Chrome confirms with its own dialog (kept off screen, answered from here):
+/// `chrome.permissions.request` ("<name> asks for more" — Allow / Deny) or removing itself ("Remove <name>?" — Remove /
+/// Keep it).
+struct ExtensionRequestPromptView: View {
+  let system: ExtensionsSystem
+  let request: any ExtensionPromptRequest
+
+  var body: some View {
+    let name = request.extensionID.flatMap { system.model.info($0)?.name } ?? request.extensionName
+    let icon: IconSpec = request.extensionID.flatMap { system.iconFileURL($0) }.map { .image($0, fallback: "puzzlepiece.extension.fill") }
+      ?? .symbol("puzzlepiece.extension.fill")
+    let permissions = request.kind == .permissions
+    ModalDialogView(
+      title: permissions ? "\(name) asks for more" : "Remove \(name)?", icon: icon,
+      text: permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:") : "It's removed from every workspace.",
+      buttons: permissions ? [
+        ModalButton(title: "Allow", style: .mainAction) { [system] in system.answerExtensionPrompt(allow: true) },
+        ModalButton(title: "Deny", style: .cancelAction) { [system] in system.answerExtensionPrompt(allow: false) },
+      ] : [
+        // Keeping it is the default (⏎ / Esc); removing takes a click.
+        ModalButton(title: "Keep it", style: .mainAction) { [system] in system.answerExtensionPrompt(allow: false) },
+        ModalButton(title: "Remove", style: .mildDanger, shortcutEnabled: false) { [system] in system.answerExtensionPrompt(allow: true) },
+      ]
+    ) {
+      if !request.lines.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach(request.lines, id: \.self) { line in
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange).font(.caption)
+              Text(line).fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    .e2eFrame("extension.requestPrompt")
+  }
+}

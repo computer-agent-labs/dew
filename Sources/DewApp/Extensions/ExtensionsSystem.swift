@@ -38,6 +38,15 @@ final class ExtensionsSystem {
   private(set) var iconFrames: [String: CGRect] = [:]
   /// Pending Web Store install shown in the Dew prompt.
   @ObservationIgnored private(set) var pendingInstall: (any ExtensionInstallRequest)?
+  /// An extension's own request (more permissions, removing itself) shown in Dew's prompt; others wait their turn.
+  private(set) var pendingPrompt: (any ExtensionPromptRequest)?
+  @ObservationIgnored private var queuedPrompts: [any ExtensionPromptRequest] = []
+  /// Numbers the prompts shown, so two from one extension are two modals.
+  @ObservationIgnored private var promptSerial = 0
+  @ObservationIgnored private var promptShownAt = Date.distantPast
+  /// The centered popup (mini-windows) a prompt replaced: kept open, and shown again once the prompt is answered (its
+  /// page asked; closing it would end the request).
+  @ObservationIgnored private var popupUnderPrompt: String?
   @ObservationIgnored private let iconDirectory: URL
   @ObservationIgnored private var icons: [String: NSImage] = [:]
   @ObservationIgnored private var popupDelegate: ExtensionPopupDelegate?
@@ -47,6 +56,10 @@ final class ExtensionsSystem {
   @ObservationIgnored private var popupMaxSize = CGSize(width: 800, height: 600)
   /// Defaults chosen before their extension was installed (adopted when the install completes).
   @ObservationIgnored var pendingDefaultIDs: Set<String> = []
+  /// The new-permissions prompt was opened from a Disabled tile (allowing turns it on in the workspace too).
+  @ObservationIgnored private var permissionsPromptActivates = false
+  /// "id@version" of extensions whose new permissions were announced this launch.
+  @ObservationIgnored private var announcedNewPermissions: Set<String> = []
 
   // MARK: App hooks (set by the shell)
 
@@ -103,6 +116,7 @@ final class ExtensionsSystem {
     controller.onChange = { [weak self] in self?.installedDidChange() }
     controller.onInstallRequest = { [weak self] request in self?.presentInstallPrompt(request) }
     controller.onActionChange = { [weak self] id, browser in self?.actionDidChange(id, browser: browser) }
+    controller.onExtensionPrompt = { [weak self] request in self?.presentExtensionPrompt(request) }
     // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
     // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
     controller.isolatedProfileExtensions = { [weak self] profileID in
@@ -231,6 +245,7 @@ final class ExtensionsSystem {
     controller.isolatedProfileExtensionsDidChange()
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
+    announceNewPermissions()
     activateDefaultsEverywhere()
     guard let id = model.newlyInstalledID, id != previousNew else { return }
     handleNewlyInstalledDefaultCandidate(id)
@@ -273,6 +288,11 @@ final class ExtensionsSystem {
       return
     }
     guard let info = model.info(id) else { return }
+    // Chrome turned it off until its new permissions are accepted: Dew's prompt, wherever it was clicked.
+    if info.needsPermissionApproval {
+      reviewNewPermissions(id)
+      return
+    }
     guard let tab = activeBrowser() else {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
@@ -421,6 +441,108 @@ final class ExtensionsSystem {
     }
   }
 
+  // MARK: New permissions (an update Chrome turned off)
+
+  /// Shows Dew's prompt for an extension Chrome turned off until its new permissions are accepted (Chrome's own bubble
+  /// and dialog never show). `activate`: asked from its Disabled tile, so "Allow" also turns it on in this workspace.
+  func reviewNewPermissions(_ id: String, activate: Bool = false) {
+    guard model.info(id)?.needsPermissionApproval == true else { return }
+    if popup?.extensionID == id { closePopup() }
+    permissionsPromptActivates = activate
+    env.modals.present(.extensionPermissionsPrompt(extensionID: id))
+  }
+
+  /// An extension the user has on that an update turned off (its new permissions need their OK) is said once per launch
+  /// and version, wherever they are: its icon is greyed with a "!" only where it shows (pinned, the manager).
+  private func announceNewPermissions() {
+    for info in model.needingPermissionApproval {
+      let key = "\(info.id)@\(info.version)"
+      guard !announcedNewPermissions.contains(key), model.isActive(info.id, in: currentWorkspaceID) else { continue }
+      announcedNewPermissions.insert(key)
+      let shortcut = env.shortcuts.displayShortcut(for: .toggleExtensionsManager)
+      context.showToast(ToastRequest(id: "extension.newPermissions.\(info.id)", title: "\(info.name) is off",
+                                     subtitle: "Its update needs your OK.", icon: "exclamationmark.circle.fill",
+                                     shortcut: shortcut, shortcutText: shortcut == nil ? nil : "Review in Extensions"))
+    }
+  }
+
+  /// "Allow and turn on" (`allow`) / "Remove" (`remove`) / "Not now" (neither).
+  func answerNewPermissions(_ id: String, allow: Bool, remove: Bool = false) {
+    if env.modals.modal == .extensionPermissionsPrompt(extensionID: id) { env.modals.dismiss() }
+    guard let info = model.info(id) else { return }
+    if remove {
+      uninstall(id)
+      return
+    }
+    guard allow else { return }
+    let workspace = currentWorkspaceID
+    let activate = permissionsPromptActivates
+    Task {
+      do {
+        try await model.acceptNewPermissions(id, in: workspace, activate: activate)
+        context.showToast(ToastRequest(title: "\(info.name) is on", icon: "checkmark.circle.fill", sentiment: .positive))
+      } catch {
+        context.showToast(ToastRequest(title: "Couldn't turn on \(info.name)", subtitle: "Try again.",
+                                       icon: "exclamationmark.triangle.fill", importance: .critical, sentiment: .negative))
+      }
+    }
+  }
+
+  // MARK: An extension's own requests (Chrome's confirmations)
+
+  private func presentExtensionPrompt(_ request: any ExtensionPromptRequest) {
+    request.onEnd = { [weak self, weak request] in
+      guard let self, let request else { return }
+      self.queuedPrompts.removeAll { $0 === request }
+      if self.pendingPrompt === request { self.finishExtensionPrompt() }
+    }
+    if pendingPrompt != nil {
+      queuedPrompts.append(request)
+      return
+    }
+    pendingPrompt = request
+    promptSerial += 1
+    promptShownAt = Date()
+    env.modals.present(.extensionRequestPrompt(extensionName: request.extensionName, request: promptSerial))
+  }
+
+  /// Allow / Remove (`allow`) or Deny / Keep; Esc and a click outside answer no (`modalDidChange`). The prompt comes on
+  /// its own, so a yes within a double-click interval of it appearing is ignored (a click or ⏎ meant for the page, as
+  /// Chrome's own input protection does).
+  func answerExtensionPrompt(allow: Bool) {
+    guard let request = pendingPrompt else { return }
+    if allow, Date().timeIntervalSince(promptShownAt) < max(0.5, NSEvent.doubleClickInterval) { return }
+    // Removing: Dew's own uninstall when Dew lists it, so it leaves every profile's workspaces too (Chrome's would remove
+    // only this profile's copy, which the profile sync installs again). Chrome's dialog is cancelled.
+    if allow, request.kind == .removal, let id = request.extensionID, let info = model.info(id) {
+      request.respond(allow: false)
+      finishExtensionPrompt()
+      performUninstall(info)
+      return
+    }
+    request.respond(allow: allow)
+    finishExtensionPrompt()
+  }
+
+  private func finishExtensionPrompt() {
+    let shown = pendingPrompt.map { Modal.extensionRequestPrompt(extensionName: $0.extensionName, request: promptSerial) }
+    pendingPrompt = nil
+    if let shown, env.modals.modal == shown { env.modals.dismiss() }
+    if !queuedPrompts.isEmpty {
+      presentExtensionPrompt(queuedPrompts.removeFirst())
+    } else if let id = popupUnderPrompt {
+      // The centered popup it came from (a mini-window's) comes back, with its page as it was.
+      popupUnderPrompt = nil
+      if popup?.extensionID == id, popup?.placement == .center {
+        if env.modals.modal == nil {
+          env.modals.present(.extensionPopup(extensionID: id))
+        } else {
+          closePopup()  // another modal took over: the popup it can't come back over goes, rather than stay open unseen
+        }
+      }
+    }
+  }
+
   // MARK: Unpacked
 
   func loadUnpacked() {
@@ -499,8 +621,16 @@ extension ExtensionsSystem: ExtensionCommandHandling {
       pendingInstall = nil
       request.respond(install: false)
     }
+    // The extension's request left unanswered (Esc, a click outside, another modal): no.
+    if case .extensionRequestPrompt = oldValue, newValue != oldValue, pendingPrompt != nil {
+      answerExtensionPrompt(allow: false)
+    }
     guard case .extensionPopup(let id) = oldValue, newValue != oldValue, let session = popup, session.extensionID == id,
           session.placement == .center else { return }
+    if case .extensionRequestPrompt = newValue {
+      popupUnderPrompt = id
+      return
+    }
     popup = nil
     popupDelegate = nil
     session.handle?.close(force: true)

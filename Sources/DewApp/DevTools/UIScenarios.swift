@@ -190,12 +190,40 @@ enum UIScenarios {
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
-      promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark
+      promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
+      extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
       let ws = app.currentWorkspace
       switch self {
+      case .extasksformore, .extasksremoval:
+        // An extension's own request (its permissions.request / uninstallSelf), asked in Dew's prompt (light).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        (app.engine.underlying as? MockBrowserEngine)?.mockExtensions.simulateExtensionPrompt(
+          self == .extasksformore ? .permissions : .removal, extensionID: "aeblfdkhhhdcdjpifhhbdiojplfjncoa",
+          lines: self == .extasksformore ? ["Read and change your bookmarks", "Read your browsing history"] : [])
+        try? await Task.sleep(for: .milliseconds(500))
+      case .extneedsyoutoast, .extneedsyou, .extneedsyouprompt:
+        // uBlock Origin Lite's update asked for every site and Chrome turned it off (light): the one-time toast, its
+        // greyed "!" icon pinned in the title row and in the manager, and Dew's prompt with what it asks for.
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        let ubol = ExtensionDefaults.recommendedAdBlockerID
+        (app.engine.underlying as? MockBrowserEngine)?.mockExtensions
+          .simulatePermissionsIncrease(ubol, newPermissions: ["Read and change all your data on all websites"])
+        try? await Task.sleep(for: .milliseconds(300))
+        if let ws, let model = app.extensions?.model, !model.isPinned(ubol, in: ws.id) {
+          model.setPinned(ubol, in: ws.id, pinned: true)
+          UIScenarios.pinnedByScenario.append(ubol)
+        }
+        if self == .extneedsyou {
+          app.rightPanel.sideViewType = .extensions
+          app.rightPanel.showing = true
+        }
+        if self == .extneedsyouprompt { app.extensions?.reviewNewPermissions(ubol) }
+        try? await Task.sleep(for: .milliseconds(500))
       case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidegranted, .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
         // The guide's strip in each of its states, docked in a stand-in for System Settings' window
         // (`PermissionGuideSnapshots`: `<name>-docked.png`, `<name>-guide.png`).
@@ -1015,6 +1043,23 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .extasksformore, .extasksremoval:
+        app.extensions?.answerExtensionPrompt(allow: false)
+        while app.modals.current != nil { app.modals.dismiss() }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .extneedsyoutoast, .extneedsyou, .extneedsyouprompt:
+        while app.modals.current != nil { app.modals.dismiss() }
+        try? await (app.engine.underlying as? MockBrowserEngine)?.mockExtensions.acceptNewPermissions(ExtensionDefaults.recommendedAdBlockerID)
+        if let ws = app.currentWorkspace, let model = app.extensions?.model {
+          for id in UIScenarios.pinnedByScenario { model.setPinned(id, in: ws.id, pinned: false) }
+        }
+        UIScenarios.pinnedByScenario = []
+        app.rightPanel.showing = false
+        app.rightPanel.sideViewType = .home
+        app.toasts.clearAll()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow:
         ImportFolderPanel.cancel()
         app.preferences.colorScheme = .magic

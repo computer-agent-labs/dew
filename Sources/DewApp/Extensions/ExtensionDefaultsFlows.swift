@@ -123,7 +123,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
                 ModalButton(title: "Cancel", style: .cancelAction) {}])))
   }
 
-  private func performUninstall(_ info: ExtensionInfo) {
+  func performUninstall(_ info: ExtensionInfo) {
     if popup?.extensionID == info.id { closePopup() }
     Task {
       do {

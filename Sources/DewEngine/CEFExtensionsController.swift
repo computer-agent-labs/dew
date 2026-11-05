@@ -11,6 +11,7 @@ final class CEFExtensionsController: ExtensionsController {
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
   var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)?
   var reportsActionChanges: Bool { engine?.core.extensionActionChangesSupported ?? false }
+  var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)?
 
   init(engine: CEFBrowserEngine) {
     self.engine = engine
@@ -39,6 +40,7 @@ final class CEFExtensionsController: ExtensionsController {
     lastIsolatedRequest = [:]
     forcedIsolatedProfiles = []
     isolatedRetries = [:]
+    isolatedSyncsPerProfile = [:]
     engine?.core.warmUpExtensions()
   }
 
@@ -94,10 +96,27 @@ final class CEFExtensionsController: ExtensionsController {
     }
   }
 
-  /// A sync report line saying something wasn't done (a retry may get it done).
+  /// A sync report line saying something wasn't done (a retry may get it done). A copy kept off for new permissions is
+  /// one: the shared copy may reach that version, or be accepted, after the sync.
   static func isFailedSyncLine(_ line: String) -> Bool {
     ["failed", "FAILED", "unavailable", "not available", "not ready", "not installed", "STILL INSTALLED", "no manifest",
-     "directory unknown", "error:"].contains { line.contains($0) }
+     "directory unknown", "error:", "asks for new permissions"].contains { line.contains($0) }
+  }
+
+  /// A profile's copies update from the store on their own, and one asking for new permissions is turned off by Chrome
+  /// with nothing telling Dew: each loaded profile is checked again this long after its last sync.
+  static let isolatedRecheckDelay: UInt64 = 30 * 60
+  private var isolatedSyncsPerProfile: [String: Int] = [:]
+
+  private func scheduleIsolatedRecheck(_ id: String) {
+    let count = isolatedSyncsPerProfile[id, default: 0]
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: Self.isolatedRecheckDelay * 1_000_000_000)
+      // Not when it synced again meanwhile (that one schedules its own) or the account changed.
+      guard let self, self.isolatedSyncsPerProfile[id] == count, self.engine?.core.loadedIsolatedProfileIDs.contains(id) == true else { return }
+      self.forcedIsolatedProfiles.insert(id)
+      self.scheduleIsolatedSync()
+    }
   }
 
   private func runIsolatedSyncs() {
@@ -105,7 +124,8 @@ final class CEFExtensionsController: ExtensionsController {
     // Before the shared profile's first listing the app knows no extension yet: a sync then switched every extension
     // of the loaded profiles off, and on again once the list came (each launch). The listing schedules the sync.
     guard core.installedExtensionsListed else { return }
-    let sharedIDs = Set(core.installedExtensions.map(\.identifier))
+    // Versions and new-permission states too: an extension the user accepted, or that updated, syncs its copies again.
+    let sharedIDs = Set(core.installedExtensions.map { "\($0.identifier)@\($0.version)\($0.needsPermissionApproval ? "!" : "")" })
     for id in core.loadedIsolatedProfileIDs {
       let active = desired(id)
       let forced = forcedIsolatedProfiles.remove(id) != nil
@@ -115,6 +135,8 @@ final class CEFExtensionsController: ExtensionsController {
         guard let self else { return }
         self.isolatedSyncReports[id] = report
         self.isolatedSyncCount += 1
+        self.isolatedSyncsPerProfile[id, default: 0] += 1
+        self.scheduleIsolatedRecheck(id)
         // Something didn't work (network, page not ready): the same request is sent again, at the next trigger or the retry.
         if report.contains(where: Self.isFailedSyncLine) {
           self.lastIsolatedRequest[id] = nil
@@ -143,21 +165,42 @@ final class CEFExtensionsController: ExtensionsController {
     }
   }
 
+  func deliverExtensionPrompt(_ prompt: DewExtensionPrompt) {
+    if let onExtensionPrompt {
+      onExtensionPrompt(CEFExtensionPromptRequest(core: prompt))
+    } else {
+      prompt.respondAllow(false)  // nobody to ask: the extension hears "no"
+    }
+  }
+
   static func info(_ e: DewExtensionInfo) -> ExtensionInfo {
     ExtensionInfo(id: e.identifier, name: e.name, version: e.version, description: e.extensionDescription, isEnabled: e.enabled,
                   iconPNG: e.iconPNG, hasPopup: e.hasPopup, optionsURL: e.optionsURL, homepageURL: e.homepageURL,
-                  isUnpacked: e.unpacked, permissions: e.permissions)
+                  isUnpacked: e.unpacked, permissions: e.permissions,
+                  newPermissions: e.needsPermissionApproval ? e.addedPermissions : nil)
   }
 
   func refresh() async {
     guard let core = engine?.core else { return }
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in core.refreshExtensions { c.resume() } }
+    let before = installed
     installed = core.installedExtensions.map(Self.info)
+    // A change Chrome's state events didn't bring (they can arrive before Chrome's listing has it, e.g. an update's new
+    // permissions): the app hears it too.
+    if installed != before { onChange?() }
   }
 
   func setEnabled(_ id: String, enabled: Bool) async throws {
     guard let core = engine?.core else { throw EngineError.failed("engine gone") }
     let error: String? = await withCheckedContinuation { c in core.setExtension(id, enabled: enabled) { c.resume(returning: $0) } }
+    if let error { throw EngineError.failed(error) }
+    await refresh()
+    onChange?()
+  }
+
+  func acceptNewPermissions(_ id: String) async throws {
+    guard let core = engine?.core else { throw EngineError.failed("engine gone") }
+    let error: String? = await withCheckedContinuation { c in core.acceptNewPermissions(ofExtension: id) { c.resume(returning: $0) } }
     if let error { throw EngineError.failed(error) }
     await refresh()
     onChange?()

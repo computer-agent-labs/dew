@@ -326,3 +326,18 @@ final class CEFExtensionInstallRequest: ExtensionInstallRequest {
   var permissions: [String] { core.permissions }
   func respond(install: Bool) { core.respondInstall(install) }
 }
+
+@MainActor
+final class CEFExtensionPromptRequest: ExtensionPromptRequest {
+  let core: DewExtensionPrompt
+  init(core: DewExtensionPrompt) { self.core = core }
+  var kind: ExtensionPromptKind { core.kind == .removal ? .removal : .permissions }
+  var extensionID: String? { core.extensionID }
+  var extensionName: String { core.extensionName }
+  var lines: [String] { core.lines }
+  var onEnd: (@MainActor () -> Void)? {
+    get { nil }
+    set { core.endedHandler = newValue.map { handler in { MainActor.assumeIsolated { handler() } } } }
+  }
+  func respond(allow: Bool) { core.respondAllow(allow) }
+}

@@ -166,6 +166,7 @@ static BOOL g_incognitoUpdating = NO;
 }
 
 - (void)extensionsStarted {
+  DewInstallExtensionPromptWatcher(self);
   __weak DewEngineCore* weakSelf = self;
   [self refreshExtensionsWithCompletion:^{
     DewEngineCore* s = weakSelf;
@@ -277,13 +278,22 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       completion();
       return;
     }
+    // developerPrivate has no disable reason for new permissions; chrome.management does ("permissions_increase").
+    // `perms` are the granted permissions' messages (developerPrivate lists granted ones), `added` what an update asks
+    // for beyond them: the extension's warnings (its manifest's permissions) not among the granted ones, all of them
+    // when that leaves none (e.g. a granted host permission phrased differently).
     static NSString* const kScript =
         @"(async () => { const items = await chrome.developerPrivate.getExtensionsInfo({includeDisabled: true, "
-         "includeTerminated: true}); return items.filter(i => i.type === 'EXTENSION').map(i => ({id: i.id, name: i.name, "
-         "version: i.version, description: i.description || '', state: i.state, location: i.location, "
-         "path: i.prettifiedPath || '', options: i.optionsPage ? i.optionsPage.url : '', home: (i.homePage && "
-         "i.homePage.url) || '', perms: ((i.permissions && i.permissions.simplePermissions) || []).map(p => p.message), "
-         "incognito: i.incognitoAccess ? (i.incognitoAccess.isEnabled ? (i.incognitoAccess.isActive ? 1 : 0) : -1) : -1})); })()";
+         "includeTerminated: true}); const escalated = new Set(); try { for (const m of await chrome.management.getAll()) "
+         "if (m.disabledReason === 'permissions_increase') escalated.add(m.id); } catch (e) {} const out = []; "
+         "for (const i of items.filter(i => i.type === 'EXTENSION')) { const perms = ((i.permissions && "
+         "i.permissions.simplePermissions) || []).map(p => p.message); let added = null; if (escalated.has(i.id) && "
+         "i.state !== 'ENABLED') { let all = []; try { all = await chrome.management.getPermissionWarningsById(i.id); } "
+         "catch (e) {} added = all.filter(m => !perms.includes(m)); if (!added.length) added = all; } "
+         "out.push({id: i.id, name: i.name, version: i.version, description: i.description || '', state: i.state, "
+         "location: i.location, path: i.prettifiedPath || '', options: i.optionsPage ? i.optionsPage.url : '', home: "
+         "(i.homePage && i.homePage.url) || '', perms, added, incognito: i.incognitoAccess ? (i.incognitoAccess.isEnabled "
+         "? (i.incognitoAccess.isActive ? 1 : 0) : -1) : -1}); } return out; })()";
     [page evaluateJavaScript:kScript
                  userGesture:NO
                   completion:^(NSString* json, NSString* error) {
@@ -382,6 +392,16 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     g_incognito[identifier] = [i[@"incognito"] isKindOfClass:NSNumber.class] ? i[@"incognito"] : @(-1);
     g_locations[identifier] = [i[@"location"] isKindOfClass:NSString.class] ? i[@"location"] : @"";
     info.permissions = [i[@"perms"] isKindOfClass:NSArray.class] ? i[@"perms"] : @[];
+    if ([i[@"added"] isKindOfClass:NSArray.class]) {
+      info.needsPermissionApproval = YES;
+      NSMutableArray<NSString*>* added = [NSMutableArray array];
+      for (id m in i[@"added"]) {
+        if ([m isKindOfClass:NSString.class] && [m length]) {
+          [added addObject:m];
+        }
+      }
+      info.addedPermissions = added;
+    }
     NSString* options = i[@"options"];
     info.optionsURL = options.length ? [NSURL URLWithString:options] : nil;
     NSString* home = i[@"home"];
@@ -493,9 +513,35 @@ NSString* DewLoadUnpackedScript(NSString* path) {
 }
 
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString*))completion {
+  // Enabling an extension Chrome disabled for new permissions opens Chrome's re-enable dialog, which the user never
+  // answers in Dew (the management page is never on screen: the call would wait, and the dialog show the next time the
+  // page's ghost is ordered in for another dialog). Only the user's answer turns it on (acceptNewPermissionsOfExtension:).
+  if (enabled && [self extensionWithIdentifier:identifier].needsPermissionApproval) {
+    completion(@"it needs the user's approval of new permissions");
+    return;
+  }
   [self runManagement:[NSString stringWithFormat:@"chrome.management.setEnabled(%@, %@).then(() => true)", JSString(identifier),
                                                  enabled ? @"true" : @"false"]
            completion:completion];
+}
+
+- (void)acceptNewPermissionsOfExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
+  // chrome.management.setEnabled on an extension that escalated its permissions shows Chrome's re-enable prompt
+  // (ExtensionInstallPrompt RE_ENABLE_PROMPT, "Re-enable") parented to the management page; enabling it grants them. The
+  // user accepted in Dew: the page's ghost is ordered in (invisible) for Chrome to show it, and the engine presses it.
+  NSString* idJS = JSString(identifier);
+  double t0 = NowMs();
+  void (^done)(NSString*) = [completion copy];
+  __weak DewEngineCore* weakSelf = self;
+  [self runManagement:[NSString stringWithFormat:@"chrome.management.setEnabled(%@, true).then(() => true)", idJS]
+         acceptDialog:YES
+           completion:^(NSString* error) {
+             DewExtensionInfo* info = [weakSelf extensionWithIdentifier:identifier];
+             NSString* result = error ?: (info.enabled ? nil : @"still disabled");
+             Log("extensions: new permissions of %s accepted: %s (%.0f ms)", identifier.UTF8String,
+                 result ? result.UTF8String : "enabled", NowMs() - t0);
+             done(result);
+           }];
 }
 
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
@@ -549,6 +595,62 @@ NSString* DewLoadUnpackedScript(NSString* path) {
                     finish(identifier, identifier ? nil : (err ?: error ?: @"load failed"));
                   }];
   }];
+}
+
+// MARK: Tests: a packed extension and its update
+
+// A packed (CRX) install, as a file dropped on chrome://extensions in developer mode: the only kind besides the Web
+// Store's whose updates Chrome checks for new permissions (location kInternal; unpacked ones get theirs on reload).
+// Chrome's install confirmation is accepted. `identifier`: the extension listed after it and not before.
+- (void)testInstallCRXAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion {
+  __weak DewEngineCore* weakSelf = self;
+  void (^done)(NSString*, NSString*) = [completion copy];
+  [self withManagementPage:^(DewBrowser* page) {
+    if (!page) {
+      done(nil, @"extension management unavailable");
+      return;
+    }
+    static NSString* const kIDs = @"(async () => { const c = await chrome.developerPrivate.getProfileConfiguration(); if "
+                                   "(!c.inDeveloperMode) await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true}); "
+                                   "return (await chrome.developerPrivate.getExtensionsInfo({includeDisabled: true})).map(i => i.id).join(','); })()";
+    [page evaluateJavaScript:kIDs
+                 userGesture:YES
+                  completion:^(NSString* before, NSString* error) {
+                    if (!before || ![page testDragFileOverPage:path]) {
+                      done(nil, error ?: @"no web contents to drag the file over");
+                      return;
+                    }
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                      [page setGhostOnScreenForDialogs:YES];
+                      [page acceptChromeDialogWithin:15];
+                      NSString* js = [NSString stringWithFormat:
+                          @"(async () => { await chrome.developerPrivate.notifyDragInstallInProgress(); await "
+                           "chrome.developerPrivate.installDroppedFile(); const before = new Set(%@.split(',')); const t0 = Date.now(); "
+                           "while (Date.now() - t0 < 15000) { await new Promise(r => setTimeout(r, 200)); const added = (await "
+                           "chrome.developerPrivate.getExtensionsInfo({includeDisabled: true})).filter(i => !before.has(i.id)); if "
+                           "(added.length) return added[0].id; } return ''; })()", before];
+                      [page evaluateJavaScript:js
+                                   userGesture:YES
+                                    completion:^(NSString* json, NSString* err) {
+                                      [page testEndFileDrag];
+                                      [page setGhostOnScreenForDialogs:NO];
+                                      NSString* identifier = json.length > 2 ? [json substringWithRange:NSMakeRange(1, json.length - 2)] : nil;
+                                      Log("test: CRX %s installed as %s%s", path.lastPathComponent.UTF8String, identifier.UTF8String ?: "nothing",
+                                          err ? err.UTF8String : "");
+                                      [weakSelf refreshExtensionsWithCompletion:^{
+                                        DewEngineCore* s = weakSelf;
+                                        [s.delegate engineExtensionsDidChange:s];
+                                        done(identifier.length ? identifier : nil, identifier.length ? nil : (err ?: @"not installed"));
+                                      }];
+                                    }];
+                    });
+                  }];
+  }];
+}
+
+// Chrome's "Update" button in developer mode: every extension's update URL is checked now, updates install at once.
+- (void)testCheckExtensionUpdatesWithCompletion:(void (^)(NSString* _Nullable error))completion {
+  [self runManagement:@"chrome.developerPrivate.autoUpdate().then(() => true)" completion:completion];
 }
 
 // MARK: Action state / hosted popups

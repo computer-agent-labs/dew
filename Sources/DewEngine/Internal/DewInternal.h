@@ -372,6 +372,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)showGhostForInstallDialogIfNeeded;
 /// Orders the (invisible) ghost in so Chrome can show dialogs parented to it (internal browsers).
 - (void)setGhostOnScreenForDialogs:(BOOL)on;
+/// Tests: a drag of the file at `path` enters the page (AppKit's path, so the web contents has it as its drop data);
+/// `testEndFileDrag` ends it. NO when the page has no web contents view.
+- (BOOL)testDragFileOverPage:(NSString*)path;
+- (void)testEndFileDrag;
 /// Engine-internal Web Store page (extension sync): webstorePrivate installs proceed without asking the app.
 @property(nonatomic) BOOL autoApproveStoreInstalls;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
@@ -482,6 +486,24 @@ extern BOOL DewInternalBrowsersUseAlloy;
                               callback:(CefRefPtr<CefMediaAccessCallback>)callback
                                granted:(void (^)(DewMediaKinds))granted;
 @end
+
+/// An extension's own confirmation Dew took: held click-through, nearly invisible, never key, out of the acceptors'
+/// sweep and search (DewBrowser.mm).
+void DewHoldExtensionPrompt(NSWindow* window);
+BOOL DewIsHeldExtensionPrompt(NSWindow* _Nullable window);
+/// A Views window not on a Chrome window that is an extension's own confirmation, by its buttons (DewExtensionPrompts.mm).
+BOOL DewLooksLikeExtensionPrompt(NSWindow* window);
+/// The ghost of one of the engine's internal pages (extension management, store pages): its dialogs are the engine's.
+BOOL DewIsInternalPageWindow(NSWindow* _Nullable window);
+/// Acceptors still waiting for their dialog to appear (DewBrowser.mm).
+NSInteger DewDialogAcceptorsSearching(void);
+/// Watches Chrome's Views windows for confirmations an extension asked for (DewExtensionPrompts.mm). Once per process.
+void DewInstallExtensionPromptWatcher(DewEngineCore* engine);
+/// Called by the Views window hooks as Chrome is about to show `window`: YES when it's an extension's own confirmation
+/// (handed to the app, kept off screen: don't show it).
+BOOL DewTakeExtensionPromptBeforeShow(NSWindow* window);
+/// The same as Chrome attaches `window` to `parent` (a sheet or child, before AppKit records the parent).
+BOOL DewTakeExtensionPromptAttaching(NSWindow* window, NSWindow* parent);
 
 @interface DewExtensionInstallRequest ()
 - (instancetype)initWithID:(NSString*)identifier

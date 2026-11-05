@@ -26,6 +26,9 @@ NS_SWIFT_UI_ACTOR
 /// Whether the page that started a download never downloads (one of the app's hidden pages, such as Magic Previews'):
 /// asked before anything else about it, the folder question included. YES cancels it there.
 - (BOOL)engine:(DewEngineCore*)engine refusesDownloadFromBrowser:(NSInteger)browserIdentifier;
+/// An extension asked for something Chrome confirms with a dialog of its own (permissions.request, uninstallSelf): the
+/// app asks the user and answers `prompt`. Unimplemented: Chrome's dialog stays as Chrome leaves it.
+- (void)engine:(DewEngineCore*)engine extensionPrompt:(DewExtensionPrompt*)prompt;
 /// An isolated profile (workspace with separate cookies) finished loading: its extensions can be synced.
 - (void)engine:(DewEngineCore*)engine isolatedProfileDidLoad:(NSString*)profileID;
 /// An extension's action state changed (setIcon, setBadgeText, …; a page's own values are cleared when it navigates):
@@ -216,6 +219,10 @@ NS_SWIFT_UI_ACTOR
 - (void)refreshExtensionsWithCompletion:(void (^)(void))completion;
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString* _Nullable error))completion;
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
+/// Turns an extension Chrome disabled for new permissions (`needsPermissionApproval`) back on, granting them: Chrome's
+/// own re-enable path, its confirmation answered by the engine (the user answered Dew's prompt). `setExtension:enabled:`
+/// refuses to enable such an extension.
+- (void)acceptNewPermissionsOfExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
 - (nullable DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
 /// The engine reads extensions' live action state and reports its changes (Chromium patch 0013). NO: the action state is
@@ -227,6 +234,12 @@ NS_SWIFT_UI_ACTOR
 - (void)openHostedExtensionPopup:(NSString*)identifier
                           forTab:(DewBrowser*)tab
                       completion:(void (^)(DewBrowser* _Nullable popup, NSString* _Nullable error))completion;
+
+/// Tests: installs a packed extension (.crx) as a file dropped on chrome://extensions (developer mode), accepting
+/// Chrome's confirmation; `identifier` is the new extension's.
+- (void)testInstallCRXAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
+/// Tests: Chrome checks every extension's update URL now (developerPrivate.autoUpdate) and installs updates.
+- (void)testCheckExtensionUpdatesWithCompletion:(void (^)(NSString* _Nullable error))completion;
 
 /// Chrome's own New Tab pages opened within `seconds` (after a Web Store install) are closed silently.
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;

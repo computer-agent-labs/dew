@@ -63,6 +63,10 @@ public extension BrowserEngine {
 
 public extension ExtensionsController {
   var isInstalledListCurrent: Bool { true }
+  var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? {
+    get { nil }
+    set {}
+  }
   var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
     get { nil }
     set {}

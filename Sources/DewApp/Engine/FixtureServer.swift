@@ -90,6 +90,11 @@ final class FixtureServer: @unchecked Sendable {
       conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
     }
 
+    if let file = served(path) {
+      requestLog(path)
+      send(200, "OK", file.data, file.type)
+      return
+    }
     switch path {
     case "/download":
       let name = query["name"] ?? "fixture-download.txt"
@@ -141,6 +146,21 @@ final class FixtureServer: @unchecked Sendable {
       send(200, "OK", data, Self.mime(file.pathExtension))
     }
   }
+
+  // Files a test serves at a path of its own (an extension's update manifest and CRX), and the requests they got.
+  private let servedLock = NSLock()
+  private var servedFiles: [String: (data: Data, type: String)] = [:]
+  private var servedRequests: [String: Int] = [:]
+
+  func serve(_ path: String, data: Data, type: String) {
+    servedLock.withLock { servedFiles[path] = (data, type) }
+  }
+
+  /// Times `path` (a `serve`d file) was requested.
+  func requests(_ path: String) -> Int { servedLock.withLock { servedRequests[path] ?? 0 } }
+
+  private func served(_ path: String) -> (data: Data, type: String)? { servedLock.withLock { servedFiles[path] } }
+  private func requestLog(_ path: String) { servedLock.withLock { servedRequests[path, default: 0] += 1 } }
 
   /// `/download` body: `size` bytes of A…Z.
   static func downloadBody(size: Int) -> Data { Data((0..<size).map { UInt8(truncatingIfNeeded: 65 + ($0 % 26)) }) }

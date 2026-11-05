@@ -166,6 +166,43 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(model.settings.globalActiveIDs.contains(onePassword))
   }
 
+  func testAnExtensionWaitingForNewPermissionsStaysOffUntilAccepted() async throws {
+    // An update asked for more: Chrome turned it off. Dew keeps its scope (it's still where the user put it) but never
+    // tries to turn it on, which would open Chrome's own re-enable dialog.
+    controller.simulatePermissionsIncrease(ubol, newPermissions: ["Read and change all your data on all websites"])
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: ubol, in: work), .global)
+    XCTAssertEqual(model.needingPermissionApproval.map(\.id), [ubol])
+    XCTAssertEqual(model.info(ubol)?.newPermissions, ["Read and change all your data on all websites"])
+    await model.syncChromeEnabledState(for: work)
+    XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled, "not enabled behind the user's back")
+    XCTAssertTrue(controller.acceptedPermissions.isEmpty)
+
+    try await model.acceptNewPermissions(ubol, in: work, activate: false)
+    XCTAssertEqual(controller.acceptedPermissions, [ubol])
+    XCTAssertTrue(controller.installed.first { $0.id == ubol }!.isEnabled)
+    XCTAssertTrue(model.needingPermissionApproval.isEmpty)
+  }
+
+  func testAcceptedNewPermissionsFollowTheExtensionsScope() async throws {
+    // Scoped to Home and accepted while in Work: granted, then off again in Work as before. Accepted from the Disabled
+    // section: it's turned on in the workspace, as a click on a Disabled tile does.
+    model.move(ubol, to: .workspace(home), from: home)
+    await model.syncChromeEnabledState(for: work)
+    controller.simulatePermissionsIncrease(ubol, newPermissions: ["Read your browsing history"])
+    model.reloadInstalled()
+    try await model.acceptNewPermissions(ubol, in: work, activate: false)
+    XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled, "Home only: off while in Work")
+    XCTAssertFalse(model.info(ubol)!.needsPermissionApproval)
+
+    controller.simulatePermissionsIncrease(grammar, newPermissions: ["Read your browsing history"])
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: grammar, in: work), .disabled)
+    try await model.acceptNewPermissions(grammar, in: work, activate: true)
+    XCTAssertEqual(model.scope(of: grammar, in: work), .workspace(work))
+    XCTAssertTrue(controller.installed.first { $0.id == grammar }!.isEnabled)
+  }
+
   func testUninstallingTheDefaultsHandsBackToDewsOwn() async throws {
     model.setDefaultPasswordManager(onePassword)
     model.setDefaultAdBlocker(ubol)
@@ -367,6 +404,7 @@ private final class SlowExtensionsController: ExtensionsController {
     try? await Task.sleep(nanoseconds: calls == 1 ? firstCallDelay : 60_000_000)
     try await mock.setEnabled(id, enabled: enabled)
   }
+  func acceptNewPermissions(_ id: String) async throws { try await mock.acceptNewPermissions(id) }
   func uninstall(_ id: String) async throws { try await mock.uninstall(id) }
   func loadUnpacked(at url: URL) async throws -> String { try await mock.loadUnpacked(at: url) }
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { mock.actionState(id, for: tab) }

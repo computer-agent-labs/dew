@@ -189,6 +189,13 @@ const ExtensionActionExports& ExtensionAction() {
 @end
 
 @implementation DewExtensionInfo
+- (instancetype)init {
+  if ((self = [super init])) {
+    _permissions = @[];
+    _addedPermissions = @[];
+  }
+  return self;
+}
 @end
 
 @implementation DewExtensionActionState

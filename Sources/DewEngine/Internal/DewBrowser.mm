@@ -205,6 +205,41 @@ static BOOL UserWorksInDewPanel(void) {
          ![objc_getAssociatedObject(key, kShownBehindKey) boolValue];
 }
 
+// A Views dialog attached to a ghost (sheet or child) while an acceptor searches may be the one it picks: held nearly
+// invisible from before its first frame, like one shown then (activationIndependence), and given its normal look back by
+// the same sweep if no acceptor picks it.
+static void MarkIfAcceptorMayPick(NSWindow* parent, NSWindow* dialog) {
+  if (g_dialogAcceptorsSearching > 0 && dialog && !dialog.isVisible && IsGhost(parent) && !IsGhost(dialog) &&
+      [NSStringFromClass(dialog.class) isEqualToString:@"NativeWidgetMacNSWindow"] && !DewIsHeldExtensionPrompt(dialog)) {
+    SetAcceptingDialog(dialog, YES);
+    [MarkedAtShow() addObject:dialog];
+  }
+}
+
+// An extension's own confirmation Dew took (DewExtensionPrompts.mm): held click-through and nearly invisible (never
+// key, kept out of the acceptors' sweep and search); only its answer orders it in.
+static const void* kHeldPromptKey = &kHeldPromptKey;
+
+BOOL DewIsHeldExtensionPrompt(NSWindow* w) {
+  return w && [objc_getAssociatedObject(w, kHeldPromptKey) boolValue];
+}
+
+void DewHoldExtensionPrompt(NSWindow* w) {
+  objc_setAssociatedObject(w, kHeldPromptKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [MarkedAtShow() removeObject:w];
+  objc_setAssociatedObject(w, kPickedDialogKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  SetAcceptingDialog(w, YES);
+}
+
+BOOL DewIsInternalPageWindow(NSWindow* w) {
+  DewBrowser* owner = w ? GhostOwner(w) : nil;
+  return owner && owner.isInternal;
+}
+
+NSInteger DewDialogAcceptorsSearching(void) {
+  return g_dialogAcceptorsSearching;
+}
+
 static BOOL GhostKeyAllowed(NSWindow* w) {
   return [objc_getAssociatedObject(w, kGhostKeyAllowedKey) boolValue];
 }
@@ -363,7 +398,8 @@ static void InstallGhostWindowHooks(Class cls) {
   // BrowserList::SetLastActive follow the Dew tab).
   Hook(cls, @selector(canBecomeKeyWindow), ^id(IMP orig) {
     return ^BOOL(NSWindow* self) {
-      if (IsBackgroundInstallDialog(self)) { return NO; }
+      // An extension's confirmation Dew took never gets the keyboard: Return there would press its default button.
+      if (IsBackgroundInstallDialog(self) || DewIsHeldExtensionPrompt(self)) { return NO; }
       if (IsGhost(self)) {
         return GhostKeyAllowed(self);
       }
@@ -423,6 +459,9 @@ static void InstallGhostWindowHooks(Class cls) {
   // never reorder/activate the ghost; tell the owner, which asks the app.
   Hook(cls, @selector(makeKeyAndOrderFront:), ^id(IMP orig) {
     return ^(NSWindow* self, id sender) {
+      if (DewTakeExtensionPromptBeforeShow(self)) {
+        return;  // an extension's own confirmation: Dew asks (DewExtensionPrompts.mm)
+      }
       if (IsBackgroundInstallDialog(self)) {
         [self orderFront:sender];
         return;
@@ -448,9 +487,14 @@ static void InstallGhostWindowHooks(Class cls) {
       if (IsOrClaimGhost(self)) {
         return true;
       }
+      // An extension's own confirmation is taken as Chromium shows it (it may come as a child of Dew's window, which no
+      // hook here sees ordered in): held click-through and nearly invisible, never key, until Dew's prompt answers it.
+      if (DewTakeExtensionPromptBeforeShow(self) && DewIsHeldExtensionPrompt(self)) {
+        return true;
+      }
       // A Chrome confirmation Dew already approved (Web Store install), shown as its own window because the page sits
       // in Dew's window: it's pressed without being seen, so it's held nearly invisible from its first frame.
-      if (g_dialogAcceptorsSearching > 0 && !self.isVisible) {
+      if (g_dialogAcceptorsSearching > 0 && !self.isVisible && !DewIsHeldExtensionPrompt(self)) {
         SetAcceptingDialog(self, YES);
         [MarkedAtShow() addObject:self];
       }
@@ -494,6 +538,9 @@ static void InstallGhostWindowHooks(Class cls) {
   // child windows.
   Hook(cls, @selector(orderWindow:relativeTo:), ^id(IMP orig) {
     return ^(NSWindow* self, NSWindowOrderingMode place, NSInteger other) {
+      if (place != NSWindowOut && DewTakeExtensionPromptBeforeShow(self)) {
+        return;
+      }
       if (place != NSWindowOut && !self.isVisible && !self.parentWindow && !GhostOrderingAllowed(self) &&
           IsOrClaimGhost(self)) {
         return;
@@ -521,10 +568,23 @@ static void InstallGhostWindowHooks(Class cls) {
   });
   Hook(cls, @selector(addChildWindow:ordered:), ^id(IMP orig) {
     return ^(NSWindow* self, NSWindow* child, NSWindowOrderingMode place) {
+      (void)DewTakeExtensionPromptAttaching(child, self);
+      MarkIfAcceptorMayPick(self, child);
       ((void (*)(id, SEL, NSWindow*, NSWindowOrderingMode))orig)(self, @selector(addChildWindow:ordered:), child, place);
       if (IsGhost(self) && child && ShouldSuppressOverlay(child)) {
         child.alphaValue = 0.0;
       }
+    };
+  });
+  // Chrome's browser-modal dialogs (extension install / uninstall / re-enable confirmations) are sheets of the page's
+  // window, attached before they're shown: marked as at show time (activationIndependence) while an acceptor searches.
+  Hook(cls, @selector(beginSheet:completionHandler:), ^id(IMP orig) {
+    return ^(NSWindow* self, NSWindow* sheet, void (^handler)(NSModalResponse)) {
+      // An extension's own confirmation as a sheet of its page's ghost (a popup in Dew's window): taken and held, still
+      // attached as Chrome expects, until Dew's prompt answers it.
+      (void)DewTakeExtensionPromptAttaching(sheet, self);
+      MarkIfAcceptorMayPick(self, sheet);
+      ((void (*)(id, SEL, NSWindow*, id))orig)(self, @selector(beginSheet:completionHandler:), sheet, handler);
     };
   });
   for (NSString* name in @[ @"orderFront:", @"orderFrontRegardless" ]) {
@@ -533,14 +593,14 @@ static void InstallGhostWindowHooks(Class cls) {
     Hook(cls, sel, ^id(IMP orig) {
       if (hasArg) {
         return ^(NSWindow* self, id sender) {
-          if (IsOrClaimGhost(self) && !GhostOrderingAllowed(self)) {
+          if (DewTakeExtensionPromptBeforeShow(self) || (IsOrClaimGhost(self) && !GhostOrderingAllowed(self))) {
             return;
           }
           ((void (*)(id, SEL, id))orig)(self, sel, sender);
         };
       }
       return ^(NSWindow* self) {
-        if (IsOrClaimGhost(self) && !GhostOrderingAllowed(self)) {
+        if (DewTakeExtensionPromptBeforeShow(self) || (IsOrClaimGhost(self) && !GhostOrderingAllowed(self))) {
           return;
         }
         ((void (*)(id, SEL))orig)(self, sel);
@@ -841,8 +901,42 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   return [sid isKindOfClass:NSString.class] ? ToStd(sid) : std::string();
 }
 }  // namespace
+// A drag of one file over the page, as AppKit delivers it (tests): Chromium's WebContentsViewCocoa reads the dragged files
+// from this pasteboard, and its web contents' GetDropData() is what chrome://extensions' drag install reads
+// (developerPrivate.notifyDragInstallInProgress). DevTools' Input.dispatchDragEvent reaches the renderer only, without
+// that drop data.
+@interface DewTestDraggingInfo : NSObject <NSDraggingInfo>
+@property(nonatomic, strong) NSPasteboard* pasteboard;
+@property(nonatomic) NSPoint location;
+@property(nonatomic, weak) NSWindow* window;
+@end
+
+@implementation DewTestDraggingInfo
+@synthesize draggingFormation;
+@synthesize animatesToDestination;
+@synthesize numberOfValidItemsForDrop;
+- (NSWindow*)draggingDestinationWindow { return self.window; }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric; }
+- (NSPoint)draggingLocation { return self.location; }
+- (NSPoint)draggedImageLocation { return self.location; }
+- (NSImage*)draggedImage { return nil; }
+- (NSPasteboard*)draggingPasteboard { return self.pasteboard; }
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 4242; }
+- (void)slideDraggedImageTo:(NSPoint)screenPoint {}
+- (NSArray<NSString*>*)namesOfPromisedFilesDroppedAtDestination:(NSURL*)dropDestination { return @[]; }
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)enumOpts
+                                  forView:(NSView*)view
+                                  classes:(NSArray<Class>*)classArray
+                            searchOptions:(NSDictionary<NSPasteboardReadingOptionKey, id>*)searchOptions
+                               usingBlock:(void (^)(NSDraggingItem*, NSInteger, BOOL*))block {}
+- (NSSpringLoadingHighlight)springLoadingHighlight { return NSSpringLoadingHighlightNone; }
+- (void)resetSpringLoading {}
+@end
 
 @implementation DewBrowser {
+  id _testDraggingInfo;    // testDragFileOverPage: (tests)
+  NSView* _testDragView;
   __weak DewEngineCore* _engine;
   CefRefPtr<CefRequestContext> _requestContext;
   CefRefPtr<Client> _client;
@@ -5355,8 +5449,8 @@ static NSData* DewPNGData(NSData* data) {
   return rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
 }
 
-// Chrome shows its own confirmation after webstorePrivate.beginInstallWithManifest3 (and management.uninstall from
-// the internal management page) — a Views dialog window. Dew already asked the user, so the engine keeps that dialog invisible and
+// Chrome shows its own confirmation after webstorePrivate.beginInstallWithManifest3 (and management.uninstall or
+// enabling an extension with new permissions from the internal management page) — a Views dialog window. Dew already asked the user, so the engine keeps that dialog invisible and
 // presses its accept button after Chrome's anti-clickjacking delay. If that doesn't work within the budget the
 // dialog is made visible so the user can answer it.
 NSInteger DewActiveDialogAcceptors = 0;
@@ -5493,7 +5587,10 @@ NSInteger DewActiveDialogAcceptors = 0;
     }
     if (!dialog) {
       for (NSWindow* w in NSApp.windows) {
-        if ([known containsObject:[NSValue valueWithNonretainedObject:w]] || IsGhost(w) || !w.isVisible) {
+        // An extension's own confirmation (permissions.request, uninstallSelf) is Dew's prompt's to answer, never an
+        // acceptor's (its "Remove" would be pressed as an uninstall's).
+        if ([known containsObject:[NSValue valueWithNonretainedObject:w]] || IsGhost(w) || !w.isVisible ||
+            DewIsHeldExtensionPrompt(w) || DewLooksLikeExtensionPrompt(w)) {
           continue;
         }
         // Chrome's browser-modal dialog: the first new Views window after the approval.
@@ -5519,6 +5616,18 @@ NSInteger DewActiveDialogAcceptors = 0;
           }
           break;
         }
+      }
+    } else if (DewIsHeldExtensionPrompt(dialog) || DewLooksLikeExtensionPrompt(dialog)) {
+      // Picked before its contents could be read, and it's an extension's own confirmation (Dew's prompt answers it):
+      // never pressed or made key here; this acceptor looks for its own dialog again.
+      Log("chrome dialog: the window picked is an extension's own confirmation; looking further");
+      objc_setAssociatedObject(dialog, kPickedDialogKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [known addObject:[NSValue valueWithNonretainedObject:dialog]];
+      dialog = nil;
+      seenAt = nil;
+      if (!searching) {  // searching again: windows shown meanwhile are held as its dialog may be
+        searching = YES;
+        g_dialogAcceptorsSearching++;
       }
     } else if (!dialog.isVisible) {
       finish(YES);
@@ -5607,8 +5716,9 @@ static BOOL DewAXPress(id node) {
   return NO;
 }
 
-// The dialog's accept button: a known label (Chrome's IDS_EXTENSION_PROMPT_INSTALL_BUTTON_*), else the trailing
-// button of the button row (macOS order is Cancel, OK).
+// The dialog's accept button: a known label (Chrome's IDS_EXTENSION_PROMPT_INSTALL_BUTTON_*, the uninstall prompt's
+// "Remove", the re-enable prompt's IDS_EXTENSION_PROMPT_RE_ENABLE_BUTTON), else the trailing button of the button row
+// (macOS order is Cancel, OK).
 static id DewFindAcceptButton(NSWindow* dialog) {
   NSMutableArray* buttons = [NSMutableArray array];
   NSMutableArray* stack = [NSMutableArray arrayWithObject:dialog];
@@ -5625,11 +5735,46 @@ static id DewFindAcceptButton(NSWindow* dialog) {
   for (id b in buttons) {
     NSString* title = DewAXString(b, NSAccessibilityTitleAttribute) ?: DewAXString(b, NSAccessibilityDescriptionAttribute);
     if ([title isEqualToString:@"Add extension"] || [title isEqualToString:@"Add app"] || [title isEqualToString:@"Add theme"] ||
-        [title isEqualToString:@"Install"] || [title isEqualToString:@"Remove"]) {
+        [title isEqualToString:@"Install"] || [title isEqualToString:@"Remove"] || [title isEqualToString:@"Re-enable"]) {
       return b;
     }
   }
   return buttons.lastObject;
+}
+
+// MARK: File drag test hook
+
+- (BOOL)testDragFileOverPage:(NSString*)path {
+  // The engine moves the page's WebContentsViewCocoa out of the ghost into its own host view.
+  NSView* view = _webContentsView;
+  if (![view respondsToSelector:@selector(draggingEntered:)]) {
+    Log("test drag: no web contents view");
+    return NO;
+  }
+  NSPasteboard* pb = [NSPasteboard pasteboardWithUniqueName];
+  [pb clearContents];
+  [pb writeObjects:@[ [NSURL fileURLWithPath:path] ]];
+  DewTestDraggingInfo* info = [DewTestDraggingInfo new];
+  info.pasteboard = pb;
+  info.window = view.window;
+  info.location = [view convertPoint:NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds)) toView:nil];
+  NSDragOperation op = [(id<NSDraggingDestination>)view draggingEntered:info];
+  if ([view respondsToSelector:@selector(draggingUpdated:)]) {
+    op = [(id<NSDraggingDestination>)view draggingUpdated:info];
+  }
+  Log("test drag: %s over %s (%s in %s): op=%lu", path.lastPathComponent.UTF8String, NSStringFromClass(view.class).UTF8String,
+      NSStringFromRect(view.frame).UTF8String, NSStringFromClass(view.window.class).UTF8String, (unsigned long)op);
+  _testDraggingInfo = info;
+  _testDragView = view;
+  return YES;
+}
+
+- (void)testEndFileDrag {
+  if (_testDragView && _testDraggingInfo && [_testDragView respondsToSelector:@selector(draggingExited:)]) {
+    [(id<NSDraggingDestination>)_testDragView draggingExited:(id<NSDraggingInfo>)_testDraggingInfo];
+  }
+  _testDraggingInfo = nil;
+  _testDragView = nil;
 }
 
 // MARK: Context menu test hooks

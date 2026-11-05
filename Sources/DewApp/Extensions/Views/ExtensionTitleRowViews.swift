@@ -182,7 +182,9 @@ private struct IconFrameReporter: ViewModifier {
   }
 }
 
-/// An extension's icon (engine PNG), falling back to `puzzlepiece.extension.fill`.
+/// An extension's icon (engine PNG), falling back to `puzzlepiece.extension.fill`. One Chrome turned off until its new
+/// permissions are accepted is greyed, with an orange "!" (wherever it shows: pinned, manager, settings); a click on it
+/// opens Dew's prompt (`togglePopup`).
 struct ExtensionIconImage: View {
   let system: ExtensionsSystem
   let id: String
@@ -191,6 +193,24 @@ struct ExtensionIconImage: View {
   var image: NSImage?
 
   var body: some View {
+    let needsYou = system.model.info(id)?.needsPermissionApproval == true
+    icon
+      .grayscale(needsYou ? 0.9 : 0)
+      .opacity(needsYou ? 0.6 : 1)
+      .overlay(alignment: .bottomTrailing) {
+        if needsYou {
+          let badge = max(8, (size * 0.5).rounded())
+          Image(systemName: "exclamationmark.circle.fill")
+            .resizable()
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, Color.orange)
+            .frame(width: badge, height: badge)
+            .offset(x: badge * 0.3, y: badge * 0.3)
+        }
+      }
+  }
+
+  @ViewBuilder private var icon: some View {
     if let icon = image ?? system.icon(id) {
       Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: size, height: size)
     } else {

@@ -49,10 +49,13 @@ static NSString* const kManagerReadyJS = @"typeof chrome !== 'undefined' && !!ch
 static NSString* const kStoreReadyJS =
     @"document.readyState !== 'loading' && !!(window.chrome && chrome.webstorePrivate && "
      "chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)";
+// `escalated`: Chrome disabled the copy for new permissions (an update from the store, as in the shared profile).
 static NSString* const kListJS =
-    @"(async () => JSON.stringify((await chrome.developerPrivate.getExtensionsInfo({includeDisabled: true, "
-     "includeTerminated: true})).filter(i => i.type === 'EXTENSION').map(i => ({id: i.id, name: i.name, version: "
-     "i.version, state: i.state, location: i.location}))))()";
+    @"(async () => { const escalated = new Set(); try { for (const m of await chrome.management.getAll()) if "
+     "(m.disabledReason === 'permissions_increase') escalated.add(m.id); } catch (e) {} return JSON.stringify((await "
+     "chrome.developerPrivate.getExtensionsInfo({includeDisabled: true, includeTerminated: true})).filter(i => i.type === "
+     "'EXTENSION').map(i => ({id: i.id, name: i.name, version: i.version, state: i.state, location: i.location, escalated: "
+     "escalated.has(i.id) && i.state !== 'ENABLED'}))); })()";
 
 static NSString* StateKey(DewProfileKind kind, NSString* profileID) {
   return kind == DewProfileKindIsolated ? [@"iso:" stringByAppendingString:profileID ?: @"default"] : @"shared";
@@ -324,6 +327,7 @@ static NSArray<NSDictionary*>* ParseList(id value) {
               info.enabled = [i[@"state"] isEqualToString:@"ENABLED"];
               info.unpacked = [i[@"location"] isEqualToString:@"UNPACKED"];
               info.permissions = @[];
+              info.needsPermissionApproval = [i[@"escalated"] boolValue];
               [list addObject:info];
             }
             completion(list, nil);
@@ -491,20 +495,47 @@ static BOOL StoreResultMayInstall(NSString* result) {
              name:(NSString*)name
            report:(NSMutableArray<NSString*>*)report
              next:(void (^)(void))next {
+  [self isolated:profileID setEnabled:enabled acceptingNewPermissions:NO extension:identifier name:name report:report next:next];
+}
+
+/// `acceptingNewPermissions`: the copy is disabled for new permissions the user accepted in Dew (for the shared copy, at
+/// the same version): Chrome's re-enable confirmation is answered like the uninstall one.
+- (void)isolated:(NSString*)profileID
+                 setEnabled:(BOOL)enabled
+    acceptingNewPermissions:(BOOL)accepting
+                  extension:(NSString*)identifier
+                       name:(NSString*)name
+                     report:(NSMutableArray<NSString*>*)report
+                       next:(void (^)(void))next {
+  NSString* action = accepting ? @"enable with the accepted permissions" : enabled ? @"enable" : @"disable";
   [self withIsolatedManager:profileID
                       block:^(DewBrowser* page) {
                         NSString* js = [NSString stringWithFormat:@"chrome.management.setEnabled(%@, %@).then(() => 'ok', e => 'error:' + e.message)",
                                                                   DewJSONStringLiteral(identifier), enabled ? @"true" : @"false"];
                         if (!page) {
-                          [report addObject:[NSString stringWithFormat:@"%@ %@: management page not ready", enabled ? @"enable" : @"disable", name]];
+                          [report addObject:[NSString stringWithFormat:@"%@ %@: management page not ready", action, name]];
                           next();
                           return;
                         }
-                        Eval(page, js, YES, ^(id value, NSString* error) {
-                          [report addObject:[NSString stringWithFormat:@"%@ %@ (%@): %@", enabled ? @"enable" : @"disable", name, identifier,
-                                                                       [value isKindOfClass:NSString.class] ? value : (error ?: @"?")]];
-                          next();
-                        });
+                        void (^run)(void) = ^{
+                          if (accepting) {
+                            [page setGhostOnScreenForDialogs:YES];
+                            [page acceptChromeDialogWithin:10];
+                          }
+                          Eval(page, js, YES, ^(id value, NSString* error) {
+                            if (accepting) {
+                              [page setGhostOnScreenForDialogs:NO];
+                            }
+                            [report addObject:[NSString stringWithFormat:@"%@ %@ (%@): %@", action, name, identifier,
+                                                                         [value isKindOfClass:NSString.class] ? value : (error ?: @"?")]];
+                            next();
+                          });
+                        };
+                        if (accepting) {
+                          WhenNoDialog(run);
+                        } else {
+                          run();
+                        }
                       }];
 }
 
@@ -640,6 +671,21 @@ static BOOL StoreResultMayInstall(NSString* result) {
                } else {
                  [report addObject:[NSString stringWithFormat:@"skip %@ (%@): installed as %@, neither Web Store nor unpacked",
                                                               src.name, identifier, location ?: @"?"]];
+               }
+             } else if ([i[@"escalated"] boolValue]) {
+               // Its copy updated to a version asking for more: enabled only once the user accepted that version's
+               // permissions in Dew (the shared copy enabled, or disabled by Dew's scope, at that version; Chrome's
+               // re-enable dialog is then answered). Else it stays off until they do: Chrome would ask here.
+               NSString* version = [i[@"version"] isKindOfClass:NSString.class] ? i[@"version"] : @"";
+               if (!src.needsPermissionApproval && [src.version isEqualToString:version]) {
+                 [ops addObject:^(void (^next)(void)) {
+                   [weakSelf isolated:profileID setEnabled:YES acceptingNewPermissions:YES extension:identifier name:src.name
+                               report:report next:next];
+                 }];
+               } else {
+                 [report addObject:[NSString stringWithFormat:@"keep %@ (%@) off: version %@ asks for new permissions (shared %@%@)",
+                                                              src.name, identifier, version, src.version,
+                                                              src.needsPermissionApproval ? @", not accepted yet" : @""]];
                }
              } else if (![i[@"state"] isEqualToString:@"ENABLED"]) {
                [ops addObject:^(void (^next)(void)) {

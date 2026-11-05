@@ -233,6 +233,19 @@ public enum DewEngineBootstrap {
     }
   }
 
+  /// Tests: installs a packed extension (.crx) the way a file dropped on chrome://extensions is (Chrome's confirmation
+  /// accepted); returns its id, or the error.
+  @MainActor public static func installCRX(_ engine: any BrowserEngine, at url: URL) async -> (id: String?, error: String?) {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return (nil, "not CEF") }
+    return await withCheckedContinuation { c in e.core.testInstallCRX(atPath: url.path) { id, err in c.resume(returning: (id, err)) } }
+  }
+
+  /// Tests: Chrome checks every extension's update URL now and installs the updates it finds.
+  @MainActor public static func checkExtensionUpdates(_ engine: any BrowserEngine) async -> String? {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return "not CEF" }
+    return await withCheckedContinuation { c in e.core.testCheckExtensionUpdates { c.resume(returning: $0) } }
+  }
+
   /// The engine's hidden ghost windows (tests: a ghost must never become key).
   @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
 

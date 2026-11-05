@@ -320,6 +320,8 @@ public final class ExtensionsModel {
   /// One at a time: each switch and edit starts its own, and two running at once (two quick workspace switches) each
   /// worked from the list as it was before the other's changes, so the older one could finish last and leave Chrome
   /// matching the workspace before (a workspace's own extension off there, its content scripts gone).
+  /// An extension Chrome turned off for new permissions stays off until the user accepts them
+  /// (`acceptNewPermissions`): only Chrome's own dialog could turn it on otherwise.
   public func syncChromeEnabledState(for workspace: UUID?) async {
     if chromeSyncHolder != 0 { await withCheckedContinuation { chromeSyncWaiters.append($0) } }
     chromeSyncCount += 1
@@ -333,7 +335,8 @@ public final class ExtensionsModel {
     }
     defer { releaseChromeSync(sync) }
     let wanted = chromeEnabledIDs(for: workspace)
-    for info in installed where info.isEnabled != wanted.contains(info.id) {
+    // An extension Chrome turned off for new permissions is never turned on here (only acceptNewPermissions does).
+    for info in installed where info.isEnabled != wanted.contains(info.id) && !(info.needsPermissionApproval && !info.isEnabled) {
       // Passed over by the watchdog: the rest of this plan is an old workspace's, and the next sync has the list now.
       // (The call in flight when it fired can still land late; stopping it would need cancelling Chrome's calls.)
       guard chromeSyncHolder == sync else { return }
@@ -356,6 +359,19 @@ public final class ExtensionsModel {
   }
 
   private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "extensions")
+
+  /// Installed extensions Chrome turned off until the user accepts their new permissions.
+  public var needingPermissionApproval: [ExtensionInfo] { installed.filter(\.needsPermissionApproval) }
+
+  /// The user accepted an extension's new permissions: Chrome grants them and turns it on, then its Dew scope applies
+  /// for the current `workspace` (off again there when it isn't active in it). `activate`: it was in the Disabled section
+  /// (a click there turns an extension on in the workspace).
+  public func acceptNewPermissions(_ id: String, in workspace: UUID?, activate: Bool) async throws {
+    try await controller.acceptNewPermissions(id)
+    reloadInstalled()
+    if activate, let workspace, !isActive(id, in: workspace) { enableInWorkspace(id, workspace: workspace) }
+    await syncChromeEnabledState(for: workspace)
+  }
 }
 
 public extension ExtensionScope {

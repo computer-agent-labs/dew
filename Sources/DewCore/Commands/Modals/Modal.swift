@@ -256,6 +256,10 @@ public enum Modal: Equatable {
   case extensionPopup(extensionID: String)
   case extensionLauncher
   case installExtensionPrompt(extensionName: String, icon: IconSpec, isTest: Bool)
+  /// An extension Chrome turned off until its new permissions are accepted: Allow and turn on / Remove / Not now.
+  case extensionPermissionsPrompt(extensionID: String)
+  /// An extension asked for more permissions or to remove itself (Chrome's own confirmation, answered from here).
+  case extensionRequestPrompt(extensionName: String, request: Int)
   case profileView
   case renameTab(tabID: UUID)
   case setSearchEngine(SearchEngine)
@@ -315,6 +319,8 @@ public enum Modal: Equatable {
     case let (.sensitiveOperation(a), .sensitiveOperation(b)): return a == b
     case let (.extensionPopup(a), .extensionPopup(b)): return a == b
     case let (.installExtensionPrompt(a, _, _), .installExtensionPrompt(b, _, _)): return a == b
+    case let (.extensionPermissionsPrompt(a), .extensionPermissionsPrompt(b)): return a == b
+    case let (.extensionRequestPrompt(a1, a2), .extensionRequestPrompt(b1, b2)): return a1 == b1 && a2 == b2
     case let (.renameTab(a), .renameTab(b)): return a == b
     case let (.setSearchEngine(a), .setSearchEngine(b)): return a == b
     case let (.displayCapturePermissionPrompt(a, _, _), .displayCapturePermissionPrompt(b, _, _)): return a == b
@@ -361,6 +367,8 @@ public enum Modal: Equatable {
     case .extensionPopup: return "Extension popup"
     case .extensionLauncher: return "Extension launcher"
     case .installExtensionPrompt: return "Install extension prompt"
+    case .extensionPermissionsPrompt: return "Extension permissions prompt"
+    case .extensionRequestPrompt: return "Extension request prompt"
     case .profileView: return "View profile"
     case .renameTab: return "Rename tab"
     case .setSearchEngine: return "Set search engine"
@@ -389,7 +397,7 @@ public enum Modal: Equatable {
     // Editing the mini-window's own page (its title pill, ⌥Space / ⌘L there): the bar shows over that page.
     case .lazySearch(let request): return request.tabID == tabID
     case .popup, .openOtherApp, .viewCredentials, .savePassword, .saveCardDetails, .sensitiveOperation, .extensionPopup, .extensionLauncher,
-         .displayCapturePermissionPrompt, .quitting, .installExtensionPrompt, .spinner:
+         .displayCapturePermissionPrompt, .quitting, .installExtensionPrompt, .extensionPermissionsPrompt, .extensionRequestPrompt, .spinner:
       return true
     default: return false
     }

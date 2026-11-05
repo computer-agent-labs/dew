@@ -363,6 +363,16 @@ struct CommandModalContent: View {
         BackendStubModalView(title: "Install \(extensionName)", icon: icon, reason: .extensionRuntime)
       }
 
+    case .extensionRequestPrompt:
+      if let extensions = system.extensions, let request = extensions.pendingPrompt {
+        ExtensionRequestPromptView(system: extensions, request: request)
+      }
+
+    case .extensionPermissionsPrompt(let extensionID):
+      if let extensions = system.extensions {
+        ExtensionPermissionsPromptView(system: extensions, extensionID: extensionID)
+      }
+
     case .extensionPopup(let extensionID):
       if let extensions = system.extensions {
         ExtensionPopupCard(system: extensions, extensionID: extensionID, windowSize: windowSize)

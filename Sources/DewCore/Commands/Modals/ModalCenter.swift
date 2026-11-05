@@ -130,7 +130,7 @@ public enum ModalLayout {
   public static func dimensions(for modal: Modal?) -> (width: CGFloat?, height: CGFloat?) {
     switch modal {
     case .popup, .autoSyncPreferences: return (548, 548)
-    case .openOtherApp, .savePassword, .saveCardDetails, .addNewCreditCard, .installExtensionPrompt: return (350, nil)
+    case .openOtherApp, .savePassword, .saveCardDetails, .addNewCreditCard, .installExtensionPrompt, .extensionPermissionsPrompt, .extensionRequestPrompt: return (350, nil)
     case .displayCapturePermissionPrompt, .askForName: return (350, 350)
     case .lazySearch: return (822, nil)
     case .none, .extensionPopup, .spinner, .accountPreferences, .sensitiveOperation, .modalAlert: return (nil, nil)

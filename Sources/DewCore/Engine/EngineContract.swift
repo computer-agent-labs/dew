@@ -655,10 +655,16 @@ public struct ExtensionInfo: Identifiable, Hashable, Sendable {
   public var homepageURL: URL?
   public var isUnpacked: Bool
   public var permissions: [String]
-  public init(id: String, name: String, version: String, description: String, isEnabled: Bool, iconPNG: Data?, hasPopup: Bool, optionsURL: URL?, homepageURL: URL?, isUnpacked: Bool, permissions: [String]) {
+  /// Chrome turned the extension off until the user accepts what its update asks for (Chrome's "permissions
+  /// increase"): those permissions in Chrome's words ("Read and change all your data on all websites"). nil when it
+  /// doesn't need the user. Enabling it is refused; `ExtensionsController.acceptNewPermissions` grants and enables.
+  public var newPermissions: [String]?
+  public var needsPermissionApproval: Bool { newPermissions != nil }
+  public init(id: String, name: String, version: String, description: String, isEnabled: Bool, iconPNG: Data?, hasPopup: Bool, optionsURL: URL?, homepageURL: URL?, isUnpacked: Bool, permissions: [String],
+              newPermissions: [String]? = nil) {
     self.id = id; self.name = name; self.version = version; self.description = description; self.isEnabled = isEnabled
     self.iconPNG = iconPNG; self.hasPopup = hasPopup; self.optionsURL = optionsURL; self.homepageURL = homepageURL
-    self.isUnpacked = isUnpacked; self.permissions = permissions
+    self.isUnpacked = isUnpacked; self.permissions = permissions; self.newPermissions = newPermissions
   }
 }
 
@@ -691,6 +697,24 @@ public struct ExtensionActionState: Hashable, Sendable {
   func respond(install: Bool)
 }
 
+public enum ExtensionPromptKind: Sendable { case permissions, removal }
+
+/// Something an extension asked for that Chrome confirms with a dialog of its own: `chrome.permissions.request`
+/// (Allow / Deny) or `chrome.management.uninstallSelf` with a confirmation (Remove / Cancel). The engine keeps Chrome's
+/// dialog off screen; the app asks and answers.
+@MainActor public protocol ExtensionPromptRequest: AnyObject {
+  var kind: ExtensionPromptKind { get }
+  /// The extension's id when it's listed under the name Chrome's dialog shows.
+  var extensionID: String? { get }
+  var extensionName: String { get }
+  /// Chrome's lines, in its words: the permissions asked for, or who asks to remove it.
+  var lines: [String] { get }
+  /// Called if Chrome's dialog went away unanswered (the extension's page closed): the app's prompt goes too.
+  var onEnd: (@MainActor () -> Void)? { get set }
+  /// Allow (permissions) / Remove (removal), or Deny / Cancel.
+  func respond(allow: Bool)
+}
+
 public enum ExtensionPopupPresentation: Sendable {
   /// Dew-docked presentation (right panel / centered card): the engine returns a handle hosting the popup page.
   case hosted
@@ -709,6 +733,9 @@ public enum ExtensionPopupPresentation: Sendable {
   var onChange: (@MainActor () -> Void)? { get set }
   func refresh() async
   func setEnabled(_ id: String, enabled: Bool) async throws
+  /// Grants what an extension's update asks for (`ExtensionInfo.newPermissions`) and turns it on in Chrome: the user
+  /// answered Dew's prompt. Throws when it's still off afterwards.
+  func acceptNewPermissions(_ id: String) async throws
   func uninstall(_ id: String) async throws
   func loadUnpacked(at url: URL) async throws -> String
   /// Current action state of an extension for a tab (nil if the extension has no action).
@@ -721,6 +748,8 @@ public enum ExtensionPopupPresentation: Sendable {
   var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)? { get set }
   /// Called when an extension asks to be installed (Web Store). Unset → engine default behaviour.
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? { get set }
+  /// Called when an extension asks for something Chrome confirms (permissions.request, uninstallSelf). Unset → "no".
+  var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? { get set }
   /// Opens the extension's action for `tab`. `.hosted` returns a handle to embed (popup page), `.native` returns nil.
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)?
   var webStoreURL: URL { get }

@@ -1025,6 +1025,7 @@ public final class MockExtensionsController: ExtensionsController {
   public var isInstalledListCurrent = true
   public var onChange: (@MainActor () -> Void)?
   public var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
+  public var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)?
   public private(set) var openedActions: [String] = []
   public var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)?
   /// Number of `isolatedProfileExtensionsDidChange()` calls (tests).
@@ -1059,7 +1060,35 @@ public final class MockExtensionsController: ExtensionsController {
   public func refresh() async {}
   public func setEnabled(_ id: String, enabled: Bool) async throws {
     guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
+    // As Chrome: an extension waiting for its new permissions stays off until they're accepted.
+    if enabled, installed[i].needsPermissionApproval { throw MockExtensionError.needsPermissionApproval }
     installed[i].isEnabled = enabled
+    onChange?()
+  }
+  public enum MockExtensionError: Error { case needsPermissionApproval }
+  /// Ids whose new permissions were accepted (tests).
+  public private(set) var acceptedPermissions: [String] = []
+  public func acceptNewPermissions(_ id: String) async throws {
+    guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
+    acceptedPermissions.append(id)
+    installed[i].newPermissions = nil
+    installed[i].isEnabled = true
+    onChange?()
+  }
+  /// An extension asks for something Chrome confirms (tests, snapshots); returns the request the app got.
+  @discardableResult
+  public func simulateExtensionPrompt(_ kind: ExtensionPromptKind, extensionID: String, lines: [String]) -> MockExtensionPrompt {
+    let name = installed.first { $0.id == extensionID }?.name ?? extensionID
+    let prompt = MockExtensionPrompt(kind: kind, extensionID: extensionID, extensionName: name, lines: lines)
+    onExtensionPrompt?(prompt)
+    return prompt
+  }
+
+  /// An update asked for more (Chrome disabled it): what the app sees for a real "permissions increase" (tests, snapshots).
+  public func simulatePermissionsIncrease(_ id: String, newPermissions: [String]) {
+    guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
+    installed[i].newPermissions = newPermissions
+    installed[i].isEnabled = false
     onChange?()
   }
   /// Set to make the next uninstalls fail like Chrome refusing one (tests).
@@ -1085,4 +1114,19 @@ public final class MockExtensionsController: ExtensionsController {
     return nil
   }
   public var webStoreURL: URL { URL(string: "https://chromewebstore.google.com/")! }
+}
+
+@MainActor
+public final class MockExtensionPrompt: ExtensionPromptRequest {
+  public let kind: ExtensionPromptKind
+  public let extensionID: String?
+  public let extensionName: String
+  public let lines: [String]
+  public var onEnd: (@MainActor () -> Void)?
+  /// The answer, once given.
+  public private(set) var answer: Bool?
+  init(kind: ExtensionPromptKind, extensionID: String?, extensionName: String, lines: [String]) {
+    self.kind = kind; self.extensionID = extensionID; self.extensionName = extensionName; self.lines = lines
+  }
+  public func respond(allow: Bool) { if answer == nil { answer = allow } }
 }

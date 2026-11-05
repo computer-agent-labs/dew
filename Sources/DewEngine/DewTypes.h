@@ -380,6 +380,11 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, copy, nullable) NSURL* homepageURL;
 @property(nonatomic) BOOL unpacked;
 @property(nonatomic, copy) NSArray<NSString*>* permissions;
+/// Chrome turned it off until the user accepts what its update asks for (Chrome's "permissions increase").
+@property(nonatomic) BOOL needsPermissionApproval;
+/// What the update asks for, in Chrome's words ("Read and change all your data on all websites"); empty unless
+/// `needsPermissionApproval`.
+@property(nonatomic, copy) NSArray<NSString*>* addedPermissions;
 @end
 
 /// Per-tab extension action state (chrome.action.*).
@@ -397,6 +402,30 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic) BOOL hasPopup;
 @property(nonatomic, copy, nullable) NSString* popupURL;
 @property(nonatomic) BOOL enabled;
+@end
+
+typedef NS_ENUM(NSInteger, DewExtensionPromptKind) {
+  /// `chrome.permissions.request`: Chrome's "Allow" / "Deny".
+  DewExtensionPromptKindPermissions = 0,
+  /// `chrome.management.uninstallSelf({showConfirmDialog})`: "Remove" / "Cancel". Recognized by that dialog, so also
+  /// the same one from a chrome://extensions page in a Dew tab, or (untested) an extension removing another.
+  DewExtensionPromptKindRemoval = 1,
+};
+
+/// A confirmation Chrome made for an extension on its own (the extension asked): the engine keeps Chrome's dialog off
+/// screen and answers it with the user's choice in Dew's prompt.
+NS_SWIFT_UI_ACTOR
+@interface DewExtensionPrompt : NSObject
+@property(nonatomic, readonly) DewExtensionPromptKind kind;
+/// The extension named in Chrome's dialog, and its id when Dew lists one by that name.
+@property(nonatomic, readonly, copy) NSString* extensionName;
+@property(nonatomic, readonly, copy, nullable) NSString* extensionID;
+/// Chrome's lines under its title, in its words (permissions asked for; who asks to remove it).
+@property(nonatomic, readonly, copy) NSArray<NSString*>* lines;
+@property(nonatomic, readonly) BOOL hasResponded;
+/// Called once if Chrome's dialog goes away unanswered (the extension's page closed).
+@property(nonatomic, copy, nullable) void (^endedHandler)(void);
+- (void)respondAllow:(BOOL)allow;
 @end
 
 /// A pending Chrome Web Store install (webstorePrivate) waiting for the Dew prompt.

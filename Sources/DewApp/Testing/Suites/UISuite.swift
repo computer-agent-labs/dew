@@ -1010,6 +1010,7 @@ final class UISuites: E2ESuiteProvider {
       addExtensionProfileTests(s)
       // MARK: Installing: the Web Store prompt left unanswered, unpacked folders (UIExtensionInstallTests.swift)
       addExtensionInstallTests(s)
+      addExtensionPermissionsTests(s)
 
       // MARK: Sidebar bottom: no footer, ⌘ in the top bar, the bottom place; title → Workspace Settings (UISidebarBottomTests.swift)
       addSidebarBottomTests(s)
