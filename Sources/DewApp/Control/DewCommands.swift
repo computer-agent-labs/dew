@@ -57,6 +57,9 @@ final class DewCommands {
   }
 
   func handle(_ request: DewRequest) async -> DewResponse {
+    if request.client == DewRequest.agentToolClient, !Self.forAgentTool {
+      return await Self.$forAgentTool.withValue(true) { await handle(request) }
+    }
     var argv = request.argv
     guard !argv.isEmpty else { return DewResponse(stdout: helpText()) }
     let name = argv.removeFirst().lowercased()
@@ -74,6 +77,7 @@ final class DewCommands {
       if args.has("help") || args.has("h") {
         return DewResponse(stdout: "usage: dew \(command.usage)\n\n\(command.summary)")
       }
+      if Self.forAgentTool { try refuseForAgentTool(command.name, args) }
       if command.name == "batch" { return await batch(request, args) }
       // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
       let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
@@ -864,6 +868,7 @@ extension DewCommands {
     try requireBrowser()
     let id = try command(text)
     if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
+    try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
     let before = try overlayDescriptions(app)
     // Titles change with the state ("Open split screen" / "Close split screen"): the one that was picked.
     let title = env.row(id)?.title ?? id.rawValue
@@ -883,6 +888,7 @@ extension DewCommands {
     let mapping = env.shortcuts.mapping(for: state)
     let matches = mapping.pairs.filter { $0.shortcut.key == shortcut.key && $0.shortcut.modifiers.intersection(.flagsThatMatter) == shortcut.modifiers }
     if let match = matches.first(where: { env.registry[$0.id] != nil }) ?? matches.first {
+      try refuseForAgentTool(match.id, title: env.row(match.id)?.title ?? match.id.rawValue)
       let before = try overlayDescriptions(app)
       let title = env.row(match.id)?.title ?? match.id.rawValue
       env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character))
@@ -1049,6 +1055,7 @@ extension DewCommands {
     }
     let verb = args.positionals.first?.lowercased()
     let name = Self.questionName(top)
+    try refuseAnswerForAgentTool(verb, top)
     switch verb {
     case nil:
       return Output(name, data: ["question": name, "count": presenters.reduce(0) { $0 + $1.stack.count }])

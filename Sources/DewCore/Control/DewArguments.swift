@@ -17,7 +17,7 @@ public struct DewArguments: Sendable, Equatable {
   public static let switchOptions: Set<String> = ["help", "h", "all", "side", "background", "wait", "hard", "private", "temporary",
                                                   "right", "double", "submit", "page", "full", "keep-going", "diff", "settled",
                                                   "follow", "har", "jsonl", "failed", "bodies", "reload", "stop", "pick", "keep",
-                                                  "markdown", "all-text"]
+                                                  "markdown", "all-text", "project", "force"]
 
   public enum ParseError: Error, Equatable, CustomStringConvertible {
     case missingValue(String)

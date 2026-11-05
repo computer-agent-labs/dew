@@ -59,6 +59,10 @@ public enum DewWire {
     return "Dew (\(bundleIdentifier))"
   }
 
+  /// The app's catalogue (`dew catalogue`), saved in the profile at each launch, so `dew mcp` can list the tools of a Dew
+  /// that isn't running without starting it.
+  public static let catalogueFileName = "dew-catalogue.json"
+
   /// The defaults key of Settings › Advanced "Control Dew from the command line" (`Preferences.allowCommandLineControl`).
   public static let commandLineControlKey = "allowCommandLineControl"
 
@@ -84,9 +88,19 @@ public struct DewRequest: Codable, Sendable, Equatable {
   /// How long the tool waits for the answer, in seconds (its `--timeout`), so work that runs long (`dew batch`) can stop
   /// in time to answer. Nil from a client that doesn't say.
   public var timeout: Double?
+  /// Who sent it, when it isn't a shell: `agentToolClient` for a call through `dew mcp`, which the app holds to what an
+  /// agent may do (`DewCommands.refuseForAgentTool`).
+  public var client: String?
 
-  public init(argv: [String], cwd: String, json: Bool, timeout: Double? = nil) {
-    self.argv = argv; self.cwd = cwd; self.json = json; self.timeout = timeout
+  public static let agentToolClient = "mcp"
+
+  public init(argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil) {
+    self.argv = argv; self.cwd = cwd; self.json = json; self.timeout = timeout; self.client = client
+  }
+
+  /// What `dew` sends, from a shell or for `dew mcp`: the one place for what the tool fills in itself.
+  public static func fromTool(_ argv: [String], cwd: String, json: Bool, timeout: Double? = nil, client: String? = nil) -> DewRequest {
+    DewRequest(argv: argv, cwd: cwd, json: json, timeout: timeout, client: client)
   }
 }
 

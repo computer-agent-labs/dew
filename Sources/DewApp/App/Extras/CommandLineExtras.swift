@@ -22,6 +22,8 @@ protocol CommandLineExtras: AnyObject {
   var aliases: [String: String] { get }
   /// A line for `dew help` about agents.
   var helpLine: String? { get }
+  /// The text `dew mcp` gives agents with its tools.
+  func mcpInstructions(_ commands: [DewCommandInfo]) -> String
 
   // MARK: Who's calling
 

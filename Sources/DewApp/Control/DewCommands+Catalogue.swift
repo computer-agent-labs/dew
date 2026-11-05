@@ -1,0 +1,120 @@
+import AppKit
+import DewCore
+
+/// What agents learn about `dew` from the app itself: the catalogue `dew mcp` makes its tools from, and
+/// the skill `dew skill install` writes. Both come from `commands`, so a command added there reaches them as it is.
+extension DewCommands {
+  /// Not offered to agents as MCP tools, and refused to a call through `dew mcp`: `help`, `catalogue` and `skill` describe
+  /// the tools themselves (and `skill` writes into the person's agent settings); `quit` and `focus` take the browser or the
+  /// screen from the person; `history` is every site's URLs, which the per-site permissions don't cover (out
+  /// until it has a grant of its own).
+  static let notAgentTools: Set<String> = ["help", "catalogue", "skill", "quit", "focus", "history"]
+
+  /// First words a call through `dew mcp` can't start with: changes only a person should make (what Dew does, how its keys
+  /// work, a workspace gone with its pages), and acting in Dew's own UI, where Settings and every button are. Archiving a
+  /// workspace stays: it comes back. Reading the UI's state stays.
+  static let personOnlyVerbs: [String: [String]] = [
+    "settings": ["set"], "shortcuts": ["set", "add", "remove", "reset"], "workspaces": ["delete"],
+    "ui": ["click", "press", "type", "key"], "dialog": ["button"],
+  ]
+
+  /// Set for the whole of a request that came through `dew mcp`, so what runs other commands (`run`, `press`, a batch's
+  /// steps) is held to the same.
+  @TaskLocal static var forAgentTool = false
+
+  /// What a call through `dew mcp` may not do (`DewRequest.agentToolClient`). Held here, in the app, and not only by the
+  /// tool: the tool's own check sees the first word, and a `run`, a `press` or a batch's step would get past it. A shell
+  /// isn't held to it: a person and an agent at a terminal look the same, and the skill asks agents to leave these alone.
+  func refuseForAgentTool(_ name: String, _ args: DewArguments) throws {
+    if Self.notAgentTools.contains(name) { throw Failure("an agent can't use dew \(name) through dew mcp; ask the person") }
+    if let verb = args.positionals.first?.lowercased(), Self.personOnlyVerbs[name]?.contains(verb) == true {
+      throw Failure("only the person can use dew \(name) \(verb): ask them to, in Dew or a terminal")
+    }
+    // Dew's own UI is the person's: reading its state and scrolling, nothing else (`DewAgentPolicy.uiVerbs`).
+    if name == "ui", let verb = args.positionals.first?.lowercased(), !DewAgentPolicy.uiVerbs.contains(verb) {
+      throw Failure("only the person can use dew ui \(verb): ask them to, in Dew")
+    }
+    // Pasting reads the person's clipboard into the page (`press` sends keys Dew doesn't use to the page too).
+    if name == "key" || name == "press", let text = args.rest(from: 0),
+       text.split(separator: " ").compactMap({ DewKeys.parse(String($0)) }).contains(where: DewAgentPolicy.isPaste) {
+      throw Failure("an agent can't paste the person's clipboard into a page: type the text instead")
+    }
+    // Pictures from an agent go to Dew's own folder: a path could be any file of the person's.
+    if Self.imageCommands.contains(name), !args.positionals.isEmpty || args[option: "output"] != nil {
+      throw Failure("through dew mcp a screenshot goes to Dew's own folder: leave out the file")
+    }
+  }
+
+  /// `run` and `press` through `dew mcp`: one of the person's commands is refused (`DewAgentPolicy`).
+  func refuseForAgentTool(_ id: CommandID, title: String) throws {
+    guard Self.forAgentTool, DewAgentPolicy.isPersonOnly(id) else { return }
+    throw Failure("only the person can run \(title) (\(id.rawValue)): ask them to, in Dew")
+  }
+
+  /// `dialog` through `dew mcp`: an agent answers a page's own alert, confirm or prompt, and can turn down anything; what
+  /// grants something (the camera or microphone, a site permission, past a certificate error, another app) or answers
+  /// Dew's own question is the person's.
+  func refuseAnswerForAgentTool(_ verb: String?, _ question: ModalPresenter.Modal) throws {
+    guard Self.forAgentTool, let verb, ["accept", "allow", "ok", "yes", "button"].contains(verb) else { return }
+    if verb != "button", case .jsDialog = question { return }
+    throw Failure("only the person can answer this (\(Self.questionName(question))): ask them to, in Dew, or dew dialog dismiss turns it down")
+  }
+
+  /// Change nothing (MCP's `readOnlyHint`). A screenshot only writes its own file.
+  static let readOnlyCommands: Set<String> = ["version", "status", "windows", "tabs", "tab", "wait", "commands", "history", "text", "html",
+                                              "elements", "screenshot"]
+
+  /// What `dew`'s exit statuses mean, for agents (`dew mcp`'s errors, the skill). A command that exits with a new one says
+  /// what it means here.
+  static let exitStatuses: [Int32: String] = [
+    1: "failed (the message says why)", 2: "bad usage (`dew <command> --help`)", 3: "Dew isn't running or didn't start",
+    4: "command line control is off: the person turns on Settings › Advanced › \"Control Dew from the command line\"",
+    5: "Dew is signed out or still in its setup: the person finishes that in Dew", 6: "a wait timed out (the page was still loading)",
+    7: "the person didn't allow this agent here: don't try again; ask them in your chat if it's needed",
+    8: "the person hasn't answered yet (the question stays open in Dew): ask them in your chat, or try again later, not in a loop",
+  ]
+
+  /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped. (The
+  /// skill still lists them for a shell, where Ctrl-C stops it.)
+  static let notToolOptions: Set<String> = ["follow"]
+
+  /// Answer with a picture: `--json` names its file.
+  static let imageCommands: Set<String> = ["screenshot"]
+
+  static func catalogue() -> DewCatalogue {
+    let commands = Self.commands.map { command in
+      DewCommandInfo(name: command.name, usage: command.usage, summary: command.summary,
+                     options: DewCatalogue.options(inUsage: command.usage, valueOptions: DewArguments.valueOptions,
+                                                   switchOptions: DewArguments.switchOptions).filter { !notToolOptions.contains($0.name) },
+                     takesArguments: DewCatalogue.takesArguments(usage: command.usage), isTool: !notAgentTools.contains(command.name),
+                     personOnly: personOnlyVerbs[command.name] ?? [], readOnly: readOnlyCommands.contains(command.name),
+                     image: imageCommands.contains(command.name))
+    }
+    return DewCatalogue(version: AppVersion.display(), commands: commands, instructions: DewAgentGuide.mcpInstructions(commands),
+                        exitStatuses: Dictionary(uniqueKeysWithValues: exitStatuses.map { (String($0.key), $0.value) }))
+  }
+
+  /// Saves the catalogue in the profile (`DewWire.catalogueFileName`), so `dew mcp` lists this Dew's tools while it's closed
+  /// without starting it. At each launch: an update changes it. Only in a build with `dew mcp` (`CommandLineExtras`).
+  static func saveCatalogue(in profile: URL) {
+    guard AppExtras.commandLine != nil else { return }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(catalogue()) else { return }
+    let file = profile.appendingPathComponent(DewWire.catalogueFileName)
+    Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
+  }
+
+  /// `dew catalogue`: always JSON, for `dew mcp`.
+  func catalogueOutput() throws -> Output {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let data = try encoder.encode(Self.catalogue())
+    let text = String(decoding: data, as: UTF8.self)
+    return Output(text, data: (try? JSONSerialization.jsonObject(with: data)) ?? text)
+  }
+
+  /// Where `dew skill install` writes for tests, instead of the home folder.
+  static var skillHomeOverride: URL?
+
+}

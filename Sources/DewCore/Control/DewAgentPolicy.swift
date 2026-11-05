@@ -1,0 +1,33 @@
+import Foundation
+
+/// What a call through `dew mcp` can't make Dew do, where Dew's own commands and keys are concerned (the commands
+/// themselves are held in `DewCommands+Catalogue.swift`). By rule where a name says it, so a command added
+/// later can't slip through: everything under `settings.`, and what deletes, clears, imports, resets or migrates.
+public enum DewAgentPolicy {
+  /// Ids that start with these (case aside) are the person's.
+  public static let personOnlyPrefixes = ["settings.", "delete", "clear", "import", "reset", "migrate"]
+
+  /// The rest by name: signing in and out, saved passwords and cards, settings without the prefix, sharing outside Dew,
+  /// the microphone, the clipboard, and the debug state.
+  public static let personOnlyCommands: Set<CommandID> = [
+    .logOut, .signIn, .openPasswordManager, .viewDewPasswords, .addNewCreditCard, .viewCardCredentials, .changePasswordManager,
+    .setDefaultBrowser, .changeAdBlocker, .autoHideTopbar, .editAutoSyncPreferences, .toggleNudges,
+    .toggleRecordingForAssistant, .pasteAndMatchStyle, .importUnpackedExtension, .saveState, .loadState,
+  ]
+
+  /// One of Dew's commands an agent can't run (`run`, `press`).
+  public static func isPersonOnly(_ id: CommandID) -> Bool {
+    let raw = id.rawValue.lowercased()
+    return personOnlyCommands.contains(id) || personOnlyPrefixes.contains { raw.hasPrefix($0.lowercased()) }
+  }
+
+  /// A key an agent can't press in a page: ⌘V (with ⇧ or ⌥ too) pastes the person's clipboard, where `text` or `js` reads
+  /// it.
+  public static func isPaste(_ shortcut: Shortcut) -> Bool {
+    shortcut.modifiers.contains(.command) && String(shortcut.key.character).lowercased() == "v"
+  }
+
+  /// What `dew ui` an agent may do: read its state, and scroll. A list of what's allowed, so a new verb (or another name
+  /// for one, `press` for `click`) isn't let through.
+  public static let uiVerbs: Set<String> = ["scroll"]
+}

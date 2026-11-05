@@ -592,6 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     server.onStop = { commands.stopWatchingPages() }
     services.commandLine = server
     server.update()
+    DewCommands.saveCatalogue(in: options.resolvedUserDataDirectory)
   }
 
   func applicationWillTerminate(_ notification: Notification) {

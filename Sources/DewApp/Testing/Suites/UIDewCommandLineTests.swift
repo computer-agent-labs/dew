@@ -944,8 +944,8 @@ extension UISuites {
 
   /// The tool in this app, ready to run: `dew --profile <this run's profile> --no-launch --json <args>`, its exit status
   /// and output (as JSON, and as it came: `--follow` prints lines before its answer; without `json`: no `--json`, and
-  /// the output as a string); and a scratch folder it runs in.
-  func dewTool(_ ctx: E2EContext, _ delegate: AppDelegate, json: Bool = true) async throws
+  /// the output as a string); and a scratch folder it runs in (or `cwd`).
+  func dewTool(_ ctx: E2EContext, _ delegate: AppDelegate, json: Bool = true, cwd: URL? = nil) async throws
     -> (run: @MainActor ([String]) async -> DewResult, scratch: URL) {
     let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
     try ctx.require(FileManager.default.isExecutableFile(atPath: tool.path), "the dew tool is in the app", tool.path)
@@ -955,7 +955,7 @@ extension UISuites {
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     ctx.onCleanup { try? FileManager.default.removeItem(at: scratch) }
     return ({ args in
-      let run = await Self.runDew(tool, ["--profile", profile, "--no-launch"] + (json ? ["--json"] : []) + args, in: scratch)
+      let run = await Self.runDew(tool, ["--profile", profile, "--no-launch"] + (json ? ["--json"] : []) + args, in: cwd ?? scratch)
       let value: Any? = json ? try? JSONSerialization.jsonObject(with: Data(run.stdout.utf8), options: [.fragmentsAllowed])
                              : run.stdout.trimmingCharacters(in: .newlines)
       return (run.status, value, run.stderr, run.stdout)

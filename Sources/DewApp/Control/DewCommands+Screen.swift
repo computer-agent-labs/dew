@@ -47,6 +47,12 @@ extension DewCommands {
   }
 
   func write(_ image: CGImage, to url: URL) throws {
+    // Only a picture (or an empty file) is replaced: `dew screenshot ~/.zshrc` mustn't wipe the file.
+    if let handle = try? FileHandle(forReadingFrom: url) {
+      let start = try? handle.read(upToCount: 8)
+      try? handle.close()
+      if let start, !start.isEmpty, start != Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { throw Failure("\(url.path) is already there and isn't a PNG: give another file") }
+    }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     guard let data = WindowServerCapture.pngData(image) else { throw Failure("couldn't encode the image") }
     do { try data.write(to: url, options: .atomic) } catch { throw Failure("couldn't write \(url.path): \(error.localizedDescription)") }

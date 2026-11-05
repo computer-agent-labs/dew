@@ -778,8 +778,9 @@ final class UISuites: E2ESuiteProvider {
       addDewCommandLineTests(s)
       addDewPageTextTests(s)
 
-      // MARK: "Send to Agent" and dew picked (Private/)
+      // MARK: "Send to Agent", dew picked and dew mcp; an agent's ask in its chat in Agents (Private/)
       s.addTests(at: "agents.connect")
+      // MARK: Connected agents and the skill's copies (UIDewConnectTests.swift)
 
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)

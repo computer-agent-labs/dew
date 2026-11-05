@@ -16,6 +16,8 @@ let usage = """
     dew install [DIR] [--force] put `dew` on your PATH (a link in /usr/local/bin, else ~/.local/bin); --force replaces
                                 a different `dew` already there
     dew where                   the app, profile and socket this dew talks to
+    dew mcp                     Dew as an MCP server on stdin and stdout, for Claude Code, Claude Desktop, Cursor, Codex
+    dew mcp --config            what to add to those apps' settings to use it
 
   Options:
     --profile DIR     a profile other than the app's own (a dev instance: build/dev-app/<name>); also DEW_PROFILE
@@ -128,142 +130,20 @@ let bundleID = appURL.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? DewWire.p
 
 let usesDefaultProfile = profileOption == nil
 let profile = profileOption.map(resolveProfile) ?? DewWire.defaultProfile(bundleIdentifier: bundleID)
-let socketPath = DewWire.socketPath(forProfile: profile)
 
-/// The pid of the Dew that holds the profile (`ProfileLock` writes it into `Dew.lock`), if it's alive. Only read:
-/// taking the lock, even briefly, could make a Dew that's starting think another copy has it.
-@MainActor func runningPID() -> pid_t? {
-  guard let text = try? String(contentsOf: profile.appendingPathComponent("Dew.lock"), encoding: .utf8),
-        let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 else { return nil }
-  guard kill(pid, 0) == 0 || errno == EPERM else { return nil }
-  // A reused pid: the lock is only still held while that process is a Dew.
-  guard let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier?.hasPrefix(DewWire.productionBundleIdentifier) == true
-  else { return nil }
-  return pid
-}
-
-// MARK: Socket
-
-@MainActor func connectSocket() -> Int32? {
-  let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-  guard fd >= 0 else { return nil }
-  guard DewWire.withAddress(of: socketPath, { connect(fd, $0, $1) }) == 0 else { close(fd); return nil }
-  var noSigPipe: Int32 = 1
-  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-  return fd
-}
-
-@MainActor func send(_ request: DewRequest, over fd: Int32) -> DewResponse {
-  var data = (try? JSONEncoder().encode(request)) ?? Data()
-  data.append(0x0A)
-  let written = data.withUnsafeBytes { buffer -> Bool in
-    var offset = 0
-    while offset < buffer.count {
-      let n = write(fd, buffer.baseAddress! + offset, buffer.count - offset)
-      if n <= 0 { return false }
-      offset += n
-    }
-    return true
+let target: DewTarget = {
+  var target = DewTarget(appURL: appURL, bundleID: bundleID, profile: profile, usesDefaultProfile: usesDefaultProfile, noLaunch: noLaunch)
+  if let cliExtras {
+    target.switchPlace = cliExtras.switchPlace
+    target.allowed = cliExtras.allowed
   }
-  guard written else { fail("couldn't send the command to Dew (\(String(cString: strerror(errno))))") }
-  // Zero in both means no timeout at all.
-  let whole = timeout.rounded(.down)
-  var tv = timeval(tv_sec: Int(whole), tv_usec: max(Int32((timeout - whole) * 1_000_000), whole == 0 ? 1000 : 0))
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-  var received = Data()
-  var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-  while true {
-    let n = read(fd, &buffer, buffer.count)
-    if n > 0 {
-      received.append(contentsOf: buffer[0..<n])
-      // Output while the command runs (`DewStream`) is printed as it comes; the answer is the last line.
-      while let newline = received.firstIndex(of: 0x0A), let line = try? JSONDecoder().decode(DewStream.self, from: received[..<newline]) {
-        if !line.stream.isEmpty {
-          FileHandle.standardOutput.write(Data((line.stream.hasSuffix("\n") ? line.stream : line.stream + "\n").utf8))
-        }
-        received.removeSubrange(...newline)
-      }
-      continue
-    }
-    if n == 0 { break }
-    if errno == EINTR { continue }
-    if errno == EAGAIN || errno == EWOULDBLOCK { fail("Dew didn't answer within \(timeout) s (--timeout)") }
-    fail("lost the connection to Dew (\(String(cString: strerror(errno))))")
-  }
-  guard let response = try? JSONDecoder().decode(DewResponse.self, from: received) else {
-    fail("Dew closed the connection without an answer")
-  }
-  return response
-}
+  return target
+}()
+let socketPath = target.socketPath
 
-// MARK: Starting Dew
-
-@MainActor func launch(foreground: Bool) {
-  guard let appURL else { fail("couldn't find Dew.app; pass --app /path/to/Dew.app") }
-  var arguments = ["open"]
-  if !foreground { arguments.append("-g") }
-  if !usesDefaultProfile { arguments.append("-n") }
-  arguments += ["-a", appURL.path, "--args"]
-  if !foreground { arguments.append("--background") }
-  if !usesDefaultProfile {
-    try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
-    arguments += ["--user-data-dir=\(profile.path)", "--settings-in-profile"]
-  }
-  let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-  process.arguments = arguments
-  do { try process.run() } catch { fail("couldn't start Dew: \(error.localizedDescription)") }
-  process.waitUntilExit()
-  guard process.terminationStatus == 0 else { fail("couldn't start Dew (open exited \(process.terminationStatus))") }
-}
-
-let controlIsOffMessage = """
-  Dew doesn't take commands from the command line yet. Open Dew and turn on Settings › Advanced › \
-  "Control Dew from the command line", then try again.
-  """
-
-/// The profile's saved switch says no: there's no use starting Dew or waiting for it. Read, not asked of the app, so
-/// this works with Dew closed. Another profile's settings are readable only when kept in its folder
-/// (`--settings-in-profile`); unknown doesn't count as off.
-@MainActor func commandLineControlIsOff() -> Bool {
-  guard appURL != nil else { return false }
-  if usesDefaultProfile {
-    let stored = CFPreferencesCopyAppValue(DewWire.commandLineControlKey as CFString, bundleID as CFString) as? Bool
-    return !DewWire.commandLineControlIsOn(stored: stored, bundleIdentifier: bundleID)
-  }
-  guard let data = try? Data(contentsOf: profile.appendingPathComponent("settings.plist")),
-        let settings = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return false }
-  return settings[DewWire.commandLineControlKey] as? Bool == false
-}
-
-/// Connects, starting Dew first when allowed; waits for it to listen.
-@MainActor func connectOrLaunch(justLaunched: Bool = false) -> Int32 {
-  if let fd = connectSocket() { return fd }
-  if commandLineControlIsOff() { fail(controlIsOffMessage, code: 4) }
-  let pid = runningPID()
-  var launched = justLaunched
-  if pid == nil && !launched {
-    guard !noLaunch else { fail("Dew isn't running on \(profile.path) (--no-launch)", code: 3) }
-    guard usesDefaultProfile else {
-      fail("no Dew is running on \(profile.path). Start it (scripts/dev-app.sh for a dev instance, or dew launch --profile …)", code: 3)
-    }
-    launch(foreground: false)
-    launched = true
-  }
-  // A Dew that is starting gets time to listen. After that the switch may be off (its saved value can't always be read,
-  // or was changed just now), but that's not certain, so the message doesn't say it is.
-  let upFor = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.launchDate }.map { Date().timeIntervalSince($0) } ?? 0
-  let grace: TimeInterval = launched ? 45 : max(0, 15 - upFor)
-  let started = Date()
-  while Date().timeIntervalSince(started) < grace + 0.5 {
-    if let fd = connectSocket() { return fd }
-    usleep(100_000)
-  }
-  if launched && runningPID() == nil { fail("Dew didn't start (\(appURL?.path ?? "no app"))", code: 3) }
-  fail("""
-    Dew is running but isn't taking commands at \(socketPath). Check that Settings › Advanced › \
-    "Control Dew from the command line" is on, then try again.
-    """, code: 4)
+/// The tool's own failures print and exit with their status.
+@MainActor func attempt<Value>(_ body: () throws -> Value) -> Value {
+  do { return try body() } catch let failure as DewTarget.Failure { fail(failure.message, code: failure.code) } catch { fail("\(error)") }
 }
 
 // MARK: Local commands
@@ -285,7 +165,7 @@ let controlIsOffMessage = """
     print("\(directory.path) isn't on your PATH yet. Add this to your shell profile, then open a new terminal:")
     print("  \(DewInstaller.pathLine(for: directory))")
   }
-  if commandLineControlIsOff() { print("Next: open Dew and turn on Settings › Advanced › \"Control Dew from the command line\".") }
+  if target.commandLineControlIsOff() { print("Next: open Dew and turn on Settings › Advanced › \"Control Dew from the command line\".") }
   exit(0)
 }
 
@@ -302,16 +182,16 @@ case "where":
   print("app      \(appURL?.path ?? "not found")")
   print("profile  \(profile.path)")
   print("socket   \(socketPath)")
-  print("running  \(runningPID().map { "yes (pid \($0))" } ?? "no")")
+  print("running  \(target.runningPID().map { "yes (pid \($0))" } ?? "no")")
   exit(0)
 case "launch":
-  if let fd = connectSocket() { close(fd); print("Dew is already running."); exit(0) }
-  let wasRunning = runningPID() != nil
+  if let fd = target.connectSocket() { close(fd); print("Dew is already running."); exit(0) }
+  let wasRunning = target.runningPID() != nil
   // With the switch off, Dew comes to the front: that's where it gets turned on.
-  let isOff = commandLineControlIsOff()
-  if !wasRunning { launch(foreground: isOff || commandArgs.contains("--foreground")) }
-  if isOff { fail(controlIsOffMessage, code: 4) }
-  close(connectOrLaunch(justLaunched: !wasRunning))
+  let isOff = target.commandLineControlIsOff()
+  if !wasRunning { attempt { try target.launch(foreground: isOff || commandArgs.contains("--foreground")) } }
+  if isOff { fail(target.controlIsOffMessage, code: 4) }
+  close(attempt { try target.connectOrLaunch(justLaunched: !wasRunning) })
   print("Dew is running.")
   exit(0)
 default:
@@ -322,9 +202,9 @@ default:
 // tool's own usage says where to start.
 let options = commandArgs.prefix { $0 != "--" }
 if commandArgs.first == "help" || options.contains("--help") {
-  guard let fd = connectSocket() else {
+  guard let fd = target.connectSocket() else {
     print(usage)
-    print(runningPID() == nil ? "\n  Dew isn't running, so that's the short list: `dew launch`, then `dew help`."
+    print(target.runningPID() == nil ? "\n  Dew isn't running, so that's the short list: `dew launch`, then `dew help`."
           : "\n  Dew isn't taking commands, so that's the short list: turn on Settings › Advanced › \"Control Dew from the command line\".")
     exit(0)
   }
@@ -359,8 +239,13 @@ if commandArgs.first == "batch", !options.contains("--help") {
   }
 }
 
-let fd = connectOrLaunch()
-let response = send(DewRequest(argv: commandArgs, cwd: FileManager.default.currentDirectoryPath, json: json, timeout: timeout), over: fd)
+let fd = attempt { try target.connectOrLaunch() }
+let response = attempt { try target.send(DewRequest.fromTool(commandArgs, cwd: FileManager.default.currentDirectoryPath, json: json, timeout: timeout), over: fd, timeout: timeout) { line in
+  switch line {
+  case .notice(let text): FileHandle.standardError.write(Data(("dew: " + text + "\n").utf8))
+  case .stream(let text): FileHandle.standardOutput.write(Data((text.hasSuffix("\n") ? text : text + "\n").utf8))
+  }
+} }
 close(fd)
 if !response.stdout.isEmpty {
   FileHandle.standardOutput.write(Data((response.stdout.hasSuffix("\n") ? response.stdout : response.stdout + "\n").utf8))

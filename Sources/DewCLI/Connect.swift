@@ -10,9 +10,9 @@ func connectInTerminal() -> Bool {
         !flags.contains(where: { ["--yes", "--dry-run", "--help", "-h"].contains($0) }) else { return false }
   let cwd = FileManager.default.currentDirectoryPath
   func ask(_ argv: [String], json: Bool) -> DewResponse {
-    let fd = connectOrLaunch()
+    let fd = attempt { try target.connectOrLaunch() }
     defer { close(fd) }
-    return send(DewRequest(argv: argv, cwd: cwd, json: json), over: fd)
+    return attempt { try target.send(DewRequest.fromTool(argv, cwd: cwd, json: json), over: fd, timeout: timeout) }
   }
   let planned = ask(commandArgs + ["--dry-run"], json: true)
   guard planned.exitCode == 0, let data = try? JSONSerialization.jsonObject(with: Data(planned.stdout.utf8)) as? [String: Any] else {
