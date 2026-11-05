@@ -409,6 +409,18 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(try! JSONDecoder().decode([AgentGrant].self, from: saved), store.grants, "kept with its title")
   }
 
+  /// A workspace's "Don't allow", then every site allowed: the later answer wins, as it does for a site's.
+  func testAnEverySiteAllowTakesBackAWorkspacesDontAllow() {
+    let store = makeStore()
+    let site = AgentGrant.workspace(UUID())
+    store.record(AgentGrant(agentKey: "claude-code", agentName: "Claude Code", site: site, scope: .session(claude.session), allowed: false,
+                            kind: .workspace, title: "fix login"), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: site, kind: .workspace), .denied)
+    store.record(grant(.session(claude.session), everySite: true), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: site, kind: .workspace), .allowed)
+    XCTAssertFalse(store.grants.contains { $0.kind == .workspace }, "the no is gone")
+  }
+
   func testEverySiteForThisSessionEndsWithTheProcess() {
     var running: Set<AgentSession> = [claude.session]
     let store = makeStore(alive: { running.contains($0) })

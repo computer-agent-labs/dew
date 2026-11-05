@@ -182,12 +182,12 @@ public final class AgentGrantStore {
   }
 
   /// Records the person's latest answer for this agent, site and session: it replaces what they said before (an earlier
-  /// "Don't allow", a late "Allow once"). An allow on every site also takes back the agent's "Don't allow"s it covers:
-  /// this session's, or every session's for an "Always".
+  /// "Don't allow", a late "Allow once"). An allow on every site also takes back the agent's "Don't allow"s it covers
+  /// (sites' and workspaces'): this session's, or every session's for an "Always".
   public func record(_ grant: AgentGrant, session: AgentSession) {
     grants.removeAll { $0.agentKey == grant.agentKey && $0.target == grant.target && ($0.session == nil || $0.session == session) }
     if grant.everySite {
-      grants.removeAll { $0.agentKey == grant.agentKey && $0.kind == .control && !$0.allowed && (grant.session == nil || $0.session == session) }
+      grants.removeAll { $0.agentKey == grant.agentKey && $0.kind != .tools && !$0.allowed && (grant.session == nil || $0.session == session) }
     }
     grants.append(grant)
     save()
