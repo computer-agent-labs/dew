@@ -270,7 +270,8 @@ final class AgentPresence {
   /// The person's Stop: the caller's next commands are refused (exit 10) until they resume it, what it's running now is
   /// cancelled (with a script it's running in a page, `DewCommands.run(as:)`), and its open questions are taken back;
   /// the same for the keys linked to it (`related`).
-  /// Told about each Stop (by owner: Dew Agent's chat, which ends its runs: `DewAgentChatController.installStop`).
+  /// Told about each Stop (by owner: Dew Agent's chat, which ends its runs: `DewAgentChatController.installStop`; `AgentRuns`,
+  /// whose run of an agent Dew started stops with its session).
   var stopObservers: [String: @MainActor (AgentCallerKey) -> Void] = [:]
 
   func stop(_ key: AgentCallerKey) {

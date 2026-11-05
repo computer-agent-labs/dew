@@ -33,7 +33,8 @@ final class SideViewTypeTests: ShellTestCase {
   func testAllCasesOrderMatchesOldApp() {
     XCTAssertEqual(
       SideViewType.allCases,
-      [.home, .sideWebView, .assistant, .cheatSheet, .extensions, .downloadManager]
+      [.home, .sideWebView, .assistant, .cheatSheet, .extensions, .downloadManager, .agents],
+      "the older ones, then the newer ones"
     )
   }
 

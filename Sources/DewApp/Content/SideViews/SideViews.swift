@@ -32,6 +32,9 @@ struct SplitScreenHomeView: View {
       actionRow(icon: "ellipses.bubble.fill", title: "Ask Dew", shortcuts: app.keycaps(.toggleAssistant), id: "sideView.home.askDew") {
         show(.assistant)
       }
+      actionRow(icon: "terminal.fill", title: "Agents", shortcuts: app.keycaps(.toggleAgents), id: "sideView.home.agents") {
+        show(.agents)
+      }
       actionRow(icon: "puzzlepiece.extension.fill", title: "Extensions", shortcuts: app.keycaps(.toggleExtensionsManager), id: "sideView.home.extensions") {
         show(.extensions)
       }

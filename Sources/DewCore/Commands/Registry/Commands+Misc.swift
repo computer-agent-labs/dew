@@ -104,6 +104,11 @@ extension Commands {
                    category: .advanced, priority: .low)
       }) { inv in inv.context.toggleSideView(.downloadManager) },
 
+      CommandDefinition(.toggleAgents, row: { env in
+        CommandRow(title: env.context.chrome.sideView == .agents ? "Hide agents" : "Show agents", icon: .symbol("terminal.fill"),
+                   category: .advanced, keywords: "claude code codex gemini grok cursor opencode coding agent", priority: .low)
+      }) { inv in inv.context.toggleSideView(.agents) },
+
       CommandDefinition(.clearAllCookies, fixedRow: {
         CommandRow(title: "Clear all cookies", icon: .symbol("trash.circle.fill"), category: .advanced, keywords: "reset", priority: .low)
       }) { inv in

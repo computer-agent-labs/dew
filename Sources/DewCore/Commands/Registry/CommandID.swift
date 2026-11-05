@@ -196,6 +196,7 @@ public extension CommandID {
   static let hindsightForgetToday: CommandID = "hindsightForgetToday"
   static let hindsightExport: CommandID = "hindsightExport"
   static let toggleDownloadsManager: CommandID = "toggleDownloadsManager"
+  static let toggleAgents: CommandID = "toggleAgents"
   static let clearAllCookies: CommandID = "clearAllCookies"
   static let checkForUpdates: CommandID = "checkForUpdates"
   static let mutePages: CommandID = "mutePages"

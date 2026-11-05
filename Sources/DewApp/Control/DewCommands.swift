@@ -115,7 +115,8 @@ final class DewCommands {
 
   func handle(_ request: DewRequest, caller: AgentIdentity, stream: @escaping @Sendable (String) -> Void,
               notice: @escaping @Sendable (String) -> Void) async -> DewResponse {
-    await Self.$caller.withValue(caller) {
+    let caller = AppExtras.commandLine?.identity(for: caller) ?? caller
+    return await Self.$caller.withValue(caller) {
       await Self.$stream.withValue(stream) {
         await Self.$notice.withValue(notice) {
           if let refused = await admitWhileOff(request, caller: caller, notice: notice) { return refused }

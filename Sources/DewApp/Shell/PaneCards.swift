@@ -624,6 +624,8 @@ struct SidePaneCard: View {
       ZStack {
         switch app.rightPanel.sideViewType {
         case .downloadManager: DownloadsSideView()
+        // The agents' side view is the private side's: without it, nothing shows here.
+        case .agents: EmptyView()
         case .extensions: ExtensionsSideSlot(showsPopup: false)
         case .modal(.extensionPopup): ExtensionsSideSlot(showsPopup: true)
         case .modal(.extensionSidePanel(let id)):
