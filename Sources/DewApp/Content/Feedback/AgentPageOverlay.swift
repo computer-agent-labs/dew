@@ -3,15 +3,14 @@ import DewCore
 import SwiftUI
 
 /// What a page shows of the agent driving it, over the page in its pane:
-/// - while a `dew` command acts on it (and `AgentPresence.linger` after), a glow along the page's edge in the session's
-///   colour, and a label with the session or agent and Stop: on the card's top edge in its title row's empty part
-///   (`AgentEdgeLabels`), or here at the page's top left where there's no frame or room for it (a);
+/// - while a `dew` command acts on it (and `AgentPresence.linger` after), a label with the session or agent and Stop: on
+///   the card's top edge (`AgentEdgeLabels`), or here at the page's top left where there's no frame
+///   above the card. The glow round the card is drawn over the top bar (`AgentEdgeGlows`);
 /// - a question an agent put to the person (`dew ask-human`), as a banner at the page's top with Done and Can't (and a
 ///   reply field when the agent asked for one). Nothing here takes the focus or brings Dew forward.
 /// Self-contained: the pane only places it (`PaneContent`).
 struct AgentPageOverlay: View {
   let tab: BrowserTab
-  var cornerRadius: CGFloat = 0
   var topInset: CGFloat = 0
   /// The label is on the card's edge (`AgentEdgeLabels`): only the glow here.
   var labelOnEdge = false
@@ -25,9 +24,6 @@ struct AgentPageOverlay: View {
       // A question makes the page the person's: the banner alone, no "agent at work" marker beside it.
       if let mark, question == nil, presence.markersHidden == 0 {
         let colour = mark.colour.map { Color(nsColor: $0.color) } ?? palette.accent
-        AgentEdgeGlow(colour: colour, cornerRadius: cornerRadius)
-          .e2eFrame("agent.glow.\(tab.id.uuidString)")
-          .transition(.opacity)
         if !labelOnEdge {
           AgentMarkerLabel(tab: tab, mark: mark, colour: colour)
             .e2eFrame("agent.marker.page.\(tab.id.uuidString)")
@@ -51,7 +47,40 @@ struct AgentPageOverlay: View {
   }
 }
 
-/// The glow along the page's edge: a crisp 2 pt line in the colour with a soft light inside it, breathing slowly so it
+/// The glow round each page card an agent is acting on (main and side), top bar included: drawn in the chrome layer,
+/// over the top bar, which would otherwise hide its top edge; it takes no clicks. Not while a question is open on the
+/// page or the person has it (paused): the page is theirs then. Not behind a Peek (as the labels).
+struct AgentEdgeGlows: View {
+  let geometry: ShellGeometry
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      if !ModalLayer.peekShown(app) {
+        glow(for: app.displayedPrimaryTab, card: geometry.mainCard)
+        if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side) }
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .allowsHitTesting(false)
+  }
+
+  @ViewBuilder
+  private func glow(for tab: BrowserTab?, card: CGRect) -> some View {
+    let presence = AgentPresence.shared
+    if let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil, presence.pauses[tab.id] == nil,
+       presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow {
+      AgentEdgeGlow(colour: mark.colour.map { Color(nsColor: $0.color) } ?? palette.accent, cornerRadius: geometry.cornerRadius)
+        .frame(width: card.width, height: card.height)
+        .e2eFrame("agent.glow.\(tab.id.uuidString)")
+        .position(x: card.midX, y: card.midY)
+        .transition(.opacity)
+    }
+  }
+}
+
+/// The glow along a card's edge: a crisp 2 pt line in the colour with a soft light inside it, breathing slowly so it
 /// reads as "something is happening" without pulling the eye.
 private struct AgentEdgeGlow: View {
   let colour: Color
@@ -78,8 +107,10 @@ private struct AgentEdgeGlow: View {
 /// The marker's label on each page card's top edge, half on the frame and half on the card, in the empty part of the
 /// card's title row (between its left-hand controls and the title: `AgentPresence.titleGaps`), so it covers neither the
 /// page nor the row's title and buttons (2026-11-04). Drawn over the top bar, where the row's own
-/// layer would take its clicks. Short of room it's the dot and Stop; short of that, or with no frame or title row above
-/// the card (full screen, focus mode), the label is on the page instead (`AgentPageOverlay`).
+/// layer would take its clicks. Short of room it's the dot and Stop; short of that (a narrow side card), at the card's
+/// left end of the edge, above the row's buttons (its lower half is the row's empty top, clear of them), never over the
+/// page's content. Only with no frame or title row above the card (full screen, focus mode) is the label on the page
+/// (`AgentPageOverlay`).
 struct AgentEdgeLabels: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
@@ -104,6 +135,7 @@ struct AgentEdgeLabels: View {
       ViewThatFits(in: .horizontal) {
         AgentMarkerLabel(tab: tab, mark: mark, colour: colour, dense: true)
         AgentMarkerLabel(tab: tab, mark: mark, colour: colour, showsName: false, dense: true)
+        AgentMarkerLabel(tab: tab, mark: mark, colour: colour, showsName: false, showsPaused: false, dense: true)
       }
       .frame(maxWidth: room.upperBound - room.lowerBound, alignment: .leading)
       .e2eFrame("agent.marker.edge.\(tab.id.uuidString)")
@@ -123,34 +155,55 @@ enum AgentEdgeLabel {
   static func top(of card: CGRect) -> CGFloat { max(1, card.minY - height / 2) }
   /// The dot and Stop alone.
   static let compactWidth: CGFloat = 62
+  /// Paused: the sign, Resume agent and Stop.
+  static let pausedCompactWidth: CGFloat = 150
   /// E2E diagnostics: what `room` was last given, per page.
   @MainActor static var lastCheck: [UUID: String] = [:]
 
-  /// The part of the card's top edge (window x) the label may use, or nil: no title row (`band` 0), no frame above the
-  /// card, or not even room for the dot and Stop.
+  /// The part of the card's top edge (window x) the label may use, or nil: no title row (`band` 0) or no frame above the
+  /// card. The title row's empty part when it has room for the dot and Stop, else the edge's left end.
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat) -> ClosedRange<CGFloat>? {
     if E2EViewFrames.enabled { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
-    guard band > 0, card.minY >= leastMargin, let gap = AgentPresence.shared.titleGaps[tabID] else { return nil }
-    let lower = max(gap.lowerBound, card.minX + 8) + 4
-    let upper = min(gap.upperBound, card.maxX) - 10
+    guard band > 0, card.minY >= leastMargin else { return nil }
+    let least = AgentPresence.shared.pauses[tabID] == nil ? compactWidth : pausedCompactWidth
+    if let gap = AgentPresence.shared.titleGaps[tabID] {
+      let lower = max(gap.lowerBound, card.minX + 8) + 4
+      let upper = min(gap.upperBound, card.maxX) - 10
+      if upper - lower >= least { return lower...upper }
+    }
+    // Up to where the title starts, clear of it.
+    let lower = card.minX + 12
+    let upper = min(card.maxX - 12, (AgentPresence.shared.titleGaps[tabID]?.upperBound).map { $0 - 6 } ?? lower + leftEndWidth)
     guard upper - lower >= compactWidth else { return nil }
     return lower...upper
   }
+
+  /// How much of the edge's left end the label may take when the title row has no room and its title isn't measured.
+  static let leftEndWidth: CGFloat = 220
 }
 
 /// "● fix login · Claude Code | Stop": on the card's edge (`dense`, `AgentEdgeLabels`), or at the page's top left.
-/// Without `showsName`, the dot and Stop.
+/// Without `showsName`, the dot and Stop. While the person has the page (paused): a pause sign for the dot, and
+/// "Paused" and Resume agent after Stop, so Stop stays where it was (without `showsPaused`, Resume agent alone after it).
 struct AgentMarkerLabel: View {
   let tab: BrowserTab
   let mark: AgentPresence.PageMark
   let colour: Color
   var showsName = true
+  var showsPaused = true
   var dense = false
   @Environment(Palette.self) private var palette
 
+  private var paused: Bool { AgentPresence.shared.pauses[tab.id] != nil }
+
   var body: some View {
     HStack(spacing: dense ? 6 : 7) {
-      Circle().fill(colour).frame(width: 7, height: 7).allowsHitTesting(false)
+      if paused {
+        Image(systemName: "pause.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(colour).frame(width: 7, height: 7)
+          .allowsHitTesting(false)
+      } else {
+        Circle().fill(colour).frame(width: 7, height: 7).allowsHitTesting(false)
+      }
       if showsName {
         Text(mark.label)
           .font(.system(size: dense ? 11 : 11.5, weight: .semibold))
@@ -159,7 +212,7 @@ struct AgentMarkerLabel: View {
           .fixedSize()
           .allowsHitTesting(false)
       }
-      Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: dense ? 10 : 12).allowsHitTesting(false)
+      divider
       Button { AgentPresence.shared.stop(mark.key) } label: {
         Text("Stop")
           .font(.system(size: dense ? 11 : 11.5, weight: .semibold))
@@ -171,6 +224,29 @@ struct AgentMarkerLabel: View {
       .help("Stop \(mark.label): its next commands are refused until you resume it")
       .accessibilityIdentifier("agent.marker.stop")
       .e2eFrame("agent.marker.stop.\(tab.id.uuidString)")
+      if paused { divider }
+      if paused, showsPaused {
+        Text("Paused")
+          .font(.system(size: dense ? 11 : 11.5, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .fixedSize()
+          .allowsHitTesting(false)
+          .accessibilityIdentifier("agent.marker.paused")
+      }
+      if paused {
+        Button { AgentPresence.shared.resumePage(tab.id) } label: {
+          Text("Resume agent")
+            .font(.system(size: dense ? 11 : 11.5, weight: .semibold))
+            .foregroundStyle(colour)
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dewPointerStyle(.link)
+        .help("Hand this page back to \(mark.label): its next step goes ahead")
+        .accessibilityIdentifier("agent.marker.resume")
+        .e2eFrame("agent.marker.resume.\(tab.id.uuidString)")
+      }
     }
     .padding(.horizontal, dense ? 9 : 10)
     .padding(.vertical, dense ? 3 : 5)
@@ -180,10 +256,14 @@ struct AgentMarkerLabel: View {
       Capsule().fill(palette.background)
         .overlay(Capsule().strokeBorder(colour.opacity(0.7), lineWidth: 1))
         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        .allowsHitTesting(false)  // only Stop takes clicks: the rest lets them through to what's under it
+        .allowsHitTesting(false)  // only Stop and Resume agent take clicks: the rest lets them through to what's under it
     }
     .accessibilityIdentifier("agent.marker")
     .e2eFrame("agent.marker.\(tab.id.uuidString)")
+  }
+
+  private var divider: some View {
+    Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: dense ? 10 : 12).allowsHitTesting(false)
   }
 }
 

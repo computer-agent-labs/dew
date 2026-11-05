@@ -795,6 +795,10 @@ final class UISuites: E2ESuiteProvider {
       // Drop-down lists in the page, a page's own tools (UIDewAgentPageTests.swift)
       addDewAgentPageTests(s)
 
+      // The agent's pointer, and the person taking a page over (UIAgentCursorTests.swift), and what agents point out
+      // (UIAgentPointTests.swift)
+      addAgentCursorTests(s)
+
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
 

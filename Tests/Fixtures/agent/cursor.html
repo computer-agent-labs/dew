@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>Agent pointer</title>
+<style>
+  body { margin: 0; font: 15px system-ui; background: #fff; height: 2400px; }
+  button, input, select { position: absolute; font: 15px system-ui; }
+  #top { left: 40px; top: 40px; width: 140px; height: 36px; }
+  #second { left: 40px; top: 100px; width: 140px; height: 36px; }
+  #field { left: 40px; top: 160px; width: 200px; height: 28px; }
+  #size { left: 40px; top: 210px; width: 160px; height: 28px; }
+  #far { left: 60px; top: 1800px; width: 160px; height: 40px; }
+  iframe { position: absolute; border: 0; background: #f4f4f6; }
+  #same { left: 320px; top: 40px; width: 300px; height: 120px; }
+  #other { left: 320px; top: 190px; width: 300px; height: 120px; }
+</style>
+<button id="top">First</button>
+<button id="second">Second</button>
+<input id="field" aria-label="Field">
+<select id="size"><option>Small</option><option>Medium</option><option>Large</option></select>
+<button id="far">Far down</button>
+<iframe id="same" srcdoc="<style>body{margin:0}button{position:absolute;left:30px;top:24px;width:120px;height:32px}</style><button id=inner onclick=parent.__clicks.push('inner')>Inside</button>"></iframe>
+<iframe id="other" title="Another site"></iframe>
+<script>
+  window.__clicks = [];
+  for (const b of document.querySelectorAll('body > button')) b.addEventListener('click', () => __clicks.push(b.id));
+  // Another site: the fixture server is 127.0.0.1, this frame localhost.
+  document.getElementById('other').src = 'http://localhost:' + location.port + '/agent/cursor-frame.html';
+</script>

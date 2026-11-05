@@ -489,9 +489,13 @@ struct PaneContent: View {
           if tab.liveState.isFinding {
             FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
           }
-          // An agent acting on the page, or asking the person something on it (`dew`).
-          // Over the whole card, band included: the glow runs round the card's edge.
-          AgentPageOverlay(tab: tab, cornerRadius: cornerRadius, topInset: topInset, labelOnEdge: agentLabelOnEdge)
+          // The agent's pointer and the box round what it's about to act on, over the page view's frame (not in the page).
+          AgentCursorOverlay(tab: tab)
+            .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+            .offset(x: contentFrame.minX, y: contentFrame.minY)
+          // An agent acting on the page, or asking the person something on it (`dew`):
+          // its label where the card's edge has no room, and its question. (Its glow is over the top bar: `AgentEdgeGlows`.)
+          AgentPageOverlay(tab: tab, topInset: topInset, labelOnEdge: agentLabelOnEdge)
           if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
             PageLinkPreview(link: link, page: tab.url, isPrivate: app.runtime.isPrivate(tab))
               .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))

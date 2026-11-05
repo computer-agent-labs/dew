@@ -24,8 +24,10 @@ extension DewCommands {
     guard let script = args.rest(from: 0), !script.isEmpty else { throw Failure("usage: dew js <script>  (or: echo 'script' | dew js -)", code: 2) }
     let page = try tab(args[option: "tab"])
     try await requireAgentAccess(to: page)
+    // A script can change the page as much as a click: it waits for a page the person has, as input does.
+    let waited = try await waitForPerson(page)
     let browser = try await browser(page)
-    return try await answering(page, midway: "a dialog opened while the script was running, so it may have done part of its work") { [self] in
+    return Self.noting(waited: waited, try await answering(page, midway: "a dialog opened while the script was running, so it may have done part of its work") { [self] in
       let result: Any?
       do {
         result = try await evaluate(browser, script)
@@ -37,7 +39,7 @@ extension DewCommands {
       case let text as String: return Output(text, data: text)
       default: return Output(Self.json(result!), data: result!)
       }
-    }
+    })
   }
 
   /// What can be clicked or typed into (on screen, or everywhere with `all`), with the refs `dew snapshot` gives them:
@@ -338,11 +340,20 @@ extension DewCommands {
 
   /// What click, type and key share: the page awake, what stops them (`answering`), `--wait` and `--settled` after. The
   /// settle watch starts just before the first event (`send`), so it sees the requests the input starts, and a target that's
-  /// refused never starts one; whatever fails after that ends it.
+  /// refused never starts one; whatever fails after that ends it. First, a page the person has taken over is waited for
+  /// (`waitForPerson`), and while the input runs the page is watched for their use (`acting`).
   func pageInput(_ args: DewArguments, _ send: @escaping @MainActor (any BrowserHandle, TabSummary, InputProgress) async throws -> Output) async throws -> Output {
     let page = try tab(args[option: "tab"])
     try await requireAgentAccess(to: page)
+    let waited = try await waitForPerson(page)
     let browser = try await browser(page)
+    return Self.noting(waited: waited, try await acting(on: page, browser) {
+      try await sendInput(args, page, browser, send)
+    })
+  }
+
+  private func sendInput(_ args: DewArguments, _ page: TabSummary, _ browser: any BrowserHandle,
+                         _ send: @escaping @MainActor (any BrowserHandle, TabSummary, InputProgress) async throws -> Output) async throws -> Output {
     let wait = try inputWait(args, page)
     let began = Date()
     let settles = args.has("settled")
@@ -407,6 +418,7 @@ extension DewCommands {
         output.text += "\nits list is open in the page: dew select \(target) <option>, or dew key down / enter, picks one (a click on a row of it doesn't)"
         output.data = ["x": point.x, "y": point.y, "target": point.label, "list": list.data]
       }
+      await showTarget(.click, at: point, in: browser, page: page)
       let button = args.has("right") ? "right" : "left"
       let count = args.has("double") ? 2 : 1
       let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": button, "pointerType": "mouse"]
@@ -466,10 +478,14 @@ extension DewCommands {
                  list: String(select.getAttribute('aria-label') || (select.labels && select.labels[0] && select.labels[0].innerText) || select.name || select.id || 'the list').trim().slice(0, 60) };
       })()
       """
+    // `dew select`: the list is shown before it's picked from. An option clicked is only known to be one after.
+    let list = "(() => { const el = \(find); return el && el.closest ? el.closest('select') || el : el; })()"
+    if option != nil { await showTarget(.select, find: list, in: browser, page: page) }
     try await startSettleWatch(progress)
     // Not counted as sent before: a page that doesn't answer still gets `answering`'s limit.
     guard let result = try await evaluate(browser, script) as? [String: Any] else { return nil }
     progress.started = true
+    if option == nil, result["error"] == nil { await showTarget(.select, find: list, in: browser, page: page) }
     switch result["error"] as? String {
     case "missing": throw Failure("nothing on the page matches \(target)")
     case "not a list": throw Failure("\(target) isn't a drop-down list (<select>)")
@@ -630,9 +646,12 @@ extension DewCommands {
     return try await pageInput(args) { [self] browser, page, progress in
       if let into = args[option: "into"] {
         let point = try await point(of: into, in: browser, page: page)
+        await showTarget(.type, at: point, in: browser, page: page)
         let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": "left", "clickCount": 1]
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased"]) { $1 }, progress: progress)
+      } else {
+        await showTarget(.type, focus: true, in: browser, page: page)
       }
       if !args.has("submit") { progress.output = output }
       try await send(browser, "Input.insertText", ["text": text], progress: progress)
@@ -652,7 +671,8 @@ extension DewCommands {
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }
     let names = shortcuts.map(\.dewDescription)
     let output = Output("pressed \(names.joined(separator: " ")) in the page", data: ["keys": names])
-    return try await pageInput(args) { [self] browser, _, progress in
+    return try await pageInput(args) { [self] browser, page, progress in
+      await showTarget(.keys, focus: true, in: browser, page: page)
       for (index, shortcut) in shortcuts.enumerated() {
         if index == shortcuts.count - 1 { progress.output = output }
         try await sendKey(shortcut, to: browser, progress: progress)
@@ -712,7 +732,12 @@ extension DewCommands {
   func scroll(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
     try await requireAgentAccess(to: page)
+    let waited = try await waitForPerson(page)
     let browser = try await browser(page)
+    return Self.noting(waited: waited, try await acting(on: page, browser) { try await scroll(args, page, browser) })
+  }
+
+  private func scroll(_ args: DewArguments, _ page: TabSummary, _ browser: any BrowserHandle) async throws -> Output {
     let amount = args.positionals.first?.lowercased() ?? "600"
     let dy: Double?
     if amount == "top" || amount == "bottom" {

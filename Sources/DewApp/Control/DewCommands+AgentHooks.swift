@@ -53,6 +53,11 @@ extension DewCommands {
       app.goToTab(tabID)
       NSApp.activate()
     }
+    // A page closed (or waiting in undo) ends what waited on it.
+    presence.pageIsOpen = { [weak delegate] tabID in
+      guard let app = delegate?.appState else { return true }
+      return app.library.tab(withID: tabID).map { !$0.liveState.pendingDeletion } ?? false
+    }
     // Not for dev instances and test runs: the menu bar is the person's screen.
     if delegate?.options.isDevOrTestLaunch == false { AgentStatusItem.shared.install() }
   }
@@ -146,6 +151,28 @@ extension DewCommands {
   /// person's pages, its copy in the agent's chat in Agents (`AgentPageCopy`).
   func ownCopy(of summary: TabSummary, at address: URL? = nil) throws -> TabSummary {
     try agents?.ownCopy(self, of: summary, at: address) ?? summary
+  }
+
+  // MARK: The person
+
+  /// Waits while the person has taken over `page` (nil: they hadn't).
+  func waitForPerson(_ page: TabSummary) async throws -> TimeInterval? { try await agentWaitForPerson(page) }
+  func waitForPerson(at point: NSPoint, in window: NSWindow) async throws -> TimeInterval? {
+    try await agentWaitForPerson(at: point, in: window)
+  }
+  func waitForPersonOnPageInFront() async throws -> TimeInterval? { try await agentWaitForPersonOnPageInFront() }
+
+  /// `output`, saying how long it waited for the person.
+  static func noting(waited: TimeInterval?, _ output: Output) -> Output { agentNoting(waited: waited, output) }
+
+  func acting<T>(on page: TabSummary, _ browser: any BrowserHandle, _ body: () async throws -> T) async rethrows -> T {
+    try await agentActing(on: page, browser, body)
+  }
+
+  /// Shows where the agent's input goes on the page (its pointer).
+  func showTarget(_ kind: AgentCursorKind, at point: (x: Double, y: Double, label: String)? = nil, find: String? = nil,
+                  focus: Bool = false, in browser: any BrowserHandle, page: TabSummary) async {
+    await agentShowTarget(kind, at: point, find: find, focus: focus, in: browser, page: page)
   }
 
   // MARK: Questions to the person

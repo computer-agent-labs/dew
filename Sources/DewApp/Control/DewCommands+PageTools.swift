@@ -47,15 +47,17 @@ extension DewCommands {
     let limit = try timeout(args)
     let page = try tab(args[option: "tab"])
     try requirePageTools()
+    // A site's tool changes the page as input does: it waits for a page the person has.
+    let waited = try await waitForPerson(page)
     let browser = try await browser(page)
     let progress = InputProgress()
     // The page's own before a frame's of the same site (a cross-site frame's aren't listed).
     let named = { (tools: [PageTool]) in tools.first { $0.name == name && $0.inTopFrame } ?? tools.first { $0.name == name } }
-    return try await oneAtATime(page) {
+    return Self.noting(waited: waited, try await oneAtATime(page) {
       try await usingAllowedTools(page, browser, input: progress, checking: { [named($0)].compactMap { $0 } }) { [self] tools in
         try await call(named(tools), name, input, among: tools, limit: limit, page: page, browser: browser, progress: progress)
       }
-    }
+    })
   }
 
   private func call(_ found: PageTool?, _ name: String, _ input: [String: Any], among tools: [PageTool], limit: TimeInterval,

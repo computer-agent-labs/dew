@@ -68,7 +68,7 @@ final class AgentPresence {
     fileprivate let continuation: CheckedContinuation<Answer, Never>
   }
 
-  private(set) var marks: [UUID: PageMark] = [:]
+  var marks: [UUID: PageMark] = [:]
   private(set) var agents: [AgentCallerKey: Agent] = [:]
   private(set) var stopped: Set<AgentCallerKey> = []
   private(set) var questions: [UUID: Question] = [:]
@@ -80,6 +80,25 @@ final class AgentPresence {
   private(set) var titleGaps: [UUID: ClosedRange<CGFloat>] = [:]
   /// Ticks the panel's "lately" filter (`listed`) when nothing else changes.
   private(set) var clock = Date()
+
+  // MARK: The agent's pointer, and the person taking over (AgentPresence+Takeover.swift)
+
+  /// Where an agent last pointed on each page it's acting on (`AgentCursorOverlay`); `pointed` keeps it once the marker
+  /// has gone (`dew screenshot --page --cursor`).
+  var cursors: [UUID: Cursor] = [:]
+  @ObservationIgnored var pointed: [UUID: Cursor] = [:]
+  /// Pages the person has taken over, and whose turn each is after: an agent's next command there waits
+  /// (`waitWhilePaused`). Only this of `takeover`, copied when it changes, so the views don't redraw at the watch's rate.
+  var pauses: [UUID: AgentCallerKey] = [:]
+  @ObservationIgnored var takeover = AgentTakeover<AgentCallerKey>()
+  /// What each watched page's marker says, by agent, for a marker that comes back for a pause.
+  @ObservationIgnored var actors: [UUID: [AgentCallerKey: Actor]] = [:]
+  /// The views of the pages being watched, held weakly.
+  @ObservationIgnored var pageViews: [UUID: WeakView] = [:]
+  @ObservationIgnored var pauseWaiters: [UUID: [UUID: PauseWaiter]] = [:]
+  @ObservationIgnored lazy var takeoverWatch = AgentTakeoverWatch(presence: self)
+  /// Whether a page is still open (not closed, not waiting in undo): set by `DewCommands`.
+  @ObservationIgnored var pageIsOpen: (@MainActor (UUID) -> Bool)?
 
   /// What ends each running command, by caller, so Stop can end them.
   @ObservationIgnored private var stoppers: [AgentCallerKey: [UUID: @MainActor () -> Void]] = [:]
@@ -180,12 +199,19 @@ final class AgentPresence {
     mark.running = max(0, mark.running - 1)
     marks[tabID] = mark
     guard mark.running == 0 else { return }
+    removeMarkLater(tabID)
+  }
+
+  /// The page's marker goes `linger` from now, unless a command takes it up meanwhile or the page is paused (its marker
+  /// has Resume agent).
+  func removeMarkLater(_ tabID: UUID) {
     marks[tabID]?.until = Date().addingTimeInterval(Self.linger)
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(Self.linger))
       // A later command's end set a later time: its own task takes the marker away.
-      guard let self, let mark = self.marks[tabID], mark.running == 0, let due = mark.until, due <= Date() else { return }
+      guard let self, let mark = self.marks[tabID], mark.running == 0, let due = mark.until, due <= Date(), self.pauses[tabID] == nil else { return }
       self.marks[tabID] = nil
+      self.cursors[tabID] = nil
     }
   }
 
@@ -217,7 +243,8 @@ final class AgentPresence {
     let keys = related(key)
     for k in keys { for stop in (stoppers[k] ?? [:]).values { stop() } }
     for question in questions.values where keys.contains(question.key) { resolve(question.id, .withdrawn) }
-    for (tabID, mark) in marks where keys.contains(mark.key) { marks[tabID] = nil }
+    for (tabID, mark) in marks where keys.contains(mark.key) { marks[tabID] = nil; cursors[tabID] = nil }
+    stopTakeovers(of: keys, .stopped)
     if agents[key] == nil { agents[key] = Agent(key: key, label: key.description, colour: nil, lastActive: Date(), running: 0) }
     onChange?()
   }
@@ -246,6 +273,7 @@ final class AgentPresence {
       }
     }
     stopped.remove(key)
+    stopTakeovers(of: [key], .sessionEnded)
     onChange?()
   }
 
@@ -299,7 +327,6 @@ final class AgentPresence {
     }
   }
 }
-
 
 extension AgentColour {
   var color: NSColor { NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1) }

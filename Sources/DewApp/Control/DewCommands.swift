@@ -530,7 +530,7 @@ extension DewCommands {
       let page = try await dew.waitForLoad(dew.tab(args[option: "tab"]), timeout: dew.timeout(args))
       return Output("loaded: \(page.url?.absoluteString ?? "")", data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])
     },
-    Command(name: "close", usage: "close [<page>…]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try dew.close(args) },
+    Command(name: "close", usage: "close [<page>…]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try await dew.close(args) },
     Command(name: "commands", usage: "commands [<search>] [--all]",
             summary: "The command bar's commands: id, title, shortcut (--all: shortcut-only ones too).") { dew, args in try dew.listCommands(args) },
     Command(name: "run", usage: "run <command id or title>", summary: "Runs a command, as picking it in the command bar does.") { dew, args in try await dew.runCommand(args) },
@@ -591,8 +591,8 @@ extension DewCommands {
     Command(name: "network", usage: "network [--tab <page>] [--failed] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--har | --jsonl] [--bodies [--body-limit bytes]] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
             summary: "A page's requests (method, URL, status, type, size, time) written to a file in $TMPDIR/dew/ (--har: a HAR): prints its path and a summary. Cookies, credentials and tokens are left out.") { dew, args in try await dew.network(args) },
     // Screen and the app's own UI (DewCommands+Screen.swift)
-    Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full]",
-            summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it).") { dew, args in try await dew.screenshot(args) },
+    Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full] [--cursor]",
+            summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it). Neither shows the agent's pointer over the page; --cursor draws it into a page's (where it last acted).") { dew, args in try await dew.screenshot(args) },
     Command(name: "ui", usage: "ui [state | click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]",
             summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it.") { dew, args in try await dew.ui(args) },
     Command(name: "modal", usage: "modal [close]", summary: "What's open over the window (command bar, Settings, an alert), or closes it.") { dew, args in try dew.modal(args) },
@@ -855,6 +855,7 @@ extension DewCommands {
     let url = try url(from: text)
     var summary: TabSummary
     var mark = NavigationMark(url: nil)
+    var waited: TimeInterval?
     // An agent without a session navigating "the page": a page of its own, in its automatic session, not the person's.
     if args[option: "tab"] == nil { try ensureAutomaticSession() }
     let session = sessionWorkspace
@@ -872,11 +873,13 @@ extension DewCommands {
       summary = try tab(args[option: "tab"])
       // A javascript: address runs in the page that's there.
       if url.scheme?.lowercased() == "javascript" { try await requireAgentAccess(to: summary) }
+      waited = try await waitForPerson(summary)
       mark = try navigationMark(summary)
       app.navigate(tabID: summary.id, to: url)
     }
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: mark) }
-    return try await settleAfter(args, summary, began: began, Output("\(Self.shortID(summary.id)) → \(url.absoluteString)", data: ["id": summary.id.uuidString, "url": url.absoluteString]))
+    return Self.noting(waited: waited, try await settleAfter(args, summary, began: began,
+                                                             Output("\(Self.shortID(summary.id)) → \(url.absoluteString)", data: ["id": summary.id.uuidString, "url": url.absoluteString])))
   }
 
   func history(_ args: DewArguments, forward: Bool) async throws -> Output {
@@ -884,34 +887,50 @@ extension DewCommands {
     try requireBrowser()
     let app = try app
     var t = try tab(args[option: "tab"] ?? args.positionals.first)
+    let waited = try await waitForPerson(t)
     let state = try await browser(t).state
     guard forward ? state.canGoForward : state.canGoBack else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
     let mark = try navigationMark(t)
     if forward { app.goForward(t.id) } else { app.goBack(t.id) }
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
-    return try await settleAfter(args, t, began: began, Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString]))
+    return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString])))
   }
 
   func reload(_ args: DewArguments) async throws -> Output {
     let began = Date()
     try requireBrowser()
     var t = try tab(args[option: "tab"] ?? args.positionals.first)
+    let waited = try await waitForPerson(t)
     let mark = try navigationMark(t)
     try app.reload(t.id, ignoringCache: args.has("hard"))
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
-    return try await settleAfter(args, t, began: began, Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString]))
+    return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])))
   }
 
-  func close(_ args: DewArguments) throws -> Output {
+  func close(_ args: DewArguments) async throws -> Output {
     try requireBrowser()
     let app = try app
     let refs = args.positionals.isEmpty ? [args[option: "tab"] ?? "active"] : args.positionals
     // Resolved before any closes: numbers mean the list as it was.
-    let targets = try refs.map { try tab($0) }
+    let asked = try refs.map { try tab($0) }
+    // None closes under the person's hands: all wait for the pages they have, until none is theirs (one may become theirs
+    // while another is waited for). One closed meanwhile is left out.
+    var waited: TimeInterval?
+    while let paused = asked.first(where: { presence.isPaused($0.id) }) {
+      do {
+        if let w = try await waitForPerson(paused) { waited = (waited ?? 0) + w }
+      } catch where presence.pageIsOpen?(paused.id) == false {
+        continue  // closed while the person had it: left out below
+      }
+    }
+    let gone = asked.filter { app.tab($0.id) == nil || app.library.tab(withID: $0.id)?.liveState.pendingDeletion == true }
+    let targets = asked.filter { t in !gone.contains { $0.id == t.id } }
     for (i, t) in targets.enumerated() {
       app.closeTab(t.id, source: .commandLine, stackUndo: i > 0, userInitiated: true, canUndo: true)
     }
-    return Output("done with \(targets.count) page\(targets.count == 1 ? "" : "s")", data: ["ids": targets.map(\.id.uuidString)])
+    return Self.noting(waited: waited, Output("done with \(targets.count) page\(targets.count == 1 ? "" : "s")"
+                                                + (gone.isEmpty ? "" : " (\(gone.count) closed while the person had it)"),
+                                              data: ["ids": targets.map(\.id.uuidString)]))
   }
 
   // MARK: Commands
@@ -969,6 +988,8 @@ extension DewCommands {
     let id = try command(text)
     if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
     try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
+    // Many act on the page in front (reload, close, back): not while the person has it.
+    let waited = try await waitForPersonOnPageInFront()
     let before = try overlayDescriptions(app)
     // Titles change with the state ("Open split screen" / "Close split screen"): the one that was picked.
     let title = env.row(id)?.title ?? id.rawValue
@@ -976,8 +997,8 @@ extension DewCommands {
     // A command that opens something (the command bar, Rename, Settings) shows it a beat later.
     try? await Task.sleep(for: .milliseconds(120))
     let opened = try overlayDescriptions(app).filter { !before.contains($0) }
-    return Output("ran \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),
-                  data: ["command": id.rawValue, "opened": opened])
+    return Self.noting(waited: waited, Output("ran \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),
+                                              data: ["command": id.rawValue, "opened": opened]))
   }
 
   func press(_ args: DewArguments) async throws -> Output {
@@ -985,6 +1006,9 @@ extension DewCommands {
     guard let text = args.rest(from: 0), let shortcut = DewKeys.parse(text) else { throw Failure("usage: dew press <keys> (cmd+t, shift+cmd+n, D)", code: 2) }
     try requireBrowser()
     try requireNoAgentQuestion()
+    // Dew's shortcuts often act on the page in front (⌘R, ⌘W, ⌘[), and keys Dew doesn't use go to it: not while the
+    // person has it. What's in front and what the keys mean are read after.
+    let waited = try await waitForPersonOnPageInFront()
     let state = env.guaranteedMappingState(env.focusSnapshot)
     let mapping = env.shortcuts.mapping(for: state)
     let matches = mapping.pairs.filter { $0.shortcut.key == shortcut.key && $0.shortcut.modifiers.intersection(.flagsThatMatter) == shortcut.modifiers }
@@ -995,12 +1019,12 @@ extension DewCommands {
       env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character))
       try? await Task.sleep(for: .milliseconds(120))
       let opened = try overlayDescriptions(app).filter { !before.contains($0) }
-      return Output("\(shortcut.glyphDescription): \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),
-                    data: ["keys": shortcut.dewDescription, "command": match.id.rawValue, "opened": opened])
+      return Self.noting(waited: waited, Output("\(shortcut.glyphDescription): \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),
+                                                data: ["keys": shortcut.dewDescription, "command": match.id.rawValue, "opened": opened]))
     }
     // Not one of Dew's: the page gets it, as it would from the keyboard.
     let sent = try await key(args)
-    return Output("\(shortcut.glyphDescription) isn't a Dew shortcut; \(sent.text)", data: sent.data)
+    return Self.noting(waited: waited, Output("\(shortcut.glyphDescription) isn't a Dew shortcut; \(sent.text)", data: sent.data))
   }
 
   // MARK: Settings
@@ -1188,6 +1212,12 @@ extension DewCommands {
       throw Failure("dew dialog ask is for a page's permission question (\(name)); dew ask-human asks the person anything")
     }
     try refuseAnswerForAgentTool(verb, top)
+    // Answering a page's question acts on the page: it waits for a page the person has, and then the question may be
+    // theirs to have answered.
+    if verb != nil, let asker = modals.asker(of: top), let summary = app.tab(asker), try await waitForPerson(summary) != nil,
+       !modals.stack.contains(where: { $0.id == top.id }) {
+      throw Failure("the person answered it while they had the page: \(name)")
+    }
     switch verb {
     case nil:
       var data: [String: Any] = ["question": name, "count": open.count, "questions": open.map(questionData)]

@@ -20,6 +20,48 @@ public enum ScopedCDPPolicy {
     "Profiler", "Runtime", "Schema", "Security", "WebAudio",
   ]
 
+  /// Whether a page-session command waits while the person has the page (as `dew` commands do): everything but reads and
+  /// the plumbing a page needs to go on (`goesWhilePaused`). A script can change the page as much as a click (`el.click()`,
+  /// `form.submit()`), so `Runtime.evaluate` waits, as `dew js` does.
+  public static func heldWhilePaused(_ method: String, params: [String: Any] = [:]) -> Bool { !goesWhilePaused(method, params: params) }
+
+  /// The client's input and navigation: they start the watch for the person's own use, as `dew` input does (a script
+  /// doesn't, as `dew js` doesn't: clients evaluate all the time just to read).
+  public static func isInputOrNavigation(_ method: String) -> Bool {
+    method.hasPrefix("Input.") || ["Page.navigate", "Page.reload", "Page.navigateToHistoryEntry"].contains(method)
+  }
+
+  /// Reads, and what the page itself waits on: a frame or worker started paused (`Runtime.runIfWaitingForDebugger`)
+  /// would stay blank, a request the client intercepts would stall the person's page unless it's let through as it is
+  /// (`Fetch.continueRequest` with nothing changed), and a breakpoint would freeze it (`Debugger.resume`, `step*`).
+  /// Answering a request with something else (`fulfillRequest`, `failRequest`, overrides) changes the page: held.
+  static func goesWhilePaused(_ method: String, params: [String: Any] = [:]) -> Bool {
+    if method.hasSuffix(".enable") || method.hasSuffix(".disable") { return true }
+    let parts = method.split(separator: ".", maxSplits: 1)
+    guard parts.count == 2 else { return false }
+    let (domain, name) = (String(parts[0]), String(parts[1]))
+    switch domain {
+    case "Accessibility", "DOMSnapshot", "Log", "Console": return true
+    case "Fetch":
+      if name == "continueWithAuth" { return true }
+      guard name == "continueRequest" || name == "continueResponse" else { return false }
+      return params.keys.allSatisfy { ["requestId", "interceptResponse"].contains($0) }
+    case "Debugger": return name == "resume" || name.hasPrefix("step")
+    case "DOM": return name.hasPrefix("get") || ["describeNode", "querySelector", "querySelectorAll", "resolveNode", "requestNode",
+                                                 "pushNodesByBackendIdsToFrontend", "pushNodeByPathToFrontend", "performSearch",
+                                                 "getSearchResults", "discardSearchResults"].contains(name)
+    case "CSS", "Network": return name.hasPrefix("get")
+    case "Target": return ["setAutoAttach", "getTargetInfo", "detachFromTarget"].contains(name)
+    default: return readsAndPlumbing.contains(method)
+    }
+  }
+
+  static let readsAndPlumbing: Set<String> = [
+    "Page.captureScreenshot", "Page.getFrameTree", "Page.getLayoutMetrics", "Page.getNavigationHistory", "Page.getResourceTree",
+    "Page.getResourceContent", "Page.createIsolatedWorld", "Page.setLifecycleEventsEnabled", "Page.removeScriptToEvaluateOnNewDocument", "Runtime.getProperties", "Runtime.runIfWaitingForDebugger", "Runtime.addBinding",
+    "Runtime.releaseObject", "Runtime.releaseObjectGroup", "Storage.getStorageKeyForFrame", "Emulation.setFocusEmulationEnabled",
+  ]
+
   /// The refusal's words: "not available through Dew's workspace endpoint: <why>".
   public static func refusal(_ why: String) -> String { "not available through Dew's workspace endpoint: \(why)" }
 

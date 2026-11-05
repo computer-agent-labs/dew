@@ -9,15 +9,24 @@ extension DewCommands {
 
   func screenshot(_ args: DewArguments) async throws -> Output {
     let output = try screenshotURL(args)
-    let image: CGImage
+    var image: CGImage
     var what: String
     var scale = 1.0
     if args.has("page") || args[option: "tab"] != nil {
+      if args.has("cursor"), args.has("full") { throw Failure("--cursor draws on what's in view, not with --full", code: 2) }
       let summary = try tab(args[option: "tab"])
       try await requireAgentAccess(to: summary)
       image = try await pageImage(summary, full: args.has("full"))
       what = "page \(Self.shortID(summary.id))"
+      // The agent's pointer is Dew's, over the page: only on request.
+      if args.has("cursor") {
+        let marked = await drawAgentMarks(on: summary, image)
+        image = marked.image
+        let drew = marked.drew
+        what += drew.isEmpty ? " (no agent has pointed on it)" : " with " + drew.joined(separator: " and ")
+      }
     } else {
+      if args.has("cursor") { throw Failure("--cursor goes with --page or --tab: a window's screenshot leaves the agent's pointer out", code: 2) }
       let window = try screenshotWindow(args)
       if let state = windowState(of: window) { try await requireAgentAccess(toPagesIn: state) }
       // Without the agent marker (the page, not the glow and label of this very command).
@@ -183,6 +192,7 @@ extension DewCommands {
     // Reading what's open drives nothing, so it goes on while an agent question is open. Scrolling presses nothing.
     if verb != nil, verb != "state" { try requireNoAgentQuestion() }
     if verb != nil, verb != "state", verb != "scroll" { try requireNoPermissionQuestion() }
+    if ["click", "press", "type", "key"].contains(verb ?? "") { try requireNoPause() }
     switch verb {
     case nil, "state": return try uiState()
     case "click", "press":
@@ -202,6 +212,14 @@ extension DewCommands {
     }
   }
 
+  /// While the person has a page, an agent can't press Dew's controls: Resume agent would hand the page to itself. Checked
+  /// again right before the input goes (asking for a site's access can wait a while).
+  func requireNoPause() throws {
+    guard !presence.pauses.isEmpty else { return }
+    throw Failure("the person is using a page an agent was acting on, so Dew's own UI takes no clicks, typing or keys from dew "
+                  + "until they hand it back. Page commands wait for it", code: AgentExit.asking)
+  }
+
   /// Clicks the window at a point in window points from its top-left corner: a screenshot's pixels divided by the
   /// display's scale (`dew ui` gives it). Clicks reach the window with Dew in the background.
   func uiClick(_ target: String) async throws -> Output {
@@ -217,6 +235,7 @@ extension DewCommands {
     await WindowInput.move(to: point, in: window, via: .send)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
+    try requireNoPause()
     if let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window) { WindowInput.dispatch(down, via: .send) }
     await WindowInput.settle(0.05)
     if let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) { WindowInput.dispatch(up, via: .send) }
@@ -234,10 +253,14 @@ extension DewCommands {
       point = NSPoint(x: x, y: window.frame.height - y)
     }
     try await requireAgentAccess(at: point, in: window)
+    // On a page the person has: when it's the agent's again.
+    let waited = try await waitForPerson(at: point, in: window)
     try requireNoAgentQuestion()
-    WindowInput.scroll(dy: -dy, at: point, in: window)
+    // Posted through the queue: not the person's scroll if it lands on a page an agent is acting on.
+    WindowInput.asDew { WindowInput.scroll(dy: -dy, at: point, in: window) }
     try? await Task.sleep(for: .milliseconds(150))
-    return Output("scrolled the window by \(Int(dy)) at \(Int(point.x)),\(Int(window.frame.height - point.y))", data: ["dy": dy])
+    return Self.noting(waited: waited, Output("scrolled the window by \(Int(dy)) at \(Int(point.x)),\(Int(window.frame.height - point.y))",
+                                              data: ["dy": dy]))
   }
 
   func uiType(_ text: String) async throws -> Output {
@@ -245,6 +268,7 @@ extension DewCommands {
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
+    try requireNoPause()
     guard let field = window.firstResponder as? NSTextView else {
       throw Failure("nothing in Dew's own UI is taking typing (dew ui click a field first; dew type types into pages)")
     }
@@ -257,6 +281,7 @@ extension DewCommands {
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
+    try requireNoPause()
     let combos = text.split(separator: " ").map(String.init)
     let shortcuts = combos.compactMap(DewKeys.parse)
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }
@@ -315,8 +340,15 @@ extension DewCommands {
     }
   }
 
-  /// What agents put on a page, drawn on its picture (`dew screenshot --cursor`): nothing before agents in Dew.
+  /// The agent's pointer and what agents point out, drawn on a page's picture (`dew screenshot --cursor`).
   func drawAgentMarks(on summary: TabSummary, _ image: CGImage) async -> (image: CGImage, drew: [String]) {
-    (image, [])
+    var image = image
+    var drew: [String] = []
+    if let cursor = presence.pointed[summary.id],
+       let drawn = AgentCursorDrawing.draw(cursor, colour: cursor.colour?.color ?? .controlAccentColor, on: image) {
+      image = drawn
+      drew.append("the agent's pointer")
+    }
+    return (image, drew)
   }
 }

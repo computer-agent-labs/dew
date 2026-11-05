@@ -21,7 +21,21 @@ enum WindowInput {
   /// Told about each event before it's delivered (the E2E runner keeps a log of them).
   static var onDispatch: (@MainActor (NSEvent) -> Void)?
 
+  /// Events `dew ui` posts, by time (`postingForDew`): not the person's (`AgentTakeoverWatch`).
+  private static var ownTimes: [TimeInterval] = []
+  private static var postingForDew = false
+
+  /// Posts `body`'s events as Dew's own.
+  static func asDew<T>(_ body: () throws -> T) rethrows -> T {
+    postingForDew = true
+    defer { postingForDew = false }
+    return try body()
+  }
+
+  static func isOwn(_ event: NSEvent) -> Bool { ownTimes.contains { abs($0 - event.timestamp) < 0.000_001 } }
+
   static func dispatch(_ event: NSEvent, via: Delivery? = nil) {
+    if postingForDew { ownTimes = ownTimes.suffix(31) + [event.timestamp] }
     onDispatch?(event)
     E2EVirtualPointer.track(event)
     switch via ?? delivery {
