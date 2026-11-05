@@ -48,6 +48,8 @@ final class AgentPresence {
     case pageClosed
     /// The page already had a question open: this one wasn't put.
     case busy
+    /// `dew dialog ask`: the person answered the page's own permission question.
+    case prompt(DewPermissionPrompts.Outcome)
   }
 
   /// A question an agent put to the person on a page.
@@ -59,6 +61,9 @@ final class AgentPresence {
     let label: String
     let colour: AgentColour?
     let allowsReply: Bool
+    /// Put for a page's permission question (`dew dialog ask`): that question's own buttons answer it, so the banner has
+    /// Can't only.
+    var forPrompt = false
     let askedAt = Date()
     fileprivate let continuation: CheckedContinuation<Answer, Never>
   }
@@ -244,14 +249,13 @@ final class AgentPresence {
 
   /// Puts a question on a page and waits for the person's answer, the timeout, or the caller going away (cancellation).
   func ask(tabID: UUID, message: String, key: AgentCallerKey, label: String, colour: AgentColour?, allowsReply: Bool,
-           timeout: TimeInterval) async -> Answer {
-    let questionID = UUID()
+           forPrompt: Bool = false, questionID: UUID = UUID(), timeout: TimeInterval) async -> Answer {
     return await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
         // Checked and put in one go, before anything awaits: a second question can't slip in between.
         guard questions[tabID] == nil else { return continuation.resume(returning: .busy) }
         let question = Question(id: questionID, tabID: tabID, message: message, key: key, label: label, colour: colour, allowsReply: allowsReply,
-                                continuation: continuation)
+                                forPrompt: forPrompt, continuation: continuation)
         questions[tabID] = question
         onChange?()
         Task { @MainActor [weak self] in

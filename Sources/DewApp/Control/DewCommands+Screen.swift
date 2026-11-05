@@ -180,8 +180,9 @@ extension DewCommands {
   func ui(_ args: DewArguments) async throws -> Output {
     let verb = args.positionals.first?.lowercased()
     let rest = args.rest(from: 1)
-    // Reading what's open drives nothing, so it goes on while an agent question is open.
+    // Reading what's open drives nothing, so it goes on while an agent question is open. Scrolling presses nothing.
     if verb != nil, verb != "state" { try requireNoAgentQuestion() }
+    if verb != nil, verb != "state", verb != "scroll" { try requireNoPermissionQuestion() }
     switch verb {
     case nil, "state": return try uiState()
     case "click", "press":
@@ -209,9 +210,17 @@ extension DewCommands {
     guard x >= 0, y >= 0, x <= window.frame.width, y <= window.frame.height else {
       throw Failure("\(Int(x)),\(Int(y)) is outside the window (\(Int(window.frame.width))×\(Int(window.frame.height)))")
     }
-    try await requireAgentAccess(at: NSPoint(x: x, y: window.frame.height - y), in: window)
-    try requireNoAgentQuestion()  // one may have opened while this one asked
-    await WindowInput.click(at: NSPoint(x: x, y: window.frame.height - y), in: window, via: .send)
+    let point = NSPoint(x: x, y: window.frame.height - y)
+    try await requireAgentAccess(at: point, in: window)
+    // The pointer moves first; checked again right before the press: a question may have come up meanwhile (one while
+    // this one asked, a page's permission question while the pointer moved).
+    await WindowInput.move(to: point, in: window, via: .send)
+    try requireNoAgentQuestion()
+    try requireNoPermissionQuestion(in: window)
+    if let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window) { WindowInput.dispatch(down, via: .send) }
+    await WindowInput.settle(0.05)
+    if let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) { WindowInput.dispatch(up, via: .send) }
+    await WindowInput.settle(0.06)
     return Output("clicked the window at \(Int(x)),\(Int(y))", data: ["x": x, "y": y])
   }
 
@@ -235,6 +244,7 @@ extension DewCommands {
     let window = try screenshotWindow(DewArguments())
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
+    try requireNoPermissionQuestion(in: window)
     guard let field = window.firstResponder as? NSTextView else {
       throw Failure("nothing in Dew's own UI is taking typing (dew ui click a field first; dew type types into pages)")
     }
@@ -246,6 +256,7 @@ extension DewCommands {
     let window = try screenshotWindow(DewArguments())
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
+    try requireNoPermissionQuestion(in: window)
     let combos = text.split(separator: " ").map(String.init)
     let shortcuts = combos.compactMap(DewKeys.parse)
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }

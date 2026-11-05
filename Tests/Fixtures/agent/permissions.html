@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Asks for permissions</title>
+<style>body{margin:0;font:15px system-ui;background:#fff} button{display:block;margin:20px;width:220px;height:32px;font-size:15px}</style>
+<button id="camera">Start camera</button>
+<button id="notify">Turn on notifications</button>
+<button id="locate">Find me</button>
+<button id="plain">Does nothing</button>
+<script>
+window.__answers = {};
+document.getElementById('camera').onclick = () => navigator.mediaDevices.getUserMedia({ video: true })
+  .then(stream => { stream.getTracks().forEach(t => t.stop()); __answers.camera = 'allowed' }, e => { __answers.camera = e.name });
+document.getElementById('notify').onclick = () => Notification.requestPermission().then(r => { __answers.notify = r });
+document.getElementById('locate').onclick = () => navigator.geolocation.getCurrentPosition(
+  () => { __answers.locate = 'allowed' }, e => { __answers.locate = 'error ' + e.code });
+</script>

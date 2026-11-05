@@ -1,0 +1,103 @@
+import DewCore
+import Foundation
+
+/// A page's permission or camera / microphone question as Dew shows it (`AppEffects.present`), with its answer kept:
+/// `dew dialog ask` waits for the person's.
+@MainActor
+protocol WatchedPrompt: AnyObject {
+  /// What it asks for, as the person reads it ("your camera").
+  var wants: String { get }
+  var outcome: DewPermissionPrompts.Outcome? { get }
+  /// Called once, with the answer (now, when it's already in).
+  func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void)
+}
+
+/// A question's answer once it's in, and who waits for it.
+@MainActor
+final class PromptAnswer {
+  private(set) var outcome: DewPermissionPrompts.Outcome?
+  private var handlers: [@MainActor (DewPermissionPrompts.Outcome) -> Void] = []
+
+  func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void) {
+    if let outcome { handler(outcome) } else { handlers.append(handler) }
+  }
+
+  func answered(_ outcome: DewPermissionPrompts.Outcome) {
+    self.outcome = outcome
+    let waiting = handlers
+    handlers = []
+    waiting.forEach { $0(outcome) }
+  }
+}
+
+@MainActor
+final class WatchedPermissionRequest: PermissionRequest, WatchedPrompt {
+  let base: any PermissionRequest
+  private let answer = PromptAnswer()
+
+  init(_ base: any PermissionRequest) { self.base = base }
+
+  var origin: URL? { base.origin }
+  var kinds: Set<PermissionKind> { base.kinds }
+  var wants: String { DewPermissionPrompts.wants(kinds) }
+  var outcome: DewPermissionPrompts.Outcome? { answer.outcome }
+
+  func respond(_ decision: PermissionDecision, remember: Bool) {
+    guard outcome == nil else { return }
+    base.respond(decision, remember: remember)
+    answer.answered(decision == .allow ? .allowed : decision == .deny ? .denied : .closed)
+  }
+
+  func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void) { answer.whenAnswered(handler) }
+}
+
+@MainActor
+final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
+  let base: any MediaCaptureRequest
+  private let answer = PromptAnswer()
+
+  init(_ base: any MediaCaptureRequest) { self.base = base }
+
+  var origin: URL? { base.origin }
+  var kinds: Set<MediaCaptureKind> { base.kinds }
+  var site: URL? { base.site }
+  var macOSTurnedOff: Set<MediaCaptureKind> { base.macOSTurnedOff }
+  var wants: String { DewPermissionPrompts.wants(kinds) }
+  var outcome: DewPermissionPrompts.Outcome? { answer.outcome }
+
+  func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
+    guard outcome == nil else { return }
+    base.respond(allowed: allowed, remember: remember)
+    // Don't allow and a click beside it are the same answer here.
+    answer.answered(allowed.isEmpty ? .denied : .allowed)
+  }
+
+  func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void) { answer.whenAnswered(handler) }
+}
+
+extension ModalPresenter.Modal {
+  /// A page's permission or camera / microphone question.
+  var watchedPrompt: (any WatchedPrompt)? {
+    switch self {
+    case .permission(let r, _): return r as? any WatchedPrompt
+    case .mediaCapture(let r, _, _): return r as? any WatchedPrompt
+    default: return nil
+    }
+  }
+
+  var isPermissionPrompt: Bool {
+    switch self {
+    case .permission, .mediaCapture: return true
+    default: return false
+    }
+  }
+
+  /// What a permission question asks for ("your camera"); nil for other questions.
+  var promptWants: String? {
+    switch self {
+    case .permission(let r, _): return DewPermissionPrompts.wants(r.kinds)
+    case .mediaCapture(let r, _, _): return DewPermissionPrompts.wants(r.kinds)
+    default: return nil
+    }
+  }
+}

@@ -76,10 +76,11 @@ extension DewCommands {
     7: "the person didn't allow this agent on this site: don't retry, ask them in your chat",
     8: "the person hasn't answered Dew's question yet: ask them to answer it in Dew, then try again",
     10: "the person stopped this agent in Dew: don't retry, ask them in your chat; they resume it from Dew's menu bar item",
-    11: "the person answered `ask-human` with Can't: ask them in your chat what to do instead",
+    11: "the person answered `ask-human` with Can't, or didn't allow what `dialog ask` put to them: ask them in your chat what to do instead",
     12: "a question to the person is open in Dew (`ask-human`): wait for its answer before acting on that page",
     13: "nothing new was picked (`picked --wait` waits for the person to pick something)",
     14: "the person ended picking without sending anything: ask them in your chat what they meant",
+    15: "only the person can allow a page's permission (the camera, notifications…): `dialog ask` puts it to them, `dialog deny` turns it down",
   ]
 
   /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped (the skill

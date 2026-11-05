@@ -187,7 +187,8 @@ struct AgentMarkerLabel: View {
   }
 }
 
-/// The question: who asks, the message, a reply field if asked for, and Can't / Done.
+/// The question: who asks, the message, a reply field if asked for, and Can't / Done (Can't alone for a page's permission
+/// question, which has its own buttons).
 struct AgentQuestionBanner: View {
   let question: AgentPresence.Question
   @State private var reply = ""
@@ -232,11 +233,14 @@ struct AgentQuestionBanner: View {
           .dewPointerStyle(.link)
           .accessibilityIdentifier("agent.question.cant")
           .e2eFrame("agent.question.cant")
-        Button("Done") { answer(.done(question.allowsReply ? reply : nil)) }
-          .buttonStyle(.mainAction)
-          .dewPointerStyle(.link)
-          .accessibilityIdentifier("agent.question.done")
-          .e2eFrame("agent.question.done")
+        // A page's permission question has its own Allow (`dew dialog ask`).
+        if !question.forPrompt {
+          Button("Done") { answer(.done(question.allowsReply ? reply : nil)) }
+            .buttonStyle(.mainAction)
+            .dewPointerStyle(.link)
+            .accessibilityIdentifier("agent.question.done")
+            .e2eFrame("agent.question.done")
+        }
       }
     }
     .padding(16)

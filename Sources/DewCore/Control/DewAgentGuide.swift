@@ -79,6 +79,8 @@ public enum DewAgentGuide {
     var settled: Bool
     var askHuman: Bool
     var sessions: Bool
+    /// `dialog ask`: a page's permission goes to the person.
+    var askPrompts: Bool
 
     init(_ commands: [DewCommandInfo]) {
       let names = Set(commands.map(\.name))
@@ -87,6 +89,7 @@ public enum DewAgentGuide {
       settled = commands.first { $0.name == "wait" }?.options.contains { $0.name == "settled" } ?? false
       askHuman = names.contains("ask-human")
       sessions = names.contains("session")
+      askPrompts = commands.first { $0.name == "dialog" }?.usage.contains("ask") ?? false
     }
   }
 
@@ -116,6 +119,12 @@ public enum DewAgentGuide {
     if catalogue.exitStatuses["10"] != nil {
       person += " The person can stop you from Dew: exit 10 means they did (don't retry; ask them in your chat). Exit 11 means they answered `ask-human` with Can't, and 12 that a question to them is still open."
     }
+    if catalogue.exitStatuses["15"] != nil {
+      person += " A page's permission (the camera, notifications…) is the person's to allow, in Dew: exit 15 means you tried to (`dew dialog ask` puts it to them; exit 11 means they said no)."
+    }
+    let prompts = features.askPrompts
+      ? " A page asking for a permission (the camera, notifications, the location) isn't stopped: the command that made it ask (when it's up by the time it returns, or by `--settled`), and the next ones on that page, say what it wants. Only the person allows one: `dew dialog ask --tab <page>` puts it to them and waits for their answer, `dew dialog deny --tab <page>` turns it down (the page that asks, so you never answer someone else's)."
+      : ""
     let sessions = features.sessions
       ? "\n- `dew session` keeps your pages in a workspace of their own, apart from the person's (`dew session --help`)."
       : ""
@@ -168,7 +177,7 @@ public enum DewAgentGuide {
       ## Dialogs
 
       An alert, confirm or prompt stops its page: until it's answered, commands on that page say what it asks and do \
-      nothing. `dew dialog` shows it; `dew dialog accept [text]` or `dew dialog dismiss` answers it.
+      nothing. `dew dialog` shows it; `dew dialog accept [text]` or `dew dialog dismiss` answers it.\(prompts)
 
       ## When the person is needed
 
@@ -211,6 +220,7 @@ public enum DewAgentGuide {
       what can be clicked or typed into: @3) → click (args: ["@3"], wait: true when it loads a page) or type (args: \
       [text], into: "@2") → text or screenshot to check. Page tools work on the active page unless given tab (a number \
       from tabs, or an id from open with json: true). A page with an alert open does nothing until dialog answers it. \
+      \(features.askPrompts ? "A page's permission (the camera, notifications…) only the person allows: dialog with args [\"ask\"] and the asking page's tab puts it to them, [\"deny\"] turns it down. " : "")\
       The first time a tool reads or acts on a site, Dew may ask the person first: an error then says whether they said \
       no (don't retry) or haven't answered yet (ask them, then try again). \
       Long answers are cut at max_chars (20000 unless a call says; 0 for none) and say the offset to read on from.

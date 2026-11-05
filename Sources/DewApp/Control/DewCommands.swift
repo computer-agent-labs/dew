@@ -111,7 +111,7 @@ final class DewCommands {
         if command.name == "batch" { return await batch(request, args) }
         // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
         let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
-        let output = try await command.handler(self, args)
+        let output = notingPrompts(try await command.handler(self, args), command: command.name)
         if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
           return try windowed(output, window, json: request.json, command: name)
         }
@@ -580,8 +580,11 @@ extension DewCommands {
             summary: "Scrolls a page (CSS pixels; negative is up).") { dew, args in try await dew.scroll(args) },
     Command(name: "tools", usage: "tools [--tab <page>] | tools call <name> [<json input>] [--tab <page>] [--timeout s]",
             summary: "The tools the page itself offers agents (WebMCP): lists them with their parameters, or calls one with a JSON object of them and prints what it returns (untrusted page content).") { dew, args in try await dew.tools(args) },
-    Command(name: "dialog", usage: "dialog [accept [<text>] | dismiss | button <title>]",
-            summary: "A question over the page (an alert, a permission, a confirmation): shows it, or answers it.") { dew, args in try await dew.dialog(args) },
+    Command(name: "dialog", usage: String(DewCommands.dialogUsage.dropFirst(4)),
+            summary: "A question over a page (an alert, a permission, a confirmation): shows what's asking, or answers it. A page's "
+              + "permission (the camera, notifications…) is only turned down (dismiss) or put to the person (ask): only they allow it.") { dew, args in
+      try await dew.dialog(args)
+    },
     // A page's console and requests, as files (DewCommands+Logs.swift)
     Command(name: "console", usage: "console [--tab <page>] [--level debug|info|warning|error] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--jsonl] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
             summary: "A page's console (messages, errors with their stacks) written to a file in $TMPDIR/dew/: prints its path and a summary. Watching starts with the first look; --follow streams. Secrets in addresses are left out.") { dew, args in try await dew.console(args) },
@@ -675,8 +678,8 @@ extension DewCommands {
     switch modal {
     case .confirmation(let c): return "\(c.title) — \(c.message) [\(c.buttons.map(\.title).joined(separator: " | "))]"
     case .jsDialog(let r, _): return "page \(r.kind): \(r.message)"
-    case .permission(let r, _): return "\(r.origin?.host ?? "a page") asks for \(r.kinds.map { "\($0)" }.sorted().joined(separator: ", "))"
-    case .mediaCapture(let r, _, _): return "\(r.origin?.host ?? "a page") asks for \(r.kinds.map { "\($0)" }.sorted().joined(separator: ", "))"
+    case .permission(let r, _): return "\(r.origin?.host ?? "a page") wants \(DewPermissionPrompts.wants(r.kinds))"
+    case .mediaCapture(let r, _, _): return "\(r.origin?.host ?? "a page") wants \(DewPermissionPrompts.wants(r.kinds))"
     case .httpAuth(let r): return "sign-in for \(r.origin?.host ?? "a site")"
     case .externalProtocol(let r): return "open \(r.url.scheme ?? "an app") link"
     case .certificate(let r): return "certificate error on \(r.url?.host ?? "a site")"
@@ -1146,32 +1149,65 @@ extension DewCommands {
 
   func dialog(_ args: DewArguments) async throws -> Output {
     let app = try app
-    // A mini-window's page asks in the mini-window.
-    let presenters = [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
-    guard let modals = presenters.first(where: { $0.current != nil }), let top = modals.current else {
-      return Output("nothing is asking", data: ["question": NSNull()])
-    }
+    // Every window's (an agent session's own), and a mini-window's page asks in the mini-window. `--tab`: that page's;
+    // without it, in a session, only the session's own (`questionsInReach`).
+    let page = try args[option: "tab"].map { try tab($0) }
+    let open = page == nil ? questionsInReach(app, openQuestions(app)) : openQuestions(app)
     let verb = args.positionals.first?.lowercased()
+    let onTop = open.first { $0.presenter.current?.id == $0.modal.id }
+    // One under another (a session page's, below a question of the person's) is only listed or turned down: an accept
+    // mustn't answer a confirm nobody can see.
+    let buried = verb == nil || DewPermissionPrompts.ruling(for: verb) == .deny ? open.first : nil
+    guard let asked = page.map({ page in open.first { $0.tabID == page.id } }) ?? onTop ?? buried else {
+      return Output(page == nil ? "nothing is asking" : "nothing is asking on that page", data: ["question": NSNull(), "questions": [Any]()])
+    }
+    let asker = asked.tabID.map(Self.shortID)
+    let (top, modals) = (asked.modal, asked.presenter)
     let name = Self.questionName(top)
     if verb != nil, top.isAgentQuestion { throw agentQuestionIsOpen() }
+    // Put to the person (`dialog ask`, `ask-human`): theirs to answer.
+    if verb != nil, let tabID = asked.tabID, let open = presence.question(on: tabID) {
+      throw Failure("the person has this page: \(open.label) asked them \"\(Self.clip(open.message, 40))\" and the answer isn't in yet",
+                    code: AgentExit.asking)
+    }
+    // A page's permission: turned down or put to the person, never allowed from here (`DewPermissionPrompts`).
+    if let wants = top.promptWants {
+      switch DewPermissionPrompts.ruling(for: verb, button: args.rest(from: 1)) {
+      case .personOnly:
+        throw Failure(DewPermissionPrompts.personOnlyMessage(wants: wants, tab: asker), code: DewPermissionPrompts.personOnlyCode)
+      case .ask: return try await askAboutPrompt(asked, wants: wants, args)
+      case .deny where verb == "button":
+        // Its own Don't allow / Not now: turned down, as `deny` does.
+        try await requireAgentAccess(toQuestion: top, in: modals)
+        modals.remove(id: top.id)
+        ModalPresenter.answerDefault(top)
+        return Output("dismissed: \(name)")
+      case .show, .deny, .unknown: break
+      }
+    } else if verb == "ask" {
+      throw Failure("dew dialog ask is for a page's permission question (\(name)); dew ask-human asks the person anything")
+    }
     try refuseAnswerForAgentTool(verb, top)
     switch verb {
     case nil:
-      return Output(name, data: ["question": name, "count": presenters.reduce(0) { $0 + $1.stack.count }])
+      var data: [String: Any] = ["question": name, "count": open.count, "questions": open.map(questionData)]
+      if top.isPermissionPrompt { data["permission"] = questionData(asked) }
+      let others = open.filter { $0.modal.id != top.id }.map { "also: \(Self.questionName($0.modal))\($0.tabID.map { " (page \(Self.shortID($0))" + ")" } ?? "")" }
+      let advice = top.isPermissionPrompt ? "\n" + DewPermissionPrompts.note(wants: top.promptWants ?? "", tab: asker) : ""
+      return Output(([name + advice] + others).joined(separator: "\n"), data: data)
     case "accept", "allow", "ok", "yes":
       try await requireAgentAccess(toQuestion: top, in: modals)
       modals.remove(id: top.id)
       switch top {
       case .jsDialog(let request, _): request.respond(accept: true, text: args.rest(from: 1) ?? request.defaultPrompt)
-      case .permission(let request, _): request.respond(.allow, remember: false)
-      case .mediaCapture(let request, _, _): request.respond(allowed: request.kinds, remember: false)
       case .externalProtocol(let request): request.respond(open: true, remember: false)
       case .certificate(let request): request.respond(proceed: true)
       case .confirmation(let request):
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
-      case .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch:
-        modals.present(top)
+      // A permission never gets here (`personOnly`).
+      case .permission, .mediaCapture, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch:
+        modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }
       return Output("accepted: \(name)")
@@ -1179,6 +1215,7 @@ extension DewCommands {
       try await requireAgentAccess(toQuestion: top, in: modals)
       // That one, by id: after the wait something else may be on top (another agent's question).
       modals.remove(id: top.id)
+      // A permission is turned down for this time (Chrome's dismiss): nothing is kept for the site.
       ModalPresenter.answerDefault(top)
       return Output("dismissed: \(name)")
     case "button":
@@ -1191,7 +1228,7 @@ extension DewCommands {
       button.action()
       return Output("pressed \(button.title)")
     default:
-      throw Failure("usage: dew dialog [accept [text] | dismiss | button <title>]", code: 2)
+      throw Failure("usage: \(Self.dialogUsage)", code: 2)
     }
   }
 

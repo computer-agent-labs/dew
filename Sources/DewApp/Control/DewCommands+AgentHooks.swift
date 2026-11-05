@@ -147,4 +147,11 @@ extension DewCommands {
   func ownCopy(of summary: TabSummary, at address: URL? = nil) throws -> TabSummary {
     try agents?.ownCopy(self, of: summary, at: address) ?? summary
   }
+
+  // MARK: Questions to the person
+
+  /// `dew dialog ask`: put to the person.
+  func askAboutPrompt(_ asked: OpenQuestion, wants: String, _ args: DewArguments) async throws -> Output {
+    try await agentAskAboutPrompt(asked, wants: wants, args)
+  }
 }

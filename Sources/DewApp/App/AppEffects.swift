@@ -122,7 +122,8 @@ final class ModalPresenter {
     stack.first { if case .jsDialog = $0 { return askers[$0.id] == tabID } else { return false } }
   }
 
-  private func asker(of modal: Modal) -> UUID? {
+  /// The page that asked (a popup's: its opener).
+  func asker(of modal: Modal) -> UUID? {
     if case .popup(_, let sourceTabID) = modal { return sourceTabID }
     return askers[modal.id]
   }
@@ -555,12 +556,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     return true
   }
 
+  /// Watched for their answer (`WatchedPrompt`): `dew dialog ask` waits for the person's.
   func present(permission: any PermissionRequest, for tab: BrowserTab?) {
-    modals(for: tab).present(.permission(permission, tabTitle: tab?.titleForTabRow), for: tab?.id)
+    modals(for: tab).present(.permission(WatchedPermissionRequest(permission), tabTitle: tab?.titleForTabRow), for: tab?.id)
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
-    modals(for: tab).present(.mediaCapture(mediaCapture, tabTitle: tab?.titleForTabRow, isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false),
+    modals(for: tab).present(.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
+                                           isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false),
                              for: tab?.id)
   }
 

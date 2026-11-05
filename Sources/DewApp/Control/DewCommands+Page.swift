@@ -241,8 +241,7 @@ extension DewCommands {
   /// The alert, confirm or prompt `summary`'s page is waiting on, wherever it's shown.
   func pageDialog(of summary: TabSummary) -> String? {
     guard let app = try? app else { return nil }
-    let presenters = [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
-    for presenter in presenters {
+    for presenter in questionPresenters(app) {
       if let dialog = presenter.jsDialog(of: summary.id) { return Self.questionName(dialog) }
     }
     return nil

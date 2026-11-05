@@ -58,9 +58,11 @@ extension DewCommands {
       focus: focus(in: active, app: app))
   }
 
-  /// The main window's questions, then each mini-window's (a mini-window's page asks there).
+  /// Where pages' questions show: `app`'s window first (the one `dew` acts on by default), then every other open window
+  /// (an agent session's own), then the mini-windows.
   func questionPresenters(_ app: AppState) -> [ModalPresenter] {
-    [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    let windows = [app] + app.allWindows.filter { $0 !== app }
+    return windows.map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
   }
 
   static func uiPage(_ t: TabSummary) -> DewUIState.Page {
