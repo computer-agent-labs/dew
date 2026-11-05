@@ -49,6 +49,15 @@ extension DewCommands {
   }
 
   /// `run` and `press` through `dew mcp`: one of the person's commands is refused (`DewAgentPolicy`).
+  /// A command of an AI feature Settings › AI has off (Ask Dew, Summarize…) isn't run: it would only show the person a
+  /// toast, and `dew` would say it ran. Exit 16, for the person's `dew` and an agent's alike.
+  func refuseIfAIOff(_ id: CommandID) throws {
+    guard let ai = try env.backend?.ai else { return }
+    for feature in AIFeature.features(of: id) {
+      if let refusal = ai.refusal(feature) { throw Failure(refusal.errorDescription ?? "AI is off in Settings › AI.", code: 16) }
+    }
+  }
+
   func refuseForAgentTool(_ id: CommandID, title: String) throws {
     guard Self.forAgentTool, DewAgentPolicy.isPersonOnly(id) else { return }
     throw Failure("only the person can run \(title) (\(id.rawValue)): ask them to, in Dew")
@@ -81,6 +90,7 @@ extension DewCommands {
     13: "nothing new was picked (`picked --wait` waits for the person to pick something)",
     14: "the person ended picking without sending anything: ask them in your chat what they meant",
     15: "only the person can allow a page's permission (the camera, notifications…): `dialog ask` puts it to them, `dialog deny` turns it down",
+    16: "that command uses Dew's own AI, which is off in Settings › AI: only the person turns it on; don't retry",
   ]
 
   /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped (the skill

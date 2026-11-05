@@ -9,7 +9,8 @@
 # The app opens behind whatever the user is working in and never makes itself the active app (`open -g`,
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
-# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [-- app args...]
+# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [--sigmaos-offer]
+#                          [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
@@ -20,6 +21,8 @@
 #   --foreground   open in front and let the app activate itself, as when the user opens it
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
+#   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
+#                  would copy this Mac's real SigmaOS workspaces, history and logins into the dev profile.
 setopt no_unset pipe_fail
 ROOT="${0:A:h:h}"
 INSTANCES="$ROOT/build/dev-app"
@@ -28,7 +31,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override=""
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -41,6 +44,7 @@ while (( $# )); do
     --all) all=1 ;;
     --release) config=Release ;;
     --app) app_override="${2:?--app needs a path}"; shift ;;
+    --sigmaos-offer) sigmaos_offer=1 ;;
     --) shift; app_args=("$@"); break ;;
     *) print -u2 "unknown option: $1"; exit 2 ;;
   esac
@@ -157,6 +161,7 @@ typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keyc
   "--user-data-dir=$PROFILE" --settings-in-profile
   "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads
   "${app_args[@]}")
+(( sigmaos_offer )) && launch_args+=(--sigmaos-offer)
 # The arguments, one per line, for a copy that reopens itself with them (scripts/permission-trial.sh).
 print -rl -- $launch_args > "$INSTANCE/launch-args"
 open $open_flags "$APP" --args $launch_args

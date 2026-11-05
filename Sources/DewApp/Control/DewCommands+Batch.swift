@@ -13,7 +13,7 @@ import DewCore
 /// - What only the person can answer stops it even with `--keep-going` (`DewBatch.exitsThatStop`): later steps would
 ///   only ask again or be refused again.
 /// - The tool leaving stops it before the next step starts, not only inside one.
-/// - The switch. Turning off "Allow AI agents and the dew command" stops a batch between steps: closing the socket alone
+/// - The switch. Turning off "Allow agents" stops a batch between steps: closing the socket alone
 ///   wouldn't, since its request is already in.
 /// - A dialog that opens mid-batch is what it is for a separate call: the step it stopped fails and says so, the steps
 ///   after it on that page are refused at once, and a `dialog accept` step can answer it.
@@ -82,7 +82,7 @@ extension DewCommands {
       if Task.isCancelled { return DewResponse(exitCode: 1, stderr: "dew batch: stopped") }
       let argv = step.argv
       if index > 0, !(delegate?.services?.preferences.allowCommandLineControl ?? false) {
-        stop = ("\"Allow AI agents and the dew command\" was turned off in Dew", 4)
+        stop = ("\"Allow agents\" was turned off in Dew", 4)
         break
       }
       // A copy of the batch's request, so what it carries (the folder, --json, a session) carries over.

@@ -7,10 +7,13 @@ import Foundation
 public struct DewAPIClient: Sendable {
   public let config: DewBackendConfig
   let transport: any DewHTTPTransport
+  /// Settings › AI as requests see it: a request to a model goes only while its feature is on.
+  public let aiGate: AIGate
 
-  public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport()) {
+  public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport(), aiGate: AIGate = AIGate()) {
     self.config = config
-    self.transport = transport
+    self.transport = AIGatedTransport(base: transport, gate: aiGate)
+    self.aiGate = aiGate
   }
 
   // MARK: Sign-in
@@ -122,5 +125,27 @@ public struct DewAPIClient: Sendable {
 
   static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
     do { return try JSONDecoder().decode(T.self, from: data) } catch { throw DewAPIError.decoding("\(T.self): \(error)") }
+  }
+}
+
+/// The client's transport: every request passes `admit` first. One to a model (`AIModelRequestRecognizer`) must name a
+/// feature that's on, checked again here: the switch may have turned off since the request was made.
+struct AIGatedTransport: DewHTTPTransport {
+  let base: any DewHTTPTransport
+  let gate: AIGate
+
+  func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    try admit(request)
+    return try await base.send(request)
+  }
+
+  func lines(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<String, any Error>) {
+    try admit(request)
+    return try await base.lines(request)
+  }
+
+  func admit(_ request: URLRequest) throws {
+    guard let feature = try AIModelRequests.recognizer?.feature(of: request) else { return }
+    if let refusal = gate.refusal(feature) { throw refusal }
   }
 }

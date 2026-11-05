@@ -433,18 +433,10 @@ final class OnboardingSystem {
 
   var extensionDefaults: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
 
-  /// Dew Agent renaming pages and downloads and previewing links (Preferences › Dew Agent): on when all are.
-  var aiOn: Bool {
-    guard let dewAgent = env.backend?.dewAgentSettings else { return true }
-    return dewAgent.magicRename && dewAgent.magicPreviews && dewAgent.tidyDownloads
-  }
+  /// Settings › AI's "AI" switch: every Dew AI feature.
+  var aiOn: Bool { AppExtras.isPresent && (env.backend?.ai.enabled ?? true) }
 
-  func setAI(_ on: Bool) {
-    guard let dewAgent = env.backend?.dewAgentSettings else { return }
-    dewAgent.magicRename = on
-    dewAgent.magicPreviews = on
-    dewAgent.tidyDownloads = on
-  }
+  func setAI(_ on: Bool) { env.backend?.ai.enabled = on }
 
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }
   func setShortcutMode(_ mode: ShortcutMappingMode) { env.setMappingMode(mode) }

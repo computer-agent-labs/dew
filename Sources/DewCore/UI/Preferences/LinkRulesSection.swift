@@ -38,7 +38,7 @@ struct LinkRulesSection: View {
       LinkRuleMatchPicker(match: $match)
       ZStack(alignment: .leading) {
         if text.isEmpty {
-          Text("A site or a link, like github.com/acme")
+          Text("A site or a link, like github.com/openclaw")
             .font(SettingsMetrics.titleFont)
             .foregroundColor(Color.primary.opacity(0.3))
             .padding(.horizontal, 8)

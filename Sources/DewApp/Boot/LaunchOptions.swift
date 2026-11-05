@@ -37,6 +37,9 @@ struct LaunchOptions: Sendable {
   /// Keep a `--user-data-dir` profile's settings in the profile folder (`settings.plist`) instead of a suite in
   /// ~/Library/Preferences, so they go with the folder (`--settings-in-profile`, scripts/dev-app.sh).
   var settingsInProfile = false
+  /// Offer to bring over SigmaOS data in a dev copy or test run (`--sigmaos-offer`, scripts/dev-app.sh --sigmaos-offer),
+  /// which otherwise never does (`offersSigmaOSData`).
+  var sigmaOSOffer = false
   /// Remaining unrecognised `--switch[=value]` arguments, forwarded to Chromium.
   var passthroughSwitches: [String: String?] = [:]
 
@@ -63,6 +66,7 @@ struct LaunchOptions: Sendable {
       case "dew-api": o.dewAPIBase = value.flatMap(URL.init(string:))
       case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
       case "settings-in-profile": o.settingsInProfile = true
+      case "sigmaos-offer": o.sigmaOSOffer = true
       case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
       case "intro": break // `FirstLaunchIntro.isHeldBack`: the intro in a dev copy or background launch
       case "account-data": o.accountData = value.map { $0 != "off" } ?? true
@@ -95,6 +99,11 @@ struct LaunchOptions: Sendable {
   var isDevOrTestLaunch: Bool {
     !Self.isProductionIdentity || e2eSuite != nil || engineHarness || dewAPIBase != nil || AppActivation.neverActivates
   }
+
+  /// "Bring over your SigmaOS data?" (the question and Settings › Account's row) is offered: always in someone's own app;
+  /// in a dev copy or test run only with `--sigmaos-offer`, since bringing it over copies the Mac's real SigmaOS
+  /// workspaces, history and logins into the dev profile.
+  var offersSigmaOSData: Bool { !isDevOrTestLaunch || sigmaOSOffer }
 
   /// "Dew" for the real app; "Dew (<id>)" for a copy with another bundle id.
   static func defaultDataFolderName(bundleIdentifier: String?) -> String {

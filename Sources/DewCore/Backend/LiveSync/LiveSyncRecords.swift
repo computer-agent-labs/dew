@@ -334,8 +334,10 @@ public enum LiveSyncRecords {
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 
   static func dewAgentRecord(_ a: DewAgentSettings) -> LiveFields {
-    ["model": .string(a.modelID), "magicRename": .bool(a.magicRename),
-     "magicPreviews": .bool(a.magicPreviews), "tidyDownloads": .bool(a.tidyDownloads)]
+    var out: LiveFields = ["model": .string(a.modelID), AIControls.enabledKey: .bool(a.ai.enabled)]
+    // Settings › AI, each feature under its key ("magicRename" and "magicPreviews" as before).
+    for feature in AIFeature.allCases { out[feature.key] = .bool(a.ai.isSwitchedOn(feature)) }
+    return out
   }
 
   // MARK: Values

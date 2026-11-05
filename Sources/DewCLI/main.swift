@@ -9,7 +9,7 @@ import Foundation
 let usage = """
   usage: dew [--profile DIR] [--json] [--timeout SECONDS] <command> [arguments]
 
-  Drives Dew from the command line, once Settings › Advanced › "Allow AI agents and the dew command" is on. Every
+  Drives Dew from the command line, once \(switchPlace) is on. Every
   runs in the app; while Dew is running, `dew help` lists them all.
 
     dew launch [--foreground]   start Dew (behind the app you're using unless --foreground) and wait until it's ready
@@ -209,7 +209,7 @@ if commandArgs.first == "help" || options.contains("--help") {
   guard let fd = target.connectSocket() else {
     print(usage)
     print(target.runningPID() == nil ? "\n  Dew isn't running, so that's the short list: `dew launch`, then `dew help`."
-          : "\n  Dew isn't taking commands, so that's the short list: turn on Settings › Advanced › \"Allow AI agents and the dew command\".")
+          : "\n  Dew isn't taking commands, so that's the short list: turn on \(switchPlace).")
     exit(0)
   }
   close(fd)

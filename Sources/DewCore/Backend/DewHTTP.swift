@@ -64,6 +64,8 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   case decoding(String)
   case transport(String)
   case invalidInput(String)
+  /// Settings › AI has the feature off, or "AI" itself (nil): nothing was sent.
+  case aiOff(AIFeature?)
 
   public var errorDescription: String? {
     switch self {
@@ -74,6 +76,8 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     case .decoding: return "Dew sent an answer this version doesn't understand."
     case .transport(let reason): return "Couldn't reach Dew (\(reason))."
     case .invalidInput(let reason): return reason
+    case .aiOff(let feature?): return "\(feature.title) is off in Settings › AI."
+    case .aiOff(nil): return "AI is off in Settings › AI."
     }
   }
 

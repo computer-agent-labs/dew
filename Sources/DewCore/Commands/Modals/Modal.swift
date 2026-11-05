@@ -128,8 +128,8 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   case general, dewAgent, pagesAndLinks
   case websiteSettings(WebsiteSection)
   case passwordManager, profiles, shortcuts, account, advanced
-  /// Advanced › Agent access: what agents may read and control (`AgentAccessView`), a page of its own under the Advanced
-  /// tab, as Websites › Data is under Websites.
+  /// AI › Agent access: what agents may read and control (`AgentAccessView`), a page of its own under the AI tab, as
+  /// Websites › Data is under Websites.
   case agentAccess
 
   public enum WebsiteSection: Hashable, Sendable { case settings, manageWebsiteData }
@@ -147,38 +147,40 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
 
   public var name: String {
     switch self {
+    case .agentAccess: return Self.agentAccessHost.name
     case .general: return "General"
-    case .dewAgent: return "Dew Agent"
+    case .dewAgent: return "AI"
     case .pagesAndLinks: return "Pages & Links"
     case .websiteSettings: return "Websites"
     case .passwordManager: return "Passwords"
     case .profiles: return "Profiles"
     case .shortcuts: return "Shortcuts"
     case .account: return "Account"
-    case .advanced, .agentAccess: return "Advanced"
+    case .advanced: return "Advanced"
     }
   }
 
   public var icon: IconSpec {
     switch self {
     case .general: return .symbol("gearshape")
-    case .dewAgent: return .custom("dew.sparkle.filled")
+    case .dewAgent, .agentAccess: return .custom("dew.sparkle.filled")
     case .pagesAndLinks: return .symbol("link")
     case .websiteSettings: return .symbol("globe")
     case .passwordManager: return .symbol("key")
     case .profiles: return .symbol("person.2")
     case .shortcuts: return .symbol("keyboard")
     case .account: return .symbol("person.circle")
-    case .advanced, .agentAccess: return .symbol("slider.horizontal.3")
+    case .advanced: return .symbol("slider.horizontal.3")
     }
   }
 
   /// Same tab regardless of the website sub-section (old quirk: Websites › Data doesn't highlight the tab is fixed here),
-  /// and Agent access is Advanced's.
+  /// and Agent access is its host's (`agentAccessHost`).
   public func isSameTab(as other: PreferencesCategory) -> Bool {
     switch (self, other) {
     case (.websiteSettings, .websiteSettings): return true
-    case (.advanced, .agentAccess), (.agentAccess, .advanced): return true
+    case (.agentAccess, .agentAccess): return true
+    case (.agentAccess, let tab), (let tab, .agentAccess): return tab == Self.agentAccessHost
     default: return self == other
     }
   }

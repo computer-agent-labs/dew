@@ -95,7 +95,7 @@ public enum DewSettings {
                kind: .text,
                get: { $0.settings.settings.preferredSearchEngine.rawValue },
                set: { env, value in env.settings.settings.preferredSearchEngine = try searchEngine(from: value) }),
-    DewSetting("translation-language", section: "Dew Agent", title: "Translate pages to (a language name, like French)", kind: .text,
+    DewSetting("translation-language", section: "AI", title: "Translate pages to (a language name, like French)", kind: .text,
                get: { $0.context.preferredLanguage },
                set: { env, value in
                  guard let language = TranslationLanguage.all.first(where: { $0.name.caseInsensitiveCompare(value) == .orderedSame }) else {
@@ -128,8 +128,20 @@ public enum DewSettings {
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate (120 FPS; after a restart)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
-    .bool("command-line", section: "Advanced", title: "Allow AI agents and the dew command", .allowCommandLineControl),
-  ]
+    .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
+  ] + aiSwitches
+
+  /// Settings › AI: "ai" (every feature) and "ai-<feature>" for each one (`AIControls`).
+  static var aiSwitches: [DewSetting] {
+    let master = DewSetting("ai", section: "AI", title: "AI (off: nothing is sent to an AI model)", kind: .bool,
+                            get: { String($0.backend?.ai.enabled ?? false) },
+                            set: { env, value in env.backend?.ai.enabled = value == "true" })
+    return [master] + AIFeature.allCases.map { feature in
+      DewSetting(feature.settingKey, section: "AI", title: feature.title, kind: .bool,
+                 get: { String($0.backend?.ai.isSwitchedOn(feature) ?? false) },
+                 set: { env, value in env.backend?.ai.set(feature, on: value == "true") })
+    }
+  }
 
   /// A built-in engine by name, or a web address with `[searchTerms]` in it. `%s`, which other browsers write, means the
   /// same, and an address ending in `=` gets it added. (Settings adds it to any query, but `?q=x` would search for `x` and

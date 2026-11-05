@@ -45,8 +45,10 @@ final class LiveSyncStateTests: XCTestCase {
     mac.preferences.showLinksOnHover = true
     mac.preferences.colorScheme = .dark
     mac.preferences.prefer60FPS = false
-    mac.backend.dewAgentSettings.magicRename = false
-    mac.backend.dewAgentSettings.tidyDownloads = false
+    mac.backend.ai.set(.names, on: false)
+    mac.backend.ai.set(.voice, on: false)
+    mac.backend.ai.set(.tidyDownloads, on: false)
+    mac.backend.ai.enabled = false
     let visit = Date(timeIntervalSince1970: mac.clock - 3600)
     _ = try await mac.history.recordVisit(.init(url: URL(string: "https://example.com/root")!, title: "Root", visitTime: visit))
     _ = try await mac.history.recordVisit(.init(url: URL(string: "https://old.example")!, title: "Old",
@@ -85,8 +87,12 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertTrue(b.preferences.showLinksOnHover)
     XCTAssertEqual(b.preferences.colorScheme, .dark)
     XCTAssertTrue(b.preferences.prefer60FPS, "120 FPS is this Mac's own")
-    XCTAssertFalse(b.backend.dewAgentSettings.magicRename)
-    XCTAssertFalse(b.backend.dewAgentSettings.tidyDownloads, "Rename downloads goes with the account")
+    XCTAssertFalse(b.backend.ai.isSwitchedOn(.names), "Page Rename goes with the account")
+    XCTAssertFalse(b.backend.ai.isSwitchedOn(.voice), "and each AI switch")
+    XCTAssertFalse(b.backend.ai.isSwitchedOn(.tidyDownloads), "Rename downloads too")
+    XCTAssertTrue(b.backend.ai.isSwitchedOn(.chat))
+    XCTAssertFalse(b.backend.ai.enabled, "and the AI switch")
+    XCTAssertFalse(b.backend.api.aiGate.allows(.chat), "which the other Mac's requests obey")
     let visits = try await b.history.visits(for: URL(string: "https://example.com/root")!)
     XCTAssertEqual(visits.count, 1)
     let old = try await b.history.visits(for: URL(string: "https://old.example")!)

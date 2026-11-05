@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Settings › Advanced › Agent access: what the person answered when agents asked to read or control a site, or use its
-/// tools (`AgentGrantStore`), one row per agent and site as Data has one per site ("Access, Tools"), laid out as
-/// Websites › Data is (`SettingsListPage`): found by site, narrowed to one agent with the menu, picked by clicking,
-/// removed with the button at the bottom (what's picked, else all answers, or all of the chosen agent's, whatever the
-/// search, as Data's button clears all). A page of its own, so the Advanced tab stays one row however many answers
-/// there are. Nothing here adds an answer: only the question does, so `dew` can't give itself permission.
+/// Settings › AI › Agent access: what the person answered when agents asked to read or control a site, or use its tools
+/// (`AgentGrantStore`), one row per agent and site as Data has one per site ("Access, Tools"), laid out as Websites ›
+/// Data is (`SettingsListPage`): found by site, narrowed to one agent with the menu, picked by clicking, removed with
+/// the button at the bottom (what's picked, else all answers, or all of the chosen agent's, whatever the search, as
+/// Data's button clears all). A page of its own, so the Advanced tab stays one row however many answers there are.
+/// Nothing here adds an answer: only the question does, so `dew` can't give itself permission.
 struct AgentAccessView: View {
   let store: AgentGrantStore?
   let back: () -> Void
@@ -37,19 +37,6 @@ struct AgentAccessView: View {
       if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index].grants.append(grant) } else { rows.append(row) }
     }
     return rows
-  }
-
-  /// The link row's subtitle: the agents by name ("Claude Code and Codex", "Claude Code, Codex and 2 others"). The row
-  /// shows only once there's an answer.
-  static func summary(_ store: AgentGrantStore) -> String {
-    let names = store.byAgent.map(\.agentName)
-    switch names.count {
-    case 0: return ""
-    case 1: return names[0]
-    case 2: return "\(names[0]) and \(names[1])"
-    case 3: return "\(names[0]), \(names[1]) and \(names[2])"
-    default: return "\(names[0]), \(names[1]) and \(names.count - 2) others"
-    }
   }
 
   static func title(_ grant: AgentGrant) -> String {
@@ -116,7 +103,7 @@ struct AgentAccessView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      SettingsBackLink("Advanced", id: "preferences.agentAccess.back", action: back)
+      SettingsBackLink("AI", id: "preferences.agentAccess.back", action: back)
       page
     }
     .frame(height: SettingsMetrics.pageHeight, alignment: .top)

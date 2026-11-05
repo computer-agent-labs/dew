@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// `dew connect` and Settings › Advanced › "AI agents", on a made-up home folder with
+/// `dew connect` and Settings › AI › "AI agents", on a made-up home folder with
 /// every agent's folder in it: the person's own agents' settings are never touched by a run.
 extension UISuites {
   func addDewConnectTests(_ s: E2ESuite) {
@@ -121,21 +121,22 @@ extension UISuites {
       let desktop = home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
       @MainActor func desktopHasDew() -> Bool { (try? String(contentsOf: desktop, encoding: .utf8))?.contains("\"dew\"") == true }
       @MainActor func flip(_ id: String) async throws {
-        let frame = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.advanced.list")
+        let frame = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.dewAgent.list")
         await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
       }
       // Claude Desktop's row and the MCP server's are the private repository's (`DewConnectModel.mcpAvailable`).
       let mcp = DewConnectModel.mcpAvailable
       /// The Settings window, scrolled to the end of the group (nothing under the page's bottom fade).
-      @MainActor func shot(_ name: String, last: String = "preferences.toggle.connect.mcp") async {
-        _ = try? await ctx.visibleControl(last, in: w, "the group's last row", scrollingIn: "preferences.advanced.list")
-        if let list = E2EViewFrames.frame("preferences.advanced.list", in: w) {
+      @MainActor func shot(_ name: String, last: String? = nil) async {
+        let last = last ?? (mcp ? "preferences.toggle.connect.mcp" : "preferences.toggle.connect.skill.agents")
+        _ = try? await ctx.visibleControl(last, in: w, "the group's last row", scrollingIn: "preferences.dewAgent.list")
+        if let list = E2EViewFrames.frame("preferences.dewAgent.list", in: w) {
           E2EInput.scroll(dy: -2000, at: NSPoint(x: list.midX, y: list.midY), in: w)
         }
         try? await Task.sleep(nanoseconds: 600_000_000)
         guard let image = E2ECapture.windowImage(w), let content = w.contentView,
               let tabs = E2EViewFrames.frame("preferences.category.General", in: w),
-              let list = E2EViewFrames.frame("preferences.advanced.list", in: w) else { return }
+              let list = E2EViewFrames.frame("preferences.dewAgent.list", in: w) else { return }
         let sheet = tabs.union(list).insetBy(dx: -40, dy: -24)
         let crop = NSRect(x: sheet.minX, y: sheet.minY, width: sheet.width, height: sheet.height + 46)
         let scale = CGFloat(image.width) / content.bounds.width
@@ -144,12 +145,12 @@ extension UISuites {
       }
 
       app.setBoolPreference(.allowCommandLineControl, true)
-      env.modals.present(.accountPreferences(.advanced))
+      env.modals.present(.accountPreferences(.dewAgent))
       // Under the switch: the dew command first, then a row per place (Claude Code's folder, the one the others share,
       // Claude Desktop's file), then the MCP server for every agent.
-      _ = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.advanced.list")
-      for id in ["skill.claude", "skill.agents", "mcp.claude-desktop", "mcp"] {
-        _ = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.advanced.list")
+      _ = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "the dew command's Install button", scrollingIn: "preferences.dewAgent.list")
+      for id in ["skill.claude", "skill.agents"] + (mcp ? ["mcp.claude-desktop", "mcp"] : []) {
+        _ = try await ctx.visibleControl("preferences.toggle.connect.\(id)", in: w, "the \(id) switch", scrollingIn: "preferences.dewAgent.list")
       }
       ctx.expect(E2EViewFrames.frame("preferences.button.dewConnect", in: w) == nil, "no Connect… button: the rows are under the switch")
       if !mcp {
@@ -183,7 +184,7 @@ extension UISuites {
       }
 
       // Off: only the switch, and it says the connected agents stay set up; nothing is disconnected.
-      let main = try await ctx.visibleControl("preferences.toggle.commandLine", in: w, "the main switch", scrollingIn: "preferences.advanced.list")
+      let main = try await ctx.visibleControl("preferences.toggle.commandLine", in: w, "the main switch", scrollingIn: "preferences.dewAgent.list")
       await E2EInput.click(at: NSPoint(x: main.midX, y: main.midY), in: w)
       try await ctx.waitUntil("the switch went off", timeout: 3) { !app.preferences.allowCommandLineControl }
       try await ctx.waitUntil("the rows went", timeout: 3) { E2EViewFrames.frame("preferences.toggle.connect.skill.claude", in: w) == nil }

@@ -1,6 +1,6 @@
 import DewCore
 
-/// While Settings › Advanced "Allow AI agents and the dew command" is off, a Dew that asks (`AgentPermissions.asks`)
+/// While the agents' switch (`AgentSwitchText`) is off, a Dew that asks (`AgentPermissions.asks`)
 /// keeps its socket open only to ask the person "Let Claude Code use Dew?" (`AgentSwitchGate`). Nothing else runs until
 /// they allow it.
 extension DewCommands {
@@ -37,8 +37,8 @@ extension DewCommands {
   }
 
   static let switchIsOffMessage = """
-    AI agents and the dew command are off in Dew. Ask the person to turn on Settings › Advanced › \
-    "Allow AI agents and the dew command"
+    AI agents and the dew command are off in Dew. Ask the person to turn on Settings › AI › \
+    "Allow agents"
     """
 
   static func notNowMessage(minutes: Int) -> String {

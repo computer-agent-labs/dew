@@ -52,6 +52,42 @@ public extension CommandEnvironment {
       return PaletteCommand(id: id, row: row, shortcutStrings: rowShortcutStrings(id, row: row))
     }
   }
+
+  /// The command bar's rows: every active one but those of AI features Settings › AI has off. Shortcuts, the cheat sheet
+  /// and `dew` still list them; run anyway, one says it's off. A build without AI lists none of its commands but Ask Dew,
+  /// nor `privateCommands`; without Dew's server, none of `serverCommands`.
+  func commandBarCommands() -> [PaletteCommand] {
+    var commands = paletteCommands()
+    if !DewExtras.hasPrivateFeatures {
+      commands = commands.filter { command in
+        (command.id == .toggleAssistant || AIFeature.features(of: command.id).isEmpty) && !Self.privateCommands.contains(command.id)
+      }
+    }
+    guard let ai = backend?.ai else { return commands.filter { !Self.serverCommands.contains($0.id) } }
+    return commands.filter { AIFeature.features(of: $0.id).allSatisfy(ai.isOn) }
+  }
+
+  /// Commands that need Dew's server: reports (its tickets) and the account (signing out, resetting it, its details,
+  /// sync's own settings and recovery code).
+  static let serverCommands: Set<CommandID> = [.openFeedbackForm, .suggestIdea, .showReports, .logOut, .resetAccount,
+                                               .showAccountInformation, .editAutoSyncPreferences]
+
+  /// Commands of the private build's features beyond the AI ones: Send to agent (`dew picked`, an agents' command).
+  static let privateCommands: Set<CommandID> = [.sendToAgent]
+}
+
+extension AIFeature {
+  /// The AI features a command uses (none for most).
+  public static func features(of command: CommandID) -> [AIFeature] {
+    switch command {
+    case .toggleAssistant: return [.chat]
+    case .toggleRecordingForAssistant: return [.voice]
+    case .translatePage, .rewordContent: return [.rewrite]
+    case .summarizeMainPage, .summarizeSidePage: return [.summaries]
+    case .tidyWorkspace: return [.tidyTabs]
+    default: return []
+    }
+  }
 }
 
 /// Namespace for command definition lists.

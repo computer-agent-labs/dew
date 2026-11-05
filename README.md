@@ -67,8 +67,8 @@ The flags:
 ## The `dew` command line tool
 
 `dew` drives a running Dew: pages, workspaces, commands, settings, shortcuts, page input and screenshots, with the app
-in the background. To start using it, turn on Settings › Advanced › "Control Dew from the command
-line" (dev instances have it on), then press Install under it, or run `Dew.app/Contents/Helpers/dew install`. Add the
+in the background. To start using it, turn on Settings › AI › "Allow agents" (dev instances
+have it on), then press Install under it, or run `Dew.app/Contents/Helpers/dew install`. Add the
 PATH line it gives you if it gives one.
 
 ```

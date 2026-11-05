@@ -16,6 +16,9 @@ extension DewAccountSuites {
       let oldInstalled = backend.sigmaOSInstalled
       let oldImported = backend.sigmaOSDataImported
       let oldImport = backend.importSigmaOSData
+      // A test run doesn't offer it unless it asks (`DewBackend.offersSigmaOSData`).
+      let oldOffers = backend.offersSigmaOSData
+      backend.offersSigmaOSData = true
       var dataImports = 0
       var dataImported = false
       backend.sigmaOSInstalled = { true }
@@ -23,6 +26,7 @@ extension DewAccountSuites {
       backend.importSigmaOSData = { dataImports += 1 }
       app.defaults.removeObject(forKey: SigmaOSOffer.shownDefaultsKey)
       defer {
+        backend.offersSigmaOSData = oldOffers
         backend.sigmaOSInstalled = oldInstalled
         backend.sigmaOSDataImported = oldImported
         backend.importSigmaOSData = oldImport

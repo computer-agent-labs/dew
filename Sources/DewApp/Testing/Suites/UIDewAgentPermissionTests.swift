@@ -55,8 +55,7 @@ extension UISuites {
       ctx.expectEqual(await shell.run(["tabs"]).status, 0, "dew tabs")
       ctx.expect(!permissions.hasOpenQuestion, "nothing asked for open and tabs")
       // With no answers yet, Settings has no Agent access row.
-      env.modals.present(.accountPreferences(.advanced))
-      try await ctx.waitUntil("Advanced opens", timeout: 3) { E2EViewFrames.frame("preferences.advanced.list", in: w) != nil }
+      try await AgentAccessE2E.open(ctx, env, in: w, waitingForAgents: false)
       ctx.expect(store.grants.isEmpty && E2EViewFrames.frame("preferences.link.advanced.agentAccess", in: w) == nil,
                  "no Agent access row before any agent asked")
       env.modals.dismiss()
@@ -76,11 +75,11 @@ extension UISuites {
         let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
       }
-      /// Settings › Advanced, then its Agent access row, to the page of answers (`AgentAccessView`).
+      /// Settings' Agent access row (`AgentAccessE2E`), then the page of answers (`AgentAccessView`).
       @MainActor func openAgentAccess(capturingRow shot: String? = nil) async throws {
-        env.modals.present(.accountPreferences(.advanced))
+        env.modals.present(.accountPreferences(.dewAgent))
         let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
-                                                scrollingIn: "preferences.advanced.list")
+                                                scrollingIn: "preferences.dewAgent.list")
         if let shot { ctx.capture(w, shot) }
         await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
         try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.agentAccess.back", in: w) != nil }
@@ -344,9 +343,9 @@ extension UISuites {
       // With the site's access answer, one row in Agent access ("Access, Tools"); picking it and Remove takes both.
       store.record(AgentGrant(agentKey: key, agentName: "Dew", site: site, scope: .always, allowed: true),
                    session: AgentSession(pid: 1, started: 0))
-      env.modals.present(.accountPreferences(.advanced))
+      try await AgentAccessE2E.open(ctx, env, in: w, waitingForAgents: false)
       let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
-                                              scrollingIn: "preferences.advanced.list")
+                                              scrollingIn: AgentAccessE2E.list)
       await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
       let row = try await ctx.visibleControl("preferences.row.agentGrant.\(key).\(site)", in: w, "the site's row")
       ctx.expect(E2EViewFrames.frame("preferences.row.agentGrant.\(key).\(site).tools", in: w) == nil, "no row of its own for tools")
@@ -406,10 +405,10 @@ extension UISuites {
       seed(codexKey, "Codex", "docs.example", .session(live))
       seed(codexKey, "Codex", "docs.example", .session(live), kind: .tools)
       seed(claudeKey, "Claude Code", "mail.example", .once(live, until: Date().addingTimeInterval(600)))
-      env.modals.present(.accountPreferences(.advanced))
+      try await AgentAccessE2E.open(ctx, env, in: w, waitingForAgents: false)
       let accessRow = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
-                                                   scrollingIn: "preferences.advanced.list")
-      ctx.capture(w, "agent access row in advanced")
+                                                   scrollingIn: AgentAccessE2E.list)
+      ctx.capture(w, "agent access row in ai")
       await E2EInput.click(at: NSPoint(x: accessRow.midX, y: accessRow.midY), in: w)
       _ = try await ctx.visibleControl("preferences.row.agentGrant.\(codexKey).docs.example", in: w, "docs.example's row")
       ctx.expect(E2EViewFrames.frame("preferences.row.agentGrant.\(codexKey).github.com", in: w) != nil, "github.com: one row for both")

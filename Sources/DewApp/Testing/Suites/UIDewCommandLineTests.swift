@@ -17,42 +17,8 @@ extension UISuites {
                                                         @escaping @MainActor () async -> String) async throws -> Void)?
 
   func addDewCommandLineTests(_ s: E2ESuite) {
-    s.test("dew cli: Settings' dew command row installs the tool, and the agents' rows go with the switch",
-           requires: [.shellDriver]) { [self] ctx in
-      let (_, w) = try await ctx.shell()
-      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
-      let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-\(UUID().uuidString)", isDirectory: true)
-      try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-      let home = try fakeHome(ctx, in: scratch, agents: [".codex"])
-      // A PATH without the link's folder: the row offers the line to add.
-      DewConnectModel.environmentOverride = ["PATH": "/usr/bin:/bin"]
-      let on = app.preferences.allowCommandLineControl
-      ctx.onCleanup {
-        DewConnectModel.environmentOverride = [:]
-        app.setBoolPreference(.allowCommandLineControl, on)
-        env.modals.dismiss()
-        try? FileManager.default.removeItem(at: scratch)
-      }
-      app.setBoolPreference(.allowCommandLineControl, true)
-      env.modals.present(.accountPreferences(.advanced))
-      let button = try await ctx.visibleControl("preferences.button.dewConnectInstall", in: w, "Install button", scrollingIn: "preferences.advanced.list")
-      await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
-      let link = home.appendingPathComponent(".local/bin/dew")
-      try await ctx.waitUntil("the link was made", timeout: 8) { (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil }
-      ctx.expectEqual(try? FileManager.default.destinationOfSymbolicLink(atPath: link.path),
-                      DewInstaller.tool(inApp: Bundle.main.bundleURL).path, "it points at the tool in the app")
-      try await ctx.waitUntil("the folder isn't on the PATH, so the row offers the line to add", timeout: 8) {
-        E2EViewFrames.frame("preferences.button.dewCopyPathLine", in: w) != nil
-      }
-      ctx.expect(E2EViewFrames.frame("preferences.button.dewConnect", in: w) == nil, "no separate Connect… row: the agents are under the switch")
-      let toggle = try await ctx.visibleControl("preferences.toggle.commandLine", in: w, "the switch", scrollingIn: "preferences.advanced.list")
-      await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
-      try await ctx.waitUntil("the switch went off", timeout: 3) { !app.preferences.allowCommandLineControl }
-      try await ctx.waitUntil("the rows went with it", timeout: 3) {
-        E2EViewFrames.frame("preferences.button.dewCopyPathLine", in: w) == nil && E2EViewFrames.frame("preferences.toggle.connect.skill.agents", in: w) == nil
-      }
-    }
+    // Settings › AI's dew command row and the agents' rows: their tests.
+    s.addTests(at: "dewCli.settings")
 
     s.test("dew cli: open, read, click, screenshot, settings and shortcuts through the dew tool",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { [self] ctx in

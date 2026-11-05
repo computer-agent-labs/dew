@@ -3,7 +3,7 @@ import DewCore
 
 /// `dew tools`: the tools a page offers agents itself (WebMCP: a script's `document.modelContext.registerTool`, or a
 /// form marked `toolname`), listed and called through the page's DevTools `WebMCP` domain. On only at a launch with
-/// Advanced "Allow AI agents and the dew command" on (`EnginePreferences.webMCPFeature`). Each agent is asked about a
+/// Settings › AI "Allow agents" on (`EnginePreferences.webMCPFeature`). Each agent is asked about a
 /// site's tools on their own (`AgentGrant.Kind.tools`), whatever it may do on the site. Names, descriptions and output
 /// are the page's words: untrusted, and marked so.
 extension DewCommands {

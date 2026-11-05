@@ -229,9 +229,11 @@ struct WorkspaceTitleView: View {
       .dewPointerStyle(.link)
       .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
       .accessibilityIdentifier("workspaceTitle.settings")
-      // A narrow row shows Tidy only while hovered, and its icon only, so the name keeps its room.
+      // A narrow row shows Tidy only while hovered, and its icon only, so the name keeps its room. Not with Tidy pages off
+      // in Settings › AI.
       if let tidy = AppExtras.sidebar?.tidy(workspace, app: app), tidy.tidying
-          || tidy.canTidy && (width >= Self.tidyLabelMinRowWidth || hovering || editing != nil) {
+          || tidy.canTidy
+             && (width >= Self.tidyLabelMinRowWidth || hovering || editing != nil) {
         TidyButton(tidy: tidy, workspace: workspace, compact: width < Self.tidyLabelMinRowWidth)
       }
       // ≤ 3 pinned icons, the ⋮ overflow when the row is narrow or more are pinned (on this row's width).

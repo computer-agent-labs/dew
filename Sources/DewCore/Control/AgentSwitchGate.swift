@@ -1,9 +1,9 @@
 import Foundation
 
-/// What a `dew` request gets while Settings › Advanced "Allow AI agents and the dew command" is off: the real app
-/// keeps its socket open then, only so Dew can ask the person "Let Claude Code use
-/// Dew?" (Allow turns the switch on and the command goes ahead; Not now refuses it, exit 4). One question at a time,
-/// whoever asks, and after a Not now nobody is asked again for `quietPeriod`.
+/// What a `dew` request gets while Settings › AI "Allow agents" is off: the real app keeps its socket open then, only so
+/// Dew can ask the person "Let Claude Code use Dew?" (Allow turns the switch on and the command goes ahead; Not now
+/// refuses it, exit 4). One question at a time, whoever asks, and after a Not now nobody is asked again for
+/// `quietPeriod`.
 public struct AgentSwitchGate: Sendable, Equatable {
   /// After Not now (or the question closed without an answer), commands are refused at once for this long.
   public static let quietPeriod: TimeInterval = 300

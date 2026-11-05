@@ -55,6 +55,8 @@ public struct LazySearchSnapshot: Sendable {
   public var commands: [CommandRowSnapshot]
   public var extensions: [ExtensionSummary]
   public var searchEngine: SearchEngine
+  /// Settings › AI has Look it up on: Dew's own research engine may be offered.
+  public var lookItUpOn = true
   public var walkthroughOnPagesStep: Bool
 
   // Derived indexes.
@@ -160,7 +162,7 @@ public struct LazySearchSnapshot: Sendable {
     let ctx = env.context
     let cache = env.lazySearchCache
     let previousCommands = cache.commandRows
-    let commands = env.paletteCommands().map {
+    let commands = env.commandBarCommands().map {
       CommandRowSnapshot(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings, previous: previousCommands[$0.id])
     }
     cache.commandRows = Dictionary(commands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -175,7 +177,7 @@ public struct LazySearchSnapshot: Sendable {
     let precomputed = Precomputed(positions: cache.historyPositions(history),
                                   candidates: cache.historyCandidates(history, pendingTabIDs: pendingTabIDs(tabs: tabs, recentlyClosedTabs: closed)),
                                   tabTokens: cache.tabTokens)
-    let snapshot = LazySearchSnapshot(
+    var snapshot = LazySearchSnapshot(
       workspaces: shown.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: tabs, recentlyClosedTabs: closed,
       primaryTabID: ctx.primaryTabID, secondaryTabID: ctx.secondaryTabID, history: history,
       currentWorkspaceTopHits: ctx.currentWorkspaceID.map { ctx.workspaceTopHits($0) } ?? [], commands: commands,
@@ -183,6 +185,7 @@ public struct LazySearchSnapshot: Sendable {
       walkthroughOnPagesStep: ctx.chrome.walkthroughOnPagesStep,
       now: now, historyTokens: cache.table, domains: cache.rankedDomains(history, now: now), precomputed: precomputed)
     cache.tabTokens = snapshot.tabTokens
+    snapshot.lookItUpOn = env.backend?.ai.isOn(.lookItUp) ?? true
     return snapshot
   }
 

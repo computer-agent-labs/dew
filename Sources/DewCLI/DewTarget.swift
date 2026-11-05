@@ -159,8 +159,8 @@ struct DewTarget: Sendable {
     // Off in a Dew that doesn't ask (a dev copy, a test run, an older Dew): the person turns it on.
     if commandLineControlIsOff() { throw Failure(controlIsOffMessage, code: 4) }
     throw Failure("""
-      Dew is running but isn't taking commands at \(socketPath). Check that Settings › Advanced › \
-      "Allow AI agents and the dew command" is on, then try again.
+      Dew is running but isn't taking commands at \(socketPath). Check that \(switchPlace) is on, then \
+      try again.
       """, code: 4)
   }
 

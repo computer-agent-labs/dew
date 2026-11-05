@@ -41,6 +41,17 @@ final class SigmaOSOfferTests: XCTestCase {
     XCTAssertTrue(SigmaOSOffer.hasSomethingToBringOver(b), "Settings › Account still has it")
   }
 
+  /// A dev copy or test run (`LaunchOptions.offersSigmaOSData` off): no question, no Settings row, though SigmaOS is
+  /// here with everything left.
+  func testNotOfferedInADevCopy() async {
+    let b = await backend()
+    b.offersSigmaOSData = false
+    XCTAssertFalse(SigmaOSOffer.shouldOffer(b, defaults: defaults))
+    XCTAssertFalse(SigmaOSOffer.hasSomethingToBringOver(b), "nor in Settings › Account")
+    b.offersSigmaOSData = true
+    XCTAssertTrue(SigmaOSOffer.shouldOffer(b, defaults: defaults), "--sigmaos-offer brings it back")
+  }
+
   func testNotOfferedWithoutSigmaOSOrWithNothingLeft() async {
     let notInstalled = await backend(installed: false)
     XCTAssertFalse(SigmaOSOffer.shouldOffer(notInstalled, defaults: defaults))

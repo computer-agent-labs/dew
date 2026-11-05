@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// With "Allow AI agents and the dew command" off, a Dew that asks keeps its socket open only to ask the person "Let …
+/// With "Allow agents" off, a Dew that asks keeps its socket open only to ask the person "Let …
 /// use Dew?" (`AgentSwitchGate`): the real tool, run from Dew's own shell. Not now refuses (exit 4) and
 /// keeps quiet; a command that joins the open question doesn't stack a second card; no answer is exit 8; Allow turns the
 /// switch on and the waiting command goes ahead.

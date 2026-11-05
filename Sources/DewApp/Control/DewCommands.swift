@@ -991,6 +991,7 @@ extension DewCommands {
     let id = try command(text)
     if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
     try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
+    try refuseIfAIOff(id)
     // Many act on the page in front (reload, close, back): not while the person has it.
     let waited = try await waitForPersonOnPageInFront()
     let before = try overlayDescriptions(app)
@@ -1017,6 +1018,7 @@ extension DewCommands {
     let matches = mapping.pairs.filter { $0.shortcut.key == shortcut.key && $0.shortcut.modifiers.intersection(.flagsThatMatter) == shortcut.modifiers }
     if let match = matches.first(where: { env.registry[$0.id] != nil }) ?? matches.first {
       try refuseForAgentTool(match.id, title: env.row(match.id)?.title ?? match.id.rawValue)
+      try refuseIfAIOff(match.id)
       let before = try overlayDescriptions(app)
       let title = env.row(match.id)?.title ?? match.id.rawValue
       env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character))
@@ -1085,6 +1087,8 @@ extension DewCommands {
 
   static func preferencesCategory(_ name: String?) -> PreferencesCategory {
     let wanted = name?.lowercased().replacingOccurrences(of: "-", with: " ") ?? ""
+    // "dewagent" still opens Settings › AI, the section's earlier name.
+    if wanted == "dewagent" { return .dewAgent }
     return PreferencesCategory.allCases.first { $0.name.lowercased() == wanted || $0.name.lowercased().hasPrefix(wanted) && !wanted.isEmpty }
       ?? .general
   }

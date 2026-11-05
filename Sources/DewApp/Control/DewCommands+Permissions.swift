@@ -71,7 +71,7 @@ extension DewCommands {
     case .denied:
       throw Failure("""
         the person didn't allow \(caller.name) to \(wants). Don't retry: ask them to allow it, \
-        or to remove the answer in Dew's Settings › Advanced › Agent access
+        or to remove the answer in Dew's Settings › \(PreferencesCategory.agentAccessHost.name) › Agent access
         """, code: Self.notAllowedCode)
     case .closed:
       throw Failure("""

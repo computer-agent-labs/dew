@@ -10,6 +10,8 @@ public final class DewBackend {
   public let api: DewAPIClient
   public let account: DewAccount
   public let dewAgentSettings: DewAgentSettings
+  /// Settings › AI: what may be sent to a model (`AIControls`; kept with Dew's settings, synced with them).
+  public var ai: AIControls { dewAgentSettings.ai }
   /// The person's reports from Help (problems and ideas), and their notices.
   public let reports: ReportsStore
   /// Cloud session sync (session dumps), attached by the app (it owns the session it syncs).
@@ -30,6 +32,8 @@ public final class DewBackend {
   /// which never read the installed SigmaOS; tests set it.
   @ObservationIgnored public var sigmaOSInstalled: () -> Bool = { SigmaOSApp.isInstalled() }
   /// "Bring over your SigmaOS data?" may be offered (the question, Settings › Account's row).
+  /// The app turns it off for dev copies and test runs (`LaunchOptions.offersSigmaOSData`); tests of the offer turn it on.
+  @ObservationIgnored public var offersSigmaOSData = true
   /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS…"), from the app.
   @ObservationIgnored public var sigmaOSDataImported: () -> Bool = { false }
   /// Imports SigmaOS's local data into this profile (the app's "Import from SigmaOS…", which reports its own progress).
@@ -41,12 +45,14 @@ public final class DewBackend {
               defaults: UserDefaults, accountDefaults: UserDefaults? = nil) {
     self.config = config
     self.accountDefaults = accountDefaults ?? defaults
-    let api = DewAPIClient(config: config, transport: transport)
+    let dewAgentSettings = DewAgentSettings(defaults: self.accountDefaults)
+    self.dewAgentSettings = dewAgentSettings
+    let api = DewAPIClient(config: config, transport: transport, aiGate: dewAgentSettings.ai.gate)
     self.api = api
     account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults)
-    dewAgentSettings = DewAgentSettings(defaults: self.accountDefaults)
     let account = self.account
     reports = ReportsStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
+                           accountID: { [weak account] in account?.profile.map { $0.userID ?? $0.email.lowercased() } },
                            defaults: self.accountDefaults)
   }
 
@@ -110,26 +116,16 @@ public final class DewAgentSettings {
   /// The model id of a person who hasn't picked one.
   public static let defaultModelID = "default"
 
-  /// Preferences › Dew Agent › "Page Rename": pages rename themselves when locked (`magicRename`, default on).
-  public var magicRename: Bool { didSet { defaults.set(magicRename, forKey: Keys.magicRename) } }
-  /// Preferences › Dew Agent › "Magic Previews" (`magicPreviews`, default on).
-  public var magicPreviews: Bool { didSet { defaults.set(magicPreviews, forKey: Keys.magicPreviews) } }
-  /// Settings › Dew Agent › "Rename downloads": finished downloads with names that say nothing get clear ones
-  /// (`tidyDownloads`, default on like the other Dew Agent features; Arc's Tidy Downloads).
-  public var tidyDownloads: Bool { didSet { defaults.set(tidyDownloads, forKey: Keys.tidyDownloads) } }
+  /// Settings › AI: the "AI" switch and each feature's (Page Rename and Magic Previews under their original keys).
+  public let ai: AIControls
 
   public init(defaults: UserDefaults) {
     self.defaults = defaults
     modelID = defaults.string(forKey: Keys.model) ?? Self.defaultModelID
-    magicRename = defaults.object(forKey: Keys.magicRename) as? Bool ?? true
-    magicPreviews = defaults.object(forKey: Keys.magicPreviews) as? Bool ?? true
-    tidyDownloads = defaults.object(forKey: Keys.tidyDownloads) as? Bool ?? true
+    ai = AIControls(defaults: defaults)
   }
 
   public enum Keys {
     public static let model = "dewAgentModel"
-    public static let magicRename = "magicRename"
-    public static let magicPreviews = "magicPreviews"
-    public static let tidyDownloads = "tidyDownloads"
   }
 }

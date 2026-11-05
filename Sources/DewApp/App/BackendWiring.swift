@@ -55,7 +55,7 @@ extension AppDelegate {
 
   func installBackend(app: AppState, commands: CommandSystem) {
     guard let backend = Self.makeDewBackend(options: options, defaults: app.machineDefaults, accountDefaults: app.defaults) else {
-      // No server: no account to ask for, and no sign-in card, sync or cloud sessions.
+      // No server: no account to ask for, and no sign-in, sync or cloud sessions.
       app.backend = nil
       app.enforcesAccountGate = false
       return
@@ -85,6 +85,8 @@ extension AppDelegate {
     // Automated runs never look at the installed SigmaOS (tests say whether it's there).
     if Self.isAutomatedRun { backend.sigmaOSInstalled = { false } }
     AppExtras.sigmaOSAccount?.backendInstalled(backend, automated: Self.isAutomatedRun)
+    // Dev copies and test runs don't offer it: it would copy the Mac's real SigmaOS data into their profile.
+    backend.offersSigmaOSData = options.offersSigmaOSData
     backend.sigmaOSDataImported = { [weak app] in app?.hasImportedSigmaOSData ?? false }
     backend.importSigmaOSData = { [weak app] in if let app { LegacyImportFlow.run(app: app) } }
     backend.account.onSignInSettled = { [weak app] in app?.offerSigmaOSDataIfNeeded() }

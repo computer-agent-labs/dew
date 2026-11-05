@@ -518,18 +518,14 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(AgentSite.site(of: URL(string: "http://%2A/"))?.hasPrefix("http://"), true)
   }
 
-  func testAgentAccessNamesTheAgentsAndWordsTheAnswers() {
+  func testAgentAccessWordsTheAnswers() {
     let store = makeStore()
-    XCTAssertEqual(AgentAccessView.summary(store), "", "no answers: the row doesn't show at all")
     store.record(grant(.always), session: claude.session)
-    XCTAssertEqual(AgentAccessView.summary(store), "Claude Code")
     store.record(grant(.session(claude.session), site: "example.com", allowed: false), session: claude.session)
     store.record(grant(.always, key: "codex", everySite: true), session: claude.session)
-    XCTAssertEqual(AgentAccessView.summary(store), "Claude Code and Codex")
     for (key, name) in [("gemini-cli", "Gemini CLI"), ("amp", "Amp")] {
       store.record(AgentGrant(agentKey: key, agentName: name, site: "github.com", scope: .always, allowed: true), session: claude.session)
     }
-    XCTAssertEqual(AgentAccessView.summary(store), "Amp, Claude Code and 2 others", "by name, A to Z")
     store.removeAll(agentKey: "gemini-cli")
     store.removeAll(agentKey: "amp")
     let words = AgentAccessView.rows(store.byAgent.flatMap(\.grants)).map { "\($0.title): \(AgentAccessView.subtitle($0, showingAgent: true))" }
@@ -552,7 +548,10 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(AgentAccessView.actionTitle(picked: 0, agentName: "Codex"), "Remove Codex's answers")
     XCTAssertEqual(AgentAccessView.actionTitle(picked: 1, agentName: "Codex"), "Remove 1 answer")
     XCTAssertEqual(AgentAccessView.actionTitle(picked: 3, agentName: nil), "Remove 3 answers")
-    XCTAssertTrue(PreferencesCategory.agentAccess.isSameTab(as: .advanced), "Agent access is under the Advanced tab")
+    // Under the AI tab, or Advanced in a build without AI.
+    let host: PreferencesCategory = DewExtras.hasPrivateFeatures ? .dewAgent : .advanced
+    XCTAssertTrue(PreferencesCategory.agentAccess.isSameTab(as: host), "Agent access is under \(host.name)")
+    XCTAssertFalse(PreferencesCategory.agentAccess.isSameTab(as: host == .dewAgent ? .advanced : .dewAgent))
     XCTAssertFalse(PreferencesCategory.allCases.contains(.agentAccess), "not a tab of its own")
   }
 

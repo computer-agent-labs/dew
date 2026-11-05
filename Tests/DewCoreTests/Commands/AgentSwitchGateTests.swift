@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// What a `dew` request gets while "Allow AI agents and the dew command" is off (`AgentSwitchGate`): asked about in a Dew
+/// What a `dew` request gets while "Allow agents" is off (`AgentSwitchGate`): asked about in a Dew
 /// that asks, refused at once in one that doesn't and during the quiet after a Not now, and let through when on or when
 /// it only describes Dew.
 final class AgentSwitchGateTests: XCTestCase {

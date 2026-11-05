@@ -263,6 +263,12 @@ public struct ToastRequest: Sendable, Hashable {
   /// features (Magic Previews, the translator offer) just don't run there.
   public static let dewAgentOffInIncognito = ToastRequest(id: "dewAgent.offInIncognito", title: "Dew Agent is off in incognito", icon: "sparkles",
                                                        sentiment: .negative)
+
+  /// A feature asked for while Settings › AI has it (or "AI") off: nothing is sent.
+  @MainActor
+  public static func aiOff(_ feature: AIFeature, in controls: AIControls) -> ToastRequest {
+    ToastRequest(id: "ai.off", title: controls.offTitle(feature), subtitle: "Turn it on in Settings › AI.", icon: "sparkles", sentiment: .negative)
+  }
 }
 
 /// App-owned boolean preferences surfaced by commands and the Preferences modal.
@@ -277,7 +283,7 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case preferHardwareVideoOnYouTube
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
   case peekAppletLinks, peekLockedPageLinks
-  /// Preferences › Advanced "Allow AI agents and the dew command": the `dew` tool's socket (`DewControlServer`).
+  /// Preferences › Settings › AI "Allow agents": the `dew` tool's socket (`DewControlServer`).
   case allowCommandLineControl
 }
 

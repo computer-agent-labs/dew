@@ -1,11 +1,11 @@
 import Foundation
 import Observation
 
-/// Settings › Advanced › "AI agents", under "Allow AI agents and the dew command": the `dew` command first, then a
-/// switch per place Dew writes, not per agent: Claude Code's skills folder, the `~/.agents/skills` that the other
-/// agents share (one row naming them), and Claude Desktop's MCP settings. A switch shows whether that place is
-/// connected, and flipping it connects or disconnects it at once, with backups as `dew connect` makes them: the same
-/// `DewConnect`, so a person never needs Terminal. Last, the MCP server for the connected agents that have a shell.
+/// Settings › AI › "AI agents", under "Allow agents": the `dew` command first, then a switch per place Dew writes, not
+/// per agent: Claude Code's skills folder, the `~/.agents/skills` that the other agents share (one
+/// row naming them), and Claude Desktop's MCP settings. A switch shows whether that place is connected, and flipping it
+/// connects or disconnects it at once, with backups as `dew connect` makes them: the same `DewConnect`, so a person never
+/// needs Terminal. Last, the MCP server for the connected agents that have a shell.
 @MainActor
 @Observable
 public final class DewConnectModel {
@@ -247,8 +247,9 @@ public final class DewConnectModel {
     "Adds \(dew?.toolCount ?? 30) tools to every chat. The skill is lighter."
   }
 
-  /// The main switch's subtitle: what it allows, or, off with agents still connected, that they wait for it.
-  public func switchSubtitle(isOn: Bool) -> String {
-    !isOn && somethingConnected ? "Agents you've connected can't use Dew until this is on." : "They can open, read and control your pages. Each agent asks first."
+  /// The main switch's subtitle (Settings › AI › "Allow agents"): with an agent connected, what
+  /// it allows; with none, how to connect one.
+  public var switchSubtitle: String {
+    somethingConnected ? "They can open, read and control pages. Each asks first." : "Connect Claude Code or others with the dew command."
   }
 }

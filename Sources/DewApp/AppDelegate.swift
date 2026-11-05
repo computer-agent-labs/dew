@@ -633,7 +633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Asks the person before an agent reads or acts on a site through `dew` (`AgentPermissions`).
   private(set) var agentPermissions: AgentPermissions?
 
-  /// The `dew` command line tool's socket (`DewControlServer`), while Settings › Advanced allows it.
+  /// The `dew` command line tool's socket (`DewControlServer`), while Settings › AI allows it.
   private func startCommandLineControl(services: AppServices) {
     let commands = DewCommands(appDelegate: self)
     let table = LiveProcessTable()

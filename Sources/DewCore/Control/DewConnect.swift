@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// `dew connect` and Settings › Advanced › "AI agents": one step that puts `dew` on the PATH, links
+/// `dew connect` and Settings › AI › "AI agents": one step that puts `dew` on the PATH, links
 /// Dew's skill into the skills folders the agents read and, where it's the better fit, adds `dew mcp` to the agent's
 /// MCP settings. Planned first and shown; nothing changes until it's applied. Only Dew's own links and entries are ever
 /// replaced or removed: anything else is reported and left as it is.

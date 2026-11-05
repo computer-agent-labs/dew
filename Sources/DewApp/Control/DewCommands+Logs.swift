@@ -9,8 +9,8 @@ import DewCore
 /// pay. `Runtime.enable` and `Log.enable` hand over what the page logged before (Chromium keeps the last 1000 messages
 /// of its document), so the first look still has the load's errors. Requests from before are only the page's resource
 /// timing (no method, headers or failures); `--reload` reloads the page under watch to see them all. A watch ends when
-/// the page closes, 15 minutes after the last look (none while one follows), with `--stop`, or when "Allow AI agents and
-/// the dew command" goes off. Each page keeps at most `PageLogs.consoleLimit` messages and `DewNetworkLog.limit`
+/// the page closes, 15 minutes after the last look (none while one follows), with `--stop`, or when "Allow agents"
+/// goes off. Each page keeps at most `PageLogs.consoleLimit` messages and `DewNetworkLog.limit`
 /// requests, and Chromium at most `networkBuffer` bytes of bodies. Secrets are left out of both files (`DewRedaction`)
 ///.
 extension DewCommands {
@@ -154,7 +154,7 @@ extension DewCommands {
     return Output("stopped watching the page's \(console ? "console" : "requests")")
   }
 
-  /// Every watch ends: "Allow AI agents and the dew command" went off.
+  /// Every watch ends: "Allow agents" went off.
   func stopWatchingPages() {
     for logs in pageLogs.values { logs.stop() }
     pageLogs = [:]

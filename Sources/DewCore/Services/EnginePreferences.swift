@@ -66,7 +66,7 @@ public extension EnginePreferences {
   nonisolated static let throttleTo60HzFeature = "ThrottleMainFrameTo60Hz"
 
   /// Pages' own tools for agents (WebMCP, `document.modelContext`; `dew tools`): off in Chromium 154 (experimental), and
-  /// it shows every site the API, so only with Advanced "Allow AI agents and the dew command" on at launch.
+  /// it shows every site the API, so only with Settings › AI "Allow agents" on at launch.
   nonisolated static let webMCPFeature = "WebMCP"
 
   static func launchFeatures(_ preferences: Preferences) -> [String] {

@@ -63,7 +63,7 @@ public enum DewWire {
   /// that isn't running without starting it.
   public static let catalogueFileName = "dew-catalogue.json"
 
-  /// The defaults key of Settings › Advanced "Allow AI agents and the dew command" (`Preferences.allowCommandLineControl`).
+  /// The defaults key of Settings › AI "Allow agents" (`Preferences.allowCommandLineControl`).
   public static let commandLineControlKey = "allowCommandLineControl"
 
   /// Whether a Dew with this saved value takes commands: off in the real app until turned on; a copy with another

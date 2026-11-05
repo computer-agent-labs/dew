@@ -7,6 +7,8 @@ import SwiftUI
 public enum SettingsMetrics {
   /// The scrolling area under the tab bar is the same height on every tab, so switching tabs never resizes the sheet.
   public static let pageHeight: CGFloat = 470
+  /// A row that belongs to the one above it (Settings › AI's Ask by voice under Ask Dew, translation under Reword).
+  public static let nestedIndent: CGFloat = 20
   /// From a card to the next group's label (24 pt, so a label belongs to the card under it).
   public static let groupSpacing: CGFloat = 24
   /// From a group's label to its card.

@@ -14,9 +14,7 @@ extension DewAccountSuites {
     let search: SearchEngine
     let mode: ShortcutMappingMode
     let singleKeys: Bool
-    let rename: Bool?
-    let previews: Bool?
-    let tidy: Bool?
+    let aiEnabled: Bool?
     let workspace: Workspace?
     let applets: Set<UUID>
     let workspaces: Set<UUID>
@@ -28,9 +26,7 @@ extension DewAccountSuites {
       search = settings?.preferredSearchEngine ?? .google
       mode = settings?.shortcutMappingMode ?? .modern
       singleKeys = settings?.enableSingleKeyShortcuts ?? true
-      rename = app.backend?.dewAgentSettings.magicRename
-      previews = app.backend?.dewAgentSettings.magicPreviews
-      tidy = app.backend?.dewAgentSettings.tidyDownloads
+      aiEnabled = app.backend?.ai.enabled
       workspace = app.currentWorkspace
       applets = Set(app.library.allApplets.map(\.id))
       workspaces = Set(app.library.workspaces.map(\.id))
@@ -43,9 +39,7 @@ extension DewAccountSuites {
         env.setMappingMode(mode)
         env.settings.settings.enableSingleKeyShortcuts = singleKeys
       }
-      if let rename { app.backend?.dewAgentSettings.magicRename = rename }
-      if let previews { app.backend?.dewAgentSettings.magicPreviews = previews }
-      if let tidy { app.backend?.dewAgentSettings.tidyDownloads = tidy }
+      if let aiEnabled { app.backend?.ai.enabled = aiEnabled }
       for tab in app.library.allApplets where !applets.contains(tab.id) { app.library.removeApplet(tab) }
       if let workspace, app.library.workspaces.contains(where: { $0 === workspace }) {
         app.actions.goToWorkspace(workspace, userInitiated: false)
@@ -225,8 +219,8 @@ extension DewAccountSuites {
       try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
       ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search engine")
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
-      ctx.expect(backend.dewAgentSettings.magicRename == false && backend.dewAgentSettings.magicPreviews == false
-                 && backend.dewAgentSettings.tidyDownloads == false, "AI off: rename, previews and download names")
+      ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
+                 "AI off: every feature, each keeping its own switch")
       if case .lazySearch(let search) = setup.previewSpec.overlay {
         ctx.expect(search.search == "DuckDuckGo" && !search.ai, "Lazy Search shows the picks",
                    "\(search)")

@@ -148,7 +148,7 @@ public enum AgentAccess: Equatable, Sendable {
 
 /// The answers the person gave, kept in the profile (`agent-grants.json`): "Always" for good, "For this session" and
 /// "Don't allow" until the agent's process ends (so a Dew relaunched under a running agent still knows), "Allow once"
-/// given late for ten minutes. Settings › Advanced lists them and revokes them; nothing from `dew` adds one.
+/// given late for ten minutes. Settings › AI lists them and revokes them; nothing from `dew` adds one.
 @MainActor
 @Observable
 public final class AgentGrantStore {

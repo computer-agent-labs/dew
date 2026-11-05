@@ -1,7 +1,7 @@
 import DewCore
 import SwiftUI
 
-/// "Let Claude Code use Dew?" (`AgentSwitchQuestion`): asked in the window in front while Settings › Advanced "Allow AI
+/// "Let Claude Code use Dew?" (`AgentSwitchQuestion`): asked in the window in front while Settings › AI "Allow AI
 /// agents and the dew command" is off. Allow turns that switch on, for every agent, so the text says so; each site still
 /// asks after (`AgentPermissionModalView`). No button answers Return: the question comes up on its own, maybe while the
 /// person is typing. Esc is Not now.

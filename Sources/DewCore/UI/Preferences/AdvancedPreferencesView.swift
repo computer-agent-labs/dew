@@ -3,15 +3,12 @@ import SwiftUI
 
 /// Settings › Advanced (settings redesign, 2026-10-30): only what tunes speed and battery, and the experiments. The rows
 /// it used to hold now live with their families: look rows in General, website rows in Websites, the keychain in
-/// Passwords, the override modifier in Shortcuts, the translation language in Dew Agent. "Use Legacy Lazy Search" (never
+/// Passwords, the override modifier in Shortcuts, the translation language and the AI agents in AI. "Use Legacy Lazy Search" (never
 /// available in this build) is gone. "Unload unused pages" and "Fade unloaded icons" stay side by side
 /// (the fade shows what the unloading did).
 struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
-  /// Opens a sub-page (Agent access).
-  let navigate: (PreferencesCategory) -> Void
   @State private var revision = 0
-  @State private var connect = DewConnectModel()
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
@@ -35,30 +32,11 @@ struct AdvancedPreferencesView: View {
                          : "Uses less battery. Reload YouTube to apply.",
                        disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
       }
-      // One switch for the dew command and the agents that use it; on, the agents' rows under it (2026-11-04).
-      SettingsGroup("AI agents") {
-        SettingsToggle("Allow AI agents and the dew command",
-                       subtitle: connect.switchSubtitle(isOn: revision >= 0 && ctx.boolPreference(.allowCommandLineControl)), id: "commandLine",
-                       isOn: pref(.allowCommandLineControl))
-        if revision >= 0, ctx.boolPreference(.allowCommandLineControl), connect.isAvailable {
-          DewAgentRows(model: connect)
-        }
-        // Only once an agent has asked: with no answers there's nothing to see there.
-        if revision >= 0, ctx.boolPreference(.allowCommandLineControl), let grants = AgentGrantStore.current, !grants.grants.isEmpty {
-          SettingsLinkRow("Agent access", subtitle: AgentAccessView.summary(grants), id: "advanced.agentAccess") { navigate(.agentAccess) }
-        }
-      }
-      .padding(.bottom, 16)
-      // On: every agent's settings, and the login shell's variables. Off: only whether one is still connected.
-      .task(id: ctx.boolPreference(.allowCommandLineControl)) {
-        guard connect.isAvailable else { return }
-        if ctx.boolPreference(.allowCommandLineControl) { await connect.load() } else { connect.glance() }
-      }
     }
   }
 }
 
-/// Settings › Advanced › "AI agents", under its switch (`DewConnectModel`): the dew command, then a switch
+/// Settings › AI › "Your agents", under its switch (`DewConnectModel`): the dew command, then a switch
 /// per place Dew writes that connects or disconnects it at once, then the MCP server for the agents that have a shell.
 struct DewAgentRows: View {
   let model: DewConnectModel

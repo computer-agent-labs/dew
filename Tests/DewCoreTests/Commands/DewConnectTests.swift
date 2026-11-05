@@ -552,8 +552,7 @@ final class DewConnectTests: XCTestCase {
     XCTAssertEqual(model.commandStatus, "In ~/.local/bin")
     model.set(model.rows[2], connected: true)
     XCTAssertEqual(model.subtitle(for: model.rows[2]), "Restart Claude Desktop to apply")
-    XCTAssertEqual(model.switchSubtitle(isOn: false), "Agents you've connected can't use Dew until this is on.")
-    XCTAssertEqual(model.switchSubtitle(isOn: true), "They can open, read and control your pages. Each agent asks first.")
+    XCTAssertEqual(model.switchSubtitle, "They can open, read and control pages. Each asks first.")
 
     // The MCP server for the connected agents with a shell; off takes it out again.
     model.setMCPEverywhere(true)
@@ -634,10 +633,10 @@ final class DewConnectTests: XCTestCase {
     let off = DewConnectModel()
     off.glance()
     XCTAssertTrue(off.rows.isEmpty)
-    XCTAssertEqual(off.switchSubtitle(isOn: false), "Agents you've connected can't use Dew until this is on.")
+    XCTAssertEqual(off.switchSubtitle, "They can open, read and control pages. Each asks first.")
     _ = DewConnect.apply(DewConnect.plan(.init(remove: true), dew: dew, on: machine()), dew: dew, on: machine())
     off.glance()
-    XCTAssertEqual(off.switchSubtitle(isOn: false), "They can open, read and control your pages. Each agent asks first.")
+    XCTAssertEqual(off.switchSubtitle, "Connect Claude Code or others with the dew command.", "none connected: how to")
   }
 
   func testPathNotes() throws {

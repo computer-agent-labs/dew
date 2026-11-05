@@ -443,15 +443,19 @@ struct TopBarRightButtons: View {
         // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
         let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
         let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
-        Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
-          DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
-            .pulsing(rewording, intensity: .strong)
-            .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
+        // Hidden with Ask Dew off in Settings › AI (unless the chat is open or a reword runs: it shows that); `A` still
+        // says it's off.
+        if dewAgentActive || rewording || app.backend?.ai.isOn(.chat) != false {
+          Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
+            DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
+              .pulsing(rewording, intensity: .strong)
+              .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
+          }
+          .buttonStyle(TopBarButtonStyle())
+          .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant), TopBarToolTip("Reword page/selection")])
+          .accessibilityIdentifier("topbar.dewAgent")
+          .e2eFrame("topbar.dewAgent")
         }
-        .buttonStyle(TopBarButtonStyle())
-        .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant), TopBarToolTip("Reword page/selection")])
-        .accessibilityIdentifier("topbar.dewAgent")
-        .e2eFrame("topbar.dewAgent")
       }
       .fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 0) {

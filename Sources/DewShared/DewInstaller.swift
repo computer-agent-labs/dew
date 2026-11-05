@@ -1,7 +1,7 @@
 import Foundation
 
 /// Puts `dew` on the PATH: a link to the copy inside Dew.app, so updates to the app update it. Used by `dew install` and
-/// Settings › Advanced (compiled into both). It never replaces a `dew` that isn't Dew's, unless told to.
+/// Settings › AI (compiled into both). It never replaces a `dew` that isn't Dew's, unless told to.
 public enum DewInstaller {
   public static let toolName = "dew"
 

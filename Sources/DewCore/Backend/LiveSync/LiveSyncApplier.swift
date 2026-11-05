@@ -516,9 +516,11 @@ public struct LiveSyncApplier {
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)], let a = applier.sources.dewAgent {
         // Kept as it came, even an id this build doesn't know: never rewritten to `default` here.
         if let v = f["model"]?.string, v != a.modelID { a.modelID = v }
-        if let v = f["magicRename"]?.bool, v != a.magicRename { a.magicRename = v }
-        if let v = f["magicPreviews"]?.bool, v != a.magicPreviews { a.magicPreviews = v }
-        if let v = f["tidyDownloads"]?.bool, v != a.tidyDownloads { a.tidyDownloads = v }
+        // Settings › AI: a field an older build's record lacks leaves the switch as it is.
+        if let v = f[AIControls.enabledKey]?.bool, v != a.ai.enabled { a.ai.enabled = v }
+        for feature in AIFeature.allCases {
+          if let v = f[feature.key]?.bool { a.ai.set(feature, on: v) }
+        }
         summary.changed += 1
       }
     }

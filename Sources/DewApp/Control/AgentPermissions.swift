@@ -53,7 +53,7 @@ final class AgentQuestion: AgentAsk {
   var allowsEverySite: Bool { allowsLastingAnswers && kind == .control }
 }
 
-/// "Let Claude Code use Dew?": asked while Settings › Advanced "Allow AI agents and the dew command" is off
+/// "Let Claude Code use Dew?": asked while Settings › AI "Allow agents" is off
 /// (`AgentSwitchGate`). There's one switch, so one such question at a time, whoever asks: it names the first.
 @MainActor
 final class AgentSwitchQuestion: AgentAsk {
@@ -82,7 +82,7 @@ final class AgentPermissions {
   /// Shows a question (the main window's question layer) and takes it away.
   var present: (AgentAsk) -> Void = { _ in }
   var withdraw: (AgentAsk) -> Void = { _ in }
-  /// Turns on Settings › Advanced "Allow AI agents and the dew command" (the person allowed it from the question).
+  /// Turns on Settings › AI "Allow agents" (the person allowed it from the question).
   var turnOn: () -> Void = {}
   /// Whether to bounce the Dock and post a notification when Dew is in the background: the real app only, never a dev copy
   /// or a test run (`AppDelegate.startCommandLineControl`).
