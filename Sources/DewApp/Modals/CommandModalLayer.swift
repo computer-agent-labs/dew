@@ -183,7 +183,8 @@ struct CommandModalContent: View {
                            // Theme's cards show the setup's pictures of each look, on its example app (2026-10-30).
                            lookThumbnail: { look, width in
                              AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
-                           })
+                           },
+                           appIcons: AppIconController.shared.choices)
 
     case .preferencesList:
       if let sites = system.sitePreferences {

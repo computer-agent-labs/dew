@@ -338,7 +338,8 @@ private struct DewRow: View {
     let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     HStack(spacing: 10) {
       ZStack(alignment: .bottomTrailing) {
-        Image(nsImage: NSApp.applicationIconImage)
+        // The bundle's icon, as System Settings' list shows Dew (not an App icon alternate on the Dock).
+        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
           .resizable()
           .interpolation(.high)
           .frame(width: 26, height: 26)
@@ -417,7 +418,7 @@ final class AppDragView: NSView, NSDraggingSource {
     let point = convert(event.locationInWindow, from: nil)
     let side: CGFloat = 40
     item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
-                          contents: NSApp.applicationIconImage)
+                          contents: NSWorkspace.shared.icon(forFile: url.path))
     onDragging?(true)
     beginDraggingSession(with: [item], event: event, source: self)
   }

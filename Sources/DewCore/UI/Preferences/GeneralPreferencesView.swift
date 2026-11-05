@@ -8,13 +8,16 @@ struct GeneralPreferencesView: View {
   let env: CommandEnvironment
   /// The app's picture of each look for the theme's cards (`ThemePickerRow.thumbnail`).
   var lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
+  /// Look's App icon cards (`AppIconPickerRow`); nil (tests, previews), no row.
+  var appIcons: AppIconChoices?
   @State private var status: DefaultBrowserStatus
   @State private var downloadsFolder: URL?
   @State private var revision = 0
 
-  init(env: CommandEnvironment, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil) {
+  init(env: CommandEnvironment, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil, appIcons: AppIconChoices? = nil) {
     self.env = env
     self.lookThumbnail = lookThumbnail
+    self.appIcons = appIcons
     _status = State(initialValue: env.context.defaultBrowserStatus)
     _downloadsFolder = State(initialValue: env.context.downloadsFolder)
   }
@@ -60,6 +63,7 @@ struct GeneralPreferencesView: View {
       SettingsGroup("Look") {
         ThemePickerRow(selection: Binding(get: { _ = revision; return ctx.colorScheme }, set: { ctx.colorScheme = $0; revision += 1 }),
                        thumbnail: lookThumbnail)
+        if let appIcons { AppIconPickerRow(choices: appIcons) }
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
         SettingsToggle("Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.enableAutoHideTopbar) },
@@ -76,7 +80,6 @@ struct GeneralPreferencesView: View {
 /// (`thumbnail`, the setup's `SetupLookThumbnail`); without them (tests, previews) a flat swatch of each look.
 struct ThemePickerRow: View {
   @Environment(Palette.self) private var palette: Palette?
-  @Environment(\.colorScheme) private var colorScheme
   @Binding var selection: ColorSchemeSetting
   /// The app's picture of a look, `width` wide.
   var thumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
@@ -109,15 +112,12 @@ struct ThemePickerRow: View {
 
   private func tile(_ scheme: ColorSchemeSetting) -> some View {
     let on = selection == scheme
-    let dark = colorScheme == .dark
-    let accent = CommandTheme(palette).accent
-    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     return VStack(alignment: .leading, spacing: 2) {
       picture(scheme)
       HStack(spacing: 0) {
         Text(scheme.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
         Spacer(minLength: 0)
-        if on { check(accent) }
+        if on { SettingsChoiceCheck() }
       }
       .frame(height: 18)
       .padding(.top, 5)
@@ -125,27 +125,7 @@ struct ThemePickerRow: View {
     }
     .padding(Self.tilePadding)
     .frame(width: Self.tileWidth)
-    .background {
-      // As the setup's cards: faint when not picked, raised with the accent's ring when picked.
-      if on {
-        shape.fill(dark ? Color.white.opacity(0.13) : Color.white.opacity(0.85))
-          .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 4, y: 1)
-          .overlay { shape.strokeBorder(accent, lineWidth: 1.5) }
-      } else {
-        shape.fill(dark ? Color.white.opacity(hovered == scheme ? 0.1 : 0.06) : Color.white.opacity(hovered == scheme ? 0.75 : 0.55))
-          .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.1) : Color.black.opacity(0.07), lineWidth: 0.5) }
-      }
-    }
-    .contentShape(shape)
-  }
-
-  /// The accent's disc with a check in the window's background.
-  private func check(_ accent: Color) -> some View {
-    Image(systemName: "checkmark")
-      .font(.system(size: 8, weight: .heavy))
-      .foregroundStyle(CommandTheme(palette).background)
-      .frame(width: 16, height: 16)
-      .background(Circle().fill(accent))
+    .settingsChoiceTile(on: on, hovered: hovered == scheme)
   }
 
   @ViewBuilder private func picture(_ scheme: ColorSchemeSetting) -> some View {
@@ -177,5 +157,48 @@ struct ThemePickerRow: View {
     case .dark: return "Always dark"
     case .system: return "Follows your Mac"
     }
+  }
+}
+
+/// A picked-from card in a row of them (Theme, App icon), as the setup's cards: faint when not picked, raised with the
+/// accent's ring when picked.
+private struct SettingsChoiceTileBackground: ViewModifier {
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+  let on: Bool
+  let hovered: Bool
+
+  func body(content: Content) -> some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    content
+      .background {
+        if on {
+          shape.fill(dark ? Color.white.opacity(0.13) : Color.white.opacity(0.85))
+            .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 4, y: 1)
+            .overlay { shape.strokeBorder(CommandTheme(palette).accent, lineWidth: 1.5) }
+        } else {
+          shape.fill(dark ? Color.white.opacity(hovered ? 0.1 : 0.06) : Color.white.opacity(hovered ? 0.75 : 0.55))
+            .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.1) : Color.black.opacity(0.07), lineWidth: 0.5) }
+        }
+      }
+      .contentShape(shape)
+  }
+}
+
+extension View {
+  func settingsChoiceTile(on: Bool, hovered: Bool) -> some View { modifier(SettingsChoiceTileBackground(on: on, hovered: hovered)) }
+}
+
+/// The picked card's mark: the accent's disc with a check in the window's background, the way main actions put their label.
+struct SettingsChoiceCheck: View {
+  @Environment(Palette.self) private var palette: Palette?
+
+  var body: some View {
+    Image(systemName: "checkmark")
+      .font(.system(size: 8, weight: .heavy))
+      .foregroundStyle(CommandTheme(palette).background)
+      .frame(width: 16, height: 16)
+      .background(Circle().fill(CommandTheme(palette).accent))
   }
 }

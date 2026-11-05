@@ -19,14 +19,18 @@ public struct PreferencesModalView: View {
   var surface: AnyView?
   /// General › Theme's pictures of each look (the setup's Look thumbnails), `width` wide; nil, flat swatches.
   var lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
+  /// General › Look's App icon cards (the app's icons and its Dock tile); nil, no row.
+  var appIcons: AppIconChoices?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
 
   public init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: (() -> AnyView)? = nil,
-              profiles: (() -> AnyView)? = nil, surface: AnyView? = nil, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil) {
+              profiles: (() -> AnyView)? = nil, surface: AnyView? = nil, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil,
+              appIcons: AppIconChoices? = nil) {
     self.env = env
     self.surface = surface
     self.lookThumbnail = lookThumbnail
+    self.appIcons = appIcons
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
@@ -108,7 +112,7 @@ public struct PreferencesModalView: View {
 
   @ViewBuilder private var content: some View {
     switch selected {
-    case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail)
+    case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail, appIcons: appIcons)
     // A build without AI has no AI tab: Advanced.
     case .dewAgent: AdvancedPreferencesView(env: env)
     case .pagesAndLinks: PagesAndLinksPreferencesView(env: env, sites: sites) { selected = $0 }

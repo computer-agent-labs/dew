@@ -97,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app.start()
       if firstLaunch { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
       noteRunCrashes(app: app, defaults: machineDefaults)
+      // The Mac's pick of Dew's icon on the Dock (Settings › General › Look).
+      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) }
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro

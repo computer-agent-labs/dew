@@ -142,6 +142,58 @@ extension UISuites {
       }
     }
 
+    // 2026-11-05: the Dew icon set's alternates on the Dock, light or dark with the Mac.
+    s.test("settings: an App icon card puts its icon on the Dock, light or dark with the Mac; Dew puts Dew's own back",
+           requires: shell.union([.foreground])) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let icons = AppIconController.shared
+      let saved = icons.choice
+      defer {
+        env.modals.dismiss()
+        AppIconController.macIsDarkOverride = nil
+        icons.select(saved)
+      }
+      // The Dock tile's picture against the choice's, drawn 32 px across (AppKit may hand back a copy of the image).
+      @MainActor func pixels(_ image: NSImage?) -> [UInt8]? {
+        guard let image, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+                                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 128, bitsPerPixel: 32),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.bitmapData.map { Array(UnsafeBufferPointer(start: $0, count: 32 * 32 * 4)) }
+      }
+      @MainActor func dock(is choice: AppIconController.Choice, dark: Bool) -> Bool {
+        guard let shown = pixels(NSApp.applicationIconImage), let wanted = pixels(choice.image(dark: dark)) else { return false }
+        return zip(shown, wanted).map { abs(Int($0) - Int($1)) }.reduce(0, +) / shown.count < 4
+      }
+      @MainActor func clickCard(_ id: String) async throws {
+        let f = try await ctx.visibleControl("preferences.appIcon.\(id)", in: w, "\(id) card", scrollingIn: "preferences.general.list")
+        await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+      }
+
+      env.modals.present(.accountPreferences(.general))
+      AppIconController.macIsDarkOverride = false
+      try await clickCard("luna")
+      try await ctx.waitUntil("Luna picked", timeout: 2) { icons.choice == .luna }
+      try await ctx.waitUntil("Luna's Light picture on the Dock", timeout: 2) { dock(is: .luna, dark: false) }
+      ctx.expect(app.machineDefaults.string(forKey: AppIconController.defaultsKey) == "luna", "kept for this Mac")
+      ctx.capture(w, "preferences-app-icon-luna")
+      // The Mac goes dark: the Dock gets its Dark picture. (What the Mac's change notification calls; posting that
+      // notification would reach every app on the Mac.)
+      AppIconController.macIsDarkOverride = true
+      icons.apply()
+      try await ctx.waitUntil("Luna's Dark picture on the Dock", timeout: 3) { dock(is: .luna, dark: true) }
+      // Dew: the bundle's own icon back (it follows Light and Dark by itself).
+      try await clickCard("dew")
+      try await ctx.waitUntil("Dew's own icon back", timeout: 2) {
+        icons.choice == .dew && !dock(is: .luna, dark: true) && !dock(is: .luna, dark: false)
+      }
+    }
+
     s.test("settings: Fade icons of unloaded pages fades an unloaded page's icon; off, it shows in colour",
            requires: shell.union([.captures, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()

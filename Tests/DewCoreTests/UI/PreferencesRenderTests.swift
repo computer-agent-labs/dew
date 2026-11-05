@@ -69,6 +69,28 @@ final class PreferencesRenderTests: XCTestCase {
     _ = try render(SitePreferencesModalView(sites: sites, env: env).frame(width: 548, height: 560, alignment: .top), name: "website-settings-modal")
   }
 
+  /// General › Look's App icon cards (2026-11-05): 5 across Theme's width, each a Light and a Dark picture, the
+  /// app's pick raised with the check (renders for review). The in-app click is `UIPreferencesTests`.
+  func testAppIconCards() throws {
+    func icon(_ color: NSColor) -> NSImage {
+      NSImage(size: CGSize(width: 64, height: 64), flipped: false) { rect in
+        color.setFill()
+        NSBezierPath(roundedRect: rect.insetBy(dx: 7, dy: 7), xRadius: 12, yRadius: 12).fill()
+        return true
+      }
+    }
+    let choices = AppIconChoices(options: [("dew", NSColor.systemOrange), ("luna", .systemPink), ("nebula", .systemPurple),
+                                           ("neptune", .systemTeal), ("mars", .systemRed)].map { id, color in
+      AppIconChoices.Option(id: id, title: id.capitalized, detail: "\(id.capitalized) sun", light: icon(color), dark: icon(color.withAlphaComponent(0.6)))
+    }, selected: { "dew" }, select: { _ in })
+    let row = { SettingsGroup("Look") { AppIconPickerRow(choices: choices) }.frame(width: 744) }
+    let light = try render(row(), name: "general-app-icons")
+    XCTAssertEqual(light.size.width, 744, accuracy: 0.5)
+    _ = try render(row(), name: "general-app-icons-dark", palette: Palette(setting: .dark), dark: true)
+    // 5 cards and their gaps fit Theme's 716 pt.
+    XCTAssertLessThanOrEqual(5 * AppIconPickerRow.tileWidth + 4 * 10, 716)
+  }
+
   /// Signed in (settings redesign, 2026-10-30): the letter avatar 40 pt across in the profile row, with or without a
   /// picture URL (it was 80 / 50 pt over a plan column and two full-width buttons), the tab the same height as the others.
   func testAccountSignedIn() throws {
