@@ -611,10 +611,19 @@ extension AppState {
   func storeWorkspaceIcon(from url: URL, for workspace: Workspace) {
     let dir = WorkspaceIconFiles.directory(in: dataDirectory)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let dest = dir.appendingPathComponent("\(workspace.id.uuidString).\(url.pathExtension.isEmpty ? "png" : url.pathExtension)")
-    try? FileManager.default.removeItem(at: dest)
+    // A name of its own each time: the icon cache keeps an image by its URL, so a new picture saved under the last one's
+    // name kept showing the last one until a relaunch.
+    let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
+    let dest = dir.appendingPathComponent("\(workspace.id.uuidString)-\(UUID().uuidString.prefix(8)).\(ext)")
     guard (try? FileManager.default.copyItem(at: url, to: dest)) != nil else { return }
+    let previous = workspace.iconURL
     actions.editWorkspace(workspace, iconURL: .some(dest))
+    // The last picture this workspace saved here goes (not a file it was pointed at elsewhere).
+    if let previous, previous.isFileURL, previous != dest,
+       previous.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path,
+       previous.lastPathComponent.hasPrefix(workspace.id.uuidString) {
+      try? FileManager.default.removeItem(at: previous)
+    }
   }
 }
 

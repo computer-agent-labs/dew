@@ -1,9 +1,10 @@
 import Foundation
 
 /// Custom workspace icons (an image dropped or picked in the workspace's icon editor) are files in the open data folder,
-/// `WorkspaceIcons/<workspace id>.<ext>`, saved by their full path. Icons saved before each account had its own data
-/// were written to the Mac's data root (and, by dev copies, to the installed app's root); at launch they're pointed at
-/// this folder's copy, or copied into it, so an account never reads another folder's files.
+/// `WorkspaceIcons/<workspace id>-<8 hex>.<ext>` (older ones `<workspace id>.<ext>`), saved by their full path. Icons
+/// saved before each account had its own data were written to the Mac's data root (and, by dev copies, to the installed
+/// app's root); at launch they're pointed at this folder's copy, or copied into it, so an account never reads another
+/// folder's files.
 public enum WorkspaceIconFiles {
   public static let directoryName = "WorkspaceIcons"
 
