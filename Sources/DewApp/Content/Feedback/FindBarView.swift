@@ -136,11 +136,12 @@ struct FindBarView: View {
   /// 0.2 s cancellable debounce before re-running the search from the top.
   private func scheduleFind() {
     pendingFind?.cancel()
-    let query = tab.liveState.findQuery
+    // This page's: the pane can show another page's bar in this view before the search runs.
+    let tab = self.tab, query = self.tab.liveState.findQuery
     pendingFind = Task { @MainActor in
       do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
       pendingFind = nil
-      search(query, writesPasteboard: true)
+      search(query, in: tab, writesPasteboard: true)
     }
   }
 
@@ -148,22 +149,23 @@ struct FindBarView: View {
   private func findNow(writesPasteboard: Bool = true) {
     pendingFind?.cancel()
     pendingFind = nil
-    search(tab.liveState.findQuery, writesPasteboard: writesPasteboard)
+    search(tab.liveState.findQuery, in: tab, writesPasteboard: writesPasteboard)
   }
 
   /// An empty field ends the search and its count, and leaves the Find pasteboard as it was.
-  private func search(_ query: String, writesPasteboard: Bool) {
+  private func search(_ query: String, in tab: BrowserTab, writesPasteboard: Bool) {
+    let browser = app.runtime.browser(for: tab)
     guard !query.isEmpty else {
       browser?.stopFinding(clearSelection: true)
       tab.liveState.findResult = nil
       return
     }
-    if writesPasteboard { writeFindPasteboard(query) }
+    if writesPasteboard { writeFindPasteboard(query, from: tab) }
     browser?.find(query, forward: true, matchCase: false, findNext: false)
   }
 
   /// The system-wide Find pasteboard (other apps' ⌘G, the next find here) gets the query, not from a private page.
-  private func writeFindPasteboard(_ query: String) {
+  private func writeFindPasteboard(_ query: String, from tab: BrowserTab) {
     guard !app.runtime.isPrivate(tab) else { return }
     let pasteboard = NSPasteboard(name: .find)
     pasteboard.clearContents()
