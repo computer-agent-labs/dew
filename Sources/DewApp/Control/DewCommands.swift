@@ -526,8 +526,8 @@ extension DewCommands {
     },
     Command(name: "status", usage: "status", summary: "Account, windows, the workspace and page in front, what's open over them.") { dew, _ in try dew.status() },
     Command(name: "windows", usage: "windows", summary: "The open windows (each shows one workspace).") { dew, _ in try dew.windows() },
-    Command(name: "workspaces", usage: "workspaces [new <title> [--private] | go <ws> | rename <ws> <title> | archive <ws> | delete <ws> | next | previous]",
-            summary: "Lists the workspaces, or makes, opens, renames, archives or deletes one.") { dew, args in try dew.workspaces(args) },
+    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
+            summary: "Lists the workspaces, or makes, opens, renames, archives, brings back or deletes one.") { dew, args in try dew.workspaces(args) },
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
     Command(name: "tab", usage: "tab [<page>]", summary: "One page: its title, URL, state.") { dew, args in try dew.tabInfo(args) },
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
@@ -535,9 +535,9 @@ extension DewCommands {
     Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace).") { dew, args in try await dew.go(args) },
     Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--wait] [--settled] [--timeout s]",
             summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
-    Command(name: "back", usage: "back [--tab <page>] [--wait] [--settled]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
-    Command(name: "forward", usage: "forward [--tab <page>] [--wait] [--settled]", summary: "Goes forward in a page's history.") { dew, args in try await dew.history(args, forward: true) },
-    Command(name: "reload", usage: "reload [--tab <page>] [--hard] [--wait] [--settled]", summary: "Reloads a page.") { dew, args in try await dew.reload(args) },
+    Command(name: "back", usage: "back [--tab <page>] [--wait] [--settled] [--timeout s]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
+    Command(name: "forward", usage: "forward [--tab <page>] [--wait] [--settled] [--timeout s]", summary: "Goes forward in a page's history.") { dew, args in try await dew.history(args, forward: true) },
+    Command(name: "reload", usage: "reload [--tab <page>] [--hard] [--wait] [--settled] [--timeout s]", summary: "Reloads a page.") { dew, args in try await dew.reload(args) },
     Command(name: "wait", usage: "wait [--tab <page>] [--settled] [--timeout s]",
             summary: "Waits until a page is done loading. It can't see a navigation that hasn't begun: click, type and key take --wait for that. --settled: until it's quiet too (no requests, the DOM still, a frame drawn; 10 s by default).") { dew, args in
       if args.has("settled") { return try await dew.waitSettled(args) }
