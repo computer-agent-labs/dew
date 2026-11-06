@@ -186,7 +186,7 @@ public struct PrefSearchField: View {
 
   public var body: some View {
     HStack(spacing: 5) {
-      Image(systemName: "magnifyingglass").foregroundColor(.primary)
+      Image(systemName: "magnifyingglass").foregroundColor(.primary).accessibilityHidden(true)
       TextField(placeholder, text: $text)
         .textFieldStyle(.plain)
         .font(.system(size: 13))
@@ -196,6 +196,8 @@ public struct PrefSearchField: View {
         .padding(.horizontal, 3)
         .buttonStyle(.basic)
         .opacity(text.isEmpty ? 0 : 1)
+        .accessibilityLabel("Clear")
+        .accessibilityHidden(text.isEmpty)
     }
     .padding(5)
     .padding(.leading, 3)
@@ -284,6 +286,7 @@ public struct PrefGridTile: View {
     }
     .buttonStyle(.plain)
     .cmdHover { hovered = $0 }
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 
