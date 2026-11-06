@@ -14,13 +14,13 @@ struct TrafficLightsView: View {
   var body: some View {
     let isKey = app.isKeyWindow
     HStack(spacing: Metrics.stoplightSpacing) {
-      TrafficLightButton(color: .accentComplement, icon: "multiply", isKey: isKey, identifier: "topbar.trafficLights.close") {
+      TrafficLightButton(color: .accentComplement, icon: "multiply", label: "Close", isKey: isKey, identifier: "topbar.trafficLights.close") {
         closeWindow()
       }
-      TrafficLightButton(color: .accentMain, icon: "minus", isKey: isKey, identifier: "topbar.trafficLights.minimize") {
+      TrafficLightButton(color: .accentMain, icon: "minus", label: "Minimize", isKey: isKey, identifier: "topbar.trafficLights.minimize") {
         mainWindow?.miniaturize(nil)
       }
-      TrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", isKey: isKey,
+      TrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", label: nil, isKey: isKey,
                          identifier: "topbar.trafficLights.fullScreen", action: nil)
     }
     .contentShape(RoundedRectangle(cornerRadius: (Metrics.stoplightSize + 10) / 2))
@@ -43,6 +43,9 @@ struct TrafficLightsView: View {
 private struct TrafficLightButton: View {
   let color: Color
   let icon: String
+  /// What VoiceOver says (else the glyph's name: "multiply", "minus"); nil for the fig light, whose system zoom button
+  /// speaks for it.
+  let label: String?
   let isKey: Bool
   let identifier: String
   /// nil: the system's zoom button takes the clicks (`nativeZoomButton`).
@@ -62,8 +65,10 @@ private struct TrafficLightButton: View {
         Button(action: action) { light }
           .buttonStyle(.plain)
           .onHover { hover($0) }
+          .accessibilityLabel(label ?? "")
       } else {
         light.nativeZoomButton { hover($0) }
+          .accessibilityHidden(true)
       }
     }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)

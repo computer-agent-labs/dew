@@ -227,13 +227,15 @@ private struct MiniWindowTrafficLights: View {
 
   var body: some View {
     HStack(spacing: Metrics.stoplightSpacing) {
-      MiniWindowTrafficLightButton(color: .accentComplement, icon: "multiply", isKey: isKey, identifier: "miniWindow.trafficLights.close") {
+      MiniWindowTrafficLightButton(color: .accentComplement, icon: "multiply", label: "Close", isKey: isKey,
+                                   identifier: "miniWindow.trafficLights.close") {
         app.effects.closeMiniWindow(tab)
       }
-      MiniWindowTrafficLightButton(color: .accentMain, icon: "minus", isKey: isKey, identifier: "miniWindow.trafficLights.minimize") {
+      MiniWindowTrafficLightButton(color: .accentMain, icon: "minus", label: "Minimize", isKey: isKey,
+                                   identifier: "miniWindow.trafficLights.minimize") {
         app.effects.miniWindows.window(for: tab.id)?.miniaturize(nil)
       }
-      MiniWindowTrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", isKey: isKey,
+      MiniWindowTrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", label: nil, isKey: isKey,
                                    identifier: "miniWindow.trafficLights.fullScreen", action: nil)
     }
     .contentShape(RoundedRectangle(cornerRadius: (Metrics.stoplightSize + 10) / 2))
@@ -243,6 +245,8 @@ private struct MiniWindowTrafficLights: View {
 private struct MiniWindowTrafficLightButton: View {
   let color: Color
   let icon: String
+  /// What VoiceOver says (as the browser window's lights); nil for the fig light, whose system zoom button speaks for it.
+  let label: String?
   let isKey: Bool
   let identifier: String
   /// nil: the system's zoom button takes the clicks (`nativeZoomButton`).
@@ -258,8 +262,10 @@ private struct MiniWindowTrafficLightButton: View {
         Button(action: action) { light }
           .buttonStyle(.plain)
           .onHover { hovered = $0 }
+          .accessibilityLabel(label ?? "")
       } else {
         light.nativeZoomButton { hovered = $0 }
+          .accessibilityHidden(true)
       }
     }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
