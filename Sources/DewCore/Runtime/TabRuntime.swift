@@ -83,6 +83,9 @@ public final class TabRuntime {
   /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
   /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
+  /// Browsers that never download: true for one of the app's hidden pages (Magic Previews' page loads a ⌘-hovered
+  /// link, and a link to a file must not save it). Their downloads are cancelled before they're tracked or shown.
+  public var refusesDownloads: (@MainActor (BrowserID) -> Bool)?
   /// App items in pages' context menus, per feature (`PageContextMenu.swift`).
   public var contextMenuProviders: [String: PageContextMenuProvider] = [:]
   /// "Set as Profile Photo" in an image's menu, from the backend: shown while `isAvailable` (an account is signed in),
@@ -2166,12 +2169,31 @@ public final class TabRuntime {
       return true
     }
     func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) {
+      if refused(item) {
+        item.cancel()   // (the engine may not take it yet: the updates below stop it)
+        return
+      }
       runtime?.trackDownload(item)
       runtime?.host?.downloadStarted(item)
     }
     func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem) {
+      guard !refused(item) else {
+        // The engine can cancel from its first update on; a small file may already be complete by then: the file
+        // this download just wrote is removed (its name was made free for it, so it's no one else's).
+        switch item.state {
+        case .inProgress, .paused: item.cancel()
+        case .completed: if let file = item.destination { try? FileManager.default.removeItem(at: file) }
+        case .cancelled, .failed: break
+        }
+        return
+      }
       runtime?.trackDownload(item)
       runtime?.host?.downloadUpdated(item)
+    }
+    /// Started by a browser that never downloads (`TabRuntime.refusesDownloads`).
+    private func refused(_ item: any DownloadItem) -> Bool {
+      guard let browser = item.originatingBrowser, let refuses = runtime?.refusesDownloads else { return false }
+      return refuses(browser)
     }
     func engine(_ engine: any BrowserEngine, didCreateUnparentedBrowser browser: any BrowserHandle, disposition: OpenDisposition) {
       runtime?.unparented(browser, disposition: disposition)

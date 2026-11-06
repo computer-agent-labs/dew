@@ -87,4 +87,45 @@ final class DownloadLocationTests: XCTestCase {
     XCTAssertFalse(deleted.keepDangerous(), "a deleted download can't be kept")
     XCTAssertEqual(deleted.state, .cancelled)
   }
+
+  // MARK: Browsers that never download (`TabRuntime.refusesDownloads`: Magic Previews' hidden page)
+
+  /// A refused browser's download is cancelled and never reaches the app; another browser's goes through as before.
+  func testARefusedBrowsersDownloadIsCancelledAndNeverShown() {
+    let hidden = BrowserID(7)
+    runtime.refusesDownloads = { $0 == hidden }
+    let refused = engine.simulateDownload(filename: "archive.zip", duration: .seconds(60), from: hidden)
+    XCTAssertEqual(refused.state, .cancelled)
+    XCTAssertTrue(host.started.isEmpty, "not in the downloads list, no toast")
+    XCTAssertTrue(host.updates.isEmpty, "nor its updates")
+
+    let page = engine.simulateDownload(filename: "report.pdf", duration: .seconds(60), from: BrowserID(8))
+    XCTAssertEqual(page.state, .inProgress)
+    XCTAssertEqual(host.started.count, 1)
+    XCTAssertTrue(host.started.first === page)
+    page.cancel()
+  }
+
+  /// The engine can't always cancel in time (CEF takes a cancel from the download's first update on, and a few KB are
+  /// complete by then): a refused download that finished has its own file removed, and nothing else in the folder.
+  func testARefusedDownloadThatFinishedFirstHasOnlyItsFileRemoved() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("refused-\(UUID())", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    preferences.downloadsFolder = folder
+    let neighbour = folder.appendingPathComponent("keep.txt")
+    try Data("mine".utf8).write(to: neighbour)
+
+    // Stands in for the engine that couldn't cancel: the browser is only refused once its download is complete.
+    var item: MockDownloadItem?
+    runtime.refusesDownloads = { _ in item?.state == .completed }
+    item = engine.simulateDownload(filename: "tiny.zip", duration: .milliseconds(50), from: BrowserID(7))
+    let file = try XCTUnwrap(item?.destination)
+    try Data(count: 4096).write(to: file)
+    for _ in 0..<100 where item?.state != .completed { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(item?.state, .completed)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the refused download's file is gone")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: neighbour.path), "nothing else in the folder is touched")
+    XCTAssertFalse(host.updates.contains { $0.0 == .completed }, "the app never hears it completed")
+  }
 }
