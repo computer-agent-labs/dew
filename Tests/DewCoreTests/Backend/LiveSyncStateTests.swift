@@ -1,4 +1,5 @@
 import GRDB
+import os
 import XCTest
 @testable import DewCore
 
@@ -320,7 +321,45 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertTrue(root.isEmpty)
   }
 
-  /// A site's cookies go as a set (they often only work together): the newest set wins whole.
+  /// A site's cookies go as a set (they often only work together): the newest set wins whole. A's set, read while its
+  /// push was on its way, was compared with the set before B's sign-in. B's set comes in that push's answer (older than
+  /// A's read, so not applied), and A's then goes up stale: A takes B's set. Keeping its own would never apply B's, and
+  /// its next read would send its own again, which the server takes: B's sign-in undone.
+  func testAStaleSetTakesTheServersSetEvenWhenItCameEarlier() async throws {
+    try await a.start()
+    try await b.start()
+    a.cookieStore.set("session", "a-old", domain: ".shop.example")
+    await a.live.checkCookies()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(b.cookieStore.value("session"), "a-old")
+    b.clock = a.clock + 20
+    b.cookieStore.set("session", "b-new", domain: ".shop.example")
+    await b.live.checkCookies()
+    try await b.round()
+    // A, later: a change of its own goes up, and its cookies are read while that push is on its way.
+    a.clock = b.clock + 20
+    let work = Fixture.workspace("Work", in: a.library)
+    a.session.flush()
+    a.cookieStore.set("session", "a-other", domain: ".shop.example")
+    nonisolated(unsafe) let liveA = a.live
+    let once = OSAllocatedUnfairLock(initialState: false)
+    server.beforePush = {
+      guard once.withLock({ (done: inout Bool) -> Bool in defer { done = true }; return !done }) else { return }
+      await Task { @MainActor in await liveA.checkCookies() }.value
+    }
+    await a.live.syncNow()
+    try await a.settle()
+    server.beforePush = nil
+    XCTAssertNotNil(server.row(LiveSyncRecords.workspace, work.id.uuidString))
+    XCTAssertEqual(a.cookieStore.value("session"), "b-new", "A takes the newer set")
+    await a.live.checkCookies()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(b.cookieStore.value("session"), "b-new", "B's sign-in stays")
+    XCTAssertEqual(a.cookieStore.value("session"), "b-new")
+  }
+
   func testASitesCookiesWinAsAWholeSet() async throws {
     try await a.start()
     try await b.start()

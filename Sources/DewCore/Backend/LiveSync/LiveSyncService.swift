@@ -472,16 +472,29 @@ public final class LiveSyncService: LiveSyncTap {
   }
 
   /// Changes the server didn't take stop being sent: a cookie set older than the server's ("stale") gives way to the
-  /// server's (in the same answer); a record too large or unreadable stays this Mac's own until it changes again.
-  /// Returns their keys.
+  /// server's; a record too large or unreadable stays this Mac's own until it changes again. Returns their keys.
+  ///
+  /// The server's set isn't always in the same answer: it may have come earlier (in an earlier push's answer of this
+  /// sync, while this Mac's cookies were being read), when this Mac's pending set was newer and kept it from being
+  /// applied. So a stale set's record waits to be applied (`unapplied`, with what the engine shows now), and the
+  /// server's set replaces this Mac's either way.
   private func refuse(_ rejected: [DewAPIClient.LivePage.Rejected]) -> Set<String> {
     guard let ledger, !rejected.isEmpty else { return [] }
     let keys = Set(rejected.compactMap { r -> String? in
       guard let collection = r.collection, let id = r.id else { return nil }
       return LiveRecordKey(collection, Self.canonicalID(id)).string
     })
+    let stale = Set(rejected.filter { $0.reason == "stale" }.compactMap { r -> String? in
+      guard let collection = r.collection, let id = r.id else { return nil }
+      return LiveRecordKey(collection, Self.canonicalID(id)).string
+    })
     ledger.mutate { state -> Set<String> in
-      for k in keys { state.pending[k] = nil }
+      for k in keys {
+        if stale.contains(k), state.base[k]?.isDeleted == false, state.unapplied.insert(k).inserted {
+          state.shown[k] = LiveSyncEngine.expectedFields(k, state)
+        }
+        state.pending[k] = nil
+      }
       return keys
     }
     for r in rejected where r.reason != "stale" {
