@@ -270,7 +270,7 @@ public struct HistoryVisitRecord: Codable, Sendable, Equatable, FetchableRecord,
   /// A visit's id from its url and time (to the millisecond), the same on every Mac: a name-based UUID (SHA-1, RFC 4122
   /// version 5). `occurrence` tells apart visits of one url at the same millisecond.
   public static func syncID(url: String, visitedAt: Date, occurrence: Int = 0) -> String {
-    let ms = Int64((visitedAt.timeIntervalSince1970 * 1000).rounded())
+    let ms = milliseconds(visitedAt)
     var name = Array(visitNamespace) + Array("\(url)\n\(ms)".utf8)
     if occurrence > 0 { name += Array("\n\(occurrence)".utf8) }
     var bytes = Array(Insecure.SHA1.hash(data: name).prefix(16))
@@ -278,6 +278,16 @@ public struct HistoryVisitRecord: Codable, Sendable, Equatable, FetchableRecord,
     bytes[8] = (bytes[8] & 0x3F) | 0x80
     return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10],
                        bytes[11], bytes[12], bytes[13], bytes[14], bytes[15])).uuidString
+  }
+
+  /// A visit time to the millisecond, for its id. A time that isn't a number (NaN) counts as 0 and one past what 64 bits
+  /// hold as the nearest end: converting it as it is would stop the app, wherever the visit came from (an import, a sync).
+  static func milliseconds(_ date: Date) -> Int64 {
+    let ms = (date.timeIntervalSince1970 * 1000).rounded()
+    guard !ms.isNaN else { return 0 }
+    if ms >= Double(Int64.max) { return .max }
+    if ms <= Double(Int64.min) { return .min }
+    return Int64(ms)
   }
 
   private static let visitNamespace: [UInt8] = {

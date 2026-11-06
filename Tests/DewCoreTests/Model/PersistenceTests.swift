@@ -304,6 +304,22 @@ final class HistoryStoreTests: XCTestCase {
     XCTAssertEqual(item?.lastVisitAt, own)
   }
 
+  /// A visit time that isn't a number, or is out of range, gives an id instead of stopping the app.
+  func testVisitIdFromABadTimeDoesNotTrap() {
+    let url = "https://a.com"
+    for seconds in [Double.nan, .infinity, -.infinity, 1e300, -1e300] {
+      let id = HistoryVisitRecord.syncID(url: url, visitedAt: Date(timeIntervalSince1970: seconds))
+      XCTAssertNotNil(UUID(uuidString: id), "\(seconds)")
+    }
+    XCTAssertEqual(HistoryVisitRecord.milliseconds(Date(timeIntervalSince1970: .nan)), 0)
+    XCTAssertEqual(HistoryVisitRecord.milliseconds(Date(timeIntervalSince1970: .infinity)), .max)
+    XCTAssertEqual(HistoryVisitRecord.milliseconds(Date(timeIntervalSince1970: -.infinity)), .min)
+    XCTAssertEqual(HistoryVisitRecord.milliseconds(Date(timeIntervalSince1970: 1.25)), 1250)
+    // Ids from ordinary times are unchanged.
+    XCTAssertEqual(HistoryVisitRecord.syncID(url: url, visitedAt: Date(timeIntervalSince1970: 1_000)),
+                   HistoryVisitRecord.syncID(url: url, visitedAt: Date(timeIntervalSince1970: 1_000.0004)))
+  }
+
   /// A page with no visit left after a ranged clear goes, as before (untagged).
   func testClearSinceRemovesItemsWithNoVisitLeft() async throws {
     let (store, _) = try makeStore()
