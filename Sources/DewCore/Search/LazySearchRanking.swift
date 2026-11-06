@@ -1,9 +1,10 @@
 import Darwin
 import Foundation
 
-/// Pure ranking algorithms of the command bar.
+/// Pure ranking algorithms of the command bar: domain ranking and history-visit grouping.
 public enum LazySearchRanking {
-  /// The 145 built-in popular domains, scored `4 − 0.001·rank`.
+  /// The built-in popular domains, scored
+  /// `4 − 0.001·rank`.
   public static let defaultDomains: [String] = [
     "google.com", "docs.google.com", "youtube.com", "maps.google.com", "mail.google.com", "facebook.com", "amazon.com", "gmail.com",
     "chat.openai.com", "drive.google.com", "notion.so", "linkedin.com", "reddit.com", "web.whatsapp.com", "calendar.google.com",
