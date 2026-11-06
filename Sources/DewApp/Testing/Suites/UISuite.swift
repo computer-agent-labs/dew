@@ -843,6 +843,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Peek: a link shown over its page, and every way out (UIPeekTests.swift)
       addPeekTests(s)
+      // Peek in a mini-window: only close and pop out (UIPeekMiniWindowTests.swift)
+      addPeekMiniWindowTests(s)
 
       // MARK: The dew command line tool, run as a user or agent runs it (UIDewCommandLineTests.swift)
       addDewCommandLineTests(s)

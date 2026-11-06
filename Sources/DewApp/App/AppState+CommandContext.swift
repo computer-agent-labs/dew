@@ -668,6 +668,9 @@ extension AppState: CommandContext {
     let modals = keyWindowModals
     guard case .popup(let handle, let sourceID) = modals.current else { return }
     let isPeek = runtime.isPeek(handle)
+    // A Peek in a mini-window only closes or pops out to a mini-window of its own: no keeping it
+    // as a page or sending it to split screen from there.
+    let peekInMiniWindow = isPeek && modals !== self.modals
     switch action {
     case .close where isPeek:
       modals.dismissPopup(browserID: handle.id)
@@ -676,17 +679,20 @@ extension AppState: CommandContext {
       runtime.closePopup(handle)
       modals.dismissPopup(browserID: handle.id)
     case .keepAsPage:
-      guard isPeek else { return }
+      guard isPeek, !peekInMiniWindow else { return }
       modals.dismissPopup(browserID: handle.id)
       runtime.keepPeek(handle)
       refreshDisplayedTabs(immediately: true)
     case .sendToSplitScreen:
+      guard !peekInMiniWindow else { return }
       modals.dismissPopup(browserID: handle.id)
       runtime.adoptPopup(handle, inSide: true, asChildOf: nil)
       refreshDisplayedTabs(immediately: true)
     case .sendToMiniWindow:
       modals.dismissPopup(browserID: handle.id)
-      if let tab = runtime.adoptPopup(handle, inSide: false, asChildOf: findTab(sourceID)) { effects.openMiniWindows(for: [tab]) }
+      if let tab = runtime.adoptPopup(handle, inSide: false, asChildOf: findTab(sourceID), select: !peekInMiniWindow) {
+        effects.openMiniWindows(for: [tab])
+      }
     }
     updateMouseShield()
   }

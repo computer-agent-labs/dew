@@ -225,13 +225,17 @@ public extension ShellGeometry {
   var peek: (card: CGRect, buttons: CGRect) { peek(over: mainCard) }
 
   /// Peek over `pageCard`: the main card, or the split screen's side card when the link came from its page.
-  func peek(over pageCard: CGRect) -> (card: CGRect, buttons: CGRect) {
-    let column = Self.peekButtonSize.width
-    let buttonsHeight = CGFloat(Self.peekButtonCount) * Self.peekButtonSize.height + CGFloat(Self.peekButtonCount - 1) * Self.peekButtonSpacing
-    let page = Self.peekShrunk(pageCard)
-    let strip = max(column + 2 * Self.margin, (page.width * (1 - Self.peekWidthShare) / 2).rounded())
+  func peek(over pageCard: CGRect) -> (card: CGRect, buttons: CGRect) { Self.peek(over: pageCard) }
+
+  /// Peek over `pageCard`, in any window (a mini-window's page card too), with `buttons` in its column (a mini-window's
+  /// Peek has 2: close and pop out).
+  static func peek(over pageCard: CGRect, buttons: Int = peekButtonCount) -> (card: CGRect, buttons: CGRect) {
+    let column = peekButtonSize.width
+    let buttonsHeight = CGFloat(buttons) * peekButtonSize.height + CGFloat(max(0, buttons - 1)) * peekButtonSpacing
+    let page = peekShrunk(pageCard)
+    let strip = max(column + 2 * margin, (page.width * (1 - peekWidthShare) / 2).rounded())
     let card = CGRect(x: page.minX + strip, y: pageCard.minY, width: max(0, page.width - 2 * strip), height: pageCard.height)
-    return (card, CGRect(x: card.maxX + Self.margin, y: card.minY + Self.margin, width: column, height: buttonsHeight))
+    return (card, CGRect(x: card.maxX + margin, y: card.minY + margin, width: column, height: buttonsHeight))
   }
 
   /// What Peek blurs behind it: the page cards (the split screen's too), shrunk, not the sidebar.

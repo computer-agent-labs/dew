@@ -849,6 +849,13 @@ struct MiniWindowRootView: View {
     app.commandSystem.map { CommandModalLayer.showsContent($0.env.modals, miniWindowTabID: tab.id) } ?? false
   }
 
+  /// A Peek over the page (a link of its shown here, 2026-11-06), as in the main window: the page card cut back a
+  /// gutter and blurred, the Peek's card on it, its buttons beside it.
+  private var peek: (handle: any BrowserHandle, sourceID: UUID)? {
+    guard case .popup(let handle, let sourceID)? = modals.current, app.runtime.isPeek(handle) else { return nil }
+    return (handle, sourceID)
+  }
+
   var body: some View {
     GeometryReader { proxy in
       let fullscreen = tab.liveState.isFullscreen
@@ -861,6 +868,8 @@ struct MiniWindowRootView: View {
       let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
       let pageFrame = cardFrame.insetBy(dx: inset, dy: inset)
       let pageRadius = max(0, radius - inset)
+      let peek = fullscreen ? nil : self.peek
+      let peekInset = peek == nil ? 0 : ShellGeometry.margin
       ZStack(alignment: .topLeading) {
         if fullscreen {
           Color.black
@@ -870,15 +879,20 @@ struct MiniWindowRootView: View {
             .frame(width: proxy.size.width, height: header)
         }
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: pageFrame.size),
-                        cornerRadius: pageRadius, isMiniWindow: true, browserGeneration: tab.liveState.browserGeneration)
+                        cornerRadius: pageRadius, isMiniWindow: true, cutBack: peekInset,
+                        browserGeneration: tab.liveState.browserGeneration)
           .frame(width: pageFrame.width, height: pageFrame.height)
-          .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
-          .overlay {
-            if !fullscreen {
-              RoundedRectangle(cornerRadius: radius, style: .continuous).inset(by: 0.5)
-                .stroke(Color.primary.opacity(0.05), lineWidth: 1)
-                .allowsHitTesting(false)
-            }
+          .animation(AnimationPolicy.app(PeekModalContainer.openSpring)) { page in
+            page
+              .clipShape(PeekCutBack(inset: peekInset, cornerRadius: pageRadius))
+              .overlay {
+                if !fullscreen {
+                  RoundedRectangle(cornerRadius: radius, style: .continuous).inset(by: 0.5)
+                    .stroke(Color.primary.opacity(0.05), lineWidth: 1)
+                    .padding(peekInset)
+                    .allowsHitTesting(false)
+                }
+              }
           }
           .withElevation(fullscreen ? .base : .low)
           .offset(x: pageFrame.minX, y: pageFrame.minY)
@@ -918,7 +932,7 @@ struct MiniWindowRootView: View {
                 .glassPanelShadow()
             }
             .transition(.opacity)
-          } else if let modal = modals.current {
+          } else if let modal = modals.current, peek == nil {
             // What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the
             // page is, not in the main window.
             ZStack {
@@ -936,6 +950,24 @@ struct MiniWindowRootView: View {
         .offset(x: pageFrame.minX, y: pageFrame.minY)
         .allowsHitTesting(pageQuestionShowing)
         .animationWrapper(.easeInOut(duration: 0.2), value: pageQuestionShowing)
+        // Peek: the page blurred behind it; a click beside it (on the page) closes it, as in the main window.
+        if let peek, prompt.request == nil {
+          let blurred = ShellGeometry.peekShrunk(cardFrame)
+          Color.clear
+            .contentShape(Rectangle())
+            .frame(width: cardFrame.width, height: cardFrame.height)
+            .offset(x: cardFrame.minX, y: cardFrame.minY)
+            .onTapGesture { if let modal = modals.current { ModalLayer.backdropTapped(modal, in: modals, app: app) } }
+          PeekBlurView(cornerRadius: radius, size: blurred.size)
+            .frame(width: blurred.width, height: blurred.height)
+            .offset(x: blurred.minX, y: blurred.minY)
+            .allowsHitTesting(false)
+          PeekModalContainer(handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals,
+                             frames: ShellGeometry.peek(over: cardFrame, buttons: 2), inMiniWindow: true)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .id(peek.handle.id)
+            .transition(.opacity)
+        }
         // Command modals presented while this was the key mini-window (Save password?, credentials, …).
         if let commands = app.commandSystem {
           CommandModalLayer(system: commands, windowSize: pageFrame.size, miniWindowTabID: tab.id)

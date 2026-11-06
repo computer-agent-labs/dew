@@ -489,6 +489,9 @@ struct PeekModalContainer: View {
   let sourceTabID: UUID
   let presenter: ModalPresenter
   let frames: (card: CGRect, buttons: CGRect)
+  /// Over a mini-window's page: only close and pop out (2026-11-06), and popping out leaves the main window as it
+  /// was.
+  var inMiniWindow = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var opened = false
@@ -536,10 +539,13 @@ struct PeekModalContainer: View {
       .offset(x: card.minX, y: card.minY)
       VStack(spacing: ShellGeometry.peekButtonSpacing) {
         button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
-        button(icon: "arrow.up.left.and.arrow.down.right", title: "Keep as a page", id: "peek.keep", keys: keepKeys, action: keep)
-        button(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send to split screen", id: "peek.sendToSide",
-               keys: keys(.sendPopupToSideView), action: sendToSide)
-        button(icon: "pip.exit", title: "Pop out to mini-window", id: "peek.popOut", keys: keys(.sendPopupToMiniWindow), action: popOut)
+        if !inMiniWindow {
+          button(icon: "arrow.up.left.and.arrow.down.right", title: "Keep as a page", id: "peek.keep", keys: keepKeys, action: keep)
+          button(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send to split screen", id: "peek.sendToSide",
+                 keys: keys(.sendPopupToSideView), action: sendToSide)
+        }
+        button(icon: "pip.exit", title: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
+               keys: keys(.sendPopupToMiniWindow), action: popOut)
       }
       .opacity(opened ? 1 : 0)
       .offset(x: frames.buttons.minX + (opened ? 0 : -12), y: frames.buttons.minY)
@@ -603,7 +609,9 @@ struct PeekModalContainer: View {
   private func popOut() {
     let source = app.library.tab(withID: sourceTabID)
     presenter.dismissPopup(browserID: handle.id)
-    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source) { app.effects.openMiniWindows(for: [tab]) }
+    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source, select: !inMiniWindow) {
+      app.effects.openMiniWindows(for: [tab])
+    }
     app.updateMouseShield()
   }
 }

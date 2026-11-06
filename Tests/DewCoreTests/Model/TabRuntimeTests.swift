@@ -725,8 +725,9 @@ final class TabRuntimeTests: XCTestCase {
     source.liveState.miniWindowID = UUID()
     mock(source).simulateWindowOpen(url: URL(string: "https://c.test")!, disposition: .newForegroundTab)
     await nextTurn()
-    XCTAssertTrue(host.popups.isEmpty)
-    XCTAssertEqual(host.subpageAsks.count, 1, "a mini-window's page asks \"Open subpage?\" as before")
+    XCTAssertEqual(host.popups.count, 1, "a mini-window's page peeks too, in its mini-window")
+    XCTAssertTrue(runtime.popupHandle(for: source).map { runtime.isPeek($0) } ?? false)
+    XCTAssertTrue(host.subpageAsks.isEmpty)
   }
 
   func testClosingAPeekShowsUndoWhichBringsItBack() async throws {

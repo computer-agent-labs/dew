@@ -610,7 +610,10 @@ public final class TabRuntime {
   /// do, `destination(forPagesOf:)`, signed in; sent to the side, that workspace is switched to). `inParentsPane`: in
   /// `parent`'s pane, the split screen's when it's there (a kept Peek, as its page's links).
   @discardableResult
-  public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?, inParentsPane: Bool = false) -> BrowserTab? {
+  /// - Parameter select: the new page is switched to in its workspace when that's the current one (false: a Peek in a
+  ///   mini-window popped out to a mini-window of its own leaves the main window's page as it was).
+  public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?, inParentsPane: Bool = false,
+                         select: Bool = true) -> BrowserTab? {
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
     unparentedPopups.remove(id)
@@ -621,7 +624,7 @@ public final class TabRuntime {
     let url = popup.state.url ?? URL(string: "about:blank")!
     // Another workspace is switched to only once the page has the popup's browser (`openChildTab`).
     guard let workspace = destination(forPagesOf: source),
-          let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
+          let tab = actions.createTab(in: workspace, url: url, switchToTab: select && workspace === library.currentWorkspace,
                                       displayInSideView: inSide || inParentsPane && parent?.displayInSideView == true,
                                       parent: inSide ? nil : parent, title: popup.state.title) else {
       popup.close(force: true)
@@ -650,9 +653,10 @@ public final class TabRuntime {
   /// it in split view, `.newWindow` here, where it went before Peek; ⇧-click still does); a link an applet or a locked
   /// page opens in a new page (target=_blank,
   /// `window.open`), each unless switched off in Preferences › External links. ⌘-click (or ⌘⇧-click) opens a page, on
-  /// purpose. Not from a popup or a mini-window's page (it asks "Open subpage?").
+  /// purpose. Not from a popup. A mini-window's page Peeks too, in its mini-window; its other new
+  /// pages ask "Open subpage?" there.
   private func opensInPeek(_ disposition: OpenDisposition, from browser: any BrowserHandle, source: BrowserTab) -> Bool {
-    guard tab(for: browser) === source, source.liveState.miniWindowID == nil, !source.liveState.pendingDeletion else { return false }
+    guard tab(for: browser) === source, !source.liveState.pendingDeletion else { return false }
     let modifiers = linkClickModifiers().intersection([.command, .option, .shift, .control])
     switch disposition {
     case .newWindow, .newBackgroundTab:
@@ -667,13 +671,12 @@ public final class TabRuntime {
 
   /// A plain click on a link to another site in an applet or a locked page shows it in Peek instead of leaving the
   /// page. A link on the same site, a form, a script's navigation without a click, a modifier key held and a sign-in
-  /// page (the site's own login, often on another domain) navigate as before; so do mini-windows and the off switches.
-  /// A click through the site's own redirect (a search engine's or a forum's link tracker, `/url?q=…`,
-  /// `out.reddit.com`) peeks when the redirect leaves the site: the page hasn't left yet, so it's compared with the
-  /// page as shown.
+  /// page (the site's own login, often on another domain) navigate normally; so do the off switches. In a mini-window
+  /// too, its Peek shown there. A click through the site's own redirect (a search engine's or a forum's link tracker,
+  /// `/url?q=…`, `out.reddit.com`) peeks when the redirect leaves the site: the page hasn't left yet, so it's compared
+  /// with the page as shown.
   private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
-    guard request.userGesture, request.transition == "link",
-          source.liveState.miniWindowID == nil, !source.liveState.pendingDeletion,
+    guard request.userGesture, request.transition == "link", !source.liveState.pendingDeletion,
           source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks,
           linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
           let from = SiteMatching.host(of: browser.state.url ?? source.url), let to = SiteMatching.host(of: request.url),
@@ -713,16 +716,10 @@ public final class TabRuntime {
     actions.fx.present(toast: ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true))
   }
 
-  /// `url` in a new browser, in Peek over `source` (a link clicked in it; Undo of a closed Peek). As a page of its own if
-  /// `source` went into a mini-window meanwhile.
+  /// `url` in a new browser, in Peek over `source` (a link clicked in it; Undo of a closed Peek): where `source` is now, its
+  /// mini-window or the main window.
   private func showInPeek(_ url: URL, over source: BrowserTab) {
     guard !source.liveState.pendingDeletion, source.workspace != nil || source.isApplet else { return }
-    guard source.liveState.miniWindowID == nil else {
-      guard let workspace = destination(forPagesOf: source),
-            let tab = actions.createTab(in: workspace, url: url, switchToTab: false, parent: source.isApplet ? nil : source) else { return }
-      tab.liveState.opener = source
-      return
-    }
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: expectedProfile(for: source)))
     handle.load(url)
     presentPeek(handle, for: source)
