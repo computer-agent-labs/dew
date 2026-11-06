@@ -474,13 +474,17 @@ static NSString* JSString(NSString* s) {
   return DewJSONStringLiteral(s);
 }
 
+// failQuietly + populateError: Chrome shows no dialog of its own and, when the folder doesn't load, resolves with its
+// LoadError ({error, path, source}) instead of failing; its message ("Manifest file is missing or unreadable", …) is the
+// error then. It used to be dropped, and every failed load said only "load failed".
 NSString* DewLoadUnpackedScript(NSString* path) {
   return [NSString
       stringWithFormat:@"(async () => { const before = new Set((await chrome.developerPrivate.getExtensionsInfo({includeDisabled: "
                         "true})).map(i => i.id)); let err = null; try { const cfg = await chrome.developerPrivate.getProfileConfiguration(); "
                         "if (!cfg.inDeveloperMode) await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true}); "
-                        "await chrome.developerPrivate.loadUnpacked({failQuietly: "
-                        "true, populateError: true}); } catch (e) { err = String(e); } const after = await "
+                        "const loadError = await chrome.developerPrivate.loadUnpacked({failQuietly: "
+                        "true, populateError: true}); if (loadError && loadError.error) return JSON.stringify({id: null, err: "
+                        "String(loadError.error)}); } catch (e) { err = String(e); } const after = await "
                         "chrome.developerPrivate.getExtensionsInfo({includeDisabled: true}); const target = %@; const added = "
                         "after.filter(i => !before.has(i.id)).map(i => i.id); const byPath = after.filter(i => i.prettifiedPath && "
                         "(i.prettifiedPath === target || target.endsWith(i.prettifiedPath.replace(/^~/, '')))).map(i => i.id); "

@@ -354,24 +354,36 @@ final class ExtensionsSystem {
 
   func loadUnpacked() {
     let panel = NSOpenPanel()
-    panel.title = "Select the extension directory"
-    panel.message = "Please select the directory containing your unpacked extension"
-    panel.prompt = "Select"
+    panel.title = "Load an unpacked extension"
+    panel.message = "Choose the folder with the extension's manifest.json."
+    panel.prompt = "Load"
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    Task {
-      do {
-        let id = try await controller.loadUnpacked(at: url)
-        model.reloadInstalled()
-        model.newlyInstalledID = id
-        installedDidChange()
-      } catch {
-        env.modals.present(.modalAlert(ModalContent(title: "Something went wrong…", icon: .symbol("exclamationmark.triangle.fill"),
-                                                    text: "Try again later."), large: false))
-      }
+    Task { await loadUnpacked(at: url) }
+  }
+
+  /// Loads the unpacked extension in `url`, or says why Chrome couldn't (each failure its own reason, never a generic
+  /// "Something went wrong").
+  func loadUnpacked(at url: URL) async {
+    do {
+      let id = try await controller.loadUnpacked(at: url)
+      model.reloadInstalled()
+      model.newlyInstalledID = id
+      installedDidChange()
+    } catch {
+      env.modals.present(.modalAlert(ModalContent(title: "Couldn't load the extension", icon: .symbol("exclamationmark.triangle.fill"),
+                                                  text: Self.unpackedLoadFailure(error)), large: false))
     }
+  }
+
+  /// Chrome's reason (the manifest's problem, in its words); the engine's own errors aren't worth showing.
+  nonisolated static func unpackedLoadFailure(_ error: any Error) -> String {
+    let reason = "\(error)".trimmingCharacters(in: .whitespacesAndNewlines)
+    let engineErrors = ["", "load failed", "engine gone", "extension management unavailable"]
+    guard !engineErrors.contains(reason) else { return "Choose the folder with its manifest.json, then try again." }
+    return reason.hasSuffix(".") ? reason : reason + "."
   }
 
   // MARK: Actions used by the views
