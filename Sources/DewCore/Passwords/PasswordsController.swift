@@ -8,7 +8,8 @@ import Observation
 ///
 /// Security rules (bodies are untrusted, `origin` / `isMainFrame` come from the engine):
 /// - nothing happens unless Dew is the default password manager (`isActive`);
-/// - logins are saved for the host of the frame that submitted them (never a host named by the page);
+/// - logins are saved for the host of the frame that submitted them (never a host named by the page), and only asked
+///   about while the store can save (`PasswordStore.canSave`: an account owns the open data);
 /// - suggestions / fills only for http(s) frames of the same site as the tab's main frame, with logins of that site;
 ///   a fill targets the exact frame origin and token that reported the field, and needs a user action (click / ⏎ on a
 ///   suggestion, or the credentials modal), after the app's authentication (Touch ID / password).
@@ -193,6 +194,8 @@ public final class PasswordsController {
       recentUsernames[tabID] = (SiteMatching.site(of: frameHost), username, now())
 
     case let .submit(_, rawUsername, password):
+      // Signed out, a save would only fail ("Sign in to save passwords"): no prompt.
+      guard store.canSave else { return true }
       var username = rawUsername
       if username.isEmpty, let recent = recentUsernames[tabID], recent.site == SiteMatching.site(of: frameHost),
          now().timeIntervalSince(recent.date) < 600 {

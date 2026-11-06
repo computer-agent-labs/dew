@@ -107,6 +107,9 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
 
   // MARK: PasswordStore
 
+  /// False while divided by account with no account owning the open data (`save` would throw `noAccount`).
+  public var canSave: Bool { configuration.account.map { $0.accountID != nil } ?? true }
+
   public func credentials() throws -> [SavedCredential] {
     let scope = try scope()
     if case .nobody = scope { return [] }

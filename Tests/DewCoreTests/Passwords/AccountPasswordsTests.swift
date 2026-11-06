@@ -264,6 +264,9 @@ final class AccountPasswordsTests: XCTestCase {
       XCTAssertEqual($0 as? PasswordStoreError, .noAccount)
     }
     XCTAssertEqual(keychain.items.count, 1)
+    XCTAssertFalse(nobody.canSave)
+    XCTAssertTrue(store(keychain, account: "acct-a").canSave)
+    XCTAssertTrue(KeychainPasswordStore(keychain: keychain).canSave, "not divided by account: saves land")
   }
 
   func testWithoutAccountsEveryItemIsListedAsBefore() throws {

@@ -177,6 +177,22 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(controller.allCredentials().map(\.username), ["octo"], "the next read tries the store again")
   }
 
+  func testNoSavePromptWhileTheStoreCantSave() {
+    let store = FlakyPasswordStore()
+    store.saves = false
+    let controller = PasswordsController(store: store)
+    var prompts = 0
+    controller.onPendingSave = { _, _ in prompts += 1 }
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#,
+                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: tab)
+    XCTAssertEqual(prompts, 0)
+    XCTAssertNil(controller.pendingSaves[tab])
+    store.saves = true
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#,
+                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: tab)
+    XCTAssertEqual(prompts, 1)
+  }
+
   func testDeclinedLoginsArentOfferedAgainInTheTab() {
     let controller = makeController([])
     var prompts = 0
@@ -221,9 +237,11 @@ final class PasswordsControllerTests: XCTestCase {
   }
 }
 
-/// Lists one login, or throws while `failing` (a locked keychain).
+/// Lists one login, or throws while `failing` (a locked keychain); `saves` false is a signed-out store.
 private final class FlakyPasswordStore: PasswordStore, @unchecked Sendable {
   var failing = false
+  var saves = true
+  var canSave: Bool { saves }
   func credentials() throws -> [SavedCredential] {
     if failing { throw PasswordStoreError.keychain(-25308) }
     return [SavedCredential(host: "github.com", username: "octo")]

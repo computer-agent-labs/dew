@@ -52,9 +52,14 @@ public protocol PasswordStore: Sendable {
   /// Adds or replaces the login for (host, username).
   func save(host: String, username: String, password: String, label: String) throws
   func delete(host: String, username: String) throws
+  /// Whether a save can land now. False while logins are each account's own and no account owns the open data (signed
+  /// out): Dew doesn't ask "Save password?" for a save that would fail.
+  var canSave: Bool { get }
 }
 
 public extension PasswordStore {
+  var canSave: Bool { true }
+
   /// Old `saveToKeychain` semantics with validation: host normalised, username / password required.
   func upsert(host rawHost: String, username: String, password: String, label: String = "") throws {
     guard let host = SiteMatching.normalizedHost(rawHost) else { throw PasswordStoreError.invalidHost }
