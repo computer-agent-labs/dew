@@ -180,6 +180,15 @@ final class DewConnectTests: XCTestCase {
     XCTAssertEqual(DewConnect.detected(on: moved), [.claudeCode, .codex, .cursor, .claudeDesktop])
   }
 
+  func testNoAgentsHereSaysSoRatherThanNamingNone() throws {
+    let dew = try makeDew()
+    let plan = DewConnect.plan(.init(), dew: dew, on: machine())
+    XCTAssertEqual(actions(plan), ["command command add"])
+    let shown = DewConnect.text(plan, done: false, machine: machine(), dew: dew)
+    XCTAssertTrue(shown.hasPrefix("No AI agents found here, so only the dew command."), shown)
+    XCTAssertFalse(shown.contains(" to :"), shown)
+  }
+
   func testConnectsSkillsForShellsAndMCPForClaudeDesktop() throws {
     try make(".claude", ".codex", "Library/Application Support/Claude")
     try write("{\n  \"globalShortcut\": \"\",\n  \"mcpServers\": {\n    \"other\": {\"command\": \"x\"}\n  }\n}\n",

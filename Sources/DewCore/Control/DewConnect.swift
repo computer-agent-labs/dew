@@ -719,7 +719,14 @@ public enum DewConnect {
     let names = plan.agents.filter { agent in plan.steps.contains { $0.agents.contains(agent) } }.map(\.displayName)
     if !done {
       let verb = plan.removing ? "Disconnecting Dew from" : "Connecting Dew to"
-      lines.append("\(verb) \(ListFormatter.localizedString(byJoining: names)):")
+      if !names.isEmpty {
+        lines.append("\(verb) \(ListFormatter.localizedString(byJoining: names)):")
+      } else if !plan.removing, plan.agents.isEmpty {
+        // Only the command: no agent's folder is here.
+        lines.append("No AI agents found here, so only the dew command. Name one to connect it: dew connect <agent> (\(Agent.names)).")
+      } else {
+        lines.append(plan.removing ? "Disconnecting Dew:" : "Connecting Dew:")
+      }
     }
     for step in plan.steps {
       lines.append("  \(label(step)): \(phrase(step, done: done, machine: machine))")
