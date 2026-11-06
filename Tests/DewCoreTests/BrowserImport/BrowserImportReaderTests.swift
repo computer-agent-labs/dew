@@ -178,6 +178,32 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertTrue(sidebar.applets.isEmpty, "favorites are per profile")
   }
 
+  /// A damaged sidebar: items that list themselves or one above them, an item under two parents and an odd integer
+  /// emoji come back as the pages there, each once, instead of recursing without end or trapping.
+  func testArcDamagedSidebarDoesNotLoopOrTrap() throws {
+    func tab(_ id: String, _ url: String) -> [String: Any] { ["id": id, "childrenIds": [], "data": ["tab": ["savedURL": url, "savedTitle": id]]] }
+    let json: [String: Any] = ["sidebar": ["containers": [[
+      "spaces": [["id": "s", "title": "Loop", "profile": ["default": [:]], "containerIDs": ["pinned", "p", "unpinned", "u"],
+                  "customInfo": ["iconType": ["emoji": -1]]],
+                 ["id": "t", "title": "Huge emoji", "profile": ["default": [:]], "containerIDs": ["unpinned", "u2"],
+                  "customInfo": ["iconType": ["emoji": 5_000_000_000]]]],
+      "items": [
+        ["id": "p", "childrenIds": ["f", "p"], "data": ["itemContainer": [:]]],
+        ["id": "f", "title": "Folder", "childrenIds": ["a", "f", "p", "g"], "data": ["list": [:]]],
+        ["id": "g", "title": "Inner", "childrenIds": ["b", "f"], "data": ["list": [:]]],
+        tab("a", "https://a.example.com/"), tab("b", "https://b.example.com/"),
+        ["id": "u", "childrenIds": ["c", "c", "u"], "data": ["itemContainer": [:]]],
+        tab("c", "https://c.example.com/"),
+        ["id": "u2", "childrenIds": ["a"], "data": ["itemContainer": [:]]],
+      ],
+    ]]]]
+    let sidebar = try XCTUnwrap(ArcSidebarParser.sidebar(from: JSONSerialization.data(withJSONObject: json), profileDirectoryName: "Default"))
+    XCTAssertEqual(sidebar.workspaces.map(\.title), ["Loop", "Huge emoji"])
+    XCTAssertEqual(sidebar.workspaces.map(\.icon), ["1.circle.fill", "2.circle.fill"], "no emoji from an out-of-range number")
+    XCTAssertEqual(sidebar.workspaces[0].tabs.map(\.url.host), ["a.example.com", "b.example.com", "c.example.com"])
+    XCTAssertEqual(sidebar.workspaces[1].tabs.map(\.url.host), ["a.example.com"])
+  }
+
   func testArcScanSummary() throws {
     try fixture.makeArc()
     let scan = importer().scan(browser: .arc)

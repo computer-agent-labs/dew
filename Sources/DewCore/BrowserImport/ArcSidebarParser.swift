@@ -91,7 +91,7 @@ public enum ArcSidebarParser {
   static func icon(_ space: [String: Any]) -> String? {
     guard let iconType = (space["customInfo"] as? [String: Any])?["iconType"] as? [String: Any] else { return nil }
     let candidate = (iconType["icon"] as? String) ?? (iconType["emoji_v2"] as? String) ?? (iconType["emoji"] as? String)
-      ?? (iconType["emoji"] as? Int).flatMap { Unicode.Scalar(UInt32($0)).map { String(Character($0)) } }
+      ?? (iconType["emoji"] as? Int).flatMap { UInt32(exactly: $0) }.flatMap { Unicode.Scalar($0) }.map { String(Character($0)) }
     guard let candidate, !candidate.isEmpty else { return nil }
     return validIcon(candidate)
   }
@@ -105,6 +105,14 @@ public enum ArcSidebarParser {
   }
 
   static func tabs(_ item: Item, items: [String: Item], locked: Bool, folders: [String]) -> [ImportedSessionTab] {
+    var seen = Set<String>()
+    return tabs(item, items: items, locked: locked, folders: folders, seen: &seen)
+  }
+
+  /// Each item once (`seen`) and at most 64 levels down: a damaged file whose `childrenIds` loop back (an item listing
+  /// itself or one above it) or share items recursed without end.
+  private static func tabs(_ item: Item, items: [String: Item], locked: Bool, folders: [String], seen: inout Set<String>) -> [ImportedSessionTab] {
+    guard folders.count < 64, seen.insert(item.id).inserted else { return [] }
     if let tab = item.data["tab"] as? [String: Any] {
       guard let urlString = tab["savedURL"] as? String, let url = URL(string: urlString) else { return [] }
       let savedTitle = tab["savedTitle"] as? String
@@ -124,7 +132,10 @@ public enum ArcSidebarParser {
       let title = (item.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       nextFolders.append(title.isEmpty ? "Folder" : title)
     }
-    var children = item.childrenIDs.compactMap { items[$0] }.flatMap { tabs($0, items: items, locked: locked, folders: nextFolders) }
+    var children: [ImportedSessionTab] = []
+    for child in item.childrenIDs.compactMap({ items[$0] }) {
+      children += tabs(child, items: items, locked: locked, folders: nextFolders, seen: &seen)
+    }
     // Tabs directly in this folder come before those of its sub-folders (one level of nesting in Dew).
     let direct = children.filter { $0.folders == nextFolders }
     let nested = children.filter { $0.folders != nextFolders }
