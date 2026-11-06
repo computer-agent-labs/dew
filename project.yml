@@ -1,6 +1,9 @@
 name: Dew
 
 options:
+  # 2.46 adds Icon Composer's .icon folders (Sources/DewApp/Resources/AppIcon*.icon) as icons; older versions copy their
+  # insides into the app as loose files, and with two icons the build fails on duplicate outputs.
+  minimumXcodeGenVersion: 2.46.0
   bundleIdPrefix: com.dewbrowser.macos
   deploymentTarget:
     macOS: "15.0"
