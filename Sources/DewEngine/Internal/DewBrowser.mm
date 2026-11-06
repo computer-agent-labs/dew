@@ -2088,7 +2088,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)whenCreated:(void (^)(void))op {
-  if (_cefBrowser) {
+  // A closed browser is never created again: the op runs now, finds no browser and answers its caller (an evaluate,
+  // a DevTools call) instead of waiting for good.
+  if (_cefBrowser || _closed) {
     op();
   } else {
     [_afterCreate addObject:op];
@@ -2154,6 +2156,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [it.second.child close:YES];
   }
   _pendingPopups.clear();
+  // Asked before the browser was ever created (closed while being made, an aborted popup): answered now, with no browser.
+  [self runAfterCreate];
   // The ghost CefWindow (and the Chrome Browser it hosts) normally closes with the browser; some never do (measured:
   // 37 of 120 after a stress run), leaking a Browser + compositor each. Close stragglers explicitly.
   CefRefPtr<CefWindow> ghost = _ghostWindow;

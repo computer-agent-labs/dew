@@ -275,6 +275,13 @@ extension SelfTestRunner {
     let bg5 = await waitUntil(10) { bg.handle.state.title == "Title 5" }
     check("title-changes-delivered", t5 && bg5, "visible=\(f.handle.state.title) background=\(bg.handle.state.title)")
     bg.handle.close(force: true)
+    // A closed page answers what it's asked at once (an error), never leaves its caller waiting.
+    let bgClosed = await waitUntil(5) { DewEngineBootstrap.isClosed(bg.handle) }
+    let closedAnswer = SelfTestAnswer()
+    Task { @MainActor in closedAnswer.value = await self.eval(bg.handle, "1") ?? "nil" }
+    let closedAnswered = await waitUntil(3) { closedAnswer.value != nil }
+    check("closed-page-answers", bgClosed && closedAnswered && closedAnswer.value?.hasPrefix("ERROR") == true,
+          "closed=\(bgClosed) answer=\(closedAnswer.value ?? "none in 3 s")")
     harness.selectTab(f)
     // Web Audio output (oscillator → destination) sets isAudible like media elements do.
     f.handle.load(fixture("webaudio.html"))
@@ -3624,4 +3631,9 @@ extension SelfTestRunner {
     t.handle.close(force: true)
     if installed { try? await ext.uninstall(uBOL) }
   }
+}
+
+/// An answer a check waits for with a deadline (the call itself may never come back).
+@MainActor final class SelfTestAnswer {
+  var value: String?
 }
