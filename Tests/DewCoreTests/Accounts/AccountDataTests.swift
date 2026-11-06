@@ -860,6 +860,11 @@ final class DewAccountDataTests: XCTestCase {
     XCTAssertEqual(relaunches, 0)
     XCTAssertFalse(a.ownsOpenData, "nothing of the account's is synced on data it doesn't own")
     XCTAssertEqual(a.lastError, DewAccount.dataUnavailableMessage)
+    // "Reset account" refreshes it the same way: not placed, and not logged out either (the server didn't end it).
+    do { _ = try await a.refreshUser(); XCTFail("not placed") } catch {}
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertEqual(a.token, "dew_x")
+    XCTAssertNil(a.signedOutReason)
   }
 
   func testLogOutOpensNoAccountsDataAndAnEndedSessionKeepsTheCard() async throws {

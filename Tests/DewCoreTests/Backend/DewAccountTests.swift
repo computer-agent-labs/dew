@@ -259,6 +259,59 @@ final class DewAccountTests: XCTestCase {
     XCTAssertTrue(transport.requests("POST", "/v1/auth/logout").isEmpty, "the server already ended it")
   }
 
+  /// Holds the first `GET /v1/me` until `release()`; later ones answer at once.
+  private final class HeldCheckIn: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held = false
+    private var released = false
+    func gate(_ key: String) async {
+      guard key == "GET /v1/me", lock.withLock({ () -> Bool in defer { held = true }; return !held }) else { return }
+      while !lock.withLock({ released }) { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    var isHolding: Bool { lock.withLock { held && !released } }
+    func release() { lock.withLock { released = true } }
+  }
+
+  /// A sign-in ends the session before it on the server, so a check-in of that session still on its way answers 401:
+  /// that answer is about the old session, and the new one (its token stored) stays.
+  func testACheckInOfTheSessionBeforeASignInNeverSignsTheNewOneOut() async {
+    serve(token: "dew_second")
+    transport.set("GET", "/v1/me", .json(["error": ["code": "unauthorized", "message": "Sign in again."]], status: 401))
+    let held = HeldCheckIn()
+    transport.gate = { await held.gate($0) }
+    let store = MemoryDewTokenStore(token: "dew_first")
+    let a = account(store: store)
+    let checkIn = Task { await a.checkIn() }
+    for _ in 0..<200 where !held.isHolding { try? await Task.sleep(for: .milliseconds(5)) }
+    await a.signInWithGoogle(idToken: "g", nonce: "n")
+    XCTAssertEqual(a.token, "dew_second")
+    held.release()
+    await checkIn.value
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertEqual(a.token, "dew_second")
+    XCTAssertEqual(store.load(), "dew_second", "the new session stays stored")
+    XCTAssertNil(a.signedOutReason)
+  }
+
+  /// Another account's data opened meanwhile (`stop()`): the stopped account's late 401 leaves the Mac's stored session
+  /// (by then the next account's) alone.
+  func testAStoppedAccountsLateCheckInLeavesTheStoredSession() async {
+    serve()
+    transport.set("GET", "/v1/me", .json(["error": ["code": "unauthorized", "message": "Sign in again."]], status: 401))
+    let held = HeldCheckIn()
+    transport.gate = { await held.gate($0) }
+    let store = MemoryDewTokenStore(token: "dew_t")
+    let a = account(store: store)
+    let checkIn = Task { await a.checkIn() }
+    for _ in 0..<200 where !held.isHolding { try? await Task.sleep(for: .milliseconds(5)) }
+    a.stop()
+    try? store.save("dew_next")
+    held.release()
+    await checkIn.value
+    XCTAssertEqual(store.load(), "dew_next")
+    XCTAssertNil(a.signedOutReason)
+  }
+
   func testCheckInKeepsTheSessionOnNetworkErrorsAndAsksForAMissingName() async {
     let a = account(token: "dew_t")
     await a.checkIn()   // no routes: 404

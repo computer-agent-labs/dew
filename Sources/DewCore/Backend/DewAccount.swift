@@ -405,37 +405,45 @@ public final class DewAccount {
   /// `GET /v1/me` at launch and hourly: the account, its cloud session's head and today's Dew Agent use. A refused token
   /// (401) ends the session; network errors keep the cached profile.
   public func checkIn() async {
-    guard let token, !isCheckingIn else { return }
+    guard let token, !isCheckingIn, !isStopped else { return }
     isCheckingIn = true
     defer { isCheckingIn = false }
+    // The answer is about `token` only: a sign-in meanwhile (which ends the session before it, so this one answers 401),
+    // a Log out, or another account's data opening (`stop()`) leaves it nothing to change, the stored session above all.
+    let current = { [weak self] in self?.token == token && self?.isStopped == false }
     do {
       let checkIn = try await api.me(token: token)
-      guard token == self.token, placeSession(of: checkIn.user, token: token) else { return }
+      guard current(), placeSession(of: checkIn.user, token: token) else { return }
       apply(checkIn)
       lastError = nil
       onUserRefreshed?(checkIn.user, false)
       if checkIn.user.name.trimmingCharacters(in: .whitespaces).isEmpty { onMissingName?() }
     } catch let error as DewAPIError where error.isUnauthorized {
+      guard current() else { return }
       logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false)
     } catch {
+      guard current() else { return }
       lastError = Self.message(error)
     }
   }
 
   /// The check-in's account and cloud-session head (sync ticks read the head from it).
   public func refreshUser() async throws -> DewUser {
-    guard let token else { throw DewAPIError.notSignedIn }
+    guard let token, !isStopped else { throw DewAPIError.notSignedIn }
+    let checkIn: DewCheckIn
     do {
-      let checkIn = try await api.me(token: token)
-      if token == self.token {
-        guard placeSession(of: checkIn.user, token: token) else { throw DewAPIError.notSignedIn }
-        apply(checkIn)
-      }
-      return checkIn.user
+      checkIn = try await api.me(token: token)
     } catch let error as DewAPIError where error.isUnauthorized {
-      if token == self.token { logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false) }
+      if token == self.token, !isStopped { logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false) }
       throw error
     }
+    if token == self.token, !isStopped {
+      // Not placed here (handed to its own data, or the folders couldn't be written): the session isn't this data's, but
+      // the server didn't end it, so it isn't logged out.
+      guard placeSession(of: checkIn.user, token: token) else { throw DewAPIError.notSignedIn }
+      apply(checkIn)
+    }
+    return checkIn.user
   }
 
   /// "How should we call you?" (`PATCH /v1/me {name}`).
