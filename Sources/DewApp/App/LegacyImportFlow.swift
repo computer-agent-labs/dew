@@ -44,6 +44,7 @@ enum LegacyImportFlow {
             // The imported default site settings, as after an edit in Preferences › Websites › Default.
             app.runtime.sitePreferenceDidChange(host: nil)
             app.enginePreferences.applyDefaultContentSettings()
+            await historyDidChange(app)
           }
           // Cookies after the workspaces: a separate-cookies workspace's store goes to that workspace's profile.
           let cookies = await importCookies(containerDataDirectory: LegacyStoreLocator.containerDataDirectory(forStoreURL: original),
@@ -63,6 +64,12 @@ enum LegacyImportFlow {
     }
   }
 
+  /// Imported history: Lazy Search and History find it now, not after a relaunch (as the browser import does).
+  private static func historyDidChange(_ app: AppState) async {
+    await app.historyIndex.reload(from: app.history)
+    app.commandSystem?.prewarmLazySearch()
+  }
+
   // MARK: SigmaOS's cloud session
 
   /// history, tags and site settings, then its cookies into the matching profiles. Says what came over.
@@ -72,6 +79,7 @@ enum LegacyImportFlow {
     if s.alreadyImported { return "It was already here." }
     app.runtime.sitePreferenceDidChange(host: nil)
     app.enginePreferences.applyDefaultContentSettings()
+    await historyDidChange(app)
     // A separate-cookies workspace's store goes to that workspace's profile, as in the local import; private
     // workspaces have none.
     var profiles: [UUID: ProfileKind] = [:]
