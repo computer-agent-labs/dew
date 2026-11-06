@@ -153,7 +153,12 @@ targets:
         INFOPLIST_FILE: Config/App-Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Config/Dew.entitlements
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Dev builds wear the Game Boy dev icon, AppIconDev; published ones the real AppIcon. It
+        # goes by the build counter: every local build keeps CURRENT_PROJECT_VERSION 0, and the update publisher
+        # always sets its own counter (1 and up), so a published build can't come out with the dev icon even when the
+        # publisher's code is older than this line.
+        DEW_APP_ICON_FOR_BUILD_0: AppIconDev
+        ASSETCATALOG_COMPILER_APPICON_NAME: "$(DEW_APP_ICON_FOR_BUILD_$(CURRENT_PROJECT_VERSION):default=AppIcon)"
         LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]
         VALIDATE_PRODUCT: NO
 
@@ -239,6 +244,13 @@ aggregateTargets:
         basedOnDependencyAnalysis: false
         script: |
           "$SRCROOT/scripts/embed-cef.sh"
+      # macOS keeps an app's Finder and Dock icon cached by its path and only looks again when the bundle's date
+      # changes; a rebuild alone keeps the old one, so a checkout that built Dew's own icon would go on showing it
+      # after switching to the dev icon (and back). Touching the bundle makes macOS read the new one.
+      - name: Refresh the app's Finder and Dock icon
+        basedOnDependencyAnalysis: false
+        script: |
+          touch -c "$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app"
 
 schemes:
   Dew:
