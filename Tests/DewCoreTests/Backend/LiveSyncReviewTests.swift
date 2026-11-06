@@ -254,6 +254,40 @@ final class LiveSyncReviewTests: XCTestCase {
     XCTAssertTrue(ap.locked)
   }
 
+  /// A subpage moved out from under its page and a page moved under it, in one sync: both nestings hold on the other
+  /// Mac, whatever order the pages come in (eight pairs, so an order that loses one is all but certain to come up), and
+  /// nothing goes back up.
+  func testAPageMovedOutAndAPageMovedUnderItBothHold() async throws {
+    let w = Fixture.workspace("W", in: a.library)
+    var pairs: [(moved: BrowserTab, under: BrowserTab)] = []
+    for i in 0..<8 {
+      let g = Fixture.tab("https://example.com/g\(i)", title: "G\(i)", in: w)
+      let p = Fixture.tab("https://example.com/p\(i)", title: "P\(i)", in: w, parent: g)
+      let c = Fixture.tab("https://example.com/c\(i)", title: "C\(i)", in: w)
+      pairs.append((p, c))
+    }
+    try await a.start()
+    try await b.start()
+    a.clock += 10
+    for (p, c) in pairs {
+      p.parent = nil
+      c.parent = p
+    }
+    try await a.round()
+    try await b.round()
+    try await b.round()
+    try await a.round()
+    for (p, c) in pairs {
+      let bp = try XCTUnwrap(b.page(p.title ?? ""))
+      let bc = try XCTUnwrap(b.page(c.title ?? ""))
+      XCTAssertNil(bp.parent, "\(p.title ?? "") is a root on B")
+      XCTAssertEqual(bc.parent?.id, p.id, "\(c.title ?? "") is under it on B")
+      XCTAssertEqual(server.row(LiveSyncRecords.page, c.id.uuidString)?.fields["parent"] as? String, p.id.uuidString,
+                     "B didn't send a cleared parent back")
+      XCTAssertEqual(c.parent?.id, p.id, "and A keeps it")
+    }
+  }
+
   /// A page closed on B while a sync brings A's edit of it stays closed.
   func testAPageClosedAsASyncTakesItsRowInStaysClosed() async throws {
     let w = Fixture.workspace("W", in: a.library)

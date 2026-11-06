@@ -353,12 +353,22 @@ public struct LiveSyncApplier {
         touched[ObjectIdentifier(ws)] = ws
         placed.append((key, page, f))
       }
-      // Parents and folders once every page is in place.
+      // Parents and folders once every page is in place. Subpages are one level deep: a page whose parent is itself a
+      // subpage is a root. Whether it is goes by the parents this plan gives, not by the order the pages come in: going
+      // by order, a page moved out from under another and a page moved under it, in one plan, would lose the second
+      // nesting when its page came first (and the cleared parent would go up as this Mac's change).
+      var parents: [ObjectIdentifier: BrowserTab?] = [:]
+      for (_, page, f) in placed {
+        guard let ws = page.workspace, let v = f["parent"] else { continue }
+        // `updateValue`: a subscript set of nil would drop the key, and a page moved to the top level would be skipped.
+        parents.updateValue(v.uuid.flatMap { id in ws.tabs.first { $0.id == id && $0 !== page } }, forKey: ObjectIdentifier(page))
+      }
       for (_, page, f) in placed {
         guard let ws = page.workspace else { continue }
-        if let v = f["parent"] {
-          let parent = v.uuid.flatMap { id in ws.tabs.first { $0.id == id && $0 !== page } }
-          if page.parent !== parent { page.parent = parent?.parent == nil ? parent : nil }
+        if let parent = parents[ObjectIdentifier(page)] {
+          let parentsParent = parent.flatMap { p in parents[ObjectIdentifier(p)] ?? p.parent }
+          let target = parentsParent == nil ? parent : nil
+          if page.parent !== target { page.parent = target }
         }
         if f["folder"] != nil || f["divider"] != nil {
           let folderID = f["folder"].map(\.uuid) ?? page.folderID
