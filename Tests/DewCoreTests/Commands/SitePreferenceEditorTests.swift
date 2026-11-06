@@ -36,6 +36,15 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(store.changes, ["meet.google.com"])
   }
 
+  func testWebsiteDataIsThePagesOwnProfile() {
+    XCTAssertEqual(SitePreferenceEditor(host: "github.com", store: store).websiteDataProfile, .shared)
+    let work = ProfileKind.isolated(id: UUID().uuidString)
+    XCTAssertEqual(SitePreferenceEditor(host: "github.com", store: store, pageProfile: work).websiteDataProfile, work,
+                   "a page in another profile clears its own data, not Personal's")
+    XCTAssertNil(SitePreferenceEditor(host: "github.com", store: store, profile: .incognito(id: "tab")).websiteDataProfile,
+                 "a private page's data goes with the page: nothing to clear in Personal")
+  }
+
   func testRowMatchingTheDefaultIsDeleted() {
     let editor = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
     editor.setZoomPercent(150)

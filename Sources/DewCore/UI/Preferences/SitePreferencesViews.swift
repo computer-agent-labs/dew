@@ -113,7 +113,18 @@ public struct SitePreferencesView: View {
   /// The page the popover is about (the site menu): its site's page tweaks show, and "Hide something…" points at it.
   var tabID: UUID?
   @State private var resetHovered = false
+  @State private var clearedWebsiteData = false
   @Environment(\.dismiss) private var dismiss
+
+  /// A page's Chromium profile as the Settings profile `clearWebsiteData` takes: `.some(nil)` for Personal's (shared),
+  /// nil for none it can clear.
+  static func profileID(of profile: ProfileKind) -> UUID?? {
+    switch profile {
+    case .shared: return .some(nil)
+    case .isolated(let id): return UUID(uuidString: id).map { .some($0) }
+    case .incognito: return nil
+    }
+  }
 
   public init(editor: SitePreferenceEditor, showsWebsiteData: Bool = false, env: CommandEnvironment? = nil, tabID: UUID? = nil) {
     self.editor = editor
@@ -183,17 +194,19 @@ public struct SitePreferencesView: View {
         tweaksSection(library: library, host: host, tabID: tabID)
       }
 
-      if showsWebsiteData, let host = editor.host {
+      if showsWebsiteData, let host = editor.host, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
         sectionTitle("Website data")
         HStack(spacing: 0) {
           Text("Cookies, cache & local storage").font(SettingsMetrics.titleFont)
           Spacer(minLength: 0)
           Button {
-            Task { await env?.context.clearWebsiteData(domains: [host], profileID: nil) }
+            clearedWebsiteData = true
+            Task { await env?.context.clearWebsiteData(domains: [host], profileID: profileID) }
           } label: {
-            Text("Clear").font(.callout).padding(.horizontal, 3)
+            Text(clearedWebsiteData ? "Cleared" : "Clear").font(.callout).padding(.horizontal, 3)
           }
-          .buttonStyle(.simple(theme.accent, slim: true))
+          .buttonStyle(.simple(theme.accent, slim: true, disabled: clearedWebsiteData))
+          .disabled(clearedWebsiteData)
         }
       }
     }

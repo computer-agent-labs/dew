@@ -286,6 +286,12 @@ public final class SitePreferenceEditor {
   public var title: String { host.map { "Settings for \($0)" } ?? "Default settings" }
   /// Editing a private page's settings (`PrivateSitePreferenceStore`).
   public var isPrivate: Bool { store is PrivateSitePreferenceStore }
+  /// Whose cookies and storage the site menu's "Clear" clears: the page's own profile. None on a private page (its data
+  /// goes with the page): clearing the site in Personal instead would sign the person out there.
+  public var websiteDataProfile: ProfileKind? {
+    let profile = pageProfile ?? profile
+    return isPrivate || profile.isIncognito ? nil : profile
+  }
   private var defaultPreference: PagePreference { store.defaultPreference }
   public var isDefaultRow: Bool { host == nil }
 
