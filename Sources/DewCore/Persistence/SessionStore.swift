@@ -144,10 +144,16 @@ public final class SessionStore {
     sequence += 1
     let last = sequence
     let fence = writer.fence
-    try? database.writer.write { db in
-      for item in queued where item.sequence > fence.flushedThrough { try item.batch.apply(db) }
-      try batch.apply(db)
-      fence.flushedThrough = last
+    do {
+      try database.writer.write { db in
+        for item in queued where item.sequence > fence.flushedThrough { try item.batch.apply(db) }
+        try batch.apply(db)
+        fence.flushedThrough = last
+      }
+    } catch {
+      // Nothing is left to retry it: at least say so (the error names the statement, never the values).
+      Logger(subsystem: "com.dewbrowser.macos", category: "persistence")
+        .error("final write failed (\(queued.count, privacy: .public) queued batch(es)): \(String(describing: error), privacy: .public)")
     }
     inFlight = []
   }
