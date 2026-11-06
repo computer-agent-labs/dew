@@ -1538,8 +1538,9 @@ public final class TabRuntime {
   var crashClock: () -> ContinuousClock.Instant = { ContinuousClock.now }
   /// A page's renderer crashed (counted for the crash summary, `CrashReports`).
   public var onPageCrash: (@MainActor () -> Void)?
-  /// Which page's renderer crashed, and at what address (page tweaks that ran there turn off, `PageTweakRuntime`).
-  public var onTabCrashed: (@MainActor (UUID, URL?) -> Void)?
+  /// Which page's renderer stopped, at what address, and why (the engine's reason: "crashed", "oom", "killed"…). Page
+  /// tweaks that ran there may pause (`PageTweakRuntime`).
+  public var onTabCrashed: (@MainActor (UUID, URL?, String) -> Void)?
 
   /// A crash reload and how far its navigation got. Forgotten once another page loads in the tab,
   /// if it fails or is cancelled, or after a reload by hand: a crash then is a new one.
@@ -1606,7 +1607,7 @@ public final class TabRuntime {
       return
     }
     onPageCrash?()
-    onTabCrashed?(tab.id, tab.url)
+    onTabCrashed?(tab.id, tab.url, reason)
     let again = crashReloads[tab.id].map { crashClock() - $0.at < crashRetryWindow } ?? false
     if visibleTabIDs.contains(tab.id) || again {
       if again { log.info("page renderer \(reason, privacy: .public) again soon after its reload: left crashed") }

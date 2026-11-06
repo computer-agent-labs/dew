@@ -213,8 +213,8 @@ public struct SitePreferencesView: View {
           Text(tweak.recipe.emoji).frame(width: 16)
           VStack(alignment: .leading, spacing: 1) {
             Text(tweak.recipe.name).font(SettingsMetrics.titleFont).lineLimit(1)
-            if library.tweakTrouble[tweak.id] == .stoppedMatching, tweak.isOn {
-              Text("Stopped working").font(.system(size: 11)).foregroundColor(.secondary)
+            if let note = TweaksPreferencesView.troubleNote(library, tweak) {
+              Text(note).font(.system(size: 11)).foregroundColor(.secondary)
                 .accessibilityIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)")
             }
           }

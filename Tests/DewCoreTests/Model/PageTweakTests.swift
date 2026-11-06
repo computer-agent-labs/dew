@@ -34,6 +34,7 @@ final class PageTweakTests: XCTestCase {
     refused(step("hide", target(["selector": "a /* x */"])), "a comment")
     refused(step("hide", target(["selector": "<script>"])), "markup")
     refused(step("hide", target(["selector": String(repeating: "a", count: 301)])), "too long")
+    refused(step("hide", target(["selector": "div:has(> .ad)"])), ":has( can make every change re-check the page")
     refused(step("style", .object(["selector": .string("p"), "set": .object(["background-image": .string("none")])])), "a property off the list")
     refused(step("style", .object(["selector": .string("p"), "set": .object(["background-color": .string("url(https://x.example/a)")])])),
             "a value that loads")
@@ -119,16 +120,74 @@ final class PageTweakTests: XCTestCase {
                    "Needs a newer Dew · example.com", "the kind says it already")
   }
 
-  func testHideThisMakesATweakFromWhatWasPointedAt() {
-    let named = PageTweakFromPick.recipe(role: "region", name: "  Shorts\n ", selector: "#shorts", tag: "section", site: "youtube.com")
+  func testHideThisMakesATweakFromWhatWasPointedAt() throws {
+    let named = try XCTUnwrap(PageTweakFromPick.recipe(role: "region", name: "  Shorts\n ", selector: "#shorts", tag: "section", site: "youtube.com"))
     XCTAssertEqual(named.name, "Hide Shorts")
     XCTAssertEqual(named.scope.site, "youtube.com")
     XCTAssertEqual(named.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(role: "region", name: "Shorts", selector: "#shorts")))
     XCTAssertEqual(TweakCheck.check(named).problems, [])
-    // Nothing to name it by: the selector alone, named after the role or tag.
-    let unnamed = PageTweakFromPick.recipe(role: "", name: "", selector: "body > div:nth-of-type(3)", tag: "div", site: "example.com")
-    XCTAssertEqual(unnamed.name, "Hide div")
-    XCTAssertEqual(unnamed.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(selector: "body > div:nth-of-type(3)")))
-    XCTAssertEqual(TweakCheck.check(unnamed).problems, [])
+    // A positional selector names a place in this page's layout: dropped; found by its name alone.
+    let placed = try XCTUnwrap(PageTweakFromPick.recipe(role: "region", name: "Shorts", selector: "#content > div:nth-of-type(2)",
+                                                        tag: "div", site: "youtube.com"))
+    XCTAssertEqual(placed.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(role: "region", name: "Shorts")))
+    // No name, an anchored selector: that alone.
+    let anchored = try XCTUnwrap(PageTweakFromPick.recipe(role: "", name: "", selector: "#promo", tag: "div", site: "example.com"))
+    XCTAssertEqual(anchored.name, "Hide div")
+    XCTAssertEqual(anchored.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(selector: "#promo")))
+    // No name and only a place: refused, rather than hide something else on another page.
+    XCTAssertNil(PageTweakFromPick.recipe(role: "", name: "", selector: "body > div:nth-of-type(3)", tag: "div", site: "example.com"))
   }
+
+  func testEachPageGetsItsOwnPlan() throws {
+    let library = BrowserLibrary()
+    let work = Fixture.workspace("Work", in: library).id, home = Fixture.workspace("Home", in: library).id
+    let yt = try library.addTweak(TweakRecipe(name: "No Shorts", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                              steps: [step("dark", .null)])).get()
+    let workOnly = try library.addTweak(TweakRecipe(name: "Quiet at work", kind: .page, scope: TweakWhere(site: "youtube.com", workspaceID: work),
+                                                    steps: [step("zoom", .number(0.9))])).get()
+    _ = try library.addTweak(TweakRecipe(name: "Other", kind: .page, scope: TweakWhere(site: "example.com"), steps: [step("dark", .null)])).get()
+    func ids(_ plan: [[String: Any]]) -> Set<String> { Set(plan.compactMap { $0["id"] as? String }) }
+    XCTAssertEqual(ids(PageTweakPlan.plan(library.activeTweaks, host: "www.youtube.com", workspaceID: home, isPrivate: false)),
+                   [yt.id.uuidString], "only its site's, and not another workspace's")
+    XCTAssertEqual(ids(PageTweakPlan.plan(library.activeTweaks, host: "m.youtube.com", workspaceID: work, isPrivate: false)),
+                   [yt.id.uuidString, workOnly.id.uuidString])
+    XCTAssertTrue(PageTweakPlan.plan(library.activeTweaks, host: "youtube.com", workspaceID: work, isPrivate: true).isEmpty,
+                  "nothing on a private page")
+    XCTAssertTrue(PageTweakPlan.plan(library.activeTweaks, host: "news.example.org", workspaceID: work, isPrivate: false).isEmpty)
+  }
+
+  func testAPlatformsOwnSiteIsItsOwnHostOnly() {
+    let t = Tweak(recipe: TweakCheck.check(TweakRecipe(name: "A", kind: .page, scope: TweakWhere(site: "substack.com"),
+                                                       steps: [step("dark", .null)])).recipe)
+    XCTAssertTrue(PageTweakPlan.applies(t, toHost: "substack.com"))
+    XCTAssertTrue(PageTweakPlan.applies(t, toHost: "www.substack.com"))
+    XCTAssertFalse(PageTweakPlan.applies(t, toHost: "alice.substack.com"), "a person's own site there isn't the platform's")
+    for site in ["medium.com", "wordpress.com"] {
+      let p = Tweak(recipe: TweakCheck.check(TweakRecipe(name: "A", kind: .page, scope: TweakWhere(site: site), steps: [step("dark", .null)])).recipe)
+      XCTAssertFalse(PageTweakPlan.applies(p, toHost: "someone." + site), site)
+    }
+  }
+
+  func testWhenATweakHasStoppedWorking() {
+    var health = PageTweakHealth()
+    var trouble: [UUID: TweakTrouble] = [:]
+    let id = UUID(), other = UUID()
+    func report(_ found: Int, slow: Bool = false) -> [String: Any] { [id.uuidString: ["found": found, "targeted": true, "slow": slow]] }
+    health.note(report(2), path: "https://a.example/feed", trouble: &trouble)
+    XCTAssertNil(trouble[id])
+    health.note(report(0), path: "https://a.example/watch", trouble: &trouble)
+    health.note(report(0), path: "https://a.example/about", trouble: &trouble)
+    XCTAssertNil(trouble[id], "two other pages without the thing: not yet")
+    health.note(report(0), path: "https://a.example/feed", trouble: &trouble)
+    XCTAssertEqual(trouble[id], .stoppedMatching, "missed on the page it last worked on")
+    health.note(report(1), path: "https://a.example/feed", trouble: &trouble)
+    XCTAssertNil(trouble[id], "found again")
+    for page in ["/a", "/b", "/c"] { health.note(report(0), path: "https://a.example" + page, trouble: &trouble) }
+    XCTAssertEqual(trouble[id], .stoppedMatching, "three misses in a row")
+    health.note([other.uuidString: ["found": 0, "targeted": true, "slow": true]], path: "https://a.example/x", trouble: &trouble)
+    XCTAssertEqual(trouble[other], .tooSlow)
+    XCTAssertEqual(PageTweakHealth.path(URL(string: "https://a.example/feed?x=1#top")), "https://a.example/feed")
+  }
+
+
 }

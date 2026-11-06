@@ -13,7 +13,7 @@ public enum DewAgentPolicy {
   public static let personOnlyCommands: Set<CommandID> = [
     .logOut, .signIn, .openPasswordManager, .viewDewPasswords, .addNewCreditCard, .viewCardCredentials, .changePasswordManager,
     .setDefaultBrowser, .changeAdBlocker, .autoHideTopbar, .editAutoSyncPreferences, .toggleNudges,
-    .toggleRecordingForAssistant, .pasteAndMatchStyle, .importUnpackedExtension, .saveState, .loadState, .turnOffAllTweaks,
+    .toggleRecordingForAssistant, .pasteAndMatchStyle, .importUnpackedExtension, .saveState, .loadState, .turnOffAllTweaks, .hideOnPage,
   ]
 
   /// One of Dew's commands an agent can't run (`run`, `press`).

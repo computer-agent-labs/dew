@@ -152,7 +152,8 @@ public enum PageTweakCheck {
   /// A selector's shape: no braces, at-rules, comments, markup or statement ends, so it can't be anything but a selector
   /// (the page script also only ever hands it to `querySelectorAll`).
   static func isSelector(_ s: String) -> Bool {
-    guard !s.isEmpty, s.count <= maxSelector, !s.contains("/*") else { return false }
+    // `:has(` can make every change to the page re-check the whole document: left out.
+    guard !s.isEmpty, s.count <= maxSelector, !s.contains("/*"), !s.lowercased().contains(":has(") else { return false }
     return s.rangeOfCharacter(from: CharacterSet(charactersIn: "{};@<\n\r\0")) == nil
   }
 
@@ -179,6 +180,16 @@ public enum PageTweakCheck {
 /// The plan the page script reads: every active page tweak, with its site, as JSON. Every site's, so a page that goes
 /// from one site to another in the same browser needs nothing new; the script picks the ones for where it is.
 public enum PageTweakPlan {
+  /// The plan for one page: the active page tweaks for its site, and for its workspace when a tweak is only for one.
+  /// Nothing for a private page (an incognito tab or workspace): tweaks are the account's, and nothing of private
+  /// browsing touches them.
+  public static func plan(_ tweaks: [Tweak], host: String?, workspaceID: UUID?, isPrivate: Bool) -> [[String: Any]] {
+    guard !isPrivate else { return [] }
+    return plan(tweaks.filter { t in
+      applies(t, toHost: host) && (t.recipe.scope.workspaceID == nil || t.recipe.scope.workspaceID == workspaceID)
+    })
+  }
+
   public static func plan(_ tweaks: [Tweak]) -> [[String: Any]] {
     tweaks.compactMap { t in
       guard t.recipe.knownKind == .page, let site = t.recipe.scope.site else { return nil }
@@ -192,6 +203,8 @@ public enum PageTweakPlan {
   public static func applies(_ tweak: Tweak, toHost host: String?) -> Bool {
     guard tweak.recipe.knownKind == .page, let site = tweak.recipe.scope.site, var host = host?.lowercased() else { return false }
     if host.hasPrefix("www.") { host.removeFirst(4) }
+    // A platform's own site (substack.com) isn't its people's sites (alice.substack.com): its own host only.
+    if TweakCheck.personalSiteSuffixes.contains(site) { return host == site }
     return host == site || host.hasSuffix("." + site)
   }
 
@@ -200,14 +213,60 @@ public enum PageTweakPlan {
   }
 }
 
-/// A hide tweak from what the person pointed at ("Hide this", the pick overlay): named after what it hides, with its
-/// role and name (when it has a name) and the selector the picker checked as the fallback.
+/// A hide tweak from what the person pointed at ("Hide This", the pick overlay): named after what it hides, found by its
+/// role and name as `PageTweakNaming` gives them (the page script finds things by the same function), with the picker's
+/// selector as the fallback only when it's anchored: one with `:nth-` steps names a place in this page's layout, and
+/// would hide something else on another page of the site. Nil when there's nothing to find it by safely.
 public enum PageTweakFromPick {
-  public static func recipe(role: String, name: String, selector: String, tag: String, site: String) -> TweakRecipe {
+  public static func recipe(role: String, name: String, selector: String, tag: String, site: String) -> TweakRecipe? {
     let trimmed = name.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     let named = !trimmed.isEmpty && trimmed.count <= PageTweakCheck.maxName && role.range(of: "^[a-z]{1,30}$", options: .regularExpression) != nil
-    let target = PageTweakTarget(role: named ? role : nil, name: named ? trimmed : nil, selector: PageTweakCheck.isSelector(selector) ? selector : nil)
+    let anchored = PageTweakCheck.isSelector(selector) && !selector.contains(":nth-") ? selector : nil
+    guard named || anchored != nil else { return nil }
+    let target = PageTweakTarget(role: named ? role : nil, name: named ? trimmed : nil, selector: anchored)
     let label = named ? String(trimmed.prefix(40)) : (role.isEmpty ? tag : role)
     return TweakRecipe(name: "Hide \(label)", emoji: "🙈", kind: .page, scope: TweakWhere(site: site), steps: [.object(["hide": .object(target.value)])])
+  }
+}
+
+/// Whether page tweaks still find what they act on, on this Mac (`BrowserLibrary.tweakTrouble`): from what the page
+/// script reports after a page of their site loads (`PageTweakScript.report`). A tweak that found something works (and
+/// is fine again). One that found nothing has stopped working when it missed on the very page it last worked on, or on
+/// `missesBeforeTrouble` pages in a row (one page of a site often just doesn't have the thing). One on a page too slow
+/// to watch is `tooSlow`.
+public struct PageTweakHealth {
+  public static let missesBeforeTrouble = 3
+  /// Per tweak: the page it last found something on, and its misses since.
+  var lastFound: [UUID: (path: String, misses: Int)] = [:]
+
+  public init() {}
+
+  /// A page's address as "where a tweak worked": without its query and fragment.
+  public static func path(_ url: URL?) -> String {
+    guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "" }
+    parts.query = nil
+    parts.fragment = nil
+    return parts.string ?? ""
+  }
+
+  /// Takes a report (`{id: {found, targeted, slow}}`) from the page at `path`, and sets or clears each tweak's trouble.
+  public mutating func note(_ report: [String: Any], path: String, trouble: inout [UUID: TweakTrouble]) {
+    for (key, value) in report {
+      guard let id = UUID(uuidString: key), let r = value as? [String: Any] else { continue }
+      if r["slow"] as? Bool == true {
+        trouble[id] = .tooSlow
+        continue
+      }
+      guard r["targeted"] as? Bool == true else { continue }
+      if ((r["found"] as? NSNumber)?.intValue ?? 0) > 0 {
+        lastFound[id] = (path, 0)
+        if trouble[id] != nil { trouble[id] = nil }
+        continue
+      }
+      var record = lastFound[id] ?? ("", 0)
+      record.misses += 1
+      lastFound[id] = record
+      if record.path == path || record.misses >= Self.missesBeforeTrouble, trouble[id] == nil { trouble[id] = .stoppedMatching }
+    }
   }
 }

@@ -7,7 +7,7 @@ extension BrowserLibrary {
   /// Whether a tweak runs now: its switch is on, "Turn off all tweaks" isn't, Dew didn't start with ⌥ held, its recipe
   /// passes this Dew's check (so its kind is one it knows), and its workspace (when it names one) is here and open.
   public func isTweakActive(_ tweak: Tweak) -> Bool {
-    guard tweak.isOn, !tweaksOff, !tweaksHeldThisLaunch, passesCheck(tweak) else { return false }
+    guard tweak.isOn, !tweaksOff, !tweaksHeldThisLaunch, !tweaksPausedHere.contains(tweak.id), passesCheck(tweak) else { return false }
     guard let id = tweak.recipe.scope.workspaceID else { return true }
     return workspaces.contains { $0.id == id }
   }
@@ -115,8 +115,11 @@ extension BrowserLibrary {
 
 /// What went wrong with a page tweak on this Mac (`BrowserLibrary.tweakTrouble`).
 public enum TweakTrouble: Equatable, Sendable {
-  /// A page of its site loaded and its steps found nothing to act on (the site changed).
+  /// Its steps found nothing to act on, on the page of its site it last worked on or several pages in a row (the site
+  /// changed).
   case stoppedMatching
+  /// Finding what it acts on took too long on a page here, so Dew stopped watching that page for it.
+  case tooSlow
 }
 
 /// Why a tweak wasn't kept or changed.

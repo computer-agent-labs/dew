@@ -78,6 +78,9 @@ public final class BrowserLibrary {
   /// Page tweaks that stopped finding what they act on in a page here (this Mac's, never saved), shown once in the site
   /// menu: `PageTweakRuntime` sets and clears it.
   public var tweakTrouble: [UUID: TweakTrouble] = [:]
+  /// Page tweaks paused on this Mac after a page crashed with them on (`PageTweakRuntime`): they don't run here until
+  /// turned back on; their synced switch is untouched, so other Macs keep them. This launch only, never saved.
+  public var tweaksPausedHere: Set<UUID> = []
 
   /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace

@@ -8,55 +8,34 @@ import Foundation
 /// page shows to send it anywhere, and puts back every property it set when the plan changes or the tweak goes.
 ///
 /// It runs when a document starts (and again whenever the tweaks change): what's already there is changed at once, and
-/// what the page adds later is watched for, a scan at most every quarter second (a second on a page where a scan is slow).
+/// what the page adds later is watched for, a scan at most every quarter second (a second on a page where a scan takes
+/// over 30 ms; none after one that takes over 150 ms, which the report says). Elements are found by role and name with
+/// `PageTweakNaming`, the function Hide This names them with.
 public enum PageTweakScript {
   /// `__dewTweaks.apply(plan)`, creating `__dewTweaks` in this world's document the first time.
   public static func apply(_ planJSON: String) -> String {
     "(\(source)).apply(\(planJSON)), true"
   }
 
-  /// What each of this page's tweaks found: `{id: {found: n, targeted: bool, errors: n}}` (`found`: elements its targeted
-  /// steps matched; a tweak with only page-wide steps isn't `targeted`).
+  /// What each of this page's tweaks found: `{id: {found: n, targeted: bool, errors: n, slow: bool}}` (`found`: elements
+  /// its targeted steps matched; a tweak with only page-wide steps isn't `targeted`; `slow`: a scan took over 150 ms, so
+  /// the page isn't watched any more).
   public static let report = "self.__dewTweaks ? self.__dewTweaks.report() : {}"
 
   static let source = #"""
   self.__dewTweaks || (self.__dewTweaks = (() => {
+    \#(PageTweakNaming.source)
     const touched = new Map();
-    let plan = [], sheet = null, observer = null, timer = null, wait = 250, found = {}, errors = {};
+    let plan = [], sheet = null, observer = null, timer = null, wait = 250, found = {}, errors = {}, slow = false;
     const host = () => location.hostname.replace(/^www\./, '').toLowerCase();
     const here = () => plan.filter(t => host() === t.site || host().endsWith('.' + t.site));
-    const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const TAGS = { link: 'a[href]', button: 'button,input[type=button],input[type=submit],input[type=reset]',
-      navigation: 'nav', main: 'main', complementary: 'aside', banner: 'header', contentinfo: 'footer', form: 'form',
-      region: 'section', article: 'article', dialog: 'dialog', list: 'ul,ol', listitem: 'li', img: 'img',
-      heading: 'h1,h2,h3,h4,h5,h6', textbox: 'input:not([type]),input[type=text],input[type=search],textarea' };
-    const roleOf = el => {
-      const r = el.getAttribute('role');
-      if (r) return r.trim().split(/\s+/)[0].toLowerCase();
-      const t = el.localName;
-      if (/^h[1-6]$/.test(t)) return 'heading';
-      for (const [role, sel] of Object.entries(TAGS)) if (el.matches(sel)) return role;
-      return '';
-    };
-    const textOf = el => norm(el.innerText !== undefined ? el.innerText : el.textContent);
-    const nameOf = (el, role) => {
-      const label = el.getAttribute('aria-label');
-      if (label) return norm(label);
-      const by = el.getAttribute('aria-labelledby');
-      if (by) return norm(by.split(/\s+/).map(id => { const n = document.getElementById(id); return n ? n.textContent : ''; }).join(' '));
-      if (el.getAttribute('alt')) return norm(el.getAttribute('alt'));
-      if (['link', 'button', 'heading', 'listitem', 'tab', 'menuitem', 'option', 'cell'].includes(role)) return textOf(el);
-      // A section is known by its heading.
-      const h = el.querySelector('h1,h2,h3,h4,h5,h6,[role=heading],#title');
-      if (h) return textOf(h);
-      return el.getAttribute('title') ? norm(el.getAttribute('title')) : '';
-    };
     const find = target => {
       const out = new Set();
       if (target.role && target.name) {
-        const want = norm(target.name);
-        const sel = '[role~="' + target.role + '"]' + (TAGS[target.role] ? ',' + TAGS[target.role] : '');
-        for (const el of document.querySelectorAll(sel)) if (roleOf(el) === target.role && nameOf(el, target.role) === want) out.add(el);
+        const want = tweakFlat(target.name);
+        for (const el of document.querySelectorAll(tweakCandidates(target.role))) {
+          if (tweakRoleOf(el) === target.role && tweakNameOf(el, target.role) === want) out.add(el);
+        }
       }
       if (!out.size && target.selector) document.querySelectorAll(target.selector).forEach(el => out.add(el));
       return [...out];
@@ -106,7 +85,7 @@ public enum PageTweakScript {
             }
           } catch (e) { errors[t.id] = (errors[t.id] || 0) + 1; }
         }
-        found[t.id] = { found: n, targeted, errors: errors[t.id] || 0 };
+        found[t.id] = { found: n, targeted, errors: errors[t.id] || 0, slow };
       }
       if (wide.length && (!sheet || !sheet.isConnected || sheet.sheet.cssRules.length === 0)) {
         for (const step of wide) {
@@ -118,11 +97,19 @@ public enum PageTweakScript {
           }
         }
       }
-      wait = performance.now() - started > 30 ? 1000 : 250;
+      // A page where finding things is slow is left alone after this scan: no more watching (and the report says so).
+      const took = performance.now() - started;
+      wait = took > 30 ? 1000 : 250;
+      if (took > 150 && observer) {
+        observer.disconnect();
+        observer = null;
+        slow = true;
+        for (const id of Object.keys(found)) found[id].slow = true;
+      }
     };
     const later = () => { if (!timer) timer = setTimeout(scan, wait); };
     const watch = () => {
-      if (observer) return;
+      if (observer || slow) return;
       observer = new MutationObserver(later);
       observer.observe(document.documentElement || document, { childList: true, subtree: true });
     };

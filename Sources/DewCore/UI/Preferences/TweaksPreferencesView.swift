@@ -21,13 +21,13 @@ struct TweaksPreferencesView: View {
   }
 
   /// A row's subtitle: its kind, where it applies, and what keeps it from running when it's on.
-  static func subtitle(_ tweak: Tweak, workspaceTitle: String?, stopped: Bool = false, problems: [TweakCheck.Problem] = []) -> String {
+  static func subtitle(_ tweak: Tweak, workspaceTitle: String?, trouble: String? = nil, problems: [TweakCheck.Problem] = []) -> String {
     var parts: [String] = [tweak.recipe.knownKind?.title ?? "Needs a newer Dew"]
     if let blocked = blockedReason(problems) { parts.append(blocked) }
     if let site = tweak.recipe.scope.site { parts.append(site) }
     if tweak.recipe.scope.workspaceID != nil { parts.append(workspaceTitle.map { "Only in \($0)" } ?? "Its workspace is gone") }
     if tweak.version > 1 { parts.append("Version \(tweak.version)") }
-    if stopped { parts.append("Stopped working") }
+    if let trouble { parts.append(trouble) }
     return parts.joined(separator: " · ")
   }
 
@@ -42,6 +42,18 @@ struct TweaksPreferencesView: View {
       }
     }
     return stepProblem ? "Needs a newer Dew" : "Can't run here"
+  }
+
+  /// What's wrong with a page tweak that's on, on this Mac: paused after a crash, stopped finding what it acts on, or
+  /// too slow on a page. Nil when nothing is.
+  static func troubleNote(_ library: BrowserLibrary, _ tweak: Tweak) -> String? {
+    guard tweak.isOn else { return nil }
+    if library.tweaksPausedHere.contains(tweak.id) { return "Paused on this Mac" }
+    switch library.tweakTrouble[tweak.id] {
+    case .stoppedMatching: return "Stopped working"
+    case .tooSlow: return "Too slow on a page"
+    case nil: return nil
+    }
   }
 
   /// The button at the bottom: what's picked, else all tweaks off or back on (search aside, as Data's clears all).
@@ -96,7 +108,7 @@ struct TweaksPreferencesView: View {
     } rows: {
       ForEach(Array(rows.enumerated()), id: \.element.id) { index, tweak in
         if index > 0 { SettingsHairline() }
-        TweakRow(tweak: tweak, subtitle: Self.subtitle(tweak, workspaceTitle: workspaceTitle(tweak), stopped: library.tweakTrouble[tweak.id] != nil,
+        TweakRow(tweak: tweak, subtitle: Self.subtitle(tweak, workspaceTitle: workspaceTitle(tweak), trouble: Self.troubleNote(library, tweak),
                                                     problems: library.passesCheck(tweak) ? [] : TweakCheck.check(tweak.recipe).problems), allOff: library.tweaksAllOff,
                  selected: toRemove.contains(tweak.id), hoverEnabled: !showDropDown,
                  toggle: { if toRemove.contains(tweak.id) { toRemove.remove(tweak.id) } else { toRemove.insert(tweak.id) } },

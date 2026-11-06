@@ -176,9 +176,15 @@ extension UISuites {
       library.setAllTweaksOff(false)
       try await ctx.waitUntil("all on: hidden", timeout: 5) { await display("shorts") == "none" }
 
-      // After it loads, the one that found nothing has stopped working; the one that did is fine.
-      _ = try await b.evaluateJavaScript("location.reload()", userGesture: false)
-      try await ctx.waitUntil("No sidebar stopped working", timeout: 15) { library.tweakTrouble[gone.id] == .stoppedMatching }
+      // The one that finds nothing has stopped working once it missed on pages of the site three times in a row (here, the
+      // first load and reloads); the one that finds its thing is fine.
+      for attempt in 1...3 where library.tweakTrouble[gone.id] == nil {
+        _ = try await b.evaluateJavaScript("location.reload()", userGesture: false)
+        _ = attempt
+        // Loaded, then checked a second later (`checkDelay`).
+        for _ in 0..<40 where library.tweakTrouble[gone.id] == nil { await ctx.sleep(0.1) }
+      }
+      try await ctx.waitUntil("No sidebar stopped working", timeout: 10) { library.tweakTrouble[gone.id] == .stoppedMatching }
       ctx.expect(library.tweakTrouble[shorts.id] == nil, "No Shorts works")
 
       // The site menu lists the site's tweaks, each with its switch, the one that stopped saying so.
@@ -212,10 +218,38 @@ extension UISuites {
       ctx.expectEqual(hidden.recipe.scope.site, site, "for the site")
       ctx.expect(hidden.recipe.name.hasPrefix("Hide "), "named after what it hides", hidden.recipe.name)
       ctx.capture(w, "page-tweak-hide-this")
+
+      // Another page of the site, laid out differently: nothing on it is hidden.
+      var otherParts = parts
+      otherParts.path = "/tweaks/other.html"
+      let other = try ctx.unwrap(otherParts.url, "the other page")
+      try await ctx.waitUntil("the other page loaded", timeout: 10) { await js("document.title") == "Tweaks fixture, another page" }
+      await ctx.sleep(1.5)
+      ctx.expectEqual(await js("[...document.querySelectorAll('body *')].filter(e => getComputedStyle(e).display === 'none').length"), "0",
+                      "nothing hidden on another page of the site")
+      try await ctx.waitUntil("back: the promo still hidden", timeout: 10) { await display("promo") == "none" }
+
       _ = app.undoStack.undo()
       try await ctx.waitUntil("Undo: the tweak goes and the promo is back", timeout: 5) {
         let shown = await display("promo"); return !library.tweaks.contains { $0.id == hidden.id } && shown == "block"
       }
+
+      // An incognito page of the site: untouched, the tweak on.
+      ctx.expect(library.activeTweaks.contains { $0.id == shorts.id }, "No Shorts is on")
+      let privateWorkspace = try ctx.unwrap(app.createPrivateWorkspace(), "an incognito workspace")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: privateWorkspace.uuidString) }
+      let privatePage = try ctx.unwrap(app.createTab(url: url, options: TabOpenOptions(switchToTab: true, workspaceID: privateWorkspace)),
+                                       "its page")
+      let pb = try await ctx.readyBrowser(d, w, privatePage.uuidString, fixtureReady: false)
+      try await ctx.waitUntil("the incognito page loaded", timeout: 10) {
+        let title = (try? await pb.evaluateJavaScript("document.title", userGesture: false)) ?? nil
+        return title == "\"Tweaks fixture\""
+      }
+      await ctx.sleep(1.5)
+      let privateShorts = (try? await pb.evaluateJavaScript("getComputedStyle(document.getElementById('shorts')).display", userGesture: false)) ?? nil
+      ctx.expectEqual(privateShorts, "\"block\"", "Shorts show on the incognito page")
+      let privateWorld = (try? await PageTweakRuntime.evaluate(pb, PageTweakScript.report)) as? [String: Any]
+      ctx.expect(privateWorld?.isEmpty ?? true, "no tweak plan reached its world")
     }
   }
 }
