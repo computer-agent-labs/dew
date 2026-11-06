@@ -9,22 +9,51 @@ enum LegacyImportFlow {
   static func run(app: AppState, storeURL explicit: URL? = nil) {
     let locator = LegacyStoreLocator()
     let candidates = explicit.map { [$0] } ?? locator.candidateStoreURLs()
-    for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
-      if let copy = try? locator.copyToTemporaryDirectory(candidate) {
-        importCopy(copy, original: candidate, app: app, locator: locator)
+    Task { @MainActor in
+      // Off the main thread: on macOS 14+ the first read of SigmaOS's container brings up "access data from other
+      // apps", and the read waits for the answer (on the main thread, Dew hung behind the prompt).
+      if let found = await copyStore(candidates, locator: locator) {
+        importCopy(found.copy, original: found.original, app: app, locator: locator)
         return
       }
-    }
-    let panel = NSOpenPanel()
-    panel.title = "Choose your SigmaOS data (Model.sqlite)"
-    panel.message = "Select Model.sqlite in ~/Library/Containers/com.sigmaos.sigmaos.macos/Data/Library/Application Support/SigmaOS"
-    panel.allowedContentTypes = []
-    panel.directoryURL = candidates.first?.deletingLastPathComponent()
-    panel.begin { response in
-      MainActor.assumeIsolated {
-        guard response == .OK, let url = panel.url, let copy = try? locator.copyToTemporaryDirectory(url) else { return }
-        importCopy(copy, original: url, app: app, locator: locator)
+      let panel = NSOpenPanel()
+      panel.title = "Choose your SigmaOS data (Model.sqlite)"
+      panel.message = "Select Model.sqlite in ~/Library/Containers/com.sigmaos.sigmaos.macos/Data/Library/Application Support/SigmaOS"
+      panel.allowedContentTypes = []
+      panel.directoryURL = candidates.first?.deletingLastPathComponent()
+      panel.begin { response in
+        MainActor.assumeIsolated {
+          guard response == .OK, let url = panel.url else { return }
+          Task { @MainActor in
+            guard let found = await copyStore([url], locator: locator) else {
+              NSLog("SigmaOS import: the chosen file couldn't be copied")
+              app.toasts.post(Toast(title: "Couldn't read your SigmaOS data", text: "Dew couldn't open that file.",
+                                    icon: "exclamationmark.triangle.fill", iconColorRole: .failure))
+              return
+            }
+            importCopy(found.copy, original: found.original, app: app, locator: locator)
+          }
+        }
       }
+    }
+  }
+
+  /// A private copy of the first of `candidates` there and readable, made off the main thread.
+  private static func copyStore(_ candidates: [URL], locator: LegacyStoreLocator) async -> (copy: URL, original: URL)? {
+    await Task.detached(priority: .userInitiated) { () -> (copy: URL, original: URL)? in
+      for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
+        if let copy = try? locator.copyToTemporaryDirectory(candidate) { return (copy, candidate) }
+      }
+      return nil
+    }.value
+  }
+
+  /// The failure toast's line: what went wrong in plain words (the error itself goes to the log).
+  static func failureText(_ error: Error) -> String {
+    switch error as? LegacyStoreReaderError {
+    case .notALegacyStore?: return "That file isn't SigmaOS's data."
+    case .storeNotFound?: return "Dew couldn't find it."
+    case .cannotOpen?, nil: return "Dew couldn't open it."
     }
   }
 
@@ -32,9 +61,9 @@ enum LegacyImportFlow {
     app.toasts.post(Toast(id: "legacy.import", title: "Importing from SigmaOS…", text: "", icon: "square.and.arrow.down", iconColorRole: .accent, sticky: true))
     Task { @MainActor in
       let result = await Task.detached(priority: .userInitiated) { () -> Result<LegacySnapshot, Error> in
-        Result { try LegacyStoreReader(storeURL: copy).read() }
+        defer { try? locator.removeTemporaryCopy(copy) }
+        return Result { try LegacyStoreReader(storeURL: copy).read() }
       }.value
-      try? locator.removeTemporaryCopy(copy)
       switch result {
       case .success(let snapshot):
         do {
@@ -54,12 +83,16 @@ enum LegacyImportFlow {
           let text = s.alreadyImported ? "" : s.text(logins: cookies.found > 0 ? cookies.imported : nil)
           app.toasts.post(Toast(title: title, text: text, icon: "checkmark.circle.fill", iconColorRole: .success))
         } catch {
+          NSLog("SigmaOS import failed: %@", String(describing: error))
           app.toasts.dismiss(id: "legacy.import")
-          app.toasts.post(Toast(title: "Import failed", text: String(describing: error), icon: "exclamationmark.triangle.fill", iconColorRole: .failure))
+          app.toasts.post(Toast(title: "Couldn't import from SigmaOS", text: "Dew couldn't save it.", icon: "exclamationmark.triangle.fill",
+                                iconColorRole: .failure))
         }
       case .failure(let error):
+        NSLog("SigmaOS import: the store couldn't be read: %@", String(describing: error))
         app.toasts.dismiss(id: "legacy.import")
-        app.toasts.post(Toast(title: "Couldn't read your SigmaOS data", text: String(describing: error), icon: "exclamationmark.triangle.fill", iconColorRole: .failure))
+        app.toasts.post(Toast(title: "Couldn't read your SigmaOS data", text: failureText(error), icon: "exclamationmark.triangle.fill",
+                              iconColorRole: .failure))
       }
     }
   }
