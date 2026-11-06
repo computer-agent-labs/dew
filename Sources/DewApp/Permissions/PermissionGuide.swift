@@ -228,19 +228,25 @@ final class PermissionGuide {
   /// A site's capture kinds macOS stands in the way of (`DewEngineBootstrap.systemMediaAccessHandler`): the guide for
   /// each switch that's off — the camera, then the microphone — and the request goes on with what's on by then. Screen
   /// sharing: the guide through Screen Recording and "Quit & Reopen", the site noted for after the relaunch.
-  func siteNeeds(_ kinds: Set<MediaCaptureKind>, site: URL?, done: @escaping @MainActor (Bool) -> Void) {
+  /// Returns what takes the camera / microphone guide back, quietly, when the site's request goes away first (its page
+  /// closed): `done` is then never called. The screen's stays (its request was refused already).
+  @discardableResult
+  func siteNeeds(_ kinds: Set<MediaCaptureKind>, site: URL?, done: @escaping @MainActor (Bool) -> Void) -> @MainActor () -> Void {
     let host = site?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
     if kinds.contains(.screenVideo) || kinds.contains(.screenAudio) {
       let defaults = self.defaults
       present(Request(permission: .screenRecording, onCancel: { done(false) },
                       beforeRelaunch: { PermissionResume(permission: .screenRecording, site: host).save(in: defaults) }))
-      return
+      return {}
     }
+    var withdrawn = false
+    var shown: Int?  // the guide's session for this site's switch
     var queue: [SystemPermission] = []
     if kinds.contains(.camera) { queue.append(.camera) }
     if kinds.contains(.microphone) { queue.append(.microphone) }
     let count = queue.count
     func next() {
+      guard !withdrawn else { return }
       guard let permission = queue.first else { return done(true) }
       queue.removeFirst()
       let index = count - queue.count
@@ -251,8 +257,14 @@ final class PermissionGuide {
       request.returnsToDew = queue.isEmpty
       if count > 1 { request.step = (index, count) }
       present(request)
+      shown = session
     }
     next()
+    return { [weak self] in
+      withdrawn = true
+      guard let self, let shown, self.session == shown, let permission = self.request?.permission else { return }
+      self.dismiss(permission)
+    }
   }
 
   /// After a "Quit & Reopen" the guide asked for: says the permission is on now, and what to do on the site.

@@ -51,6 +51,19 @@ extension UISuites {
         ctx.expectEqual(result, false, "told it wasn't turned on")
         ctx.expect(!guide.isActive, "the guide is gone")
       }
+
+      try await ctx.step("the page that asked closes: the guide goes too, and the next switch never comes up") {
+        SystemPermission.statusOverride = [.camera: .denied, .microphone: .denied]
+        result = nil
+        let withdraw = guide.siteNeeds([.camera, .microphone], site: URL(string: "https://meet.example"), done: { result = $0 })
+        try await ctx.waitUntil("the guide is up", timeout: 2) { guide.request?.permission == .camera }
+        withdraw()
+        ctx.expect(!guide.isActive, "the guide is gone")
+        SystemPermission.statusOverride[.camera] = .granted
+        await ctx.sleep(1)
+        ctx.expect(!guide.isActive, "no Microphone pane after it")
+        ctx.expect(result == nil, "nothing answered for a request that's gone")
+      }
     }
 
     s.test("permission guide: a site's camera prompt says when macOS has Dew's camera off", requires: [.shellDriver]) { ctx in

@@ -267,6 +267,8 @@ NS_SWIFT_UI_ACTOR
 - (void)noteMediaAnswered;
 - (void)respondMediaAllowed:(DewMediaKinds)allowed remember:(BOOL)remember;
 - (void)cancel;
+/// Called once if the request is cancelled before it's answered (its page closed): what the app showed for it goes.
+@property(nonatomic, copy, nullable) void (^onCancel)(void);
 @end
 
 NS_SWIFT_UI_ACTOR

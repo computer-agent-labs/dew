@@ -81,9 +81,10 @@ public enum DewEngineBootstrap {
   /// What the app does when macOS stands between a site and a capture kind it allowed: `kinds` turned off for the app in
   /// System Settings (camera / microphone), or `.screenVideo` when it may not record the screen; `site` is the page's.
   /// `done` (camera / microphone) goes on with the request, with whatever macOS allows by then; screen sharing is
-  /// refused at once (a grant needs the app reopened) and its `done` does nothing.
+  /// refused at once (a grant needs the app reopened) and its `done` does nothing. Returns what takes it back when the
+  /// request goes away first (the page that asked closed): `done` is then never called.
   public typealias SystemMediaAccessHandler = @MainActor (_ kinds: Set<MediaCaptureKind>, _ site: URL?,
-                                                          _ done: @escaping @MainActor (Bool) -> Void) -> Void
+                                                          _ done: @escaping @MainActor (Bool) -> Void) -> @MainActor () -> Void
 
   /// nil: refused kinds are just dropped (the page gets NotAllowedError), and screen sharing asks macOS's own prompt.
   @MainActor public static var systemMediaAccessHandler: SystemMediaAccessHandler? {

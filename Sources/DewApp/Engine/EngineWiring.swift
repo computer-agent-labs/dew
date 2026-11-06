@@ -85,7 +85,7 @@ enum EngineWiring {
       // A site's camera / microphone turned off for Dew in System Settings, or screen sharing without Screen Recording:
       // the permission guide takes the user there and the request goes on (a share, after "Quit & Reopen").
       DewEngineBootstrap.systemMediaAccessHandler = { kinds, site, done in
-        PermissionGuide.shared.siteNeeds(kinds, site: site, done: done)
+        PermissionGuide.shared.siteNeeds(kinds, site: site, done: done)  // taken back if the page closes first
       }
       E2EDrivers.engineIntrospection = introspection
       // After start: a second copy that loses the profile lock (exit 24 below) must not touch the folder.

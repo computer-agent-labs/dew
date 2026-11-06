@@ -196,7 +196,7 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
         k.remove(.screenVideo)
         k.remove(.screenAudio)
         guidedScreen = true
-        handler([.screenVideo], core.mediaSite ?? core.origin) { _ in }
+        _ = handler([.screenVideo], core.mediaSite ?? core.origin) { _ in }  // refused already: the guide outlives the page
         if !k.contains(.microphone) && !k.contains(.camera) {
           core.respondMediaAllowed(k, remember: false)
           return
@@ -235,9 +235,12 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
       // Not after the screen's guide (one at a time: it keeps the site for after the relaunch).
       let off = Self.turnedOff(Self.kinds(k))
       if !off.isEmpty, askedInApp, !guidedScreen, let handler = Self.systemAccessHandler {
-        handler(off, core.mediaSite ?? core.origin) { _ in
+        guard !core.hasResponded else { return }  // its page closed meanwhile
+        let withdraw = handler(off, core.mediaSite ?? core.origin) { _ in
           Task { @MainActor in await Self.finish(core, kinds: k, answered: answered, remember: remember) }
         }
+        // The page that asked closes while the guide is up: the guide goes too.
+        core.onCancel = { MainActor.assumeIsolated { withdraw() } }
         return
       }
       await Self.finish(core, kinds: k, answered: answered, remember: remember)

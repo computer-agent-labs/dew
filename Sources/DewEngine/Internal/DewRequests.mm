@@ -611,6 +611,7 @@ const PageContentExports& PageContent() {
   }
   _media->Continue(all ? _mediaRequested : 0);
   _media = nullptr;
+  _onCancel = nil;  // answered: nothing to take back
   if (all && _mediaGranted) {
     _mediaGranted(_mediaKinds);
   }
@@ -618,6 +619,11 @@ const PageContentExports& PageContent() {
 }
 
 - (void)cancel {
+  void (^cancelled)(void) = nil;
+  if (!_hasResponded) {
+    cancelled = _onCancel;
+  }
+  _onCancel = nil;
   switch (_kind) {
     case DewPromptKindHTTPAuth:
       [self respondUsername:nil password:nil];
@@ -637,6 +643,9 @@ const PageContentExports& PageContent() {
     case DewPromptKindMediaCapture:
       [self respondMediaAllowed:0 remember:NO];
       break;
+  }
+  if (cancelled) {
+    cancelled();
   }
 }
 
