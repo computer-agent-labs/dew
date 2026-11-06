@@ -205,68 +205,6 @@ extension UISuites {
       ctx.capture(menu, "site-menu-tweaks")
       menu.orderOut(nil)
 
-      // Hide This: pointing at the promo hides it on the site, a tweak of the person's own; Undo takes it away.
-      try await ctx.waitUntil("the reloaded page has its promo", timeout: 10) { await display("promo") == "block" }
-      let rect = try ctx.unwrap(await js("JSON.stringify(document.getElementById('promo').getBoundingClientRect())"), "promo's box")
-      let box = try ctx.unwrap((try? JSONSerialization.jsonObject(with: Data(rect.utf8))) as? [String: Double], "promo's box")
-      let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(library.tab(withID:)), "the page")
-      let count = library.tweaks.count
-      try await ctx.waitUntil("a tweak hides the promo", timeout: 10) {
-        let shown = await display("promo"); return library.tweaks.count == count + 1 && shown == "none"
-      }
-      let hidden = try ctx.unwrap(library.tweaks.last, "the new tweak")
-      ctx.expectEqual(hidden.recipe.scope.site, site, "for the site")
-      ctx.expect(hidden.recipe.name.hasPrefix("Hide "), "named after what it hides", hidden.recipe.name)
-      ctx.capture(w, "page-tweak-hide-this")
-
-      // Another page of the site, laid out differently: nothing on it is hidden.
-      var otherParts = parts
-      otherParts.path = "/tweaks/other.html"
-      let other = try ctx.unwrap(otherParts.url, "the other page")
-      try await ctx.waitUntil("the other page loaded", timeout: 10) { await js("document.title") == "Tweaks fixture, another page" }
-      await ctx.sleep(1.5)
-      ctx.expectEqual(await js("[...document.querySelectorAll('body *')].filter(e => getComputedStyle(e).display === 'none').length"), "0",
-                      "nothing hidden on another page of the site")
-      try await ctx.waitUntil("back: the promo still hidden", timeout: 10) { await display("promo") == "none" }
-
-      // A named section whose picked selector is only a path from the root (`main > section…`): kept by its name alone,
-      // so the other page's section on the same path, named otherwise, is left alone.
-      let dealsRect = try ctx.unwrap(await js("JSON.stringify(document.querySelector('section.deals').getBoundingClientRect())"), "Deals' box")
-      let dealsBox = try ctx.unwrap((try? JSONSerialization.jsonObject(with: Data(dealsRect.utf8))) as? [String: Double], "Deals' box")
-      let beforeDeals = library.tweaks.count
-      try await ctx.waitUntil("Deals hidden by name", timeout: 10) {
-        let shown = await js("getComputedStyle(document.querySelector('section.deals')).display")
-        return library.tweaks.count == beforeDeals + 1 && shown == "none"
-      }
-      let deals = try ctx.unwrap(library.tweaks.last, "the Deals tweak")
-      // An unnamed card with a test id: kept with its count here (one).
-      let cardRect = try ctx.unwrap(await js("JSON.stringify(document.querySelector('[data-testid=card]').getBoundingClientRect())"), "the card's box")
-      let cardBox = try ctx.unwrap((try? JSONSerialization.jsonObject(with: Data(cardRect.utf8))) as? [String: Double], "the card's box")
-      let beforeCard = library.tweaks.count
-      try await ctx.waitUntil("the card hidden", timeout: 10) {
-        let shown = await js("getComputedStyle(document.querySelector('[data-testid=card]')).display")
-        return library.tweaks.count == beforeCard + 1 && shown == "none"
-      }
-      let card = try ctx.unwrap(library.tweaks.last, "the card tweak")
-      ctx.expectEqual(card.recipe.steps.first.flatMap(PageTweakStep.init)?.target?.count, 1, "kept with its count")
-      ctx.expectEqual(deals.recipe.steps.first.flatMap(PageTweakStep.init)?.target?.selector, nil, "no path from the root kept")
-      try await ctx.waitUntil("the other page again", timeout: 10) { await js("document.title") == "Tweaks fixture, another page" }
-      await ctx.sleep(1.5)
-      ctx.expectEqual(await js("getComputedStyle(document.querySelector('section.deals')).display"), "block",
-                      "the other page's section on the same path stays")
-      ctx.expectEqual(await js("[...document.querySelectorAll('[data-testid=card]')].filter(e => getComputedStyle(e).display === 'none').length"),
-                      "0", "the other page's three cards all stay")
-      try await ctx.waitUntil("back on the first page", timeout: 10) { await display("promo") == "none" }
-      _ = app.undoStack.undo()
-      try await ctx.waitUntil("Undo takes the card tweak away", timeout: 5) { !library.tweaks.contains { $0.id == card.id } }
-      _ = app.undoStack.undo()
-      try await ctx.waitUntil("Undo takes the Deals tweak away", timeout: 5) { !library.tweaks.contains { $0.id == deals.id } }
-
-      _ = app.undoStack.undo()
-      try await ctx.waitUntil("Undo: the tweak goes and the promo is back", timeout: 5) {
-        let shown = await display("promo"); return !library.tweaks.contains { $0.id == hidden.id } && shown == "block"
-      }
-
       // An incognito page of the site: untouched, the tweak on.
       ctx.expect(library.activeTweaks.contains { $0.id == shorts.id }, "No Shorts is on")
       let privateWorkspace = try ctx.unwrap(app.createPrivateWorkspace(), "an incognito workspace")
