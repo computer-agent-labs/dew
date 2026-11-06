@@ -802,6 +802,10 @@ public final class LiveSyncService: LiveSyncTap {
   /// `earlier`: what this sync changed already, told to the app with the rest.
   private func applyUnapplied(after earlier: LiveSyncApplySummary = LiveSyncApplySummary()) async {
     guard let ledger, !ledger.state.joining else { return }
+    // Edits still in the session store's write delay are noted first (`diff` against `shown`), so the rows below don't
+    // overwrite them: a pull writes the state after each page, but a push's answer (its own echo included) came with
+    // nothing written since, and a rename made while the push was on its way was put back.
+    if !ledger.state.unapplied.isEmpty { session?.flush() }
     var summary = earlier
     summary.historyChanged = historyTaken
     historyTaken = false

@@ -231,6 +231,29 @@ final class LiveSyncReviewTests: XCTestCase {
     XCTAssertEqual(p.overriddenTitle, "B's", "on A")
   }
 
+  /// An edit made while this Mac's own push is on its way (still in the session store's write delay when the answer
+  /// comes) is kept, though the answer's row (the push's echo) carries the field as it was.
+  func testAnEditMadeWhileAPushIsOnItsWayIsntLost() async throws {
+    let w = Fixture.workspace("W", in: b.library)
+    let p = Fixture.tab("https://example.com/p", title: "P", in: w)
+    try await b.start()
+    try await a.start()
+    b.clock += 10
+    p.locked = true
+    b.session.flush()
+    nonisolated(unsafe) let renamed = p
+    b.server.beforePush = { await MainActor.run { renamed.overriddenTitle = "Renamed while pushing" } }
+    await b.live.syncNow()
+    try await b.settle()
+    b.server.beforePush = nil
+    XCTAssertEqual(p.overriddenTitle, "Renamed while pushing", "the push's answer didn't put the old title back")
+    try await b.round()
+    try await a.round()
+    let ap = try XCTUnwrap(a.library.workspaces.flatMap(\.tabs).first { $0.id == p.id })
+    XCTAssertEqual(ap.overriddenTitle, "Renamed while pushing", "and it reached the other Mac")
+    XCTAssertTrue(ap.locked)
+  }
+
   /// A page closed on B while a sync brings A's edit of it stays closed.
   func testAPageClosedAsASyncTakesItsRowInStaysClosed() async throws {
     let w = Fixture.workspace("W", in: a.library)
