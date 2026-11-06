@@ -521,7 +521,7 @@ struct WorkspaceIconEditor: View {
       if tab < 2 {
         HStack(spacing: 5) {
           Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundColor(.secondary)
-          TextField("Search emojis by keyword", text: $query).textFieldStyle(.plain)
+          TextField(tab == 0 ? "Search emojis by keyword" : "Search icons", text: $query).textFieldStyle(.plain)
           if !query.isEmpty {
             Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }.buttonStyle(.plain)
           }
