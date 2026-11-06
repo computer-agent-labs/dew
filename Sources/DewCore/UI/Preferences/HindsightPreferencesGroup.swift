@@ -60,6 +60,15 @@ struct HindsightPreferencesGroup: View {
                          isOn: Binding(get: { settings.alsoKeep.contains(item.kind) },
                                        set: { hindsight.setAlsoKeep(item.kind, $0); revision += 1 }))
         }
+        if let until = settings.pausedUntil, settings.isPaused() {
+          SettingsRow("Paused", subtitle: Self.pausedText(until)) {
+            SettingsButton("Resume", id: "hindsight.resume") { hindsight.pause(until: nil); revision += 1 }
+          }
+        }
+        HindsightSkippedSitesRow(sites: settings.excludedSites.sorted()) { site in hindsight.include(site: site); revision += 1 }
+        SettingsRow("Export as Markdown", subtitle: "A file for each page, for Obsidian, Logseq or any notes folder.") {
+          SettingsButton("Export…", id: "hindsight.export") { hindsight.exportMarkdown() }
+        }
         SettingsRow("On this Mac", subtitle: usageText) {
           SettingsButton("Delete everything", id: "hindsight.deleteEverything") {
             Task { confirm = .deleteEverything(pages: await hindsight.usage().pages) }
@@ -104,6 +113,14 @@ struct HindsightPreferencesGroup: View {
     } message: { item in
       Text(confirmMessage(item))
     }
+  }
+
+  /// "Nothing is kept until you resume.", "… until tomorrow.", "… until 4:30 PM."
+  static func pausedText(_ until: Date, calendar: Calendar = .current) -> String {
+    if until == .distantFuture { return "Nothing is kept until you resume." }
+    if calendar.isDateInTomorrow(until), until == calendar.startOfDay(for: until) { return "Nothing is kept until tomorrow." }
+    if !calendar.isDateInToday(until) { return "Nothing is kept until \(until.formatted(date: .abbreviated, time: .shortened))." }
+    return "Nothing is kept until \(until.formatted(date: .omitted, time: .shortened))."
   }
 
   private var usageText: String {
@@ -161,5 +178,37 @@ struct HindsightPreferencesGroup: View {
       try? await Task.sleep(nanoseconds: 300_000_000)
       usage = await hindsight.usage()
     }
+  }
+}
+
+/// The sites Hindsight skips ("Don't keep this site"), each with a button that keeps it again.
+private struct HindsightSkippedSitesRow: View {
+  let sites: [String]
+  let keepAgain: (String) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      SettingsRowText(title: "Sites it skips",
+                      subtitle: sites.isEmpty ? "None. Run “Don't keep this site in Hindsight” on a page to add its site."
+                                              : "Nothing of these is kept. Remove one to keep it again.")
+      if !sites.isEmpty {
+        HStack(spacing: 6) {
+          ForEach(sites, id: \.self) { site in
+            HStack(spacing: 4) {
+              Text(site).font(SettingsMetrics.subtitleFont)
+              Button { keepAgain(site) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                .buttonStyle(.plain)
+                .foregroundColor(.secondary)
+                .accessibilityLabel("Keep \(site) again")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+          }
+        }
+      }
+    }
+    .settingsRowPadding()
+    .e2eFrame("preferences.hindsight.skippedSites")
   }
 }

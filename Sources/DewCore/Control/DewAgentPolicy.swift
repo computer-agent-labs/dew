@@ -2,11 +2,12 @@ import Foundation
 
 /// What a call through `dew mcp` can't make Dew do, where Dew's own commands and keys are concerned (the commands
 /// themselves are held in `DewCommands+Catalogue.swift`). By rule where a name says it, so a command added
-/// later can't slip through: everything under `settings.`, what deletes, clears, imports, resets or migrates, and the person's own commands
-/// (`tweak.`, `UserCommands`).
+/// later can't slip through: everything under `settings.`, what deletes, clears, imports, resets or migrates, the
+/// person's own commands (`tweak.`, `UserCommands`), and every Hindsight command (what Dew keeps of the person's reading
+/// is theirs to forget, pause, show or export; reading it is the `memory` grant's, later).
 public enum DewAgentPolicy {
   /// Ids that start with these (case aside) are the person's.
-  public static let personOnlyPrefixes = ["settings.", "delete", "clear", "import", "reset", "migrate", UserCommands.prefix]
+  public static let personOnlyPrefixes = ["settings.", "delete", "clear", "import", "reset", "migrate", UserCommands.prefix, "hindsight"]
 
   /// The rest by name: signing in and out, saved passwords and cards, settings without the prefix, sharing outside Dew,
   /// the microphone, the clipboard, the debug state, and turning tweaks on and off (only the person keeps a tweak, and

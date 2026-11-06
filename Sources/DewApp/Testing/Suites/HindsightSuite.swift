@@ -147,6 +147,63 @@ final class HindsightSuites: E2ESuiteProvider {
           ctx.capture(w, "hindsight-offer")
           app.activeApp.toasts.dismiss(id: HindsightService.offerToastID)
         }
+        s.test("hindsight: what it kept of a page, Don't keep this site, and Settings' paused and skipped rows",
+               timeout: 90, requires: [.shellDriver, .foreground, .commandDriver, .realEngine, .fixtures]) { ctx in
+          let (d, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+          let hindsight = try ctx.unwrap(app.services.hindsight, "Hindsight")
+          hindsight.turnOn()
+          ctx.onCleanup { await hindsight.turnOff() }
+          let store = try ctx.unwrap(await hindsight.openedStore(), "store")
+          let article = try ctx.fixture("/hindsight/article.html")
+          let tree = try await ctx.workspace(d, "Hindsight forget", tree: [("article", [])], urls: [article])
+          let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tree["article"]), "article")), "article tab")
+          app.actions.goToTab(tab)
+          _ = try await ctx.readyBrowser(d, w, tab.id.uuidString)
+          let url = try ctx.unwrap(tab.url, "address")
+          // Kept straight into the store: the reading time is the first test's.
+          try await store.keep(HindsightPage(url: url, title: "Bread notes", text: String(repeating: "Sourdough hydration, quillfeather. ", count: 20),
+                                             capturedAt: Date(), flags: 1))
+
+          // What it kept of this page: the panel, with Forget.
+          env.run(.hindsightShowKept)
+          try await ctx.waitUntil("the panel", timeout: 3) { NSApp.windows.contains { $0.title == "What Hindsight kept" && $0.isVisible } }
+          await ctx.sleep(0.4)
+          if let panel = NSApp.windows.first(where: { $0.title == "What Hindsight kept" }) {
+            ctx.capture(panel, "hindsight-kept-panel")
+            panel.close()
+          }
+
+          // Forget this page on the page in front: it isn't kept again until it moves to another address.
+          env.run(.hindsightForgetPage)
+          try await ctx.waitUntil("forgotten", timeout: 3) { true }
+          var versions = -1
+          for _ in 0..<30 where versions != 0 { versions = (try? await store.stats().versions) ?? -1; await ctx.sleep(0.1) }
+          ctx.expectEqual(versions, 0, "forgotten")
+          await hindsight.keepNowForTests(tab)
+          let again = try await store.stats().versions
+          ctx.expectEqual(again, 0, "the page in front isn't kept again until it navigates")
+          try await store.keep(HindsightPage(url: url, title: "Bread notes", text: String(repeating: "Sourdough hydration, quillfeather. ", count: 20),
+                                             capturedAt: Date()))
+
+          // Don't keep this site: what was kept goes, and the site is skipped from now on.
+          env.run(.hindsightExcludeSite)
+          let site = try ctx.unwrap(AgentSite.site(of: url), "site")
+          try await ctx.waitUntil("the site is skipped", timeout: 3) { hindsight.preferences.settings.excludedSites.contains(site) }
+          let left = try await store.stats().versions
+          ctx.expectEqual(left, 0, "what was kept of the site is gone")
+
+          // Settings shows the pause and the skipped site.
+          hindsight.pause(until: Date().addingTimeInterval(3600))
+          env.modals.present(.accountPreferences(.dewAgent))
+          _ = try await ctx.visibleControl("preferences.hindsight.skippedSites", in: w, "sites it skips")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "hindsight-settings-paused-skipped")
+          env.modals.dismiss()
+          hindsight.pause(until: nil)
+          hindsight.include(site: site)
+        }
       },
       E2ESuite("hindsight-cost", explicitOnly: true) { s in
         s.test("public pages: what keeping each costs (CPU per capture, size per page and per day at a heavy user's pace)", timeout: 900,

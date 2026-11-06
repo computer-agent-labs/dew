@@ -15,10 +15,18 @@ public struct HindsightSettings: Codable, Equatable, Sendable {
   public var keepMonths: Int?
   /// Kinds of sites left out unless the person adds them.
   public var alsoKeep: Set<HindsightCategory> = []
+  /// Sites the person said not to keep ("Don't keep this site"), as `AgentSite.site` names them.
+  public var excludedSites: Set<String> = []
+  /// Nothing is kept until then; `distantFuture`: until it's resumed.
+  public var pausedUntil: Date?
 
-  public init(isOn: Bool = false, keepMonths: Int? = nil, alsoKeep: Set<HindsightCategory> = []) {
-    self.isOn = isOn; self.keepMonths = keepMonths; self.alsoKeep = alsoKeep
+  public init(isOn: Bool = false, keepMonths: Int? = nil, alsoKeep: Set<HindsightCategory> = [], excludedSites: Set<String> = [],
+              pausedUntil: Date? = nil) {
+    self.isOn = isOn; self.keepMonths = keepMonths; self.alsoKeep = alsoKeep; self.excludedSites = excludedSites
+    self.pausedUntil = pausedUntil
   }
+
+  public func isPaused(now: Date = Date()) -> Bool { pausedUntil.map { $0 > now } ?? false }
 
   /// The months in force: the person's choice, else Dew's default. 0: always.
   public var effectiveKeepMonths: Int { keepMonths ?? Self.defaultKeepMonths }
@@ -39,6 +47,8 @@ public struct HindsightSettings: Codable, Equatable, Sendable {
     // A kind a later build added and this one doesn't know is dropped, not a reason to lose the rest.
     let kinds = try c.decodeIfPresent([String].self, forKey: .alsoKeep) ?? []
     alsoKeep = Set(kinds.compactMap(HindsightCategory.init(rawValue:)))
+    excludedSites = Set(try c.decodeIfPresent([String].self, forKey: .excludedSites) ?? [])
+    pausedUntil = try c.decodeIfPresent(Date.self, forKey: .pausedUntil)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -46,9 +56,11 @@ public struct HindsightSettings: Codable, Equatable, Sendable {
     try c.encode(isOn, forKey: .isOn)
     try c.encodeIfPresent(keepMonths, forKey: .keepMonths)
     try c.encode(alsoKeep.map(\.rawValue).sorted(), forKey: .alsoKeep)
+    try c.encode(excludedSites.sorted(), forKey: .excludedSites)
+    try c.encodeIfPresent(pausedUntil, forKey: .pausedUntil)
   }
 
-  private enum CodingKeys: String, CodingKey { case isOn, keepMonths, alsoKeep }
+  private enum CodingKeys: String, CodingKey { case isOn, keepMonths, alsoKeep, excludedSites, pausedUntil }
 }
 
 /// Hindsight's settings, observed by Settings and read by the capturer. Saved as JSON under one defaults key.

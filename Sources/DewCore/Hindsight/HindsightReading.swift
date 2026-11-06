@@ -9,6 +9,7 @@ public struct HindsightReading: Sendable {
   public struct Due: Equatable, Sendable {
     public var tabID: UUID
     public var url: URL
+    public init(tabID: UUID, url: URL) { self.tabID = tabID; self.url = url }
   }
 
   struct Page {

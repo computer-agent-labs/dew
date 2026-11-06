@@ -27,6 +27,14 @@ final class LazySearchHindsightTests: XCTestCase {
       searches.append(text)
       return hits
     }
+    var forgotten: [URL] = []
+    func forget(urls: [URL]) async -> Int { forgotten += urls; return urls.count }
+    func forget(since: Date) async -> Int { 0 }
+    func exclude(siteOf url: URL) async { if let site = AgentSite.site(of: url) { preferences.settings.excludedSites.insert(site) } }
+    func include(site: String) { preferences.settings.excludedSites.remove(site) }
+    func pause(until: Date?) { preferences.settings.pausedUntil = until }
+    func showKept(url: URL) async -> Bool { false }
+    func exportMarkdown() {}
   }
 
   private var context: PreviewCommandContext!

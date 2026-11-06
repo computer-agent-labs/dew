@@ -46,6 +46,10 @@ final class HindsightService: HindsightControlling {
     // Made before the backend starts (`AppDelegate`): history's link to the store is set now, so a synced clear that
     // arrives while the store opens waits for it.
     if isOn || FileManager.default.fileExists(atPath: databaseURL.path) { openStore() }
+    // History's Remove and clears hold back the pages they took, as Forget this page does.
+    services.history.hindsightLink.setDidForget { [weak self] urls in
+      Task { @MainActor in self?.holdBack(urls) }
+    }
   }
 
   /// The key store a profile uses: the Keychain for the shipped app, a file in the profile for dev copies and test runs
@@ -112,6 +116,12 @@ final class HindsightService: HindsightControlling {
                      secondaryAction: .init(title: "Not now", plain: true) { [weak self] in self?.dismissToast?(id) }))
   }
 
+  /// E2E: keeps `tab`'s page now, as if it were due, every rule applying.
+  func keepNowForTests(_ tab: BrowserTab) async {
+    guard let url = tab.url else { return }
+    await keep(HindsightReading.Due(tabID: tab.id, url: url))
+  }
+
   /// E2E: the offer as if never shown.
   func resetOfferForTests() { defaults.removeObject(forKey: Self.offeredKey) }
 
@@ -175,6 +185,97 @@ final class HindsightService: HindsightControlling {
   func search(_ text: String, limit: Int) async -> [HindsightHit] {
     guard isOn, let store = await openedStore() else { return [] }
     return (try? await store.search(HindsightSearch(text, limit: limit))) ?? []
+  }
+
+  // MARK: Forgetting, pausing, what was kept, export
+
+  @discardableResult
+  func forget(urls: [URL]) async -> Int {
+    guard let store = await openedStore() else { return 0 }
+    holdBack(Set(urls))
+    let removed = (try? await store.forget(urls: urls)) ?? HindsightStore.Removed()
+    return removed.count
+  }
+
+  @discardableResult
+  func forget(since: Date) async -> Int {
+    guard let store = await openedStore() else { return 0 }
+    let removed = (try? await store.forget(from: since, until: nil)) ?? HindsightStore.Removed()
+    holdBack(removed.urls)
+    return removed.count
+  }
+
+  func exclude(siteOf url: URL) async {
+    guard let site = AgentSite.site(of: url) else { return }
+    preferences.settings.excludedSites.insert(site)
+    _ = try? await openedStore()?.forget(sites: [site])
+  }
+
+  /// Open pages at a forgotten address that aren't kept again until they move to another one: Forget this page on the
+  /// page in front would otherwise bring it back within the minute.
+  private var heldBack: [UUID: URL] = [:]
+
+  private func holdBack(_ urls: Set<URL>) {
+    guard !urls.isEmpty else { return }
+    for workspace in services.library.workspaces {
+      for tab in workspace.tabs { if let url = tab.url, urls.contains(url) { heldBack[tab.id] = url } }
+    }
+    for tab in services.miniWindows.tabs { if let url = tab.url, urls.contains(url) { heldBack[tab.id] = url } }
+  }
+
+  func include(site: String) { preferences.settings.excludedSites.remove(site) }
+
+  func pause(until: Date?) {
+    preferences.settings.pausedUntil = until
+    // Paused: what's read meanwhile doesn't count toward a later keep either.
+    if until != nil { reading = HindsightReading() }
+  }
+
+  /// When Hindsight last kept each of these pages, for those it holds (Organize's sheet notes it, on this Mac only).
+  /// Empty while it's off or its store isn't open.
+  func lastKept(urls: [URL]) async -> [URL: Date] {
+    guard isOn, let store = await openedStore() else { return [:] }
+    return (try? await store.lastKept(for: urls)) ?? [:]
+  }
+
+  /// "What Hindsight kept" of a page: its latest version, read-only, with Forget.
+  func showKept(url: URL) async -> Bool {
+    guard let store, let id = try? await store.latest(for: url), let page = try? await store.read(id) else { return false }
+    HindsightKeptPanel.show(page) { [weak self] in
+      Task { await self?.forget(urls: [url]) }
+    }
+    return true
+  }
+
+  /// Export as Markdown: a folder the person picks gets a file per kept page.
+  func exportMarkdown() {
+    guard let store else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.prompt = "Export"
+    panel.message = "Dew writes a Markdown file for each page Hindsight kept."
+    guard panel.runModal() == .OK, let folder = panel.url else { return }
+    let target = folder.appendingPathComponent("Hindsight", isDirectory: true)
+    // Off the main thread, a batch of pages at a time (a year of reading is tens of thousands).
+    Task { [weak self] in
+      let done = await Task.detached(priority: .utility) { () -> Int in
+        var exporter = HindsightExport.Writer(folder: target)
+        var written = 0
+        var offset = 0
+        while true {
+          let batch = (try? await store.latestPages(limit: 200, offset: offset)) ?? []
+          if batch.isEmpty { break }
+          written += (try? exporter.write(batch)) ?? 0
+          offset += batch.count
+        }
+        return written
+      }.value
+      self?.postToast?(Toast(title: done == 1 ? "Exported 1 page" : "Exported \(done) pages", text: target.path,
+                             icon: "square.and.arrow.up", iconColorRole: .success,
+                             action: .init(title: "Show in Finder", plain: true) { NSWorkspace.shared.activateFileViewerSelecting([target]) }))
+    }
   }
 
   /// How many versions a keep period would delete now (Settings asks before a shorter one does).
@@ -347,6 +448,7 @@ final class HindsightService: HindsightControlling {
   /// A page moved to another address (`TabRuntime.onVisitRecorded`).
   func navigated(tabID: UUID) {
     guard isOn, let tab = services.library.tab(withID: tabID), let url = tab.url else { return }
+    if heldBack[tabID] != url { heldBack[tabID] = nil }
     keep(reading.navigated(tabID, to: url, at: Date()))
   }
 
@@ -367,7 +469,8 @@ final class HindsightService: HindsightControlling {
 
   /// Reads a page that's due and keeps it, if every rule allows.
   private func keep(_ due: HindsightReading.Due) async {
-    guard let store, !inFlight.contains(due.tabID), let tab = services.library.tab(withID: due.tabID), tab.url == due.url else { return }
+    guard let store, !inFlight.contains(due.tabID), let tab = services.library.tab(withID: due.tabID), tab.url == due.url,
+          heldBack[due.tabID] != due.url else { return }
     let started = Date()
     // Private pages, incognito workspaces, and a shared applet while a private workspace is current (`dewAgentIsOff`).
     let skip = HindsightRules.skip(url: tab.url, settings: preferences.settings, isPrivate: services.runtime.dewAgentIsOff(on: tab) || tab.isPrivatePage,

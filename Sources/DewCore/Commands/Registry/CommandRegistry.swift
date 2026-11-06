@@ -30,8 +30,8 @@ public final class CommandRegistry {
 
   public static let standard: CommandRegistry = CommandRegistry(
     rows: Commands.workspaces + Commands.pages + Commands.customization + Commands.webNavigation + Commands.lazySearch
-      + Commands.navigation + Commands.splitScreen + Commands.miniWindow + Commands.applets + Commands.extensions
-      + Commands.advanced + Commands.help + Commands.migration + Commands.passwords + Commands.settings + Commands.newDocs,
+      + Commands.navigation + Commands.splitScreen + Commands.miniWindow + Commands.applets + Commands.extensions + Commands.shelves
+      + Commands.advanced + Commands.help + Commands.migration + Commands.passwords + Commands.settings + Commands.hindsight + Commands.newDocs,
     shortcutOnly: Commands.shortcutOnly
   )
 }

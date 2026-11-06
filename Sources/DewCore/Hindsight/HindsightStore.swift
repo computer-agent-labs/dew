@@ -155,6 +155,11 @@ public final class HindsightLink: @unchecked Sendable {
   public func set(_ task: Task<HindsightStore?, Never>?) { lock.withLock { opening = task; waiting = false } }
   public func set(_ store: HindsightStore?) { set(store.map { store in Task { store } }) }
 
+  /// Told the addresses history's forgets took (the ones asked for, or the pages a range took), so a page open at one
+  /// isn't kept again while it stays there (`HindsightService.holdBack`).
+  private var didForget: (@Sendable (Set<URL>) -> Void)?
+  public func setDidForget(_ handler: (@Sendable (Set<URL>) -> Void)?) { lock.withLock { didForget = handler } }
+
   /// The store couldn't open: forgets wait in `file` from now until it does.
   public func setWaiting(file: URL) { lock.withLock { opening = nil; waiting = true; pendingFile = file } }
 
@@ -177,6 +182,14 @@ public final class HindsightLink: @unchecked Sendable {
   /// Applies `forget` to the store, or keeps it for when the store opens if it can't now. What it took, for Undo.
   @discardableResult
   public func forget(_ forget: Forget) async -> HindsightStore.Removed {
+    let removed = await take(forget)
+    var urls = removed.urls
+    if case let .urls(list) = forget { urls.formUnion(list.compactMap(URL.init(string:))) }
+    if !urls.isEmpty, let handler = lock.withLock({ didForget }) { handler(urls) }
+    return removed
+  }
+
+  private func take(_ forget: Forget) async -> HindsightStore.Removed {
     while true {
       // Under one lock: the store being there, or the link waiting and the clear written down.
       enum Next { case store(Task<HindsightStore?, Never>), kept, dropped }
@@ -464,7 +477,22 @@ public actor HindsightStore {
     }
   }
 
-  /// The latest kept version of `url`'s page, if any ("What Dew kept").
+  /// The latest version of every kept page, newest first, `limit` at a time from `offset` (Export as Markdown).
+  public func latestPages(limit: Int = .max, offset: Int = 0) throws -> [HindsightPage] {
+    try database.writer.read { db in
+      try Row.fetchAll(db, sql: """
+        SELECT c.uuid, c.url, c.capturedAt, c.flags, c.hiddenBytes, c.content FROM capture c
+        WHERE c.capturedAt = (SELECT MAX(capturedAt) FROM capture WHERE url = c.url) ORDER BY c.capturedAt DESC, c.id DESC
+        LIMIT ? OFFSET ?
+        """, arguments: [limit == .max ? -1 : limit, offset]).compactMap { row in
+        guard let url = URL(string: row["url"]), let content = try? unpack(row["content"]) else { return nil }
+        return HindsightPage(url: url, title: content.title, text: content.text, capturedAt: row["capturedAt"], flags: row["flags"],
+                             hiddenBytes: row["hiddenBytes"])
+      }
+    }
+  }
+
+  /// The latest kept version of `url`'s page, if any ("What Hindsight kept").
   public func latest(for url: URL) throws -> String? {
     try database.writer.read { db in
       try String.fetchOne(db, sql: "SELECT uuid FROM capture WHERE url = ? ORDER BY capturedAt DESC LIMIT 1", arguments: [url.absoluteString])
@@ -509,6 +537,8 @@ public actor HindsightStore {
     }
     var captures: [Capture] = []
     public var isEmpty: Bool { captures.isEmpty }
+    /// The addresses of the pages it took.
+    public var urls: Set<URL> { Set(captures.compactMap { URL(string: $0.url) }) }
     public var count: Int { captures.count }
     public init() {}
   }

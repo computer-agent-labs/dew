@@ -26,4 +26,22 @@ public protocol HindsightControlling: AnyObject {
   func deleteLockedCopies()
   /// The kept pages whose words match, best first.
   func search(_ text: String, limit: Int) async -> [HindsightHit]
+  /// What was kept of these pages goes. Returns how many versions went.
+  @discardableResult func forget(urls: [URL]) async -> Int
+  /// What was read since `since` goes.
+  @discardableResult func forget(since: Date) async -> Int
+  /// Never keep `url`'s site again, and forget what was kept of it.
+  func exclude(siteOf url: URL) async
+  /// Keep a site again.
+  func include(site: String)
+  /// Nothing is kept until `until` (`distantFuture`: until resumed); nil resumes.
+  func pause(until: Date?)
+  /// Shows what was kept of `url`'s page, if anything ("What Hindsight kept").
+  func showKept(url: URL) async -> Bool
+  /// Writes every kept page as a Markdown file into a folder the person picks.
+  func exportMarkdown()
+}
+
+public extension HindsightControlling {
+  var isOn: Bool { preferences.settings.isOn }
 }

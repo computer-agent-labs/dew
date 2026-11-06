@@ -21,6 +21,10 @@ public enum HindsightRules {
   public enum Skip: String, Equatable, Sendable {
     /// Hindsight is off.
     case off
+    /// Paused by the person.
+    case paused
+    /// A site the person said not to keep.
+    case excludedSite
     /// Not a web page (`dew://`, `chrome://`, a file, `about:`).
     case notWeb
     /// A private page or an incognito workspace.
@@ -36,12 +40,14 @@ public enum HindsightRules {
   }
 
   /// Before reading the page: what its address and where it is say.
-  public static func skip(url: URL?, settings: HindsightSettings, isPrivate: Bool, agent: Bool) -> Skip? {
+  public static func skip(url: URL?, settings: HindsightSettings, isPrivate: Bool, agent: Bool, now: Date = Date()) -> Skip? {
     guard settings.isOn else { return .off }
+    if settings.isPaused(now: now) { return .paused }
     guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host?.isEmpty == false else {
       return .notWeb
     }
     if isPrivate { return .privatePage }
+    if let site = AgentSite.site(of: url), settings.excludedSites.contains(site) { return .excludedSite }
     if agent { return .agent }
     if let kind = HindsightSites.category(of: url), !settings.alsoKeep.contains(kind) { return .category }
     return nil
