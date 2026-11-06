@@ -207,6 +207,7 @@ struct ExtensionPopoverCard: View {
     .buttonStyle(.standard(color: .clear, hoveredColor: .primary.opacity(0.08), pressedColor: .primary.opacity(0.05), radius: 6,
                            horizontalPadding: 0, verticalPadding: 0))
     .help(help)
+    .accessibilityLabel(help)
   }
 }
 
@@ -331,6 +332,7 @@ struct ExtensionPopupCard: View {
             }
             .buttonStyle(.basic)
             .help("Send to side")
+            .accessibilityLabel("Send to side")
           }
         }
         ExtensionBrowserHost(handle: handle)
@@ -378,6 +380,7 @@ struct ExtensionSidePopupView: View {
           }
           .buttonStyle(.basic)
           .help("Back to its icon")
+          .accessibilityLabel("Back to its icon")
           .e2eFrame("extension.side.backToIcon")
         }
         .padding(.vertical, 10)

@@ -80,6 +80,7 @@ struct ExtensionIconButton: View {
     .buttonStyle(.tabText)
     .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
     .frame(width: 29)
+    .accessibilityLabel(info.name)
     .topBarToolTip([TopBarToolTip(info.name, shortcut: app.keycaps(.favoriteExtensionsLauncher))])
     // The active window's icons only (more windows: the popup hangs from the window it opened in).
     .modifier(IconFrameReporter(system: system, id: info.id,
@@ -165,6 +166,7 @@ struct ExtensionOverflowMenu: View {
     .buttonStyle(.tabIcon)
     .fixedSize()
     .opensMenu(items)
+    .accessibilityLabel("More extensions")
     .opacity(visible ? 1 : 0)
     .animationWrapper(.slowSmooth, value: visible)
     .e2eFrame("extension.menu.\(workspaceID.uuidString)")
@@ -265,6 +267,8 @@ struct PinnedExtensionsSettingsSection: View {
             .saturation(pinned ? 1 : 0.5)
             .background(theme.accent.opacity(pinned ? 0.3 : 0).smoothCornerRadius(5))
             .help(info.name)
+            .accessibilityLabel(info.name)
+            .accessibilityAddTraits(pinned ? .isSelected : [])
           }
         }
       }
