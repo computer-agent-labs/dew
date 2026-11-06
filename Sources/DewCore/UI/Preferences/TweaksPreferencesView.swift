@@ -186,6 +186,7 @@ private struct TweakRow: View {
         }
         .buttonStyle(.plain)
         .help("Versions")
+        .accessibilityLabel("Versions")
         .popover(isPresented: $showVersions, arrowEdge: .bottom) {
           VStack(spacing: 0) {
             SettingsMenuCell(title: TweaksPreferencesView.versionTitle(tweak.version, savedAt: tweak.updatedAt, by: tweak.source.by, current: true),

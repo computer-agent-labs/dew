@@ -187,6 +187,7 @@ private struct ArchivedWorkspaceCardView: View {
           .buttonStyle(.standard(color: theme.accent.saturate(by: -30), hoveredColor: theme.accent, radius: 10, foregroundColor: background,
                                  fillContainer: true))
           .cmdHover { hoveringRevive = $0 }
+          .accessibilityLabel("Revive \(workspace.title)")
 
           Button { env.modals.present(.deleteWorkspace(.single(workspaceID: workspace.id))) } label: {
             Image(systemName: hoveringTrash ? "trash.fill" : "trash")
@@ -195,6 +196,7 @@ private struct ArchivedWorkspaceCardView: View {
           .foregroundColor(background)
           .buttonStyle(.standard(color: Color.secondary.opacity(0.3), hoveredColor: .alert, radius: 10, foregroundColor: background))
           .cmdHover { hoveringTrash = $0 }
+          .accessibilityLabel("Delete \(workspace.title)")
         }
         .frame(height: ArchivedWorkspacesModalView.buttonHeight)
       }

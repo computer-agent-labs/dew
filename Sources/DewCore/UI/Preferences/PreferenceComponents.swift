@@ -164,6 +164,7 @@ public struct PrefPickerRow<Selection: Hashable, Content: View>: View {
         .accentColor(theme.accent)
         .pickerStyle(.menu)
         .frame(width: pickerWidth)
+        .accessibilityLabel(title)
         .accessibilityIdentifier("preferences.picker.\(title)")
     }
   }
@@ -306,6 +307,7 @@ public struct PrefCloseButton: View {
     }
     .buttonStyle(.plain)
     .cmdHover { hovered = $0 }
+    .accessibilityLabel("Close")
     .accessibilityIdentifier("preferences.close")
     .e2eFrame("preferences.close")
   }

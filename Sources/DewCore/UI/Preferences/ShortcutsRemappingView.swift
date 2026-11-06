@@ -213,6 +213,7 @@ struct ShortcutRemapRow: View {
               .buttonStyle(.basic)
               .foregroundColor(.secondary)
               .help("Remove shortcut")
+              .accessibilityLabel("Remove shortcut")
           }
           keys(shortcut)
         }

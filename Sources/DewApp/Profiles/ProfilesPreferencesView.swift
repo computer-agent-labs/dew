@@ -159,6 +159,7 @@ struct ProfilesPreferencesView: View {
     } label: {
       Image(systemName: "ellipsis.circle.fill").font(.system(size: 17, weight: .semibold)).foregroundColor(.secondary)
     }
+    .accessibilityLabel("\(profile.name) options")
     .menuStyle(.button)
     .menuIndicator(.hidden)
     .buttonStyle(.basic)

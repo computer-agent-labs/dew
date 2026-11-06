@@ -153,7 +153,7 @@ public struct SitePreferencesView: View {
       VStack(spacing: 10) {
         if ((env?.extensions as? any ExtensionDefaultsProviding)?.currentAdBlocker ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn {
           row(icon: "hand.raised.fill", title: "Dew Ad Blocker") {
-            Toggle("", isOn: Binding(get: { editor.adBlockOn }, set: { editor.setAdBlock($0) }))
+            Toggle("Dew Ad Blocker", isOn: Binding(get: { editor.adBlockOn }, set: { editor.setAdBlock($0) }))
               .toggleStyle(.switch)
               .controlSize(.small)
               .labelsHidden()
@@ -161,7 +161,7 @@ public struct SitePreferencesView: View {
           }
         }
         row(icon: "plus.magnifyingglass", title: "Zoom") {
-          Picker("", selection: Binding(get: { editor.zoomPercent }, set: { editor.setZoomPercent($0) })) {
+          Picker("Zoom", selection: Binding(get: { editor.zoomPercent }, set: { editor.setZoomPercent($0) })) {
             ForEach(5..<21) { size in Text("\(size * 10)%").tag(size * 10) }
           }
           .frame(width: 80)
@@ -172,7 +172,7 @@ public struct SitePreferencesView: View {
       VStack(spacing: 10) {
         ForEach(SitePermissionKind.allCases, id: \.self) { kind in
           row(icon: kind.icon, title: kind.rawValue) {
-            Picker("", selection: Binding(get: { editor.permission(kind) }, set: { editor.setPermission(kind, $0) })) {
+            Picker(kind.rawValue, selection: Binding(get: { editor.permission(kind) }, set: { editor.setPermission(kind, $0) })) {
               ForEach(kind.options, id: \.self) { Text($0.text).tag($0) }
             }
             .frame(width: 120)
@@ -182,7 +182,7 @@ public struct SitePreferencesView: View {
 
       sectionTitle("Compatibility")
       row(icon: "globe", title: "Load page as") {
-        Picker("", selection: Binding(get: { editor.userAgent }, set: { editor.setUserAgent($0) })) {
+        Picker("Load page as", selection: Binding(get: { editor.userAgent }, set: { editor.setUserAgent($0) })) {
           Text("Dew").tag(nil as String?)
           ForEach(SiteUserAgent.titles, id: \.self) { Text($0).tag($0 as String?) }
         }
@@ -274,7 +274,8 @@ public struct SitePreferencesView: View {
     HStack(alignment: .center, spacing: 10) {
       Text(title).font(SettingsMetrics.titleFont)
       Spacer()
-      control()
+      // Each control carries the row's title for VoiceOver; the Text beside it shows it.
+      control().labelsHidden()
     }
     .frame(minHeight: 26)
   }

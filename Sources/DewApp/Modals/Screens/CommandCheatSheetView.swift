@@ -147,7 +147,8 @@ private struct CheatSheetToggle: View {
   @Binding var isOn: Bool
   var body: some View {
     HStack(alignment: .top, spacing: 10) {
-      Toggle(isOn: $isOn) {}
+      Toggle(title, isOn: $isOn)
+        .labelsHidden()
         .toggleStyle(.switch)
         .tint(tint)
         .scaleEffect(0.8, anchor: .center)
