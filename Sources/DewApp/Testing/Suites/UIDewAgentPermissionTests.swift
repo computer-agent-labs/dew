@@ -431,6 +431,121 @@ extension UISuites {
       ctx.capture(w, "agent access codex combinations")
       env.modals.dismiss()
     }
+
+    s.test("dew cli: console and network ask about every site the page was on, and a follow stops where the page goes elsewhere",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
+      let store = permissions.store
+      let (dew, scratch) = try await dewTool(ctx, delegate)
+      let key = "app:" + (Bundle.main.bundleIdentifier ?? "")
+      let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
+      permissions.asks = true
+      permissions.drawsAttention = false
+      AgentPermissions.waitLimit = 20
+      ctx.onCleanup {
+        permissions.asks = asked
+        permissions.drawsAttention = attention
+        AgentPermissions.waitLimit = limit
+        for question in permissions.questions { permissions.dismissed(question) }
+        store.removeAll(agentKey: key)
+        env.modals.dismiss()
+      }
+      let ws = await d.e2eCreateWorkspace(title: "Agent logs")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+
+      // Three sites: the fixtures' (allowed for good), the same server as localhost, and a file on this Mac.
+      let a = try ctx.fixture("/dew/logs-site.html")
+      var parts = try ctx.unwrap(URLComponents(url: try ctx.fixture("/dew/logs-site.html", ["fetch": "1"]), resolvingAgainstBaseURL: false), "B")
+      parts.host = "localhost"
+      let b = try ctx.unwrap(parts.url, "the page as localhost")
+      // Served so the back-forward cache can keep it (`/cacheable/`), without requests going on.
+      parts.query = nil
+      parts.path = "/cacheable/dew/logs-site.html"
+      let quietB = try ctx.unwrap(parts.url, "the cacheable page as localhost")
+      let siteA = try ctx.unwrap(AgentSite.site(of: a), "A's site"), siteB = try ctx.unwrap(AgentSite.site(of: b), "B's site")
+      try ctx.require(siteA != siteB, "two sites", "\(siteA) \(siteB)")
+      let file = scratch.appendingPathComponent("logs-file.html")
+      try Data("<title>File</title><script>console.log('dew-site loaded file')</script>".utf8).write(to: file)
+      store.removeAll(agentKey: key)
+      store.record(AgentGrant(agentKey: key, agentName: "Dew", site: siteA, scope: .always, allowed: true), session: AgentSession(pid: 0, started: 0))
+
+      let opened = await dew(["open", a.absoluteString, "--wait", "--timeout", "15"])
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      @MainActor func go(_ url: URL, on page: String? = nil) async throws {
+        let went = await dew(["navigate", url.absoluteString, "--tab", page ?? id, "--wait", "--timeout", "15"])
+        try ctx.require(went.status == 0, "dew navigate \(url.host ?? url.scheme ?? "")", went.stderr)
+      }
+      @MainActor func question(_ what: String, about site: String) async throws -> AgentQuestion {
+        try await ctx.waitUntil("Dew asks (\(what))", timeout: 10) {
+          permissions.questions.first?.site == site && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+        }
+        return try ctx.unwrap(permissions.questions.first, "the open question")
+      }
+      /// A run in the background: what it gave back (a `Task`'s value must be Sendable).
+      struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
+      @MainActor func later(_ args: [String]) -> Task<Ran, Never> {
+        Task { @MainActor in
+          let result = await dew(args)
+          return Ran(status: result.status, stderr: result.stderr, stdout: result.stdout)
+        }
+      }
+      @MainActor func press(_ title: String) async throws {
+        let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+      }
+
+      // 1. A follow on the allowed site ends when the page goes to another, and sends nothing from there.
+      let networkFollow = later(["network", "--tab", id, "--follow", "--timeout", "20"])
+      await ctx.sleep(1.5)
+      try await go(b)
+      let followed = await networkFollow.value
+      ctx.expectEqual(followed.status, 0, "the follow ends: \(followed.stderr)")
+      ctx.expect(followed.stdout.contains("\"endedAtSite\""), "where the page went", followed.stdout)
+      ctx.expect(!followed.stdout.contains("http://localhost"), "none of the other site's requests", followed.stdout)
+
+      // 2. A listing asks about every site in it, and again about one the page reached while the person answered.
+      try await go(a)
+      ctx.expectEqual(await dew(["console", "--tab", id]).status, 0, "the console's watch starts on the allowed site")
+      try await go(b)
+      try await go(a)
+      let listing = later(["console", "--tab", id])
+      _ = try await question("the other site in the log", about: siteB)
+      try await go(file)
+      try await press("Allow once")
+      // Without reading the sites again after the answer, this listed what the page logged there, unasked.
+      _ = try await question("the file the page went to while Dew asked", about: AgentSite.site(of: file) ?? "files")
+      try await press("Don't allow")
+      let listed = await listing.value
+      ctx.expectEqual(listed.status, DewCommands.notAllowedCode, "nothing listed: \(listed.stderr)")
+
+      // 3. A page restored from the back-forward cache makes no request, and a watch of the page's requests alone sees no
+      // new context either: the follow still sees it go, by its address. A page of its own, so no console watch is on it.
+      let other = await dew(["open", a.absoluteString, "--wait", "--timeout", "15"])
+      try ctx.require(other.status == 0, "dew open", other.stderr)
+      let page = try ctx.unwrap((other.json as? [String: Any])?["id"] as? String, "the second page's id")
+      try await go(quietB, on: page)
+      try await go(a, on: page)
+      let networkOnly = later(["network", "--tab", page, "--follow", "--timeout", "20"])
+      await ctx.sleep(1.5)
+      let back = await dew(["back", "--tab", page, "--wait", "--timeout", "15"])
+      try ctx.require(back.status == 0, "dew back", back.stderr)
+      let restored = await networkOnly.value
+      ctx.expectEqual(restored.status, 0, "the follow ends: \(restored.stderr)")
+      ctx.expect(restored.stdout.contains("\"endedAtSite\""), "at the restored page's site", restored.stdout)
+      ctx.expect(!restored.stdout.contains("http://localhost"), "and sends none of its requests", restored.stdout)
+      // That was the cache's restore, not a load: allowed now, the page's console says so.
+      store.record(AgentGrant(agentKey: key, agentName: "Dew", site: siteB, scope: .always, allowed: true), session: AgentSession(pid: 0, started: 0))
+      let log = await dew(["console", "--tab", page, "-o", scratch.appendingPathComponent("restored.log").path])
+      ctx.expectEqual(log.status, 0, "the console, allowed: \(log.stderr)")
+      let lines = (try? String(contentsOf: scratch.appendingPathComponent("restored.log"), encoding: .utf8)) ?? ""
+      ctx.expect(lines.contains("dew-site restored localhost"), "the page came back from the back-forward cache", lines)
+    }
   }
 }
 

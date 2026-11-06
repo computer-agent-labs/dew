@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Logs site</title>
+<p>A page that keeps logging (and with ?fetch, requesting), so a watch on it always has something new.</p>
+<script>
+  console.log('dew-site loaded ' + location.hostname);
+  setInterval(() => console.log('dew-site tick ' + location.hostname), 300);
+  addEventListener('pageshow', e => { if (e.persisted) console.log('dew-site restored ' + location.hostname); });
+  if (location.search.includes('fetch')) setInterval(() => fetch('/dew/logs-site.html?ping=' + Date.now()).catch(() => {}), 300);
+</script>
