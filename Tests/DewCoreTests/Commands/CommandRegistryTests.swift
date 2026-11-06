@@ -75,6 +75,34 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.row(.toggleThirdPartyCookies)?.title, "Allow third-party cookies")
   }
 
+  /// Command rows put "– " before their subtitle themselves (`LazySearchRow`): one in the subtitle showed "– – …".
+  func testNoCommandSubtitleStartsWithADash() {
+    context.workspaces.append(WorkspaceSummary(title: "Scratch", icon: ""))
+    context.workspaces.append(WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
+                                               isSpecial: true, isQuick: true))
+    XCTAssertEqual(env.row(.deleteAllEmptyWorkspaces)?.subtitle, "this will delete 1 workspace and can not be undone!",
+                   "an empty Quick isn't one to delete")
+    for id in env.registry.ids {
+      guard let subtitle = env.row(id)?.subtitle else { continue }
+      XCTAssertFalse(subtitle.hasPrefix("–") || subtitle.hasPrefix("-"), "\(id.rawValue): \(subtitle)")
+    }
+  }
+
+  /// In Quick, Lock is off and its name, icon and settings are Dew's.
+  func testInQuickLockAndWorkspaceEditsAreDisabled() {
+    let ids: [CommandID] = [.lockMainPage, .editWorkspaceTitle, .editWorkspaceIcon, .editWorkspaceSettings]
+    XCTAssertEqual(ids.filter { env.row($0)?.disabled == true }, [], "a page shown in a workspace of the person's")
+    let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
+                                 isSpecial: true, tabCount: 1, isQuick: true)
+    context.workspaces.append(quick)
+    context.tabs[0].workspaceID = quick.id
+    context.currentWorkspaceID = quick.id
+    XCTAssertEqual(ids.filter { env.row($0)?.disabled == true }, ids)
+    XCTAssertEqual(env.row(.lockMainPage)?.subtitle, BrowserActions.moveOutOfQuickFirst)
+    XCTAssertEqual(env.row(.tidyWorkspace)?.title, "Organize Quick")
+    XCTAssertEqual(env.row(.goToQuick)?.title, "Quick")
+  }
+
   func testRowShortcutsComeFromMappingOrFixedShortcut() {
     XCTAssertEqual(env.rowShortcutStrings(.doneMainPage, row: env.row(.doneMainPage)!), ["d"])
     XCTAssertEqual(env.rowShortcutStrings(.toggleFocus, row: env.row(.toggleFocus)!), ["command", ";"])

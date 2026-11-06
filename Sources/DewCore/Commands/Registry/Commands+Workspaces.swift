@@ -75,7 +75,7 @@ extension Commands {
       CommandDefinition(.deleteAllEmptyWorkspaces, row: { env in
         let workspaces = env.context.workspaces.filter { $0.tabCount == 0 && !$0.isSpecial }
         return CommandRow(title: "Delete all empty workspaces",
-                          subtitle: workspaces.isEmpty ? "Nothing to delete" : "– this will delete \(workspaces.count) \("workspace".pluralize(count: workspaces.count)) and can not be undone!",
+                          subtitle: workspaces.isEmpty ? "Nothing to delete" : "this will delete \(workspaces.count) \("workspace".pluralize(count: workspaces.count)) and can not be undone!",
                           icon: .symbol("folder.badge.minus"), disabled: workspaces.isEmpty, category: .workspaces, keywords: "all remove", priority: .low)
       }) { inv in
         for workspace in inv.context.workspaces where workspace.tabCount == 0 && !workspace.isSpecial { inv.context.deleteWorkspace(workspace.id, undoable: true) }
