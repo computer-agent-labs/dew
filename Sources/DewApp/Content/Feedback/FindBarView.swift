@@ -39,7 +39,8 @@ struct FindBarView: View {
       Spacer(minLength: 0)
 
       HStack(alignment: .firstTextBaseline, spacing: 5) {
-        if let label = FindInPageCopy.matchLabel(for: tab.liveState.findResult) {
+        // An empty field has nothing to count (the engine answers "no matches" for it).
+        if hasQuery, let label = FindInPageCopy.matchLabel(for: tab.liveState.findResult) {
           Text(label)
             .font(.system(size: 10, weight: .light))
             .foregroundStyle(.secondary)
@@ -51,17 +52,21 @@ struct FindBarView: View {
           .frame(minWidth: 0, maxWidth: 200)
           .focused($isFocused)
           .onSubmit {
-            guard tab.liveState.findResult != nil else { return }
+            guard hasQuery else { return }
+            // Not searched yet (typed within the debounce, or the bar opened with a query): search now, from the top.
+            if pendingFind != nil || tab.liveState.findResult == nil { return findNow() }
             step(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
           }
           .accessibilityIdentifier("findBar.field")
 
-        if let result = tab.liveState.findResult {
+        if hasQuery, let result = tab.liveState.findResult {
           let canStep = FindInPageCopy.canStep(result)
           HStack(spacing: 0) {
             Button { step(forward: false) } label: {
               Image(systemName: "chevron.left").frame(width: 25, height: 30)
             }
+            .help("Previous match")
+            .accessibilityLabel("Previous match")
             .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
             .disabled(!canStep)
             .accessibilityIdentifier("findBar.previous")
@@ -71,6 +76,8 @@ struct FindBarView: View {
             Button { step(forward: true) } label: {
               Image(systemName: "chevron.right").frame(width: 25, height: 30)
             }
+            .help("Next match")
+            .accessibilityLabel("Next match")
             .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
             .disabled(!canStep)
             .accessibilityIdentifier("findBar.next")
@@ -97,16 +104,32 @@ struct FindBarView: View {
     // frame), so the frame's appearance left the count and the arrows light on white.
     .colorScheme(ifSet: tint.colorScheme)
     .onExitCommand(perform: done)
-    .onAppear { isFocused = true }
+    .onAppear {
+      isFocused = true
+      // Opened with a query (the Find pasteboard's, or this page's last search): its matches at once, so Return steps
+      // through them. A page shown again with the bar still open keeps its place.
+      if hasQuery, tab.liveState.findResult == nil { findNow(writesPasteboard: false) }
+    }
+    .onDisappear {
+      pendingFind?.cancel()
+      pendingFind = nil
+    }
     .accessibilityIdentifier("findBar")
   }
+
+  private var hasQuery: Bool { !tab.liveState.findQuery.isEmpty }
 
   private func step(forward: Bool) {
     browser?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
   }
 
+  /// Done, Esc: the search ends with the bar (a debounced one too, which ran after the bar had closed), its count goes
+  /// (it showed again, stale, on the next ⌘F).
   private func done() {
+    pendingFind?.cancel()
+    pendingFind = nil
     browser?.stopFinding(clearSelection: true)
+    tab.liveState.findResult = nil
     tab.liveState.isFinding = false
   }
 
@@ -116,9 +139,27 @@ struct FindBarView: View {
     let query = tab.liveState.findQuery
     pendingFind = Task { @MainActor in
       do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-      writeFindPasteboard(query)
-      browser?.find(query, forward: true, matchCase: false, findNext: false)
+      pendingFind = nil
+      search(query, writesPasteboard: true)
     }
+  }
+
+  /// The field's query searched now, from the top, in place of any debounced search.
+  private func findNow(writesPasteboard: Bool = true) {
+    pendingFind?.cancel()
+    pendingFind = nil
+    search(tab.liveState.findQuery, writesPasteboard: writesPasteboard)
+  }
+
+  /// An empty field ends the search and its count, and leaves the Find pasteboard as it was.
+  private func search(_ query: String, writesPasteboard: Bool) {
+    guard !query.isEmpty else {
+      browser?.stopFinding(clearSelection: true)
+      tab.liveState.findResult = nil
+      return
+    }
+    if writesPasteboard { writeFindPasteboard(query) }
+    browser?.find(query, forward: true, matchCase: false, findNext: false)
   }
 
   /// The system-wide Find pasteboard (other apps' ⌘G, the next find here) gets the query, not from a private page.
