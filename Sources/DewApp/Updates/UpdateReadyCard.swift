@@ -1,8 +1,8 @@
 import DewCore
 import SwiftUI
 
-/// "Update ready  [Restart now]" under the pages (`TabColumnView`, the design, 2026-10-14; icon and button text
-/// 2026-10-30) while a downloaded update waits for a restart. The icon plays when the card appears and when the pointer
+/// "Update ready  [Restart now]" under the pages, at the sidebar's bottom (`TabColumnView`, the design, 2026-10-14;
+/// icon and button text 2026-10-30) while a downloaded update waits for a restart. The icon plays when the card appears and when the pointer
 /// enters it (`UpdateReadyIcon`). It stays until the restart instead of popping up; the button installs the
 /// update and relaunches (`AppUpdater.restartToUpdate`). Quitting installs it too. Glass like the frame it sits on; the
 /// button in the browser's main-action colours (the theme's accent, the frame colour on it), like the modals' "Got it!".
@@ -39,6 +39,7 @@ struct UpdateReadyCard: View {
     }
     .transition(.move(edge: .bottom).combined(with: .opacity))
     .accessibilityIdentifier("sidebar.updateReady")
+    .e2eFrame("sidebar.updateReady")
   }
 
   private func row(size: CGFloat, inset: CGFloat, buttonPadding: CGFloat) -> some View {

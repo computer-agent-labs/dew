@@ -59,8 +59,6 @@ public enum Metrics {
   // MARK: Workspaces
   /// Height of the name field and icon of the Workspace Settings popover.
   public static let workspaceTitleHeight: CGFloat = 35
-  /// Sidebar footer row: sync and ⌘.
-  public static let sidebarFooterHeight: CGFloat = 30
   /// The workspace title section's icon (above the first page, at a page row's size).
   public static let workspaceTitleIconSize: CGFloat = 18
   public static let workspaceTileSize: CGFloat = 38

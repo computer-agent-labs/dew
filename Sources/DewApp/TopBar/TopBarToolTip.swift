@@ -77,7 +77,7 @@ extension View {
   ///   - externalHover: hover reported by an AppKit overlay covering the control (replaces SwiftUI hover tracking).
   ///   - showWhen: extra gate replacing the hover state for showing (the title pill shows its tip only while one of
   ///     its hover zones is hovered; its own hover still drives the delay).
-  ///   - placement: below the control (top bar), above it (sidebar footer), beside it (sidebar rows), or above it with
+  ///   - placement: below the control (top bar), above it (the update card), beside it (sidebar rows), or above it with
   ///     no room there on the left (Peek's buttons: the column's top is by the window's).
   ///   - overModals: shown while a modal is up (a control of the modal's own: Peek's buttons).
   func topBarToolTip(_ tooltips: [TopBarToolTip], reversed: Bool = false, externalHover: Bool? = nil, showWhen: Bool? = nil,

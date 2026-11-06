@@ -18,8 +18,7 @@ public enum DragEdgeScroll {
   /// label is shorter (under the workspace title, 26 pt), and its zone reaches 8 pt above the list into the room there.
   public static let labelZoneHeight: CGFloat = 38
   public static let pastLabel: CGFloat = 4
-  /// The list's bottom zone: 23 pt over its last rows (a row is 40 pt) and 9 pt past its edge, short of the footer's
-  /// buttons.
+  /// The list's bottom zone: 23 pt over its last rows (a row is 40 pt) and 9 pt past its edge.
   public static let bottomZoneHeight: CGFloat = 23
   public static let bottomZoneOverhang: CGFloat = 9
   /// How long the pointer stays in a zone before the list scrolls (`Tracker`), as the split screen's drop area waits.

@@ -148,10 +148,13 @@ struct TopBarView: View {
   }
 }
 
-/// Left segment: stoplights (hidden in full screen), `sidebar.left`, clean-up (tornado), Lazy Search. Dragged narrower
-/// than the narrowest sidebar (letting go there hides it), the clean-up and then Lazy Search hide when they no longer
-/// fit instead of spilling onto the page's row, as a page's title does (report, 2026-10-13). The stoplights and the
-/// sidebar toggle stay: the segment grows past the sidebar to keep them, pushing the page's row along.
+/// Left segment: stoplights (hidden in full screen), `sidebar.left`, clean-up (tornado), the Command Line (⌘, from the
+/// sidebar's footer, gone since 2026-11-05), Lazy Search. ⌘ steps aside first (2026-11-06): it shows only where it fits
+/// beside the others at rest, and gives its room to the clean-up's "clean up" while that's hovered and wouldn't fit
+/// otherwise (`commandFits`). Dragged narrower than the narrowest sidebar (letting go there hides it), the clean-up and
+/// then Lazy Search hide when they no longer fit instead of spilling onto the page's row, as a page's title does
+/// (report, 2026-10-13). The stoplights and the sidebar toggle stay: the segment grows past the sidebar to keep them,
+/// pushing the page's row along.
 struct TopBarLeftSegment: View {
   @Environment(\.toolbarInk) private var ink
   let width: CGFloat?
@@ -175,6 +178,25 @@ struct TopBarLeftSegment: View {
   /// False while the floating panel this segment heads is hidden.
   @Environment(\.sidebarShown) private var sidebarShown
   @State private var hoveringCleanUp = false
+  /// How much closer Lazy Search sits to ⌘ than the buttons' 5 pt spacing (`buttons`).
+  static let commandTrailingPull: CGFloat = 3
+  /// The room ⌘ takes in the row: its 35 pt button and the spacing before it, less the pull after it.
+  static let commandRoom: CGFloat = 5 + Metrics.topBarButtonMaxWidth - commandTrailingPull
+  /// The free room between the sidebar toggle and the buttons at the segment's end with ⌘ left out, at rest (the
+  /// clean-up not hovered); nil until laid out.
+  @State private var roomWithoutCommand: CGFloat?
+  /// What the clean-up's hover label adds to it: "clean up" and the 6 pt before the tornado.
+  @State private var cleanUpLabelWidth: CGFloat = 0
+
+  /// ⌘ shows where it fits at rest (at least half a point to spare: shown, the room left is then never 0, which is how a
+  /// squeezed row reads), and, while the clean-up is hovered, only if the label fits beside it too.
+  /// The clean-up's hover label fits in the row, ⌘ left out.
+  private var cleanUpLabelFits: Bool { (roomWithoutCommand ?? 0) >= cleanUpLabelWidth }
+
+  private var commandFits: Bool {
+    guard let room = roomWithoutCommand else { return false }
+    return room - Self.commandRoom >= 0.5 + (hoveringCleanUp ? cleanUpLabelWidth : 0)
+  }
 
   private var sidebarVisible: Bool { width != nil }
 
@@ -192,14 +214,14 @@ struct TopBarLeftSegment: View {
           TrafficLightsView().padding(.trailing, 5)
         }
         if let width, width < Metrics.sidebarMinWidth {
-          // The first that fits (the last when none does).
+          // The first that fits (the last when none does). ⌘ has stepped aside by now.
           ViewThatFits(in: .horizontal) {
-            buttons(cleanUp: true, search: true)
-            buttons(cleanUp: false, search: true)
-            buttons(cleanUp: false, search: false)
+            buttons(cleanUp: true, command: false, search: true)
+            buttons(cleanUp: false, command: false, search: true)
+            buttons(cleanUp: false, command: false, search: false)
           }
         } else {
-          buttons(cleanUp: true, search: true)
+          buttons(cleanUp: true, command: true, search: true)
         }
       }
       .padding(.leading, leading)
@@ -221,10 +243,12 @@ struct TopBarLeftSegment: View {
     }))
   }
 
-  /// The buttons after the stoplights: the sidebar toggle, then (at the segment's end over a sidebar) the clean-up and
-  /// Lazy Search.
+  /// The buttons after the stoplights: the sidebar toggle, then (at the segment's end over a sidebar) the clean-up, the
+  /// Command Line and Lazy Search. The clean-up and the Command Line show only over the sidebar; ⌘ where it fits
+  /// (`commandFits`, measured on the room the spacer is left with).
   @ViewBuilder
-  private func buttons(cleanUp: Bool, search: Bool) -> some View {
+  private func buttons(cleanUp: Bool, command: Bool, search: Bool) -> some View {
+    let showsCommand = command && sidebarVisible && commandFits
     HStack(spacing: 10) {
       Button {
         withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
@@ -234,12 +258,43 @@ struct TopBarLeftSegment: View {
       .buttonStyle(TopBarButtonStyle())
       .topBarToolTip([TopBarToolTip(sidebarToggleTitle, shortcut: TopBarShortcut.toggleLeftPanel)])
       .accessibilityIdentifier("topbar.sidebarToggle")
+      .e2eFrame("topbar.sidebarToggle")
       // Left out when empty: they would still take the spacing before them.
-      if cleanUp || search {
-        if sidebarVisible { Spacer(minLength: 0) }
+      if cleanUp || command || search {
+        if sidebarVisible {
+          // A spacer that can be measured (a modified `Spacer` stops stretching), last to get room like one: the
+          // buttons keep their 35 pt.
+          Color.clear
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: 0)
+            .layoutPriority(-1)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { room in
+              // At rest only: the hover label takes from it. ⌘ shown with nothing to spare means it's squeezing the
+              // row: just short of its room, so it steps aside and the room is read again without it.
+              guard command, !hoveringCleanUp else { return }
+              roomWithoutCommand = showsCommand ? (room < 0.5 ? Self.commandRoom : room + Self.commandRoom) : room
+            }
+        }
         HStack(spacing: 5) {
           if cleanUp, let ws = app.currentWorkspace, sidebarVisible, ws.tabs.contains(where: { !$0.locked }) {
             cleanUpButton(ws)
+          }
+          if showsCommand {
+            // The sidebar footer's ⌘ (left of Lazy Search, "for now"): the Command Line on the cheat
+            // sheet and feedback (`LazySearchOptionsBuilder`).
+            Button { app.commandSystem?.run(.lazySearchCommands) } label: {
+              Image(systemName: "command")
+            }
+            .buttonStyle(TopBarButtonStyle())
+            .topBarToolTip([TopBarToolTip("Command line", shortcut: app.commandSystem?.env.shortcuts
+              .displayShortcut(for: .lazySearchCommands)?.strings ?? [])])
+            .accessibilityIdentifier("topbar.commandLine")
+            .e2eFrame("topbar.commandLine")
+            // Even ink on both sides (2026-11-05): the ⌘ glyph is 17.5 pt wide to the magnifier's 15, both centred
+            // in 35 pt buttons, so the gap after it was 24 pt to the 21 pt from the clean-up's tornado. 3 pt closer.
+            .padding(.trailing, -Self.commandTrailingPull)
+            // Stepping aside, it slides under Lazy Search's edge as the clean-up grows into its place, and back out
+            // (2026-11-06).
+            .transition(.modifier(active: SlideUnderEdge(offset: Self.commandRoom), identity: SlideUnderEdge(offset: 0)))
           }
           if search {
             Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
@@ -248,8 +303,13 @@ struct TopBarLeftSegment: View {
             .buttonStyle(TopBarButtonStyle())
             .topBarToolTip([TopBarToolTip("Lazy Search", shortcut: TopBarShortcut.lazySearch)])
             .accessibilityIdentifier("topbar.lazySearch")
+            .e2eFrame("topbar.lazySearch")
           }
         }
+        // The clean-up's hover label takes the same 0.2 s (`cleanUpButton`): ⌘ keeps its 5 pt from the clean-up's edge as
+        // both move. Keyed on the hover, not on ⌘: it comes and goes without a slide when the window opens, the sidebar
+        // shows or hides (with the rest of the bar) or is dragged past where it fits.
+        .animationWrapper(.easeInOut(duration: 0.2), value: hoveringCleanUp)
       }
     }
   }
@@ -262,15 +322,18 @@ struct TopBarLeftSegment: View {
 
   private func cleanUpButton(_ ws: Workspace) -> some View {
     Button { app.actions.confirmClearWorkspace(ws) } label: {
-      HStack(spacing: 6) {
-        if hoveringCleanUp {
-          Text("clean up")
-            .font(.body)
-            .fontWeight(.medium)
-            .kerning(-0.2)
-            .lineLimit(1)
-            .foregroundColor(.mildDanger)
-        }
+      HStack(spacing: 0) {
+        // Always there, 0 pt wide at rest: hovered, it unrolls from behind the tornado and moves with it. Inserted, it
+        // showed at once where it ends up, and the tornado crossed it on its way there while ⌘ stepped aside.
+        // Whole where it fits, ⌘ given way or not: a label that shortens is laid out again on every frame of the unroll and
+        // ran under the tornado. In a row too narrow for it even without ⌘, it shortens as before.
+        cleanUpLabel
+          .fixedSize(horizontal: cleanUpLabelFits, vertical: false)
+          .padding(.trailing, 6)
+          .frame(width: hoveringCleanUp ? nil : 0, alignment: .trailing)
+          .clipped()
+          .opacity(hoveringCleanUp ? 1 : 0)
+          .accessibilityHidden(!hoveringCleanUp)
         Image(systemName: "tornado")
           .font(.system(size: 16))
           .scaleEffect(hoveringCleanUp ? 1.05 : 1)
@@ -295,11 +358,36 @@ struct TopBarLeftSegment: View {
     .onChange(of: sidebarShown) { _, shown in if !shown { endCleanUpHover() } }
     .onChange(of: app.sidebar.isDragging) { _, dragging in if dragging { endCleanUpHover() } }
     .accessibilityIdentifier("topbar.cleanUp")
+    .e2eFrame("topbar.cleanUp")
+    // The label's width, read at rest too: whether ⌘ gives its room to it (`commandFits`).
+    .background {
+      cleanUpLabel.fixedSize().hidden()
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { cleanUpLabelWidth = $0 + 6 }
+    }
+  }
+
+  private var cleanUpLabel: some View {
+    Text("clean up")
+      .font(.body)
+      .fontWeight(.medium)
+      .kerning(-0.2)
+      .lineLimit(1)
+      .foregroundColor(.mildDanger)
   }
 
   private func endCleanUpHover() {
     hoveringCleanUp = false
     if app.sidebar.hoveringCleanUp { app.sidebar.hoveringCleanUp = false }
+  }
+}
+
+/// ⌘'s way out (`TopBarLeftSegment`): its content moves `offset` to the right, cut off at Lazy Search's left edge (its
+/// frame's right edge and the 5 pt gap after it), so it slides under Lazy Search.
+private struct SlideUnderEdge: ViewModifier {
+  let offset: CGFloat
+
+  func body(content: Content) -> some View {
+    content.padding(.trailing, 5).offset(x: offset).clipped().padding(.trailing, -5)
   }
 }
 

@@ -2,16 +2,15 @@ import AppKit
 import DewCore
 
 /// Sync against the mock server (`scripts/mock-dew/sync.mjs`): live sync's records both ways (this Mac's edits up
-/// within seconds, another Mac's down, history and settings included), and Settings › Account's Sync tiles, the Auto-sync
-/// modal and the sidebar footer's sync button ("Last sync" tooltip, sync now) driven with real clicks. Synthetic data on
-/// the throwaway profile `run-e2e.sh` makes; never in a private run (a real profile's session is never sent, even
-/// locally).
+/// within seconds, another Mac's down, history and settings included), and Settings › Account's Sync tiles and the
+/// Auto-sync modal driven with real clicks (there's no sync button: auto-sync does it). Synthetic data on the throwaway
+/// profile `run-e2e.sh` makes; never in a private run (a real profile's session is never sent, even locally).
 final class DewSyncSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("sync") { s in
       s.summary = "Sync: live records both ways (structure, history, settings) and the Sync tiles — mock server"
 
-      s.test("preferences: Syncing's tiles set auto-sync (real clicks); the Auto-sync modal; the footer's sync button",
+      s.test("preferences: Syncing's tiles set auto-sync (real clicks); the Auto-sync modal",
              requires: [.fixtures, .shellDriver, .foreground]) { ctx in
         try Self.refusePrivateRun(ctx)
         try await E2EDew.resetMock(ctx)
@@ -73,27 +72,9 @@ final class DewSyncSuites: E2ESuiteProvider {
         env.modals.dismiss()
         ctx.expect(sync.autoSync.isEmpty, "closing the modal without its button saves nothing")
 
-        // The sidebar footer's sync button (`LastSyncView`: "Last save: …" is its tooltip; a click syncs now).
-        sync.setAutoSync([.session], showNotification: false)
-        try await ctx.waitUntil("synced", timeout: 30) { sync.status == .idle && sync.lastSync != nil }
-        let button = try await ctx.visibleControl("sidebarFooter.sync", in: w, "the footer's sync button")
-        let buttonCenter = NSPoint(x: button.midX, y: button.midY)
-        await E2EInput.hover(to: buttonCenter, in: w)
-        try await ctx.waitUntil("its tooltip shows", timeout: 3) {
-          NSApp.windows.contains { $0 is TopBarToolTipWindow && $0.isVisible }
-        }
-        ctx.capture(w, "sidebar-last-save")
-        ws.addToTabs(BrowserTab(url: try ctx.fixture("/nav/b.html"), title: "Sync prefs 2"))
-        await E2EInput.click(at: buttonCenter, in: w)
-        try await ctx.waitUntil("a click syncs the new page", timeout: 30) {
-          try await pageRecords().contains { $0["fields"]["title"].string == "Sync prefs 2" } && sync.status == .idle
-        }
-        // Signed out: "Auto-sync off", and a click opens Auto-sync preferences.
+        // Signed out at the end.
         backend.account.logOut()
         try await ctx.waitUntil("signed out", timeout: 3) { !backend.account.isSignedIn }
-        await E2EInput.click(at: buttonCenter, in: w)
-        try await ctx.waitUntil("signed out, a click opens Auto-sync preferences", timeout: 3) { env.modals.modal == .autoSyncPreferences }
-        env.modals.dismiss()
       }
 
       s.test("live: this Mac's edits go up as records within seconds, and another Mac's come down without a snapshot",

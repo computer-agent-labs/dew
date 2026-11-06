@@ -377,17 +377,6 @@ public final class SyncService {
     return formatter.string(from: date)
   }
 
-  /// The sync status text: "Syncing…" while syncing, "Auto-sync off", on hover "Click to sync
-  /// now", "Last sync: 3 min. ago", "Not synced yet".
-  public static func lastSyncText(status: Status, autoSync: AutoSyncOptions, hovering: Bool, lastSync: Date?, now: Date = Date(),
-                                  ellipsis: String = "…") -> String {
-    if status.isSyncing { return "Syncing" + ellipsis }
-    if autoSync.isEmpty { return "Auto-sync off" }
-    if hovering { return "Click to sync now" }
-    if let lastSync { return "Last sync: \(relative(lastSync, now: now))" }
-    return "Not synced yet"
-  }
-
   /// "a few seconds ago" under a minute, else the short relative form ("3 min.
   /// ago").
   public static func relative(_ date: Date, now: Date = Date()) -> String {

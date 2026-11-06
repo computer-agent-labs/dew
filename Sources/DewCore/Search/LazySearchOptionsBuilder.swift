@@ -337,7 +337,7 @@ struct LazySearchOptionsBuilder {
 
     var sections: [LazySearchSection] = []
     if filter == .command, lowercased.isEmpty, !openInSide {
-      // The sidebar footer's help buttons live here now: the Command Line opens on them.
+      // The cheat sheet and feedback commands: the Command Line (the top bar's ⌘) opens on them.
       let pinned = Self.pinnedPaletteCommands.compactMap { id in snapshot.commands.first { $0.id == id } }
       if !pinned.isEmpty { sections.append(section("", pinned.map { commandOption($0, section: "") })) }
     }

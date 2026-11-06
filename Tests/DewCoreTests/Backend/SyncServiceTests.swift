@@ -191,15 +191,6 @@ final class SyncServiceTests: XCTestCase {
     XCTAssertEqual(AutoSyncOptions.tiles, [.session, .cookies])
   }
 
-  func testLastSyncText() {
-    let now = Date(timeIntervalSince1970: 1_790_000_000)
-    XCTAssertEqual(SyncService.lastSyncText(status: .syncing, autoSync: [], hovering: false, lastSync: nil, now: now, ellipsis: ".."), "Syncing..")
-    XCTAssertEqual(SyncService.lastSyncText(status: .idle, autoSync: [], hovering: true, lastSync: now, now: now), "Auto-sync off")
-    XCTAssertEqual(SyncService.lastSyncText(status: .idle, autoSync: .session, hovering: true, lastSync: now, now: now), "Click to sync now")
-    XCTAssertEqual(SyncService.lastSyncText(status: .idle, autoSync: .session, hovering: false, lastSync: now, now: now), "Last sync: a few seconds ago")
-    XCTAssertEqual(SyncService.lastSyncText(status: .idle, autoSync: .session, hovering: false, lastSync: nil, now: now), "Not synced yet")
-  }
-
   func testAccountUUIDs() {
     let uuid = "8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D"
     XCTAssertEqual(SyncService.accountUUID(uuid).uuidString, uuid, "a UUID id is itself")

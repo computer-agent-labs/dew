@@ -91,10 +91,21 @@ extension UISuites {
       ctx.expect(duringDrag?.tip == false, "no tooltip while a tile is dragged", "\(String(describing: duringDrag))")
       await ctx.sleep(0.3)
 
-      // Above the sidebar footer's sync button.
-      let sync = try await ctx.visibleControl("sidebarFooter.sync", in: w, "sync button")
-      (layout, control) = try await hover("sidebar footer", sync)
-      ctx.expect(layout.side == .bottom && layout.frame.minY >= control.maxY - 1, "the footer's tooltip is above its button", "\(layout)")
+      // Above the update card's Restart now, at the sidebar's bottom.
+      // The crash note would take the card's place.
+      let previousUpdate = app.readyUpdateVersion, previousNote = app.crashNote
+      ctx.onCleanup {
+        app.readyUpdateVersion = previousUpdate
+        app.crashNote = previousNote
+      }
+      app.crashNote = nil
+      app.readyUpdateVersion = "9.9.9"
+      // It slides in from the bottom edge: in sight once it's in.
+      try await ctx.waitUntil("the update card is in", timeout: 3) { E2EViewFrames.visibleFrame("sidebar.updateReady.restart", in: w) != nil }
+      await ctx.sleep(0.3)
+      let restart = try await ctx.visibleControl("sidebar.updateReady.restart", in: w, "Restart now")
+      (layout, control) = try await hover("update card", restart)
+      ctx.expect(layout.side == .bottom && layout.frame.minY >= control.maxY - 1, "the card's tooltip is above its button", "\(layout)")
     }
   }
 }

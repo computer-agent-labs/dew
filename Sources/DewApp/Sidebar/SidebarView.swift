@@ -8,7 +8,7 @@ import SwiftUI
 /// bar's, on the frame's glass (or the frame colour), its shadow on the page.
 ///
 /// Always mounted: hidden is a place, past the window's left edge, not a removal. Showing or hiding animates one offset
-/// of this view, so the header, the workspace column, the applets, the page list and the footer move as one. It used to
+/// of this view, so the header, the workspace column, the applets, the page list and its card move as one. It used to
 /// be inserted when shown and removed when hidden, sliding in as an insertion transition: every peek rebuilt the whole
 /// sidebar, and children built in a later pass (the applets' lazy grid) skipped the transition and landed in place
 /// before the panel arrived. Docked and floating are one view too: locking the panel moves the same column, its list
@@ -109,8 +109,8 @@ extension EnvironmentValues {
 }
 
 /// Left panel: workspace column (44 pt + 8) and tab column (applets, the workspace title, tab list with a
-/// 5 pt bottom fade, footer). Drawn directly on the frame colour, or on the floating panel (`SidebarContainer`). The tab
-/// column lists the current workspace.
+/// 5 pt bottom fade, the crash note or update card). Drawn directly on the frame colour, or on the floating panel
+/// (`SidebarContainer`). The tab column lists the current workspace.
 struct SidebarView: View {
   @Environment(AppState.self) private var app
 
@@ -151,6 +151,11 @@ struct TabColumnView: View {
   /// pages, which are 4 pt apart).
   static let appletsToTitle: CGFloat = 16
   static let titleToFirstPage: CGFloat = 12
+  /// No footer under the column (sync went, as auto-sync does it; ⌘ went to the top bar): what's
+  /// last in it ends level with the last workspace tile (Shared with me). The column ends 8 pt above the sidebar's
+  /// bottom (`SidebarView`), the tiles 10 pt above it (7 pt under the workspace column and their 3 pt padding). A pinned
+  /// New Page row's pill is 2 pt inside its 40 pt row, so it's level as it is; a card takes the other 2 pt.
+  static let bottomInset: CGFloat = 10 - 8
 
   var body: some View {
     let showsApplets = app.actions.showsApplets(in: workspace)
@@ -182,17 +187,18 @@ struct TabColumnView: View {
           return true
         }
       // The note after a crash shows here until acted on (`CrashNoteCard`); then a downloaded update waits here until the
-      // restart (`UpdateReadyCard`). One card at a time: the update installs on quit anyway.
+      // restart (`UpdateReadyCard`). One card at a time: the update installs on quit anyway. It pushes the list up and
+      // takes the bottom place (2026-11-05).
       if let note = app.crashNote {
         CrashNoteCard(note: note, act: { showReport in app.actOnCrashNote(note, showReport: showReport) },
                       report: { app.reportCrashNote(note) })
           .padding(.top, 8)
+          .padding(.bottom, Self.bottomInset)
       } else if let version = app.readyUpdateVersion {
         UpdateReadyCard(version: version) { app.updater?.restartToUpdate() }
           .padding(.top, 8)
+          .padding(.bottom, Self.bottomInset)
       }
-      SidebarFooterView()
-        .padding(.top, 5)
     }
     .animationWrapper(.fastSnap, value: app.readyUpdateVersion)
     .animationWrapper(.fastSnap, value: app.crashNote)

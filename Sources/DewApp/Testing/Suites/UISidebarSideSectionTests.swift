@@ -235,10 +235,12 @@ extension UISuites {
       // More side pages: the Side section grows up, and stops on the mark. Main's pinned New Page row slides up with it,
       // from where it was drawn.
       let pinTopBefore = pin.top
-      makeSidePages([long["36"], long["35"], long["34"], long["33"]])
-      try await ctx.waitUntil("six side pages", timeout: 3) { order(long.ws, .side).count == 6 }
+      makeSidePages([long["36"], long["35"], long["34"], long["33"], long["32"], long["31"]])
+      // Eight in all: as tall as the list is from the mark down in a window up to about 1,350 pt (six don't reach it
+      // in a 1,074 pt window).
+      try await ctx.waitUntil("eight side pages", timeout: 3) { order(long.ws, .side).count == 8 }
       try await ctx.waitUntil("the Side section on the mark", timeout: 3) { sideTopInWindow().map { abs($0 - mark) < 1 } == true }
-      ctx.log("long, 6 side pages: Side at \(sideTopInWindow() ?? -1) pt, \(sideHeight()) pt of rows in a \(container.side.frame.height) pt part")
+      ctx.log("long, 8 side pages: Side at \(sideTopInWindow() ?? -1) pt, \(sideHeight()) pt of rows in a \(container.side.frame.height) pt part")
       let pinTopAfter = try ctx.unwrap(container.pin?.top, "Main's pinned row on the mark")
       ctx.expect(pinTopAfter < pinTopBefore - 100, "Main's pinned row went up with the Side section", "\(pinTopBefore) → \(pinTopAfter) pt")
       ctx.expectEqual(container.lastPinnedRowSlides[.main], pinTopBefore - pinTopAfter, "it slid from where it was drawn")
@@ -254,7 +256,7 @@ extension UISuites {
       ctx.capture(w, "side-long")
 
       // Back to two side pages: back down to the bottom edge.
-      makeSidePages([long["36"], long["35"], long["34"], long["33"]])
+      makeSidePages([long["36"], long["35"], long["34"], long["33"], long["32"], long["31"]])
       try await ctx.waitUntil("two side pages again", timeout: 3) { order(long.ws, .side).count == 2 }
       try await ctx.waitUntil("the Side section back on the bottom edge", timeout: 3) { sideFitsItsPages() }
       // The last page moved back is Main's active page now: the list slides to it (0.2 s) before a row is picked up.

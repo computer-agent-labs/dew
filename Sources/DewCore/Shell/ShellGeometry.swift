@@ -105,7 +105,7 @@ public struct ShellGeometry: Equatable, Sendable {
   public var topBar: CGRect
   /// Width of the top bar's left segment (sidebar width when the docked sidebar is visible, else its intrinsic width).
   public var topBarLeftSegmentWidth: CGFloat?
-  /// The left segment (stoplights, sidebar toggle, clean-up, Lazy Search) shows: with the top bar, and over a visible
+  /// The left segment (stoplights, sidebar toggle, clean-up, Command Line, Lazy Search) shows: with the top bar, and over a visible
   /// docked sidebar while the top bar is hidden (it heads the sidebar column). The floating sidebar's panel has its own.
   public var showsTopBarLeftSegment: Bool
   /// The URL row (back/forward, title pill, focus mode, Dew Agent, downloads, split screen) shows: only with the top bar.

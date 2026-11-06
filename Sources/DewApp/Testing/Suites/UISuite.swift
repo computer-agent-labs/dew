@@ -908,8 +908,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Extensions reach every profile's workspaces (UIExtensionProfileTests.swift)
       addExtensionProfileTests(s)
 
-      // MARK: Sidebar footer: title → Workspace Settings, sync, ⌘ → Command Line (UISidebarFooterTests.swift)
-      addSidebarFooterTests(s)
+      // MARK: Sidebar bottom: no footer, ⌘ in the top bar, the bottom place; title → Workspace Settings (UISidebarBottomTests.swift)
+      addSidebarBottomTests(s)
       // MARK: Tooltips draw their own bubble and tip (UIToolTipTests.swift)
       addToolTipTests(s)
       // MARK: Applets (pinned pages above every shared-profile workspace's pages)
