@@ -582,7 +582,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSInteger _incognitoSerial;
   NSInteger _incognitoCreated;
   NSInteger _incognitoReleased;
-  NSMutableDictionary<NSNumber*, DewDownload*>* _downloads;
+  NSMutableDictionary<NSString*, DewDownload*>* _downloads;  // by -downloadKeyForBrowser:item:
   NSTimer* _orphanedDownloadsTimer;
   std::map<std::pair<int, uint32_t>, CefRefPtr<CefDownloadItemCallback>> _webStoreDownloads;
   NSInteger _nextHandle;
@@ -1977,6 +1977,24 @@ static NSString* const kWebStoreLabelScript =
 
 // MARK: Downloads
 
+// Chromium numbers downloads per profile (workspaces with separate cookies and private pages each count from their own
+// start): a download is known by its page's profile and its number. The app gets the engine's own number for it
+// (DewDownload.identifier), unique across profiles. Dew's own pages name their profile (a private page's context has no
+// cache path); a page Dew doesn't know, such as one Chrome made, names its request context's cache path. A download
+// keeps its key: CEF reports it only through the page that started it, and not after that page closes (see
+// -watchOrphanedDownloads).
+- (NSString*)downloadKeyForBrowser:(CefRefPtr<CefBrowser>)browser item:(CefRefPtr<CefDownloadItem>)item {
+  NSString* profile = @"";
+  if (browser) {
+    if (DewBrowser* b = [self browserForCefIdentifier:browser->GetIdentifier()]) {
+      profile = [NSString stringWithFormat:@"%ld/%@", (long)b.profileKind, b.profileIdentifier ?: @""];
+    } else if (CefRefPtr<CefRequestContext> context = browser->GetHost()->GetRequestContext()) {
+      profile = dew::ToNS(context->GetCachePath()) ?: @"";
+    }
+  }
+  return [NSString stringWithFormat:@"%@#%u", profile, item->GetId()];
+}
+
 - (BOOL)handleDownloadBefore:(CefRefPtr<CefBrowser>)browser
                         item:(CefRefPtr<CefDownloadItem>)item
                    suggested:(const CefString&)suggestedName
@@ -2004,10 +2022,11 @@ static NSString* const kWebStoreLabelScript =
   if ([delegate respondsToSelector:@selector(engine:chooseDestinationForSuggestedFilename:mimeType:completion:)]) {
     // "Ask me first": CEF waits while the callback is kept; dropping it unexecuted cancels the download.
     uint32_t itemID = item->GetId();
+    NSString* key = [self downloadKeyForBrowser:browser item:item];
     [d updateFromItem:item];
     [d setSuggestedName:name];
     d.awaitingDestination = YES;
-    _downloads[@(itemID)] = d;
+    _downloads[key] = d;
     CefRefPtr<CefBeforeDownloadCallback> pending = callback;
     __weak DewEngineCore* weakSelf = self;
     BOOL asks = [delegate engine:self
@@ -2015,14 +2034,14 @@ static NSString* const kWebStoreLabelScript =
                                      mimeType:mime ?: @""
                                    completion:^(NSURL* directory) {
                                      DewEngineCore* strongSelf = weakSelf;
-                                     [strongSelf continueDownload:itemID name:name inDirectory:directory callback:pending];
+                                     [strongSelf continueDownload:itemID key:key name:name inDirectory:directory callback:pending];
                                    }];
     if (asks) {
       dew::Log("download %u: asking where to save", itemID);
       return YES;
     }
     d.awaitingDestination = NO;
-    [_downloads removeObjectForKey:@(itemID)];
+    [_downloads removeObjectForKey:key];
   }
   NSURL* dest = [delegate engine:self destinationForSuggestedFilename:name mimeType:mime ?: @""];
   if (!dest) {
@@ -2034,7 +2053,7 @@ static NSString* const kWebStoreLabelScript =
   d.destination = dest;
   [d updateFromItem:item];
   [d setSuggestedName:name];
-  _downloads[@(item->GetId())] = d;
+  _downloads[[self downloadKeyForBrowser:browser item:item]] = d;
   [d refreshDanger];  // takes the download's GUID while its page is alive
   callback->Continue(dew::ToStd(dest.path), false);
   dew::Log("download %u -> %s", item->GetId(), dew::Loggable(d.offTheRecord, dew::ToStd(dest.path)).c_str());
@@ -2044,16 +2063,17 @@ static NSString* const kWebStoreLabelScript =
 }
 
 - (void)continueDownload:(uint32_t)itemID
+                     key:(NSString*)key
                     name:(NSString*)name
              inDirectory:(NSURL*)directory
                 callback:(CefRefPtr<CefBeforeDownloadCallback>)callback {
-  DewDownload* d = _downloads[@(itemID)];
+  DewDownload* d = _downloads[key];
   if (!d || !d.awaitingDestination) {
     return;
   }
   if (!directory) {
     // Not executing the callback cancels the download once it's released.
-    [_downloads removeObjectForKey:@(itemID)];
+    [_downloads removeObjectForKey:key];
     dew::Log("download %u: cancelled (no folder chosen)", itemID);
     return;
   }
@@ -2090,7 +2110,7 @@ static NSString* const kWebStoreLabelScript =
   for (DewBrowser* b in _browsers.allValues) {
     [livePages addObject:@(b.cefIdentifier)];
   }
-  for (NSNumber* key in _downloads.allKeys) {
+  for (NSString* key in _downloads.allKeys) {
     DewDownload* d = _downloads[key];
     if (d.awaitingDestination || [livePages containsObject:@(d.browserIdentifier)]) {
       continue;
@@ -2101,7 +2121,7 @@ static NSString* const kWebStoreLabelScript =
     }
     [self.delegate engine:self downloadDidUpdate:d];
     if (d.state == DewDownloadStateCompleted || d.state == DewDownloadStateCancelled || d.state == DewDownloadStateFailed) {
-      dew::Log("download %u: ended after its page closed (state %ld%s)", key.unsignedIntValue, (long)d.state,
+      dew::Log("download %s: ended after its page closed (state %ld%s)", key.UTF8String, (long)d.state,
               refresh == DewDownloadRefreshGone ? ", gone from Chrome" : "");
       d.itemCallback = nullptr;
       [_downloads removeObjectForKey:key];
@@ -2134,7 +2154,8 @@ static NSString* const kWebStoreLabelScript =
 - (void)handleDownloadUpdated:(CefRefPtr<CefBrowser>)browser
                          item:(CefRefPtr<CefDownloadItem>)item
                      callback:(CefRefPtr<CefDownloadItemCallback>)callback {
-  DewDownload* d = _downloads[@(item->GetId())];
+  NSString* key = [self downloadKeyForBrowser:browser item:item];
+  DewDownload* d = _downloads[key];
   if (!d) {
     // Web Store packages are Chrome's (see handleDownloadBefore): log their progress for diagnostics.
     NSURL* original = [NSURL URLWithString:dew::ToNS(item->GetOriginalUrl()) ?: @""];
@@ -2165,7 +2186,7 @@ static NSString* const kWebStoreLabelScript =
   [self.delegate engine:self downloadDidUpdate:d];
   if (d.state == DewDownloadStateCompleted || d.state == DewDownloadStateCancelled || d.state == DewDownloadStateFailed) {
     d.itemCallback = nullptr;
-    [_downloads removeObjectForKey:@(item->GetId())];
+    [_downloads removeObjectForKey:key];
   }
 }
 

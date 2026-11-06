@@ -695,8 +695,10 @@ const PageContentExports& PageContent() {
 
 - (instancetype)initWithIdentifier:(uint32_t)identifier {
   if ((self = [super init])) {
+    // Chromium's number is only unique in its profile: the app's is the engine's own (main thread only).
+    static NSInteger next = 0;
     _cefId = identifier;
-    _identifier = identifier;
+    _identifier = ++next;
     _suggestedFilename = @"";
     _failureReason = @"";
     _mimeType = @"";
