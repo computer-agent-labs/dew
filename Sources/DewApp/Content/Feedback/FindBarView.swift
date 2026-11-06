@@ -88,6 +88,7 @@ struct FindBarView: View {
         ContentNavigationButton(title: "Done", style: followsBand ? .cancelOn(tint.color) : .cancel, inModal: true, action: done)
           .frame(width: 60)
           .accessibilityIdentifier("findBar.done")
+          .e2eFrame("findBar.done.\(tab.id.uuidString)")
       }
       .padding(.trailing, 10)
       .padding(.vertical, 10)

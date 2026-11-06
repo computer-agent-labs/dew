@@ -95,5 +95,44 @@ extension UISuites {
         try check("dark page on a light Mac", browser: night.browser, light: false)
       }
     }
+
+    // ⌘F with a query already in the field (the Find pasteboard's, or the page's last search) showed it and searched
+    // nothing, so Return did nothing; Done left the count, which showed again, stale, on the next ⌘F.
+    s.test("find bar: opened with a query it searches at once; Done ends the search and its count", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Find words", tree: [("t", [])], urls: [try ctx.fixture("/find/words.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      _ = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let live = tab.liveState
+      ctx.onCleanup {
+        live.isFinding = false
+        live.findQuery = ""
+      }
+      @MainActor func done() -> NSRect? { E2EViewFrames.frame("findBar.done.\(tab.id.uuidString)", in: w) }
+
+      // As ⌘F does with a query in the field.
+      live.findQuery = "lantern"
+      live.isFinding = true
+      try await ctx.waitUntil("the bar searched its query as it opened", timeout: 5) {
+        live.findResult?.isFinal == true && live.findResult?.matchCount == 3 && done() != nil
+      }
+      ctx.expect(FindInPageCopy.matchLabel(for: live.findResult) == "1 of 3 matches", "the count", "\(String(describing: live.findResult))")
+
+      let doneFrame = try ctx.unwrap(done(), "Done")
+      await E2EInput.click(at: NSPoint(x: doneFrame.midX, y: doneFrame.midY), in: w)
+      try await ctx.waitUntil("Done closed the bar and its count", timeout: 3) { !live.isFinding && done() == nil }
+      ctx.expect(live.findResult == nil, "no count kept for the next ⌘F")
+      await ctx.sleep(0.5)
+      ctx.expect(live.findResult == nil, "nothing searched after Done")
+
+      // Opened again: the page's last search, searched again.
+      live.isFinding = true
+      try await ctx.waitUntil("opened again, the query is searched again", timeout: 5) {
+        live.findResult?.isFinal == true && live.findResult?.matchCount == 3
+      }
+    }
   }
 }
