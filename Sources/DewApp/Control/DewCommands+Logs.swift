@@ -24,20 +24,22 @@ extension DewCommands {
     let format = try fileFormat(args, allowsHAR: false)
     if args.has("stop") { return stopWatching(summary, console: true) }
     // A page's messages and requests are its site's content.
-    try await requireAgentAccess(to: summary)
+    let shown = try await requireAgentAccess(to: summary)
     let logs = try await watch(summary, console: true, network: false)
     if args.has("reload") { try await reloadUnderWatch(summary) }
     // Following starts from now unless --since says how far back.
     let from = since == nil && args.has("follow") ? Date() : logs.start(of: since, for: "console")
+    // What it holds began when the console's watch did (the page's network watch may be older).
+    let allowed = try await requireAgentAccess(toSitesIn: logs, since: max(from, logs.consoleSince), besides: shown)
     logs.asked("console")
     let keep: (DewConsoleEntry) -> Bool = { $0.time >= from && ($0.level >= level || $0.isNavigation) }
     let secrets = false
     let file = try logFile(args, "console", summary, format)
     if args.has("follow") {
       return try await follow(logs, file: file, format: format, secrets: secrets, timeout: args[option: "timeout"] == nil ? nil : timeout(args),
-                              while: { $0.watchesConsole }) { [weak logs] writer in
+                              allowed: allowed, while: { $0.watchesConsole }) { [weak logs] writer in
         (logs?.console ?? []).filter(keep).forEach { writer.add(console: $0) }
-        return logs?.onConsole { entry in if keep(entry) { writer.add(console: entry) } }
+        return logs?.onConsole { entry in if keep(entry), logs?.showsAllowedSite(allowed) == true { writer.add(console: entry) } }
       } done: { writer in Self.consoleSummary(writer.tally, file: file, logs: logs) }
     }
     // Messages from before the watch come by kind (the page's, then the browser's): in time order here.
@@ -57,10 +59,12 @@ extension DewCommands {
     } ?? 64 * 1024
     if args.has("stop") { return stopWatching(summary, console: false) }
     if args.has("bodies"), args.has("follow") { throw Failure("--bodies can't go with --follow: ask for them afterwards", code: 2) }
-    try await requireAgentAccess(to: summary)
+    let shown = try await requireAgentAccess(to: summary)
     let logs = try await watch(summary, console: false, network: true)
     if args.has("reload") { try await reloadUnderWatch(summary) }
     let from = since == nil && args.has("follow") ? Date() : logs.start(of: since, for: "network")
+    // From the network watch's start: requests from before it are its first document's (resource timing).
+    let allowed = try await requireAgentAccess(toSitesIn: logs, since: max(from, logs.networkSince), besides: shown)
     logs.asked("network")
     let failedOnly = args.has("failed")
     let keep: (DewNetworkEntry) -> Bool = { $0.started >= from && (!failedOnly || $0.failed) }
@@ -68,9 +72,9 @@ extension DewCommands {
     let file = try logFile(args, "network", summary, format)
     if args.has("follow") {
       return try await follow(logs, file: file, format: format, secrets: secrets, timeout: args[option: "timeout"] == nil ? nil : timeout(args),
-                              while: { $0.watchesNetwork }) { [weak logs] writer in
+                              allowed: allowed, while: { $0.watchesNetwork }) { [weak logs] writer in
         (logs?.network.entries ?? []).filter { keep($0) && $0.isDone }.forEach { writer.add(request: $0) }
-        return logs?.onRequest { entry in if keep(entry) { writer.add(request: entry) } }
+        return logs?.onRequest { entry in if keep(entry), logs?.showsAllowedSite(allowed) == true { writer.add(request: entry) } }
       } done: { writer in Self.networkSummary(writer.tally, file: file, logs: logs) }
     }
     let entries = logs.network.entries.filter(keep)
@@ -89,6 +93,27 @@ extension DewCommands {
     }
     tally.bodiesStopped = bodies.full
     return Self.networkSummary(tally, file: file, logs: logs)
+  }
+
+  /// A listing holds what the page logged on every site it was on since `from`, not only the one it shows now: each of
+  /// those asks, as reading it would (a watch outlasts navigations, and `navigate` doesn't ask). The sites allowed; nil
+  /// where Dew doesn't ask.
+  /// The page can go on to other sites while the person answers (another command's `navigate`): the sites are read
+  /// again after each round of questions, until there's nothing new to ask about. What's listed is read right after,
+  /// with nothing awaited in between.
+  func requireAgentAccess(toSitesIn logs: PageLogs, since from: Date, besides shown: String?) async throws -> Set<String>? {
+    guard isAsking else { return nil }
+    var allowed = Set([shown].compactMap { $0 })
+    for _ in 0..<5 {
+      logs.noteAddress()
+      let new = logs.sites(since: from).filter { !allowed.contains($0) }
+      if new.isEmpty { return allowed }
+      for site in new {
+        try await requireAgentAccess(toSite: site)
+        allowed.insert(site)
+      }
+    }
+    throw Failure("the page kept going to other sites while Dew asked the person; try again")
   }
 
   // MARK: Options
@@ -188,8 +213,10 @@ extension DewCommands {
   /// `--follow`: what's there, then each new line as it comes, to the tool and to the file, until the tool leaves (^C),
   /// the page closes, its watch of this kind stops (`watching`) or `--timeout` passes. Ends with the summary. Nothing
   /// but the summary's tally is kept: a follow can run for hours.
-  func follow(_ logs: PageLogs, file: URL, format: LogFormat, secrets: Bool, timeout: TimeInterval?, while watching: (PageLogs) -> Bool,
-              start: (LogWriter) -> AnyObject?, done: (LogWriter) -> Output) async throws -> Output {
+  /// `allowed`: the sites the caller may read here (nil: Dew doesn't ask). The page going to another ends the follow, and
+  /// what it logs there isn't sent.
+  func follow(_ logs: PageLogs, file: URL, format: LogFormat, secrets: Bool, timeout: TimeInterval?, allowed: Set<String>?,
+              while watching: (PageLogs) -> Bool, start: (LogWriter) -> AnyObject?, done: (LogWriter) -> Output) async throws -> Output {
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     guard FileManager.default.createFile(atPath: file.path, contents: nil), let handle = try? FileHandle(forWritingTo: file) else {
       throw Failure("couldn't write \(file.path)")
@@ -205,14 +232,22 @@ extension DewCommands {
     defer { logs.followers -= 1; logs.asked(nil) }
     let started = Date()
     var lastBeat = Date()
-    while !Task.isCancelled, pageLogs[logs.tabID] === logs, watching(logs), logs.browser != nil {
+    while !Task.isCancelled, pageLogs[logs.tabID] === logs, watching(logs), logs.browser != nil, !logs.leftAllowedSites(allowed) {
       if let timeout, Date().timeIntervalSince(started) >= timeout { break }
       // The tool stops reading after its --timeout of silence: an empty line now and then keeps it.
       if Date().timeIntervalSince(lastBeat) > 20 { stream?(""); lastBeat = Date() }
       try? await Task.sleep(for: .milliseconds(250))
     }
     withExtendedLifetime(subscription) {}
-    return done(writer)
+    var output = done(writer)
+    if logs.leftAllowedSites(allowed), let site = logs.currentSite {
+      output.text += "\nthe page went to \(site), which this follow wasn't allowed on, so it ended: run it again to ask"
+      if var data = output.data as? [String: Any] {
+        data["endedAtSite"] = site
+        output.data = data
+      }
+    }
+    return output
   }
 
   /// All of one `--bodies`' bodies together stop here: past it the rest go without.
@@ -418,6 +453,13 @@ private struct NetworkLine: Encodable {
   private var housekeeping: Task<Void, Never>?
   /// Said once, with the next summary (what the first look can't show).
   private var note: String?
+  /// The site of each document the page showed since the watch began, from when it began: what was logged is theirs.
+  private(set) var documents: [(at: Date, site: String?)] = []
+  /// A new document began (the console's contexts cleared) and its address isn't known yet.
+  private var documentPending = false
+  var currentSite: String? { documents.last?.site }
+  /// The site of the page's address when last looked at (`noteAddress`); nil before the first look.
+  private var addressSite: String??
 
   init(tabID: UUID, browser: any BrowserHandle, commands: DewCommands) {
     self.tabID = tabID; self.browser = browser; self.commands = commands
@@ -436,6 +478,8 @@ private struct NetworkLine: Encodable {
       let tree = try? await browser.devToolsMethod("Page.getFrameTree", params: [:])
       mainFrameID = tree.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
         .flatMap { ($0["frameTree"] as? [String: Any])?["frame"] as? [String: Any] }?["id"] as? String
+      noteDocument(browser.state.url)
+      addressSite = .some(AgentSite.site(of: browser.state.url))
       keepHouse()
     }
     // Watching from before the enable (what it hands over comes as events meanwhile), and not if it failed: the next look
@@ -516,6 +560,51 @@ private struct NetworkLine: Encodable {
     }
   }
 
+  /// The sites of the documents whose time overlaps `from` to now, in order, blank ones left out.
+  func sites(since from: Date) -> [String] {
+    var out: [String] = []
+    for (index, document) in documents.enumerated() {
+      let ended = index + 1 < documents.count ? documents[index + 1].at : .distantFuture
+      guard ended > from, let site = document.site, !out.contains(site) else { continue }
+      out.append(site)
+    }
+    return out
+  }
+
+  /// Whether what the page logs now may go to a follow: it's on a site in `allowed` (any, where Dew doesn't ask: nil; a
+  /// blank page too). A document whose address isn't in yet is on none.
+  func showsAllowedSite(_ allowed: Set<String>?) -> Bool {
+    guard let allowed else { return true }
+    noteAddress()
+    guard !documentPending else { return false }
+    return currentSite.map(allowed.contains) ?? true
+  }
+
+  /// Whether the page went to a site outside `allowed`, which ends a follow (a document still coming doesn't).
+  func leftAllowedSites(_ allowed: Set<String>?) -> Bool {
+    guard let allowed else { return false }
+    noteAddress()
+    guard let site = currentSite else { return false }
+    return !allowed.contains(site)
+  }
+
+  /// A page restored from the back-forward cache makes no request and no new context: only its address says it moved.
+  /// Noted when the address's site changes, not whenever it differs from the last document's: a navigation's request
+  /// comes before its address does, and the old address mustn't count as a move back.
+  func noteAddress() {
+    let site = AgentSite.site(of: browser?.state.url)
+    defer { addressSite = site }
+    guard let previous = addressSite, previous != site, !documentPending, site != currentSite else { return }
+    noteDocument(browser?.state.url)
+  }
+
+  private func noteDocument(_ url: URL?) {
+    documentPending = false
+    let site = AgentSite.site(of: url)
+    if let last = documents.last, last.site == site { return }
+    documents.append((Date(), site))
+  }
+
   func takeNote() -> String? {
     defer { note = nil }
     return note
@@ -538,6 +627,12 @@ private struct NetworkLine: Encodable {
   private func receive(_ method: String, _ params: [String: Any]) {
     if method.hasPrefix("Network.") {
       guard watchesNetwork else { return }
+      // A new document for the page (each hop of a redirect too): what follows is its site's.
+      if method == "Network.requestWillBeSent", params["type"] as? String == "Document",
+         mainFrameID == nil || params["frameId"] as? String == mainFrameID,
+         let url = (params["request"] as? [String: Any])?["url"] as? String {
+        noteDocument(URL(string: url))
+      }
       for entry in network.apply(method: method, params: params) { requestListeners.values.forEach { $0(entry) } }
       return
     }
@@ -548,11 +643,16 @@ private struct NetworkLine: Encodable {
       append(DewConsoleEntry(time: Date(), level: .info, kind: "navigation", text: "page: …"), announce: false)
       pendingNavigation = console.count - 1
       navigationBeforeFirst = console.count - 1
+      documentPending = true
     case "Runtime.executionContextCreated":
       let context = params["context"] as? [String: Any]
       let aux = context?["auxData"] as? [String: Any]
-      guard let index = pendingNavigation, aux?["isDefault"] as? Bool == true, index < console.count,
-            mainFrameID == nil || aux?["frameId"] as? String == mainFrameID else { return }
+      guard aux?["isDefault"] as? Bool == true, mainFrameID == nil || aux?["frameId"] as? String == mainFrameID else { return }
+      // The context's own origin first: the browser's address can still be the last document's.
+      if documentPending {
+        noteDocument((context?["origin"] as? String).flatMap(URL.init(string:)).flatMap { $0.host == nil ? nil : $0 } ?? browser?.state.url)
+      }
+      guard let index = pendingNavigation, index < console.count else { return }
       pendingNavigation = nil
       console[index].text = "page: \(browser?.state.url?.absoluteString ?? context?["origin"] as? String ?? "")"
       consoleListeners.values.forEach { $0(console[index]) }
