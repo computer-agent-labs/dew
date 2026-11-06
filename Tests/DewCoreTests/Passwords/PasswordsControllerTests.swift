@@ -168,6 +168,15 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(try controller.store.password(host: "github.com", username: "octo-2"), "newer-pass")
   }
 
+  func testAFailedReadIsntCached() {
+    let store = FlakyPasswordStore()
+    let controller = PasswordsController(store: store)
+    store.failing = true
+    XCTAssertEqual(controller.allCredentials(), [])
+    store.failing = false
+    XCTAssertEqual(controller.allCredentials().map(\.username), ["octo"], "the next read tries the store again")
+  }
+
   func testDeclinedLoginsArentOfferedAgainInTheTab() {
     let controller = makeController([])
     var prompts = 0
@@ -210,4 +219,16 @@ final class PasswordsControllerTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(40))
     XCTAssertEqual(controller.suggestions[tab]?.visible, false)
   }
+}
+
+/// Lists one login, or throws while `failing` (a locked keychain).
+private final class FlakyPasswordStore: PasswordStore, @unchecked Sendable {
+  var failing = false
+  func credentials() throws -> [SavedCredential] {
+    if failing { throw PasswordStoreError.keychain(-25308) }
+    return [SavedCredential(host: "github.com", username: "octo")]
+  }
+  func password(host: String, username: String) throws -> String? { nil }
+  func save(host: String, username: String, password: String, label: String) throws {}
+  func delete(host: String, username: String) throws {}
 }

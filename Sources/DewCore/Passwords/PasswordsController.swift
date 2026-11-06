@@ -99,9 +99,11 @@ public final class PasswordsController {
 
   // MARK: Saved logins
 
+  /// Every saved login (no secrets), cached until `storeDidChange()`. A read the store refused (a locked keychain, a
+  /// denied prompt) lists nothing and isn't cached, so the next one tries again.
   public func allCredentials() -> [SavedCredential] {
     if let cachedCredentials { return cachedCredentials }
-    let all = (try? store.credentials()) ?? []
+    guard let all = try? store.credentials() else { return [] }
     cachedCredentials = all
     return all
   }
