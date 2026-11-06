@@ -247,7 +247,12 @@ final class AgentPermissions {
     let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
-        guard !Task.isCancelled else { return continuation.resume(returning: .unanswered) }
+        guard !Task.isCancelled else {
+          // The tool left before it could wait (while a blank page was asked for its origin): the question stays its
+          // while, as it does for one that stopped waiting, rather than for good.
+          continuation.resume(returning: .unanswered)
+          return scheduleWithdrawal(of: question)
+        }
         question.waiters[id] = continuation
         question.withdrawal?.cancel()
         question.withdrawal = nil
@@ -266,7 +271,12 @@ final class AgentPermissions {
   private func stopWaiting(_ id: UUID, on question: AgentAsk) {
     guard let waiter = question.waiters.removeValue(forKey: id) else { return }
     waiter.resume(returning: .unanswered)
-    guard !question.isWaitedFor, isOpen(question) else { return }
+    scheduleWithdrawal(of: question)
+  }
+
+  /// A question nobody waits for any more stays open `openWithoutWaiters`, then goes.
+  private func scheduleWithdrawal(of question: AgentAsk) {
+    guard !question.isWaitedFor, isOpen(question), question.withdrawal == nil else { return }
     question.withdrawal = Task { @MainActor [weak self, weak question] in
       try? await Task.sleep(for: .seconds(Self.openWithoutWaiters))
       guard !Task.isCancelled, let question, !question.isWaitedFor else { return }
