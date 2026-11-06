@@ -217,6 +217,9 @@ final class AppState {
   /// The window closed: it shows nothing any more (its state lives on while a mini-window it opened is rehomed, and the
   /// first window's for the app's lifetime: `AppDelegate`).
   func windowDidClose() {
+    // A drag held while the window closed: its monitor, cursor, edge scroll and preview go with it (the next mouse-up
+    // dropped against the closed window's targets). First, while the window still counts as open.
+    if sidebar.isDragging { dragController.finish() }
     isClosed = true
     isActiveWindow = false
     displayDebounce?.cancel()
