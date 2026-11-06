@@ -384,6 +384,19 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "1"])
   }
 
+  /// "Next time, try the Dew way!" compares the command's hint as the mapping has it with the key pressed, and shows it
+  /// as its key reads: French ⌘[ (the ^ key) is Go back's own ⌘[, so no toast saying to hit ⌘^, the key just pressed;
+  /// ⌘N still suggests W.
+  func testTheDewWayNudgeComparesTheShortcutNotItsLabel() throws {
+    let french = try rig("com.apple.keylayout.French")
+    XCTAssertEqual(press(french, keyCode: 33, .command).command, .goBackInActive, "⌘^ is ⌘[")
+    XCTAssertFalse(french.context.toasts.contains { $0.title == "Next time, try the Dew way!" },
+                   "\(french.context.toasts.map { "\($0.title) \($0.shortcut?.glyphDescription ?? "")" })")
+    let n = try rig("com.apple.keylayout.French")
+    _ = press(n, "n", .command)
+    XCTAssertEqual(n.context.toasts.first { $0.title == "Next time, try the Dew way!" }?.shortcut, Shortcut("w"))
+  }
+
   /// Without ⌘ macOS moves nothing: a single key or ⇧ shortcut on a character the layout types with ⇧ is typing that
   /// character, the ⇧ it takes part of it. Spanish ⇧7 types "/": Lazy Search, not ⇧/ (Lazy Search in the side view).
   /// ⇧> / ⇧< stay what they are.

@@ -948,7 +948,7 @@ extension DewCommands {
       listed.insert(command.id)
       let row = command.row
       guard query.map({ row.searchText.contains($0) || command.id.rawValue.lowercased().contains($0) }) ?? true else { continue }
-      let keys = env.shortcuts.displayShortcut(for: command.id)?.dewDescription ?? row.fixedShortcut?.dewDescription ?? ""
+      let keys = env.shortcuts.displayShortcut(for: command.id)?.dewDescription ?? row.fixedShortcut.map(env.shortcuts.keycap)?.dewDescription ?? ""
       let note = command.id.rawValue.hasPrefix("doc.") ? "(how-to)" : row.disabled ? "unavailable now" : ""
       rows.append([command.id.rawValue, Self.clip(row.title, 50), keys, note])
       data.append(["id": command.id.rawValue, "title": row.title, "subtitle": orNull(row.subtitle), "shortcut": keys,

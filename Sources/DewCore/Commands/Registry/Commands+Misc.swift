@@ -354,7 +354,7 @@ extension Commands {
     var list: [CommandDefinition] = [
       CommandDefinition(.newDocsCreateWorkspace, row: { env in
         CommandRow(title: "New workspace", icon: .symbol("plus.rectangle.on.folder"), category: .webAppActions, keywords: "new create document dew",
-                   fixedShortcut: env.shortcuts.displayShortcut(for: .createWorkspace))
+                   fixedShortcut: env.shortcuts.hintShortcut(for: .createWorkspace))
       }) { inv in inv.env.run(.createWorkspace, keyboardShortcut: inv.keyboardShortcut) },
 
       CommandDefinition(.newDocsCreateEmptyPage, row: { _ in

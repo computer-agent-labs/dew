@@ -260,7 +260,10 @@ public final class CommandEnvironment {
   /// "Next time, try the Dew way!" after using a Modern-mode classic alias whose command has another shortcut.
   public func classicShortcutNudgeIfNeeded(for usedShortcut: Shortcut) {
     guard let classic = shortcuts.modernClassicAlias(for: usedShortcut),
-          let suggested = shortcuts.displayShortcut(for: classic.command), suggested != usedShortcut else { return }
+          let hint = shortcuts.hintShortcut(for: classic.command), hint != usedShortcut, shortcuts.onLayout(hint) != usedShortcut
+    else { return }
+    // Compared as the mapping has it (French ⌘[ is ⌘[, whatever its key reads), shown as its key reads (⌘^).
+    let suggested = shortcuts.keycap(hint)
     context.showToast(ToastRequest(id: suggested.strings.joined(separator: " "), title: "Next time, try the Dew way!", icon: "keyboard.fill",
                                    decaying: true, shortcut: suggested, shortcutText: "Hit"))
   }

@@ -524,7 +524,7 @@ extension Commands {
 
       CommandDefinition(.markMiniWindowAsDone, persistedID: false, row: { env in
         CommandRow(title: "Mark mini-window as done", icon: .symbol("pip"), disabled: env.poppedOutActiveTab == nil, category: .miniWindow,
-                   keywords: "mini window mini-window close", priority: .low, fixedShortcut: env.shortcuts.displayShortcut(for: .doneMainPage))
+                   keywords: "mini window mini-window close", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .doneMainPage))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
         inv.context.closeTab(tabID, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: true)
@@ -532,7 +532,7 @@ extension Commands {
 
       CommandDefinition(.reloadMiniWindow, persistedID: false, row: { env in
         CommandRow(title: "Reload mini-window", icon: .symbol("pip"), disabled: env.poppedOutActiveTab == nil, category: .miniWindow,
-                   keywords: "mini window refresh", priority: .low, fixedShortcut: env.shortcuts.displayShortcut(for: .reloadPage))
+                   keywords: "mini window refresh", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .reloadPage))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
         inv.context.reload(tabID, ignoringCache: false)
@@ -540,7 +540,7 @@ extension Commands {
 
       CommandDefinition(.copyMiniWindowLink, persistedID: false, row: { env in
         CommandRow(title: "Copy mini-window link", icon: .symbol("pip"), disabled: env.poppedOutActiveTab == nil, category: .miniWindow,
-                   keywords: "mini window", priority: .low, fixedShortcut: env.shortcuts.displayShortcut(for: .copyLinkMainPage))
+                   keywords: "mini window", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .copyLinkMainPage))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
         inv.env.copyLink(tabID)
@@ -548,7 +548,7 @@ extension Commands {
 
       CommandDefinition(.findInMiniWindow, persistedID: false, row: { env in
         CommandRow(title: "Find in mini-window", icon: .symbol("pip"), disabled: env.poppedOutActiveTab == nil, category: .miniWindow,
-                   keywords: "mini window search lookup", priority: .low, fixedShortcut: env.shortcuts.displayShortcut(for: .findText))
+                   keywords: "mini window search lookup", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .findText))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
         inv.context.startFind(tabID)

@@ -63,8 +63,11 @@ public final class KeyEventPipeline {
     // 1. Non-app windows: ⌘W closes them; the HTML-fullscreen video window keeps the PiP shortcut.
     if case .other(let fullscreenTabID) = snapshot.window {
       if flags.contains(.command) && keyCharacter == "w" { return consumed(event, .consumeAndCloseKeyWindow) }
-      if let fullscreenTabID, let pip = env.shortcuts.displayShortcut(for: .togglePipInMainPage),
-         flags == pip.modifiers, keyCharacter == pip.key.character {
+      // Any of the command's bound keys (not only the one hints show), as their keys read on the layout.
+      if let fullscreenTabID, env.shortcuts.shortcuts(for: .togglePipInMainPage).contains(where: { bound in
+           let pip = env.shortcuts.keycap(bound)
+           return !env.shortcuts.isDisabled(bound) && flags == pip.modifiers && keyCharacter == pip.key.character
+         }) {
         context.togglePictureInPicture(fullscreenTabID)
         return consumed(event)
       }

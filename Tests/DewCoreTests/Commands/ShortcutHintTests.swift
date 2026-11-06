@@ -136,6 +136,29 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(env.rowShortcutStrings(.goBack, row: row), ["command", "["])
   }
 
+  /// A row's fixed shortcut is labelled once: under a custom table swapping W and Z, Traditional's "Mark mini-window as
+  /// done" shows ⌘Z, the key that works (Done's ⌘W, moved), not ⌘W (labelled twice).
+  func testARowsFixedShortcutIsLabelledOnce() throws {
+    let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
+    env.setMappingMode(.traditional)
+    env.shortcuts.customLayoutTables = KeyboardLayouts.parseCustom(Data(#"{"always": {"w": "z", "z": "w"}}"#.utf8))
+    env.shortcuts.rebuild()
+    XCTAssertEqual(env.shortcuts.keycaps(for: .doneMainPage), ["command", "z"])
+    let row = try XCTUnwrap(env.row(.markMiniWindowAsDone))
+    XCTAssertEqual(env.rowShortcutStrings(.markMiniWindowAsDone, row: row), ["command", "z"])
+    let newDoc = try XCTUnwrap(env.row(.newDocsCreateWorkspace))
+    XCTAssertEqual(env.rowShortcutStrings(.newDocsCreateWorkspace, row: newDoc), env.shortcuts.keycaps(for: .createWorkspace))
+    XCTAssertEqual(env.shortcuts.keycaps(for: .createWorkspace), ["command", "n"], "N isn't moved")
+  }
+
+  /// Traditional prefers a key with ⌘ / ⌥ / ⌃: Make subpage ⌥→ (Traditional's own), not the ⇧> alias.
+  func testTraditionalPrefersAModifiedKeyOverASingleKeyAlias() {
+    let store = makeStore(.traditional)
+    XCTAssertEqual(store.glyphs(for: .makeSubpage), "⌥→")
+    XCTAssertEqual(store.glyphs(for: .removeSubpage), "⌥←")
+    XCTAssertEqual(makeStore(.modern).glyphs(for: .makeSubpage), makeStore(.modern).hintShortcut(for: .makeSubpage)?.glyphDescription)
+  }
+
   /// Modern's tooltips show what the fixed table did (`TopBarShortcut`, removed), but where that table named a key the
   /// command doesn't have.
   func testModernTooltipsMatchTheOldTable() {

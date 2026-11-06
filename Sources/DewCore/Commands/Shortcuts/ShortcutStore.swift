@@ -63,20 +63,20 @@ public final class ShortcutStore {
   /// user's remaps; `nil` when it has none, or only single keys while those are off. With more than one:
   /// - a remapped command: the user's own list, in their order (Traditional: its first with ⌘ / ⌥ / ⌃, if any);
   /// - Modern: the first in the mapping's order (Dew's own keys come before the browser aliases);
-  /// - Traditional: the browser shortcut (Chrome's / the classic ones) with the fewest modifiers, the command's own or
-  ///   its active-page twin's (`DefaultShortcuts.activePageTwins`: ⌘[ for Go back, ⌘W for Done, ⌘L for Edit link),
-  ///   else the command's first.
+  /// - Traditional: the browser shortcut (Chrome's / the classic ones, with ⌘ / ⌥ / ⌃) with the fewest modifiers, the
+  ///   command's own or its active-page twin's (`DefaultShortcuts.activePageTwins`: ⌘[ for Go back, ⌘W for Done, ⌘L
+  ///   for Edit link), else the command's first with ⌘ / ⌥ / ⌃, else its first (Make subpage ⌥→, not ⇧>).
   public func hintShortcut(for id: CommandID) -> Shortcut? {
     let own = shortcuts(for: id).filter { !isDisabled($0) }
     if isRemapped(id) {
       return mappingMode == .traditional ? own.first { !$0.isSingleKey } ?? own.first : own.first
     }
     guard mappingMode == .traditional else { return own.first }
-    let browser = own.filter { DefaultShortcuts.isBrowserShortcut($0, for: id) }
+    let browser = own.filter { !$0.isSingleKey && DefaultShortcuts.isBrowserShortcut($0, for: id) }
     // `min(by:)` keeps the first of equals: mapping order breaks ties.
     if let best = browser.min(by: { $0.modifiers.flagStrings.count < $1.modifiers.flagStrings.count }) { return best }
     if let twin = DefaultShortcuts.activePageTwins[id], let shortcut = hintShortcut(for: twin) { return shortcut }
-    return own.first
+    return own.first { !$0.isSingleKey } ?? own.first
   }
 
   /// Keycap tokens of the command's hint shortcut (`displayShortcut`), `[]` when it has none: what tooltips and rows
