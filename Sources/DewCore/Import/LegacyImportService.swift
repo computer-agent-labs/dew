@@ -128,22 +128,40 @@ public struct LegacyImportService {
     let marker = snapshot.sourceStoreUUID
     let counts = try database.writer.write { db -> (Int, Int) in
       var items = 0, visits = 0
-      for tag in tags {
-        try TagRecord(id: tag.id.uuidString, name: tag.name ?? "Tag", color: tag.color ?? "quick", sortKey: Double(items)).upsert(db)
+      // In the old order (the reader's).
+      for (index, tag) in tags.enumerated() {
+        try TagRecord(id: tag.id.uuidString, name: tag.name ?? "Tag", color: tag.color ?? "quick", sortKey: Double(index)).upsert(db)
       }
+      let now = Date()
       for h in history {
-        var item = try HistoryItemRecord.filter(Column("url") == h.url).fetchOne(db)
+        let stored = try HistoryItemRecord.filter(Column("url") == h.url).fetchOne(db)
+        var item = stored
           ?? HistoryItemRecord(id: nil, url: h.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
+        // The visits to bring: a time a corrupt store can't have is left out, and so is a visit already here (the same
+        // history brought before under another marker: the cloud session after the local store or the other way round,
+        // a store without its metadata, `force`).
+        var known = Set<String>()
+        if let id = stored?.id {
+          let rows = try Row.fetchCursor(db, sql: "SELECT visitedAt FROM historyVisit WHERE itemId = ?", arguments: [id])
+          while let row = try rows.next() { known.insert(BrowserImportApplier.visitKey(h.url, stored: row["visitedAt"])) }
+        }
+        let timed = h.visits.map { (visit: $0, time: $0.time ?? h.lastVisitTime ?? now) }
+          .filter { BrowserImportApplier.isPlausibleVisitDate($0.time, now: now) }
+        let fresh = timed.filter { !known.contains(BrowserImportApplier.visitKey(h.url, $0.time)) }
+        // The counts come with the visits: an item seen before adds only the new visits' share of them, and nothing when
+        // it brings no visits (the store's visits unreadable): its counts can't be told apart from the ones already here.
+        let share = stored == nil ? 1 : (h.visits.isEmpty ? 0 : Double(fresh.count) / Double(h.visits.count))
         item.overriddenTitle = item.overriddenTitle ?? h.overriddenTitle
         item.faviconURL = item.faviconURL ?? h.faviconURL
         item.title = item.title ?? h.visits.last(where: { $0.title?.isEmpty == false })?.title
-        item.visitCountScore += h.visitCountScore
-        item.visitCount += h.visitCount
-        item.lastVisitAt = max(item.lastVisitAt ?? .distantPast, h.lastVisitTime ?? .distantPast)
+        item.visitCountScore += h.visitCountScore * share
+        item.visitCount += Int((Double(h.visitCount) * share).rounded())
+        let lastVisit = h.lastVisitTime.flatMap { BrowserImportApplier.isPlausibleVisitDate($0, now: now) ? $0 : nil }
+        if let lastVisit { item.lastVisitAt = max(item.lastVisitAt ?? .distantPast, lastVisit) }
         try item.save(db)
         items += 1
-        for v in h.visits {
-          var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: v.time ?? h.lastVisitTime ?? Date(), title: v.title, score: v.score,
+        for v in fresh {
+          var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: v.time, title: v.visit.title, score: v.visit.score,
                                          workspaceId: nil, tabId: nil)
           try visit.insert(db)
           visits += 1

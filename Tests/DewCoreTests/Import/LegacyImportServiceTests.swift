@@ -65,6 +65,72 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(library.allTabs.count, 3)
   }
 
+  /// The same history brought again under another marker (the cloud session after the local store, a store without its
+  /// metadata) adds no visits and no counts; a newer copy with one more visit adds that one and its share of the counts.
+  func testHistoryBroughtAgainUnderAnotherMarkerIsNotDoubled() throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let service = LegacyImportService(library: library, database: db)
+    let base = Date(timeIntervalSince1970: 1_793_600_000.000_7)
+    let visits = [LegacyVisit(time: base, title: "A"), LegacyVisit(time: base.addingTimeInterval(60.000_4), title: "A")]
+    var s = snapshot()
+    s.history = [LegacyHistoryItem(id: UUID(), url: "https://a.com", overriddenTitle: nil, faviconURL: nil, visitCountScore: 200,
+                                   visitCount: 2, lastVisitTime: visits[1].time, visits: visits, tagIDs: [])]
+    try service.apply(s)
+    s.sourceStoreUUID = "sigmaos-cloud:1"
+    let again = try service.apply(s)
+    XCTAssertFalse(again.alreadyImported)
+    XCTAssertEqual(again.visits, 0, "every visit was already here")
+    var item = try db.writer.read { db in try HistoryItemRecord.fetchOne(db) }
+    XCTAssertEqual(item?.visitCount, 2)
+    XCTAssertEqual(item?.visitCountScore, 200)
+    XCTAssertEqual(try db.writer.read { db in try HistoryVisitRecord.fetchCount(db) }, 2)
+
+    let newer = base.addingTimeInterval(120)
+    s.history[0].visits.append(LegacyVisit(time: newer, title: "A"))
+    s.history[0].visitCount = 3
+    s.history[0].visitCountScore = 300
+    s.history[0].lastVisitTime = newer
+    s.sourceStoreUUID = "sigmaos-cloud:2"
+    XCTAssertEqual(try service.apply(s).visits, 1, "only the new visit")
+    item = try db.writer.read { db in try HistoryItemRecord.fetchOne(db) }
+    XCTAssertEqual(item?.visitCount, 3)
+    XCTAssertEqual(item?.visitCountScore, 300)
+    XCTAssertEqual(item?.lastVisitAt?.timeIntervalSince1970 ?? 0, newer.timeIntervalSince1970, accuracy: 0.001)
+  }
+
+  /// An item with counts but no visits (the store's visits unreadable) brought again under another marker adds none of
+  /// its counts again.
+  func testCountsWithoutVisitsBroughtAgainAreNotDoubled() throws {
+    let db = try AppDatabase.inMemory()
+    let service = LegacyImportService(library: BrowserLibrary(), database: db)
+    var s = snapshot()
+    s.history = [LegacyHistoryItem(id: UUID(), url: "https://a.com", overriddenTitle: nil, faviconURL: nil, visitCountScore: 200,
+                                   visitCount: 4, lastVisitTime: Date(timeIntervalSince1970: 1_793_600_000), visits: [], tagIDs: [])]
+    try service.apply(s)
+    s.sourceStoreUUID = "sigmaos-cloud:1"
+    XCTAssertFalse(try service.apply(s).alreadyImported)
+    let item = try db.writer.read { db in try HistoryItemRecord.fetchOne(db) }
+    XCTAssertEqual(item?.visitCount, 4)
+    XCTAssertEqual(item?.visitCountScore, 200)
+  }
+
+  /// An item with no visits keeps no last-visit date (not year 1), and tags keep their order.
+  func testNoVisitItemsAndTagOrder() throws {
+    let db = try AppDatabase.inMemory()
+    var s = snapshot()
+    let tags = [LegacyTag(id: UUID(), name: "Read", color: "red"), LegacyTag(id: UUID(), name: "Work", color: "blue"),
+                LegacyTag(id: UUID(), name: "Later", color: "green")]
+    s.tags = tags
+    s.history = [LegacyHistoryItem(id: UUID(), url: "https://bookmark.com", overriddenTitle: "Saved", faviconURL: nil, visitCountScore: 0,
+                                   visitCount: 0, lastVisitTime: nil, visits: [], tagIDs: [tags[1].id])]
+    try LegacyImportService(library: BrowserLibrary(), database: db).apply(s)
+    let item = try XCTUnwrap(try db.writer.read { db in try HistoryItemRecord.fetchOne(db) })
+    XCTAssertNil(item.lastVisitAt)
+    let order = try db.writer.read { db in try TagRecord.order(Column("sortKey")).fetchAll(db).map(\.name) }
+    XCTAssertEqual(order, ["Read", "Work", "Later"])
+  }
+
   /// The old default row (Preferences › External links: "Preview links in mini-window", "Preferred workspace";
   /// Websites › Default) comes over — its set settings replace the base defaults, unset ones keep them — unless the
   /// default row was already changed here.
