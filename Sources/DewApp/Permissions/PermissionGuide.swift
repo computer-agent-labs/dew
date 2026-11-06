@@ -258,7 +258,7 @@ final class PermissionGuide {
   /// After a "Quit & Reopen" the guide asked for: says the permission is on now, and what to do on the site.
   func noteAfterRelaunch(toast: (ToastRequest) -> Void) {
     guard let resume = PermissionResume.take(from: defaults), resume.permission == .screenRecording,
-          CGPreflightScreenCaptureAccess() else { return }
+          SystemPermission.screenRecording.status() == .granted else { return }
     toast(ToastRequest(id: "permissionGuide.resumed",
                        title: resume.site.map { "You can share your screen on \($0) now" } ?? "You can share your screen now",
                        subtitle: "If macOS asks again, click Allow.", icon: "rectangle.inset.filled.badge.record", sentiment: .positive))

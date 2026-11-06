@@ -242,6 +242,7 @@ struct NudgingArrow: View {
       .foregroundStyle(.white)
       .frame(width: 22, height: 22)
       .background(Circle().fill(accent))
+      .accessibilityHidden(true)  // the line beside it says what to do
       .offset(y: up ? (pointsDown ? 3 : -3) : 0)
       .task {
         guard !reduceMotion else { return }
@@ -281,6 +282,7 @@ struct SuccessBadge: View {
         .foregroundStyle(.white)
         .frame(width: size, height: size)
         .background(Circle().fill(accent))
+        .accessibilityHidden(true)
         .scaleEffect(shown || reduceMotion ? 1 : 0.3)
         .opacity(shown ? 1 : 0)
     }
@@ -355,6 +357,7 @@ private struct DewRow: View {
         Image(systemName: "line.3.horizontal")
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(.tertiary)
+          .accessibilityHidden(true)
       }
     }
     .padding(.horizontal, 12)
