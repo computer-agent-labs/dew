@@ -140,9 +140,14 @@ struct ModalSearchList<SettingsView: View>: View {
     taskComplete = option
     text = option.title
     let delay = celebratingCompletion ? (env?.timing.modalCelebrateDelay ?? 0.5) : (env?.timing.modalChooseDelay ?? 0.3)
+    let modalID = env?.modals.modalID
     Task { @MainActor in
       try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-      env?.modals.dismiss()
+      // Closed meanwhile (Esc, a click out) or replaced (⌘K): the choice is dropped, and the modal up now stays.
+      if let env {
+        guard env.modals.modalID == modalID else { return }
+        env.modals.dismiss()
+      }
       option.action()
     }
   }

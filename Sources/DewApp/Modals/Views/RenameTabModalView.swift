@@ -28,9 +28,11 @@ struct RenameTabModalView: View {
     guard !taskComplete, let env else { return }
     env.context.renameTab(tabID, title: text.trimmingCharacters(in: .whitespaces))
     taskComplete = true
+    let modalID = env.modals.modalID
     Task { @MainActor in
       try? await Task.sleep(nanoseconds: 500_000_000)
-      env.modals.dismiss()
+      // Another modal opened meanwhile (⌘K) stays up.
+      if env.modals.modalID == modalID { env.modals.dismiss() }
     }
   }
 

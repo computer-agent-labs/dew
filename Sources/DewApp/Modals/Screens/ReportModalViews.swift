@@ -188,11 +188,13 @@ struct ReportSheetView: View {
     error = nil
     let env = self.env
     let fromNote = request.fromCrashNote
+    let modalID = env?.modals.modalID
     Task {
       do {
         let report = try await backend.reports.send(submission)
         if fromNote { (env?.context as? AppState)?.crashNoteReported() }
-        env?.modals.dismiss()
+        // Sent: the sheet closes, unless the person has gone on to another modal meanwhile.
+        if env?.modals.modalID == modalID { env?.modals.dismiss() }
         backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.reference)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
       } catch {
         sending = false
