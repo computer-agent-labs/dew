@@ -91,6 +91,7 @@ struct PopupActionBar: View {
     }
     .buttonStyle(TopBarButtonStyle())
     .help(help)
+    .accessibilityLabel(help)
     .accessibilityIdentifier(id)
   }
 }
