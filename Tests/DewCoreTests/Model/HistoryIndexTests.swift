@@ -67,6 +67,23 @@ final class HistoryIndexTests: XCTestCase {
     XCTAssertEqual(index.entries.count, 1, "queued visit folded into the loaded snapshot, not duplicated")
   }
 
+  /// A visit recorded before the first load is in the snapshot already: its score counts once, in the workspace's Top
+  /// Hits too. One recorded after the snapshot was read still counts.
+  func testQueuedVisitAlreadyInSnapshotCountsOnce() async throws {
+    let (store, _) = try makeStore()
+    let ws = UUID(), tab = UUID()
+    let url = URL(string: "https://q.com")!
+    let index = HistoryIndex()
+    let first = try await store.recordVisit(.init(url: url, title: "Q", workspaceId: ws, tabId: tab))!
+    index.noteVisit(first, tabID: tab)
+    let snapshot = try await store.indexSnapshot()
+    let later = try await store.recordVisit(.init(url: url, title: "Q", workspaceId: ws, tabId: tab))!
+    index.noteVisit(later, tabID: tab)
+    index.apply(snapshot)
+    XCTAssertEqual(index.workspaceTopHits(ws).first?.visitScore, 200, "first counted once (snapshot), later once (queued)")
+    XCTAssertEqual(index.entries.first?.visitScore, 200)
+  }
+
   func testRecentVisitsNewestFirst() async throws {
     let (store, db) = try makeStore()
     try await store.recordVisit(.init(url: URL(string: "https://a.com")!, title: "A", visitTime: Date(timeIntervalSince1970: 1)))

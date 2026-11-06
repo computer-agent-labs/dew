@@ -8,6 +8,8 @@ public struct HistoryIndexSnapshot: Sendable {
   public var itemIDs: [Int64]
   /// Summed visit score per workspace and item (+ latest visit).
   public var workspaceScores: [UUID: [Int64: WorkspaceScore]]
+  /// The newest visit it counts (nil: none): visits recorded before the index loaded and already in it aren't counted again.
+  public var lastVisitID: Int64? = nil
 
   public struct WorkspaceScore: Sendable, Equatable {
     public var score: Double
@@ -55,7 +57,8 @@ public final class HistoryIndex {
     isLoaded = true
     let queued = pending
     pending = []
-    for (result, tabID) in queued { noteVisit(result, tabID: tabID) }
+    // Only those the snapshot doesn't have: the others are in its scores already.
+    for (result, tabID) in queued where !Self.isCounted(result.visit.id, through: snapshot.lastVisitID) { noteVisit(result, tabID: tabID) }
     didChange?()
   }
 
@@ -99,6 +102,11 @@ public final class HistoryIndex {
       workspaceScores[ws] = scores
     }
     didChange?()
+  }
+
+  static func isCounted(_ visitID: Int64?, through lastVisitID: Int64?) -> Bool {
+    guard let visitID, let lastVisitID else { return false }
+    return visitID <= lastVisitID
   }
 
   static func insertionIndex(in entries: [HistoryEntry], score: Double) -> Int {
@@ -182,7 +190,8 @@ extension HistoryStore {
                                     linkedTabIDs: linked[id] ?? []))
         itemIDs.append(id)
       }
-      return HistoryIndexSnapshot(entries: entries, itemIDs: itemIDs, workspaceScores: workspaceScores)
+      let lastVisitID = try Int64.fetchOne(db, sql: "SELECT MAX(id) FROM historyVisit")
+      return HistoryIndexSnapshot(entries: entries, itemIDs: itemIDs, workspaceScores: workspaceScores, lastVisitID: lastVisitID)
     }
   }
 
