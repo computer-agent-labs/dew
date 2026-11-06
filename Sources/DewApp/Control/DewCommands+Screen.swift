@@ -243,6 +243,7 @@ extension DewCommands {
     }
     let point = NSPoint(x: x, y: window.frame.height - y)
     try await requireAgentAccess(at: point, in: window)
+    try await requireAgentAccessForCommandBarScript()
     await WindowInput.move(to: point, in: window, via: .send)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
@@ -399,6 +400,13 @@ extension DewCommands {
 
   private func uiKeys(_ shortcuts: [Shortcut], in window: NSWindow) async throws {
     for shortcut in shortcuts {
+      // What Return opens is the bar's text now: earlier keys of this run may have made it a script.
+      if shortcut.key == .return {
+        try await requireAgentAccessForCommandBarScript()
+        try requireNoAgentQuestion()
+        try requireNoPermissionQuestion(in: window)
+        try requireNoPause()
+      }
       // A field's own keys (Return, Esc, arrows, Tab) as the field's commands: they work with Dew in the background,
       // where key events only reach the key window.
       if shortcut.modifiers.isEmpty, let field = window.firstResponder as? NSTextView, let command = Self.textCommands[shortcut.key] {

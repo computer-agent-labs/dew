@@ -201,6 +201,11 @@ public final class LazySearchModel {
     targetTabID ?? (side ? env.context.secondaryTabID : env.context.primaryTabID)
   }
 
+  /// The pages an address opened here could replace: what `dew` asks about before a `javascript:` one runs.
+  public var replaceablePageIDs: [UUID] {
+    opensInMiniWindow ? [] : [replacedTabID(side: false), replacedTabID(side: true)].compactMap { $0 }
+  }
+
   public var selectedOption: LazySearchOption? { flatOptions[safe: highlightedIndex] }
   public func sectionTitle(ofOptionAt index: Int) -> String { flatSectionTitles[safe: index] ?? "" }
 

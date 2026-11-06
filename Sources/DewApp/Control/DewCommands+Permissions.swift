@@ -192,6 +192,18 @@ extension DewCommands {
     return app.allWindows.first { delegate?.services?.windows.controller(of: $0)?.window === window }
   }
 
+  /// The command bar opens a `javascript:` address in the page it edits (or the main or side page), where it runs: a
+  /// click, and each Return, with that text in the bar at that moment asks about those pages' sites, as
+  /// `dew navigate javascript:` does. A page Dew can't find is refused, not let through.
+  func requireAgentAccessForCommandBarScript() async throws {
+    guard isAsking, let app = try? app, let bar = app.commandSystem?.currentLazySearchModel,
+          bar.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("javascript:") else { return }
+    for id in bar.replaceablePageIDs {
+      guard let page = app.tab(id) else { throw Failure("Dew can't tell which page the command bar's javascript: address would run in, so it wasn't sent") }
+      try await requireAgentAccess(to: page)
+    }
+  }
+
   /// While Dew asks the person about an agent, nothing from `dew` may drive Dew's own UI, where it could answer.
   func requireNoAgentQuestion() throws {
     if delegate?.agentPermissions?.hasOpenQuestion == true { throw agentQuestionIsOpen() }
