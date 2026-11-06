@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// `.importView(.passwords)`: "Import your passwords into Dew!" with export instructions
 /// for Chrome / Safari (the Passwords app, which also holds SigmaOS's logins) / other, "Select file" → open panel →
-/// "Importing N credentials to Dew" → "Successfull import!" + offer to delete the CSV.
+/// "Importing N passwords to Dew" → "Passwords imported" + offer to delete the CSV.
 struct ImportPasswordsView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -136,7 +136,7 @@ struct ImportPasswordsView: View {
             return
           }
           env.modals.present(.sensitiveOperation(SensitiveOperation(
-            title: "Successfull import!",
+            title: "Passwords imported",
             message: "Imported \(Self.passwordCount(result.saved)).\n\nWould you like to remove this file [\(url.lastPathComponent)]?",
             icon: .symbol("key.icloud"),
             buttons: [
