@@ -639,7 +639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func startCommandLineControl(services: AppServices) {
     let commands = DewCommands(appDelegate: self)
     let table = LiveProcessTable()
-    let store = AgentGrantStore(file: options.resolvedUserDataDirectory.appendingPathComponent("agent-grants.json"),
+    let store = AgentGrantStore(file: options.resolvedUserDataDirectory.appendingPathComponent(AgentGrantStore.fileName),
                                 isAlive: { $0.isAlive(in: table) })
     AgentGrantStore.current = store
     // The real app always asks. Dev copies don't, nor do test runs in a profile of their own (the suites' `dew` runs),

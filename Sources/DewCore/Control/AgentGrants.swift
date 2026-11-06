@@ -152,6 +152,8 @@ public enum AgentAccess: Equatable, Sendable {
 @MainActor
 @Observable
 public final class AgentGrantStore {
+  /// Its file, in the data root (the Mac's: `AccountDataFolders.machineItems`).
+  public nonisolated static let fileName = "agent-grants.json"
   /// The app's store, for Settings (`AppDelegate.startCommandLineControl` sets it).
   public static var current: AgentGrantStore?
 

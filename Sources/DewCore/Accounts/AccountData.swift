@@ -43,9 +43,18 @@ public struct AccountDataFolders: Sendable {
   /// their own writes there (a downgrade), and it's no account's to open.
   public static let leftOverDirectoryName = "Left over"
   /// What stays in the root: the Mac's, not an account's. Everything else there is data from before accounts had their
-  /// own, moved into a folder at the first launch that divides it (`prepare`).
-  public static let machineItems: Set<String> = [directoryName, leftOverDirectoryName, "Dew.lock", "dew-account.token",
-                                                 settingsFileName, ".DS_Store"]
+  /// own, moved into a folder at the first launch that divides it (`prepare`), and after that put aside in `Left over/`
+  /// at every launch. So anything Dew keeps in the root itself must be listed here.
+  /// - The profile lock, the session token (automated runs and dev copies) and the Mac's settings (`--settings-in-profile`).
+  /// - `dew` command line control, which is the Mac's whoever is signed in: the answers given to agents
+  ///   (`agent-grants.json`), the copy of Dew's agent skill (`agent-skills/`), what `dew connect` replaced in agents'
+  ///   settings (`agent-backups/`), the commands' catalogue for `dew mcp` while Dew is closed (`dew-catalogue.json`) and
+  ///   the socket (`dew.sock`). Unlisted, every launch swept them into `Left over/`, and "Always allow" answers were gone
+  ///   at each relaunch.
+  public static let machineItems: Set<String> = [directoryName, leftOverDirectoryName, ProfileLock.fileName, "dew-account.token",
+                                                 settingsFileName, ".DS_Store", AgentGrantStore.fileName,
+                                                 DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder,
+                                                 DewWire.catalogueFileName, DewWire.socketName]
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "accounts")
 
   public init(root: URL) {

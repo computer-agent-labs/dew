@@ -26,6 +26,9 @@ public enum DewAgentGuide {
   /// The skill's one copy for `dew connect`'s links: `<profile>/agent-skills/dew`, which the app rewrites at each launch, so
   /// every linked agent reads what the running Dew can do. In the profile, so a dev instance never rewrites the person's.
   public static let skillCopyFolder = "agent-skills"
+  /// Where `dew connect` keeps the agents' settings files and skills it replaced (`DewConnect.Dew.backups`), in the
+  /// profile too.
+  public static let agentBackupsFolder = "agent-backups"
 
   public static func skillCopy(in profile: URL) -> URL {
     profile.appendingPathComponent("\(skillCopyFolder)/dew", isDirectory: true)

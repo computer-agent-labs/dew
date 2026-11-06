@@ -87,7 +87,7 @@ public enum DewConnect {
     public var backups: URL
 
     public init(tool: URL, app: URL, profile: URL?, isProduction: Bool, skill: URL, skillText: String, toolCount: Int, backups: URL? = nil) {
-      self.backups = backups ?? skill.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("agent-backups", isDirectory: true)
+      self.backups = backups ?? skill.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(DewAgentGuide.agentBackupsFolder, isDirectory: true)
       self.tool = tool
       self.app = app
       self.profile = profile

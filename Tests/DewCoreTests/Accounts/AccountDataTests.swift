@@ -66,6 +66,39 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(folders.loadRegistry()?.folders.count, 1)
   }
 
+  /// `dew` command line control keeps its files in the root, the Mac's whoever is signed in: neither the first division
+  /// nor a later launch's sweep takes them (put in `Left over/`, the agents' "Always allow" answers would go with
+  /// them). Anything else the root gets is still put aside.
+  func testTheCommandLineControlsFilesStayInTheRoot() throws {
+    try writeLegacyProfile()
+    let control = [AgentGrantStore.fileName, DewWire.catalogueFileName, DewWire.socketName]
+    for name in control { try write(name, "kept") }
+    try write("\(DewAgentGuide.skillCopyFolder)/dew/SKILL.md", "kept")
+    try write("\(DewAgentGuide.agentBackupsFolder)/claude_desktop_config.json-ab12cd34/1.json", "kept")
+    let data = try launch(nil)
+    XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library", "the account's data moved")
+    for name in control {
+      XCTAssertEqual(read(name, in: root), "kept", "\(name) stays in the root at the first division")
+      XCTAssertNil(read(name, in: data.folder), "and isn't the account's")
+    }
+    // Later launches: the files Dew writes there again stay; a stray item goes to `Left over/`.
+    try write(AgentGrantStore.fileName, "always allow")
+    try write("stray.txt")
+    _ = try launch(nil)
+    _ = try launch(nil)
+    XCTAssertEqual(read(AgentGrantStore.fileName, in: root), "always allow")
+    XCTAssertEqual(read(DewWire.catalogueFileName, in: root), "kept")
+    XCTAssertEqual(read(DewWire.socketName, in: root), "kept")
+    XCTAssertEqual(read("\(DewAgentGuide.skillCopyFolder)/dew/SKILL.md", in: root), "kept")
+    XCTAssertEqual(read("\(DewAgentGuide.agentBackupsFolder)/claude_desktop_config.json-ab12cd34/1.json", in: root), "kept",
+                   "dew connect's backups stay where its message says they are")
+    XCTAssertNil(read("stray.txt", in: root), "anything else is still put aside")
+    let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent(AccountDataFolders.leftOverDirectoryName),
+                                           includingPropertiesForKeys: nil)
+    XCTAssertEqual(aside.count, 1, "one Left over folder, for the stray item only")
+    XCTAssertEqual(try fm.contentsOfDirectory(atPath: aside[0].path), ["stray.txt"])
+  }
+
   func testDataFromBeforeAccountsMovesIntoAFolderAndTheMacsFilesStay() throws {
     try writeLegacyProfile()
     let data = try launch(nil, settings: ["preferredColorScheme": "dark", "dewAgentModel": "default"])
