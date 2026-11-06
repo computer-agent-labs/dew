@@ -234,3 +234,10 @@ public enum SearchTerms {
     return encoded.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
   }
 }
+
+public extension Array where Element == BrowserTab {
+  /// These pages less those whose parent is among them: a sub-page goes with its parent, and only once. A sub-page whose
+  /// parent isn't among them stays, so it's acted on alone. Acting on each in turn (moving one to the split screen sets its
+  /// parent to nil) then leaves no sub-page detached, whatever order the selection lists them in.
+  @MainActor var selectionRoots: [BrowserTab] { filter { t in t.parent.map { !contains($0) } ?? true } }
+}

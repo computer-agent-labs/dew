@@ -261,6 +261,19 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(parentOf("b1"), "b")
   }
 
+  /// A page's menu acts on `selectionRoots`: a selection listing a sub-page before its parent (an upward ⇧-click range
+  /// gives [x, p1, p]) sends the page to the split screen with its sub-page still under it.
+  func testSelectionRootsKeepASubpageListedBeforeItsParent() {
+    let p = tab("p"); let p1 = tab("p1", parent: p); let x = tab("x"); let q = tab("q"); let q1 = tab("q1", parent: q)
+    let roots = [x, p1, p, q1].selectionRoots
+    XCTAssertEqual(roots.map(\.title), ["x", "p", "q1"], "a sub-page goes with its selected parent; one whose parent isn't selected stays")
+    for t in roots where !t.displayInSideView { actions.toggleTabInSideView(t) }
+    XCTAssertTrue(p1.parent === p, "the sub-page stays under its page")
+    XCTAssertTrue(p1.displayInSideView, "and goes to the split screen with it")
+    XCTAssertTrue(q1.displayInSideView && q1.parent == nil, "a sub-page selected alone goes on its own")
+    XCTAssertFalse(q.displayInSideView)
+  }
+
   func testDropNextToSideTabMovesToSideArea() {
     let a = tab("a"); let b = tab("b"); let s1 = tab("s1"); s1.displayInSideView = true
     actions.setPrimary(a, in: ws)
