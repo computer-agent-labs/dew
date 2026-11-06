@@ -221,6 +221,21 @@ extension UISuites {
       ctx.expectEqual(privateShorts, "\"block\"", "Shorts show on the incognito page")
       let privateWorld = (try? await PageTweakRuntime.evaluate(pb, PageTweakScript.report)) as? [String: Any]
       ctx.expect(privateWorld?.isEmpty ?? true, "no tweak plan reached its world")
+      // Its site menu says so, without the account's tweaks and their switches.
+      let privateMenu = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 350, height: 640), styleMask: [.borderless], backing: .buffered,
+                                 defer: false)
+      ctx.env.registerOwnWindow(privateMenu)
+      ctx.onCleanup { privateMenu.orderOut(nil) }
+      let privateTab = try ctx.unwrap(library.tab(withID: privatePage), "the incognito page")
+      privateMenu.contentView = NSHostingView(rootView: commands.sitePreferencesPopover(host: url.host(), privateProfile: app.privateProfile(of: privateTab),
+                                                                                        pageURL: url, tabID: privatePage)
+        .environment(app.palette).background(Color(nsColor: .windowBackgroundColor)))
+      privateMenu.orderFront(nil)
+      try await ctx.waitUntil("the incognito page's site menu says tweaks are off", timeout: 5) {
+        E2EViewFrames.frame("sitePreferences.tweaks.incognito", in: privateMenu) != nil
+      }
+      ctx.expect(E2EViewFrames.frame("sitePreferences.tweak.\(shorts.id.uuidString)", in: privateMenu) == nil, "no tweak switches there")
+      privateMenu.orderOut(nil)
     }
 
     // Hide This, pointing at what to hide on a page (the agents' picker): their tests.

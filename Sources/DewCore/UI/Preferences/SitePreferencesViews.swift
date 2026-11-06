@@ -217,6 +217,19 @@ public struct SitePreferencesView: View {
   /// The site's page tweaks: "2 tweaks on youtube.com", each with its switch and, once it
   /// found nothing on a page here, "Stopped working"; then "Hide something…", pointing at the page.
   @ViewBuilder private func tweaksSection(library: BrowserLibrary, host: String, tabID: UUID) -> some View {
+    if editor.isPrivate {
+      // None runs on a private page, and Hide This isn't for one: the account's tweaks aren't listed with switches here.
+      sectionTitle("Tweaks")
+      Text("Tweaks are off in incognito").font(SettingsMetrics.titleFont).foregroundColor(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("sitePreferences.tweaks.incognito")
+        .e2eFrame("sitePreferences.tweaks.incognito")
+    } else {
+      siteTweaks(library: library, host: host, tabID: tabID)
+    }
+  }
+
+  @ViewBuilder private func siteTweaks(library: BrowserLibrary, host: String, tabID: UUID) -> some View {
     let tweaks = library.pageTweaks(forHost: host)
     let site = TweakCheck.site(host) ?? host
     sectionTitle(tweaks.isEmpty ? "Tweaks" : "\(tweaks.count) \("tweak".pluralize(count: tweaks.count)) on \(site)")
