@@ -12,17 +12,7 @@ struct ModalActionButtonView: View {
   var afterAction: (() -> Void)?
   @State private var hovering = false
 
-  private var triggerShortcuts: [String] {
-    guard button.shortcutEnabled else { return [] }
-    if button.keyboardShortcuts.isEmpty {
-      switch button.style {
-      case .mainAction: return ["return"]
-      case .cancelAction: return ["esc"]
-      default: return []
-      }
-    }
-    return button.keyboardShortcuts
-  }
+  private var triggerShortcuts: [String] { button.triggerShortcuts }
 
   @ViewBuilder private var hints: some View {
     if hovering || [.mainAction, .cancelAction].contains(button.style), !triggerShortcuts.isEmpty {
@@ -57,10 +47,39 @@ struct ModalActionButtonView: View {
     .buttonStyle(ActionButtonStyle(self.button.style))
     .cmdHover { hovering = $0 }
 
-    if self.button.shortcutEnabled {
-      button.keyboardShortcut(self.button.style == .cancelAction ? .cancelAction : .defaultAction)
+    // Only the keys the hint shows press it: before, every button but Cancel took ⏎, so ⏎ deleted archived workspaces
+    // for good (no hint on the red button), picked between two buttons, and pressed "Mark subpages as done" (⌥D).
+    if let shortcut = Self.keyboardShortcut(for: triggerShortcuts) {
+      button.keyboardShortcut(shortcut)
     } else {
       button
     }
+  }
+
+  /// Keycap tokens (`["return"]`, `["option", "D"]`) as a SwiftUI shortcut; nil when they name no single key.
+  static func keyboardShortcut(for tokens: [String]) -> KeyboardShortcut? {
+    var modifiers: EventModifiers = []
+    var key: KeyEquivalent?
+    for token in tokens {
+      switch token.lowercased() {
+      case "command": modifiers.insert(.command)
+      case "option": modifiers.insert(.option)
+      case "control": modifiers.insert(.control)
+      case "shift": modifiers.insert(.shift)
+      case "return": key = .return
+      case "esc", "escape": key = .escape
+      case "space": key = .space
+      case "arrow.up", "↑": key = .upArrow
+      case "arrow.down", "↓": key = .downArrow
+      case "arrow.left", "←": key = .leftArrow
+      case "arrow.right", "→": key = .rightArrow
+      case let other where other.count == 1: key = KeyEquivalent(Character(other))
+      default: return nil
+      }
+    }
+    guard let key else { return nil }
+    if modifiers.isEmpty, key == .return { return .defaultAction }
+    if modifiers.isEmpty, key == .escape { return .cancelAction }
+    return KeyboardShortcut(key, modifiers: modifiers)
   }
 }

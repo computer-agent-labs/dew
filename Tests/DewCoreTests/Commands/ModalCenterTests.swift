@@ -21,6 +21,20 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertFalse(env.modals.isPresented)
   }
 
+  func testOnlyTheMainAndCancelButtonsTakeReturnAndEsc() {
+    func keys(_ style: ModalButton.Style, _ shortcuts: [String] = [], enabled: Bool = true) -> [String] {
+      ModalButton(title: "", keyboardShortcuts: shortcuts, style: style, shortcutEnabled: enabled) {}.triggerShortcuts
+    }
+    XCTAssertEqual(keys(.mainAction), ["return"])
+    XCTAssertEqual(keys(.cancelAction), ["esc"])
+    // Delete workspace for good, "Add to all workspaces" beside "Only add to …": no ⏎.
+    XCTAssertEqual(keys(.mildDanger), [])
+    XCTAssertEqual(keys(.secondaryAction), [])
+    // "Mark 2 subpages as done" shows ⌥D, so ⌥D presses it, not ⏎.
+    XCTAssertEqual(keys(.secondaryAction, ["option", "D"]), ["option", "D"])
+    XCTAssertEqual(keys(.mainAction, enabled: false), [])
+  }
+
   func testSensitiveOperationButtonsAreWrappedLikeBefore() {
     var ran: [String] = []
     let operation = SensitiveOperation(title: nil, message: "m", icon: nil,

@@ -41,6 +41,18 @@ public struct ModalButton: Identifiable {
     copy.action = { original(); injected() }
     return copy
   }
+
+  /// The keys that press this button, as keycap tokens (what its hint shows): its own `keyboardShortcuts`, else ⏎ for
+  /// the main action and ⎋ for cancel. Other buttons have none: ⏎ never presses a danger or secondary button.
+  public var triggerShortcuts: [String] {
+    guard shortcutEnabled else { return [] }
+    guard keyboardShortcuts.isEmpty else { return keyboardShortcuts }
+    switch style {
+    case .mainAction: return ["return"]
+    case .cancelAction: return ["esc"]
+    default: return []
+    }
+  }
 }
 
 /// Content of a `modalAlert` (equality by title).
