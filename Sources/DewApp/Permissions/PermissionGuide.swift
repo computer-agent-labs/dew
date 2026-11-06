@@ -94,6 +94,8 @@ final class PermissionGuide {
   @ObservationIgnored private var appearanceObserver: NSObjectProtocol?
   /// The window the user was in, brought back with the grant.
   @ObservationIgnored private weak var returnWindow: NSWindow?
+  /// The last request was granted and left System Settings in front for the next one (`returnsToDew` off).
+  @ObservationIgnored private var handsOnWindow = false
   @ObservationIgnored private var lastSettingsFrame: NSRect?
   @ObservationIgnored private var missingSince: Date?
   @ObservationIgnored private var session = 0
@@ -133,7 +135,10 @@ final class PermissionGuide {
     isDocked = false
     lastSettingsFrame = nil
     missingSince = nil
-    returnWindow = NSApp.keyWindow ?? NSApp.mainWindow
+    // The microphone's step after the camera's comes with System Settings in front (no key or main window in Dew): it
+    // brings back the window the camera's was asked from.
+    returnWindow = NSApp.keyWindow ?? NSApp.mainWindow ?? (handsOnWindow ? returnWindow : nil)
+    handsOnWindow = false
     // The strip shows with System Settings' window; until then Dew says it's opening (not when its window is up
     // already: the strip comes at once, and the toast would only flash).
     saysOpening = SystemSettingsWindow.frame() == nil
@@ -362,6 +367,7 @@ final class PermissionGuide {
     guard let request else { return }
     stop()
     self.request = nil
+    handsOnWindow = !request.returnsToDew
     if bringBack { self.bringBack() }
     request.onGranted()
   }
