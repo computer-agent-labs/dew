@@ -253,7 +253,10 @@ struct PinnedExtensionsSettingsSection: View {
     let active = system.model.activeExtensions(in: workspaceID).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     VStack(alignment: .leading, spacing: 8) {
       Text("Pinned Extensions").font(.headline).fontWeight(.medium)
-      Text(active.isEmpty ? "You have no extensions installed." : "Select an extension to pin to this workspace:")
+      // Installed but none on here: not "none installed".
+      Text(active.isEmpty
+           ? (system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace.")
+           : "Select an extension to pin to this workspace:")
         .foregroundColor(.secondary)
       ScrollView {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 29), spacing: 4)], alignment: .leading, spacing: 4) {
