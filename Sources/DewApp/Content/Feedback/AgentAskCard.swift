@@ -17,6 +17,9 @@ struct AgentAskCard: View {
   var url: URL?
   /// A path on the Mac to show in full under the text (a folder Dew Agent asks to read).
   var path: String?
+  /// Options to pick from (`ask_person`'s): chips, one press answers with it. The reply field stays for anything else.
+  var options: [String] = []
+  var onOption: (String) -> Void = { _ in }
   /// The reply field, when the agent asked for one.
   var reply: Binding<String>?
   var replyID = "agent.question.reply"
@@ -72,10 +75,25 @@ struct AgentAskCard: View {
             .frame(maxWidth: fillsWidth ? .infinity : nil)
             .e2eFrame("agent.ask.path")
         }
+        if !options.isEmpty {
+          AskOptionFlow(spacing: 6) {
+            ForEach(options, id: \.self) { option in
+              Button { onOption(option) } label: { Text(verbatim: option) }
+                .buttonStyle(AskOptionStyle(accent: colour, background: Color.clear))
+                .accessibilityIdentifier("agent.ask.option.\(option)")
+                .e2eFrame("agent.ask.option.\(option)")
+            }
+          }
+          .frame(width: fillsWidth ? nil : 240)
+          .frame(maxWidth: fillsWidth ? .infinity : nil)
+          .accessibilityElement(children: .contain)
+          .accessibilityLabel("Options")
+        }
         if let reply {
-          TextField("Reply (optional)", text: reply)
+          TextField(options.isEmpty ? "Reply (optional)" : "Something else (optional)", text: reply)
             .textFieldStyle(.roundedBorder)
-            .onSubmit { buttons.first { $0.role == .mainAction }?.action() }
+            // With options, Return on an empty field isn't an answer: one of them is.
+            .onSubmit { if options.isEmpty || !reply.wrappedValue.isEmpty { buttons.first { $0.role == .mainAction }?.action() } }
             .onExitCommand { buttons.first { $0.role == .cancelAction }?.action() }
             .accessibilityIdentifier(replyID)
             .e2eFrame(replyID)
@@ -112,5 +130,66 @@ struct AgentAskCard: View {
       view = current.superview
     }
     return false
+  }
+}
+
+/// The options' chips in rows, wrapping at the card's width.
+private struct AskOptionFlow: Layout {
+  var spacing: CGFloat = 6
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+    let width = rows.map { $0.width }.max() ?? 0
+    let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+    return CGSize(width: min(width, proposal.width ?? width), height: height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    var y = bounds.minY
+    for row in arrange(width: bounds.width, subviews: subviews) {
+      var x = bounds.minX
+      for index in row.items {
+        let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+        x += min(size.width, bounds.width) + spacing
+      }
+      y += row.height + spacing
+    }
+  }
+
+  private func arrange(width: CGFloat, subviews: Subviews) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
+    var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
+    var current: (items: [Int], width: CGFloat, height: CGFloat) = ([], 0, 0)
+    for index in subviews.indices {
+      let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
+      let w = min(size.width, width)
+      if !current.items.isEmpty, current.width + spacing + w > width {
+        rows.append(current)
+        current = ([], 0, 0)
+      }
+      current.width += (current.items.isEmpty ? 0 : spacing) + w
+      current.height = max(current.height, size.height)
+      current.items.append(index)
+    }
+    if !current.items.isEmpty { rows.append(current) }
+    return rows
+  }
+}
+
+/// An option's chip: its words on a rounded `background`, ringed in `accent` while pressed.
+private struct AskOptionStyle: ButtonStyle {
+  let accent: Color
+  let background: Color
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size: 12.5, weight: .medium))
+      .padding(.horizontal, 10)
+      .padding(.vertical, 7)
+      .background(background, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+        .stroke(configuration.isPressed ? accent : Color.primary.opacity(0.1), lineWidth: 1))
+      .scaleEffect(configuration.isPressed ? 0.97 : 1)
+      .contentShape(Rectangle())
   }
 }
