@@ -153,6 +153,54 @@ final class DewAccountTests: XCTestCase {
     XCTAssertTrue(b.isSignedIn)
   }
 
+  /// The name step stays up while the name saves (the welcome window's card is held only for it), and a failure is said
+  /// under the field, where it can be tried again or skipped.
+  func testANameThatCantBeSavedKeepsTheQuestion() async {
+    serve(name: "", isNew: true)
+    let a = account()
+    var settled = 0
+    a.onSignInSettled = { settled += 1 }
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    XCTAssertEqual(a.signInStep, .askForName)
+    let held = HeldCheckIn()
+    transport.set("PATCH", "/v1/me", .json(["error": ["code": "server", "message": "Down."]], status: 503))
+    transport.gate = { key in if key == "PATCH /v1/me" { await held.gate("GET /v1/me") } }
+    let save = Task { await a.continueSignIn(name: "Ann") }
+    for _ in 0..<200 where !held.isHolding { try? await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(a.signInStep, .askForName, "still the name step while it saves")
+    XCTAssertTrue(a.isSavingName)
+    held.release()
+    await save.value
+    XCTAssertEqual(a.signInStep, .askForName)
+    XCTAssertFalse(a.isSavingName)
+    XCTAssertEqual(a.nameError, "Dew is having trouble right now. Please try again in a few minutes.")
+    XCTAssertEqual(settled, 0)
+    transport.set("PATCH", "/v1/me", .json(["user": DewTestConfig.user(email: "ann@x.com", name: "Ann")]))
+    await a.continueSignIn(name: "Ann")
+    XCTAssertEqual(a.signInStep, .idle)
+    XCTAssertNil(a.nameError)
+    XCTAssertEqual(a.profile?.name, "Ann")
+    XCTAssertEqual(settled, 1)
+  }
+
+  /// A name save that failed, then a session that ended without Skip: the next account's name step starts clean.
+  func testANameErrorDoesntOutliveItsSession() async {
+    serve(name: "", isNew: true)
+    transport.set("PATCH", "/v1/me", .json(["error": ["code": "server", "message": "Down."]], status: 503))
+    let a = account()
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    await a.continueSignIn(name: "Ann")
+    XCTAssertNotNil(a.nameError)
+    a.logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false)
+    XCTAssertNil(a.nameError, "gone with the session")
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    XCTAssertEqual(a.signInStep, .askForName)
+    XCTAssertNil(a.nameError, "the next name step starts clean")
+  }
+
   func testTheSameLinkTwiceIsHandledOnce() async {
     serve()
     let a = account()

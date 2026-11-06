@@ -109,6 +109,10 @@ public final class DewAccount {
   public private(set) var isSubmittingCode = false
   /// "Send a new code" worked.
   public private(set) var codeResent = false
+  /// The name typed on "How should we call you?" is being saved (the step stays `.askForName` meanwhile).
+  public private(set) var isSavingName = false
+  /// Why the name couldn't be saved, under the name field: the step stays, so it can be tried again or skipped.
+  public private(set) var nameError: String?
   /// Today's Dew Agent use (from the check-in).
   public private(set) var dewAgentUsage: DewAgentUsage?
   public private(set) var isCheckingIn = false
@@ -271,23 +275,31 @@ public final class DewAccount {
   }
 
   /// "How should we call you?" after a new account's sign-in.
+  /// The step stays `.askForName` while it saves: leaving it (`.working`) took the welcome window's card away mid-save
+  /// (`requiresSignIn` holds the card only for that step), and a failure then (`.failed`) was never shown, signed in.
   public func continueSignIn(name: String) async {
-    guard signInStep == .askForName else { return }
+    guard signInStep == .askForName, !isSavingName else { return }
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    signInStep = .working
+    isSavingName = true
+    nameError = nil
+    defer { isSavingName = false }
     do {
       try await updateName(trimmed)
+      // Skipped, signed out or switched meanwhile: that already settled it.
+      guard signInStep == .askForName else { return }
       signInStep = .idle
       onSignInSettled?()
     } catch {
-      signInStep = .failed(Self.signInFailureMessage(error))
+      guard signInStep == .askForName else { return }
+      nameError = Self.signInFailureMessage(error)
     }
   }
 
   /// "Skip" on "How should we call you?": the account keeps no name (the check-in asks again later).
   public func skipName() {
     guard signInStep == .askForName else { return }
+    nameError = nil
     signInStep = .idle
     onSignInSettled?()
   }
@@ -389,6 +401,8 @@ public final class DewAccount {
     isSignedIn = true
     signedOutReason = nil
     lastError = nil
+    // A name step a session before this one left with an error (signed out without Skip) starts clean.
+    nameError = nil
     signInStep = signIn.user.name.trimmingCharacters(in: .whitespaces).isEmpty ? .askForName : .idle
     startTimers()
     // The sign-in answer has no cloud-session head: the check-in brings it, then the app hears of the user.
@@ -512,6 +526,7 @@ public final class DewAccount {
     dewAgentUsage = nil
     isSignedIn = false
     signInStep = .idle
+    nameError = nil
     signedOutReason = reason
     defaults.removeObject(forKey: Self.profileDefaultsKey)
     onSignedOut?()

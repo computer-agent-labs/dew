@@ -291,12 +291,15 @@ struct SignInModalView: View {
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 20)
-      SignInFieldRow(fieldID: "signin.name", buttonID: "signin.nameSubmit", disabled: !hasName, focus: { focusedField = .name },
-                     submit: { submitName(account) }) {
+      SignInFieldRow(fieldID: "signin.name", buttonID: "signin.nameSubmit", disabled: !hasName || account.isSavingName,
+                     focus: { focusedField = .name }, submit: { submitName(account) }) {
         TextField(text: $name, prompt: Text("Your name")) { EmptyView() }
           .focused($focusedField, equals: .name)
           .onSubmit { submitName(account) }
       }
+      nameStatus(account)
+        .font(.system(size: 12.5))
+        .padding(.top, 8)
       Button("Skip") { skipName(account) }
         .buttonStyle(.plain)
         .font(.system(size: 12.5))
@@ -534,14 +537,30 @@ struct SignInModalView: View {
         .e2eFrame("signin.name")
       Button { submitName(account) } label: { Text("Enter").frame(maxWidth: .infinity) }
         .buttonStyle(ActionButtonStyle(.mainAction))
-        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || account.isSavingName)
         .e2eFrame("signin.nameSubmit")
+      nameStatus(account)
+        .font(.callout)
       Button("Skip") { skipName(account) }
         .buttonStyle(ActionButtonStyle(.cancelAction))
         .e2eFrame("signin.skipName")
     }
     .padding(30)
     .onAppear { focusedField = .name }
+  }
+
+  /// Saving the name, or why it couldn't be saved.
+  @ViewBuilder
+  private func nameStatus(_ account: DewAccount) -> some View {
+    if account.isSavingName {
+      LoadingEllipsisText(text: "Saving").foregroundStyle(.secondary)
+    } else if let error = account.nameError {
+      Label(error, systemImage: "exclamationmark.triangle.fill")
+        .foregroundColor(.alert)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .e2eFrame("signin.error")
+    }
   }
 
   // MARK: Signed in
