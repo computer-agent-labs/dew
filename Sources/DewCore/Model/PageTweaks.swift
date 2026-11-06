@@ -199,8 +199,9 @@ public enum PageTweakCheck {
   }
 }
 
-/// The plan the page script reads: every active page tweak, with its site, as JSON. Every site's, so a page that goes
-/// from one site to another in the same browser needs nothing new; the script picks the ones for where it is.
+/// The plan the page script reads, as JSON: a page's active page tweaks, each with its site, made again and sent when
+/// the page starts a new document. The script still checks each against where it is, since a document can move on
+/// before its next plan comes (and a platform's own site, `exact`, matches only its host).
 public enum PageTweakPlan {
   /// The plan for one page: the active page tweaks for its site, and for its workspace when a tweak is only for one.
   /// Nothing for a private page (an incognito tab or workspace): tweaks are the account's, and nothing of private
@@ -217,7 +218,11 @@ public enum PageTweakPlan {
       guard t.recipe.knownKind == .page, let site = t.recipe.scope.site else { return nil }
       let steps = t.recipe.steps.compactMap(PageTweakStep.init).map(\.plan)
       guard !steps.isEmpty else { return nil }
-      return ["id": t.id.uuidString, "site": site, "steps": steps]
+      // A platform's own site is its own host only (`applies`), in the page script too: a page that follows a link from
+      // substack.com to alice.substack.com still runs the plan it started with until it gets its own.
+      var out: [String: Any] = ["id": t.id.uuidString, "site": site, "steps": steps]
+      if TweakCheck.personalSiteSuffixes.contains(site) { out["exact"] = true }
+      return out
     }
   }
 

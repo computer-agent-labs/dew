@@ -33,7 +33,7 @@ public enum PageTweakScript {
     let plan = [], sheet = null, observer = null, timer = null, wait = 250, found = {}, errors = {}, slowRuns = 0, gaveUp = false;
     const slowTweaks = new Set();
     const host = () => location.hostname.replace(/^www\./, '').toLowerCase();
-    const here = () => plan.filter(t => host() === t.site || host().endsWith('.' + t.site));
+    const here = () => plan.filter(t => host() === t.site || (!t.exact && host().endsWith('.' + t.site)));
     const find = target => {
       const out = new Set();
       if (target.role && target.name) {

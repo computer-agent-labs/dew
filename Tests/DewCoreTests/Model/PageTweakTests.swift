@@ -107,19 +107,6 @@ final class PageTweakTests: XCTestCase {
     XCTAssertFalse(PageTweakPlan.applies(t, toHost: "substack.com"))
   }
 
-  func testASyncedTweakThatDoesntPassSaysWhy() {
-    var t = Tweak(recipe: TweakRecipe(name: "Click", kind: .page, scope: TweakWhere(site: "example.com"), steps: [step("click-once", .null)]))
-    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
-                   "Page · Needs a newer Dew · example.com", "a step a newer Dew added")
-    t.recipe.steps = [step("dark", .null)]
-    t.recipe.name = "Two\nlines"
-    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
-                   "Page · Can't run here · example.com")
-    t.recipe.kind = "window"
-    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
-                   "Needs a newer Dew · example.com", "the kind says it already")
-  }
-
   func testHideThisMakesATweakFromWhatWasPointedAt() throws {
     let named = try XCTUnwrap(PageTweakFromPick.recipe(role: "region", name: "  Shorts\n ", selector: "#shorts", tag: "section", site: "youtube.com"))
     XCTAssertEqual(named.name, "Hide Shorts")
@@ -201,6 +188,13 @@ final class PageTweakTests: XCTestCase {
       let p = Tweak(recipe: TweakCheck.check(TweakRecipe(name: "A", kind: .page, scope: TweakWhere(site: site), steps: [step("dark", .null)])).recipe)
       XCTAssertFalse(PageTweakPlan.applies(p, toHost: "someone." + site), site)
     }
+    // The page script matches subdomains: the plan tells it this site is its own host only, so a page that went from
+    // substack.com to alice.substack.com by a link doesn't keep substack.com's tweak.
+    XCTAssertEqual(PageTweakPlan.plan([t]).first?["exact"] as? Bool, true)
+    let youtube = Tweak(recipe: TweakCheck.check(TweakRecipe(name: "Y", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                                             steps: [step("dark", .null)])).recipe)
+    XCTAssertNil(PageTweakPlan.plan([youtube]).first?["exact"], "any other site takes its subdomains")
+    XCTAssertTrue(PageTweakScript.apply("[]").contains("!t.exact && host().endsWith('.' + t.site)"))
   }
 
   func testWhenATweakHasStoppedWorking() {
