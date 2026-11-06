@@ -1827,6 +1827,9 @@ static void ScheduleChromiumOcclusionUpdate() {
 }
 
 - (void)activate {
+  if (_closed) {
+    return;  // the engine let go of it (-browserUnregistered:): never its profile's current page again
+  }
   [_engine browserActivated:self];
   _current = YES;
   [self makeChromeLastActive];
