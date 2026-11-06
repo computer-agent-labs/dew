@@ -5,7 +5,8 @@ import Foundation
 /// the page can't see it, call it or change what it does. It only sets inline style properties through the CSSOM
 /// (`setProperty`, which takes a value or ignores it, so nothing in a value can reach past it), finds elements with
 /// `querySelectorAll`, and adds one stylesheet of its own for `dark` and `font`. It never fetches, never reads what the
-/// page shows to send it anywhere, and puts back every property it set when the plan changes or the tweak goes.
+/// page shows to send it anywhere, and puts back every property it set when the plan changes or the tweak goes. It holds
+/// the elements it changed weakly, so one the page removes is freed with it.
 ///
 /// It runs when a document starts (and again whenever the tweaks change): what's already there is changed at once, and
 /// what the page adds later is watched for, a scan at most every quarter second (a second on a page where a scan takes
@@ -26,7 +27,9 @@ public enum PageTweakScript {
   static let source = #"""
   self.__dewTweaks || (self.__dewTweaks = (() => {
     \#(PageTweakNaming.source)
-    const touched = new Map();
+    // What each element had before a tweak set it, kept weakly: an element the page removes (a feed's rows as it
+    // scrolls) is let go with it, rather than held until the plan changes.
+    let saved = new WeakMap(), touched = [], pruneAt = 500;
     let plan = [], sheet = null, observer = null, timer = null, wait = 250, found = {}, errors = {}, slowRuns = 0, gaveUp = false;
     const slowTweaks = new Set();
     const host = () => location.hostname.replace(/^www\./, '').toLowerCase();
@@ -50,16 +53,24 @@ public enum PageTweakScript {
       return [...out];
     };
     const set = (el, prop, value) => {
-      let saved = touched.get(el);
-      if (!saved) touched.set(el, saved = {});
-      if (!(prop in saved)) saved[prop] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+      let before = saved.get(el);
+      if (!before) {
+        saved.set(el, before = {});
+        touched.push(new WeakRef(el));
+        if (touched.length > pruneAt) { touched = touched.filter(r => r.deref()); pruneAt = Math.max(500, touched.length * 2); }
+      }
+      if (!(prop in before)) before[prop] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
       if (el.style.getPropertyValue(prop) !== value || el.style.getPropertyPriority(prop) !== 'important') el.style.setProperty(prop, value, 'important');
     };
     const revert = () => {
-      for (const [el, saved] of touched) for (const [prop, [value, priority]] of Object.entries(saved)) {
-        if (value) el.style.setProperty(prop, value, priority); else el.style.removeProperty(prop);
+      for (const ref of touched) {
+        const el = ref.deref(), before = el && saved.get(el);
+        if (!before) continue;
+        for (const [prop, [value, priority]] of Object.entries(before)) {
+          if (value) el.style.setProperty(prop, value, priority); else el.style.removeProperty(prop);
+        }
       }
-      touched.clear();
+      saved = new WeakMap(); touched = []; pruneAt = 500;
       if (sheet) { sheet.remove(); sheet = null; }
     };
     const rule = (selector, props) => {
