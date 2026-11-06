@@ -404,7 +404,7 @@ struct SignInLogo: View {
   private var mark: some View {
     let shape = RoundedRectangle(cornerRadius: tile * 0.225, style: .continuous)
     let dark = colorScheme == .dark
-    return DewImage.logoIcon.resizable().interpolation(.high).scaledToFit().frame(width: tile, height: tile)
+    return DewLogoImage().frame(width: tile, height: tile)
       .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.07), lineWidth: 0.5) }
       .shadow(color: .black.opacity(dark ? 0.3 : 0.12), radius: tile / 24 + 0.6, y: tile / 40 + 0.3)
   }

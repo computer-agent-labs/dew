@@ -2,7 +2,19 @@
   "images" : [
     {
       "filename" : "logo_icon.png",
-      "idiom" : "universal"
+      "idiom" : "universal",
+      "scale" : "2x"
+    },
+    {
+      "appearances" : [
+        {
+          "appearance" : "luminosity",
+          "value" : "dark"
+        }
+      ],
+      "filename" : "logo_icon_dark.png",
+      "idiom" : "universal",
+      "scale" : "2x"
     }
   ],
   "info" : {

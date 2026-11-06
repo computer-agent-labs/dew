@@ -6,8 +6,8 @@ import Foundation
 /// the window. It's the listener's only answer (the listener stops right after), so the font and logo are in the page.
 enum AppleReturnPage {
   /// Safari's tab, while the app finishes signing in. Not "you're in": the server hasn't seen the token yet.
-  static let finishing = html(title: "Back to Dew", heading: "almost<br>home", spark: true, text: "Dew is finishing your sign-in.<br>You can close this tab.")
-  static let stopped = html(title: "Sign-in didn't finish", heading: "sign-in<br>stopped", spark: false, text: "Go back to Dew to try again,<br>or continue with email.")
+  static var finishing: String { html(title: "Back to Dew", heading: "almost<br>home", spark: true, text: "Dew is finishing your sign-in.<br>You can close this tab.") }
+  static var stopped: String { html(title: "Sign-in didn't finish", heading: "sign-in<br>stopped", spark: false, text: "Go back to Dew to try again,<br>or continue with email.") }
 
   private static let brandFontFace: String = {
     guard let url = Bundle.dewCore.url(forResource: "BrandDisplay", withExtension: "ttf"),
@@ -15,17 +15,26 @@ enum AppleReturnPage {
     return "@font-face{font-family:BrandDisplay;font-weight:100 900;src:url(data:font/ttf;base64,\(data.base64EncodedString()))}"
   }()
 
-  private static let logo: String = {
-    guard let tiff = Bundle.dewCore.image(forResource: "logo_icon")?.tiffRepresentation,
-          let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return "" }
-    return "data:image/png;base64," + png.base64EncodedString()
-  }()
+  /// The logo's Light or Dark picture as a PNG data address: the app icon picked in Settings › App icon, as on the Dock
+  /// (both follow the Mac's mode, as Safari's page does).
+  static func logo(dark: Bool) -> String {
+    guard let image = Bundle.dewCore.image(forResource: DewImage.logoName(DewImage.logoChoice)),
+          let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return "" }
+    var png: Data?
+    appearance.performAsCurrentDrawingAppearance {
+      png = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        .flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+    }
+    return png.map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
+  }
 
   /// The script takes the token out of the address Safari remembers.
   private static func html(title: String, heading: String, spark: Bool, text: String) -> String {
-    """
+    let light = logo(dark: false), dark = logo(dark: true)
+    return """
     <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>\(title)</title><link rel="icon" href="\(logo)"><script>history.replaceState(null, '', '/')</script>
+    <title>\(title)</title><link rel="icon" href="\(light)" media="(prefers-color-scheme:light)">
+    <link rel="icon" href="\(dark)" media="(prefers-color-scheme:dark)"><script>history.replaceState(null, '', '/')</script>
     <style>\(brandFontFace)
     :root{color-scheme:light dark;--paper:#FFFCFA;--ink:rgba(0,0,0,.85);--soft:rgba(0,0,0,.6);
       --sun:radial-gradient(ellipse 62vmax 36vmax at 50% 112%,rgba(255,158,77,.95),rgba(255,115,102,.34) 50%,transparent)}
@@ -37,7 +46,7 @@ enum AppleReturnPage {
     body::before{content:"";position:fixed;inset:0;background:var(--sun);pointer-events:none}
     main{position:relative;width:min(310px,100%)}
     .logo{display:flex;align-items:center;gap:7px;margin-bottom:44px;font:617 18px BrandDisplay,-apple-system,sans-serif}
-    .logo img{width:22px;height:22px}
+    .logo picture{display:flex}.logo img{width:22px;height:22px}
     h1{position:relative;width:fit-content;margin-bottom:14px;font:767 50px/1.03 BrandDisplay,-apple-system,sans-serif}
     p{color:var(--soft)}
     .spark{position:absolute;top:0;right:0;width:.06em;height:.22em;translate:.22em -.08em}
@@ -56,7 +65,7 @@ enum AppleReturnPage {
     @keyframes pop{from{opacity:0;scale:.2}}
     </style></head>
     <body><main>
-    <div class="logo"><img src="\(logo)" alt="">Dew</div>
+    <div class="logo"><picture><source srcset="\(dark)" media="(prefers-color-scheme:dark)"><img src="\(light)" alt=""></picture>Dew</div>
     <h1>\(heading)\(spark ? #"<span class="spark" aria-hidden="true"><i></i><i></i><i></i></span>"# : "")</h1>
     <p>\(text)</p>
     </main></body></html>

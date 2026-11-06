@@ -552,7 +552,7 @@ struct TabFaviconView: View {
         .onAppear { firstLoad?.wrappedValue = false }
     } else {
       // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.
-      if let mark = DewImage.nsImage(named: DewImage.markName("dew", points: size)) {
+      if let mark = DewImage.nsImage(named: DewImage.markName(DewImage.logoChoice, points: size)) {
         Image(nsImage: mark).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit).frame(width: size, height: size)
       }
     }

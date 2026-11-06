@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import SwiftUI
 
 /// Preferences: the Preferences modal's rows change what they say. Clicks
 /// the real switches, then checks the effect in the app and in a Chromium page. Every preference is restored.
@@ -142,8 +143,9 @@ extension UISuites {
       }
     }
 
-    // 2026-11-05: the Dew icon set's alternates on the Dock, light or dark with the Mac.
-    s.test("settings: an App icon card puts its icon on the Dock, light or dark with the Mac; Dew puts Dew's own back",
+    // The Dew icon set's alternates on the Dock, light or dark with the Mac.
+    // The Dew logo in Dew's windows (sign-in card, intro, setup) is the picked icon too.
+    s.test("settings: an App icon card puts its icon on the Dock and the logo, light or dark with the Mac; Dew puts Dew's own back",
            requires: shell.union([.foreground])) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -170,6 +172,23 @@ extension UISuites {
         guard let shown = pixels(NSApp.applicationIconImage), let wanted = pixels(choice.image(dark: dark)) else { return false }
         return zip(shown, wanted).map { abs(Int($0) - Int($1)) }.reduce(0, +) / shown.count < 4
       }
+      // The logo in Dew's windows against the pick's full tile in that mode, both drawn 32 px across.
+      @MainActor func logoDiff(_ icon: String, dark: Bool) -> Int? {
+        var wanted: [UInt8]?
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+          wanted = pixels(DewImage.nsImage(named: icon == "dew" ? "logo_icon" : "logo_icon_\(icon)"))
+        }
+        guard let shown = pixels(ImageRenderer(content: DewLogoImage().frame(width: 32, height: 32)).nsImage), let wanted else { return nil }
+        return zip(shown, wanted).map { abs(Int($0) - Int($1)) }.reduce(0, +) / shown.count
+      }
+      // The logo as drawn in the window is a few levels off the tile drawn here (7), another pick or mode 50+: the logo
+      // is the one of the ten it's nearest to.
+      @MainActor func logo(is icon: String, dark: Bool) -> Bool {
+        guard let own = logoDiff(icon, dark: dark), own < 16 else { return false }
+        return AppIconController.Choice.allCases.allSatisfy { other in
+          [false, true].allSatisfy { mode in (other.rawValue == icon && mode == dark) || (logoDiff(other.rawValue, dark: mode) ?? .max) > own }
+        }
+      }
       @MainActor func clickCard(_ id: String) async throws {
         let f = try await ctx.visibleControl("preferences.appIcon.\(id)", in: w, "\(id) card", scrollingIn: "preferences.general.list")
         await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
@@ -180,6 +199,7 @@ extension UISuites {
       try await clickCard("luna")
       try await ctx.waitUntil("Luna picked", timeout: 2) { icons.choice == .luna }
       try await ctx.waitUntil("Luna's Light picture on the Dock", timeout: 2) { dock(is: .luna, dark: false) }
+      try await ctx.waitUntil("Luna's Light tile as the logo", timeout: 2) { logo(is: "luna", dark: false) }
       ctx.expect(app.machineDefaults.string(forKey: AppIconController.defaultsKey) == "luna", "kept for this Mac")
       ctx.capture(w, "preferences-app-icon-luna")
       // The Mac goes dark: the Dock gets its Dark picture. (What the Mac's change notification calls; posting that
@@ -187,11 +207,13 @@ extension UISuites {
       AppIconController.macIsDarkOverride = true
       icons.apply()
       try await ctx.waitUntil("Luna's Dark picture on the Dock", timeout: 3) { dock(is: .luna, dark: true) }
+      try await ctx.waitUntil("Luna's Dark tile as the logo", timeout: 2) { logo(is: "luna", dark: true) }
       // Dew: the bundle's own icon back (it follows Light and Dark by itself).
       try await clickCard("dew")
       try await ctx.waitUntil("Dew's own icon back", timeout: 2) {
         icons.choice == .dew && !dock(is: .luna, dark: true) && !dock(is: .luna, dark: false)
       }
+      try await ctx.waitUntil("Dew's own Dark tile as the logo", timeout: 2) { logo(is: "dew", dark: true) }
     }
 
     s.test("settings: Fade icons of unloaded pages fades an unloaded page's icon; off, it shows in colour",

@@ -140,6 +140,20 @@ final class AppleBrowserSignInTests: XCTestCase {
     XCTAssertTrue(AppleReturnPage.stopped.contains("sign-in<br>stopped"))
   }
 
+  func testTheReturnPageLogoIsThePickedIconLightOrDarkWithTheMac() {
+    defer { DewImage.logoChoice = "dew" }
+    var lights: Set<String> = []
+    for icon in ["dew", "luna", "nebula", "neptune", "mars"] {
+      DewImage.logoChoice = icon
+      let light = AppleReturnPage.logo(dark: false), dark = AppleReturnPage.logo(dark: true)
+      XCTAssertTrue(light.hasPrefix("data:image/png;base64,") && light.count > 1000, icon)
+      XCTAssertNotEqual(light, dark, "\(icon) has its Dark look")
+      XCTAssertTrue(AppleReturnPage.finishing.contains("<source srcset=\"\(dark)\" media=\"(prefers-color-scheme:dark)\"><img src=\"\(light)\""), icon)
+      lights.insert(light)
+    }
+    XCTAssertEqual(lights.count, 5, "each pick its own logo")
+  }
+
   func testNoReturnAddressMeansNoBrowserPage() {
     let plain = DewBackendConfig(apiBase: URL(string: "https://api.example.test")!, deviceID: "d", appleBrowserReturnURL: nil)
     XCTAssertNil(plain.appleBrowserAuthorizeRequestURL(nonceHash: "h", state: "1.s"))

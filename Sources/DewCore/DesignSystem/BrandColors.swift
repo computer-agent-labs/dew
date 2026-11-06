@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Synchronization
 
 private final class DewCoreBundleToken {}
 
@@ -140,8 +141,19 @@ public enum DewImage {
   /// Glass noise tile (`noise.imageset`, tile it at 3% overlay).
   public static var noise: Image { Image("noise", bundle: .dewCore) }
 
-  /// Logo icon (`Logo icon/logo_icon.imageset`, SVG).
-  public static var logoIcon: Image { Image("logo_icon", bundle: .dewCore) }
+  /// The Dew logo in Dew's windows and pages: the full tile of the app icon picked in Settings › App icon (`dew`,
+  /// `luna`, `nebula`, `neptune` or `mars`; `Logo icon/logo_icon*.imageset`), with its Light look and its Dark one.
+  public static func logoIcon(_ icon: String) -> Image { Image(logoName(icon), bundle: .dewCore) }
+
+  /// The pick, for what's drawn away from the app's windows (Apple's sign-in return page); the app keeps it current.
+  public static var logoChoice: String {
+    get { pickedLogo.withLock { $0 } }
+    set { pickedLogo.withLock { $0 = newValue } }
+  }
+
+  private static let pickedLogo = Mutex("dew")
+
+  static func logoName(_ icon: String) -> String { icon == "dew" ? "logo_icon" : "logo_icon_\(icon)" }
 
   /// The Dew mark's picture (`DewMark`) for an icon drawn `points` across: the small one (made for a 15-18 pt row) up
   /// to `DewMark.smallUpTo`, else the big one. Each holds its Light and Dark look.

@@ -555,7 +555,7 @@ private struct SetupBasicsValue: View {
       // A solid square mark (Perplexity) inset a little, so it weighs the same as the airy ones.
       if let icon { PreviewFavicon(icon, size: icon == .asset("perplexity") ? 14 : 16).frame(width: 16, height: 16) }
       if let symbol { Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).frame(width: 16) }
-      if logo { DewImage.logoIcon.resizable().scaledToFit().frame(width: 16, height: 16) }
+      if logo { DewLogoImage().frame(width: 16, height: 16) }
       Text(verbatim: text).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
     }
   }
