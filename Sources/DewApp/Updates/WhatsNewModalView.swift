@@ -3,10 +3,13 @@ import SwiftUI
 
 /// "What's new in 0.0.4": one line per change, grouped by version when several updates are shown at once (the app
 /// skipped some). Shown once after an update (`AppDelegate.presentWhatsNewIfNeeded`) and from What's New… in the app
-/// menu.
+/// menu. Notes are inline markdown (`code`, **bold**, *italic*); a list taller than the cap scrolls, and fades at the
+/// bottom until it's scrolled to the end.
 struct WhatsNewModalView: View {
   let releases: [WhatsNewHistory.Release]
   let onDismiss: () -> Void
+  /// More of the list is below what shows (the bottom fade is on).
+  @State private var moreBelow = false
 
   private var title: String {
     releases.first.map { "What's new in \($0.version)" } ?? "What's new"
@@ -28,7 +31,7 @@ struct WhatsNewModalView: View {
               ForEach(Array(release.notes.enumerated()), id: \.offset) { _, note in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                   Text("•").foregroundStyle(.secondary)
-                  Text(note).fixedSize(horizontal: false, vertical: true)
+                  Text(Self.rendered(note)).fixedSize(horizontal: false, vertical: true)
                 }
               }
             }
@@ -36,10 +39,36 @@ struct WhatsNewModalView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.visibleRect.maxY < geometry.contentSize.height - 1
+      } action: { _, below in
+        moreBelow = below
+      }
+      .mask {
+        VStack(spacing: 0) {
+          Color.black
+          LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 28)
+        }
+      }
+      .animation(.easeOut(duration: 0.15), value: moreBelow)
       .frame(maxHeight: 320)
       .fixedSize(horizontal: false, vertical: true)
     }
     .modalKeyHandling(buttons + [ContentModalButton(title: "Close", role: .cancelAction, action: onDismiss)])
     .accessibilityIdentifier("modal.whatsNew")
+  }
+
+  /// A note as inline markdown: whitespace kept, no blocks, links shown as their text (not clickable), `code` in the
+  /// monospaced font on a faint highlight. A note that doesn't parse shows as written.
+  static func rendered(_ note: String) -> AttributedString {
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    guard var text = try? AttributedString(markdown: note, options: options) else { return AttributedString(note) }
+    let runs = text.runs.map { (range: $0.range, link: $0.link != nil, code: $0.inlinePresentationIntent?.contains(.code) == true) }
+    for run in runs {
+      if run.link { text[run.range].link = nil }
+      if run.code { text[run.range].backgroundColor = Color.primary.opacity(0.09) }
+    }
+    return text
   }
 }

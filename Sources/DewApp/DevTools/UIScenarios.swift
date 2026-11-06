@@ -139,17 +139,17 @@ enum UIScenarios {
     }
   }
 
-  /// Scrolls every Settings page under `view` (a scroll view the page's height) to its end.
+  /// Scrolls every Settings page under `view` (a scroll view the page's height, or `height`) to its end.
   @MainActor
-  static func scrollToBottom(in view: NSView?) {
+  static func scrollToBottom(in view: NSView?, height: CGFloat = SettingsMetrics.pageHeight) {
     guard let view else { return }
-    if let scroll = view as? NSScrollView, abs(scroll.contentView.bounds.height - SettingsMetrics.pageHeight) < 2,
+    if let scroll = view as? NSScrollView, abs(scroll.contentView.bounds.height - height) < 2,
        let document = scroll.documentView {
       let end = document.isFlipped ? max(0, document.bounds.height - scroll.contentView.bounds.height) : 0
       scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
       scroll.reflectScrolledClipView(scroll.contentView)
     }
-    view.subviews.forEach { scrollToBottom(in: $0) }
+    view.subviews.forEach { scrollToBottom(in: $0, height: height) }
   }
 
   /// Posts a key down/up pair through `NSApp` (seen by the local monitors like real input).
@@ -176,7 +176,7 @@ enum UIScenarios {
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
-      wsextensions, whatsnew, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
@@ -366,6 +366,39 @@ enum UIScenarios {
           .init(build: 5, version: "0.0.4", notes: ["Sign-in prompts now show in the mini-window you're using",
                                                     "Extension popups open right under their icon"]),
           .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
+        ]))
+      case .whatsnewlong, .whatsnewlongend:
+        // More lines than fit under the 320 pt cap: the list scrolls and fades at the bottom until its end
+        // (`whatsnewlongend` scrolls there first).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        app.modals.present(.whatsNew([
+          .init(build: 48, version: "0.0.47", notes: [
+            "Dew asks before an agent reads or controls a site, lets you allow it on just that site or every site",
+            "Agents using dew get their own workspace, a visible marker with Stop, and can ask you to step in",
+            "`dew select` picks from drop-down lists, and `dew tools` uses the tools a site offers agents",
+            "With AI agents off, Dew now asks whether to let an agent use it, instead of sending it to Settings",
+            "AI agents can't allow a page's camera, location or notifications: Dew asks you instead",
+            "Agents can drive their own Dew workspace with Playwright and other tools",
+            "Sign-in prompts now show in the mini-window you're using",
+            "Extension popups open right under their icon",
+          ]),
+        ]))
+        if self == .whatsnewlongend {
+          try? await Task.sleep(for: .milliseconds(500))
+          UIScenarios.scrollToBottom(in: window.contentView, height: 320)
+          try? await Task.sleep(for: .milliseconds(500))
+        }
+      case .whatsnewcode, .whatsnewcodedark:
+        // Inline markdown in the notes: `code` on its highlight, **bold** and *italic*, a link as plain text.
+        app.preferences.colorScheme = self == .whatsnewcodedark ? .dark : .light
+        app.updatePalette()
+        app.modals.present(.whatsNew([
+          .init(build: 48, version: "0.0.47", notes: [
+            "`dew select` picks from drop-down lists, and `dew tools` uses the tools a site offers agents",
+            "Agents **always** ask before reading a site, *once* per site; see [the guide](https://example.com)",
+            "Pages load faster",
+          ]),
         ]))
       case .updateready:
         // On a Mac set to light, whatever this one is set to (the mockup is light). The card's icon animation
@@ -969,6 +1002,10 @@ enum UIScenarios {
         NSApp.appearance = nil
       case .whatsnew:
         app.modals.remove(id: "whatsNew")
+      case .whatsnewlong, .whatsnewlongend, .whatsnewcode, .whatsnewcodedark:
+        app.modals.remove(id: "whatsNew")
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .updateready, .updatereadyanim:
         app.readyUpdateVersion = nil
         NSApp.appearance = nil
