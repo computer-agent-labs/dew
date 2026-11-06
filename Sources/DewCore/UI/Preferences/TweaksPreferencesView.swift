@@ -37,7 +37,7 @@ struct TweaksPreferencesView: View {
     guard !problems.isEmpty, !problems.contains(where: { if case .unknownKind = $0 { true } else { false } }) else { return nil }
     let stepProblem = problems.contains { problem in
       switch problem {
-      case .badStep, .pageStep, .noSteps, .tooManySteps: true
+      case .badStep, .pageStep, .commandStep, .noSteps, .tooManySteps: true
       default: false
       }
     }

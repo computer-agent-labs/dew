@@ -956,6 +956,8 @@ extension DewCommands {
     var data: [[String: Any]] = []
     var listed = Set<CommandID>()
     for command in env.paletteCommands() {
+      // The person's own commands (`UserCommands`) aren't an agent's to see or run.
+      if Self.forAgentTool, UserCommands.tweakID(of: command.id) != nil { continue }
       listed.insert(command.id)
       let row = command.row
       guard query.map({ row.searchText.contains($0) || command.id.rawValue.lowercased().contains($0) }) ?? true else { continue }

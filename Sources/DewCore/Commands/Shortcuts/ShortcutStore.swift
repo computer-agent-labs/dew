@@ -216,7 +216,7 @@ public final class ShortcutStore {
 
   /// Replace `oldShortcut` (or append when nil / not found) — recording a shortcut in the remap UI.
   public func update(_ shortcut: Shortcut, replacing oldShortcut: Shortcut?, for id: CommandID) {
-    knowUserCommand(id)
+    if knowUserCommand(id, (settings.settings.remappedCommands[id.rawValue] ?? []).filter { $0 != oldShortcut } + [shortcut]) { return }
     guard remappableIDs.contains(id) else { return }
     var shortcuts = standardMapping[id] ?? []
     if let oldShortcut, let index = shortcuts.firstIndex(of: oldShortcut) {
@@ -229,7 +229,7 @@ public final class ShortcutStore {
 
   /// Replace all shortcuts of a command.
   public func setShortcuts(_ shortcuts: [Shortcut], for id: CommandID) {
-    knowUserCommand(id)
+    if knowUserCommand(id, shortcuts) { return }
     guard remappableIDs.contains(id) else { return }
     persistRemap(shortcuts, for: id)
   }
@@ -240,11 +240,12 @@ public final class ShortcutStore {
     persistRemap(shortcuts, for: id)
   }
 
-  /// A shortcut set for one of the person's own commands before the store heard of it (`UserCommands.follow` runs a
-  /// moment after a tweak changes) makes it remappable then.
-  private func knowUserCommand(_ id: CommandID) {
-    guard !remappableIDs.contains(id), UserCommands.tweakID(of: id) != nil else { return }
-    extraRemappableOrder.append(id)
+  /// A shortcut set for one of the person's own commands the store doesn't follow (yet: `UserCommands.follow` runs a
+  /// moment after a tweak changes; or it's off) is saved with the remaps, and matched once its command is active.
+  private func knowUserCommand(_ id: CommandID, _ shortcuts: [Shortcut]) -> Bool {
+    guard !remappableIDs.contains(id), UserCommands.tweakID(of: id) != nil else { return false }
+    settings.settings.remappedCommands[id.rawValue] = shortcuts
+    return true
   }
 
   public func resetToDefault(_ id: CommandID) {

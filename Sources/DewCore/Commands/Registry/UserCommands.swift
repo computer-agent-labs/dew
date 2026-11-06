@@ -7,7 +7,7 @@ import Observation
 /// after it. `dew run` doesn't: an agent can't run them.
 @MainActor
 public enum UserCommands {
-  public static let prefix = "tweak."
+  public nonisolated static let prefix = "tweak."
 
   public static func id(_ tweakID: UUID) -> CommandID { CommandID(prefix + tweakID.uuidString) }
 
@@ -49,11 +49,16 @@ public enum UserCommands {
     for step in recipe.steps.compactMap(CommandTweakStep.init) {
       switch step {
       case .open(let url, let workspace, let side):
-        let target = workspace.flatMap { workspaceID($0, in: context) }
+        var target: UUID?
+        if let workspace {
+          guard let found = workspaceID(workspace, in: context) else { return noWorkspace(workspace, context) }
+          target = found
+        }
         if let target, target != context.currentWorkspaceID { context.goToWorkspace(target) }
         context.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: true, workspaceID: target))
       case .workspace(let name):
-        if let target = workspaceID(name, in: context) { context.goToWorkspace(target) }
+        guard let target = workspaceID(name, in: context) else { return noWorkspace(name, context) }
+        context.goToWorkspace(target)
       case .run(let id):
         // Checked again here: only what `runnable` lists, whatever the recipe says.
         guard CommandTweakStep.runnable.contains(id), !DewAgentPolicy.isPersonOnly(id) else { continue }
@@ -64,22 +69,29 @@ public enum UserCommands {
     }
   }
 
-  /// A workspace by its id, or its name (any case).
+  /// A workspace by its id, or its name (any case): not a private one. Two with the name: the first in the sidebar.
   static func workspaceID(_ name: String, in context: any CommandContext) -> UUID? {
-    if let id = UUID(uuidString: name), context.workspaces.contains(where: { $0.id == id }) { return id }
-    return context.workspaces.first { $0.title.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }?.id
+    let open = context.workspaces.filter { !$0.isPrivate }
+    if let id = UUID(uuidString: name), open.contains(where: { $0.id == id }) { return id }
+    return open.first { $0.title.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }?.id
   }
 
-  /// Keeps the user commands' shortcuts in the shortcut store: their ids become remappable as the tweaks come and go, so
-  /// a shortcut set for one (Settings › Shortcuts) is matched and kept with the others.
+  /// A step names a workspace that isn't there (renamed, gone, private): the command stops there and says so.
+  private static func noWorkspace(_ name: String, _ context: any CommandContext) {
+    context.showToast(ToastRequest(id: "userCommand.noWorkspace", title: "No workspace named \(name)", icon: "rectangle.stack",
+                                   sentiment: .negative))
+  }
+
+  /// Keeps the user commands' shortcuts in the shortcut store: the active command tweaks' ids are remappable, kept
+  /// current as tweaks and switches change (`BrowserLibrary.tweaksDidChange`, called at once), so a shortcut set for one
+  /// (Settings › Shortcuts) is matched, and an off one's key goes back to whatever has it otherwise.
   public static func follow(_ library: BrowserLibrary, shortcuts: ShortcutStore) {
-    let ids = library.tweaks.filter { $0.recipe.knownKind == .command }.map { id($0.id) }
-    shortcuts.extraRemappableOrder = ids
-    withObservationTracking { _ = library.tweaks.map(\.id) } onChange: { [weak library, weak shortcuts] in
-      Task { @MainActor in
-        guard let library, let shortcuts else { return }
-        follow(library, shortcuts: shortcuts)
-      }
+    let update: @MainActor () -> Void = { [weak library, weak shortcuts] in
+      guard let library, let shortcuts else { return }
+      let ids = library.activeTweaks.filter { $0.recipe.knownKind == .command }.map { id($0.id) }
+      if shortcuts.extraRemappableOrder != ids { shortcuts.extraRemappableOrder = ids }
     }
+    update()
+    library.tweaksDidChange.append(update)
   }
 }

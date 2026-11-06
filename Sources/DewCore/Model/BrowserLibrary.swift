@@ -58,7 +58,7 @@ public final class BrowserLibrary {
   }
 
   /// Tweaks (`Tweak`), in Settings › Tweaks' order (`sortKey`). Changed through `BrowserLibrary+Tweaks.swift`.
-  public internal(set) var tweaks: [Tweak] = []
+  public internal(set) var tweaks: [Tweak] = [] { didSet { tweaksChanged() } }
   /// Shelves (`ShelfItem`): every bookmark and folder, by id. Changed through
   /// `BrowserLibrary+Shelves.swift`.
   public internal(set) var shelfItems: [String: ShelfItem] = [:]
@@ -68,10 +68,10 @@ public final class BrowserLibrary {
   /// "Turn off all tweaks": none runs, whatever its own switch. Kept with the library's settings, so it reaches every Mac
   /// (a tweak that breaks a page there breaks it on the others too).
   public var tweaksOff = false {
-    didSet { if oldValue != tweaksOff { changeLog.touchSetting(SettingKey.tweaksOff) } }
+    didSet { if oldValue != tweaksOff { changeLog.touchSetting(SettingKey.tweaksOff); tweaksChanged() } }
   }
   /// ⌥ was held while Dew opened: no tweak runs until the person turns them back on. This launch only, never saved.
-  public var tweaksHeldThisLaunch = false
+  public var tweaksHeldThisLaunch = false { didSet { if oldValue != tweaksHeldThisLaunch { tweaksChanged() } } }
   /// Whether each tweak's recipe passes `TweakCheck`, as last checked (`BrowserLibrary.passesCheck`): a recipe that came
   /// by sync, from the database or from a newer Dew wasn't checked here when kept.
   @ObservationIgnored var tweakChecks: [UUID: (recipe: TweakRecipe, ok: Bool)] = [:]
@@ -80,7 +80,11 @@ public final class BrowserLibrary {
   public var tweakTrouble: [UUID: TweakTrouble] = [:]
   /// Page tweaks paused on this Mac after a page crashed with them on (`PageTweakRuntime`): they don't run here until
   /// turned back on; their synced switch is untouched, so other Macs keep them. This launch only, never saved.
-  public var tweaksPausedHere: Set<UUID> = []
+  public var tweaksPausedHere: Set<UUID> = [] { didSet { if oldValue != tweaksPausedHere { tweaksChanged() } } }
+  /// Called, at once, after the tweaks, a switch, "Turn off all tweaks", the ⌥ start or a pause changed: what follows
+  /// which tweaks run outside the views (`UserCommands.follow`, the shortcut store) without depending on observation.
+  @ObservationIgnored public var tweaksDidChange: [@MainActor () -> Void] = []
+  private func tweaksChanged() { for call in tweaksDidChange { call() } }
 
   /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace

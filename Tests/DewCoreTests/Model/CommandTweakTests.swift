@@ -123,20 +123,55 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.extraRemappableOrder, [])
   }
 
-  func testAShortcutForAUserCommand() throws {
+  func testAShortcutForAUserCommand() async throws {
     let library = BrowserLibrary()
     let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])
     let t = try library.addTweak(morning()).get()
     let id = UserCommands.id(t.id)
     let key = Shortcut("m", [.option])
-    // Set before the store followed the tweaks: it learns the id then.
+    // Set before the store followed the tweaks: saved, matched once it does.
     env.shortcuts.setShortcuts([key], for: id)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key])
+    XCTAssertEqual(env.shortcuts.settings.settings.remappedCommands[id.rawValue], [key], "kept with Dew's remaps")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [])
     env.shortcuts.setShortcuts([key], for: CommandID("notACommand"))
-    XCTAssertEqual(env.shortcuts.shortcuts(for: CommandID("notACommand")), [], "an id that's neither Dew's nor a tweak's stays out")
+    XCTAssertNil(env.shortcuts.settings.settings.remappedCommands["notACommand"], "an id that's neither Dew's nor a tweak's stays out")
     UserCommands.follow(library, shortcuts: env.shortcuts)
     XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key])
     XCTAssertTrue(env.shortcuts.remappableIDs.contains(id))
-    XCTAssertEqual(env.shortcuts.settings.settings.remappedCommands[id.rawValue], [key], "kept with Dew's remaps")
+    // Off: its key isn't its any more (it goes where it would otherwise); on again, it is.
+    library.setTweak(t.id, on: false)
+    for _ in 0..<50 where !env.shortcuts.extraRemappableOrder.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [])
+    library.setTweak(t.id, on: true)
+    for _ in 0..<50 where env.shortcuts.extraRemappableOrder.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key])
+  }
+
+  func testAgentsCantRunThePersonsCommands() {
+    XCTAssertTrue(DewAgentPolicy.isPersonOnly(UserCommands.id(UUID())), "tweak.<uuid> is the person's")
+    XCTAssertFalse(DewAgentPolicy.isPersonOnly(.zoomIn))
+  }
+
+  func testAWorkspaceByNameIsAnOpenOne() throws {
+    let library = BrowserLibrary()
+    let work = WorkspaceSummary(title: "Work"), secret = WorkspaceSummary(title: "Secret", isPrivate: true)
+    let second = WorkspaceSummary(title: "work")
+    let (env, context) = environment(library, workspaces: [WorkspaceSummary(title: "Home"), work, secret, second])
+    XCTAssertEqual(UserCommands.workspaceID("WORK", in: context), work.id, "two with the name: the first in the sidebar")
+    XCTAssertNil(UserCommands.workspaceID("Secret", in: context), "not a private one")
+    XCTAssertNil(UserCommands.workspaceID(secret.id.uuidString, in: context))
+    let t = try library.addTweak(TweakRecipe(name: "Go", kind: .command, steps: [
+      step("workspace", .string("Gone")), step("open", .string("https://mail.example")),
+    ])).get()
+    env.run(UserCommands.id(t.id))
+    XCTAssertTrue(context.log.contains("toast:No workspace named Gone"), context.log.joined(separator: ", "))
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab") }, "and stops there")
+  }
+
+  func testAPromptPastedFromElsewhere() {
+    XCTAssertEqual(CommandTweakStep(step("ask", .string("Summarize {page}\r\nas\tbullets\r"))), .ask("Summarize {page}\nas bullets"))
+    let t = Tweak(recipe: TweakRecipe(name: "X", kind: .command, steps: [step("frobnicate", .null)]))
+    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+                   "Command · Needs a newer Dew", "a command step this Dew doesn't know")
   }
 }

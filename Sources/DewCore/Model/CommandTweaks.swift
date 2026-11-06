@@ -20,8 +20,9 @@ public enum CommandTweakStep: Equatable, Sendable {
   public static let maxSteps = 20
   public static let maxPrompt = 2000
 
-  /// What `run` may name: what makes sense without a person pressing a key, and changes nothing that lasts beyond the
-  /// window (no done, close, clear, delete, archive, share, settings, sign-in, imports, Dew Agent calls of its own).
+  /// What `run` may name: what makes sense without a person pressing a key, and nothing that closes, deletes, clears,
+  /// archives, shares, changes a setting, signs in or out, imports or calls Dew Agent by itself. Most change only the window
+  /// as it is now; two last: a new folder, and pinning the page as an applet (both undone by hand, as when pressed).
   public static let runnable: Set<CommandID> = [
     .newPage, .newPageInSide, .reloadPage, .goBack, .goForward, .zoomIn, .zoomOut, .zoomReset, .lockMainPage, .unlockMainPage,
     .toggleLeftPanel, .toggleRightPanel, .focusMode, .sendToSideView, .sendToMainView, .previousWorkspace, .nextWorkspace,
@@ -107,7 +108,10 @@ public enum CommandTweakCheck {
       guard CommandTweakStep.runnable.contains(id), !DewAgentPolicy.isPersonOnly(id) else { return .problem("can't run “\(raw)”") }
       return .ok(.run(id))
     case "ask":
-      guard let prompt = args.string?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty,
+      // Line ends and tabs as plain spaces and newlines first: a prompt pasted from elsewhere has them.
+      let normal = args.string.map { $0.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        .replacingOccurrences(of: "\t", with: " ") }
+      guard let prompt = normal?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty,
             prompt.count <= CommandTweakStep.maxPrompt, TweakCheck.isPlainName(prompt.replacingOccurrences(of: "\n", with: " ")) else {
         return .problem("asks Dew in up to \(CommandTweakStep.maxPrompt) characters")
       }
