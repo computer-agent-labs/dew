@@ -139,6 +139,8 @@ public final class TabRuntime {
   var signInGrace: TimeInterval = LeftoverPages.signInGrace
   /// Opens a link in another app; true when an app took it. Tests record the link instead.
   public var openInOtherApp: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
+  /// Whether an app on this Mac opens `url` (tests set it: their links' apps aren't installed).
+  public var hasAppToOpen: @MainActor (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
   /// Tabs whose browser is currently shown somewhere (main pane, side pane, mini-windows).
   public private(set) var visibleTabIDs: Set<UUID> = []
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
@@ -1936,6 +1938,8 @@ public final class TabRuntime {
   /// asked by itself, not on a click, is a launcher page: once the app took a link from it, it's left behind.
   fileprivate func externalProtocol(_ browser: any BrowserHandle, _ request: any ExternalProtocolRequest) {
     let url = request.url
+    // No app on this Mac opens it: nothing to ask (an "Open another app?" whose Open does nothing).
+    guard hasAppToOpen(url) else { request.respond(open: false, remember: false); return }
     if !request.userGesture { launcherPages.insert(registeredID(of: browser)) }
     if let appID = Self.appID(toOpen: url), preferences.appsOpenedWithoutAsking.contains(appID) {
       request.respond(open: false, remember: false)

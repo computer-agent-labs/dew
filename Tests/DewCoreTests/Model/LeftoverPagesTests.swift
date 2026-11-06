@@ -39,6 +39,7 @@ final class LeftoverPagesTests: XCTestCase {
     runtime.signInGrace = 0.05
     opened = []
     runtime.openInOtherApp = { [weak self] url in self?.opened.append(url); return true }
+    runtime.hasAppToOpen = { _ in true }
   }
 
   private func openTab(_ url: String) async -> BrowserTab {
@@ -168,6 +169,17 @@ final class LeftoverPagesTests: XCTestCase {
     host.appQuestions.last?.respond(open: true, remember: false)
     await settle()
     XCTAssertFalse(child.liveState.pendingDeletion, "brought back, it stays when it opens the app again as it loads")
+  }
+
+  func testNoQuestionForALinkNoAppOpens() async throws {
+    let tab = await openTab("https://zoom.test/j/1")
+    runtime.hasAppToOpen = { _ in false }
+    let engineRequest = mock(tab).simulateExternalProtocol(URL(string: "zoommtg://zoom.us/join?confno=1")!)
+    XCTAssertTrue(host.appQuestions.isEmpty, "no \"Open another app?\"")
+    XCTAssertEqual(engineRequest.response?.open, false, "the engine is told no")
+    XCTAssertTrue(opened.isEmpty)
+    await settle()
+    XCTAssertFalse(tab.liveState.pendingDeletion, "the page stays")
   }
 
   func testLauncherPageInATabWithEarlierPagesGoesBack() async throws {
