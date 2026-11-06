@@ -348,6 +348,21 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.session[0].tabs.map(\.locked), [true, false])
   }
 
+  /// A damaged `moz_bookmarks` (a row with no type or no parent) is read without those rows instead of hitting a fatal
+  /// error.
+  func testFirefoxBookmarksSkipRowsWithNullTypeOrParent() throws {
+    try fixture.makeFirefox()
+    let places = fixture.home.appendingPathComponent("Library/Application Support/Firefox/Profiles/abc.default-release/places.sqlite")
+    let queue = try DatabaseQueue(path: places.path)
+    try queue.write { db in
+      try db.execute(sql: "INSERT INTO moz_bookmarks VALUES (20, NULL, 1, 3, 2, 'No type', 'n1'), (21, 1, 1, NULL, 0, 'No parent', 'n2')")
+    }
+    try queue.close()
+    let payload = importer().read(browser: .firefox, profile: nil, types: [.bookmarks], now: now)
+    XCTAssertEqual(payload.succeeded, [.bookmarks], "\(payload.failures)")
+    XCTAssertEqual(payload.bookmarks?.bar.flatMap { $0.flattened() }.map(\.bookmark.title), ["Mozilla"])
+  }
+
   /// Firefox has no Web Store extensions: the option isn't offered and asking for it fails fast (the old path hung).
   func testFirefoxExtensionsAreUnsupportedNotHanging() throws {
     try fixture.makeFirefox()

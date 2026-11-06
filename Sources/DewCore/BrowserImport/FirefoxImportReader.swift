@@ -37,7 +37,12 @@ public enum FirefoxImportReader {
         FROM moz_bookmarks b LEFT JOIN moz_places p ON b.fk = p.id
         ORDER BY b.parent, b.position
         """)
-      let entries = rows.map { Entry(id: $0["id"], type: $0["type"], parent: $0["parent"], title: $0["title"], url: $0["url"], guid: $0["guid"]) }
+      // `type` and `parent` may be NULL in a damaged file (the schema allows it): such a row is left out (a
+      // non-optional read of NULL is a fatal error).
+      let entries = rows.compactMap { row -> Entry? in
+        guard let id: Int64 = row["id"], let type: Int = row["type"], let parent: Int64 = row["parent"] else { return nil }
+        return Entry(id: id, type: type, parent: parent, title: row["title"] ?? "", url: row["url"], guid: row["guid"] ?? "")
+      }
       let children = Dictionary(grouping: entries, by: \.parent)
       func node(_ entry: Entry, depth: Int) -> ImportedBookmarkNode? {
         switch entry.type {
