@@ -59,10 +59,18 @@ struct EditCustomSearchEngineModalView: View {
             env?.modals.present(.changeSearchEngine)
           }]
         }
-        var query = query
-        guard let url = URL(string: query) else { return [] }
+        var query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A web address: "kagi.com/search?q=" gets https://; "hello" isn't one (it was saved, and every search went nowhere).
+        if !query.contains("://") { query = "https://" + query }
+        guard let url = URL(string: query), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let host = url.host(), host.contains(".") || host == "localhost" else { return [] }
         if let urlQuery = url.query, !urlQuery.isEmpty, !query.contains("[searchTerms]") {
           query += "[searchTerms]"
+        }
+        // Without a place for the words every search would open the same page.
+        guard query.contains("[searchTerms]") else {
+          return [ModalOption(title: "Put [searchTerms] where the words go", subtitle: query, icon: .favicon(page: url, fallback: "globe"),
+                              disabled: true) {}]
         }
         return [ModalOption(title: url.websiteName?.capitalizingFirstLetter() ?? "Custom Engine", subtitle: query,
                              icon: .favicon(page: url, fallback: "globe")) {
