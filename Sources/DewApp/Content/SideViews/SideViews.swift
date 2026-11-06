@@ -204,6 +204,8 @@ private struct DownloadRow: View {
             Image(systemName: "multiply.circle.fill")
           }
           .buttonStyle(.plain)
+          .help(entry.danger != .none ? "Delete" : "Cancel download")
+          .accessibilityLabel(entry.danger != .none ? "Delete" : "Cancel download")
           .foregroundStyle(.secondary)
           .opacity(hovering || entry.danger != .none ? 1 : 0)
         }
