@@ -148,14 +148,14 @@ struct NavigableTextField: NSViewRepresentable {
       if newAllow != allowComplete, let suggestion = currentSuggestion {
         allowComplete = newAllow
         if newAllow {
-          if suggestion.hasPrefix(field.stringValue) {
+          if suggestion.hasPrefix(field.stringValue), caretIsAtEnd {
             let position = editor?.selectedRange().location ?? 0
             field.stringValue = suggestion
-            editor?.selectedRange = NSRange(location: position, length: suggestion.count - position)
+            editor?.selectedRange = NSRange(location: position, length: Self.length(suggestion) - position)
           }
         } else if field.stringValue == suggestion {
           field.stringValue = currentPrefix
-          editor?.selectedRange = NSRange(location: currentPrefix.count, length: 0)
+          editor?.selectedRange = NSRange(location: Self.length(currentPrefix), length: 0)
         }
       }
       allowComplete = newAllow
@@ -168,17 +168,30 @@ struct NavigableTextField: NSViewRepresentable {
 
     func resetAndUpdateText(clearAutocomplete: Bool) {
       guard !freezeAutoComplete, let field, !isComposing else { return }
-      if !currentPrefix.isEmpty && clearAutocomplete {
-        var index = editor?.selectedRange().location
-        if index == 0 { index = nil }
-        let end = min(index ?? field.stringValue.count, field.stringValue.count)
-        field.stringValue = String(field.stringValue.prefix(end))
+      // Only an inline completion the field shows (the typed text and its selected remainder) comes out, and the caret
+      // goes back to the end of what was typed. Cutting the field at the caret took away everything after it when
+      // suggestions arrived just after the caret was moved back into the text (to fix a typo, say).
+      let showsCompletion = currentSuggestion.map { !currentPrefix.isEmpty && field.stringValue == $0 && $0 != currentPrefix } ?? false
+      if clearAutocomplete, showsCompletion {
+        field.stringValue = currentPrefix
       }
       currentSuggestion = nil
       currentPrefix = ""
       if lastActionIsInsert { lastEditedText = "" }
-      editor?.selectedRange = NSRange(location: field.stringValue.count, length: 0)
+      if showsCompletion || !clearAutocomplete { editor?.selectedRange = NSRange(location: Self.length(field.stringValue), length: 0) }
       textUpdated()
+    }
+
+    /// Text lengths as the field editor counts them (UTF-16): an emoji or a Devanagari syllable is one Character but
+    /// several UTF-16 units, and a selection in Characters put the caret before the end.
+    static func length(_ string: String) -> Int { (string as NSString).length }
+
+    /// The caret is after the last character with nothing selected (or the field isn't being edited): inline completion
+    /// only completes there, never in the middle of the text.
+    private var caretIsAtEnd: Bool {
+      guard let editor, let field else { return true }
+      let range = editor.selectedRange()
+      return range.length == 0 && range.location == Self.length(field.stringValue)
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -202,7 +215,12 @@ struct NavigableTextField: NSViewRepresentable {
         textUpdated()
         return
       }
-      guard !value.isEmpty, value != currentSuggestion, !candidateSuggestions.isEmpty, (editor?.selectedRange().length ?? 0) == 0,
+      // A suggestion the text has left (typed in front of it, or past what it completes) goes before any early return:
+      // the Go to row, the highlighted Search row and the ghost text read it ("goo", Home, "mail." opened google.com).
+      if let suggestion = currentSuggestion, value != suggestion, value.isEmpty || !caretIsAtEnd || !suggestion.hasPrefix(value) {
+        currentSuggestion = nil
+      }
+      guard !value.isEmpty, value != currentSuggestion, !candidateSuggestions.isEmpty, caretIsAtEnd,
             lastEditedText.count < value.count || currentSuggestion != nil else { return }
       guard let suggestion = candidateSuggestions.first(where: { $0.hasPrefix(value) }) else {
         currentPrefix = value
@@ -217,7 +235,7 @@ struct NavigableTextField: NSViewRepresentable {
       guard allowComplete else { return }
       let position = editor?.selectedRange().location ?? 0
       field.stringValue = suggestion
-      editor?.selectedRange = NSRange(location: position, length: suggestion.count - position)
+      editor?.selectedRange = NSRange(location: position, length: Self.length(suggestion) - position)
     }
 
     private func updatePrefix(_ prefix: String) {
@@ -252,7 +270,7 @@ struct NavigableTextField: NSViewRepresentable {
       case #selector(NSResponder.insertNewline(_:)):
         guard count != 0 else { return true }
         if parent.selectTextOnSubmit, let field {
-          field.currentEditor()?.selectedRange = NSRange(location: 0, length: field.stringValue.count)
+          field.currentEditor()?.selectedRange = NSRange(location: 0, length: Self.length(field.stringValue))
           freezeAutoComplete = true
         }
         options.choose(options.highlightedIndex.wrappedValue)
@@ -267,7 +285,7 @@ struct NavigableTextField: NSViewRepresentable {
         if let replace = parent.replaceSearchText {
           replace()
         } else if textView.selectedRange().length > 0, let field {
-          textView.selectedRange = NSRange(location: field.stringValue.count, length: 0)
+          textView.selectedRange = NSRange(location: Self.length(field.stringValue), length: 0)
         } else {
           var index = options.highlightedIndex.wrappedValue + 1
           if index == count { index = 0 }
