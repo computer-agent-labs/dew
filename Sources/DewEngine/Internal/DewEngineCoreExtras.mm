@@ -424,8 +424,15 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
       void (^done_)(void);
       IMPLEMENT_REFCOUNTING(Visitor);
     };
-    if (!cookies || !cookies->VisitAllCookies(new Visitor(since.timeIntervalSince1970, step))) {
-      step();
+    __block BOOL cookiesDone = NO;  // the visitor's destructor reports even when VisitAllCookies refuses
+    void (^cookiesOnce)(void) = ^{
+      if (!cookiesDone) {
+        cookiesDone = YES;
+        step();
+      }
+    };
+    if (!cookies || !cookies->VisitAllCookies(new Visitor(since.timeIntervalSince1970, cookiesOnce))) {
+      cookiesOnce();
     }
   }
   ctx->ClearHttpCache(new Done(step));
@@ -511,8 +518,15 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
   };
   CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
   CefRefPtr<CefCookieManager> cookies = context ? context->GetCookieManager(nullptr) : nullptr;
-  if (!cookies || !cookies->VisitAllCookies(new Visitor([wanted copy], completion))) {
-    completion(0);
+  __block BOOL called = NO;  // the visitor's destructor reports even when VisitAllCookies refuses
+  void (^once)(NSInteger) = ^(NSInteger deleted) {
+    if (!called) {
+      called = YES;
+      completion(deleted);
+    }
+  };
+  if (!cookies || !cookies->VisitAllCookies(new Visitor([wanted copy], once))) {
+    once(0);
   }
 }
 
