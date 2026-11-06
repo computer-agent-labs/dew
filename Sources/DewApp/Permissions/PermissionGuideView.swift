@@ -96,13 +96,13 @@ struct PermissionGuideView: View {
         line(icon: .check, text: "**\(permission.paneShortName)** is on. Reopen **\(appName)** to use it.", step: request.step)
         relaunchActions(permission)
       case .waiting:
-        if guide.settingsGone {
-          line(icon: nil, text: "**\(permission.paneShortName)** is still off for **\(appName)**.", step: nil)
-          actions(primary: ("Open System Settings", { guide.reopenSettings() }), secondary: ("Not now", { guide.cancel() }))
-        } else if guide.waitingInDew {
+        // System Settings closed, or back in Dew without the switch. Screen Recording and Full Disk Access turned on with
+        // macOS's own "Later" are seen only by a reopened Dew: "isn't on yet", and the reopen from here too (System
+        // Settings closed said "still off" and had no reopen).
+        if guide.settingsGone || guide.waitingInDew {
           line(icon: nil, text: permission.macOSMayRelaunch
                ? "**\(permission.paneShortName)** isn't on yet."
-               : "**\(permission.paneShortName)** is still off for **\(appName)**.", step: request.step)
+               : "**\(permission.paneShortName)** is still off for **\(appName)**.", step: guide.settingsGone ? nil : request.step)
           actions(primary: ("Open System Settings", { guide.reopenSettings() }), secondary: ("Not now", { guide.cancel() }))
           // Turned on, but seen only by a reopened Dew (macOS's own "Later" chosen): the reopen from here too.
           if permission.macOSMayRelaunch {
