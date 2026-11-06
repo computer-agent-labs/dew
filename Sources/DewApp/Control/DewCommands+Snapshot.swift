@@ -28,7 +28,7 @@ extension DewCommands {
   }
 
   static func object(_ json: String) -> [String: Any] {
-    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    DewPageJSON.parse(json) as? [String: Any] ?? [:]
   }
 
   // MARK: Refs
@@ -107,7 +107,8 @@ extension DewCommands {
   /// What the page scripts share: roles, names, values and states the way the accessibility tree would give them (near
   /// enough), and points through frames and shadow roots.
   static let pageHelpers = #"""
-    const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+    // Never half of an emoji: a lone surrogate doesn't survive the trip back as JSON.
+    const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); if (s.length <= n) return s; const t = s.slice(0, n - 1); return (/[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t) + '…'; };
     const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
     \#(maskedText)
     const INPUT_ROLES = { button: 'button', submit: 'button', reset: 'button', image: 'button', file: 'button', color: 'button',

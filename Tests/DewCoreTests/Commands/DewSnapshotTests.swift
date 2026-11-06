@@ -14,6 +14,20 @@ final class DewSnapshotTests: XCTestCase {
 
   // MARK: Model
 
+  func testHalfAnEmojiDoesntLoseThePagesAnswer() throws {
+    // As DevTools sends it: a name cut after the first half of 😀 (\ud83d\ude00).
+    let json = #"{"name":"Party \ud83d","whole":"\ud83d\ude00","lowFirst":"\ude00x","quoted":"\\ud83d","n":1}"#
+    XCTAssertNil(try? JSONSerialization.jsonObject(with: Data(json.utf8)), "what Foundation does on its own")
+    let object = try XCTUnwrap(DewPageJSON.parse(json) as? [String: Any])
+    XCTAssertEqual(object["name"] as? String, "Party \u{FFFD}")
+    XCTAssertEqual(object["whole"] as? String, "😀", "a whole pair stays")
+    XCTAssertEqual(object["lowFirst"] as? String, "\u{FFFD}x")
+    XCTAssertEqual(object["quoted"] as? String, "\\ud83d", "an escaped backslash isn't an escape")
+    XCTAssertEqual(object["n"] as? Int, 1)
+    XCTAssertEqual(DewPageJSON.parse("\"plain\"") as? String, "plain")
+    XCTAssertNil(DewPageJSON.parse("{not json"))
+  }
+
   func testReadsThePageScriptsAnswer() throws {
     let json: [String: Any] = [
       "doc": "d1", "first": 5, "next": 9, "url": "http://x/a", "title": "A", "viewport": [800, 600], "scrollY": 10,

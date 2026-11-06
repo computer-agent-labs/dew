@@ -455,3 +455,45 @@ public enum DewRefCheck {
     return .target(x: x, y: y, label: facts.label.isEmpty ? name : facts.label)
   }
 }
+
+/// What a page script hands back, as the DevTools protocol sends it: JSON with `\uXXXX` escapes. A lone half of a
+/// surrogate pair (a page's own text, or a name cut in the middle of an emoji) is a `\ud83d` that `JSONSerialization`
+/// refuses, which made a whole `dew snapshot` read as a page with no document. Such a half becomes U+FFFD.
+public enum DewPageJSON {
+  public static func parse(_ json: String) -> Any? {
+    if let value = try? JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed]) { return value }
+    let repaired = withoutLoneSurrogates(json)
+    guard repaired != json else { return nil }
+    return try? JSONSerialization.jsonObject(with: Data(repaired.utf8), options: [.fragmentsAllowed])
+  }
+
+  /// `json` with each `\uXXXX` that's half of a pair on its own as `�`; every other escape (`\\u…` too) as it was.
+  static func withoutLoneSurrogates(_ json: String) -> String {
+    let units = Array(json.utf16)
+    func escaped(at i: Int) -> UInt16? {
+      guard i + 6 <= units.count, units[i] == 0x5C, units[i + 1] == 0x75 else { return nil }
+      var value: UInt16 = 0
+      for unit in units[(i + 2)..<(i + 6)] {
+        guard let digit = Unicode.Scalar(unit).map({ Character($0) })?.hexDigitValue else { return nil }
+        value = value << 4 | UInt16(digit)
+      }
+      return value
+    }
+    let replacement = Array("\\ufffd".utf16)
+    var out: [UInt16] = []
+    out.reserveCapacity(units.count)
+    var i = 0
+    while i < units.count {
+      guard units[i] == 0x5C, i + 1 < units.count else { out.append(units[i]); i += 1; continue }
+      guard let value = escaped(at: i) else { out += units[i...(i + 1)]; i += 2; continue }
+      if (0xD800...0xDBFF).contains(value), let low = escaped(at: i + 6), (0xDC00...0xDFFF).contains(low) {
+        out += units[i..<(i + 12)]
+        i += 12
+      } else {
+        out += (0xD800...0xDFFF).contains(value) ? replacement : Array(units[i..<(i + 6)])
+        i += 6
+      }
+    }
+    return String(decoding: out, as: UTF16.self)
+  }
+}

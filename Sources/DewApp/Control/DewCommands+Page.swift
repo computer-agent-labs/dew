@@ -10,8 +10,8 @@ extension DewCommands {
     let caller = DewCaller.current
     caller?.beginEvaluating(browser)
     defer { caller?.endEvaluating() }
-    guard let json = try await browser.evaluateJavaScript(script), let data = json.data(using: .utf8) else { return nil }
-    return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+    guard let json = try await browser.evaluateJavaScript(script) else { return nil }
+    return DewPageJSON.parse(json)
   }
 
   static func jsString(_ text: String) -> String {
@@ -321,8 +321,9 @@ extension DewCommands {
         // this name is printed. A field goes by its label.
         const field = el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset'].includes((el.type || '').toLowerCase()));
         const labels = el.labels ? [...el.labels].map(l => labelText(l, el)).join(' ') : '';
-        const name = String(el.getAttribute('aria-label') || (field ? labels : textOf(el) || el.value) || el.tagName)
-          .replace(/\\s+/g, ' ').trim().slice(0, 60);
+        // By characters: never half of an emoji.
+        const name = Array.from(String(el.getAttribute('aria-label') || (field ? labels : textOf(el) || el.value) || el.tagName)
+          .replace(/\\s+/g, ' ').trim()).slice(0, 60).join('');
         return { x: at.x !== undefined ? at.x : r.left + r.width / 2, y: at.y !== undefined ? at.y : r.top + r.height / 2, name };
       })()
       """
@@ -518,7 +519,7 @@ extension DewCommands {
           select.dispatchEvent(new Event('change', { bubbles: true }));
         }
         return { value: pick.value, label: pick.text.trim(), index: pick.index, changed,
-                 list: String(select.getAttribute('aria-label') || (select.labels && select.labels[0] && labelText(select.labels[0], select)) || select.name || select.id || 'the list').replace(/\\s+/g, ' ').trim().slice(0, 60) };
+                 list: Array.from(String(select.getAttribute('aria-label') || (select.labels && select.labels[0] && labelText(select.labels[0], select)) || select.name || select.id || 'the list').replace(/\\s+/g, ' ').trim()).slice(0, 60).join('') };
       })()
       """
     // `dew select`: the list is shown before it's picked from. An option clicked is only known to be one after.
