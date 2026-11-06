@@ -2179,6 +2179,10 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   return _quitting || _switching;
 }
 
+- (BOOL)isShuttingDown {
+  return _quitting || _shutDown;
+}
+
 // Quit ordering (a crash at quit): every Chrome `Browser` must be destroyed before CefShutdown destroys the profile —
 // otherwise BrowserManagerService::Shutdown deletes the survivors and their window features (IPH controllers,
 // tab-drag service, …) touch already-freed views (SIGSEGV in ~MemorySaverOptInIPHController / ~TabDragServiceImpl).

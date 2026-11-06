@@ -293,8 +293,10 @@ std::string LiveBrowserSummary() {
 void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
   LiveBrowsers()[browser->GetIdentifier()] = browser;
-  if ([DewEngineCore current].isQuitting) {
-    // Created while quitting (e.g. by an extension): close right away so it can't outlive CefShutdown.
+  // Created while quitting (e.g. by an extension): closed right away so it can't outlive CefShutdown. One Chrome made
+  // during an account switch (kDefault) is adopted, then closed (-adoptUnparentedBrowser:): closing it here crashes Chromium.
+  DewEngineCore* engine = [DewEngineCore current];
+  if (kind_ == Kind::kDefault ? engine.isShuttingDown : engine.isQuitting) {
     browser->GetHost()->CloseBrowser(true);
     if (kind_ == Kind::kDefault) {
       return;

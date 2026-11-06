@@ -155,6 +155,8 @@ void DewForgetProfileExtensionStates(void);
 + (nullable DewEngineCore*)current;
 /// Set when shutdown starts: new Chrome-created browsers are closed immediately.
 @property(nonatomic, readonly) BOOL isQuitting;
+/// Quitting or shut down (`isQuitting` without an account switch).
+@property(nonatomic, readonly) BOOL isShuttingDown;
 /// Shutdown step 1: close every browser (ours + Chrome-created). Returns YES when Chromium has torn everything down
 /// (no live CefBrowser, no ghost CefWindow); call repeatedly while pumping.
 - (BOOL)shutdownStepQuiescent;
