@@ -271,7 +271,7 @@ public final class CommandEnvironment {
     guard let suggested = shortcuts.shortcuts(for: classic.mappedCommand ?? classic.command).first else { return }
     modals.present(.modalAlert(ModalContent(
       title: "About Shortcuts…",
-      icon: .shortcuts(classic.shortcut.strings, changedTo: suggested.strings),
+      icon: .shortcuts(shortcuts.keycap(classic.shortcut).strings, changedTo: shortcuts.keycap(suggested).strings),
       text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable traditional shortcuts!",
       buttons: [
         ModalButton(title: "Stick to Dew shortcuts", style: .mainAction) { [weak self] in

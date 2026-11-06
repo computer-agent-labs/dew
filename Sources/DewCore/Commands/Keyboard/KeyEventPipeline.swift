@@ -32,7 +32,9 @@ public final class KeyEventPipeline {
   private var clearEventOnKeyUp: (keyCode: UInt16, modifiers: ShortcutModifiers)?
   private var processShortcutOnKeyUp: (keyCode: UInt16, modifiers: ShortcutModifiers)?
   private var storedBlockedPress: (keyCode: UInt16, modifiers: ShortcutModifiers, timestamp: TimeInterval)?
-  private var holdingQuit = false
+  /// The key ⌘Q is held on (its key-up ends the hold; ⌘ may be up by then, and the key types something else without it
+  /// on Dvorak – QWERTY ⌘).
+  private var holdingQuitKeyCode: UInt16?
   private let quitTimer = DelayedAction()
   private let longPressTimer = DelayedAction()
   private let escapeUnfocus = DelayedAction()
@@ -54,7 +56,8 @@ public final class KeyEventPipeline {
 
   public func handleKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard env.allowsBrowserCommands() else { return .passThrough }
-    let keyCharacter = baseCharacter(event)
+    let keys = shortcutCharacters(event)
+    let keyCharacter = keys.label
     let flags = event.relevantModifiers
 
     // 1. Non-app windows: ⌘W closes them; the HTML-fullscreen video window keeps the PiP shortcut.
@@ -79,7 +82,9 @@ public final class KeyEventPipeline {
     // 4. Shortcut recording (remap UI): any key but Esc becomes the new shortcut.
     if let recording = keyboard.recording {
       if event.keyCode != KeyCode.escape {
-        let key = ShortcutKey.fromTranslated(keyCharacter ?? "_")
+        // What the key matches first (AZERTY's ⌘ + the "&" key is ⌘1, ⌥ + it ⌥1).
+        let digit = flags == .command ? keys.numberRowDigit ?? keys.digit : keys.digit
+        let key = ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_")
         let modifiers = flags.subtracting(env.overrideFlag)
         env.shortcuts.update(Shortcut(key, modifiers), replacing: recording.shortcut, for: recording.id)
       }
@@ -96,8 +101,11 @@ public final class KeyEventPipeline {
     // 6b. The applets' ⌥ number badges are on screen (⌥ held alone 0.8 s): ⌥ + a shown number opens that applet, also
     // from a page's text field, where a quick ⌥ + number types its character. The state is checked
     // again: a native field, a modal, a popup or a mini-window can have come up while ⌥ was held, or the sidebar gone.
-    if flags == .option, !keyboard.appletBadgePlaces.isEmpty, let character = keyCharacter, env.appletShortcutsAllowed(snapshot),
-       let place = keyboard.appletBadgePlaces.first(where: { env.shortcuts.appMapping[.goToApplet($0)]?.first?.key.character == character }) {
+    if flags == .option, !keyboard.appletBadgePlaces.isEmpty, env.appletShortcutsAllowed(snapshot),
+       let place = keyboard.appletBadgePlaces.first(where: { place in
+         let character = env.shortcuts.appMapping[.goToApplet(place)]?.first?.key.character
+         return character != nil && (character == keys.label || character == keys.digit)
+       }) {
       env.run(.goToApplet(place), keyboardShortcut: true, eventCharacters: event.characters)
       return consumed(event)
     }
@@ -157,7 +165,10 @@ public final class KeyEventPipeline {
     }
 
     // 11. ⌘; toggles focus main ↔ split (works regardless of the page, unless websites are preferred).
-    if keyCharacter == ";" && flags.contains(.command), env.currentShortcutMode != .preferWebsite {
+    // Where no key prints ";" (French, Spanish, German…), the key macOS gives ⌘; (`commandKeyCode`), as for the
+    // mapping's ⌘ shortcuts.
+    let semicolon = keyCharacter == ";" || (flags.contains(.command) && translator.commandCharacter(forKeyCode: event.keyCode, modifiers: .command) == ";")
+    if semicolon && flags.contains(.command), env.currentShortcutMode != .preferWebsite {
       env.run(.toggleFocus, keyboardShortcut: true)
       return consumed(event)
     }
@@ -172,12 +183,12 @@ public final class KeyEventPipeline {
     // 13. Chrome's reserved shortcuts (Traditional: ⌘T, ⌘W, ⌘N, ⌘⇧N, ⌘⇧T, next / previous page) run before the page,
     // which never gets them: also while one of its fields is typed in, whatever the "If shortcuts conflict…"
     // preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's own fields and modals keep them.
-    if let dispatch = reservedDispatch(event, keyCharacter: keyCharacter, snapshot: snapshot) {
+    if let dispatch = reservedDispatch(event, keys: keys, snapshot: snapshot) {
       return dispatch
     }
 
     // 14. Main dispatch.
-    if let dispatch = mainDispatch(event, keyCharacter: keyCharacter, snapshot: snapshot, overrideMapping: overrideMapping) {
+    if let dispatch = mainDispatch(event, keys: keys, snapshot: snapshot, overrideMapping: overrideMapping) {
       return dispatch
     }
 
@@ -221,7 +232,7 @@ public final class KeyEventPipeline {
     let mapping = env.shortcuts.mapping(for: state)
     let pairs = mapping.pairs
     let preferDew = env.currentShortcutMode == .preferDew
-    for character in [baseCharacter(event), event.characters?.first].compactMap({ $0 }) {
+    for tier in matchTiers(event, keys: shortcutCharacters(event)) {
       for pair in pairs {
         let shortcut = pair.shortcut
         // A page ignoring ⌘Z doesn't trigger Dew undo while the website is preferred, nor while a field is being
@@ -232,7 +243,7 @@ public final class KeyEventPipeline {
         // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
         // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode.
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
-        guard shortcutFlags == flags, character == shortcut.key.character else { continue }
+        guard tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags) else { continue }
         return (pair.id, shortcut)
       }
     }
@@ -241,20 +252,22 @@ public final class KeyEventPipeline {
 
   // MARK: - Main dispatch (step 14)
 
-  private func mainDispatch(_ event: KeyEvent, keyCharacter: Character?, snapshot: KeyboardFocusSnapshot,
+  private func mainDispatch(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot,
                             overrideMapping: ShortcutMappingState?) -> KeyDispatch? {
-    guard var eventCharacter = keyCharacter else { return nil }
+    guard var label = keys.label else { return nil }
     let override = keyboard.overrideMode
     if override {
       // fn+↑/↓ arrive as PageUp/PageDown: match them as arrows.
-      if eventCharacter == "\u{0B}" { eventCharacter = "\u{1E}" } else if eventCharacter == "\u{0C}" { eventCharacter = "\u{1F}" }
+      if label == "\u{0B}" { label = "\u{1E}" } else if label == "\u{0C}" { label = "\u{1F}" }
     }
-    let baseEventCharacter: Character? = event.characters?.first.map { character in
+    let typed: Character? = event.characters?.first.map { character in
       guard override else { return character }
       if character == ShortcutKey.pageUp.character { return ShortcutKey.upArrow.character }
       if character == ShortcutKey.pageDown.character { return ShortcutKey.downArrow.character }
       return character
     }
+    var keys = keys
+    keys.label = label
     let eventFlags = event.relevantModifiers.subtracting(env.overrideFlag)
     let isSingleKey = eventFlags.subtracting(.shift).isEmpty
     guard let state = overrideMapping ?? env.strictMappingState(snapshot),
@@ -265,18 +278,16 @@ public final class KeyEventPipeline {
     // or a mini-window whose page doesn't hold the keyboard (the window itself, just opened or its header clicked).
     let appChromeFocused = snapshot.miniWindowTabID == nil ? context.focusedArea == .app : !snapshot.isWebContent
     let pairs = env.shortcuts.mapping(for: state).pairs
-    for character in [eventCharacter, baseEventCharacter].compactMap({ $0 }) {
+    for tier in matchTiers(event, keys: keys, typed: typed) {
       var waitsForPage = false
       for pair in pairs {
         let shortcut = pair.shortcut
-        guard shortcut.matchingModifiers(overrideFlag: env.overrideFlag) == eventFlags, character == shortcut.key.character else { continue }
+        guard tier.matches(shortcut, shortcutFlags: shortcut.matchingModifiers(overrideFlag: env.overrideFlag), eventFlags: eventFlags) else { continue }
         let layerBehind = env.isLayerBehind(pair.id) || shortcut.layerBehind
         guard overrideMapping != nil || !layerBehind || appChromeFocused else {
           // The mapping's keys went through the layout table; Chrome's list didn't.
-          let table = env.shortcuts.layoutTable
           waitsForPage = waitsForPage || DefaultShortcuts.chrome.contains { chrome in
-            chrome.priority == .pageFirst && chrome.command == pair.id
-              && Shortcut(table?.convert(chrome.shortcut.key) ?? chrome.shortcut.key, chrome.shortcut.modifiers) == shortcut
+            chrome.priority == .pageFirst && chrome.command == pair.id && env.shortcuts.onLayout(chrome.shortcut) == shortcut
           }
           continue
         }
@@ -289,8 +300,9 @@ public final class KeyEventPipeline {
         env.classicShortcutNudgeIfNeeded(for: shortcut)
         return consumed(event)
       }
-      // Traditional: the key's page-first Chrome shortcut waits for the page; the character it types doesn't take the key
-      // from it (Dvorak: ⌘ + the key typing "w" is ⌘, — Preferences, not Done). Dew's own keys are left as they were.
+      // Traditional: the key's page-first Chrome shortcut waits for the page; a later tier doesn't take the key from it
+      // (a custom table moving ⌘, to the key typing "d": that key waits for the page, it isn't ⌘D). Dew's own keys are
+      // left as they were.
       if waitsForPage && env.shortcuts.mappingMode == .traditional { return nil }
     }
     return nil
@@ -298,16 +310,16 @@ public final class KeyEventPipeline {
 
   // MARK: - Chrome's reserved shortcuts (step 13)
 
-  private func reservedDispatch(_ event: KeyEvent, keyCharacter: Character?, snapshot: KeyboardFocusSnapshot) -> KeyDispatch? {
+  private func reservedDispatch(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot) -> KeyDispatch? {
     guard let state = env.strictMappingState(snapshot, overPageTyping: true) else { return nil }
     let flags = event.relevantModifiers
     let pairs = env.shortcuts.mapping(for: state).pairs
-    // The key's own character first, as in main dispatch: on a layout without a table (Dvorak) ⌘ + the key typing "t"
-    // is still ⌘K. A reserved shortcut runs only when the character that matches is its own.
-    for character in [keyCharacter, event.characters?.first].compactMap({ $0 }) {
+    // Tier by tier, as in main dispatch. A reserved shortcut runs only when the first shortcut the key matches is it.
+    for tier in matchTiers(event, keys: keys) {
       let matches = pairs.filter { pair in
         let shortcutFlags = pair.shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
-        return (flags == shortcutFlags || flags.subtracting(env.overrideFlag) == shortcutFlags) && character == pair.shortcut.key.character
+        return tier.matches(pair.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
+          || tier.matches(pair.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags.subtracting(env.overrideFlag))
       }
       if matches.isEmpty { continue }
       guard let pair = matches.first(where: { $0.shortcut.reserved }) else { return nil }
@@ -324,7 +336,7 @@ public final class KeyEventPipeline {
 
   public func handleKeyUp(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard env.allowsBrowserCommands() else { return .passThrough }
-    if baseCharacter(event) == "q" { holdingQuit = false }
+    if event.keyCode == holdingQuitKeyCode { holdingQuitKeyCode = nil }
 
     if let previous = clearEventOnKeyUp {
       clearEventOnKeyUp = nil
@@ -400,8 +412,56 @@ public final class KeyEventPipeline {
 
   // MARK: - Helpers
 
-  private func baseCharacter(_ event: KeyEvent) -> Character? {
-    translator.baseCharacter(forKeyCode: event.keyCode, useABCLayout: env.shortcuts.layoutTable == nil)
+  /// ⌘ alone + a number-row key typing something other than its digit (French PC's "-" key, Czech's "+", AZERTY's ( ):
+  /// the key event as ⌘ + that digit, for the main menu. Chrome decides the digit before any menu item, so a menu item
+  /// on the character the key types (View ▸ Zoom Out's ⌘-) doesn't take ⌘6. Nil when the event is already the digit.
+  /// The page gets the real event (its `event.key` is the layout's).
+  public func menuEvent(_ event: KeyEvent) -> KeyEvent? {
+    guard event.relevantModifiers == .command,
+          let digit = translator.shortcutCharacters(forKeyCode: event.keyCode, command: true).numberRowDigit,
+          event.characters?.first != digit || event.charactersIgnoringModifiers?.first != digit else { return nil }
+    var menuEvent = event
+    menuEvent.characters = String(digit)
+    menuEvent.charactersIgnoringModifiers = String(digit)
+    return menuEvent
+  }
+
+  /// What `event`'s key stands for on the active layout (`ShortcutKeyCharacters`).
+  private func shortcutCharacters(_ event: KeyEvent) -> ShortcutKeyCharacters {
+    translator.shortcutCharacters(forKeyCode: event.keyCode, command: event.modifiers.contains(.command))
+  }
+
+  /// The characters a key matches shortcuts by, in tiers: a shortcut matching an earlier tier wins, within a tier the
+  /// mapping's order decides. Chrome on Mac's rules:
+  /// - ⌘ alone + a number-row key: only its digit, by key code, whatever the layout types there (AZERTY's & é " …,
+  ///   Czech's + ě š…, French PC's -); not on Dvorak – Left / Right Hand.
+  /// - Otherwise:
+  ///   1. the key's label (what the layout prints on it: ⌘T is the key labelled T on Dvorak, AZERTY, Colemak…; the ⌘
+  ///      table on Dvorak – QWERTY ⌘ and non-Latin layouts), and a digit-row key's shifted digit (⌥1 on AZERTY);
+  ///   2. the character the event types (`typed`, default `event.characters`: ⇧> / ⇧<, arrows; not a control character
+  ///      ⌃ makes). Without ⌘, the ⇧ a layout needs to type it is part of the character: Spanish ⇧7 types "/", Lazy
+  ///      Search, not ⇧/ (Lazy Search in the side view).
+  ///   3. the ⌘ shortcut macOS puts on the key when no key prints its character (`KeyTranslating.commandCharacter`,
+  ///      AppKit's key-equivalent localization): French ⌘[ / ⌘] are ⌘^ / ⌘$, German
+  ///      ⌘Ö / ⌘Ä. One lookup per key.
+  ///   4. "+" as "=" off the number row (Chrome zooms in on ⌘+ as on ⌘=: German and Nordic have a "+" key and
+  ///      no "=" key).
+  private func matchTiers(_ event: KeyEvent, keys: ShortcutKeyCharacters, typed: Character?? = nil) -> [[MatchKey]] {
+    let flags = event.relevantModifiers
+    if flags == .command, let digit = keys.numberRowDigit { return [[.character(digit)]] }
+    let first = [keys.label, keys.digit].compactMap { $0 }.map { MatchKey.character($0) }
+    // With ⌃ a letter types a control character (⌃I is a tab): that's not a key's character.
+    let typed = (typed ?? event.characters?.first).flatMap { character in
+      flags.contains(.control) && character.unicodeScalars.allSatisfy({ $0.value < 0x20 }) ? nil : character
+    }
+    let second = [typed].compactMap { $0 }.map { character in
+      flags.contains(.shift) && !flags.contains(.command) && !translator.types(character) ? MatchKey.typedWithShift(character) : .character(character)
+    }
+    let third = [flags.contains(.command) ? translator.commandCharacter(forKeyCode: event.keyCode, modifiers: flags) : nil]
+      .compactMap { $0 }.map { MatchKey.character($0) }
+    // Off the number row (Czech's "+" key is 1).
+    let fourth: [MatchKey] = keys.numberRowDigit == nil && (keys.label == "+" || typed == "+") ? [.character("=")] : []
+    return [first, second, third, fourth].filter { !$0.isEmpty }
   }
 
   /// Swallow the event and remember it so the matching keyUp is swallowed too (e.g. Space opening Lazy Search must not
@@ -420,10 +480,10 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
     env.modals.present(.quitting)
-    holdingQuit = true
+    holdingQuitKeyCode = event.keyCode
     quitTimer.schedule(after: env.timing.quitHold) { [weak self] in
       guard let self else { return }
-      if self.holdingQuit { self.quit() }
+      if self.holdingQuitKeyCode != nil { self.quit() }
       if self.env.modals.modal == .quitting { self.env.modals.dismiss() }
     }
     return consumed(event)
@@ -472,5 +532,28 @@ public final class KeyEventPipeline {
     replacement.modifiers = modifiers
     replacement.keyCode = keyCode
     return replacement
+  }
+}
+
+/// What a key matches shortcuts by (`KeyEventPipeline.matchTiers`).
+enum MatchKey {
+  /// The shortcut's character, with the event's modifiers.
+  case character(Character)
+  /// A character typed with the ⇧ the layout needs for it: a shortcut without ⌘ on it matches with or without its ⇧.
+  case typedWithShift(Character)
+}
+
+extension Array where Element == MatchKey {
+  /// The shortcut is one of these, with its modifiers.
+  func matches(_ shortcut: Shortcut, shortcutFlags: ShortcutModifiers, eventFlags: ShortcutModifiers) -> Bool {
+    contains { key in
+      switch key {
+      case .character(let character):
+        return character == shortcut.key.character && shortcutFlags == eventFlags
+      case .typedWithShift(let character):
+        return character == shortcut.key.character && !shortcutFlags.contains(.command)
+          && shortcutFlags.subtracting(.shift) == eventFlags.subtracting(.shift)
+      }
+    }
   }
 }

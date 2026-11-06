@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import DewCore
 
 /// Builds `KeyboardFocusSnapshot`s from the live window/responder state. The shell configures how to recognise its
@@ -96,6 +97,7 @@ final class KeyboardMonitor {
   private(set) var observedKeyDowns = 0
   private var monitors: [Any] = []
   private var observers: [NSObjectProtocol] = []
+  private var distributedObservers: [NSObjectProtocol] = []
 
   init(pipeline: KeyEventPipeline, resolver: KeyboardFocusResolver, translator: SystemKeyTranslator?) {
     self.pipeline = pipeline
@@ -149,6 +151,12 @@ final class KeyboardMonitor {
     observers.append(center.addObserver(forName: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
     })
+    // The input source changed anywhere, also while another app was in front (the notification above comes only from
+    // Dew's own text input). Each key checks again too (`followKeyboardLayout`).
+    distributedObservers.append(DistributedNotificationCenter.default().addObserver(
+      forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
+    })
     // Releasing focus resets override mode (a held fn/⌃ won't deliver its keyUp to us).
     observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.pipeline.handleFlagsChanged([], timestamp: ProcessInfo.processInfo.systemUptime) }
@@ -167,6 +175,8 @@ final class KeyboardMonitor {
     monitors = []
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
+    distributedObservers.forEach(DistributedNotificationCenter.default().removeObserver)
+    distributedObservers = []
   }
 
   // MARK: Key events the local monitors never saw
@@ -237,9 +247,15 @@ final class KeyboardMonitor {
   /// Offers a re-dispatched ⌘ key-down to the main menu (Edit ▸ Copy, Paste, …; actions go to the first responder,
   /// the page's view).
   private func performMenuKeyEquivalent(_ event: NSEvent) -> Bool {
-    guard event.modifierFlags.contains(.command), NSApp.mainMenu?.performKeyEquivalent(with: event) == true else { return false }
+    guard event.modifierFlags.contains(.command), NSApp.mainMenu?.performKeyEquivalent(with: menuEvent(event)) == true else { return false }
     menuKeyEquivalents += 1
     return true
+  }
+
+  /// The event as the main menu should match it: ⌘ + a number-row key is ⌘ + its digit (`KeyEventPipeline.menuEvent`).
+  private func menuEvent(_ event: NSEvent) -> NSEvent {
+    guard event.type == .keyDown, let digitEvent = pipeline.menuEvent(KeyEvent(event)) else { return event }
+    return digitEvent.nsEvent(type: .keyDown, windowNumber: event.windowNumber) ?? event
   }
 
   private func noteSecondPass(_ event: NSEvent, consumed: Bool) {
@@ -269,6 +285,7 @@ final class KeyboardMonitor {
     let started = ProcessInfo.processInfo.systemUptime, modalBefore = pipeline.env.modals.modalID
     observedKeyDowns += 1
     noteHandled(event)
+    followKeyboardLayout()
     let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
     let outerKey = handlingKey
     handlingKey = event.timestamp
@@ -278,7 +295,13 @@ final class KeyboardMonitor {
     switch dispatch {
     case .passThrough:
       awaitPageIfOpensCommandBar(event, snapshot: snapshot)
-      return event
+      // A native view's key goes on to AppKit, which offers ⌘ keys to the main menu itself: there ⌘ + a number-row key
+      // is its digit too. A page, DevTools or an extension popup (Chromium views) keeps the real event
+      // (`performMenuKeyEquivalent` gives the menu the digit on a page's way back).
+      switch snapshot.responder {
+      case .window, .textField: return menuEvent(event)
+      case .webContent, .devTools, .extensionPopup: return event
+      }
     case .consume:
       return nil
     case .consumeAndCloseKeyWindow:
@@ -418,7 +441,7 @@ final class KeyboardMonitor {
     }
     if event.isARepeat { return holdsAfterHeldKey(event) }
     let flags = event.modifierFlags.intersection([.command, .control, .option])
-    let paste = flags == .command && event.charactersIgnoringModifiers?.lowercased() == "v"
+    let paste = flags == .command && event.commandKeyCharacter == "v"
     guard event.keyCode != KeyCode.escape, paste || flags.isDisjoint(with: [.command, .control]) else { return false }
     if awaitingPage?.windowNumber == event.windowNumber {
       awaitingPage?.held.append(event)
@@ -565,6 +588,13 @@ final class KeyboardMonitor {
   private func keyboardLayoutChanged() {
     translator?.invalidate()
     pipeline.env.shortcuts.setKeyboardLayout(pipeline.translator.currentLayoutID)
+  }
+
+  /// The layout table follows the input source even if no notification said it changed (a key-down is the moment it
+  /// matters; the id lookup is one TIS call).
+  private func followKeyboardLayout() {
+    let id = pipeline.translator.currentLayoutID
+    if id != pipeline.env.shortcuts.layoutID { pipeline.env.shortcuts.setKeyboardLayout(id) }
   }
 
   /// Engine path: `BrowserHandleDelegate.browser(_:handleKeyEvent:isPreDispatch:)`. Pre-dispatch events were already

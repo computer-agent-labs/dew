@@ -1,0 +1,532 @@
+import AppKit
+import XCTest
+@testable import DewCore
+
+/// Shortcuts on real keyboard layouts, without selecting them: each layout's `uchr` data is loaded by input source id
+/// (`TISCreateInputSourceList`, never `TISSelectInputSource`) and `UCKeyTranslate` builds the key events a press on
+/// that layout delivers. The pipeline then matches them with `SystemKeyTranslator(layoutID:)`, as the app does with the
+/// active layout.
+///
+/// The convention (Chrome on Mac): a shortcut follows the character the layout prints on the key, not
+/// the key's US position. ⌘T on Dvorak is the key labelled T; ⌘Q on AZERTY is the key labelled Q. ⌘ alone + a number-row
+/// key is its digit by key code (but on Dvorak – Left / Right Hand). Dvorak – QWERTY ⌘ types Dvorak but has QWERTY under
+/// ⌘. Non-Latin layouts (Russian, Greek, Hebrew, Korean…) use their Latin ⌘ table.
+@MainActor
+final class KeyboardLayoutTests: XCTestCase {
+  private var time: TimeInterval = 1000
+
+  private struct Rig {
+    let context: PreviewCommandContext
+    let env: CommandEnvironment
+    let pipeline: KeyEventPipeline
+    let layout: KeyboardLayoutCharacters
+  }
+
+  private struct Outcome: Equatable, CustomStringConvertible {
+    var before: KeyDispatch
+    /// The page passed on the key (second pass): did Dew take it then.
+    var afterPage: Bool?
+    var command: CommandID?
+    var modal: String?
+    var description: String {
+      "\(before)\(afterPage.map { " / after page \($0)" } ?? "") → \(command.map { "\($0)" } ?? "nothing")\(modal.map { " modal \($0)" } ?? "")"
+    }
+  }
+
+  private func layout(_ id: String) throws -> KeyboardLayoutCharacters {
+    guard let layout = KeyboardLayoutCharacters(sourceID: id) else { throw XCTSkip("\(id) isn't installed on this Mac") }
+    return layout
+  }
+
+  private func rig(_ layoutID: String, mode: ShortcutMappingMode = .modern) throws -> Rig {
+    let layout = try layout(layoutID)
+    let context = PreviewCommandContext.sample()
+    context.focusedArea = .primary
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence(), keyboardLayoutID: layoutID)
+    env.terminate = {}
+    if mode != env.shortcuts.mappingMode { env.setMappingMode(mode) }
+    env.shortcuts.layoutTypes = { layout.types($0) }
+    let translator = RecordedAppKitTranslator(layoutID: layoutID, layout: layout, answers: Self.appKitAnswers[layoutID] ?? [:])
+    env.shortcuts.layoutCommandKey = { character, modifiers in
+      translator.commandKeyCode(for: character, modifiers: modifiers).flatMap { layout.shortcutCharacters(forKeyCode: $0, command: false).label }
+    }
+    env.shortcuts.layoutNumberRowLabel = { digit in
+      KeyboardLayoutCharacters.digitRowKeyCodes.first { layout.shortcutCharacters(forKeyCode: $0, command: true).numberRowDigit == digit }
+        .flatMap { layout.shortcutCharacters(forKeyCode: $0, command: false).label }
+    }
+    return Rig(context: context, env: env, pipeline: KeyEventPipeline(env: env, translator: translator), layout: layout)
+  }
+
+  private var page: KeyboardFocusSnapshot { KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary), editableFocused: false) }
+
+  /// The key-down a press of `keyCode` with `flags` delivers on the rig's layout.
+  private func event(_ rig: Rig, keyCode: UInt16, _ flags: ShortcutModifiers, type: NSEvent.EventType = .keyDown) -> KeyEvent {
+    time += 0.05
+    let characters = rig.layout.eventCharacters(forKeyCode: keyCode, flags: flags) ?? ""
+    let ignoring = rig.layout.eventCharacters(forKeyCode: keyCode, flags: flags.intersection(.shift)) ?? ""
+    let ns = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: flags.rawValue), timestamp: time,
+                              windowNumber: 0, context: nil, characters: characters, charactersIgnoringModifiers: ignoring,
+                              isARepeat: false, keyCode: keyCode)!
+    return KeyEvent(ns)
+  }
+
+  /// The key a person presses for `character` with `flags`: under ⌘ alone a digit is its number-row key; otherwise the
+  /// key printing it (with ⌘'s table when `flags` has ⌘), or the digit-row key whose shifted digit it is.
+  private func key(_ rig: Rig, _ character: Character, _ flags: ShortcutModifiers, labelOnly: Bool = false) -> UInt16? {
+    let command = flags.contains(.command)
+    let characters = { (keyCode: UInt16) in rig.layout.shortcutCharacters(forKeyCode: keyCode, command: command) }
+    if flags == .command, character.isNumber, let keyCode = KeyboardLayoutCharacters.digitRowKeyCodes.first(where: { characters($0).numberRowDigit == character }) {
+      return keyCode
+    }
+    if let keyCode = rig.layout.keyCode(typing: character, command: command) {
+      // Under ⌘ alone a number-row key is its digit, whatever it prints (Czech's "+" key is ⌘1).
+      if flags == .command, characters(keyCode).numberRowDigit != nil { return nil }
+      return keyCode
+    }
+    if labelOnly { return nil }
+    return KeyboardLayoutCharacters.digitRowKeyCodes.first { characters($0).digit == character && !(flags == .command && characters($0).numberRowDigit != nil) }
+  }
+
+  @discardableResult
+  private func press(_ rig: Rig, keyCode: UInt16, _ flags: ShortcutModifiers, snapshot: KeyboardFocusSnapshot? = nil) -> Outcome {
+    let snapshot = snapshot ?? page
+    let down = event(rig, keyCode: keyCode, flags)
+    let before = rig.pipeline.handleKeyDown(down, snapshot: snapshot)
+    var afterPage: Bool?
+    if before == .passThrough { afterPage = rig.pipeline.handleUnconsumedKeyDown(down, snapshot: snapshot) }
+    _ = rig.pipeline.handleKeyUp(event(rig, keyCode: keyCode, flags, type: .keyUp), snapshot: snapshot)
+    // The modal's kind only: its values hold fresh ids.
+    let modal = rig.env.modals.modal.map { String("\($0)".prefix { $0 != "(" }) }
+    return Outcome(before: before, afterPage: afterPage, command: rig.env.lastExecutedCommandID, modal: modal)
+  }
+
+  @discardableResult
+  private func press(_ rig: Rig, _ character: Character, _ flags: ShortcutModifiers, snapshot: KeyboardFocusSnapshot? = nil,
+                     file: StaticString = #filePath, line: UInt = #line) -> Outcome? {
+    guard let keyCode = key(rig, character, flags) else {
+      XCTFail("no key types \(character) on \(rig.layout.sourceID ?? "?")", file: file, line: line)
+      return nil
+    }
+    return press(rig, keyCode: keyCode, flags, snapshot: snapshot)
+  }
+
+  // MARK: The key the layout prints the character on does what that shortcut does on a US keyboard
+
+  private static let layouts = [
+    "com.apple.keylayout.ABC", "com.apple.keylayout.Dvorak", "com.apple.keylayout.DVORAK-QWERTYCMD", "com.apple.keylayout.Dvorak-Left",
+    "com.apple.keylayout.Colemak", "com.apple.keylayout.French", "com.apple.keylayout.French-PC", "com.apple.keylayout.Belgian",
+    "com.apple.keylayout.German", "com.apple.keylayout.Swedish-Pro", "com.apple.keylayout.Spanish-ISO", "com.apple.keylayout.Czech",
+    "com.apple.keylayout.Turkish", "com.apple.keylayout.Russian", "com.apple.keylayout.Hebrew", "com.apple.keylayout.Greek",
+    "com.apple.keylayout.Arabic", "com.apple.keylayout.2SetHangul", "com.apple.keylayout.Thai",
+    // More layouts whose ⌘ shortcuts' characters need ⇧ or ⌥.
+    "com.apple.keylayout.Italian-Pro", "com.apple.keylayout.Norwegian", "com.apple.keylayout.Portuguese", "com.apple.keylayout.SwissGerman",
+    "com.apple.keylayout.Hungarian", "com.apple.keylayout.Polish", "com.apple.keylayout.Slovak", "com.apple.keylayout.Icelandic",
+  ]
+  /// The keys macOS gave ⌘ shortcuts whose character no key prints, measured on a test Mac with each layout
+  /// selected (an app's menus through Accessibility, and a menu item in Dew's process fed the system's
+  /// events). The app asks AppKit itself (`SystemKeyTranslator.commandKeyCode`), which only answers for the active
+  /// layout; the E2E `cmd/keyboard layout*` checks that live.
+  /// Keyed by the shortcut as glyphs ("⌘[", "⇧⌘["): macOS is asked per modifier set; a set not measured has no key
+  /// here (⌥⌘[ and the like are left out of the every-shortcut check on these layouts).
+  static let appKitAnswers: [String: [String: UInt16]] = [
+    "com.apple.keylayout.French": ["⌘[": 33, "⌘]": 30, "⇧⌘[": 33, "⇧⌘]": 30, "⌘/": 47],
+    "com.apple.keylayout.French-PC": ["⌘[": 33, "⌘]": 30, "⇧⌘[": 33, "⇧⌘]": 30, "⌘-": 27, "⌥⌘-": 27, "⌘/": 47],
+    "com.apple.keylayout.German": ["⌘[": 41, "⌘]": 39, "⇧⌘[": 41, "⇧⌘]": 39, "⌘;": 33],
+    "com.apple.keylayout.Swedish-Pro": ["⌘[": 41, "⌘]": 39, "⌘;": 33],
+    "com.apple.keylayout.SwissGerman": ["⌘[": 41, "⌘]": 39, "⌘;": 33, "⌘/": 27],
+    "com.apple.keylayout.Portuguese": ["⌘[": 41, "⌘;": 33, "⌘/": 27],
+    "com.apple.keylayout.Spanish-ISO": ["⌘[": 41, "⌘]": 39, "⇧⌘[": 41, "⇧⌘]": 39, "⌘;": 24, "⌘/": 27],
+    "com.apple.keylayout.Italian-Pro": ["⌘[": 41, "⌘]": 39, "⇧⌘[": 41, "⇧⌘]": 39, "⌘;": 33, "⌘/": 27],
+    "com.apple.keylayout.Czech": ["⌘[": 33, "⌘]": 30, "⌘;": 41],
+  ]
+  private static let shortcutCharacters = Array("abcdefghijklmnopqrstuvwxyz1234567890,./;'[]-=`\\")
+  private static let flagSets: [ShortcutModifiers] = [[.command], [.command, .shift], [.command, .option], [.command, .control], [], [.shift], [.option], [.control]]
+
+  func testEveryShortcutIsOnTheKeyThatPrintsItsCharacterModern() throws {
+    try checkEveryShortcutFollowsTheLabel(mode: .modern)
+  }
+
+  func testEveryShortcutIsOnTheKeyThatPrintsItsCharacterTraditional() throws {
+    try checkEveryShortcutFollowsTheLabel(mode: .traditional)
+  }
+
+  private func checkEveryShortcutFollowsTheLabel(mode: ShortcutMappingMode) throws {
+    var expected: [String: Outcome] = [:]
+    for flags in Self.flagSets {
+      for character in Self.shortcutCharacters {
+        let us = try rig("com.apple.keylayout.US", mode: mode)
+        expected["\(flags.glyphs)\(character)"] = press(us, character, flags)
+      }
+    }
+    var mismatches: [String] = []
+    var movedChecks: [String] = []
+    var checked = 0
+    for id in Self.layouts {
+      guard KeyboardLayoutCharacters(sourceID: id) != nil else { continue }
+      let table = KeyboardLayouts.table(forLayoutID: id)
+      // A table moves single-key and ⌥ shortcuts onto other keys on purpose (German ⌥[ is ⌥5): checked by name below.
+      let moved = Set(table?.map.flatMap { [$0.from, $0.to] } ?? [])
+      for flags in Self.flagSets {
+        for character in Self.shortcutCharacters where flags.contains(.command) || !moved.contains(character) {
+          // ⇧ + punctuation: shortcuts on the character it types (⇧> / ⇧<), which differs by layout.
+          if flags.subtracting(.shift).isEmpty, flags.contains(.shift), !character.isLetter { continue }
+          // What the US key does (a shortcut there); keys that do nothing on US may type another shortcut's character
+          // on a layout (Spanish ⌥ + ` types [): that's the typed-character rule, checked by name.
+          guard let usOutcome = expected["\(flags.glyphs)\(character)"], usOutcome.command != nil || usOutcome.modal != nil else { continue }
+          let probe = try rig(id, mode: mode)
+          // The key printing it. Digit keys under ⌥ / ⇧ / ⌃: `testCommandNumberRowKeysAreTheirDigits`.
+          var keyCode = key(probe, character, flags, labelOnly: true)
+          if keyCode == nil, flags.contains(.command), let moved = Self.appKitAnswers[id]?["\(flags.glyphs)\(character)"] {
+            // A ⌘ shortcut whose character no key prints: the key macOS gives it (French ⌘[ is ⌘^).
+            keyCode = moved
+            movedChecks.append("\(id) \(flags.glyphs)\(character)")
+          }
+          guard let keyCode else { continue }  // no key for it
+          let outcome = press(probe, keyCode: keyCode, flags)
+          checked += 1
+          if outcome != usOutcome {
+            mismatches.append("\(id) \(flags.glyphs)\(character) (key \(keyCode)): \(outcome), US: \(expected["\(flags.glyphs)\(character)"]!)")
+          }
+        }
+      }
+    }
+    XCTAssertGreaterThan(checked, 500)
+    XCTAssertGreaterThan(movedChecks.count, 20, "shortcuts on the keys macOS gives them")
+    XCTAssertTrue(mismatches.isEmpty, "\(mismatches.count) of \(checked):\n" + mismatches.joined(separator: "\n"))
+  }
+
+  // MARK: Named cases
+
+  func testDvorakCommandTIsTheKeyLabelledT() throws {
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      let dvorak = try rig("com.apple.keylayout.Dvorak", mode: mode)
+      let t = try XCTUnwrap(key(dvorak, "t", .command))
+      XCTAssertEqual(t, USKeyLayout.keyCode(for: "k"), "Dvorak prints T on the US K key")
+      XCTAssertEqual(press(dvorak, keyCode: t, .command).command, .newPage, "\(mode): not ⌘K")
+      XCTAssertEqual(press(try rig("com.apple.keylayout.Dvorak", mode: mode), "k", .command)?.command, .lazySearchCommands, "\(mode)")
+    }
+  }
+
+  /// Traditional: ⌘ + the key labelled W is Done (reserved), ⌘ + the key labelled , is Preferences once the page passes.
+  func testDvorakCommandWAndCommaInTraditional() throws {
+    let dvorak = try rig("com.apple.keylayout.Dvorak", mode: .traditional)
+    XCTAssertEqual(press(dvorak, "w", .command)?.before, .consume)
+    XCTAssertEqual(dvorak.env.lastExecutedCommandID, .doneActivePage)
+    let comma = try XCTUnwrap(press(try rig("com.apple.keylayout.Dvorak", mode: .traditional), ",", .command))
+    XCTAssertEqual(comma.before, .passThrough, "page first")
+    XCTAssertEqual(comma.afterPage, true)
+    XCTAssertEqual(comma.command, .accountPreferences)
+  }
+
+  /// Dvorak – QWERTY ⌘: ⌘ shortcuts on QWERTY keys, single keys on the Dvorak ones (as typing).
+  func testDvorakQwertyCommandUsesQwertyForCommandOnly() throws {
+    let rig = try rig("com.apple.keylayout.DVORAK-QWERTYCMD")
+    let usT = try XCTUnwrap(USKeyLayout.keyCode(for: "t"))
+    XCTAssertEqual(rig.layout.eventCharacters(forKeyCode: usT, flags: []), "y", "types Dvorak")
+    XCTAssertEqual(press(rig, keyCode: usT, .command).command, .newPage, "⌘ + the QWERTY T key")
+    // Single keys follow typing: D (Done) is the key typing "d" (US H), the US D key types "e".
+    let typingD = try XCTUnwrap(rig.layout.keyCode(typing: "d"))
+    XCTAssertEqual(typingD, USKeyLayout.keyCode(for: "h"))
+    XCTAssertEqual(press(try self.rig("com.apple.keylayout.DVORAK-QWERTYCMD"), keyCode: typingD, []).command, .doneMainPage)
+    let fresh = try self.rig("com.apple.keylayout.DVORAK-QWERTYCMD")
+    XCTAssertNotEqual(press(fresh, keyCode: USKeyLayout.keyCode(for: "d")!, []).command, .doneMainPage)
+  }
+
+  /// ⌘Q holds to quit on the key labelled Q; letting go of that key (⌘ already up, it types another letter then) ends
+  /// the hold.
+  func testCommandQOnAZERTYAndItsRelease() async throws {
+    let french = try rig("com.apple.keylayout.French")
+    french.env.timing.quitHold = 0.05
+    var terminated = 0
+    french.env.terminate = { terminated += 1 }
+    let q = try XCTUnwrap(key(french, "q", .command))
+    XCTAssertEqual(q, USKeyLayout.keyCode(for: "a"), "AZERTY prints Q on the US A key")
+    XCTAssertEqual(french.pipeline.handleKeyDown(event(french, keyCode: q, .command), snapshot: page), .consume)
+    XCTAssertEqual(french.env.modals.modal, .quitting)
+    _ = french.pipeline.handleKeyUp(event(french, keyCode: q, []), snapshot: page)
+    try await Task.sleep(nanoseconds: 150_000_000)
+    XCTAssertEqual(terminated, 0, "a tap, not a hold")
+    // Dvorak – QWERTY ⌘: ⌘ + the QWERTY Q key, released after ⌘ (it types "'" without ⌘).
+    let dq = try rig("com.apple.keylayout.DVORAK-QWERTYCMD")
+    dq.env.timing.quitHold = 0.05
+    var dqTerminated = 0
+    dq.env.terminate = { dqTerminated += 1 }
+    let usQ = try XCTUnwrap(USKeyLayout.keyCode(for: "q"))
+    XCTAssertEqual(dq.pipeline.handleKeyDown(event(dq, keyCode: usQ, .command), snapshot: page), .consume)
+    _ = dq.pipeline.handleKeyUp(event(dq, keyCode: usQ, []), snapshot: page)
+    try await Task.sleep(nanoseconds: 150_000_000)
+    XCTAssertEqual(dqTerminated, 0, "the release ended the hold")
+  }
+
+  /// ⌘ alone + a number-row key is its digit by key code (Chrome): AZERTY's & é " ' ( keys, French PC's 6 key (it types
+  /// "-": ⌘6, not Zoom out), Czech's "+" key (⌘1). ⌥ + those keys is ⌥ + the digit too (applets).
+  func testCommandNumberRowKeysAreTheirDigits() throws {
+    for id in ["com.apple.keylayout.French", "com.apple.keylayout.French-PC", "com.apple.keylayout.Belgian", "com.apple.keylayout.Czech"] {
+      for digit in 1...9 {
+        let rig = try rig(id)
+        rig.context.currentWorkspaceID = rig.context.workspaces.last?.id
+        let keyCode = KeyboardLayoutCharacters.digitRowKeyCodes[digit - 1]
+        XCTAssertFalse(rig.layout.shortcutCharacters(forKeyCode: keyCode, command: true).label?.isNumber ?? true, "\(id): the digit needs ⇧")
+        XCTAssertEqual(press(rig, keyCode: keyCode, .command).command, .goToWorkspace(digit - 1), "\(id) ⌘\(digit)")
+      }
+    }
+    let pc = try rig("com.apple.keylayout.French-PC")
+    XCTAssertEqual(pc.layout.eventCharacters(forKeyCode: 22, flags: []), "-")
+    XCTAssertEqual(press(pc, keyCode: 22, .command).command, .goToWorkspace(5), "⌘6, not Zoom out")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.French-PC"), keyCode: 78, .command).command, .zoomOut, "the keypad −")
+    let french = try rig("com.apple.keylayout.French")
+    french.context.appletIDs = (0..<3).map { _ in UUID() }
+    XCTAssertEqual(press(french, keyCode: 19, .option).before, .consume)
+    XCTAssertEqual(french.context.activeAppletID, french.context.appletIDs[1], "⌥ + the é key is ⌥2")
+  }
+
+  /// Dvorak – Left / Right Hand rearrange the number row: there ⌘ + those keys follow their labels (Chrome's exception).
+  func testDvorakOneHandedNumberRowsFollowTheirLabels() throws {
+    let left = try rig("com.apple.keylayout.Dvorak-Left", mode: .traditional)
+    XCTAssertNil(left.layout.shortcutCharacters(forKeyCode: 18, command: true).numberRowDigit)
+    XCTAssertEqual(left.layout.eventCharacters(forKeyCode: 18, flags: []), "[", "the US 1 key types [")
+    let back = press(left, keyCode: 18, .command)
+    XCTAssertEqual(back.command, .goBackInActive, "⌘[")
+  }
+
+  /// QWERTZ: ⌘Z and ⌘Y are the keys labelled Z and Y (swapped from US).
+  func testGermanZAndYFollowTheLabels() throws {
+    let german = try rig("com.apple.keylayout.German")
+    let y = try XCTUnwrap(key(german, "y", .command))
+    XCTAssertEqual(y, USKeyLayout.keyCode(for: "z"))
+    XCTAssertEqual(press(german, keyCode: y, .command).command, .lazySearchHistory, "⌘Y")
+  }
+
+  /// German / Nordic: "=" needs ⇧ (⇧0), "+" has its own key. ⌘ + "+" zooms in, as in Chrome (and its label is ⌘+);
+  /// ⌘ + "-" zooms out. The key at the US "=" position (´) is nothing.
+  func testGermanAndSwedishZoomInIsCommandPlus() throws {
+    for id in ["com.apple.keylayout.German", "com.apple.keylayout.Swedish-Pro"] {
+      XCTAssertEqual(press(try rig(id), "+", .command)?.command, .zoomIn, "\(id) ⌘+")
+      XCTAssertEqual(press(try rig(id), "-", .command)?.command, .zoomOut, "\(id) ⌘-")
+      XCTAssertNotEqual(press(try rig(id), keyCode: USKeyLayout.keyCode(for: "=")!, .command).command, .zoomIn, "\(id): the US = key")
+      let labels = try rig(id)
+      XCTAssertEqual(labels.env.shortcuts.displayShortcut(for: .zoomIn), Shortcut("+", .command), "\(id) label")
+    }
+    let us = try rig("com.apple.keylayout.US")
+    XCTAssertEqual(us.env.shortcuts.displayShortcut(for: .zoomIn), Shortcut("=", .command))
+  }
+
+  /// A ⌘ shortcut whose character no key prints is on the key macOS gives it, and its label shows that key: French
+  /// ⌘[ / ⌘] are ⌘^ / ⌘$, German ⌘Ö / ⌘Ä, French PC's Zoom Out ⌘), German ⌘; (focus main ↔ split) ⌘Ü. The key typing
+  /// the character with ⌥ / ⌥⇧ is nothing.
+  func testACommandShortcutNoKeyPrintsIsOnTheKeyMacOSGivesIt() throws {
+    let french = try rig("com.apple.keylayout.French", mode: .traditional)
+    XCTAssertEqual(press(french, keyCode: 33, .command).command, .goBackInActive, "⌘^")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.French", mode: .traditional), keyCode: 30, .command).command, .goForwardInActive, "⌘$")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.French", mode: .traditional), keyCode: 33, [.command, .shift]).command,
+                   .previousPageInActive, "⇧⌘^ is ⇧⌘[")
+    XCTAssertNil(press(try rig("com.apple.keylayout.French", mode: .traditional), keyCode: 23, [.command, .shift, .option]).command,
+                 "⌥⇧⌘( (it types [) is nothing")
+    XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goBackInActive), Shortcut("^", .command))
+    XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goForwardInActive), Shortcut("$", .command))
+
+    let german = try rig("com.apple.keylayout.German", mode: .traditional)
+    XCTAssertEqual(press(german, keyCode: 41, .command).command, .goBackInActive, "⌘Ö")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.German", mode: .traditional), keyCode: 39, .command).command, .goForwardInActive, "⌘Ä")
+    XCTAssertNil(press(try rig("com.apple.keylayout.German", mode: .traditional), keyCode: 23, [.command, .option]).command, "⌘⌥5 is nothing")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.German"), keyCode: 33, .command).command, .toggleFocus, "⌘Ü is ⌘;")
+    XCTAssertEqual(german.env.shortcuts.displayShortcut(for: .goBackInActive)?.glyphDescription, "⌘Ö")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.German"), keyCode: 23, .option).command, .previousLastAccessedPage, "⌥5 alone, the table's")
+
+    let pc = try rig("com.apple.keylayout.French-PC")
+    XCTAssertEqual(press(pc, keyCode: 27, .command).command, .zoomOut, "French PC ⌘) zooms out")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.French-PC"), keyCode: 27, [.command, .option]).command, .zoomTextOut, "⌥⌘)")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.French-PC"), keyCode: 22, .command).command, .goToWorkspace(5), "⌘ + the 6 key is ⌘6")
+    XCTAssertEqual(pc.env.shortcuts.displayShortcut(for: .zoomOut)?.glyphDescription, "⌘)")
+
+    // A layout printing the character keeps its key: Dvorak's ⌘[ is the key labelled [.
+    XCTAssertEqual(press(try rig("com.apple.keylayout.Dvorak", mode: .traditional), "[", .command)?.command, .goBackInActive)
+    XCTAssertEqual(try rig("com.apple.keylayout.US").env.shortcuts.displayShortcut(for: .goBackInActive)?.glyphDescription, "⌘[")
+  }
+
+  /// macOS is asked only for ⌘ shortcuts no key has: never for a digit the number row is, never on a layout printing
+  /// every shortcut's character. With the live translator on this Mac's layout (US / ABC): Dew's whole mapping asks
+  /// AppKit nothing, and nothing is on a moved key.
+  func testMacOSIsAskedOnlyForShortcutsNoKeyHas() throws {
+    let all = { (id: String) throws -> [Shortcut] in
+      let shortcuts = try self.rig(id, mode: .traditional).env.shortcuts
+      return shortcuts.appMapping.entries.flatMap(\.shortcuts) + shortcuts.popupMapping.entries.flatMap(\.shortcuts) + [Shortcut(";", .command)]
+    }
+    for id in ["com.apple.keylayout.US", "com.apple.keylayout.Dvorak", "com.apple.keylayout.Russian"] {
+      XCTAssertEqual(try layout(id).commandShortcutsNoKeyPrints(all(id)).map(\.glyphDescription), [], "\(id) prints every one")
+    }
+    let french = try layout("com.apple.keylayout.French").commandShortcutsNoKeyPrints(all("com.apple.keylayout.French"))
+    XCTAssertEqual(Set(french.map(\.key.character)), ["[", "]"], "French: no digit (the & é \" … keys are ⌘1–⌘9)")
+    let frenchPC = try layout("com.apple.keylayout.French-PC").commandShortcutsNoKeyPrints(all("com.apple.keylayout.French-PC"))
+    XCTAssertTrue(frenchPC.contains { $0.key.character == "-" }, "French PC's - is only on the 6 key, ⌘6 there")
+  }
+
+  /// ⌘1–⌘9's labels on AZERTY are the number-row key's label, as macOS's menus show them (⌘&); what's pressed is the
+  /// digit by key code either way.
+  func testCommandDigitLabelsOnAZERTY() throws {
+    let french = try rig("com.apple.keylayout.French")
+    XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goToWorkspace(0))?.glyphDescription, "⌘&")
+    XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goToWorkspace(1))?.glyphDescription, "⌘É")
+    XCTAssertEqual(press(french, keyCode: 18, .command).command, .goToWorkspace(0))
+    XCTAssertEqual(try rig("com.apple.keylayout.US").env.shortcuts.displayShortcut(for: .goToWorkspace(0))?.glyphDescription, "⌘1")
+  }
+
+  /// Without ⌘ macOS moves nothing: a single key or ⇧ shortcut on a character the layout types with ⇧ is typing that
+  /// character, the ⇧ it takes part of it. Spanish ⇧7 types "/": Lazy Search, not ⇧/ (Lazy Search in the side view).
+  /// ⇧> / ⇧< stay what they are.
+  func testTheShiftACharacterNeedsIsPartOfIt() throws {
+    for id in ["com.apple.keylayout.Spanish-ISO", "com.apple.keylayout.Italian-Pro"] {
+      let rig = try rig(id)
+      XCTAssertEqual(rig.layout.eventCharacters(forKeyCode: 26, flags: .shift), "/", id)
+      XCTAssertEqual(press(rig, keyCode: 26, .shift).command, .lazySearch, "\(id) ⇧7 types /")
+    }
+    XCTAssertEqual(press(try rig("com.apple.keylayout.US"), "/", .shift)?.command, .lazySearchInSide, "US ⇧/ is still the side view")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.US"), keyCode: 47, .shift).command, .makeSubpage, "⇧>")
+  }
+
+  /// The layout tables still move single keys and ⌥ shortcuts (German ⌥[ / ⌥] stay on ⌥5 / ⌥6), and labels
+  /// show the moved key.
+  func testTablesMoveSingleKeysAndOptionShortcutsOnly() throws {
+    let german = try rig("com.apple.keylayout.German")
+    XCTAssertEqual(german.env.shortcuts.appMapping[.previousLastAccessedPage], [Shortcut("5", .option)])
+    XCTAssertEqual(german.env.shortcuts.displayShortcut(for: .previousLastAccessedPage), Shortcut("5", .option))
+    XCTAssertEqual(german.env.shortcuts.displayShortcut(for: .goToWorkspace(4)), Shortcut("5", .command))
+    XCTAssertEqual(press(german, keyCode: 23, .option).command, .previousLastAccessedPage)
+    let french = try rig("com.apple.keylayout.French")
+    XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goToWorkspace(0)), Shortcut("&", .command), "⌘1 is the & key, as macOS shows it")
+    XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goBack), Shortcut("("))
+  }
+
+  /// Non-Latin layouts: ⌘ shortcuts, single keys and ⌥ / ⌃ ones on the Latin ⌘ table (macOS's fallback).
+  func testNonLatinLayoutsUseTheLatinCommandTable() throws {
+    for id in ["com.apple.keylayout.Russian", "com.apple.keylayout.Greek", "com.apple.keylayout.Hebrew", "com.apple.keylayout.2SetHangul"] {
+      let rig = try rig(id)
+      let usT = try XCTUnwrap(USKeyLayout.keyCode(for: "t"))
+      XCTAssertNotEqual(rig.layout.eventCharacters(forKeyCode: usT, flags: []), "t", "\(id) types its own script")
+      XCTAssertEqual(press(rig, keyCode: usT, .command).command, .newPage, "\(id) ⌘T")
+      XCTAssertEqual(press(try self.rig(id), keyCode: USKeyLayout.keyCode(for: "d")!, []).command, .doneMainPage, "\(id) D")
+      XCTAssertEqual(press(try self.rig(id), keyCode: USKeyLayout.keyCode(for: "e")!, .option).command, .toggleExtensionsManager, "\(id) ⌥E")
+    }
+  }
+
+  /// ⌃ + a letter types a control character (⌃I is a tab): it isn't ⌃Tab (next page).
+  func testControlLetterIsNotTheControlCharacterItTypes() throws {
+    let us = try rig("com.apple.keylayout.US", mode: .traditional)
+    XCTAssertEqual(us.layout.eventCharacters(forKeyCode: USKeyLayout.keyCode(for: "i")!, flags: .control), "\t")
+    XCTAssertNil(press(us, "i", .control)?.command)
+    XCTAssertEqual(press(try rig("com.apple.keylayout.US", mode: .traditional), keyCode: 48, .control).command, .nextPageInActive, "⌃Tab")
+  }
+
+  /// Inside a page's field the page hands an unused ⌘ key back and Dew offers it to the main menu before the second
+  /// pass (Edit ▸ Copy…). There, too, ⌘ + a number-row key is its digit: French PC's ⌘ + the 6 key (it types "-") must
+  /// not be a ⌘- menu item (View ▸ Zoom Out). Checked with a real `NSMenu`.
+  func testTheMenuSeesCommandNumberRowKeysAsTheirDigits() throws {
+    let pc = try rig("com.apple.keylayout.French-PC")
+    let six = event(pc, keyCode: 22, .command)
+    XCTAssertEqual(six.characters, "-")
+    let digitEvent = try XCTUnwrap(pc.pipeline.menuEvent(six))
+    XCTAssertEqual(digitEvent.characters, "6")
+    XCTAssertEqual(digitEvent.keyCode, 22)
+    let target = MenuTarget()
+    func menu(_ key: String) -> NSMenu {
+      let menu = NSMenu()
+      let item = NSMenuItem(title: key, action: #selector(MenuTarget.fire(_:)), keyEquivalent: key)
+      item.keyEquivalentModifierMask = .command
+      item.target = target
+      menu.addItem(item)
+      return menu
+    }
+    let real = try XCTUnwrap(six.nsEvent(type: .keyDown, windowNumber: 0))
+    let digit = try XCTUnwrap(digitEvent.nsEvent(type: .keyDown, windowNumber: 0))
+    // `performKeyEquivalent` answers whether an item matched.
+    XCTAssertTrue(menu("-").performKeyEquivalent(with: real), "AppKit alone takes ⌘ + the 6 key as ⌘-")
+    XCTAssertFalse(menu("-").performKeyEquivalent(with: digit), "not Zoom Out")
+    XCTAssertTrue(menu("6").performKeyEquivalent(with: digit), "a ⌘6 item")
+    // Already the digit, not ⌘ alone, or no digit: the event as it is.
+    let us = try rig("com.apple.keylayout.US")
+    XCTAssertNil(us.pipeline.menuEvent(event(us, keyCode: 22, .command)))
+    XCTAssertNil(pc.pipeline.menuEvent(event(pc, keyCode: 22, [.command, .shift])))
+    XCTAssertNil(pc.pipeline.menuEvent(event(pc, keyCode: USKeyLayout.keyCode(for: "t")!, .command)))
+    let left = try rig("com.apple.keylayout.Dvorak-Left")
+    XCTAssertNil(left.pipeline.menuEvent(event(left, keyCode: 18, .command)))
+    let czech = try rig("com.apple.keylayout.Czech")
+    XCTAssertEqual(czech.pipeline.menuEvent(event(czech, keyCode: 18, .command))?.characters, "1", "Czech's + key")
+  }
+
+  /// "Search from any app" is a system hot key, registered by key code: the key printing its character on the active
+  /// layout, as inside Dew (⌥⌘N is the key labelled N on Dvorak).
+  func testSystemHotKeysAreOnTheKeyPrintingTheirCharacter() throws {
+    let optionCommandN = Shortcut("n", [.command, .option])
+    func code(_ id: String, _ shortcut: Shortcut) throws -> UInt16? { try layout(id).keyCode(for: shortcut) }
+    XCTAssertEqual(try code("com.apple.keylayout.US", optionCommandN), USKeyLayout.keyCode(for: "n"))
+    XCTAssertEqual(try code("com.apple.keylayout.Dvorak", optionCommandN), USKeyLayout.keyCode(for: "l"), "Dvorak N")
+    XCTAssertEqual(try code("com.apple.keylayout.Colemak", optionCommandN), USKeyLayout.keyCode(for: "j"), "Colemak N")
+    XCTAssertEqual(try code("com.apple.keylayout.DVORAK-QWERTYCMD", optionCommandN), USKeyLayout.keyCode(for: "n"), "QWERTY under ⌘")
+    XCTAssertEqual(try code("com.apple.keylayout.Russian", optionCommandN), USKeyLayout.keyCode(for: "n"), "the Latin ⌘ table")
+    XCTAssertEqual(try code("com.apple.keylayout.French", Shortcut("a", [.command, .option])), USKeyLayout.keyCode(for: "q"), "AZERTY A")
+    XCTAssertEqual(try code("com.apple.keylayout.French", Shortcut("1", [.command, .option])), 18, "a digit is its number-row key")
+    XCTAssertEqual(try code("com.apple.keylayout.German", Shortcut("z", [.command, .control])), USKeyLayout.keyCode(for: "y"), "QWERTZ Z")
+    XCTAssertNil(try code("com.apple.keylayout.German", Shortcut("[", [.command, .option])), "no key types [ without ⌥ there")
+    // The app's translator follows the active layout (this Mac's), the US table without one.
+    XCTAssertNotNil(SystemKeyTranslator().keyCode(for: optionCommandN))
+  }
+
+  /// Recording a shortcut records the key's label: on Dvorak the key labelled U, on AZERTY's "&" key ⌘1.
+  func testRecordingRecordsTheLabel() throws {
+    let dvorak = try rig("com.apple.keylayout.Dvorak")
+    dvorak.env.keyboard.recording = (.renameMainPage, nil)
+    press(dvorak, "u", [.command, .option])
+    XCTAssertEqual(dvorak.env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("u", [.command, .option])])
+    let french = try rig("com.apple.keylayout.French")
+    french.env.keyboard.recording = (.renameMainPage, nil)
+    press(french, keyCode: 18, [.command, .option])
+    XCTAssertEqual(french.env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("1", [.command, .option])])
+    let czech = try rig("com.apple.keylayout.Czech")
+    czech.env.keyboard.recording = (.renameMainPage, nil)
+    press(czech, keyCode: 18, .command)
+    XCTAssertEqual(czech.env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("1", .command)], "the + key under ⌘ is ⌘1")
+  }
+
+  /// Switching layout while Dew runs: the table follows the layout id (`KeyboardMonitor` checks it on every key), and
+  /// the translator's characters are the new layout's.
+  func testLayoutSwitchRebuildsTheTable() throws {
+    let rig = try rig("com.apple.keylayout.French")
+    XCTAssertNotNil(rig.env.shortcuts.layoutTable)
+    XCTAssertEqual(rig.env.shortcuts.appMapping[.goBack], [Shortcut("(")])
+    let revision = rig.env.shortcuts.revision
+    rig.env.shortcuts.setKeyboardLayout("com.apple.keylayout.Dvorak")
+    XCTAssertNil(rig.env.shortcuts.layoutTable)
+    XCTAssertEqual(rig.env.shortcuts.appMapping[.goBack], [Shortcut("[")])
+    XCTAssertGreaterThan(rig.env.shortcuts.revision, revision, "menus rebuild their key equivalents")
+  }
+}
+
+/// A menu item's target (enables the item; the unit test has no app to send the action).
+@MainActor
+private final class MenuTarget: NSObject {
+  @objc func fire(_ sender: NSMenuItem) {}
+}
+
+/// The real layout's characters, with the keys macOS gave its moved ⌘ shortcuts as measured on a test Mac
+/// (`KeyboardLayoutTests.appKitAnswers`): AppKit itself only answers for the active layout.
+@MainActor
+private final class RecordedAppKitTranslator: KeyTranslating {
+  let base: SystemKeyTranslator
+  let layout: KeyboardLayoutCharacters
+  let answers: [String: UInt16]
+  init(layoutID: String, layout: KeyboardLayoutCharacters, answers: [String: UInt16]) {
+    base = SystemKeyTranslator(layoutID: layoutID); self.layout = layout; self.answers = answers
+  }
+  func shortcutCharacters(forKeyCode keyCode: UInt16, command: Bool) -> ShortcutKeyCharacters {
+    base.shortcutCharacters(forKeyCode: keyCode, command: command)
+  }
+  func types(_ character: Character) -> Bool { base.types(character) }
+  var currentLayoutID: String? { base.currentLayoutID }
+  func commandKeyCode(for character: Character, modifiers: ShortcutModifiers) -> UInt16? {
+    layout.typesUnderCommand(character) ? nil : answers["\(modifiers.intersection(.flagsThatMatter).glyphs)\(character)"]
+  }
+  func commandCharacter(forKeyCode keyCode: UInt16, modifiers: ShortcutModifiers) -> Character? {
+    let glyphs = modifiers.intersection(.flagsThatMatter).glyphs
+    return answers.first { $0.value == keyCode && $0.key.dropLast() == glyphs && $0.key.count == glyphs.count + 1 }?.key.last
+  }
+}

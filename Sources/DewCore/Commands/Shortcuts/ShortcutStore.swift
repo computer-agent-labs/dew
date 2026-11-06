@@ -19,6 +19,15 @@ public final class ShortcutStore {
   public private(set) var layoutTable: KeyboardLayoutTable?
   public private(set) var layoutID: String?
   @ObservationIgnored public var customLayoutTables: [KeyboardLayoutTable] = []
+  /// Whether the active layout types a character without ⇧ / ⌥ (`KeyTranslating.types`; set by the app).
+  @ObservationIgnored public var layoutTypes: @MainActor (Character) -> Bool = { USKeyLayout.typed.contains($0) }
+  /// The label of the key macOS gives a ⌘ shortcut whose character no key prints (`KeyTranslating.commandKeyCode`).
+  @ObservationIgnored public var layoutCommandKey: @MainActor (Character, ShortcutModifiers) -> Character? = { _, _ in nil }
+  /// The label of the number-row key that is `digit` under ⌘ (AZERTY's & key for 1).
+  @ObservationIgnored public var layoutNumberRowLabel: @MainActor (Character) -> Character? = { _ in nil }
+  /// Called after every rebuild (layout, mapping or remap change): the app asks macOS for its keys then
+  /// (`SystemKeyTranslator.prepareCommandKeys`), before menus and labels read them.
+  @ObservationIgnored public var didRebuild: (@MainActor () -> Void)?
 
   /// Bumped on every mapping change (menus rebuild their key equivalents).
   public private(set) var revision = 0
@@ -44,10 +53,35 @@ public final class ShortcutStore {
     !settings.settings.enableSingleKeyShortcuts && shortcut.isSingleKey
   }
 
-  /// The shortcut shown in tooltips, rows and menus: first non-disabled one.
+  /// The shortcut shown in tooltips, rows and menus: first non-disabled one, as its key is on the active layout
+  /// (`keycap`).
   public func displayShortcut(for id: CommandID) -> Shortcut? {
-    shortcuts(for: id).first { !isDisabled($0) }
+    shortcuts(for: id).first { !isDisabled($0) }.map(keycap)
   }
+
+  /// A shortcut as the person presses it on the active layout: the one label function for keycaps, tooltips and menus.
+  /// Moved by the layout table (German ⌥[ is ⌥5); a ⌘ shortcut whose character no key prints on the key macOS gives
+  /// it (French ⌘[ is ⌘^, German ⌘Ö); ⌘ + a digit on the number-row key that is it (AZERTY ⌘1 is ⌘&, as macOS's
+  /// menus show it); ⌘= as ⌘+ where the layout has a "+" key and macOS gives "=" none (German, Nordic: Zoom In).
+  /// Letters and other characters show as they are.
+  public func keycap(_ shortcut: Shortcut) -> Shortcut {
+    guard !shortcut.isFake else { return shortcut }
+    let converted = layoutTable?.convert(shortcut) ?? shortcut
+    if converted.modifiers.intersection(.flagsThatMatter) == .command, converted.key.character.isNumber,
+       let key = layoutNumberRowLabel(converted.key.character), !key.isNumber {
+      return Shortcut(ShortcutKey(key), converted.modifiers, layerBehind: converted.layerBehind, reserved: converted.reserved)
+    }
+    if converted.modifiers.contains(.command), let key = layoutCommandKey(converted.key.character, converted.modifiers) {
+      return Shortcut(ShortcutKey(key), converted.modifiers, layerBehind: converted.layerBehind, reserved: converted.reserved)
+    }
+    if converted.key.character == "=", !layoutTypes("="), layoutTypes("+") {
+      return Shortcut(ShortcutKey("+"), converted.modifiers, layerBehind: converted.layerBehind, reserved: converted.reserved)
+    }
+    return converted
+  }
+
+  /// A shortcut converted through the layout table, as the dispatcher's mapping has it.
+  public func onLayout(_ shortcut: Shortcut) -> Shortcut { layoutTable?.convert(shortcut) ?? shortcut }
 
   public func isDefault(_ id: CommandID) -> Bool {
     (defaultStandardMapping[id] ?? []) == (standardMapping[id] ?? [])
@@ -208,16 +242,13 @@ public final class ShortcutStore {
     // System-wide hot keys aren't matched inside Dew.
     var app = standardMapping.filter { !DefaultShortcuts.systemWide.contains($0.id) }
     if let table = layoutTable {
-      app = app.mapShortcuts { shortcut in
-        let converted = table.convert(shortcut.key)
-        guard converted != shortcut.key else { return shortcut }
-        return Shortcut(converted, shortcut.modifiers, layerBehind: shortcut.layerBehind, reserved: shortcut.reserved)
-      }
+      app = app.mapShortcuts { table.convert($0) }
     }
     for classic in DefaultShortcuts.classic {
       app.add(ShortcutMapping.Entry(id: classic.trapID, shortcuts: [classic.shortcut], classicTrap: classic))
     }
     appMapping = app
     revision += 1
+    didRebuild?()
   }
 }

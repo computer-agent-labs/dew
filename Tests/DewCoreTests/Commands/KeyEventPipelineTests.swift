@@ -2,14 +2,18 @@ import AppKit
 import XCTest
 @testable import DewCore
 
-/// Translator fake: US table with per-key overrides (e.g. French AZERTY digits).
+/// Translator fake: US table with per-key overrides of the label (what the layout prints on the key). Real layouts:
+/// `KeyboardLayoutTests`.
 @MainActor
 final class FakeKeyTranslator: KeyTranslating {
   var overrides: [UInt16: Character] = [:]
   var layoutID: String? = "com.apple.keylayout.US"
-  func baseCharacter(forKeyCode keyCode: UInt16, useABCLayout: Bool) -> Character? {
-    if !useABCLayout, let character = overrides[keyCode] { return character }
-    return USKeyLayout.characters[keyCode]
+  func shortcutCharacters(forKeyCode keyCode: UInt16, command: Bool) -> ShortcutKeyCharacters {
+    ShortcutKeyCharacters(label: overrides[keyCode] ?? USKeyLayout.characters[keyCode],
+                          numberRowDigit: KeyboardLayoutCharacters.numberRowDigit(keyCode, layoutID: layoutID))
+  }
+  func types(_ character: Character) -> Bool {
+    overrides.values.contains(character) || (USKeyLayout.typed.contains(character) && !overrides.keys.contains { USKeyLayout.characters[$0] == character })
   }
   var currentLayoutID: String? { layoutID }
 }
@@ -496,15 +500,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [])
   }
 
-  func testFrenchLayoutMatchesBaseCharacterOfPhysicalKey() {
-    translator.overrides = [18: "&"]
-    env.shortcuts.setKeyboardLayout("com.apple.keylayout.French")
-    // ⌘ + the key whose base character is "&" (physical 1) → go to workspace 1.
-    context.currentWorkspaceID = context.workspaces[2].id
-    let cmd1 = event(.keyDown, keyCode: 18, characters: "&", flags: .command)
-    XCTAssertEqual(pipeline.handleKeyDown(cmd1, snapshot: page), .consume)
-    XCTAssertEqual(context.currentWorkspaceID, context.workspaces[0].id)
-  }
+  // Real layouts (Dvorak, AZERTY, QWERTZ, Russian…): `KeyboardLayoutTests`.
 
   // MARK: Applets (⌥1–⌥6)
 
@@ -650,11 +646,11 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertNil(context.activeAppletID)
   }
 
-  func testUSPhysicalPositionsWithoutLayoutTable() {
-    // Layout without a table (e.g. Dvorak): the ABC translation of the physical key is matched.
+  func testTheKeysLabelDecidesNotItsUSPosition() {
+    // A layout printing "e" on the US D key (Dvorak): that key is E, not D (Done).
     translator.overrides = [2: "e"]
-    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 2, characters: "e"), snapshot: page), .consume)
-    XCTAssertEqual(closedTabs(), 1, "physical D key")
+    _ = pipeline.handleKeyDown(event(.keyDown, keyCode: 2, characters: "e"), snapshot: page)
+    XCTAssertEqual(closedTabs(), 0, "not the US D key's shortcut")
   }
 
   func testDisabledSingleKeyShortcuts() {
@@ -775,20 +771,6 @@ final class KeyEventPipelineTests: XCTestCase {
       XCTAssertGreaterThan(context.log.count, logged, "⌃ override")
       XCTAssertEqual(context.log.last, key.next ? "goToNextTab(primary:true)" : "goToPreviousTab(primary:true)", "⌃ override")
     }
-  }
-
-  /// A layout without a table (Dvorak): the key decides, not the character it types. ⌘ + the key typing "t" is ⌘K, and
-  /// ⌘ + the key typing "w" is ⌘, (Preferences once the page passes on it), not ⌘T or ⌘W.
-  func testTraditionalShortcutsGoByTheKeyNotTheCharacterItTypes() {
-    env.setMappingMode(.traditional)
-    let k = event(.keyDown, keyCode: USKeyLayout.keyCode(for: "k")!, characters: "t", flags: .command)
-    XCTAssertEqual(pipeline.handleKeyDown(k, snapshot: page), .consume)
-    XCTAssertEqual(env.lastExecutedCommandID, .lazySearchCommands)
-    let comma = event(.keyDown, keyCode: USKeyLayout.keyCode(for: ",")!, characters: "w", flags: .command)
-    XCTAssertEqual(pipeline.handleKeyDown(comma, snapshot: page), .passThrough)
-    XCTAssertEqual(env.lastExecutedCommandID, .lazySearchCommands, "not ⌘W")
-    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(comma, snapshot: page))
-    XCTAssertEqual(env.lastExecutedCommandID, .accountPreferences)
   }
 
   /// With a layout table, Chrome's page-first key counts as the table converts it (a custom table moving ⌘, to the key

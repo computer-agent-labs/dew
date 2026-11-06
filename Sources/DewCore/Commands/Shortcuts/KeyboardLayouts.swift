@@ -1,20 +1,28 @@
 import Foundation
 
-/// Per-layout shortcut character remaps. Dew bundles the tables (AZERTY, QWERTZ, Nordic,
-/// Portuguese, Korean) and supports a local
-/// `custom.json` override (`{ "<layout substrings,comma,separated>" | "always": { "<from>": "<to>" } }`).
+/// Per-layout shortcut character remaps. Dew bundles tables for AZERTY, QWERTZ, Nordic and Portuguese layouts and
+/// supports a local `custom.json` override
+/// (`{ "<layout substrings,comma,separated>" | "always": { "<from>": "<to>" } }`). The tables move single-key and ⌥
+/// shortcuts whose character a layout has no plain key for (German ⌥[ is ⌥5); ⌘ shortcuts, letters and digits follow
+/// the layout without one (`ShortcutKeyCharacters`, Chrome's rules), so the tables need no AZERTY digits and no Korean
+/// (Hangul) letters.
 public struct KeyboardLayoutTable: Sendable, Equatable {
   /// Comma-separated substrings of the lowercased layout id (or `always`).
   public let layoutKeys: String
   public let map: [(from: Character, to: Character)]
+  /// Whether ⌘ shortcuts move too. The bundled tables leave them alone: ⌘ shortcuts follow the layout as in Chrome (⌘ +
+  /// a number-row key is its digit, ⌘[ is wherever the layout types "["). A `custom.json` table moves every shortcut.
+  public let movesCommandShortcuts: Bool
 
-  public init(layoutKeys: String, map: [(from: Character, to: Character)]) {
+  public init(layoutKeys: String, map: [(from: Character, to: Character)], movesCommandShortcuts: Bool = true) {
     self.layoutKeys = layoutKeys
     self.map = map
+    self.movesCommandShortcuts = movesCommandShortcuts
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.layoutKeys == rhs.layoutKeys && lhs.map.elementsEqual(rhs.map) { $0.from == $1.from && $0.to == $1.to }
+    lhs.layoutKeys == rhs.layoutKeys && lhs.movesCommandShortcuts == rhs.movesCommandShortcuts
+      && lhs.map.elementsEqual(rhs.map) { $0.from == $1.from && $0.to == $1.to }
   }
 
   public func applies(toLayoutID layoutID: String) -> Bool {
@@ -25,22 +33,25 @@ public struct KeyboardLayoutTable: Sendable, Equatable {
     guard let conversion = map.first(where: { $0.from == key.character }) else { return key }
     return ShortcutKey(conversion.to)
   }
+
+  /// The shortcut on this layout (its dispatch flags kept).
+  public func convert(_ shortcut: Shortcut) -> Shortcut {
+    guard movesCommandShortcuts || !shortcut.modifiers.contains(.command) else { return shortcut }
+    let converted = convert(shortcut.key)
+    guard converted != shortcut.key else { return shortcut }
+    return Shortcut(converted, shortcut.modifiers, layerBehind: shortcut.layerBehind, reserved: shortcut.reserved)
+  }
 }
 
 public enum KeyboardLayouts {
   public static let bundled: [KeyboardLayoutTable] = [
-    KeyboardLayoutTable(layoutKeys: "french,belgian,azerty", map: [
-      ("/", ":"), ("1", "&"), ("2", "é"), ("3", "\""), ("4", "'"), ("5", "("), ("6", "§"), ("7", "è"), ("8", "!"), ("9", "ç"),
-      ("0", "à"), ("[", "("), ("]", ")"),
-    ]),
-    KeyboardLayoutTable(layoutKeys: "german,austria,qwertz", map: [("[", "5"), ("]", "6"), ("/", "7")]),
-    KeyboardLayoutTable(layoutKeys: "swedish,norwegian,danish,finnish,icelandic", map: [("[", "5"), ("]", "6"), ("/", "7")]),
-    KeyboardLayoutTable(layoutKeys: "portuguese", map: [("/", "7"), ("[", "8"), ("]", "9")]),
-    KeyboardLayoutTable(layoutKeys: "hangul", map: [
-      ("q", "ㅂ"), ("w", "ㅈ"), ("e", "ㄷ"), ("r", "ㄱ"), ("t", "ㅅ"), ("y", "ㅛ"), ("u", "ㅕ"), ("i", "ㅑ"), ("o", "ㅐ"), ("p", "ㅔ"),
-      ("a", "ㅁ"), ("s", "ㄴ"), ("d", "ㅇ"), ("f", "ㄹ"), ("g", "ㅎ"), ("h", "ㅗ"), ("j", "ㅓ"), ("k", "ㅏ"), ("l", "ㅣ"), ("z", "ㅋ"),
-      ("x", "ㅌ"), ("c", "ㅊ"), ("v", "ㅍ"), ("b", "ㅠ"), ("n", "ㅜ"), ("m", "ㅡ"), ("`", "₩"),
-    ]),
+    // Single keys and ⌥ / ⇧ shortcuts only (`movesCommandShortcuts`). The digits stay: a digit-row key whose digit
+    // needs ⇧ is that digit (`ShortcutKeyCharacters.digit`), on every AZERTY (French PC's 6 and 8 type - and _).
+    KeyboardLayoutTable(layoutKeys: "french,belgian,azerty", map: [("/", ":"), ("[", "("), ("]", ")")], movesCommandShortcuts: false),
+    KeyboardLayoutTable(layoutKeys: "german,austria,qwertz", map: [("[", "5"), ("]", "6"), ("/", "7")], movesCommandShortcuts: false),
+    KeyboardLayoutTable(layoutKeys: "swedish,norwegian,danish,finnish,icelandic", map: [("[", "5"), ("]", "6"), ("/", "7")],
+                        movesCommandShortcuts: false),
+    KeyboardLayoutTable(layoutKeys: "portuguese", map: [("/", "7"), ("[", "8"), ("]", "9")], movesCommandShortcuts: false),
   ]
 
   /// Parses a `custom.json` table file.
@@ -56,7 +67,7 @@ public enum KeyboardLayouts {
   }
 
   /// The first table matching the layout id; a table keyed `always` overrides.
-  /// `nil` → no table applies (the dispatcher then matches physical US/ABC key positions).
+  /// `nil` → no table applies (shortcuts follow the layout's characters).
   public static func table(forLayoutID layoutID: String?, custom: [KeyboardLayoutTable] = []) -> KeyboardLayoutTable? {
     let tables = custom + bundled
     var selected: KeyboardLayoutTable?
@@ -84,6 +95,9 @@ public enum USKeyLayout {
     115: "\u{01}", 116: "\u{0B}", 117: "\u{7F}", 119: "\u{04}", 121: "\u{0C}",
     123: "\u{1C}", 124: "\u{1D}", 125: "\u{1F}", 126: "\u{1E}",
   ]
+
+  /// The characters the US layout types without ⇧ or ⌥ (`KeyTranslating.types`).
+  public static let typed: Set<Character> = Set(KeyboardLayoutCharacters.mainBlockKeyCodes.compactMap { characters[$0] })
 
   /// Inverse lookup for synthesising events in tests (`"d"` → 2).
   public static func keyCode(for character: Character) -> UInt16? {

@@ -258,18 +258,19 @@ final class ShortcutStoreTests: XCTestCase {
   func testFrenchLayoutConvertsShortcutCharacters() {
     let (store, _) = makeStore(layoutID: "com.apple.keylayout.French")
     XCTAssertEqual(store.layoutTable?.layoutKeys, "french,belgian,azerty")
-    XCTAssertEqual(store.appMapping[.goToWorkspace(0)], [Shortcut("&", .command)])
+    XCTAssertEqual(store.appMapping[.goToWorkspace(0)], [Shortcut("1", .command)], "digits stay: the & key is 1 (ShortcutKeyCharacters.digit)")
     XCTAssertEqual(store.appMapping[.lazySearch], [Shortcut(.space), Shortcut(":")])
     XCTAssertEqual(store.appMapping[.goBack], [Shortcut("(")])
     // The standard (display) mapping is unchanged.
     XCTAssertEqual(store.standardMapping[.goToWorkspace(0)], [Shortcut("1", .command)])
   }
 
-  /// The mini-window mapping is converted through the layout like the main window's (⌘[ is ⌘( on French).
+  /// The mini-window mapping is converted through the layout like the main window's: [ is ( on French; ⌘ shortcuts
+  /// aren't moved (⌘[ stays ⌘[, as in Chrome).
   func testMiniWindowMappingFollowsTheKeyboardLayout() {
     let (store, _) = makeStore(layoutID: "com.apple.keylayout.French")
     XCTAssertEqual(store.miniWindowMapping[.goBack], [Shortcut("(")])
-    XCTAssertEqual(store.miniWindowMapping[.goBackInActive], [Shortcut("(", .command, layerBehind: true)])
+    XCTAssertEqual(store.miniWindowMapping[.goBackInActive], [Shortcut("[", .command, layerBehind: true)])
     let traps = Set(DefaultShortcuts.classic.map(\.trapID))
     XCTAssertTrue(Set(store.miniWindowMapping.ids).isDisjoint(with: traps), "no classic traps")
   }
@@ -286,7 +287,7 @@ final class ShortcutStoreTests: XCTestCase {
   func testCustomAlwaysTableOverrides() {
     let custom = KeyboardLayouts.parseCustom(Data(#"{"always": {"d": "x"}}"#.utf8))
     XCTAssertEqual(KeyboardLayouts.table(forLayoutID: "com.apple.keylayout.French", custom: custom)?.layoutKeys, "always")
-    XCTAssertEqual(KeyboardLayouts.table(forLayoutID: "com.apple.keylayout.Hangul-2Set")?.layoutKeys, "hangul")
+    XCTAssertNil(KeyboardLayouts.table(forLayoutID: "com.apple.keylayout.2SetHangul"), "Korean follows the Latin ⌘ table")
     XCTAssertNil(KeyboardLayouts.table(forLayoutID: "com.apple.keylayout.ABC"))
   }
 

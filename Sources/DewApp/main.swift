@@ -43,7 +43,7 @@ final class DewApplication: DewEngineApplication {
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
     if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
     if event.type == .keyDown, event.modifierFlags.contains(.command),
-       event.charactersIgnoringModifiers?.lowercased() == "q",
+       event.commandKeyCharacter == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
     if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
     // The person scrolling, typing, clicking or dragging: no page picture until a second after (`PageComebacks`).

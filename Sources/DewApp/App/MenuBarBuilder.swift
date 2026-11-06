@@ -94,6 +94,9 @@ final class MenuBarBuilder: NSObject {
     if shortcut.modifiers.contains(.control) { mask.insert(.control) }
     if shortcut.modifiers.contains(.function) { mask.insert(.function) }
     item.keyEquivalentModifierMask = mask
+    // The shortcut is already the key pressed on the active layout (`ShortcutStore.keycap`), rebuilt when it changes:
+    // AppKit mustn't move it again (macOS 12's localization would, for some layouts).
+    item.allowsAutomaticKeyEquivalentLocalization = false
   }
 
   @objc private func runCommand(_ sender: NSMenuItem) {

@@ -73,7 +73,8 @@ struct ShelvesModalView: View {
   /// Save page's keys as shown ("⌘S"), or its name when it has none.
   private var saveKeys: String {
     env.shortcuts.commandKeyShortcut(for: .savePage).map { shortcut in
-      shortcut.modifiers.glyphs + (shortcut.displayKey ?? shortcut.key.string).uppercased()
+      let keycap = env.shortcuts.keycap(shortcut)
+      return keycap.modifiers.glyphs + (keycap.displayKey ?? keycap.key.string).uppercased()
     } ?? "Save page"
   }
 

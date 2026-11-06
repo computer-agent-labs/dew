@@ -1821,9 +1821,9 @@ public final class TabRuntime {
   fileprivate func noteKeyReachingPage(_ event: NSEvent, in browser: any BrowserHandle) {
     guard event.type == .keyDown, browser.state.isEditableFocused, let tab = tab(for: browser), !typedTabs.contains(tab.id) else { return }
     let mods = event.modifierFlags.intersection([.command, .control])
-    let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
     let edits: Bool
     if mods == .command {
+      let key = event.commandKeyCharacter ?? ""
       edits = key == "v" || key == "x"
     } else if mods.isEmpty {
       // Not a function key (arrows, F-keys, Home…: private-use characters), Tab or Esc.

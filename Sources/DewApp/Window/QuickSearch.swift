@@ -18,6 +18,9 @@ final class QuickSearchHotKey {
   private var hotKey: EventHotKeyRef?
   private var handler: EventHandlerRef?
   private var observers: [NSObjectProtocol] = []
+  /// The active keyboard layout: the hot key is the key printing the shortcut's character there, as inside Dew.
+  private let translator = SystemKeyTranslator()
+  private var layoutObserver: ImmediateDistributedObserver?
 
   /// - Parameter shortcut: the keys now (nil: turned off or no keys).
   init(shortcut: @escaping @MainActor () -> Shortcut?, action: @escaping @MainActor () -> Void) {
@@ -32,6 +35,14 @@ final class QuickSearchHotKey {
     observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.unregister() }
     })
+    // The input source changed while Dew is in the background (when the hot key is registered): the shortcut's
+    // character may be on another key now. Delivered at once: NSApplication holds back an inactive app's distributed
+    // notifications otherwise.
+    layoutObserver = ImmediateDistributedObserver(NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)) { [weak self] in
+      guard let self, self.isRegistered else { return }
+      self.unregister()
+      self.register()
+    }
     if !NSApp.isActive { register() }
   }
 
@@ -39,14 +50,15 @@ final class QuickSearchHotKey {
   var isRegistered: Bool { hotKey != nil }
 
   private func register() {
-    guard hotKey == nil, let shortcut = shortcut(), let keys = Self.carbonKeys(shortcut) else { return }
+    guard hotKey == nil, let shortcut = shortcut(), let keys = Self.carbonKeys(shortcut, keyCode: translator.keyCode(for:)) else { return }
     let id = EventHotKeyID(signature: Self.signature, id: 1)
     RegisterEventHotKey(keys.code, keys.modifiers, id, GetApplicationEventTarget(), 0, &hotKey)
   }
 
-  /// The key's physical (US layout) key code, as the shortcut system matches keys, and Carbon's modifier flags. Nil for a
-  /// shortcut without a modifier: a bare key can't be taken from every app.
-  static func carbonKeys(_ shortcut: Shortcut) -> (code: UInt32, modifiers: UInt32)? {
+  /// The key code of the key printing the shortcut's character on the active layout (`keyCode`, as the shortcut system
+  /// matches keys: ⌥⌘N is the key labelled N on Dvorak), and Carbon's modifier flags. Nil for a shortcut without a
+  /// modifier (a bare key can't be taken from every app), or one no key types.
+  static func carbonKeys(_ shortcut: Shortcut, keyCode: (Shortcut) -> UInt16?) -> (code: UInt32, modifiers: UInt32)? {
     var modifiers: UInt32 = 0
     if shortcut.modifiers.contains(.command) { modifiers |= UInt32(cmdKey) }
     if shortcut.modifiers.contains(.option) { modifiers |= UInt32(optionKey) }
@@ -56,8 +68,7 @@ final class QuickSearchHotKey {
     let special: [ShortcutKey: Int] = [.upArrow: kVK_UpArrow, .downArrow: kVK_DownArrow, .leftArrow: kVK_LeftArrow, .rightArrow: kVK_RightArrow,
                                        .space: kVK_Space, .return: kVK_Return, .tab: kVK_Tab, .escape: kVK_Escape, .delete: kVK_Delete]
     if let code = special[shortcut.key] { return (UInt32(code), modifiers) }
-    let character = Character(String(shortcut.key.character).lowercased())
-    guard let code = USKeyLayout.keyCode(for: character) else { return nil }
+    guard let code = keyCode(shortcut) else { return nil }
     return (UInt32(code), modifiers)
   }
 
@@ -72,6 +83,25 @@ final class QuickSearchHotKey {
     guard !NSApp.isActive else { return }
     action()
   }
+}
+
+/// A distributed notification observer delivered while Dew is in the background (`.deliverImmediately`; the block-based
+/// API's observers are held back while the app isn't active), on the main thread.
+@MainActor
+final class ImmediateDistributedObserver: NSObject {
+  private let action: @MainActor () -> Void
+
+  init(_ name: Notification.Name, _ action: @escaping @MainActor () -> Void) {
+    self.action = action
+    super.init()
+    DistributedNotificationCenter.default().addObserver(self, selector: #selector(fire), name: name, object: nil,
+                                                        suspensionBehavior: .deliverImmediately)
+  }
+
+  /// Distributed notifications come on the thread that registered: the main one.
+  @objc private func fire() { action() }
+
+  deinit { DistributedNotificationCenter.default().removeObserver(self) }
 }
 
 /// Carbon delivers hot keys on the main thread.

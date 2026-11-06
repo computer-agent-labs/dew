@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Keyboard layout</title>
+<!-- The active layout's keys as a page sees them (cmd/keyboard layout E2E): every key-down's event.key and event.code. -->
+<input id="field" autocomplete="off">
+<script>
+  window.__keys = []
+  addEventListener('keydown', (e) => {
+    window.__keys.push({ key: e.key, code: e.code, meta: e.metaKey, alt: e.altKey })
+  }, true)
+  window.__fieldValue = () => document.getElementById('field').value
+  window.__reset = () => { window.__keys = []; document.getElementById('field').value = ''; return true }
+  window.__ready = true
+</script>
