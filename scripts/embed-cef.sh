@@ -55,7 +55,7 @@ if [[ -f "$PRODUCTS/dew" ]]; then
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/dew" >/dev/null
 fi
 if [[ "$IDENTITY" != "-" ]]; then
-  for fw in "$FW_DIR"/Dew*.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
+  for fw in "$FW_DIR"/Dew*.framework(N) "$FW_DIR"/SQLCipher.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
 fi
 # A dev build (the dev bundle id) shows as "Dew <Feature> (Dev)" in the Dock and ⌘-Tab
 # (scripts/dev-name.sh, after this checkout's folder), never plain "Dew". macOS shows an app by its bundle's file name

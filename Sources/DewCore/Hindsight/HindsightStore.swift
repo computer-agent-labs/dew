@@ -1,0 +1,710 @@
+import CryptoKit
+import Foundation
+import GRDB
+
+/// Hindsight's own database (`hindsight.sqlite` in the profile, beside the app's), so turning it off or deleting
+/// everything is one file and the app's database and sync never see page text. SQLCipher
+/// encrypts all of it, the WAL too, with the profile's key (`HindsightKeys`); a build without SQLCipher refuses to open
+/// it rather than write it in the clear.
+///
+/// - `capture`: one row per kept page version: its address, site and time, and its title and text (compressed), with
+///   the fingerprint of the text to tell a changed page.
+/// - `captureWords` (FTS5, contentless): per capture, the title's and the text's words.
+/// - `capturePrefixes` (FTS5, contentless, no positions): the beginnings of those words, for search as you type.
+/// - `meta`: the index's word-list version.
+public struct HindsightDatabase: Sendable {
+  public let writer: any DatabaseWriter
+
+  public init(_ writer: any DatabaseWriter) throws {
+    self.writer = writer
+    try Self.migrator.migrate(writer)
+  }
+
+  public static let fileName = "hindsight.sqlite"
+
+  public enum Failure: Error, Equatable {
+    /// The file isn't one this key opens: another key's, or not a database.
+    case otherKey
+    /// This build's SQLite isn't SQLCipher: the file would be written in the clear.
+    case notEncrypted
+  }
+
+  /// Opens (or makes) the file at `url`, encrypted with `keys`.
+  public static func open(at url: URL, keys: HindsightKeys) throws -> HindsightDatabase {
+    try open(at: url, keys: keys, requireEncryption: true)
+  }
+
+  /// `requireEncryption: false` only for tests of what's kept and found, on a build without SQLCipher.
+  static func open(at url: URL, keys: HindsightKeys, requireEncryption: Bool) throws -> HindsightDatabase {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    do {
+      return try HindsightDatabase(DatabasePool(path: url.path, configuration: configuration(keys: keys, requireEncryption: requireEncryption)))
+    } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
+      throw Failure.otherKey
+    }
+  }
+
+  /// Each connection gives the key first (before anything reads the file), checks SQLCipher took it, overwrites what
+  /// it deletes with zeros (`secure_delete`: forgotten text doesn't linger in free pages), and keeps temporary tables
+  /// and sorts in memory (SQLCipher doesn't encrypt temporary files).
+  static func configuration(keys: HindsightKeys?, requireEncryption: Bool = true) -> Configuration {
+    var config = Configuration()
+    config.label = "Hindsight"
+    config.prepareDatabase { db in
+      if let keys { try db.execute(sql: keys.pragma) }
+      if requireEncryption, try String.fetchOne(db, sql: "PRAGMA cipher_version") == nil { throw Failure.notEncrypted }
+      try db.execute(sql: "PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY")
+    }
+    return config
+  }
+
+  /// Whether this build's SQLite is SQLCipher (`PRAGMA cipher_version` answers).
+  public static var isEncrypting: Bool {
+    (try? DatabaseQueue().read { db in try String.fetchOne(db, sql: "PRAGMA cipher_version") }) != nil
+  }
+
+  /// In memory, for tests (nothing reaches a disk to encrypt).
+  public static func inMemory() throws -> HindsightDatabase {
+    try HindsightDatabase(DatabaseQueue(configuration: configuration(keys: nil, requireEncryption: false)))
+  }
+
+  /// The database file and its WAL and shared-memory files.
+  public static func files(at url: URL) -> [URL] {
+    [url, URL(fileURLWithPath: url.path + "-wal"), URL(fileURLWithPath: url.path + "-shm")]
+  }
+
+  static var migrator: DatabaseMigrator {
+    var m = DatabaseMigrator()
+    m.registerMigration("v1") { db in
+      try db.execute(sql: """
+        CREATE TABLE capture (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          uuid TEXT NOT NULL UNIQUE,
+          url TEXT NOT NULL,
+          site TEXT NOT NULL,
+          capturedAt DATETIME NOT NULL,
+          fingerprint TEXT NOT NULL,
+          characters INTEGER NOT NULL,
+          flags INTEGER NOT NULL DEFAULT 0,
+          hiddenBytes INTEGER NOT NULL DEFAULT 0,
+          content BLOB NOT NULL
+        );
+        CREATE INDEX capture_on_url ON capture(url, capturedAt);
+        CREATE INDEX capture_on_site ON capture(site);
+        CREATE INDEX capture_on_capturedAt ON capture(capturedAt);
+        CREATE VIRTUAL TABLE captureWords USING fts5(title, body, content='', contentless_delete=1, tokenize='ascii');
+        CREATE VIRTUAL TABLE capturePrefixes USING fts5(p, content='', contentless_delete=1, detail=none, tokenize='ascii');
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB);
+        """)
+    }
+    return m
+  }
+}
+
+/// A page as Hindsight keeps it.
+public struct HindsightPage: Sendable, Equatable {
+  public var url: URL
+  public var title: String
+  public var text: String
+  public var capturedAt: Date
+  /// Passages that read like instructions to an AI (`DewPageText.flags`), counted by the store when it was kept.
+  public var flags: Int
+  /// Text the page had that a person couldn't see, left out.
+  public var hiddenBytes: Int
+
+  public init(url: URL, title: String, text: String, capturedAt: Date, flags: Int = 0, hiddenBytes: Int = 0) {
+    self.url = url; self.title = title; self.text = text; self.capturedAt = capturedAt; self.flags = flags; self.hiddenBytes = hiddenBytes
+  }
+}
+
+/// A search result: the page, when it was read, and a passage around the words.
+public struct HindsightHit: Sendable, Equatable, Identifiable {
+  public var id: String
+  public var url: URL
+  public var title: String
+  public var capturedAt: Date
+  public var snippet: String
+}
+
+/// What a search asks for.
+public struct HindsightSearch: Sendable, Equatable {
+  public var text: String
+  public var from: Date?
+  public var until: Date?
+  /// Sites (registrable domains), any of them.
+  public var sites: [String]
+  public var limit: Int
+
+  public init(_ text: String, from: Date? = nil, until: Date? = nil, sites: [String] = [], limit: Int = 20) {
+    self.text = text; self.from = from; self.until = until; self.sites = sites; self.limit = limit
+  }
+}
+
+/// History's way to Hindsight's store (`HistoryStore.hindsightLink`): the store, or the task opening it, set at once so
+/// history's clears never run between the launch and the store being open. While the store can't open (its key can't be
+/// reached), history's clears and removals wait in a file beside it (`pendingFile`) and are applied once it opens, so
+/// text history let go of is never kept longer than history.
+public final class HindsightLink: @unchecked Sendable {
+  private let lock = NSLock()
+  private var opening: Task<HindsightStore?, Never>?
+  private var waiting = false
+  private var pendingFile: URL?
+
+  public init() {}
+
+  public func set(_ task: Task<HindsightStore?, Never>?) { lock.withLock { opening = task; waiting = false } }
+  public func set(_ store: HindsightStore?) { set(store.map { store in Task { store } }) }
+
+  /// The store couldn't open: forgets wait in `file` from now until it does.
+  public func setWaiting(file: URL) { lock.withLock { opening = nil; waiting = true; pendingFile = file } }
+
+  /// The store once it's open; nil when there's none.
+  public var store: HindsightStore? {
+    get async {
+      let task = lock.withLock { opening }
+      return await task?.value
+    }
+  }
+
+  /// A forget history asks of Hindsight.
+  public enum Forget: Codable, Equatable, Sendable {
+    /// What was read from `from` (nil: the start) until `until` (nil: now).
+    case range(from: Date?, until: Date?)
+    /// Every version of these pages.
+    case urls([String])
+  }
+
+  /// Applies `forget` to the store, or keeps it for when the store opens if it can't now. What it took, for Undo.
+  @discardableResult
+  public func forget(_ forget: Forget) async -> HindsightStore.Removed {
+    while true {
+      // Under one lock: the store being there, or the link waiting and the clear written down.
+      enum Next { case store(Task<HindsightStore?, Never>), kept, dropped }
+      let next: Next = lock.withLock {
+        if let opening { return .store(opening) }
+        guard waiting, let pendingFile else { return .dropped }
+        Self.append(Pending(forget), to: pendingFile)
+        return .kept
+      }
+      switch next {
+      case .kept, .dropped: return HindsightStore.Removed()
+      case .store(let task):
+        if let store = await task.value { return (try? await store.apply(forget)) ?? HindsightStore.Removed() }
+        // The open failed: by now the link is waiting (the task sets it before it ends), or it's open again.
+        if lock.withLock({ opening == task }) { return HindsightStore.Removed() }
+      }
+    }
+  }
+
+  /// A forget as `hindsight-pending.json` keeps it: addresses as SHA-256 hashes, not the addresses history let go of.
+  enum Pending: Codable, Equatable, Sendable {
+    case range(from: Date?, until: Date?)
+    case urlHashes([String])
+
+    init(_ forget: Forget) {
+      switch forget {
+      case let .range(from, until): self = .range(from: from, until: until)
+      case let .urls(list): self = .urlHashes(list.map(HindsightStore.addressHash))
+      }
+    }
+
+    var isEverything: Bool { self == .range(from: nil, until: nil) }
+  }
+
+  /// Applies the forgets that waited in `file`, then deletes it (keeping any written while they were applied).
+  public static func applyPending(in file: URL, to store: HindsightStore) async {
+    guard let data = fileLock.withLock({ try? Data(contentsOf: file) }),
+          let pending = try? JSONDecoder().decode([Pending].self, from: data) else { return }
+    for forget in pending {
+      switch forget {
+      case let .range(from, until): _ = try? await store.forget(from: from, until: until)
+      case let .urlHashes(hashes): _ = try? await store.forget(addressHashes: Set(hashes))
+      }
+    }
+    fileLock.withLock {
+      let now = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? []
+      let rest = Array(now.dropFirst(pending.count))
+      if now.starts(with: pending), !rest.isEmpty, let data = try? JSONEncoder().encode(rest) {
+        try? data.write(to: file, options: [.atomic])
+      } else if now.starts(with: pending) || now.isEmpty {
+        try? FileManager.default.removeItem(at: file)
+      }
+    }
+  }
+
+  private static let fileLock = NSLock()
+
+  /// A clear of everything replaces what was waiting: it takes all of it anyway.
+  static func append(_ forget: Pending, to file: URL) {
+    fileLock.withLock {
+      var pending = forget.isEverything ? []
+        : (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? []
+      pending.append(forget)
+      guard let data = try? JSONEncoder().encode(pending) else { return }
+      try? data.write(to: file, options: [.atomic])
+      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+  }
+}
+
+/// Keeps, searches and forgets what was read. Off the main actor.
+public actor HindsightStore {
+  let database: HindsightDatabase
+
+  /// Opens `database` (`HindsightDatabase.open` checked its key). An index made with another word-list version is
+  /// rebuilt.
+  public init(database: HindsightDatabase) throws {
+    self.database = database
+    try database.writer.write { db in
+      if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM meta WHERE key = 'words'") == 0 { try Self.writeMeta(db) }
+    }
+    try rebuildIndexIfNeeded()
+  }
+
+  private static func writeMeta(_ db: Database) throws {
+    try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('words', ?)", arguments: [HindsightWords.version])
+  }
+
+  private static func deleteEverything(_ db: Database) throws {
+    try db.execute(sql: "DELETE FROM capture; DELETE FROM captureWords; DELETE FROM capturePrefixes; DELETE FROM meta")
+  }
+
+  private nonisolated func rebuildIndexIfNeeded() throws {
+    let version = try database.writer.read { db in try Int.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'words'") }
+    guard version != HindsightWords.version else { return }
+    try database.writer.write { db in
+      try db.execute(sql: "DELETE FROM captureWords; DELETE FROM capturePrefixes")
+      for row in try Row.fetchAll(db, sql: "SELECT id, content FROM capture") {
+        guard let content = try? unpack(row["content"]) else { continue }
+        try index(db, rowID: row["id"], title: content.title, text: content.text)
+      }
+      try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('words', ?)", arguments: [HindsightWords.version])
+    }
+    // The old words' segments go now rather than at the next tidy: a rebuild deletes every row of the index.
+    try database.writer.write { db in
+      try db.execute(sql: "INSERT INTO captureWords(captureWords) VALUES('optimize')")
+      try db.execute(sql: "INSERT INTO capturePrefixes(capturePrefixes) VALUES('optimize')")
+      try db.execute(sql: "DELETE FROM meta WHERE key = 'untidy'")
+      try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('tidiedAt', ?)", arguments: [Date().timeIntervalSince1970])
+    }
+    if database.writer is DatabasePool { try database.writer.writeWithoutTransaction { db in _ = try db.checkpoint(.truncate) } }
+  }
+
+  // MARK: Keeping
+
+  /// What `keep` did.
+  public enum Kept: Equatable, Sendable {
+    /// A new version of the page.
+    case added
+    /// Today's version of the page, replaced by this one (a page kept again the same day keeps only its latest).
+    case replaced
+    /// The same text as its latest version: only the time moved.
+    case unchanged
+  }
+
+  /// Keeps `page`: a new version when its text changed since the last one on another day, else in place of today's.
+  @discardableResult
+  public func keep(_ page: HindsightPage, calendar: Calendar = .current) throws -> Kept {
+    var text = page.text
+    if text.count > HindsightRules.maximumCharacters { text = String(text.prefix(HindsightRules.maximumCharacters)) }
+    let url = page.url.absoluteString
+    let fingerprint = Self.fingerprint(text)
+    // Instruction-like passages, counted here, off the main thread (`DewPageText.flags`).
+    let flags = DewPageText.flags(in: text).count
+    let site = AgentSite.site(of: page.url) ?? page.url.host ?? ""
+    return try database.writer.write { db in
+      let latest = try Row.fetchOne(db, sql: "SELECT id, uuid, capturedAt, fingerprint FROM capture WHERE url = ? ORDER BY capturedAt DESC LIMIT 1",
+                                    arguments: [url])
+      if let latest, latest["fingerprint"] as String == fingerprint {
+        try db.execute(sql: "UPDATE capture SET capturedAt = ? WHERE id = ?", arguments: [page.capturedAt, latest["id"] as Int64])
+        return .unchanged
+      }
+      let content = Content(title: page.title, text: text)
+      if let latest, calendar.isDate(latest["capturedAt"] as Date, inSameDayAs: page.capturedAt) {
+        let id: Int64 = latest["id"]
+        try unindex(db, rowID: id)
+        try db.execute(sql: """
+          UPDATE capture SET capturedAt = ?, fingerprint = ?, characters = ?, flags = ?, hiddenBytes = ?, content = ? WHERE id = ?
+          """, arguments: [page.capturedAt, fingerprint, text.count, flags, page.hiddenBytes, try pack(content), id])
+        try index(db, rowID: id, title: content.title, text: content.text)
+        return .replaced
+      }
+      let uuid = UUID().uuidString
+      try db.execute(sql: """
+        INSERT INTO capture (uuid, url, site, capturedAt, fingerprint, characters, flags, hiddenBytes, content)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, arguments: [uuid, url, site, page.capturedAt, fingerprint, text.count, flags, page.hiddenBytes, try pack(content)])
+      try index(db, rowID: db.lastInsertedRowID, title: content.title, text: content.text)
+      return .added
+    }
+  }
+
+  /// A capture's title and text, compressed (LZFSE: page text takes about a third of the room).
+  struct Content: Codable {
+    var v = 1
+    var title: String
+    var text: String
+    init(title: String, text: String) { self.title = title; self.text = text }
+  }
+
+  nonisolated func pack(_ content: Content) throws -> Data {
+    let json = try JSONEncoder().encode(content)
+    return (try? (json as NSData).compressed(using: .lzfse) as Data) ?? json
+  }
+
+  nonisolated func unpack(_ packed: Data) throws -> Content {
+    let json = (try? (packed as NSData).decompressed(using: .lzfse) as Data) ?? packed
+    return try JSONDecoder().decode(Content.self, from: json)
+  }
+
+  /// The same for the same text (whether a page changed since it was kept).
+  static func fingerprint(_ text: String) -> String {
+    SHA256.hash(data: Data(text.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// A word as an FTS5 query term: quoted, so FTS5 reads it as words and never as its query syntax.
+  nonisolated static func term(_ word: String) -> String { "\"" + word.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+
+  private nonisolated func index(_ db: Database, rowID: Int64, title: String, text: String) throws {
+    let titleWords = HindsightWords.words(title)
+    let bodyWords = HindsightWords.words(text)
+    try db.execute(sql: "INSERT INTO captureWords (rowid, title, body) VALUES (?, ?, ?)",
+                   arguments: [rowID, titleWords.joined(separator: " "), bodyWords.joined(separator: " ")])
+    var beginnings = Set<String>()
+    for word in Set(titleWords + bodyWords) { for p in HindsightWords.prefixes(of: word) { beginnings.insert(p) } }
+    try db.execute(sql: "INSERT INTO capturePrefixes (rowid, p) VALUES (?, ?)",
+                   arguments: [rowID, beginnings.joined(separator: " ")])
+  }
+
+  private nonisolated func unindex(_ db: Database, rowID: Int64) throws {
+    try db.execute(sql: "DELETE FROM captureWords WHERE rowid = ?", arguments: [rowID])
+    try db.execute(sql: "DELETE FROM capturePrefixes WHERE rowid = ?", arguments: [rowID])
+  }
+
+  // MARK: Searching
+
+  /// Pages whose title or text has every word of the search (phrases in order, the last word as typed), best first:
+  /// bm25 with the title counting more, nudged toward what was read lately. One result per address, its latest match.
+  public func search(_ search: HindsightSearch, now: Date = Date()) throws -> [HindsightHit] {
+    let query = HindsightWords.query(search.text)
+    guard !query.isEmpty, search.limit > 0 else { return [] }
+    var terms: [String] = query.phrases.map { Self.term($0.joined(separator: " ")) }
+    terms += query.words.map(Self.term)
+    var filters: [String] = []
+    var arguments: [any DatabaseValueConvertible] = []
+    // The word being typed: a short beginning from the beginnings' table (or the word itself), a longer one as an
+    // FTS5 prefix of the words (few words share it, so the range is short).
+    var partial: (sql: String, arguments: [any DatabaseValueConvertible])?
+    if let word = query.partial {
+      if word.count <= HindsightWords.prefixMaximum {
+        partial = ("""
+          (c.id IN (SELECT rowid FROM capturePrefixes WHERE capturePrefixes MATCH ?)
+           OR c.id IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?))
+          """, [Self.term(word), Self.term(word)])
+      } else {
+        partial = ("c.id IN (SELECT rowid FROM captureWords WHERE captureWords MATCH ?)", [Self.term(word) + "*"])
+      }
+    }
+    var sql: String
+    if terms.isEmpty, let partial {
+      // Only a word being typed: the pages with a word starting so, latest first.
+      sql = "SELECT c.id, c.uuid, c.url, c.capturedAt, c.content, 0.0 AS rank FROM capture c WHERE " + partial.sql
+      arguments += partial.arguments
+    } else {
+      sql = """
+        SELECT c.id, c.uuid, c.url, c.capturedAt, c.content, bm25(captureWords, 4.0, 1.0) AS rank
+        FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
+        """
+      arguments.append(terms.joined(separator: " AND "))
+      if let partial {
+        filters.append(partial.sql)
+        arguments += partial.arguments
+      }
+    }
+    if let from = search.from { filters.append("c.capturedAt >= ?"); arguments.append(from) }
+    if let until = search.until { filters.append("c.capturedAt <= ?"); arguments.append(until) }
+    if !search.sites.isEmpty {
+      filters.append("c.site IN (\(search.sites.map { _ in "?" }.joined(separator: ",")))")
+      arguments += search.sites.map { $0.lowercased() }
+    }
+    if !filters.isEmpty { sql += " AND " + filters.joined(separator: " AND ") }
+    sql += " ORDER BY rank, c.capturedAt DESC LIMIT ?"
+    arguments.append(search.limit * 4)
+    let rows = try database.writer.read { db in try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)) }
+
+    var seen = Set<String>()
+    var scored: [(hit: HindsightHit, score: Double)] = []
+    let words = query.allWords
+    for row in rows {
+      let url: String = row["url"]
+      guard !seen.contains(url), let address = URL(string: url) else { continue }
+      let uuid: String = row["uuid"]
+      guard let content = try? unpack(row["content"]) else { continue }
+      seen.insert(url)
+      let capturedAt: Date = row["capturedAt"]
+      let days = max(0, now.timeIntervalSince(capturedAt) / 86_400)
+      let relevance = -(row["rank"] as Double? ?? 0)   // bm25 is lower for better
+      let score = (relevance + 1) / (1 + days / 60)
+      let hit = HindsightHit(id: uuid, url: address, title: content.title, capturedAt: capturedAt,
+                             snippet: HindsightSnippet.make(content.text, words: words))
+      scored.append((hit, score))
+    }
+    if terms.isEmpty { return Array(scored.map(\.hit).prefix(search.limit)) }
+    return Array(scored.sorted { $0.score > $1.score }.map(\.hit).prefix(search.limit))
+  }
+
+  /// A kept page, whole.
+  public func read(_ id: String) throws -> HindsightPage? {
+    try database.writer.read { db in
+      guard let row = try Row.fetchOne(db, sql: "SELECT uuid, url, capturedAt, flags, hiddenBytes, content FROM capture WHERE uuid = ?", arguments: [id]),
+            let url = URL(string: row["url"]) else { return nil }
+      let content = try unpack(row["content"])
+      return HindsightPage(url: url, title: content.title, text: content.text, capturedAt: row["capturedAt"], flags: row["flags"],
+                           hiddenBytes: row["hiddenBytes"])
+    }
+  }
+
+  /// The latest kept version of `url`'s page, if any ("What Dew kept").
+  public func latest(for url: URL) throws -> String? {
+    try database.writer.read { db in
+      try String.fetchOne(db, sql: "SELECT uuid FROM capture WHERE url = ? ORDER BY capturedAt DESC LIMIT 1", arguments: [url.absoluteString])
+    }
+  }
+
+  /// When the latest kept version of each of `urls`' pages was kept, for those it holds (Organize's local "Read <date>"
+  /// note). Only dates: nothing of the page. A page it doesn't hold isn't in the answer (it may have
+  /// been read before Hindsight was on, forgotten, or never kept), so its absence says nothing.
+  public func lastKept(for urls: [URL]) throws -> [URL: Date] {
+    try database.writer.read { db in
+      var dates: [URL: Date] = [:]
+      for url in urls where dates[url] == nil {
+        let date = try Date.fetchOne(db, sql: "SELECT capturedAt FROM capture WHERE url = ? ORDER BY capturedAt DESC LIMIT 1",
+                                     arguments: [url.absoluteString])
+        if let date { dates[url] = date }
+      }
+      return dates
+    }
+  }
+
+  /// SQLCipher's version on this store's connection; nil when its SQLite isn't SQLCipher.
+  public func cipherVersion() throws -> String? {
+    try database.writer.read { db in try String.fetchOne(db, sql: "PRAGMA cipher_version") }
+  }
+
+  /// How many pages are kept, and the bytes their rows hold (the file is somewhat larger: the index, free pages).
+  public func stats() throws -> (pages: Int, versions: Int, bytes: Int) {
+    try database.writer.read { db in
+      let row = try Row.fetchOne(db, sql: "SELECT COUNT(DISTINCT url) AS pages, COUNT(*) AS versions, COALESCE(SUM(LENGTH(content)), 0) AS bytes FROM capture")
+      return (row?["pages"] ?? 0, row?["versions"] ?? 0, row?["bytes"] ?? 0)
+    }
+  }
+
+  // MARK: Forgetting
+
+  /// What a forget took, for Undo (History's Remove): the rows as they were, in memory only.
+  public struct Removed: Sendable, Equatable {
+    struct Capture: Sendable, Equatable {
+      var uuid: String, url: String, site: String, capturedAt: Date, fingerprint: String, characters: Int, flags: Int, hiddenBytes: Int
+      var content: Data
+    }
+    var captures: [Capture] = []
+    public var isEmpty: Bool { captures.isEmpty }
+    public var count: Int { captures.count }
+    public init() {}
+  }
+
+  /// An address as `hindsight-pending.json` keeps it.
+  static func addressHash(_ url: String) -> String { SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined() }
+
+  /// Every version of the pages whose addresses hash so (`HindsightLink`'s waiting clears).
+  @discardableResult
+  public func forget(addressHashes: Set<String>) throws -> Removed {
+    guard !addressHashes.isEmpty else { return Removed() }
+    let urls = try database.writer.read { db in try String.fetchAll(db, sql: "SELECT DISTINCT url FROM capture") }
+      .filter { addressHashes.contains(Self.addressHash($0)) }
+    guard !urls.isEmpty else { return Removed() }
+    return try remove(where: "url IN (\(urls.map { _ in "?" }.joined(separator: ",")))", urls)
+  }
+
+  /// A forget history asked for (`HindsightLink.Forget`).
+  @discardableResult
+  public func apply(_ forget: HindsightLink.Forget) throws -> Removed {
+    switch forget {
+    case let .range(from, until): return try self.forget(from: from, until: until)
+    case let .urls(list): return try self.forget(urls: list.compactMap(URL.init(string:)))
+    }
+  }
+
+  /// Every version of these pages goes.
+  @discardableResult
+  public func forget(urls: [URL]) throws -> Removed {
+    let list = urls.map(\.absoluteString)
+    guard !list.isEmpty else { return Removed() }
+    return try remove(where: "url IN (\(list.map { _ in "?" }.joined(separator: ",")))", list)
+  }
+
+  /// Everything of these sites goes (registrable domains, as `AgentSite.site` gives them).
+  @discardableResult
+  public func forget(sites: [String]) throws -> Removed {
+    let list = sites.map { $0.lowercased() }
+    guard !list.isEmpty else { return Removed() }
+    return try remove(where: "site IN (\(list.map { _ in "?" }.joined(separator: ",")))", list)
+  }
+
+  /// What was read from `from` (nil: the start) until `until` (nil: now) goes.
+  @discardableResult
+  public func forget(from: Date?, until: Date?) throws -> Removed {
+    switch (from, until) {
+    case let (from?, until?): return try remove(where: "capturedAt >= ? AND capturedAt <= ?", [from, until])
+    case let (from?, nil): return try remove(where: "capturedAt >= ?", [from])
+    case let (nil, until?): return try remove(where: "capturedAt <= ?", [until])
+    case (nil, nil): return try remove(where: "1", [])
+    }
+  }
+
+  /// The keep period: text read before `before` goes. Returns how many versions went.
+  @discardableResult
+  public func prune(before: Date) throws -> Int {
+    try remove(where: "capturedAt < ?", [before], keep: false).count
+  }
+
+  /// How many versions were read before `before` (Settings says so before a shorter period deletes them).
+  public func count(before: Date) throws -> Int {
+    try database.writer.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM capture WHERE capturedAt < ?", arguments: [before]) ?? 0 }
+  }
+
+  private func remove(where condition: String, _ values: [any DatabaseValueConvertible]) throws -> Removed {
+    try remove(where: condition, values, keep: true).removed
+  }
+
+  /// Unindexes and deletes the matching rows; `keep`: returns them for Undo.
+  private func remove(where condition: String, _ values: [any DatabaseValueConvertible], keep: Bool) throws -> (count: Int, removed: Removed) {
+    let result = try database.writer.write { db in
+      var removed = Removed()
+      let rows = try Row.fetchAll(db, sql: """
+        SELECT id, uuid, url, site, capturedAt, fingerprint, characters, flags, hiddenBytes, content FROM capture WHERE \(condition)
+        """, arguments: StatementArguments(values))
+      for row in rows {
+        let id: Int64 = row["id"]
+        try unindex(db, rowID: id)
+        if keep {
+          removed.captures.append(.init(uuid: row["uuid"], url: row["url"], site: row["site"], capturedAt: row["capturedAt"],
+                                        fingerprint: row["fingerprint"], characters: row["characters"], flags: row["flags"],
+                                        hiddenBytes: row["hiddenBytes"], content: row["content"]))
+        }
+      }
+      try db.execute(sql: "DELETE FROM capture WHERE \(condition)", arguments: StatementArguments(values))
+      // The index keeps the deleted rows' words until it's tidied: marked with the delete, so a crash can't lose it.
+      if !rows.isEmpty { try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('untidy', 1)") }
+      return (rows.count, removed)
+    }
+    if result.0 > 0 { scheduleCompaction() }
+    return result
+  }
+
+  // MARK: Compaction
+
+  private var compaction: Task<Void, Never>?
+  /// After a batch of forgets, how long until the WAL is written back.
+  public var compactionDelay: TimeInterval = 2
+  /// How often at most the index is rewritten without what was forgotten (`tidyIfDue`).
+  public static let tidyEvery: TimeInterval = 86_400
+
+  public func setCompactionDelay(_ delay: TimeInterval) { compactionDelay = delay }
+
+  /// A couple of seconds after a batch of forgets: the WAL, which holds the deleted rows' old pages, is written back and
+  /// emptied. The forgotten text is gone from the file then (its pages zeroed, `secure_delete`). Its words stay in the
+  /// index's segments, marked deleted, until the next tidy: rewriting the whole index at every forget costs about its
+  /// size in writes (1 s and 118 MB for one page of a 10,000-page index).
+  private func scheduleCompaction() {
+    compaction?.cancel()
+    let delay = compactionDelay
+    compaction = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+      guard !Task.isCancelled else { return }
+      try? await self?.checkpoint()
+    }
+  }
+
+  private func checkpoint() throws {
+    guard database.writer is DatabasePool else { return }
+    try database.writer.writeWithoutTransaction { db in _ = try db.checkpoint(.truncate) }
+  }
+
+  /// The index rewritten without what was forgotten, at most once a `tidyEvery` and only after a forget (the app asks
+  /// while Dew isn't the active app). Returns whether it ran.
+  @discardableResult
+  public func tidyIfDue(now: Date = Date()) throws -> Bool {
+    let (untidy, last) = try database.writer.read { db -> (Bool, Date?) in
+      let untidy = try Int.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'untidy'") == 1
+      let last = try Double.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'tidiedAt'").map(Date.init(timeIntervalSince1970:))
+      return (untidy, last)
+    }
+    guard untidy, last.map({ now.timeIntervalSince($0) >= Self.tidyEvery }) ?? true else { return false }
+    try compactNow()
+    try database.writer.write { db in
+      try db.execute(sql: "DELETE FROM meta WHERE key = 'untidy'")
+      try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('tidiedAt', ?)", arguments: [now.timeIntervalSince1970])
+    }
+    return true
+  }
+
+  /// The index's segments merged without the deleted rows' words (FTS5 `optimize`), and the WAL written back and
+  /// emptied. Freed pages are zeroed (`secure_delete`).
+  public func compactNow() throws {
+    try database.writer.write { db in
+      try db.execute(sql: "INSERT INTO captureWords(captureWords) VALUES('optimize')")
+      try db.execute(sql: "INSERT INTO capturePrefixes(capturePrefixes) VALUES('optimize')")
+    }
+    try checkpoint()
+  }
+
+  /// Undo of a forget: the rows come back, indexed again.
+  public func restore(_ removed: Removed) throws {
+    guard !removed.isEmpty else { return }
+    try database.writer.write { db in
+      for c in removed.captures {
+        guard try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM capture WHERE uuid = ?", arguments: [c.uuid]) == 0,
+              let content = try? unpack(c.content) else { continue }
+        try db.execute(sql: """
+          INSERT INTO capture (uuid, url, site, capturedAt, fingerprint, characters, flags, hiddenBytes, content)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """, arguments: [c.uuid, c.url, c.site, c.capturedAt, c.fingerprint, c.characters, c.flags, c.hiddenBytes, c.content])
+        try index(db, rowID: db.lastInsertedRowID, title: content.title, text: content.text)
+      }
+    }
+  }
+
+  /// Everything goes, and the file shrinks to match.
+  public func forgetAll() throws {
+    try database.writer.write { db in try Self.deleteEverything(db); try Self.writeMeta(db) }
+    try compactNow()
+    try database.writer.vacuum()
+  }
+}
+
+/// The passage a result shows: around the first of the search's words the text has, cut at word edges.
+public enum HindsightSnippet {
+  public static let length = 220
+
+  public static func make(_ text: String, words: [String]) -> String {
+    let flat = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+      .joined(separator: " · ")
+    guard !flat.isEmpty else { return "" }
+    let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+    let hit = words.lazy.compactMap { flat.range(of: $0, options: options) }.min { $0.lowerBound < $1.lowerBound }
+    guard let hit else { return clip(flat, from: flat.startIndex) }
+    let lead = flat.distance(from: flat.startIndex, to: hit.lowerBound)
+    var start = flat.index(hit.lowerBound, offsetBy: -min(lead, length / 3))
+    if start > flat.startIndex, let space = flat[start..<hit.lowerBound].firstIndex(of: " ") { start = flat.index(after: space) }
+    return (start > flat.startIndex ? "…" : "") + clip(flat, from: start)
+  }
+
+  private static func clip(_ text: String, from start: String.Index) -> String {
+    let rest = text[start...]
+    guard rest.count > length else { return String(rest) }
+    var end = rest.index(rest.startIndex, offsetBy: length)
+    if let space = rest[rest.startIndex..<end].lastIndex(of: " ") { end = space }
+    return String(rest[rest.startIndex..<end]) + "…"
+  }
+}

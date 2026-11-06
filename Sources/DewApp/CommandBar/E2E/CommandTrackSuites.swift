@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import DewCore
 import DewEngine
-import SQLite3
+import GRDB
 
 /// Command-bar track features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
 /// the built-in password manager on a local login form, the extensions UX with the probe extension, browser import from a
@@ -1597,9 +1597,6 @@ enum FixtureChromeHome {
       .write(to: chrome.appendingPathComponent("Local State"))
 
     // History
-    var db: OpaquePointer?
-    guard sqlite3_open(profile.appendingPathComponent("History").path, &db) == SQLITE_OK else { throw E2EFailure(description: "sqlite open") }
-    defer { sqlite3_close(db) }
     let base = Int64((Date().addingTimeInterval(-3600).timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
     let sql = """
       CREATE TABLE urls(id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR);
@@ -1607,7 +1604,7 @@ enum FixtureChromeHome {
       INSERT INTO urls VALUES (1, 'https://e2e-import.example.com/', 'E2E Import Home'), (2, 'https://e2e-import.example.com/docs', 'E2E Import Docs');
       INSERT INTO visits VALUES (1, 1, \(base)), (2, 1, \(base + 60_000_000)), (3, 2, \(base + 120_000_000));
       """
-    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw E2EFailure(description: "sqlite exec") }
+    try Self.writeSQLite(profile.appendingPathComponent("History"), sql)
 
     // Bookmarks
     let bookmarks: [String: Any] = ["roots": [
@@ -1652,8 +1649,6 @@ enum FixtureChromeHome {
     let crypto = ChromiumCookieDecryptor(password: safeStoragePassword)
     func hex(_ data: Data) -> String { "X'" + data.map { String(format: "%02X", $0) }.joined() + "'" }
     let future = Int64((Date().addingTimeInterval(86_400 * 30).timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
-    var db: OpaquePointer?
-    guard sqlite3_open(profile.appendingPathComponent("Network/Cookies").path, &db) == SQLITE_OK else { throw E2EFailure(description: "sqlite open") }
     let cookies = """
       CREATE TABLE meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR);
       INSERT INTO meta VALUES ('version', '24');
@@ -1663,19 +1658,22 @@ enum FixtureChromeHome {
       INSERT INTO cookies VALUES (0, '.e2e-import.example.com', 'e2e_sid', '', \(hex(crypto.encrypt("fixture", hostKey: ".e2e-import.example.com", hashPrefix: true))),
         '/', \(future), 1, 1, 1, 1);
       """
-    let cookiesOK = sqlite3_exec(db, cookies, nil, nil, nil) == SQLITE_OK
-    sqlite3_close(db)
-    guard cookiesOK else { throw E2EFailure(description: "cookies fixture") }
-    guard sqlite3_open(profile.appendingPathComponent("Login Data").path, &db) == SQLITE_OK else { throw E2EFailure(description: "sqlite open") }
+    try writeSQLite(profile.appendingPathComponent("Network/Cookies"), cookies)
     let logins = """
       CREATE TABLE logins (origin_url VARCHAR NOT NULL, username_value VARCHAR, password_value BLOB, signon_realm VARCHAR NOT NULL,
         blacklisted_by_user INTEGER NOT NULL);
       INSERT INTO logins VALUES ('https://e2e-import.example.com/login', 'e2e-user', \(hex(crypto.encrypt("e2e-pass", hostKey: "", hashPrefix: false))),
         'https://e2e-import.example.com/', 0);
       """
-    let loginsOK = sqlite3_exec(db, logins, nil, nil, nil) == SQLITE_OK
-    sqlite3_close(db)
-    guard loginsOK else { throw E2EFailure(description: "logins fixture") }
+    try writeSQLite(profile.appendingPathComponent("Login Data"), logins)
+  }
+
+  /// A plain SQLite file with `sql` run in it, through GRDB (the app's SQLite, SQLCipher's build: nothing in Dew links
+  /// the system's, so the two never run side by side).
+  static func writeSQLite(_ url: URL, _ sql: String) throws {
+    let queue = try DatabaseQueue(path: url.path)
+    try queue.writeWithoutTransaction { db in try db.execute(sql: sql) }
+    try queue.close()
   }
 }
 

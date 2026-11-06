@@ -1,0 +1,438 @@
+import XCTest
+import CryptoKit
+import GRDB
+@testable import DewCore
+
+/// Hindsight's store: keeping, searching, forgetting, and what's on disk.
+final class HindsightStoreTests: XCTestCase {
+  private let day: TimeInterval = 86_400
+  private let start = Date(timeIntervalSince1970: 1_800_000_000)
+  private var calendar: Calendar = {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone(identifier: "UTC")!
+    return c
+  }()
+
+  private func makeStore() throws -> HindsightStore {
+    try HindsightStore(database: try HindsightDatabase.inMemory())
+  }
+
+  private func temporaryFile() -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("hindsight-\(UUID().uuidString).sqlite")
+    addTeardownBlock { HindsightDatabase.files(at: url).forEach { try? FileManager.default.removeItem(at: $0) } }
+    return url
+  }
+
+  /// The tests of what's on disk need the build's SQLite to be SQLCipher (the app's is: GRDB on SQLCipher).
+  private func requireSQLCipher() throws {
+    try XCTSkipUnless(HindsightDatabase.isEncrypting, "this build's SQLite isn't SQLCipher")
+  }
+
+  private func page(_ url: String, _ title: String, _ text: String, at offset: TimeInterval = 0) -> HindsightPage {
+    HindsightPage(url: URL(string: url)!, title: title, text: text, capturedAt: start.addingTimeInterval(offset))
+  }
+
+  private let bread = "Sourdough hydration is the ratio of water to flour. A 75% hydration dough is wetter and opens up the crumb."
+  private let hotel = "The Lisbon hotel near Alfama has a rooftop pool. Breakfast is included and check-in is at three."
+
+  func testFindsAPageByAWordInItsText() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://bread.example/hydration", "Bread basics", bread), calendar: calendar)
+    try await store.keep(page("https://travel.example/lisbon", "Where to stay", hotel), calendar: calendar)
+    let hits = try await store.search(HindsightSearch("hydration"), now: start)
+    XCTAssertEqual(hits.map(\.url.host), ["bread.example"])
+    XCTAssertTrue(hits[0].snippet.contains("hydration"), hits[0].snippet)
+    XCTAssertEqual(hits[0].title, "Bread basics")
+  }
+
+  func testEveryWordMustMatchAndCaseAndAccentsDoNot() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://cafe.example", "Café Lisboa", "The best café in Lisbon serves pastéis de nata."), calendar: calendar)
+    let both = try await store.search(HindsightSearch("CAFE pasteis "), now: start)
+    XCTAssertEqual(both.count, 1)
+    let notAll = try await store.search(HindsightSearch("cafe porto "), now: start)
+    XCTAssertEqual(notAll.count, 0)
+  }
+
+  func testThePhraseKeepsItsOrder() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example", "A", "strong opinions, weakly held is a motto people repeat"), calendar: calendar)
+    try await store.keep(page("https://b.example", "B", "held weakly, strong opinions are rare in this text and opinions"), calendar: calendar)
+    let hits = try await store.search(HindsightSearch("\"strong opinions weakly held\""), now: start)
+    XCTAssertEqual(hits.map(\.url.host), ["a.example"])
+  }
+
+  func testTheWordBeingTypedMatchesItsBeginning() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://bread.example", "Bread", bread), calendar: calendar)
+    let short = try await store.search(HindsightSearch("hydr"), now: start)
+    XCTAssertEqual(short.count, 1, "a beginning the index holds")
+    let long = try await store.search(HindsightSearch("hydrati"), now: start)
+    XCTAssertEqual(long.count, 1, "longer than the beginnings' table holds: a prefix of the words")
+    let wrong = try await store.search(HindsightSearch("hydraulic"), now: start)
+    XCTAssertEqual(wrong.count, 0)
+    let withWord = try await store.search(HindsightSearch("ratio flo"), now: start)
+    XCTAssertEqual(withWord.count, 1)
+  }
+
+  func testTheTitleCounts() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example", "Kayak trips", "An article about rivers and boats."), calendar: calendar)
+    let hits = try await store.search(HindsightSearch("kayak "), now: start)
+    XCTAssertEqual(hits.count, 1)
+  }
+
+  func testOnePagePerAddressTheSameDayTheTextChanged() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example", "A", bread), calendar: calendar)
+    let again = try await store.keep(page("https://a.example", "A", bread + " More text about flour.", at: 3600), calendar: calendar)
+    XCTAssertEqual(again, .replaced)
+    let same = try await store.keep(page("https://a.example", "A", bread + " More text about flour.", at: 7200), calendar: calendar)
+    XCTAssertEqual(same, .unchanged)
+    let stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 1)
+    let nextDay = try await store.keep(page("https://a.example", "A", bread + " Even more.", at: day), calendar: calendar)
+    XCTAssertEqual(nextDay, .added)
+    let after = try await store.stats()
+    XCTAssertEqual(after.pages, 1)
+    XCTAssertEqual(after.versions, 2)
+    let hits = try await store.search(HindsightSearch("flour"), now: start.addingTimeInterval(day))
+    XCTAssertEqual(hits.count, 1, "one result per address")
+    let replaced = try await store.search(HindsightSearch("crumb"), now: start)
+    XCTAssertEqual(replaced.count, 1, "the replaced version's words are in the index once")
+  }
+
+  func testFiltersByTimeAndSite() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://docs.bread.example/a", "A", bread), calendar: calendar)
+    try await store.keep(page("https://other.example/b", "B", bread, at: 10 * day), calendar: calendar)
+    let late = try await store.search(HindsightSearch("flour", from: start.addingTimeInterval(day)), now: start)
+    XCTAssertEqual(late.map(\.url.host), ["other.example"])
+    let early = try await store.search(HindsightSearch("flour", until: start.addingTimeInterval(day)), now: start)
+    XCTAssertEqual(early.map(\.url.host), ["docs.bread.example"])
+    let site = try await store.search(HindsightSearch("flour", sites: ["bread.example"]), now: start)
+    XCTAssertEqual(site.map(\.url.host), ["docs.bread.example"], "a site is its registrable domain")
+  }
+
+  func testForgetsPagesSitesRangesAndEverything() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example/1", "1", bread), calendar: calendar)
+    try await store.keep(page("https://a.example/2", "2", bread, at: day), calendar: calendar)
+    try await store.keep(page("https://b.example/3", "3", bread, at: 2 * day), calendar: calendar)
+    try await store.keep(page("https://c.example/4", "4", bread, at: 3 * day), calendar: calendar)
+    try await store.forget(urls: [URL(string: "https://a.example/1")!])
+    var hosts = try await store.search(HindsightSearch("flour"), now: start).map(\.url.absoluteString).sorted()
+    XCTAssertEqual(hosts, ["https://a.example/2", "https://b.example/3", "https://c.example/4"])
+    try await store.forget(sites: ["a.example"])
+    try await store.forget(from: start.addingTimeInterval(3 * day), until: nil)
+    hosts = try await store.search(HindsightSearch("flour"), now: start).map(\.url.absoluteString)
+    XCTAssertEqual(hosts, ["https://b.example/3"])
+    try await store.forgetAll()
+    let none = try await store.search(HindsightSearch("flour"), now: start)
+    XCTAssertTrue(none.isEmpty)
+    let stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 0)
+  }
+
+  func testTheKeepPeriodDeletesOlderTextAtOnce() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://old.example", "Old", bread), calendar: calendar)
+    try await store.keep(page("https://new.example", "New", bread, at: 200 * day), calendar: calendar)
+    let now = start.addingTimeInterval(220 * day)
+    var settings = HindsightSettings(isOn: true)
+    let year = try await store.count(before: settings.cutoff(now: now, calendar: calendar)!)
+    XCTAssertEqual(year, 0, "a year keeps both")
+    settings.keepMonths = 3
+    let cutoff = settings.cutoff(now: now, calendar: calendar)!
+    let older = try await store.count(before: cutoff)
+    XCTAssertEqual(older, 1)
+    let pruned = try await store.prune(before: cutoff)
+    XCTAssertEqual(pruned, 1)
+    let left = try await store.search(HindsightSearch("flour"), now: now).map(\.url.host)
+    XCTAssertEqual(left, ["new.example"])
+  }
+
+  func testUndoBringsForgottenPagesBack() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example", "A", bread), calendar: calendar)
+    let removed = try await store.forget(urls: [URL(string: "https://a.example")!])
+    XCTAssertEqual(removed.count, 1)
+    try await store.restore(removed)
+    let hits = try await store.search(HindsightSearch("hydration"), now: start)
+    XCTAssertEqual(hits.count, 1, "indexed again")
+    let page = try await store.read(hits[0].id)
+    XCTAssertEqual(page?.text, bread)
+  }
+
+  func testABuildWithoutSQLCipherWontWriteTheFile() throws {
+    try XCTSkipIf(HindsightDatabase.isEncrypting, "this build's SQLite is SQLCipher")
+    let url = temporaryFile()
+    XCTAssertThrowsError(try HindsightDatabase.open(at: url, keys: .random())) { error in
+      XCTAssertEqual(error as? HindsightDatabase.Failure, .notEncrypted)
+    }
+  }
+
+  func testOnlyItsKeyOpensTheFile() async throws {
+    try requireSQLCipher()
+    let url = temporaryFile()
+    let keys = HindsightKeys.random()
+    let store = try HindsightStore(database: try HindsightDatabase.open(at: url, keys: keys))
+    try await store.keep(page("https://a.example", "A", bread), calendar: calendar)
+    let cipher = try await store.cipherVersion()
+    XCTAssertNotNil(cipher)
+    XCTAssertThrowsError(try HindsightDatabase.open(at: url, keys: .random())) { error in
+      XCTAssertEqual(error as? HindsightDatabase.Failure, .otherKey)
+    }
+    let again = try HindsightStore(database: try HindsightDatabase.open(at: url, keys: keys))
+    let stats = try await again.stats()
+    XCTAssertEqual(stats.versions, 1, "its own key opens it, and nothing was lost")
+  }
+
+  func testTheFileHoldsNoReadableTextWordsOrAddresses() async throws {
+    try requireSQLCipher()
+    let url = temporaryFile()
+    let database = try HindsightDatabase.open(at: url, keys: .random())
+    let store = try HindsightStore(database: database)
+    let secret = "Zanzibarcheckpoint quokkalantern"
+    try await store.keep(page("https://a.example", "Plain title Marmalade", bread + " " + secret), calendar: calendar)
+    func haystack() -> String {
+      String(decoding: HindsightDatabase.files(at: url).reduce(Data()) { $0 + ((try? Data(contentsOf: $1)) ?? Data()) }, as: UTF8.self).lowercased()
+    }
+    let words = ["zanzibarcheckpoint", "quokkalantern", "marmalade", "hydration", "sourdough", "a.example", "sqlite format"]
+    for word in words { XCTAssertFalse(haystack().contains(word), "\(word) is in the file or its WAL") }
+    try await database.writer.writeWithoutTransaction { db in _ = try db.checkpoint(.truncate) }
+    for word in words { XCTAssertFalse(haystack().contains(word), "\(word) is in the file") }
+  }
+
+  func testForgottenWordsLeaveTheIndex() async throws {
+    let database = try HindsightDatabase.inMemory()
+    let store = try HindsightStore(database: database)
+    let secret = "Zanzibarcheckpoint quokkalantern marmaladefjord"
+    let kept = page("https://forget.example", "Forget me", bread + " " + secret)
+    try await store.keep(kept, calendar: calendar)
+    try await store.keep(page("https://stays.example", "Stays", hotel), calendar: calendar)
+    let words = ["zanzibarcheckpoint", "quokkalantern", "marmaladefjord"]
+    func terms(_ table: String) async throws -> Set<String> {
+      try await database.writer.write { db in
+        try db.execute(sql: "CREATE VIRTUAL TABLE IF NOT EXISTS temp.\(table)Terms USING fts5vocab('main', '\(table)', 'row')")
+        return Set(try String.fetchAll(db, sql: "SELECT term FROM temp.\(table)Terms"))
+      }
+    }
+    let before = try await terms("captureWords")
+    XCTAssertTrue(words.allSatisfy(before.contains), "the words are in the index while it's kept")
+    let beginnings = try await terms("capturePrefixes")
+    XCTAssertTrue(beginnings.contains("quokka"), "and their beginnings")
+
+    try await store.forget(urls: [kept.url])
+    try await store.compactNow()
+    let after = try await terms("captureWords")
+    XCTAssertTrue(words.allSatisfy { !after.contains($0) }, "the words left the index")
+    let beginningsAfter = try await terms("capturePrefixes")
+    XCTAssertFalse(beginningsAfter.contains("quokka"), "and their beginnings")
+    let hits = try await store.search(HindsightSearch("alfama"), now: start)
+    XCTAssertEqual(hits.count, 1, "what wasn't forgotten is still found")
+  }
+
+  func testQuotesAndQuerySyntaxAreJustWords() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example", "A", "Use NEAR and OR carefully: \"quoted\" text and col:umn words."), calendar: calendar)
+    for query in ["NEAR", "or carefully", "\"quoted", "col:umn", "AND (", "*", "-text"] {
+      do { _ = try await store.search(HindsightSearch(query), now: start) } catch { XCTFail("\(query): \(error)") }
+    }
+    let hits = try await store.search(HindsightSearch("near "), now: start)
+    XCTAssertEqual(hits.count, 1, "NEAR is a word here, not an operator")
+  }
+
+  func testPunctuatedWordsAreFoundAsTheyreTyped() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example", "Notes", "Mr O'Brien rounded pi to 3.14 in release v1.2 of the e-mail tool. " + bread),
+                         calendar: calendar)
+    // Sent as a phrase against the beginnings' table, each would be refused: FTS5 refuses that without positions.
+    for typed in ["o'br", "3.14", "v1.2", "o'bri", "e-ma", "3.1", "o’brien"] {
+      do { _ = try await store.search(HindsightSearch(typed), now: start) } catch { XCTFail("\(typed): \(error)") }
+    }
+    for typed in ["o'bri", "3.14", "v1.2", "e-mai", "o’brien ", "O'BRIEN"] {
+      let hits = try await store.search(HindsightSearch(typed), now: start)
+      XCTAssertEqual(hits.count, 1, typed)
+    }
+    XCTAssertEqual(HindsightWords.words("O'Brien v1.2 3.14"), ["o", "brien", "v1", "2", "3", "14"])
+  }
+
+  func testTheIndexIsTidiedAtMostDailyAfterAForget() async throws {
+    let store = try makeStore()
+    await store.setCompactionDelay(0)
+    try await store.keep(page("https://a.example", "A", bread), calendar: calendar)
+    let untouched = try await store.tidyIfDue(now: start)
+    XCTAssertFalse(untouched, "nothing forgotten: nothing to tidy")
+    try await store.forget(urls: [URL(string: "https://a.example")!])
+    let first = try await store.tidyIfDue(now: start)
+    XCTAssertTrue(first)
+    try await store.keep(page("https://b.example", "B", hotel), calendar: calendar)
+    try await store.forget(urls: [URL(string: "https://b.example")!])
+    let sameDay = try await store.tidyIfDue(now: start.addingTimeInterval(3600))
+    XCTAssertFalse(sameDay, "once a day at most")
+    let nextDay = try await store.tidyIfDue(now: start.addingTimeInterval(HindsightStore.tidyEvery))
+    XCTAssertTrue(nextDay)
+  }
+
+  func testAnOlderWordListIsRebuiltAndTidied() async throws {
+    let database = try HindsightDatabase.inMemory()
+    let store = try HindsightStore(database: database)
+    try await store.keep(page("https://a.example", "A", "Mr O'Brien rounded pi to 3.14. " + bread), calendar: calendar)
+    // As version 1 left it: "o'brien" one word.
+    try await database.writer.write { db in
+      try db.execute(sql: "DELETE FROM captureWords; DELETE FROM capturePrefixes")
+      try db.execute(sql: "INSERT INTO captureWords (rowid, title, body) VALUES (1, 'a', 'mr o''brien rounded pi to 3.14')")
+      try db.execute(sql: "UPDATE meta SET value = 1 WHERE key = 'words'")
+    }
+    let reopened = try HindsightStore(database: database)
+    let version = try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'words'") }
+    XCTAssertEqual(version, HindsightWords.version)
+    let hits = try await reopened.search(HindsightSearch("o'bri"), now: start)
+    XCTAssertEqual(hits.count, 1, "indexed again with the new words")
+    let tidied = try await database.writer.read { db in try Double.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'tidiedAt'") }
+    XCTAssertNotNil(tidied, "the index tidied right after, not left for the next tidy")
+  }
+
+  func testWaitingClearsKeepHashesNotAddressesAndAFullClearReplacesThem() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hindsight-pending-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let pending = folder.appendingPathComponent("hindsight-pending.json")
+    let link = HindsightLink()
+    link.setWaiting(file: pending)
+    await link.forget(.urls(["https://secret.example/page"]))
+    await link.forget(.range(from: Date(timeIntervalSince1970: 10), until: nil))
+    var text = try String(contentsOf: pending, encoding: .utf8)
+    XCTAssertFalse(text.contains("secret.example"), text)
+    XCTAssertTrue(text.contains(HindsightStore.addressHash("https://secret.example/page")))
+    await link.forget(.range(from: nil, until: nil))
+    text = try String(contentsOf: pending, encoding: .utf8)
+    XCTAssertEqual(try JSONDecoder().decode([HindsightLink.Pending].self, from: Data(text.utf8)), [.range(from: nil, until: nil)])
+
+    let store = try makeStore()
+    try await store.keep(page("https://secret.example/page", "S", bread), calendar: calendar)
+    await HindsightLink.applyPending(in: pending, to: store)
+    let stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 0)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path))
+  }
+
+  func testAWaitingRemoveByAddressReachesThePage() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://secret.example/page", "S", bread), calendar: calendar)
+    try await store.keep(page("https://stays.example", "T", hotel), calendar: calendar)
+    let removed = try await store.forget(addressHashes: [HindsightStore.addressHash("https://secret.example/page")])
+    XCTAssertEqual(removed.count, 1)
+    let stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 1)
+  }
+
+  /// Opt-in (`touch /tmp/dew-hindsight-probe`): what one Forget costs on a large index, against the full rewrite it used
+  /// to run.
+  func testForgetOnALargeIndex() async throws {
+    guard FileManager.default.fileExists(atPath: "/tmp/dew-hindsight-probe") else { throw XCTSkip("Opt-in: touch /tmp/dew-hindsight-probe") }
+    let url = temporaryFile()
+    let database = try HindsightDatabase.open(at: url, keys: .random(), requireEncryption: HindsightDatabase.isEncrypting)
+    let store = try HindsightStore(database: database)
+    await store.setCompactionDelay(0)
+    var generator = SystemRandomNumberGenerator()
+    let vocabulary = (0..<40_000).map { i in String((0..<(4 + i % 8)).map { _ in "abcdefghijklmnopqrstuvwxyz".randomElement(using: &generator)! }) }
+    let pages = 10_000
+    for i in 0..<pages {
+      let text = (0..<2_000).map { _ in vocabulary.randomElement(using: &generator)! }.joined(separator: " ")
+      try await store.keep(page("https://site\(i % 300).example/\(i)", "Page \(i)", text, at: TimeInterval(i)), calendar: calendar)
+    }
+    try await store.compactNow()
+    func bytes() -> Int { HindsightDatabase.files(at: url).reduce(0) { $0 + ((try? FileManager.default.attributesOfItem(atPath: $1.path)[.size] as? Int) ?? 0) } }
+    let size = bytes()
+    var started = Date()
+    try await store.forget(urls: [URL(string: "https://site7.example/7")!])
+    try await Task.sleep(nanoseconds: 300_000_000)
+    let walAfterForget = (try? FileManager.default.attributesOfItem(atPath: url.path + "-wal")[.size] as? Int) ?? 0
+    let forgetSeconds = Date().timeIntervalSince(started) - 0.3
+    started = Date()
+    try await store.forget(urls: [URL(string: "https://site8.example/8")!])
+    let walBeforeTidy = (try? FileManager.default.attributesOfItem(atPath: url.path + "-wal")[.size] as? Int) ?? 0
+    try await database.writer.write { db in try db.execute(sql: "INSERT INTO captureWords(captureWords) VALUES('optimize')") }
+    let optimizeSeconds = Date().timeIntervalSince(started)
+    let walAfterOptimize = ((try? FileManager.default.attributesOfItem(atPath: url.path + "-wal")[.size] as? Int) ?? 0) - walBeforeTidy
+    print("hindsight-probe: \(pages) pages, \(size / 1_000_000) MB; forget \(String(format: "%.3f", forgetSeconds)) s, WAL after \(walAfterForget / 1000) KB; "
+          + "full optimize \(String(format: "%.2f", optimizeSeconds)) s, \(walAfterOptimize / 1_000_000) MB to the WAL; cipher \(HindsightDatabase.isEncrypting)")
+  }
+
+  func testSnippetIsAroundTheWord() {
+    let text = String(repeating: "filler words here. ", count: 30) + "The key sentence mentions zeppelins today." + String(repeating: " more", count: 80)
+    let snippet = HindsightSnippet.make(text, words: ["zeppelins"])
+    XCTAssertTrue(snippet.hasPrefix("…"))
+    XCTAssertTrue(snippet.contains("zeppelins"))
+    XCTAssertLessThanOrEqual(snippet.count, HindsightSnippet.length + 2)
+    XCTAssertEqual(HindsightSnippet.make("Short.", words: ["nothing"]), "Short.")
+  }
+}
+
+/// History's clears and removals take what Hindsight kept with them.
+final class HindsightHistoryTests: XCTestCase {
+  private let url = URL(string: "https://bread.example/hydration")!
+  private let text = "Sourdough hydration is the ratio of water to flour, and it changes everything about the crumb."
+
+  private func makeStores() async throws -> (HistoryStore, HindsightStore) {
+    let history = HistoryStore(database: try AppDatabase.inMemory())
+    let hindsight = try HindsightStore(database: try HindsightDatabase.inMemory())
+    await history.setHindsight(hindsight)
+    try await history.recordVisit(.init(url: url, title: "Bread", visitTime: Date(timeIntervalSince1970: 100)))
+    try await hindsight.keep(HindsightPage(url: url, title: "Bread", text: text, capturedAt: Date(timeIntervalSince1970: 100)))
+    return (history, hindsight)
+  }
+
+  func testClearsWaitWhileTheStoreCantOpenAndApplyOnceItDoes() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hindsight-pending-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let pending = folder.appendingPathComponent("hindsight-pending.json")
+    let history = HistoryStore(database: try AppDatabase.inMemory())
+    let hindsight = try HindsightStore(database: try HindsightDatabase.inMemory())
+    try await hindsight.keep(HindsightPage(url: url, title: "Bread", text: text, capturedAt: Date(timeIntervalSince1970: 100)))
+    try await hindsight.keep(HindsightPage(url: URL(string: "https://late.example")!, title: "Late", text: text, capturedAt: Date(timeIntervalSince1970: 500)))
+
+    history.hindsightLink.setWaiting(file: pending)  // the Keychain wouldn't give the key
+    try await history.recordVisit(.init(url: url, title: "Bread", visitTime: Date(timeIntervalSince1970: 100)))
+    _ = try await history.remove(urls: [url])
+    try await history.clear(since: Date(timeIntervalSince1970: 400))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: pending.path), "the clears wait")
+
+    await HindsightLink.applyPending(in: pending, to: hindsight)
+    history.setHindsight(hindsight)
+    let stats = try await hindsight.stats()
+    XCTAssertEqual(stats.versions, 0, "both clears reached what was kept")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path))
+  }
+
+  func testRemoveTakesItAndUndoBringsItBack() async throws {
+    let (history, hindsight) = try await makeStores()
+    let removed = try await history.remove(urls: [url])
+    XCTAssertEqual(removed.captures.count, 1)
+    var hits = try await hindsight.search(HindsightSearch("hydration"))
+    XCTAssertTrue(hits.isEmpty)
+    try await history.restore(removed)
+    hits = try await hindsight.search(HindsightSearch("hydration"))
+    XCTAssertEqual(hits.count, 1)
+  }
+
+  func testClearTakesWhatWasReadSince() async throws {
+    let (history, hindsight) = try await makeStores()
+    try await history.clear(since: Date(timeIntervalSince1970: 200))
+    var stats = try await hindsight.stats()
+    XCTAssertEqual(stats.versions, 1, "read before the cleared range")
+    try await history.clear()
+    stats = try await hindsight.stats()
+    XCTAssertEqual(stats.versions, 0)
+  }
+
+  func testAnotherMacsClearTakesTheRange() async throws {
+    let (history, hindsight) = try await makeStores()
+    try await history.clearSyncedVisits(from: Date(timeIntervalSince1970: 50), until: Date(timeIntervalSince1970: 150))
+    let stats = try await hindsight.stats()
+    XCTAssertEqual(stats.versions, 0)
+  }
+}

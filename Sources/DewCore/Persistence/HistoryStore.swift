@@ -72,6 +72,13 @@ public actor HistoryStore {
 
   public init(database: AppDatabase) { self.database = database }
 
+  /// What Hindsight kept of the pages read: history's clears and removals take it too, on this
+  /// Mac and when another Mac's clear arrives. Set before the backend starts, while the store is still opening off the
+  /// main thread: a clear that comes in meanwhile waits for it rather than missing it.
+  public nonisolated let hindsightLink = HindsightLink()
+  public nonisolated func setHindsight(_ store: HindsightStore?) { hindsightLink.set(store) }
+  private var hindsight: HindsightStore? { get async { await hindsightLink.store } }
+
   /// URLs that are never recorded (internal pages).
   public static func shouldRecord(_ url: URL) -> Bool {
     guard let scheme = url.scheme?.lowercased() else { return false }
@@ -134,10 +141,12 @@ public actor HistoryStore {
     }
   }
 
-
-  /// Clears history, keeping tagged items (old "Clear history" semantics).
-  public func clear(since: Date? = nil) throws {
-    try database.writer.write { db in
+  /// Clears history: the visits, and the pages left with none. What Hindsight kept then goes too. (Pages on Shelves
+  /// don't live in history, so they stay where they are. A page a tag still points at stays until this Mac's tags have
+  /// moved to Shelves: `keepsUnmovedTags`.)
+  public func clear(since: Date? = nil) async throws {
+    await hindsightLink.forget(.range(from: since, until: nil))
+    try await database.writer.write { db in
       if let since {
         try Self.deleteVisits(db, where: "visitedAt >= ?", arguments: [since])
       } else {
@@ -163,13 +172,15 @@ public actor HistoryStore {
   public struct Removed: Sendable, Equatable {
     public var items: [HistoryItemRecord] = []
     public var visits: [HistoryVisitRecord] = []
+    /// What Hindsight kept of these pages, which goes with them and comes back with Undo.
+    public var captures = HindsightStore.Removed()
     public var isEmpty: Bool { items.isEmpty && visits.isEmpty }
   }
 
-  /// History's Remove: these pages leave history, every visit of them. A tagged page keeps
-  /// its item and tags, as "Clear history" keeps them.
-  public func remove(urls: [URL]) throws -> Removed {
-    try database.writer.write { db in
+  /// History's Remove: these pages leave history, every visit of them.
+  public func remove(urls: [URL]) async throws -> Removed {
+    let captures = await hindsightLink.forget(.urls(urls.map(\.absoluteString)))
+    var removed = try await database.writer.write { db in
       var removed = Removed()
       let items = try HistoryItemRecord.filter(urls.map(\.absoluteString).contains(Column("url"))).fetchAll(db)
       let ids = items.compactMap(\.id)
@@ -186,13 +197,16 @@ public actor HistoryStore {
       _ = try HistoryItemRecord.filter(removed.items.compactMap(\.id).contains(Column("id"))).deleteAll(db)
       return removed
     }
+    removed.captures = captures
+    return removed
   }
 
   /// Undo of `remove(urls:)`: puts the items and visits back with their ids. A page visited again meanwhile has a new
   /// item: its old visits join that one.
-  public func restore(_ removed: Removed) throws {
+  public func restore(_ removed: Removed) async throws {
+    try? await hindsight?.restore(removed.captures)
     guard !removed.isEmpty else { return }
-    try database.writer.write { db in
+    try await database.writer.write { db in
       var itemIDs: [Int64: Int64] = [:]
       for var item in removed.items {
         guard let oldID = item.id else { continue }
@@ -289,8 +303,9 @@ public actor HistoryStore {
 
   /// Another Mac cleared its history from `from` to `until`: the synced visits made then go here too.
   /// Visits this Mac hasn't synced yet stay: the clear was of what the account had then.
-  public func clearSyncedVisits(from: Date, until: Date) throws {
-    try database.writer.write { db in
+  public func clearSyncedVisits(from: Date, until: Date) async throws {
+    await hindsightLink.forget(.range(from: from, until: until))
+    try await database.writer.write { db in
       try Self.deleteVisits(db, where: "synced = 1 AND visitedAt >= ? AND visitedAt <= ?", arguments: [from, until])
       try db.execute(sql: "DELETE FROM historyItem WHERE id NOT IN (SELECT itemId FROM historyVisit) AND \(Self.keepsUnmovedTags)")
     }

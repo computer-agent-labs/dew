@@ -426,6 +426,16 @@ final class BrowserWindows {
 
   // MARK: What the engine shows
 
+  /// The page in front of the person: the one shown in the key window's focused pane (or the key mini-window's), while
+  /// Dew is the active app and that window is on screen. Nil otherwise (Hindsight counts reading time by it).
+  func frontPage() -> BrowserTab? {
+    guard NSApp.isActive, !NSApp.isHidden, let key = NSApp.keyWindow, key.isVisible, !key.isMiniaturized,
+          key.occlusionState.contains(.visible), key.attachedSheet == nil else { return nil }
+    if let tab = services.miniWindows.tabs.first(where: { services.miniWindows.window(for: $0.id) === key }) { return tab }
+    guard let app = entries.first(where: { $0.controller?.window === key && !$0.app.isClosed })?.app else { return nil }
+    return app.focusedTab
+  }
+
   /// The window showing `tab` (a mini-window, else the browser window whose pane shows it) is on screen: not
   /// minimised, visible (not on another desktop, not covered), and the app not hidden (`TabRuntime.isOnScreen`).
   func isOnScreen(_ tab: BrowserTab) -> Bool {

@@ -97,6 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
       let commands = installCommandSystem(app: app)
+      // Before the backend: history's link to Hindsight's store is set before live sync can bring a clear.
+      services.hindsight = HindsightService(services: services, defaults: defaults, dataDirectory: options.dataDirectory,
+                                            keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
       installBackend(app: app, commands: commands)
       services.start()
       app.start()

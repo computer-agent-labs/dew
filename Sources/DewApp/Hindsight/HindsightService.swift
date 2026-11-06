@@ -1,0 +1,377 @@
+import AppKit
+import DewCore
+import Foundation
+import os
+
+/// Hindsight in the app: watches which page is in front of the person, and keeps the text of
+/// the ones they read in `HindsightStore`, on this Mac. Off until the person turns it on; nothing of it runs while off
+/// beyond reading its settings at launch.
+@MainActor
+final class HindsightService {
+  private let log = Logger(subsystem: "com.dewbrowser.macos", category: "hindsight")
+
+  let preferences: HindsightPreferences
+  private unowned let services: AppServices
+  private let keyStore: any HindsightKeyStore
+  private let databaseURL: URL
+  /// Open while Hindsight is on, and while it's off with a file still there (history's clears reach it).
+  private(set) var store: HindsightStore?
+  private var reading = HindsightReading()
+  private var ticker: Timer?
+  private var observers: [any NSObjectProtocol] = []
+  /// Pages being read now, so one isn't read twice at once.
+  private var inFlight: Set<UUID> = []
+
+  /// How often the page in front is checked while Dew is the active app.
+  static let tickInterval: TimeInterval = 2
+
+  /// What the last keeps cost, for the measurement spec and logs (no titles or addresses).
+  struct Cost: Equatable {
+    var milliseconds: Double
+    var characters: Int
+    var kept: HindsightStore.Kept?
+    var skipped: HindsightRules.Skip?
+  }
+  private(set) var recentCosts: [Cost] = []
+
+  init(services: AppServices, defaults: UserDefaults, dataDirectory: URL, keyStore: any HindsightKeyStore) {
+    self.services = services
+    preferences = HindsightPreferences(defaults: defaults)
+    self.keyStore = keyStore
+    databaseURL = dataDirectory.appendingPathComponent(HindsightDatabase.fileName)
+    status.lockedCopies = HindsightOpening.lockedCopies(in: dataDirectory)
+    // Made before the backend starts (`AppDelegate`): history's link to the store is set now, so a synced clear that
+    // arrives while the store opens waits for it.
+    if isOn || FileManager.default.fileExists(atPath: databaseURL.path) { openStore() }
+  }
+
+  /// The key store a profile uses: the Keychain for the shipped app, a file in the profile for dev copies and test runs
+  /// (which keep nothing in the Keychain, as `BackendWiring.tokenStore` decides).
+  static func keyStore(options: LaunchOptions, dataDirectory: URL) -> any HindsightKeyStore {
+    if AppDelegate.isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
+      return FileHindsightKeyStore(url: dataDirectory.appendingPathComponent("hindsight.key"))
+    }
+    let profileKey = options.userDataDirectory.map(AppDelegate.defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
+    return KeychainHindsightKeyStore(profileKey: profileKey)
+  }
+
+  var isOn: Bool { preferences.settings.isOn }
+
+  // MARK: On and off
+
+  /// At launch: starts watching when Hindsight is on (the store is opening since `init`; the keep period runs once it's
+  /// open).
+  func start() {
+    if isOn { startWatching() }
+  }
+
+  /// Turns Hindsight on: makes its key and file if needed, and starts watching.
+  func turnOn() {
+    preferences.settings.isOn = true
+    openStore()
+    startWatching()
+  }
+
+  /// Turns it off: nothing more is kept, and what was kept goes, with its key (Settings asks first).
+  func turnOff() async {
+    preferences.settings.isOn = false
+    stopWatching()
+    await deleteEverything()
+  }
+
+  /// Delete everything: the file, any set-aside copies, and the key. A new key comes when Hindsight is next on.
+  func deleteEverything() async {
+    let store = await openedStore()
+    self.store = nil
+    opening = nil
+    services.history.setHindsight(nil)
+    try? await store?.forgetAll()
+    for file in HindsightDatabase.files(at: databaseURL) { try? FileManager.default.removeItem(at: file) }
+    try? FileManager.default.removeItem(at: pendingURL)
+    deleteLockedCopies()
+    keyStore.delete()
+    if isOn { openStore() }
+  }
+
+  /// A new keep period (nil: Dew's default): applied at once to what's kept.
+  func setKeepMonths(_ months: Int?) {
+    preferences.settings.keepMonths = months
+    prune()
+  }
+
+  /// How many versions a keep period would delete now (Settings asks before a shorter one does).
+  func wouldDelete(keepMonths: Int?) async -> Int {
+    var settings = preferences.settings
+    settings.keepMonths = keepMonths
+    guard let store, let cutoff = settings.cutoff(now: Date()) else { return 0 }
+    return (try? await store.count(before: cutoff)) ?? 0
+  }
+
+  /// The store being opened (the key, the file, its index), off the main thread.
+  private var opening: Task<HindsightStore?, Never>?
+
+  /// What Settings shows: why the key couldn't be had (nothing is kept meanwhile, history's clears wait for the store,
+  /// `HindsightLink`) and the set-aside copies.
+  let status = HindsightStatus()
+  private var retryObserver: (any NSObjectProtocol)?
+
+  /// History's clears that waited while the store couldn't open.
+  private var pendingURL: URL { databaseURL.deletingLastPathComponent().appendingPathComponent("hindsight-pending.json") }
+
+  /// Opens the store off the main thread; history's link points at it at once.
+  /// `allowingUI`: the Keychain may ask (launch, turning on, Try again); Dew's own retries never show its dialog.
+  private func openStore(allowingUI: Bool = true) {
+    guard store == nil, opening == nil else { return }
+    let keyStore = self.keyStore
+    let url = databaseURL
+    let pending = pendingURL
+    let link = services.history.hindsightLink
+    let log = self.log
+    let failure = KeyFailure()
+    let task = Task.detached(priority: .utility) { () -> HindsightStore? in
+      // Locked before the read: a cancel then is of the unlock dialog (`HindsightKeyProblem`).
+      let wasLocked = !keyStore.isUnlocked
+      do {
+        // A file no key opens is set aside, never deleted (`HindsightOpening`).
+        let store = try HindsightOpening.open(at: url, keyStore: keyStore, pending: pending, allowingUI: allowingUI)
+        await HindsightLink.applyPending(in: pending, to: store)
+        return store
+      } catch {
+        log.error("Hindsight couldn't open: \(String(describing: error), privacy: .public)")
+        if case HindsightKeyFailure.keychain(let status) = error { failure.set(status, wasLocked: wasLocked) }
+        // Before the task ends, so a clear waiting on it finds the link waiting and keeps the clear for later.
+        link.setWaiting(file: pending)
+        return nil
+      }
+    }
+    opening = task
+    link.set(task)
+    Task { @MainActor [weak self] in
+      let store = await task.value
+      guard let self, self.opening == task else { return }
+      self.store = store
+      self.opening = nil
+      self.status.keyProblem = store == nil ? failure.value.map { HindsightKeyProblem(status: $0.status, keychainWasLocked: $0.wasLocked) } : nil
+      self.status.lockedCopies = self.lockedCopies()
+      self.retryWhenActive(self.status.keyProblem != nil)
+      if store != nil { self.tidyWhenInactive() }
+      if store != nil, self.isOn { self.prune() }
+    }
+  }
+
+  private var tidyObserver: (any NSObjectProtocol)?
+
+  /// The index is rewritten without what was forgotten while Dew isn't the active app, at most daily
+  /// (`HindsightStore.tidyIfDue`).
+  private func tidyWhenInactive() {
+    guard tidyObserver == nil else { return }
+    tidyObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) {
+      [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let store = self?.store else { return }
+        Task.detached(priority: .background) { _ = try? await store.tidyIfDue() }
+      }
+    }
+  }
+
+  private func retryWhenActive(_ retry: Bool) {
+    if !retry {
+      retryObserver.map(NotificationCenter.default.removeObserver)
+      retryObserver = nil
+      return
+    }
+    guard retryObserver == nil else { return }
+    retryObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
+      [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.isOn || FileManager.default.fileExists(atPath: self.databaseURL.path),
+              self.status.keyProblem?.retriesQuietly(keychainUnlocked: self.keyStore.isUnlocked) == true else { return }
+        self.openStore(allowingUI: false)
+      }
+    }
+  }
+
+  /// Settings' Try again: the Keychain may ask this time.
+  func retryKey() { openStore(allowingUI: true) }
+
+  /// Copies set aside because no key opened them (Settings offers to delete them).
+  func lockedCopies() -> [HindsightOpening.LockedCopy] {
+    HindsightOpening.lockedCopies(in: databaseURL.deletingLastPathComponent())
+  }
+
+  func deleteLockedCopies() {
+    HindsightOpening.deleteLockedCopies(in: databaseURL.deletingLastPathComponent())
+    status.lockedCopies = lockedCopies()
+  }
+
+  /// The store, once open (waiting for it while it opens).
+  func openedStore() async -> HindsightStore? {
+    if let store { return store }
+    return await opening?.value
+  }
+
+  /// The keep period over what's kept now (once open at launch, when it changes, and once a day while Dew runs).
+  func prune() {
+    guard let cutoff = preferences.settings.cutoff(now: Date()) else { return }
+    Task { guard let store = await openedStore() else { return }; _ = try? await store.prune(before: cutoff) }
+  }
+
+  // MARK: Watching
+
+  private func startWatching() {
+    guard ticker == nil else { return }
+    let center = NotificationCenter.default
+    for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSApplication.didHideNotification,
+                 NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+                 NSWindow.didMiniaturizeNotification] {
+      observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.check() }
+      })
+    }
+    let timer = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.check() }
+    }
+    timer.tolerance = 0.5
+    RunLoop.main.add(timer, forMode: .common)
+    ticker = timer
+    var lastPrune = Date()
+    pruneDaily = { [weak self] now in
+      guard now.timeIntervalSince(lastPrune) > 86_400 else { return }
+      lastPrune = now
+      self?.prune()
+    }
+    check()
+  }
+
+  private var pruneDaily: ((Date) -> Void)?
+
+  private func stopWatching() {
+    ticker?.invalidate()
+    ticker = nil
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers = []
+    _ = reading.setFront(nil, url: nil, at: Date())
+    reading = HindsightReading()
+  }
+
+  func stop() { stopWatching() }
+
+  /// A page moved to another address (`TabRuntime.onVisitRecorded`).
+  func navigated(tabID: UUID) {
+    guard isOn, let tab = services.library.tab(withID: tabID), let url = tab.url else { return }
+    keep(reading.navigated(tabID, to: url, at: Date()))
+  }
+
+  /// Which page is in front now, and what's due.
+  func check() {
+    guard isOn else { return }
+    let now = Date()
+    pruneDaily?(now)
+    let tab = services.windows.frontPage()
+    keep(reading.setFront(tab?.id, url: tab?.url, at: now))
+  }
+
+  // MARK: Keeping
+
+  private func keep(_ due: [HindsightReading.Due]) {
+    for item in due { Task { await keep(item) } }
+  }
+
+  /// Reads a page that's due and keeps it, if every rule allows.
+  private func keep(_ due: HindsightReading.Due) async {
+    guard let store, !inFlight.contains(due.tabID), let tab = services.library.tab(withID: due.tabID), tab.url == due.url else { return }
+    let started = Date()
+    // Private pages, incognito workspaces, and a shared applet while a private workspace is current (`dewAgentIsOff`).
+    let skip = HindsightRules.skip(url: tab.url, settings: preferences.settings, isPrivate: services.runtime.dewAgentIsOff(on: tab) || tab.isPrivatePage,
+                                   agent: isAgentPage(tab))
+    if let skip { return note(Cost(milliseconds: 0, characters: 0, kept: nil, skipped: skip)) }
+    guard let browser = services.runtime.browser(for: tab), !browser.state.isLoading else {
+      reading.postpone(due.tabID)
+      return
+    }
+    inFlight.insert(due.tabID)
+    defer { inFlight.remove(due.tabID) }
+    guard let read = await Self.read(browser) else { return }
+    // Still the same page, and still not an agent's (it may have started while the page was read).
+    guard tab.url == due.url, !isAgentPage(tab) else { return }
+    if let skip = HindsightRules.skip(sensitiveField: read.sensitive, characters: read.text.count) {
+      return note(Cost(milliseconds: Date().timeIntervalSince(started) * 1000, characters: read.text.count, kept: nil, skipped: skip))
+    }
+    let page = HindsightPage(url: due.url, title: read.title.isEmpty ? (tab.title ?? "") : read.title, text: read.text, capturedAt: Date(),
+                             hiddenBytes: read.hiddenBytes)
+    let kept = try? await store.keep(page)
+    note(Cost(milliseconds: Date().timeIntervalSince(started) * 1000, characters: read.text.count, kept: kept, skipped: nil))
+  }
+
+  private func note(_ cost: Cost) {
+    recentCosts.append(cost)
+    if recentCosts.count > 200 { recentCosts.removeFirst(recentCosts.count - 200) }
+  }
+
+  /// An agent's session workspace, or a page an agent is acting on: an agent's reading isn't the person's.
+  private func isAgentPage(_ tab: BrowserTab) -> Bool {
+    AppExtras.appChat?.isAgentPage(tab, dataDirectory: services.dataDirectory) ?? false
+  }
+
+  struct Read {
+    var title: String
+    var text: String
+    var hiddenBytes: Int
+    var sensitive: Bool
+  }
+
+  /// The page's visible main text as `dew text --markdown` reads it (`DewCommands.pageReadScript`), in an isolated
+  /// world the page's own scripts can't see or change, and whether a password, card or one-time-code field shows.
+  static func read(_ browser: any BrowserHandle) async -> Read? {
+    let options = #"{"format":"markdown","all":false,"full":false,"selector":null}"#
+    let script = """
+      (() => {
+        const shows = (e) => { const r = e.getClientRects(); return r.length > 0 && r[0].width > 0 && r[0].height > 0 &&
+          getComputedStyle(e).visibility !== 'hidden'; };
+        const FIELDS = 'input[type=password], input[autocomplete^="cc-"], input[autocomplete="one-time-code"]';
+        // Card fields in a payment provider's frame (Stripe, Braintree, Adyen, PayPal, Square, Checkout.com, Recurly),
+        // which the page itself can't see into.
+        const PAY = 'iframe[src*="js.stripe.com"], iframe[src*="stripe.network"], iframe[name^="__privateStripeFrame"], ' +
+          'iframe[src*="braintreegateway.com"], iframe[src*="braintree-api.com"], iframe[src*="adyen.com"], iframe[src*="checkoutshopper"], ' +
+          'iframe[src*="paypal.com/sdk"], iframe[src*="paypalobjects.com"], iframe[src*="squarecdn.com"], iframe[src*="squareup.com"], ' +
+          'iframe[src*="checkout.com"], iframe[src*="recurly.com"]';
+        const inDocument = (doc) => Array.prototype.some.call(doc.querySelectorAll(FIELDS), shows) ||
+          Array.prototype.some.call(doc.querySelectorAll(PAY), shows);
+        let sensitive = inDocument(document);
+        // Frames of the page's own origin are looked into too (a cross-origin one can't be, and throws or gives null).
+        for (const frame of document.querySelectorAll('iframe')) {
+          if (sensitive) break;
+          try { const doc = frame.contentDocument; if (doc && shows(frame)) sensitive = inDocument(doc); } catch (e) {}
+        }
+        if (sensitive) return { sensitive: true };
+        const read = \(DewCommands.pageReadScript)(\(options));
+        return { sensitive: false, read };
+      })()
+      """
+    do {
+      let tree = DewCommands.object(try await browser.devToolsMethod("Page.getFrameTree", params: [:]))
+      guard let frame = ((tree["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String else { return nil }
+      let world = DewCommands.object(try await browser.devToolsMethod("Page.createIsolatedWorld", params: ["frameId": frame, "worldName": "dew-hindsight"]))
+      guard let context = (world["executionContextId"] as? NSNumber)?.intValue else { return nil }
+      let answer = DewCommands.object(try await browser.devToolsMethod("Runtime.evaluate", params: [
+        "expression": script, "contextId": context, "returnByValue": true,
+      ]))
+      guard answer["exceptionDetails"] == nil, let value = (answer["result"] as? [String: Any])?["value"] as? [String: Any] else { return nil }
+      if value["sensitive"] as? Bool == true { return Read(title: "", text: "", hiddenBytes: 0, sensitive: true) }
+      guard let result = value["read"] as? [String: Any], result["error"] == nil else { return nil }
+      let hidden = result["hidden"] as? [String: Any] ?? [:]
+      return Read(title: result["title"] as? String ?? "", text: result["text"] as? String ?? "", hiddenBytes: hidden["bytes"] as? Int ?? 0,
+                  sensitive: false)
+    } catch {
+      return nil
+    }
+  }
+}
+
+/// Set from the opening task when the Keychain didn't give the key: what it answered.
+private final class KeyFailure: @unchecked Sendable {
+  private let lock = NSLock()
+  private var answer: (status: OSStatus, wasLocked: Bool)?
+  func set(_ status: OSStatus, wasLocked: Bool) { lock.withLock { answer = (status, wasLocked) } }
+  var value: (status: OSStatus, wasLocked: Bool)? { lock.withLock { answer } }
+}

@@ -49,9 +49,17 @@ settings:
       SWIFT_COMPILATION_MODE: wholemodule
 
 packages:
+  # GRDB built on SQLCipher (Hindsight's file is encrypted): Zetetic's managed fork, GRDB's own SQLCipher recipe on each
+  # GRDB release. Same product and module (GRDB). The app's database opens with no key and stays a plain SQLite file. No
+  # target may link the system's SQLite (-lsqlite3, `import SQLite3`) beside it. Pinned exactly (Package.resolved isn't
+  # committed); docs/dependencies.md's periodic check moves both pins.
   GRDB:
-    url: https://github.com/groue/GRDB.swift
-    from: "7.0.0"
+    url: https://github.com/sqlcipher/GRDB.swift
+    exactVersion: "7.12.0"
+  # GRDB's SQLite, through the fork's own dependency; listed to pin it.
+  SQLCipher:
+    url: https://github.com/sqlcipher/SQLCipher.swift
+    exactVersion: "4.20.0"
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: "2.10.0"
@@ -134,6 +142,13 @@ targets:
       - target: DewEngine
         embed: true
       - package: Sparkle
+      # SQLCipher, GRDB's SQLite: a dynamic framework from GRDB's package, linked by DewCore. Xcode embeds a package's
+      # framework only in a target that depends on the package itself, and GRDB in the app too would be a second copy of
+      # GRDB, so the app embeds the built framework here without linking it.
+      - framework: SQLCipher.framework
+        implicit: true
+        embed: true
+        link: false
       - target: Dew Helper
         embed: false
       - target: Dew Helper (GPU)

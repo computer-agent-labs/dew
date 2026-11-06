@@ -54,6 +54,8 @@ final class AppServices {
   @ObservationIgnored var commandLine: DewControlServer?
   /// Live sync (`AppState+Sync.swift`).
   @ObservationIgnored var liveSync: LiveSyncService?
+  /// Keeps the text of the pages the person reads, when they've turned it on (Hindsight).
+  @ObservationIgnored var hindsight: HindsightService?
   /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
   @ObservationIgnored var updater: AppUpdater?
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
@@ -138,6 +140,7 @@ final class AppServices {
     runtime.onVisitRecorded = { [weak self] result, tabID in
       self?.historyIndex.noteVisit(result, tabID: tabID)
       self?.liveSync?.visitRecorded()
+      self?.hindsight?.navigated(tabID: tabID)
     }
     // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
     FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
@@ -159,6 +162,7 @@ final class AppServices {
       session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
     }
     session.startAutosave()
+    hindsight?.start()
     startSuspensionTimer()
     startMemoryPressureWatch()
     // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
@@ -198,6 +202,7 @@ final class AppServices {
     onScreenObservers = []
     commandLine?.stop()
     liveSync?.stop()
+    hindsight?.stop()
     session.flushSynchronously()
     session.stopAutosave()
     backend?.stop()

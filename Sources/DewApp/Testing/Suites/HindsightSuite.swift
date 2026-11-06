@@ -1,0 +1,177 @@
+import AppKit
+import DewCore
+
+/// Hindsight: a page read for ten seconds is kept and found by its words; one with a password
+/// field isn't; hidden text never is; clearing history takes it. And, explicit only, what keeping costs on public pages.
+final class HindsightSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [
+      E2ESuite("hindsight") { s in
+        s.test("hindsight: a page read ten seconds is kept and found; a password page isn't; hidden text isn't; Clear history takes it",
+               timeout: 120, requires: [.shellDriver, .foreground, .realEngine, .fixtures]) { ctx in
+          let (d, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let hindsight = try ctx.unwrap(app.services.hindsight, "Hindsight")
+          ctx.expect(!hindsight.isOn, "off until the person turns it on")
+          hindsight.turnOn()
+          ctx.onCleanup { await hindsight.turnOff() }
+          let store = try ctx.unwrap(await hindsight.openedStore(), "store open once on")
+
+          let article = try ctx.fixture("/hindsight/article.html")
+          let login = try ctx.fixture("/hindsight/login.html")
+          let tree = try await ctx.workspace(d, "Hindsight", tree: [("article", []), ("login", [])], urls: [article, login])
+          @MainActor func tab(_ name: String) throws -> BrowserTab {
+            let id = try ctx.unwrap(UUID(uuidString: tree[name]), name)
+            return try ctx.unwrap(app.library.tab(withID: id), name)
+          }
+
+          // 1. The article, in front: kept once it's been read ten seconds, found by a word only it has.
+          let articleTab = try tab("article")
+          app.actions.goToTab(articleTab)
+          _ = try await ctx.readyBrowser(d, w, articleTab.id.uuidString)
+          await ctx.sleep(5)
+          var early = try await store.stats()
+          ctx.expectEqual(early.versions, 0, "nothing kept in the first seconds")
+          let reading = Date()
+          while try await store.stats().versions == 0, Date().timeIntervalSince(reading) < 25 { await ctx.sleep(0.5) }
+          let kept = try await store.stats()
+          try ctx.require(kept.versions == 1, "the article kept", "\(kept.versions) versions")
+          let hits = try await store.search(HindsightSearch("quillfeather"))
+          ctx.expectEqual(hits.map(\.url.path), ["/hindsight/article.html"], "found by its words")
+          let hidden = try await store.search(HindsightSearch("zephyrwhistle"))
+          ctx.expect(hidden.isEmpty, "white-on-white text isn't kept")
+          let beginning = try await store.search(HindsightSearch("hydr"))
+          ctx.expectEqual(beginning.count, 1, "a word as it's typed")
+          // On disk, encrypted: the file and its WAL hold none of the page's words, and its SQLite is SQLCipher.
+          let file = app.services.dataDirectory.appendingPathComponent(HindsightDatabase.fileName)
+          let bytes = HindsightDatabase.files(at: file).compactMap { try? Data(contentsOf: $0) }.reduce(Data(), +)
+          ctx.expect(!bytes.isEmpty && bytes.range(of: Data("quillfeather".utf8)) == nil, "the file holds no readable words", "\(bytes.count) B")
+          ctx.expect(bytes.prefix(16) != Data("SQLite format 3\u{0}".utf8), "the file has no plain SQLite header")
+          let cipher = try await store.cipherVersion()
+          ctx.expect(cipher != nil, "Hindsight's SQLite is SQLCipher", cipher ?? "none")
+          // The app's own database, through the same SQLCipher build, stays a plain SQLite file.
+          let appCipher = try await app.services.database.writer.read { db in try String.fetchOne(db, sql: "PRAGMA cipher_version") }
+          let appHeader = (try? FileHandle(forReadingFrom: URL(fileURLWithPath: app.services.database.writer.path)).read(upToCount: 16)) ?? Data()
+          ctx.log("SQLCipher \(cipher ?? "none") (app database: \(appCipher ?? "none"))")
+          ctx.expect(appHeader == Data("SQLite format 3\u{0}".utf8), "the app's database is unkeyed")
+
+          // 2. The page with a password field, in front as long: never kept.
+          let loginTab = try tab("login")
+          app.actions.goToTab(loginTab)
+          _ = try await ctx.readyBrowser(d, w, loginTab.id.uuidString)
+          await ctx.sleep(14)
+          let password = try await store.search(HindsightSearch("lanternmoth"))
+          ctx.expect(password.isEmpty, "a page with a password field isn't kept")
+          ctx.expect(hindsight.recentCosts.contains { $0.skipped == .sensitive }, "skipped as sensitive")
+          early = try await store.stats()
+          ctx.expectEqual(early.versions, 1, "only the article")
+
+          // 3. Clear history takes what was kept.
+          try await app.history.clear()
+          let after = try await store.stats()
+          ctx.expectEqual(after.versions, 0, "Clear history takes it")
+          let costs = hindsight.recentCosts.filter { $0.kept != nil }.map(\.milliseconds)
+          ctx.log("hindsight keep: \(costs.map { Int($0) }) ms")
+        }
+      },
+      E2ESuite("hindsight-cost", explicitOnly: true) { s in
+        s.test("public pages: what keeping each costs (CPU per capture, size per page and per day at a heavy user's pace)", timeout: 900,
+               requires: [.shellDriver, .realEngine, .fixtures]) { ctx in
+          let (d, _) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let tree = try await ctx.workspace(d, "Hindsight cost", tree: [("start", [])])
+          let start = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tree["start"]), "start")), "start")
+          let workspace = try ctx.unwrap(start.workspace, "workspace")
+          // A store of its own, in a file of its own (its size on disk, the index included), so the measurement keeps
+          // nothing in the profile's.
+          let file = FileManager.default.temporaryDirectory.appendingPathComponent("hindsight-cost-\(UUID().uuidString).sqlite")
+          let database = try HindsightDatabase.open(at: file, keys: .random())
+          ctx.onCleanup { HindsightDatabase.files(at: file).forEach { try? FileManager.default.removeItem(at: $0) } }
+          let emptyBytes = Self.fileBytes(file)
+          let store = try HindsightStore(database: database)
+          var rows: [[String: Any]] = []
+          for site in E2EPublicPages.sites {
+            let url = try ctx.unwrap(URL(string: site.url), site.name)
+            guard let tab = app.actions.createTab(in: workspace, url: url, switchToTab: false, parent: start, title: site.name) else { continue }
+            _ = app.runtime.ensureBrowser(for: tab, startsHidden: true)
+            let opened = Date()
+            while Date().timeIntervalSince(opened) < 20, app.runtime.browser(for: tab)?.state.isLoading != false { await ctx.sleep(0.2) }
+            await ctx.sleep(1)
+            var row: [String: Any] = ["name": site.name]
+            if let browser = app.runtime.browser(for: tab) {
+              // The renderer's CPU for the read: its main thread's task time (DevTools `Performance`), before and after.
+              _ = try? await browser.devToolsMethod("Performance.enable", params: [:])
+              let tasksBefore = await Self.rendererTaskSeconds(browser)
+              let readStart = Date()
+              let read = await HindsightService.read(browser)
+              let readMs = Date().timeIntervalSince(readStart) * 1000
+              let tasksAfter = await Self.rendererTaskSeconds(browser)
+              row["readMs"] = readMs.rounded()
+              if let tasksBefore, let tasksAfter { row["readRendererCpuMs"] = ((tasksAfter - tasksBefore) * 1000 * 10).rounded() / 10 }
+              if let read, !read.sensitive {
+                let before = try await store.stats().bytes
+                let cpuStart = Self.cpuTime()
+                let keepStart = Date()
+                try await store.keep(HindsightPage(url: url, title: read.title, text: read.text, capturedAt: Date()))
+                row["keepMs"] = (Date().timeIntervalSince(keepStart) * 1000 * 10).rounded() / 10
+                row["keepCpuMs"] = ((Self.cpuTime() - cpuStart) * 1000 * 10).rounded() / 10
+                let stored = try await store.stats().bytes - before
+                row["characters"] = read.text.count
+                row["textBytes"] = read.text.utf8.count
+                row["storedBytes"] = stored
+                row["words"] = HindsightWords.words(read.text).count
+              } else {
+                row["error"] = read == nil ? "not read" : "sensitive"
+              }
+            } else {
+              row["error"] = "no browser"
+            }
+            rows.append(row)
+            ctx.log("\(site.name): read \(row["readMs"] ?? "-") ms, keep \(row["keepMs"] ?? "-") ms (cpu \(row["keepCpuMs"] ?? "-")), \(row["characters"] ?? 0) chars, \(row["storedBytes"] ?? 0) B stored")
+            app.actions.removeTab(tab, userInitiated: false, canUndo: false, showLockWarning: false)
+            await ctx.sleep(0.3)
+          }
+          let kept = rows.filter { $0["storedBytes"] != nil }
+          try await database.writer.writeWithoutTransaction { db in _ = try db.checkpoint(.truncate) }
+          let diskBytes = Self.fileBytes(file) - emptyBytes
+          let perPage = kept.isEmpty ? 0 : diskBytes / kept.count
+          // A heavy user's pace (an estimate): 1,000 visits a day, about 250 pages read long enough to keep.
+          let heavyPerDay = 250
+          func median(_ key: String) -> Double {
+            let values = kept.compactMap { ($0[key] as? NSNumber)?.doubleValue ?? ($0[key] as? Double) ?? ($0[key] as? Int).map(Double.init) }.sorted()
+            return values.isEmpty ? 0 : values[values.count / 2]
+          }
+          let summary: [String: Any] = ["pages": rows.count, "kept": kept.count, "medianReadMs": median("readMs"), "medianKeepMs": median("keepMs"),
+                                        "medianKeepCpuMs": median("keepCpuMs"), "medianCharacters": median("characters"),
+                                        "medianTextBytes": median("textBytes"), "medianStoredBytes": median("storedBytes"),
+                                        "medianReadRendererCpuMs": median("readRendererCpuMs"),
+                                        "diskBytesPerPage": perPage, "heavyPagesPerDay": heavyPerDay,
+                                        "heavyBytesPerDay": perPage * heavyPerDay, "heavyMegabytesPerYear": Double(perPage * heavyPerDay * 365) / 1_000_000,
+                                        "heavyCpuSecondsPerDay": (median("readRendererCpuMs") + median("keepCpuMs")) * Double(heavyPerDay) / 1000]
+          ctx.log("hindsight cost: \(summary)")
+          ctx.attachJSON(["summary": summary, "sites": rows], name: "hindsight-cost.json", allowedWhenPrivate: true)
+          ctx.expect(kept.count >= rows.count / 2, "most public pages read and kept")
+        }
+      },
+    ]
+  }
+
+  /// The page's renderer main-thread task time so far, in seconds (DevTools `Performance.getMetrics`'s TaskDuration).
+  static func rendererTaskSeconds(_ browser: any BrowserHandle) async -> Double? {
+    guard let json = try? await browser.devToolsMethod("Performance.getMetrics", params: [:]),
+          let metrics = DewCommands.object(json)["metrics"] as? [[String: Any]] else { return nil }
+    return metrics.first { $0["name"] as? String == "TaskDuration" }.flatMap { ($0["value"] as? NSNumber)?.doubleValue }
+  }
+
+  /// The database file and its WAL, in bytes.
+  static func fileBytes(_ url: URL) -> Int {
+    HindsightDatabase.files(at: url).reduce(0) { $0 + ((try? FileManager.default.attributesOfItem(atPath: $1.path)[.size] as? Int) ?? 0) }
+  }
+
+  /// This process's CPU time so far, in seconds.
+  static func cpuTime() -> Double {
+    var t = timespec()
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t)
+    return Double(t.tv_sec) + Double(t.tv_nsec) / 1e9
+  }
+}

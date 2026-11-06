@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import GRDB
 
 /// Builds a synthetic SigmaOS store in a temporary directory with the physical layout Core Data creates for
 /// SigmaOS's model: `Z<ENTITY>` tables with `Z_PK`/`Z_ENT`/`Z_OPT`, foreign keys as integer columns, `Z_FOK_*` ordering
@@ -95,7 +95,8 @@ final class LegacyStoreFixture {
 
   let directory: URL
   let storeURL: URL
-  private var db: OpaquePointer?
+  /// Through GRDB, the app's SQLite (SQLCipher's build): no Dew target links the system's beside it.
+  private var db: DatabaseQueue?
   private var columnsByTable: [String: Set<String>] = [:]
 
   /// - Parameters:
@@ -112,7 +113,7 @@ final class LegacyStoreFixture {
     directory = FileManager.default.temporaryDirectory.appendingPathComponent("LegacyStoreFixture-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     storeURL = directory.appendingPathComponent("Model.sqlite")
-    guard sqlite3_open(storeURL.path, &db) == SQLITE_OK else { throw SQLiteError(description: "open failed") }
+    do { db = try DatabaseQueue(path: storeURL.path) } catch { throw SQLiteError(description: "open failed: \(error)") }
     if walMode {
       try execute("PRAGMA journal_mode = WAL")
       try execute("PRAGMA wal_autocheckpoint = 0")
@@ -141,17 +142,12 @@ final class LegacyStoreFixture {
   }
 
   func close() {
-    if let db { sqlite3_close_v2(db) }
+    try? db?.close()
     db = nil
   }
 
   func execute(_ sql: String) throws {
-    var message: UnsafeMutablePointer<CChar>?
-    guard sqlite3_exec(db, sql, nil, nil, &message) == SQLITE_OK else {
-      let text = message.map { String(cString: $0) } ?? "unknown"
-      sqlite3_free(message)
-      throw SQLiteError(description: "\(text) in \(sql)")
-    }
+    do { try db?.writeWithoutTransaction { try $0.execute(sql: sql) } } catch { throw SQLiteError(description: "\(error) in \(sql)") }
   }
 
   /// Inserts a row. Values for columns the table doesn't have are dropped (so tests can describe
@@ -165,24 +161,19 @@ final class LegacyStoreFixture {
     }
     let names = row.keys.sorted()
     let sql = "INSERT INTO \(table) (\(names.joined(separator: ", "))) VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))"
-    var statement: OpaquePointer?
-    guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-      throw SQLiteError(description: String(cString: sqlite3_errmsg(db)))
-    }
-    defer { sqlite3_finalize(statement) }
-    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    for (index, name) in names.enumerated() {
-      let position = Int32(index + 1)
+    let arguments: [(any DatabaseValueConvertible)?] = names.map { name in
       switch row[name]! {
-      case .int(let value): sqlite3_bind_int64(statement, position, value)
-      case .double(let value): sqlite3_bind_double(statement, position, value)
-      case .text(let value): sqlite3_bind_text(statement, position, value, -1, transient)
-      case .blob(let data): _ = data.withUnsafeBytes { sqlite3_bind_blob(statement, position, $0.baseAddress, Int32(data.count), transient) }
-      case .null: sqlite3_bind_null(statement, position)
+      case .int(let value): return value
+      case .double(let value): return value
+      case .text(let value): return value
+      case .blob(let data): return data
+      case .null: return nil
       }
     }
-    guard sqlite3_step(statement) == SQLITE_DONE else {
-      throw SQLiteError(description: String(cString: sqlite3_errmsg(db)))
+    do {
+      try db?.writeWithoutTransaction { try $0.execute(sql: sql, arguments: StatementArguments(arguments)) }
+    } catch {
+      throw SQLiteError(description: "\(error)")
     }
   }
 
