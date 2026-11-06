@@ -1,12 +1,14 @@
 import Foundation
 
-/// Command-bar category. Case order = section order in the palette and the cheat sheet.
+/// Command-bar category. Case order = section order in the palette and the cheat sheet
+/// (Yours first).
 public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
+  /// The person's own commands (command tweaks): first, so they lead ⌘K's list and the
+  /// cheat sheet; no section when there are none.
+  case yours
   case workspaces, pages, customization, webNavigation, lazySearch, navigation, splitScreen, miniWindow, extensions
   case shelves, advanced, help, migration, passwordsCredentials, settingsPrivacy
   case webAppActions
-  /// The person's own commands (command tweaks).
-  case yours
 
   public var sectionTitle: String {
     switch self {
@@ -28,6 +30,12 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
     case .miniWindow: return "Mini-window"
     case .yours: return "Yours"
     }
+  }
+
+  /// `items` in sections, in case order: only the categories that have some (an empty Yours has no section).
+  public static func sections<T>(_ items: [T], by category: (T) -> CommandCategory) -> [(CommandCategory, [T])] {
+    let grouped = Dictionary(grouping: items, by: category)
+    return allCases.compactMap { c in grouped[c].map { (c, $0) } }
   }
 }
 

@@ -33,20 +33,17 @@ struct CommandCheatSheetView: View {
       guard expert || (!keys.contains("option") && !keys.contains("control")) || keys == ["option", "o"] else { return false }
       return includeSplitScreen || !keys.contains("shift")
     }
-    var byCategory: [CommandCategory: [Entry]] = [:]
-    for command in commands {
-      byCategory[command.row.category, default: []].append(Entry(id: command.id.rawValue, title: command.row.title, keycaps: command.shortcutStrings))
+    let sections = CommandCategory.sections(commands, by: \.row.category).map { category, commands in
+      (category, commands.map { Entry(id: $0.id.rawValue, title: $0.row.title, keycaps: $0.shortcutStrings) })
     }
+    let byCategory = Dictionary(uniqueKeysWithValues: sections)
     let keyActions: [Entry] = [
       Entry(id: "showAllCommands", title: "Search all Dew Commands", keycaps: env.shortcuts.keycaps(for: .lazySearchCommands)),
       byCategory[.lazySearch]?.first { $0.title.contains("Lazy") },
       byCategory[.navigation]?.first { $0.title.contains("Undo") },
       byCategory[.help]?.first { $0.title.contains("cheat") },
     ].compactMap { $0 }
-    return [("Key Actions", keyActions)] + CommandCategory.allCases.compactMap { category in
-      guard category != .help, let entries = byCategory[category] else { return nil }
-      return (category.sectionTitle, entries)
-    }
+    return [("Key Actions", keyActions)] + sections.filter { $0.0 != .help }.map { ($0.0.sectionTitle, $0.1) }
   }
 
   var body: some View {

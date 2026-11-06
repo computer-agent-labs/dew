@@ -57,7 +57,10 @@ final class CommandRegistryTests: XCTestCase {
   }
 
   func testCategoriesAndSectionTitles() {
-    XCTAssertEqual(CommandCategory.allCases.first, .workspaces)
+    XCTAssertEqual(Array(CommandCategory.allCases.prefix(2)), [.yours, .workspaces], "the person's own commands first")
+    XCTAssertEqual(CommandCategory.sections([CommandCategory.pages, .workspaces, .pages], by: { $0 }).map(\.0), [.workspaces, .pages],
+                   "case order, and no section for a category with nothing (Yours here)")
+    XCTAssertEqual(CommandCategory.sections([CommandCategory.pages, .yours], by: { $0 }).map(\.0), [.yours, .pages])
     XCTAssertEqual(CommandCategory.passwordsCredentials.sectionTitle, "Password Manager")
     XCTAssertEqual(CommandCategory.webAppActions.sectionTitle, "Quick Actions")
     XCTAssertEqual(env.row(.goBackToMainLockedUrl)?.category, .webNavigation)

@@ -101,6 +101,25 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertNil(env.definition(id))
   }
 
+  /// ⌘K's full list, unfiltered: Yours is the first category (after the pinned rows and New Features), and not there
+  /// with no commands of yours.
+  func testYoursLeadsTheCommandLine() throws {
+    let library = BrowserLibrary()
+    let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Work")])
+    func titles() -> [String] {
+      let request = LazySearchRequest(filter: .command)
+      env.modals.present(.lazySearch(request))
+      return LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient()).sections.map(\.title)
+    }
+    XCTAssertFalse(titles().contains("Yours"))
+    let t = try library.addTweak(morning()).get()
+    let shown = titles()
+    let firstCategory = shown.first { t in CommandCategory.allCases.contains { $0.sectionTitle == t } }
+    XCTAssertEqual(firstCategory, "Yours", "\(shown)")
+    library.setTweak(t.id, on: false)
+    XCTAssertFalse(titles().contains("Yours"), "off: no Yours section")
+  }
+
   func testAnAICommandAsksDew() throws {
     let library = BrowserLibrary()
     let (env, context) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])

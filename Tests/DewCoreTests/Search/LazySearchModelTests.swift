@@ -285,7 +285,7 @@ final class LazySearchModelTests: XCTestCase {
 
   func testCommandPaletteCategoriesAndShowMore() {
     let model = makeModel(LazySearchRequest(filter: .command))
-    XCTAssertEqual(Array(titles(model).prefix(2)), ["", "New Features"])
+    XCTAssertEqual(Array(titles(model).prefix(3)), ["", "New Features", "Workspaces"], "no commands of yours: no Yours section")
     let pages = rows(model, "Page")
     XCTAssertEqual(pages.count, 5)
     XCTAssertEqual(pages.last?.title, "Show more")
