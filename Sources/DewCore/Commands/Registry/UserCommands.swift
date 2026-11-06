@@ -16,15 +16,23 @@ public enum UserCommands {
     return UUID(uuidString: String(id.rawValue.dropFirst(prefix.count)))
   }
 
-  /// The active command tweaks as commands, in the library's order.
-  public static func definitions(_ library: BrowserLibrary?) -> [CommandDefinition] {
-    (library?.activeTweaks ?? []).filter { $0.recipe.knownKind == .command }.map(definition)
+  /// The active command tweaks as commands, in the library's order: those for the workspace in front (one with no
+  /// workspace is for all; a site doesn't limit a command), and no AI command while Ask Dew is off (Settings › AI), as
+  /// Dew's own AI commands' rows go.
+  public static func definitions(_ library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool = true) -> [CommandDefinition] {
+    (library?.activeTweaks ?? []).filter { shows($0, workspaceID: workspaceID, askDewOn: askDewOn) }.map(definition)
   }
 
-  public static func definition(for id: CommandID, in library: BrowserLibrary?) -> CommandDefinition? {
+  public static func definition(for id: CommandID, in library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool = true) -> CommandDefinition? {
     guard let tweakID = tweakID(of: id), let tweak = library?.tweak(withID: tweakID), library?.isTweakActive(tweak) == true,
-          tweak.recipe.knownKind == .command else { return nil }
+          shows(tweak, workspaceID: workspaceID, askDewOn: askDewOn) else { return nil }
     return definition(tweak)
+  }
+
+  static func shows(_ tweak: Tweak, workspaceID: UUID?, askDewOn: Bool) -> Bool {
+    guard tweak.recipe.knownKind == .command else { return false }
+    if let only = tweak.recipe.scope.workspaceID, only != workspaceID { return false }
+    return askDewOn || !tweak.recipe.isAICommand
   }
 
   static func definition(_ tweak: Tweak) -> CommandDefinition {

@@ -93,10 +93,17 @@ public final class CommandEnvironment {
 
   // MARK: Running commands
 
-  public func definition(_ id: CommandID) -> CommandDefinition? { registry[id] ?? UserCommands.definition(for: id, in: context.tweakLibrary) }
+  public func definition(_ id: CommandID) -> CommandDefinition? {
+    registry[id] ?? UserCommands.definition(for: id, in: context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
+  }
 
-  /// The person's own commands (`UserCommands`), after Dew's.
-  public func userCommands() -> [CommandDefinition] { UserCommands.definitions(context.tweakLibrary) }
+  /// The person's own commands (`UserCommands`), after Dew's: the workspace in front's, and no AI one while Ask Dew is
+  /// off.
+  public func userCommands() -> [CommandDefinition] {
+    UserCommands.definitions(context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
+  }
+
+  private var askDewOn: Bool { backend?.ai.isOn(.chat) ?? true }
 
   /// Last command run through `run(_:)` (shortcut pipeline, command bar, menus) — E2E / diagnostics.
   public private(set) var lastExecutedCommandID: CommandID?

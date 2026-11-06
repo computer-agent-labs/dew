@@ -984,7 +984,8 @@ extension DewCommands {
     if env.registry[CommandID(text)] != nil { return CommandID(text) }
     let lower = text.lowercased()
     if let id = env.registry.ids.first(where: { $0.rawValue.lowercased() == lower }) { return id }
-    let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") }
+    // Not the person's own commands for an agent: their titles and ids aren't its to see, even in an error.
+    let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") && !(Self.forAgentTool && $0.id.rawValue.hasPrefix(UserCommands.prefix)) }
     if let exact = rows.first(where: { $0.row.title.lowercased() == lower }) { return exact.id }
     // Every word of it in the title (or the command bar's keywords), enabled rows first.
     let words = lower.split(separator: " ").map(String.init)

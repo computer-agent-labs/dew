@@ -8,7 +8,10 @@ import Observation
 @Observable
 public final class BrowserLibrary {
   /// Ordered; invariant: regular workspaces come before special ones.
-  public private(set) var workspaces: [Workspace] = []
+  /// A workspace added or removed changes which tweaks are active (one for a workspace is while it's here).
+  public private(set) var workspaces: [Workspace] = [] {
+    didSet { if oldValue.count != workspaces.count || !zip(oldValue, workspaces).allSatisfy({ $0 === $1 }) { tweaksChanged() } }
+  }
   public private(set) var archivedWorkspaces: [Workspace] = []
   /// The workspace of the active browser window (more windows: `otherWindowsWorkspaces` are the others').
   public var currentWorkspace: Workspace? {

@@ -111,6 +111,43 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertEqual(context.log.last, "runAICommand(Summarize {page} as 3 bullets)", "filled when run, by the app")
   }
 
+  func testAnAICommandIsHiddenWithAskDewOff() throws {
+    let library = BrowserLibrary()
+    let ask = try library.addTweak(TweakRecipe(name: "Bullets", kind: .command, steps: [step("ask", .string("Summarize {page}"))])).get()
+    let plain = try library.addTweak(morning()).get()
+    XCTAssertEqual(UserCommands.definitions(library, workspaceID: nil).map(\.id), [UserCommands.id(ask.id), UserCommands.id(plain.id)])
+    XCTAssertEqual(UserCommands.definitions(library, workspaceID: nil, askDewOn: false).map(\.id), [UserCommands.id(plain.id)],
+                   "no row in the command bar or Settings › Shortcuts, as Dew's own AI commands")
+    XCTAssertNil(UserCommands.definition(for: UserCommands.id(ask.id), in: library, workspaceID: nil, askDewOn: false))
+  }
+
+  func testACommandForAWorkspaceIsOnlyThere() throws {
+    let library = BrowserLibrary()
+    let work = Fixture.workspace("Work", in: library), home = Fixture.workspace("Home", in: library)
+    let (env, context) = environment(library, workspaces: [WorkspaceSummary(id: home.id, title: "Home"), WorkspaceSummary(id: work.id, title: "Work")])
+    let t = try library.addTweak(TweakRecipe(name: "Standup", kind: .command, scope: TweakWhere(site: "example.com", workspaceID: work.id),
+                                             steps: [step("open", .string("https://standup.example"))])).get()
+    let id = UserCommands.id(t.id)
+    XCTAssertEqual(context.currentWorkspaceID, home.id)
+    XCTAssertFalse(env.paletteCommands().contains { $0.id == id }, "not in Home")
+    env.run(id)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab") }, "nor run there")
+    context.goToWorkspace(work.id)
+    XCTAssertTrue(env.paletteCommands().contains { $0.id == id }, "in Work, whatever page is in front (a site doesn't limit it)")
+    env.run(id)
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://standup.example") })
+  }
+
+  func testWorkspacesComingAndGoingTellTheFollowers() {
+    let library = BrowserLibrary()
+    var calls = 0
+    library.tweaksDidChange.append { calls += 1 }
+    let ws = Fixture.workspace("Work", in: library)
+    XCTAssertEqual(calls, 1, "added")
+    library.removeFromWorkspaces(ws)
+    XCTAssertEqual(calls, 2, "removed")
+  }
+
   func testTheShortcutStoreFollowsTheTweaks() async throws {
     let library = BrowserLibrary()
     let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])
