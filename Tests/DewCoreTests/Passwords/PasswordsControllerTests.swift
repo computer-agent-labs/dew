@@ -153,6 +153,21 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertGreaterThan(controller.revision, revision)
   }
 
+  func testUpdatingFromThePromptKeepsTheLabelAndOtherLogins() throws {
+    let controller = makeController([(SavedCredential(host: "github.com", username: "octo", label: "work"), "hunter2")])
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"new-pass"}"#)
+    XCTAssertEqual(controller.pendingSaves[tab]?.isUpdate, true)
+    try controller.confirmSave(tabID: tab, username: "octo", password: "new-pass")
+    XCTAssertEqual(try controller.store.password(host: "github.com", username: "octo"), "new-pass")
+    XCTAssertEqual(try controller.store.credentials().first?.label, "work", "the label survives a password update")
+
+    // A username edited in the prompt saves a new login; the one the page submitted under stays.
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"newer-pass"}"#)
+    try controller.confirmSave(tabID: tab, username: "octo-2", password: "newer-pass")
+    XCTAssertEqual(try controller.store.password(host: "github.com", username: "octo"), "new-pass")
+    XCTAssertEqual(try controller.store.password(host: "github.com", username: "octo-2"), "newer-pass")
+  }
+
   func testDeclinedLoginsArentOfferedAgainInTheTab() {
     let controller = makeController([])
     var prompts = 0

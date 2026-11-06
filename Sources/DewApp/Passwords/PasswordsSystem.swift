@@ -217,7 +217,7 @@ final class PasswordsSystem {
       if let tabID {
         try controller.confirmSave(tabID: tabID, username: username, password: password)
       } else {
-        try controller.store.replace(SavedCredential(host: host, username: originalUsername), host: host, username: username, password: password, label: "")
+        try controller.savePrompted(host: host, username: username, password: password)
         controller.storeDidChange()
       }
     } catch {

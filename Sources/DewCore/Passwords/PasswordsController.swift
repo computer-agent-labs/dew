@@ -282,10 +282,17 @@ public final class PasswordsController {
   /// "Save" / "Update" in the prompt (username / password may have been edited there).
   public func confirmSave(tabID: UUID, username: String, password: String) throws {
     guard let pending = pendingSaves[tabID] else { return }
-    try store.replace(SavedCredential(host: pending.host, username: pending.username), host: pending.host, username: username,
-                      password: password, label: "")
+    try savePrompted(host: pending.host, username: username, password: password)
     pendingSaves[tabID] = nil
     storeDidChange()
+  }
+
+  /// Saves a login from a save prompt: a login already saved for (host, username) keeps its label, and no other login
+  /// is touched (a username edited in the prompt is a new login; the one the page submitted under may be saved too).
+  /// Call `storeDidChange()` after.
+  public func savePrompted(host: String, username: String, password: String) throws {
+    let label = allCredentials().first { $0.host == host && $0.username == username }?.label ?? ""
+    try store.upsert(host: host, username: username, password: password, label: label)
   }
 
   /// "Not now" / Cancel: forget the prompt and don't offer this login again in the tab.
