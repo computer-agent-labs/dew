@@ -168,7 +168,11 @@ public enum DewConsoleEvents {
         case "c": _ = rest.popFirst()
         case "s", "d", "i", "f", "o", "O":
           guard let arg = rest.popFirst() else { out += "%\(spec)"; continue }
-          if spec == "d" || spec == "i", let n = arg["value"] as? Double { out += String(Int(n.rounded(.towardZero))) } else { out += describe(arg) }
+          if spec == "d" || spec == "i", let n = (arg["value"] as? Double).flatMap({ DewLogFormat.whole($0.rounded(.towardZero)) }) {
+            out += String(n)
+          } else {
+            out += describe(arg)
+          }
         default: out += "%\(spec)"
         }
       }
@@ -277,7 +281,7 @@ public struct DewNetworkEntry: Codable, Sendable, Equatable {
     let what: String
     if let status { what = String(status) } else if canceled { what = "CANCEL" } else if error != nil { what = "ERR" } else if beforeWatching { what = "-" } else { what = "…" }
     let size = encodedSize.map(DewLogFormat.bytes) ?? (fromCache ? "cache" : "-")
-    let time = duration.map { "\(Int($0.rounded())) ms" } ?? (isDone ? "-" : "loading")
+    let time = duration.flatMap { DewLogFormat.whole($0.rounded()) }.map { "\($0) ms" } ?? (isDone ? "-" : "loading")
     var line = [DewLogFormat.clock(started), pad(method ?? "?", 6), pad(what, 6), pad(type ?? "", 11), pad(size, 9), pad(time, 9),
                 redacting ? DewRedaction.url(url) : url].joined(separator: " ")
     if let error { line += "  \(error)" }
@@ -355,7 +359,7 @@ public struct DewNetworkLog: Sendable {
       return []
     case "Network.loadingFinished":
       guard var entry = byID[id] else { return [] }
-      if let size = params["encodedDataLength"] as? Double { entry.encodedSize = Int(size) }
+      if let size = (params["encodedDataLength"] as? Double).flatMap(DewLogFormat.whole) { entry.encodedSize = size }
       entry.duration = duration(entry, until: monotonic)
       byID[id] = entry
       return [entry]
@@ -398,16 +402,16 @@ public struct DewNetworkLog: Sendable {
   }
 
   func apply(response: [String: Any], to entry: inout DewNetworkEntry) {
-    entry.status = (response["status"] as? Double).map { Int($0) }
+    entry.status = (response["status"] as? Double).flatMap(DewLogFormat.whole)
     entry.statusText = response["statusText"] as? String
     entry.mimeType = response["mimeType"] as? String
     entry.httpVersion = response["protocol"] as? String
     entry.remoteAddress = (response["remoteIPAddress"] as? String).map { ip in
-      (response["remotePort"] as? Double).map { "\(ip):\(Int($0))" } ?? ip
+      (response["remotePort"] as? Double).flatMap(DewLogFormat.whole).map { "\(ip):\($0)" } ?? ip
     }
     entry.responseHeaders = Self.headers(response["headers"])
     if response["fromDiskCache"] as? Bool == true || response["fromPrefetchCache"] as? Bool == true { entry.fromCache = true }
-    if let size = response["encodedDataLength"] as? Double, entry.encodedSize == nil { entry.encodedSize = Int(size) }
+    if let size = (response["encodedDataLength"] as? Double).flatMap(DewLogFormat.whole), entry.encodedSize == nil { entry.encodedSize = size }
     entry.timing = (response["timing"] as? [String: Any])?.compactMapValues { $0 as? Double }
   }
 
@@ -659,6 +663,13 @@ public enum DewHAR {
 // MARK: - Shared
 
 public enum DewLogFormat {
+  /// A number a page or the engine gave (a console argument, resource timing) as an `Int`; nil when it isn't finite or
+  /// is past 2^53. `Int(_:)` traps on those, and a page that logs `1e300` mustn't take Dew down.
+  public static func whole(_ value: Double) -> Int? {
+    guard value.isFinite, abs(value) <= 9_007_199_254_740_992 else { return nil }
+    return Int(value)
+  }
+
   /// `14:02:03.120`, local time: what `--since 14:02:03` takes back.
   public static func clock(_ date: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute, .second, .nanosecond], from: date)

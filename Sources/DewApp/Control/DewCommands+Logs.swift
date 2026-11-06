@@ -606,10 +606,10 @@ private struct NetworkLine: Encodable {
     let entries = list.enumerated().compactMap { i, item -> DewNetworkEntry? in
       guard let url = item["url"] as? String, let start = item["start"] as? Double else { return nil }
       let kind = item["type"] as? String ?? "other"
-      let status = (item["status"] as? Double).map { Int($0) }
+      let status = (item["status"] as? Double).flatMap(DewLogFormat.whole)
       return DewNetworkEntry(id: "before-\(i)", method: nil, url: url, type: types[kind] ?? kind.capitalized,
                              started: Date(timeIntervalSince1970: start / 1000), duration: item["duration"] as? Double,
-                             status: status == 0 ? nil : status, encodedSize: (item["size"] as? Double).map { Int($0) },
+                             status: status == 0 ? nil : status, encodedSize: (item["size"] as? Double).flatMap(DewLogFormat.whole),
                              mainDocument: kind == "navigation", beforeWatching: true)
     }
     network.addBeforeWatching(entries)

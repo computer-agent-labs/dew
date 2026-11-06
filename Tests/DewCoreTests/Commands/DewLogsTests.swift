@@ -29,6 +29,21 @@ final class DewLogsTests: XCTestCase {
     XCTAssertTrue(entry.logText.hasSuffix("(https://a.test/app.js:10:5)"))
   }
 
+  /// A page's numbers past what an `Int` holds are written as the console would, never converted (which traps).
+  func testNumbersPastAnIntDontTakeDewDown() throws {
+    let entry = try XCTUnwrap(DewConsoleEvents.entry(method: "Runtime.consoleAPICalled", params: [
+      "type": "log", "timestamp": 1_700_000_000_000.0,
+      "args": [["type": "string", "value": "%d %i %d"], ["type": "number", "value": 1e19], ["type": "number", "value": -1e300],
+               ["type": "number", "value": 42.9]] as [[String: Any]],
+    ]))
+    XCTAssertEqual(entry.text, "1e+19 -1e+300 42")
+    let line = DewNetworkEntry(id: "1", method: "GET", url: "https://a.test/", type: "Fetch", started: Date(), duration: 1e300, status: 200)
+    XCTAssertFalse(line.logText(redacting: false).contains(" ms "), "a duration no Int holds isn't printed")
+    XCTAssertNil(DewLogFormat.whole(.nan))
+    XCTAssertNil(DewLogFormat.whole(1e19))
+    XCTAssertEqual(DewLogFormat.whole(-3), -3)
+  }
+
   func testConsoleErrorKeepsItsStack() throws {
     let entry = try XCTUnwrap(DewConsoleEvents.entry(method: "Runtime.consoleAPICalled", params: [
       "type": "error", "args": [["type": "string", "value": "boom"]],
