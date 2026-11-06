@@ -17,7 +17,9 @@ public final class CommandImageCache {
     /// `nil` = not extracted yet; `.some(nil)` = the image has no accent.
     fileprivate(set) var accent: Color??
     @ObservationIgnored fileprivate var loading = false
-    @ObservationIgnored fileprivate var failed = false
+    /// When the last load found nothing: no new try until `failureRetryInterval` has passed (a draw after that tries
+    /// again; it was never retried, so icons missed while offline stayed fallbacks until relaunch).
+    @ObservationIgnored fileprivate var failedAt: Date?
     @ObservationIgnored fileprivate var wantsAccent = false
     @ObservationIgnored fileprivate var extracting = false
     /// An offline lookup ran (and found nothing): not repeated at every redraw; an online request still loads.
@@ -32,6 +34,9 @@ public final class CommandImageCache {
   public var offlineLoader: ((URL) async -> NSImage?)?
   /// Allow direct network loads (favicons from Google's s2 service); disabled for snapshots/tests.
   public var allowsNetwork = true
+  /// How long a URL whose load found nothing is left alone before a draw asks for it again.
+  var failureRetryInterval: TimeInterval = 60
+  var now: () -> Date = Date.init
   /// The app's privacy decision for a URL (a private page's icon, its favicon or its site's from Google:
   /// `FaviconLoader.isPrivateIcon`): true, it is only looked up on this Mac (`offlineLoader`), whatever view asks and
   /// whether or not it asked `offline`; never through `loader` or the fallback session (2026-10-12).
@@ -108,8 +113,18 @@ public final class CommandImageCache {
   /// Direct loads when `loader` found nothing (tests swap it).
   var fallbackSession = URLSession(configuration: .ephemeral)
 
+  /// Whether a load may start: none running, and no failure within `failureRetryInterval` (an older one is let go).
+  private func mayLoad(_ entry: Entry) -> Bool {
+    guard !entry.loading else { return false }
+    if let failedAt = entry.failedAt {
+      guard now().timeIntervalSince(failedAt) >= failureRetryInterval else { return false }
+      entry.failedAt = nil
+    }
+    return true
+  }
+
   private func load(_ url: URL, into entry: Entry) {
-    guard !entry.loading, !entry.failed else { return }
+    guard mayLoad(entry) else { return }
     if entry.offlineOnly == nil { entry.offlineOnly = isOfflineOnly?(url) == true }
     if entry.offlineOnly == true { return loadOffline(url, into: entry) }
     entry.loading = true
@@ -125,7 +140,7 @@ public final class CommandImageCache {
         }
       }
       entry.loading = false
-      guard let image else { entry.failed = true; return }
+      guard let image else { entry.failedAt = self?.now() ?? Date(); return }
       await Self.publish(image, into: entry)
     }
   }
@@ -133,7 +148,7 @@ public final class CommandImageCache {
   /// One lookup on this Mac: a file, else `offlineLoader` (the favicon cache's memory and disk). Nothing is marked failed,
   /// so the same icon still loads where the network is allowed.
   private func loadOffline(_ url: URL, into entry: Entry) {
-    guard !entry.loading, !entry.failed, !entry.triedOffline else { return }
+    guard !entry.triedOffline, mayLoad(entry) else { return }
     entry.triedOffline = true
     entry.loading = true
     Task { @MainActor [weak self] in

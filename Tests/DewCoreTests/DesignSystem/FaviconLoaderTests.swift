@@ -368,4 +368,32 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertEqual(StubNetwork.requestCount, 0)
     XCTAssertEqual(loader.memorySummary.entries, 0, "kept by the caller, not here")
   }
+
+  func testACommandIconThatFoundNothingIsAskedForAgainLater() async throws {
+    // Offline at first (the loader finds nothing), then back online: the command bar's icon came back only after a
+    // relaunch, since one miss marked it failed for good.
+    @MainActor final class Network { var online = false; var asks = 0 }
+    let network = Network()
+    let cache = CommandImageCache { _ in
+      network.asks += 1
+      return network.online ? FaviconTestImages.image() : nil
+    }
+    cache.allowsNetwork = false
+    var clock = Date(timeIntervalSinceReferenceDate: 0)
+    cache.now = { clock }
+    let url = try XCTUnwrap(URL(string: "https://news.example/favicon.ico"))
+
+    XCTAssertNil(cache.image(for: url))
+    try await waitUntil("the first try") { network.asks == 1 }
+    try await Task.sleep(for: .milliseconds(50))
+    network.online = true
+    XCTAssertNil(cache.image(for: url), "a draw right after a miss doesn't ask again")
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(network.asks, 1)
+
+    clock = clock.addingTimeInterval(cache.failureRetryInterval)
+    _ = cache.image(for: url)
+    try await waitUntil("asked again, found") { cache.image(for: url) != nil }
+    XCTAssertEqual(network.asks, 2)
+  }
 }
