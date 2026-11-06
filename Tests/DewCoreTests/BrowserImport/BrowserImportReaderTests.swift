@@ -204,6 +204,25 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(sidebar.workspaces[1].tabs.map(\.url.host), ["a.example.com"])
   }
 
+  /// Arc's own pages, Chrome's and extensions' pinned as tabs or favorites stay behind: only web pages come over.
+  func testArcLeavesNonWebPagesBehind() throws {
+    func tab(_ id: String, _ url: String) -> [String: Any] { ["id": id, "childrenIds": [], "data": ["tab": ["savedURL": url, "savedTitle": id]]] }
+    let json: [String: Any] = ["sidebar": ["containers": [[
+      "spaces": [["id": "s", "title": "Work", "profile": ["default": [:]], "containerIDs": ["pinned", "p"]]],
+      "topAppsContainerIDs": [["default": [:]], "fav"],
+      "items": [
+        ["id": "p", "childrenIds": ["a", "b", "c", "d"], "data": ["itemContainer": [:]]],
+        tab("a", "https://a.example.com/"), tab("b", "arc://settings"), tab("c", "chrome-extension://abc/options.html"),
+        tab("d", "chrome://extensions"),
+        ["id": "fav", "childrenIds": ["e", "f"], "data": ["itemContainer": [:]]],
+        tab("e", "https://mail.example.com/"), tab("f", "chrome-extension://abc/popup.html"),
+      ],
+    ]]]]
+    let sidebar = try XCTUnwrap(ArcSidebarParser.sidebar(from: JSONSerialization.data(withJSONObject: json), profileDirectoryName: "Default"))
+    XCTAssertEqual(sidebar.workspaces.first?.tabs.map(\.url.absoluteString), ["https://a.example.com/"])
+    XCTAssertEqual(sidebar.applets.map(\.url.absoluteString), ["https://mail.example.com/"])
+  }
+
   func testArcScanSummary() throws {
     try fixture.makeArc()
     let scan = importer().scan(browser: .arc)

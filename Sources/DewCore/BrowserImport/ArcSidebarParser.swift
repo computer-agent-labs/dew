@@ -114,7 +114,8 @@ public enum ArcSidebarParser {
   private static func tabs(_ item: Item, items: [String: Item], locked: Bool, folders: [String], seen: inout Set<String>) -> [ImportedSessionTab] {
     guard folders.count < 64, seen.insert(item.id).inserted else { return [] }
     if let tab = item.data["tab"] as? [String: Any] {
-      guard let urlString = tab["savedURL"] as? String, let url = URL(string: urlString) else { return [] }
+      // Web pages only, as for Zen and Chrome's windows: Arc's own pages, Chrome's and extensions' stay behind.
+      guard let urlString = tab["savedURL"] as? String, BrowserImporter.isImportableURL(urlString), let url = URL(string: urlString) else { return [] }
       let savedTitle = tab["savedTitle"] as? String
       let overridden = item.title.flatMap { $0.isEmpty || $0 == savedTitle ? nil : $0 }
       return [ImportedSessionTab(url: url, title: savedTitle, overriddenTitle: overridden, locked: locked, folders: folders)]
