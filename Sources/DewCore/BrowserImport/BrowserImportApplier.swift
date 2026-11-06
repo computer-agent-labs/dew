@@ -134,16 +134,37 @@ public struct BrowserImportApplier {
 
   // MARK: History
 
+  /// A visit's url and its time as the database keeps it. GRDB stores a date as text ("yyyy-MM-dd HH:mm:ss.SSS", whole
+  /// milliseconds), so the key is that text: a key from the time rounded to the millisecond missed about half the visits
+  /// already there (Chrome, Firefox and Safari times have finer fractions, which the stored text cuts off) and a
+  /// re-import added them again.
   nonisolated static func visitKey(_ url: String, _ date: Date) -> String {
-    "\(url)\u{1}\(Int64((date.timeIntervalSince1970 * 1000).rounded()))"
+    visitKey(url, stored: date.databaseValue)
+  }
+
+  /// A visit row's key from its stored `visitedAt` (text as GRDB writes it; any other storage through its date).
+  nonisolated static func visitKey(_ url: String, stored value: DatabaseValue) -> String {
+    if let text = String.fromDatabaseValue(value) { return "\(url)\u{1}\(text)" }
+    if let date = Date.fromDatabaseValue(value), let text = String.fromDatabaseValue(date.databaseValue) { return "\(url)\u{1}\(text)" }
+    return "\(url)\u{1}\(value)"
+  }
+
+  /// A time a visit can have: finite, from 1990 to a day from now. A corrupt file's (year 1, Safari's `1e300`, Orion's
+  /// `Int64.max`) is left out, so history gets no visits from year 1 or the far future.
+  nonisolated static func isPlausibleVisitDate(_ date: Date, now: Date = Date()) -> Bool {
+    let t = date.timeIntervalSince1970
+    return t.isFinite && t >= 631_152_000 && t <= now.timeIntervalSince1970 + 86_400
   }
 
   nonisolated static func writeHistory(_ visits: [ImportedVisit], in db: Database) throws -> (items: Int, visits: Int) {
     guard !visits.isEmpty else { return (0, 0) }
+    let now = Date()
+    let visits = visits.filter { isPlausibleVisitDate($0.date, now: now) }
+    guard !visits.isEmpty else { return (0, 0) }
     var existing = Set<String>()
     let rows = try Row.fetchCursor(db, sql: "SELECT historyItem.url AS url, historyVisit.visitedAt AS date FROM historyVisit JOIN historyItem ON historyItem.id = historyVisit.itemId")
     while let row = try rows.next() {
-      if let url: String = row["url"], let date: Date = row["date"] { existing.insert(visitKey(url, date)) }
+      if let url: String = row["url"] { existing.insert(visitKey(url, stored: row["date"])) }
     }
     var items: [String: HistoryItemRecord] = [:]
     var insertedVisits = 0

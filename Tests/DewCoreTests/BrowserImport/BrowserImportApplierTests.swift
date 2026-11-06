@@ -105,6 +105,38 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(counts.2, 8)
   }
 
+  /// Browsers' visit times have fractions finer than the millisecond the database keeps (Chrome's and Firefox's are in
+  /// µs): a re-import still finds every one of them there. A key rounded to the millisecond missed those whose fraction
+  /// was half a millisecond or more, and added them again.
+  func testReimportWithSubMillisecondTimesAddsNoVisits() async throws {
+    let base = Date(timeIntervalSince1970: 1_793_600_000)
+    let visits = [0.000_1, 0.000_49, 0.000_5, 0.000_7, 0.000_999, 1.234_567_8, 2.999_9].enumerated().map { index, fraction in
+      ImportedVisit(url: "https://example.com/\(index % 3)", title: "Page", date: base.addingTimeInterval(Double(index * 60) + fraction))
+    }
+    let database = try AppDatabase.inMemory()
+    let first = try await database.writer.write { db in try BrowserImportApplier.writeHistory(visits, in: db) }
+    XCTAssertEqual(first.visits, visits.count)
+    let second = try await database.writer.write { db in try BrowserImportApplier.writeHistory(visits, in: db) }
+    XCTAssertEqual(second.visits, 0, "every visit was already there")
+    let stored = try await database.writer.read { db in try HistoryVisitRecord.fetchCount(db) }
+    XCTAssertEqual(stored, visits.count)
+  }
+
+  /// A corrupt file's visit times (not finite, before 1990, far in the future) are left out instead of trapping.
+  func testImplausibleVisitTimesAreLeftOut() async throws {
+    let visits = [
+      ImportedVisit(url: "https://example.com/inf", title: "", date: Date(timeIntervalSinceReferenceDate: .infinity)),
+      ImportedVisit(url: "https://example.com/huge", title: "", date: Date(timeIntervalSinceReferenceDate: 1e300)),
+      ImportedVisit(url: "https://example.com/old", title: "", date: Date(timeIntervalSince1970: 0)),
+      ImportedVisit(url: "https://example.com/ok", title: "", date: Date().addingTimeInterval(-60)),
+    ]
+    let database = try AppDatabase.inMemory()
+    let result = try await database.writer.write { db in try BrowserImportApplier.writeHistory(visits, in: db) }
+    XCTAssertEqual(result.visits, 1)
+    let urls = try await database.writer.read { db in try HistoryItemRecord.fetchAll(db).map(\.url) }
+    XCTAssertEqual(urls, ["https://example.com/ok"])
+  }
+
   func testArcFoldersBecomeFoldersAndFoldersInThemDividers() async throws {
     try fixture.makeArc()
     let library = BrowserLibrary()
