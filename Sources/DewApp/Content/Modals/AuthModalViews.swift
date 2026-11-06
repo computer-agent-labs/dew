@@ -45,9 +45,7 @@ struct ExternalProtocolModalView: View {
   private var resolvedAppURL: URL? { NSWorkspace.shared.urlForApplication(toOpen: request.url) }
 
   private var appName: String {
-    let bundle = resolvedAppURL.flatMap(Bundle.init(url:))
-    let executable = bundle?.infoDictionary?["CFBundleExecutable"] as? String
-    return PromptCopy.appName(bundleExecutable: executable, bundleURL: resolvedAppURL) ?? "another app"
+    PromptCopy.appName(at: resolvedAppURL) ?? "another app"
   }
 
   private func respond(open: Bool) {

@@ -1959,8 +1959,7 @@ public final class TabRuntime {
   private func openOtherApp(_ url: URL, from browser: (any BrowserHandle)?) {
     guard openInOtherApp(url), let browser, launcherPages.contains(registeredID(of: browser)) else { return }
     let appURL = NSWorkspace.shared.urlForApplication(toOpen: url)
-    let executable = appURL.flatMap(Bundle.init(url:))?.infoDictionary?["CFBundleExecutable"] as? String
-    let title = "Opened in \(PromptCopy.appName(bundleExecutable: executable, bundleURL: appURL) ?? "another app")"
+    let title = "Opened in \(PromptCopy.appName(at: appURL) ?? "another app")"
     let icon = "arrow.up.forward.app"
     if popups[registeredID(of: browser)] != nil {
       // A pop-up that only opened an app: nothing to come back to in it.

@@ -79,8 +79,11 @@ final class ContentFeedbackMathTests: XCTestCase {
   func testHostAndAppName() {
     XCTAssertEqual(PromptCopy.host(URL(string: "https://www.zoom.us/j/1")), "zoom.us")
     XCTAssertEqual(PromptCopy.host(nil), "This website")
-    XCTAssertEqual(PromptCopy.appName(bundleExecutable: "zoom.us", bundleURL: nil), "zoom.us")
-    XCTAssertEqual(PromptCopy.appName(bundleExecutable: nil, bundleURL: URL(fileURLWithPath: "/Applications/Slack.app")), "Slack")
-    XCTAssertNil(PromptCopy.appName(bundleExecutable: nil, bundleURL: nil))
+    // Finder's name, not the executable's ("Code", "steam_osx"); ".app" dropped when Finder shows extensions.
+    XCTAssertEqual(PromptCopy.appName(displayName: "Visual Studio Code", bundleURL: nil), "Visual Studio Code")
+    XCTAssertEqual(PromptCopy.appName(displayName: "Steam.app", bundleURL: nil), "Steam")
+    XCTAssertEqual(PromptCopy.appName(displayName: nil, bundleURL: URL(fileURLWithPath: "/Applications/Slack.app")), "Slack")
+    XCTAssertEqual(PromptCopy.appName(displayName: "", bundleURL: URL(fileURLWithPath: "/Applications/Slack.app")), "Slack")
+    XCTAssertNil(PromptCopy.appName(displayName: nil, bundleURL: nil))
   }
 }

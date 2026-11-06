@@ -98,12 +98,21 @@ public enum PromptCopy {
     return host
   }
 
-  /// External app name as displayed: the bundle's `CFBundleExecutable`,
-  /// else its display name without ".app".
-  public static func appName(bundleExecutable: String?, bundleURL: URL?) -> String? {
-    if let bundleExecutable, !bundleExecutable.isEmpty { return bundleExecutable }
+  /// External app name as Finder shows it (`FileManager.displayName(atPath:)`, without ".app"), else the bundle's file
+  /// name. Not the bundle's `CFBundleExecutable`, which for many apps is
+  /// no name at all: "steam_osx", "Code" for Visual Studio Code, "com.docker.backend".
+  public static func appName(displayName: String?, bundleURL: URL?) -> String? {
+    if var name = displayName {
+      if name.lowercased().hasSuffix(".app") { name.removeLast(4) }
+      if !name.isEmpty { return name }
+    }
     guard let bundleURL else { return nil }
     let name = bundleURL.deletingPathExtension().lastPathComponent
     return name.isEmpty ? nil : name
+  }
+
+  /// The name of the app at `bundleURL`, as Finder shows it.
+  public static func appName(at bundleURL: URL?) -> String? {
+    appName(displayName: bundleURL.map { FileManager.default.displayName(atPath: $0.path) }, bundleURL: bundleURL)
   }
 }
