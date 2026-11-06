@@ -30,6 +30,22 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.standardMapping.entries.first?.id, .showInspectorMain)
   }
 
+  /// The removed Bookface command: its Y is unbound, and a saved remap naming it is ignored, not an error: it stays in
+  /// the settings untouched, counts as no remap and binds nothing.
+  func testASavedRemapForTheRemovedBookfaceCommandIsIgnored() {
+    var settings = CommandSettings()
+    settings.remappedCommands["openBookfacePage"] = [Shortcut("y"), Shortcut("b", [.command, .option])]
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      settings.shortcutMappingMode = mode
+      let (store, _) = makeStore(settings)
+      XCTAssertTrue(store.shortcuts(for: CommandID(rawValue: "openBookfacePage")).isEmpty, "\(mode)")
+      XCTAssertNil(store.appMapping.entries.first { $0.shortcuts.contains(Shortcut("y")) }, "\(mode): Y binds nothing")
+      XCTAssertNil(store.appMapping.entries.first { $0.shortcuts.contains(Shortcut("b", [.command, .option])) }, "\(mode)")
+      XCTAssertEqual(store.remappedCount, 0, "\(mode)")
+      XCTAssertNotNil(store.settings.settings.remappedCommands["openBookfacePage"], "\(mode): left as it was")
+    }
+  }
+
   func testModernKeepsOnlyModernClassicAliasesAsLayerBehind() {
     let (store, _) = makeStore()
     let newPage = store.shortcuts(for: .newPage)
