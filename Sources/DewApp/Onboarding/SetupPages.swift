@@ -109,6 +109,8 @@ private struct ImportPickColumn: View {
       .opacity(source.hasData ? 1 : 0.6)
     }
     .buttonStyle(SignInPressStyle())
+    // VoiceOver says which browser is picked (the radio only shows it).
+    .accessibilityAddTraits(selected ? .isSelected : [])
     .e2eFrame("setup.source.\(source.browser.rawValue)")
   }
 
@@ -246,6 +248,8 @@ private struct ImportWhatColumn: View {
       }
     }
     .buttonStyle(.plain)
+    // VoiceOver says whether it comes over (the tick only shows it); done, the row's own words say what landed.
+    .accessibilityValue(done ? Text(verbatim: "") : Text(on ? "On" : "Off"))
     // Not `.disabled`: that dims what landed.
     .allowsHitTesting(stage == .what)
     .e2eFrame("setup.importItem.\(row.id)")
@@ -394,6 +398,7 @@ private struct PickAppsColumn: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(SignInPressStyle())
+    .accessibilityAddTraits(on ? .isSelected : [])
     .e2eFrame("setup.app.\(choice.icon)")
   }
 }
@@ -441,6 +446,7 @@ private struct LookColumn: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(SignInPressStyle())
+    .accessibilityAddTraits(on ? .isSelected : [])
     .e2eFrame("setup.look.\(look.rawValue)")
   }
 }
@@ -750,6 +756,7 @@ private struct WelcomeColumn: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(Text(system.keepInDock ? "On" : "Off"))
         .padding(.bottom, 20)
         .e2eFrame("setup.keepInDock")
       }
