@@ -775,33 +775,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func toggleSplitScreen(_ sender: Any?) {
     appState?.toggleSplitScreen()
   }
-  /// Edit › Find's items act on the key mini-window's page, else the focused pane's (`focusedTab`). Not `activeTabID`:
-  /// while a find bar's field has the typing focus `focusedArea` is `.app`, the main page, even in the side page's bar.
-  /// ⌘G and ⇧⌘G are only the menu's keys.
-  private var findTab: BrowserTab? {
-    guard let app = appState else { return nil }
-    return app.miniWindowTabID.flatMap(app.findTab) ?? app.focusedTab
-  }
   @objc func findInPage(_ sender: Any?) {
-    guard let app = appState, let tab = findTab else { return }
-    app.startFind(tab.id)
+    guard let (find, _) = findTarget() else { return }
+    if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
+    find.isFinding = true
+    find.findFocusRequests += 1
   }
   @objc func findNext(_ sender: Any?) { find(forward: true) }
   @objc func findPrevious(_ sender: Any?) { find(forward: false) }
   private func find(forward: Bool) {
-    guard let app = appState, let tab = findTab, !tab.liveState.findQuery.isEmpty else { return }
-    // A pane's page with its bar closed: the bar's search as it opens is Find Next's match (the first, the search ended
-    // with the bar), and Find Previous's is one back from it. A step now would be replaced by that search. A mini-window
-    // shows no find bar, so its page is searched here.
-    let inPane = app.miniWindowTabID.flatMap(app.findTab) == nil
-    if inPane, !tab.liveState.isFinding {
-      tab.liveState.findOpensBackward = !forward
-      tab.liveState.isFinding = true
+    guard let (find, browser) = findTarget(), !find.findQuery.isEmpty else { return }
+    // Its bar closed (a pane's page, a mini-window's or a Peek's): the bar's search as it opens is Find Next's match (the
+    // first, the search ended with the bar), and Find Previous's is one back from it. A step now would be replaced by
+    // that search.
+    if !find.isFinding {
+      find.findOpensBackward = !forward
+      find.isFinding = true
       return
     }
-    tab.liveState.findOpensBackward = false
-    tab.liveState.isFinding = true
-    app.runtime.browser(for: tab)?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
+    find.findOpensBackward = false
+    browser?.find(find.findQuery, forward: forward, matchCase: false, findNext: true)
+  }
+  /// Edit › Find's items act on a Peek over the key window's page, else the key mini-window's page, else the focused
+  /// pane's (`focusedTab`). Not `activeTabID`: while a find bar's field has the typing focus `focusedArea` is `.app`, the
+  /// main page, even in the side page's bar. ⌘G and ⇧⌘G are only the menu's keys.
+  private func findTarget() -> (any FindInPageState, (any BrowserHandle)?)? {
+    guard let app = appState else { return nil }
+    if let peek = app.shownPeek, let find = app.runtime.peekFind(for: peek) { return (find, peek) }
+    guard let tab = app.miniWindowTabID.flatMap(app.findTab) ?? app.focusedTab else { return nil }
+    return (tab.liveState, app.runtime.browser(for: tab))
   }
   @objc func toggleFullScreenWindow(_ sender: Any?) { appState?.window?.toggleFullScreen(nil) }
   @objc func showDownloads(_ sender: Any?) {

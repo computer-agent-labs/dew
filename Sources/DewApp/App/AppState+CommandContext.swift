@@ -709,10 +709,22 @@ extension AppState: CommandContext {
   }
 
   /// The popup on top (`popupModalTabID`) is a Peek.
-  var popupModalIsPeek: Bool {
-    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current else { return false }
-    return runtime.isPeek(handle)
+  var popupModalIsPeek: Bool { shownPeek != nil }
+
+  /// The Peek on top in the key window, if one is.
+  var shownPeek: (any BrowserHandle)? {
+    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current, runtime.isPeek(handle) else { return nil }
+    return handle
   }
+
+  func startFindInPeek() {
+    guard let peek = shownPeek, let find = runtime.peekFind(for: peek) else { return }
+    if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
+    find.isFinding = true
+    find.findFocusRequests += 1
+  }
+
+  var peekIsFinding: Bool { shownPeek.flatMap { runtime.peekFind(for: $0) }?.isFinding == true }
 
   /// The questions of the key window: the key mini-window's (`MiniWindowController.modals`), else the main window's.
   var keyWindowModals: ModalPresenter {

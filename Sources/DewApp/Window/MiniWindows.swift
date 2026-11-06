@@ -896,6 +896,16 @@ struct MiniWindowRootView: View {
           .frame(width: pageFrame.width, height: pageFrame.height)
           .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
           .offset(x: pageFrame.minX, y: pageFrame.minY)
+        // ⌘F: the find bar over the top of the page, as in a pane (it slides in from under the header).
+        ZStack(alignment: .top) {
+          if tab.liveState.isFinding && !fullscreen {
+            FindBarView(tab: tab, inMiniWindow: true).transition(.move(edge: .top))
+          }
+        }
+        .frame(width: pageFrame.width, height: pageFrame.height, alignment: .top)
+        .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+        .offset(x: pageFrame.minX, y: pageFrame.minY)
+        .animationWrapper(.easeInOut(duration: 0.2), value: tab.liveState.isFinding)
         // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
         // transition — the first click after answering would otherwise hit the fading scrim, see r6 notes).
         ZStack {

@@ -5,31 +5,45 @@ import SwiftUI
 /// Find-in-page bar. The shell places
 /// it above the page content and slides it in from the top; this view owns its own background (`tint`) and the
 /// right-aligned field/count/step/Done row. From macOS 26 the background is the frame's glass with that fill, the page's
-/// top blurring through it (2026-10-29).
+/// top blurring through it (2026-10-29). A mini-window and a Peek show it over the top of their page too.
 struct FindBarView: View {
-  let tab: BrowserTab
+  /// Whose find it is: a page's (in a pane or a mini-window), or a Peek's, whose page has no tab.
+  private let tab: BrowserTab?
+  private let peek: (any BrowserHandle)?
+  private let find: any FindInPageState
+  /// Under a mini-window's header or at the top of a Peek's card: on the frame's colour, not under a page's band.
+  private let onFrame: Bool
 
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @FocusState private var isFocused: Bool
   @State private var pendingFind: Task<Void, Never>?
 
-  private var browser: (any BrowserHandle)? { app.runtime.browser(for: tab) }
+  init(tab: BrowserTab, inMiniWindow: Bool = false) {
+    self.tab = tab; peek = nil; find = tab.liveState; onFrame = inMiniWindow
+  }
+
+  init(peek: any BrowserHandle, find: PeekFindState) {
+    tab = nil; self.peek = peek; self.find = find; onFrame = true
+  }
+
+  private var browser: (any BrowserHandle)? { peek ?? tab.flatMap { app.runtime.browser(for: $0) } }
 
   /// In Magic the bar is this page's: it sits under the toolbar band, so it takes the band's look. The palette's title
   /// bar is the focused pane's, and until the page's top is sampled (a few seconds) it has only the Mac's or the
   /// previous page's colours, while the band already has the page's `theme-color`.
-  private var followsBand: Bool { palette.setting == .magic && !palette.incognito }
+  private var followsBand: Bool { !onFrame && palette.setting == .magic && !palette.incognito }
 
   private var tint: PaneToolbarTint {
-    followsBand ? PaneToolbarTint(tab: tab, palette: palette) : PaneToolbarTint(color: palette.titleBar, colorScheme: palette.titleBarColorScheme)
+    if onFrame { return .frame(palette) }
+    return followsBand ? PaneToolbarTint(tab: tab, palette: palette) : PaneToolbarTint(color: palette.titleBar, colorScheme: palette.titleBarColorScheme)
   }
 
   private var queryBinding: Binding<String> {
     Binding(
-      get: { tab.liveState.findQuery },
+      get: { find.findQuery },
       set: { newValue in
-        tab.liveState.findQuery = newValue
+        find.findQuery = newValue
         scheduleFind()
       })
   }
@@ -40,7 +54,7 @@ struct FindBarView: View {
 
       HStack(alignment: .firstTextBaseline, spacing: 5) {
         // An empty field has nothing to count (the engine answers "no matches" for it).
-        if hasQuery, let label = FindInPageCopy.matchLabel(for: tab.liveState.findResult) {
+        if hasQuery, let label = FindInPageCopy.matchLabel(for: find.findResult) {
           Text(label)
             .font(.system(size: 10, weight: .light))
             .foregroundStyle(.secondary)
@@ -54,12 +68,12 @@ struct FindBarView: View {
           .onSubmit {
             guard hasQuery else { return }
             // Not searched yet (typed within the debounce, or the bar opened with a query): search now, from the top.
-            if pendingFind != nil || tab.liveState.findResult == nil { return findNow() }
+            if pendingFind != nil || find.findResult == nil { return findNow() }
             step(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
           }
           .accessibilityIdentifier("findBar.field")
 
-        if hasQuery, let result = tab.liveState.findResult {
+        if hasQuery, let result = find.findResult {
           let canStep = FindInPageCopy.canStep(result)
           HStack(spacing: 0) {
             Button { step(forward: false) } label: {
@@ -88,7 +102,7 @@ struct FindBarView: View {
         ContentNavigationButton(title: "Done", style: followsBand ? .cancelOn(tint.color) : .cancel, inModal: true, action: done)
           .frame(width: 60)
           .accessibilityIdentifier("findBar.done")
-          .e2eFrame("findBar.done.\(tab.id.uuidString)")
+          .e2eFrame("findBar.done.\(tab?.id.uuidString ?? "peek")")
       }
       .padding(.trailing, 10)
       .padding(.vertical, 10)
@@ -109,35 +123,37 @@ struct FindBarView: View {
       isFocused = true
       // Opened with a query (the Find pasteboard's, or this page's last search): its matches at once, so Return steps
       // through them. A page shown again with the bar still open keeps its place.
-      if hasQuery, tab.liveState.findResult == nil { findNow(writesPasteboard: false) }
+      if hasQuery, find.findResult == nil { findNow(writesPasteboard: false) }
     }
     // Opened by Find Previous: from the first match its search lands on, one back (the last).
-    .onChange(of: tab.liveState.findResult) { _, result in
-      guard tab.liveState.findOpensBackward, let result, result.isFinal else { return }
-      tab.liveState.findOpensBackward = false
+    .onChange(of: find.findResult) { _, result in
+      guard find.findOpensBackward, let result, result.isFinal else { return }
+      find.findOpensBackward = false
       if FindInPageCopy.canStep(result) { step(forward: false) }
     }
     // ⌘F with the bar already open (the keys in the page): back to the field. Only for this page's ⌘F: the pane shows
     // another page's bar in this view, and that page's count isn't a ⌘F (the field took the keys from the page).
-    .onChange(of: FocusRequest(tab: tab.id, count: tab.liveState.findFocusRequests)) { old, new in
-      if old.tab == new.tab { isFocused = true }
+    .onChange(of: FocusRequest(owner: ObjectIdentifier(find), count: find.findFocusRequests)) { old, new in
+      if old.owner == new.owner { isFocused = true }
     }
     .onDisappear {
       pendingFind?.cancel()
       pendingFind = nil
     }
     .accessibilityIdentifier("findBar")
+    .e2eFrame("findBar")
   }
 
-  private var hasQuery: Bool { !tab.liveState.findQuery.isEmpty }
+  private var hasQuery: Bool { !find.findQuery.isEmpty }
 
   private struct FocusRequest: Equatable {
-    let tab: UUID
+    /// Whose find: a page's or a Peek's.
+    let owner: ObjectIdentifier
     let count: Int
   }
 
   private func step(forward: Bool) {
-    browser?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
+    browser?.find(find.findQuery, forward: forward, matchCase: false, findNext: true)
   }
 
   /// Done, Esc: the search ends with the bar (a debounced one too, which ran after the bar had closed), its count goes
@@ -146,20 +162,20 @@ struct FindBarView: View {
     pendingFind?.cancel()
     pendingFind = nil
     browser?.stopFinding(clearSelection: true)
-    tab.liveState.findResult = nil
-    tab.liveState.findOpensBackward = false
-    tab.liveState.isFinding = false
+    find.findResult = nil
+    find.findOpensBackward = false
+    find.isFinding = false
   }
 
   /// 0.2 s cancellable debounce before re-running the search from the top.
   private func scheduleFind() {
     pendingFind?.cancel()
     // This page's: the pane can show another page's bar in this view before the search runs.
-    let tab = self.tab, query = self.tab.liveState.findQuery
+    let target = searchTarget, query = find.findQuery
     pendingFind = Task { @MainActor in
       do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
       pendingFind = nil
-      search(query, in: tab, writesPasteboard: true)
+      search(query, in: target, writesPasteboard: true)
     }
   }
 
@@ -167,26 +183,34 @@ struct FindBarView: View {
   private func findNow(writesPasteboard: Bool = true) {
     pendingFind?.cancel()
     pendingFind = nil
-    search(tab.liveState.findQuery, in: tab, writesPasteboard: writesPasteboard)
+    search(find.findQuery, in: searchTarget, writesPasteboard: writesPasteboard)
+  }
+
+  /// The bar's find and page as they are now, for a search that runs later.
+  private struct SearchTarget {
+    let find: any FindInPageState
+    let browser: (any BrowserHandle)?
+    let isPrivate: Bool
+  }
+
+  private var searchTarget: SearchTarget {
+    let isPrivate = tab.map { app.runtime.isPrivate($0) } ?? peek?.profile.isIncognito ?? false
+    return SearchTarget(find: find, browser: browser, isPrivate: isPrivate)
   }
 
   /// An empty field ends the search and its count, and leaves the Find pasteboard as it was.
-  private func search(_ query: String, in tab: BrowserTab, writesPasteboard: Bool) {
-    let browser = app.runtime.browser(for: tab)
+  private func search(_ query: String, in target: SearchTarget, writesPasteboard: Bool) {
     guard !query.isEmpty else {
-      browser?.stopFinding(clearSelection: true)
-      tab.liveState.findResult = nil
+      target.browser?.stopFinding(clearSelection: true)
+      target.find.findResult = nil
       return
     }
-    if writesPasteboard { writeFindPasteboard(query, from: tab) }
-    browser?.find(query, forward: true, matchCase: false, findNext: false)
-  }
-
-  /// The system-wide Find pasteboard (other apps' ⌘G, the next find here) gets the query, not from a private page.
-  private func writeFindPasteboard(_ query: String, from tab: BrowserTab) {
-    guard !app.runtime.isPrivate(tab) else { return }
-    let pasteboard = NSPasteboard(name: .find)
-    pasteboard.clearContents()
-    pasteboard.setString(query, forType: .string)
+    // The system-wide Find pasteboard (other apps' ⌘G, the next find here) gets the query, not from a private page.
+    if writesPasteboard, !target.isPrivate {
+      let pasteboard = NSPasteboard(name: .find)
+      pasteboard.clearContents()
+      pasteboard.setString(query, forType: .string)
+    }
+    target.browser?.find(query, forward: true, matchCase: false, findNext: false)
   }
 }

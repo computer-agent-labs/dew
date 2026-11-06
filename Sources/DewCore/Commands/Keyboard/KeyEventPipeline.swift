@@ -129,6 +129,10 @@ public final class KeyEventPipeline {
         env.modals.clickOut(keyboardShortcut: true)
         return consumed(event)
       }
+      // Esc in a Peek's find field closes the find bar (the field's own Esc), not the Peek.
+      if context.popupModalIsPeek, context.peekIsFinding, case .textField(isCommandBar: false, _) = snapshot.responder {
+        return .passThrough
+      }
       // Esc closes a Peek, but first leaves a field of its page being typed in (below).
       if context.popupModalIsPeek, let popupID = context.popupModalTabID, flags.isEmpty,
          !(snapshot.isWebContent && snapshot.editableFocused) {

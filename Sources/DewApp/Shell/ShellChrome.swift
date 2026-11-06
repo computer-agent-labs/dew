@@ -520,6 +520,17 @@ struct PeekModalContainer: View {
           .frame(width: eye.width, height: eye.height)
           .panelOverlay(showOverlay: true, cornerRadius: radius)
           .allowsHitTesting(false)
+        // ⌘F: the find bar over the top of the Peek's page, as over a page in a pane.
+        if let find = app.runtime.peekFind(for: handle) {
+          ZStack(alignment: .top) {
+            if find.isFinding {
+              FindBarView(peek: handle, find: find).transition(.move(edge: .top))
+            }
+          }
+          .frame(width: card.width, height: card.height, alignment: .top)
+          .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+          .animationWrapper(.easeInOut(duration: 0.2), value: find.isFinding)
+        }
       }
       .frame(width: card.width, height: card.height)
       .offset(x: card.minX, y: card.minY)

@@ -992,6 +992,39 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 0, "the page stays")
   }
 
+  /// ⌘F over a Peek opens its find bar once its page has passed on the key (as Find in page); not over another popup.
+  func testCommandFOverAPeekOpensItsFindBar() {
+    context.popupModalTabID = UUID()
+    context.popupModalIsPeek = true
+    let cmdF = down("f", .command)
+    XCTAssertEqual(pipeline.handleKeyDown(cmdF, snapshot: page), .passThrough, "the Peek's page has ⌘F first")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdF, snapshot: page))
+    XCTAssertTrue(context.log.contains("startFindInPeek"))
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("startFind(") }, "not the page under the Peek")
+
+    context.clearLog()
+    context.peekIsFinding = false
+    context.popupModalIsPeek = false
+    let again = down("f", .command)
+    _ = pipeline.handleKeyDown(again, snapshot: page)
+    _ = pipeline.handleUnconsumedKeyDown(again, snapshot: page)
+    XCTAssertFalse(context.log.contains("startFindInPeek"), "a sign-in popup has no find bar")
+  }
+
+  /// Esc in a Peek's find field closes the bar (the field's own Esc); with the bar closed, Esc closes the Peek.
+  func testEscapeInAPeeksFindFieldLeavesThePeek() {
+    context.popupModalTabID = UUID()
+    context.popupModalIsPeek = true
+    context.peekIsFinding = true
+    let findField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+    func esc() -> KeyEvent { event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}") }
+    XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: findField), .passThrough)
+    XCTAssertFalse(context.log.contains("handlePopup(close)"))
+    context.peekIsFinding = false
+    XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: appChrome), .consume)
+    XCTAssertTrue(context.log.contains("handlePopup(close)"))
+  }
+
   func testPopupModalUsesPopupMapping() {
     let popup = UUID()
     env.modals.present(.popup(tabID: popup))

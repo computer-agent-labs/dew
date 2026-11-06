@@ -247,7 +247,8 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.first, Shortcut(.rightArrow, .option))
     XCTAssertFalse(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)) ?? true, "⌘O is Traditional's")
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes a Peek")
-    XCTAssertEqual(store.popupMapping.count, 5)
+    XCTAssertEqual(store.popupMapping[.findInPeek], store.standardMapping[.findText], "⌘F finds in a Peek, as in a page")
+    XCTAssertEqual(store.popupMapping.count, 6)
   }
 
   func testTraditionalPopupMappingKeepsAPeekWithCommandO() {

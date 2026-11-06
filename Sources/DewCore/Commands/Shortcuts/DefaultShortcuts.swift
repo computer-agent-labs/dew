@@ -364,13 +364,14 @@ public enum DefaultShortcuts {
     yieldingLast(mode == .modern ? modern : traditional)
   }
 
-  /// Popup modal: only 4 commands, borrowing other commands' shortcuts. Keep as a page is a Peek's (⌥→, as Make
-  /// subpage; Traditional adds ⌘O, `peekShortcuts`).
+  /// Popup modal: only 5 commands, borrowing other commands' shortcuts. Keep as a page and find are a Peek's (⌥→, as
+  /// Make subpage, Traditional adds ⌘O, `peekShortcuts`; ⌘F, as Find in page).
   public static let popupBorrowing: [(CommandID, CommandID)] = [
     (.closePopup, .doneMainPage),
     (.sendPopupToSideView, .sendToSideView),
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
     (.keepPopupAsPage, .makeSubpage),
+    (.findInPeek, .findText),
   ]
 
   /// A Peek's keys of their own in the popup modal (2026-10-28): ⌘W closes it, as it closes a page (both

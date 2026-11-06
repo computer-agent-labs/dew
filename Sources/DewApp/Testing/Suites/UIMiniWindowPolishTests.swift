@@ -239,7 +239,8 @@ extension UISuites {
       mini.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
       let delegate = try ctx.unwrap(ctx.runner.appDelegate, "app delegate")
-      // A mini-window has no find bar: the menu's items search its page themselves.
+      // Find Next opens the mini-window's find bar, whose search lands on the first match; with the bar open, Find
+      // Previous steps back from it.
       delegate.findNext(nil)
       ctx.expect(miniTab.liveState.isFinding, "Find Next finds in the mini-window's page")
       ctx.expect(!mainTab.liveState.isFinding, "not in the main window's page")
@@ -247,7 +248,6 @@ extension UISuites {
         miniTab.liveState.findResult?.isFinal == true && miniTab.liveState.findResult?.matchCount == 3
       }
       let ordinal = miniTab.liveState.findResult?.activeMatchOrdinal ?? 0
-      miniTab.liveState.isFinding = false
       delegate.findPrevious(nil)
       ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Find Previous too")
       try await ctx.waitUntil("Find Previous stepped back in the mini page", timeout: 5) {

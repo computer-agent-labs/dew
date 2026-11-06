@@ -266,6 +266,8 @@ public extension CommandID {
   static let keepPopupAsPage: CommandID = "keepPopupAsPage"
   static let closePeek: CommandID = "closePeek"
   static let sendPopupToMiniWindow: CommandID = "sendPopupToMiniWindow"
+  /// Find in a Peek's page (⌘F, as Find in page; popup mapping only).
+  static let findInPeek: CommandID = "findInPeek"
 
   /// Commands that open the command bar: keys typed right after their shortcut are meant for its field.
   static let opensCommandBar: Set<CommandID> = [

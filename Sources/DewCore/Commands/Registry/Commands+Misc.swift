@@ -459,6 +459,11 @@ extension Commands {
         guard inv.context.popupModalIsPeek, let popupID = inv.context.popupModalTabID else { return }
         inv.context.handlePopup(popupID, action: .close)
       },
+      // The page has the key first, as Find in page: one with a find of its own (a doc, a sheet) keeps it.
+      CommandDefinition(.findInPeek, layerBehind: true) { inv in
+        guard inv.context.popupModalIsPeek else { return }
+        inv.context.startFindInPeek()
+      },
     ]
     return list
   }

@@ -915,6 +915,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)
+      // ⌘F in a mini-window and in a Peek (UIFindBarElsewhereTests.swift)
+      addFindBarElsewhereTests(s)
 
       // MARK: A page's sign-in and prompt() cards take the keys from the page (UIPromptFocusTests.swift)
       addPromptFocusTests(s)

@@ -125,6 +125,8 @@ public final class TabRuntime {
   private var unparentedPopups: Set<BrowserID> = []
   /// The popups that are Peeks (`opensInPeek`): a link shown over its page instead of in a page of its own.
   private var peeks: Set<BrowserID> = []
+  /// Each Peek's find in page (its page has no tab to hold it).
+  private var peekFinds: [BrowserID: PeekFindState] = [:]
   /// The modifier keys of the click that opened a link: the app's last mouse-down's (`LinkClickModifiers`), tests set
   /// them. ⌘⌥-click asks for a Peek; Chromium reads it as its "open in split view" (a new window to us, as ⇧-click).
   public var linkClickModifiers: @MainActor () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
@@ -596,7 +598,7 @@ public final class TabRuntime {
   public func closePopup(_ popup: any BrowserHandle) {
     lastActivatedHandle = nil
     let id = registeredID(of: popup)
-    peeks.remove(id)
+    forgetPeek(id, browser: popup)
     unparentedPopups.remove(id)
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
@@ -610,7 +612,7 @@ public final class TabRuntime {
   @discardableResult
   public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?, inParentsPane: Bool = false) -> BrowserTab? {
     let id = registeredID(of: popup)
-    peeks.remove(id)
+    forgetPeek(id, browser: popup)
     unparentedPopups.remove(id)
     guard let sourceID = popups.removeValue(forKey: id) else { return nil }
     popupHandles[id] = nil
@@ -634,6 +636,15 @@ public final class TabRuntime {
 
   /// `popup` is a Peek: a link shown over its page (a popup that closes with Undo and can be kept as a page).
   public func isPeek(_ popup: any BrowserHandle) -> Bool { peeks.contains(registeredID(of: popup)) }
+
+  /// The find in page of the Peek `popup` (nil once it isn't one).
+  public func peekFind(for popup: any BrowserHandle) -> PeekFindState? { peekFinds[registeredID(of: popup)] }
+
+  /// `id` is no longer a Peek: its find ends (a kept or sent-on page starts without the bar or its highlights).
+  private func forgetPeek(_ id: BrowserID, browser: any BrowserHandle) {
+    peeks.remove(id)
+    if peekFinds.removeValue(forKey: id)?.isFinding == true { browser.stopFinding(clearSelection: true) }
+  }
 
   /// A link the page of `browser` opens in a new page shows in Peek instead: a ⌘⌥-click on any page (Chromium 154 opens
   /// it in split view, `.newWindow` here, where it went before Peek; ⇧-click still does); a link an applet or a locked
@@ -682,6 +693,7 @@ public final class TabRuntime {
     popups[child.id] = source.id
     popupHandles[child.id] = child
     peeks.insert(child.id)
+    peekFinds[child.id] = PeekFindState()
     child.delegate = delegateProxy
     source.liveState.popupBrowserID = child.id
     host?.presentPopup(child, for: source)
@@ -1532,6 +1544,7 @@ public final class TabRuntime {
     leavingPages.remove(registered)
     peeks.remove(registered)
     unparentedPopups.remove(registered)
+    peekFinds[registered] = nil
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.forgetPopup(registered)
@@ -1840,7 +1853,11 @@ public final class TabRuntime {
   }
 
   fileprivate func findResult(_ browser: any BrowserHandle, _ result: FindResult) {
-    tab(for: browser)?.liveState.findResult = result
+    if let tab = tab(for: browser) {
+      tab.liveState.findResult = result
+    } else {
+      peekFinds[registeredID(of: browser)]?.findResult = result
+    }
   }
 
   /// A key the app didn't take goes to the page: typed into a focused field (characters, delete, return, paste or cut),

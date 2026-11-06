@@ -763,6 +763,23 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(source.liveState.popupBrowserID)
   }
 
+  /// A Peek's page has no tab: its find results go to the Peek's own find, which ends once it is kept as a page.
+  func testAPeeksFindResultsAreItsOwnUntilItIsKept() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    let find = try XCTUnwrap(runtime.peekFind(for: peek))
+    find.isFinding = true
+    peek.find("figma", forward: true, matchCase: false, findNext: false)
+    XCTAssertEqual(find.findResult?.activeMatchOrdinal, 1)
+    XCTAssertGreaterThan(find.findResult?.matchCount ?? 0, 0)
+    XCTAssertNil(source.liveState.findResult, "not the page under it")
+    let kept = try XCTUnwrap(runtime.keepPeek(peek))
+    XCTAssertNil(runtime.peekFind(for: peek))
+    XCTAssertFalse(kept.liveState.isFinding)
+  }
+
   func testAKeptPeekFromTheSplitScreensPageStaysInItsPane() async throws {
     let source = actions.createTab(in: ws, url: URL(string: "https://roadmap.test")!, switchToTab: true, displayInSideView: true)!
     runtime.ensureBrowser(for: source)
