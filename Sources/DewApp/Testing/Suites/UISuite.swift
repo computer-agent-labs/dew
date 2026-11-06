@@ -916,6 +916,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)
 
+      // MARK: A page's sign-in and prompt() cards take the keys from the page (UIPromptFocusTests.swift)
+      addPromptFocusTests(s)
+
       // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
       addErrorCardTests(s)
 
