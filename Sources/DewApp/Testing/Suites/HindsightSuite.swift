@@ -73,6 +73,80 @@ final class HindsightSuites: E2ESuiteProvider {
           let costs = hindsight.recentCosts.filter { $0.kept != nil }.map(\.milliseconds)
           ctx.log("hindsight keep: \(costs.map { Int($0) }) ms")
         }
+        s.test("hindsight: History finds a page by its words; Settings turns it on and off; the offer",
+               timeout: 90, requires: [.shellDriver, .foreground, .commandDriver]) { ctx in
+          let (_, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+          let hindsight = try ctx.unwrap(app.services.hindsight, "Hindsight")
+          ctx.onCleanup { await hindsight.turnOff() }
+
+          // 1. Off: a search History can't answer offers it.
+          env.modals.present(.lazySearch(LazySearchRequest(filter: .history)))
+          try await ctx.waitUntil("History open", timeout: 3) { app.commandSystem?.currentLazySearchModel?.filter == .history }
+          var model = try ctx.unwrap(app.commandSystem?.currentLazySearchModel, "History's model")
+          model.searchText = "quillfeather"
+          try await ctx.waitUntil("the offer row", timeout: 3) { model.flatOptions.first?.action == .setUpHindsight }
+          await ctx.sleep(0.3)
+          ctx.capture(w, "hindsight-history-offer")
+          env.modals.dismiss()
+
+          // 2. Settings › AI: the switch turns it on.
+          env.modals.present(.accountPreferences(.dewAgent))
+          let toggle = try await ctx.visibleControl("preferences.toggle.Hindsight", in: w, "Hindsight switch")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "hindsight-settings-off")
+          await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
+          try await ctx.waitUntil("on", timeout: 3) { hindsight.isOn }
+          await ctx.sleep(0.5)
+          ctx.capture(w, "hindsight-settings-on")
+          env.modals.dismiss()
+
+          // 2b. The rows for a key the Keychain won't give (with Try again) and a set-aside copy (its day in the name).
+          let folder = app.services.dataDirectory
+          let copy = folder.appendingPathComponent("hindsight-locked-2026-11-05.sqlite")
+          try Data(repeating: 0, count: 48_000).write(to: copy)
+          ctx.onCleanup { HindsightOpening.deleteLockedCopies(in: folder) }
+          hindsight.setKeyProblemForTests(.unreachable)
+          ctx.onCleanup { hindsight.setKeyProblemForTests(nil) }
+          env.modals.present(.accountPreferences(.dewAgent))
+          _ = try await ctx.visibleControl("preferences.hindsight.keyUnreachable", in: w, "Can't reach its key row")
+          _ = try await ctx.visibleControl("preferences.button.hindsight.retryKey", in: w, "Try again")
+          _ = try await ctx.visibleControl("preferences.hindsight.locked", in: w, "Locked pages row")
+          ctx.expect(E2EViewFrames.frame("preferences.button.hindsight.deleteLocked", in: w) != nil, "Delete… on the Locked pages row")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "hindsight-settings-key-and-locked")
+          env.modals.dismiss()
+          hindsight.setKeyProblemForTests(nil)
+
+          // 3. A kept page (kept straight into the store: the reading time is the other test's): History finds it by a word
+          // that's in its text, not its title.
+          let store = try ctx.unwrap(await hindsight.openedStore(), "store")
+          let url = URL(string: "https://notes.example/hydration")!
+          try await app.history.recordVisit(.init(url: url, title: "Kitchen notes", visitTime: Date().addingTimeInterval(-86_400)))
+          await app.historyIndex.reload(from: app.history)
+          try await store.keep(HindsightPage(url: url, title: "Kitchen notes",
+                                             text: "Sourdough hydration is the ratio of water to flour; quillfeather dough is wetter.",
+                                             capturedAt: Date().addingTimeInterval(-86_400)))
+          env.modals.present(.lazySearch(LazySearchRequest(filter: .history)))
+          try await ctx.waitUntil("History open", timeout: 3) { app.commandSystem?.currentLazySearchModel?.filter == .history }
+          model = try ctx.unwrap(app.commandSystem?.currentLazySearchModel, "History's model")
+          model.searchText = "quillfeather"
+          try await ctx.waitUntil("found by its words", timeout: 3) {
+            model.sections.contains { $0.title == LazySearchModel.keptSectionTitle && $0.options.first?.url == url }
+          }
+          await ctx.sleep(0.3)
+          ctx.capture(w, "hindsight-history-found")
+          env.modals.dismiss()
+
+          // 4. The one-time offer, as it shows after an hour (shown here at once, off again).
+          await hindsight.turnOff()
+          hindsight.resetOfferForTests()
+          hindsight.showOffer()
+          await ctx.sleep(0.6)
+          ctx.capture(w, "hindsight-offer")
+          app.activeApp.toasts.dismiss(id: HindsightService.offerToastID)
+        }
       },
       E2ESuite("hindsight-cost", explicitOnly: true) { s in
         s.test("public pages: what keeping each costs (CPU per capture, size per page and per day at a heavy user's pace)", timeout: 900,

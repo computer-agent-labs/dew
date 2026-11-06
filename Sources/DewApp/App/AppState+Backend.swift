@@ -59,6 +59,9 @@ extension AppState {
 
   func rewordPage(_ tabID: UUID?, prompt: String) { AppExtras.appChat?.reword(tabID, prompt: prompt, in: self) }
 
+  /// Hindsight, for History and Settings (`HindsightService`).
+  var hindsight: (any HindsightControlling)? { services.hindsight }
+
   // MARK: Account
 
   var activeDownloadCount: Int { downloads.activeEntries.count }

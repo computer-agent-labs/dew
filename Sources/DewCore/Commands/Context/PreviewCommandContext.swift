@@ -24,6 +24,8 @@ public final class PreviewCommandContext: CommandContext {
   }
   private var sortedHistory: [HistoryEntry] = []
   public var visits: [HistoryVisitEntry] = []
+  /// Hindsight, when a test gives it one (History's "In page text", Settings).
+  public var hindsight: (any HindsightControlling)?
   private var lastRemovedHistory: ([HistoryVisitEntry], @MainActor () -> Void)?
   public var activeExtensions: [ExtensionSummary] = []
   public var colorScheme: ColorSchemeSetting = .magic

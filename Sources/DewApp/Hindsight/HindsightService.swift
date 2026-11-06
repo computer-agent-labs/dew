@@ -7,7 +7,7 @@ import os
 /// the ones they read in `HindsightStore`, on this Mac. Off until the person turns it on; nothing of it runs while off
 /// beyond reading its settings at launch.
 @MainActor
-final class HindsightService {
+final class HindsightService: HindsightControlling {
   private let log = Logger(subsystem: "com.dewbrowser.macos", category: "hindsight")
 
   let preferences: HindsightPreferences
@@ -34,8 +34,11 @@ final class HindsightService {
   }
   private(set) var recentCosts: [Cost] = []
 
+  private let defaults: UserDefaults
+
   init(services: AppServices, defaults: UserDefaults, dataDirectory: URL, keyStore: any HindsightKeyStore) {
     self.services = services
+    self.defaults = defaults
     preferences = HindsightPreferences(defaults: defaults)
     self.keyStore = keyStore
     databaseURL = dataDirectory.appendingPathComponent(HindsightDatabase.fileName)
@@ -60,13 +63,69 @@ final class HindsightService {
   // MARK: On and off
 
   /// At launch: starts watching when Hindsight is on (the store is opening since `init`; the keep period runs once it's
-  /// open).
+  /// open); while it's off, counts toward the offer.
   func start() {
-    if isOn { startWatching() }
+    if isOn { startWatching() } else { startOfferClock() }
+  }
+
+  // MARK: The offer (after an hour of use, once)
+
+  /// Dew in front this long, summed over launches, before Hindsight is offered.
+  static let offerAfter: TimeInterval = 3600
+  static let offerUseKey = "hindsightOfferUse"
+  static let offeredKey = "hindsightOffered"
+  static let offerToastID = "hindsight-offer"
+  /// Where the offer shows (the front window's toasts), set by the app.
+  var postToast: ((Toast) -> Void)?
+  var dismissToast: ((Toast.ID) -> Void)?
+  private var offerTimer: Timer?
+
+  private func startOfferClock() {
+    guard offerTimer == nil, !defaults.bool(forKey: Self.offeredKey), !AppDelegate.isAutomatedRun else { return }
+    let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.countOfferUse(60) } }
+    timer.tolerance = 10
+    RunLoop.main.add(timer, forMode: .common)
+    offerTimer = timer
+  }
+
+  /// A minute in front counts toward the offer; at the hour it's shown, once.
+  func countOfferUse(_ seconds: TimeInterval) {
+    guard NSApp.isActive, !isOn else { return }
+    let used = defaults.double(forKey: Self.offerUseKey) + seconds
+    defaults.set(used, forKey: Self.offerUseKey)
+    guard used >= Self.offerAfter else { return }
+    offerTimer?.invalidate()
+    offerTimer = nil
+    showOffer()
+  }
+
+  /// The one-time card: what Hindsight does, Turn on or Not now. Either answer ends it for good; Settings › AI keeps
+  /// the switch.
+  func showOffer() {
+    guard !isOn, !defaults.bool(forKey: Self.offeredKey), services.preferences.enableNudges else { return }
+    defaults.set(true, forKey: Self.offeredKey)
+    let id = Self.offerToastID
+    postToast?(Toast(id: id, title: "Find pages by what they said",
+                     text: "Hindsight keeps the text of pages you read, on this Mac. Never private pages, passwords or mail.",
+                     icon: "text.magnifyingglass", sticky: true, showsDismissButton: true,
+                     action: .init(title: "Turn on", plain: true) { [weak self] in self?.turnOnFromOffer() },
+                     secondaryAction: .init(title: "Not now", plain: true) { [weak self] in self?.dismissToast?(id) }))
+  }
+
+  /// E2E: the offer as if never shown.
+  func resetOfferForTests() { defaults.removeObject(forKey: Self.offeredKey) }
+
+  private func turnOnFromOffer() {
+    turnOn()
+    postToast?(Toast(title: "Hindsight is on", text: "Search a page's words in History (⌘Y). Settings › AI has the rest.",
+                     icon: "text.magnifyingglass", iconColorRole: .success))
   }
 
   /// Turns Hindsight on: makes its key and file if needed, and starts watching.
   func turnOn() {
+    offerTimer?.invalidate()
+    offerTimer = nil
+    defaults.set(true, forKey: Self.offeredKey)
     preferences.settings.isOn = true
     openStore()
     startWatching()
@@ -99,11 +158,30 @@ final class HindsightService {
     prune()
   }
 
+  func setAlsoKeep(_ kind: HindsightCategory, _ keep: Bool) {
+    if keep { preferences.settings.alsoKeep.insert(kind) } else { preferences.settings.alsoKeep.remove(kind) }
+  }
+
+  /// Pages kept, and the bytes of the file (with its WAL) on disk.
+  func usage() async -> (pages: Int, bytes: Int) {
+    guard let store = await openedStore() else { return (0, 0) }
+    let pages = (try? await store.stats().pages) ?? 0
+    let bytes = HindsightDatabase.files(at: databaseURL).reduce(0) {
+      $0 + ((try? FileManager.default.attributesOfItem(atPath: $1.path)[.size] as? Int) ?? 0)
+    }
+    return (pages, bytes)
+  }
+
+  func search(_ text: String, limit: Int) async -> [HindsightHit] {
+    guard isOn, let store = await openedStore() else { return [] }
+    return (try? await store.search(HindsightSearch(text, limit: limit))) ?? []
+  }
+
   /// How many versions a keep period would delete now (Settings asks before a shorter one does).
   func wouldDelete(keepMonths: Int?) async -> Int {
     var settings = preferences.settings
     settings.keepMonths = keepMonths
-    guard let store, let cutoff = settings.cutoff(now: Date()) else { return 0 }
+    guard let store = await openedStore(), let cutoff = settings.cutoff(now: Date()) else { return 0 }
     return (try? await store.count(before: cutoff)) ?? 0
   }
 
@@ -191,6 +269,12 @@ final class HindsightService {
     }
   }
 
+  /// The E2E spec's view of the "Can't reach its key" row.
+  func setKeyProblemForTests(_ problem: HindsightKeyProblem?) {
+    status.keyProblem = problem
+    status.lockedCopies = lockedCopies()
+  }
+
   /// Settings' Try again: the Keychain may ask this time.
   func retryKey() { openStore(allowingUI: true) }
 
@@ -254,7 +338,11 @@ final class HindsightService {
     reading = HindsightReading()
   }
 
-  func stop() { stopWatching() }
+  func stop() {
+    stopWatching()
+    offerTimer?.invalidate()
+    offerTimer = nil
+  }
 
   /// A page moved to another address (`TabRuntime.onVisitRecorded`).
   func navigated(tabID: UUID) {

@@ -53,9 +53,11 @@ struct LazySearchHistoryRow: View {
           .font(.system(size: 13, weight: .regular))
           .foregroundColor(.primary)
           .layoutPriority(1)
-        Text(verbatim: highlighted ? address : option.subtitle ?? "")
+        // A page found by its words (Hindsight) shows the passage around them, highlighted or not: it's why it's here.
+        let passage = option.id.hasPrefix(LazySearchModel.keptRowIDPrefix)
+        Text(verbatim: highlighted && !passage ? address : option.subtitle ?? "")
           .lineLimit(1)
-          .truncationMode(highlighted ? .middle : .tail)
+          .truncationMode(highlighted && !passage ? .middle : .tail)
           .font(.system(size: 13, weight: .regular))
           .foregroundColor(.secondary)
           .frame(minWidth: highlighted ? 140 : 70, alignment: .leading)

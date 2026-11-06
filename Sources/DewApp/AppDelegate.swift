@@ -100,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Before the backend: history's link to Hindsight's store is set before live sync can bring a clear.
       services.hindsight = HindsightService(services: services, defaults: defaults, dataDirectory: options.dataDirectory,
                                             keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
+      services.hindsight?.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
+      services.hindsight?.dismissToast = { [weak app] id in app?.activeApp.toasts.dismiss(id: id) }
       installBackend(app: app, commands: commands)
       services.start()
       app.start()

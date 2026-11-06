@@ -23,6 +23,17 @@ public final class LazySearchModel {
   @ObservationIgnored private var visitInputs: [LazySearchRanking.HistoryVisitInput] = []
   @ObservationIgnored private var suggestionsTask: Task<Void, Never>?
   @ObservationIgnored private var omniboxTask: Task<Void, Never>?
+  /// History's search of what Hindsight kept (`requestKeptPages`).
+  @ObservationIgnored private var keptTask: Task<Void, Never>?
+  /// Pages Hindsight kept whose words match the search, for History's "In page text". The
+  /// last answer stays until the next one comes, so the section doesn't flicker while typing.
+  public private(set) var keptHits: [HindsightHit] = []
+  /// History's section of pages found by their words (Hindsight).
+  public static let keptSectionTitle = "In page text"
+  /// Its rows' ids start so: they show the passage around the words, highlighted or not.
+  public static let keptRowIDPrefix = "kept|"
+  /// Wait after a keystroke before searching what Hindsight kept.
+  @ObservationIgnored public var keptDebounce: TimeInterval = 0.12
   /// Builder runs (tests / perf).
   @ObservationIgnored public private(set) var computeCount = 0
 
@@ -102,6 +113,7 @@ public final class LazySearchModel {
     if filterValue == .history { loadVisits() }
     recompute()
     scheduleSuggestions()
+    requestKeptPages()
   }
 
   // MARK: - Inputs
@@ -118,6 +130,7 @@ public final class LazySearchModel {
       filterValue = newValue
       if newValue == .history { loadVisits() } else if isPickingHistory { cancelHistoryPicks() }
       recompute()
+      requestKeptPages()
     }
   }
 
@@ -136,6 +149,7 @@ public final class LazySearchModel {
     recompute()
     scheduleSuggestions()
     requestOmniboxSuggestions()
+    requestKeptPages()
   }
 
   public func setAutocompleteSuggestion(_ suggestion: String?) {
@@ -359,6 +373,10 @@ public final class LazySearchModel {
     }
 
     switch option.action {
+    case .setUpHindsight:
+      finish()
+      env.modals.present(.accountPreferences(.hindsightHost))
+
     case .historyVisit(let url):
       if opensInMiniWindow {
         ctx.openInMiniWindow(url)
@@ -759,6 +777,34 @@ public final class LazySearchModel {
       guard let suggestions = try? await client.suggestions(for: query), !Task.isCancelled else { return }
       guard let self, self.text == query else { return }
       self.searchSuggestions = suggestions
+    }
+  }
+
+  /// Whether Hindsight keeps page text (History searches it, or offers it when a search finds nothing).
+  public var keepsPageText: Bool { env.context.hindsight?.preferences.settings.isOn == true }
+  /// Whether this Dew has Hindsight at all (not previews).
+  public var hasHindsight: Bool { env.context.hindsight != nil }
+
+  /// History: what Hindsight kept that matches the search, a moment after the last keystroke.
+  private func requestKeptPages() {
+    keptTask?.cancel()
+    keptTask = nil
+    let query = text
+    guard filterValue == .history, !query.trimmingCharacters(in: .whitespaces).isEmpty, let hindsight = env.context.hindsight,
+          hindsight.preferences.settings.isOn else {
+      if !keptHits.isEmpty {
+        keptHits = []
+        recompute()
+      }
+      return
+    }
+    let delay = keptDebounce
+    keptTask = Task { [weak self] in
+      if delay > 0 { do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return } }
+      let hits = await hindsight.search(query, limit: 20)
+      guard !Task.isCancelled, let self, self.text == query, self.filterValue == .history, hits != self.keptHits else { return }
+      self.keptHits = hits
+      self.recompute()
     }
   }
 

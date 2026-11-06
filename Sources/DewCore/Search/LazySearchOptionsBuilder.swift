@@ -432,7 +432,7 @@ struct LazySearchOptionsBuilder {
     model.setHistoryAllFound(allFound)
     let visits = model.visitList
     model.setFoldedHistoryURLs(Dictionary(folded.map { (visits[$0.key].url, $0.value) }, uniquingKeysWith: +))
-    return groups.map { day, inputs in
+    var sections = groups.map { day, inputs in
       let title = RelativeTime.historyDay(day)
       return section(title, inputs.map { input in
         let visit = visits[input.payload]
@@ -444,7 +444,25 @@ struct LazySearchOptionsBuilder {
           style: .history, rightText: RelativeTime.historyTime(visit.visitDate))
       })
     }
+    guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return sections }
+    if model.keepsPageText {
+      // Hindsight: pages whose words match, under the ones found by title or address (once each).
+      let shown = Set(groups.flatMap { $0.1.map { visits[$0.payload].url } })
+      let rows = model.keptHits.filter { !shown.contains($0.url) }.map { hit in
+        let site = Self.historySite(hit.url)
+        return LazySearchOption(id: LazySearchModel.keptRowIDPrefix + hit.url.absoluteString, action: .historyVisit(url: hit.url), title: hit.title.isEmpty ? site : hit.title,
+                                subtitle: hit.snippet.isEmpty ? site : hit.snippet, icon: Self.pageIcon(favicon: nil, page: hit.url),
+                                url: hit.url, style: .history, rightText: RelativeTime.full(hit.capturedAt))
+      }
+      if !rows.isEmpty { sections.append(section(LazySearchModel.keptSectionTitle, rows)) }
+    } else if groups.isEmpty, model.hasHindsight {
+      sections.append(section("", [LazySearchOption(
+        id: "hindsight|setUp", action: .setUpHindsight, title: "Search page text",
+        subtitle: "Hindsight finds pages you've read by what they said. Turn it on in Settings.", icon: .symbol("text.magnifyingglass"))]))
+    }
+    return sections
   }
+
 
   /// The site after a History row's title: the host without "www." (a file's name for a file).
   static func historySite(_ url: URL) -> String {

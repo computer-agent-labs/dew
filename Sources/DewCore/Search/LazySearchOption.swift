@@ -18,6 +18,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case reword(prompt: String, inSide: Bool)
   /// `chrome.omnibox` suggestion of an extension.
   case omnibox(extensionID: String, name: String, text: String)
+  /// History's row when a search finds nothing and Hindsight is off: Settings, where it's turned on.
+  case setUpHindsight
 
   /// Action text on the highlighted row.
   public var verb: String {
@@ -34,6 +36,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .command, .reword: return "Run"
     case .optionFilter: return "Filter"
     case .omnibox(_, let name, _): return name
+    case .setUpHindsight: return "Set up"
     }
   }
 
@@ -52,6 +55,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .optionFilter: return "optionFilter"
     case .reword: return "command"
     case .omnibox: return "omnibox"
+    case .setUpHindsight: return "setUpHindsight"
     }
   }
 }
@@ -114,7 +118,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
-    case .workspace, .applet, .folder: return []
+    case .workspace, .applet, .folder, .setUpHindsight: return []
     case .command, .reword: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }

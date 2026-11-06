@@ -268,6 +268,9 @@ public protocol CommandContext: AnyObject {
   func rewordPage(_ tabID: UUID?, prompt: String)
   /// `chrome.omnibox.onInputChanged` of an extension (typed after "{keyword} " in Lazy Search).
   func omniboxSuggestions(extensionID: String, text: String) async -> OmniboxResult
+  /// Hindsight: History searches what it kept, Settings turns it on and off. Nil where there's
+  /// none (previews, tests without it).
+  var hindsight: (any HindsightControlling)? { get }
   /// `chrome.omnibox.onInputEntered` (`currentTab` = Replace, else a new foreground tab; `inSide` = split screen).
   func omniboxInputEntered(extensionID: String, text: String, currentTab: Bool, inSide: Bool)
   /// Features that need the Dew backend (account, sync, sharing, upgrade…).
@@ -404,6 +407,7 @@ public extension CommandContext {
   }
   func rewordPage(_ tabID: UUID?, prompt: String) { performAIAction(.reword, tabID: tabID) }
   func omniboxSuggestions(extensionID: String, text: String) async -> OmniboxResult { OmniboxResult() }
+  var hindsight: (any HindsightControlling)? { nil }
   func omniboxInputEntered(extensionID: String, text: String, currentTab: Bool, inSide: Bool) {}
   func performBackendAction(_ action: BackendAction) {
     showToast(ToastRequest(title: "Not available yet", subtitle: "This feature needs the Dew backend.", icon: "icloud.slash", sentiment: .negative))
