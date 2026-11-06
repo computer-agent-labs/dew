@@ -97,7 +97,7 @@ struct DewTarget: Sendable {
   // MARK: Starting Dew
 
   func launch(foreground: Bool) throws {
-    guard let appURL else { throw Failure("couldn't find Dew.app; pass --app /path/to/Dew.app") }
+    guard let appURL else { throw Failure("couldn't find Dew.app; pass --app /path/to/Dew.app", code: 3) }
     var arguments = ["open"]
     if !foreground { arguments.append("-g") }
     if !usesDefaultProfile { arguments.append("-n") }
@@ -112,9 +112,9 @@ struct DewTarget: Sendable {
     process.arguments = arguments
     // `dew mcp` speaks on stdout: nothing else may write there.
     process.standardOutput = FileHandle.standardError
-    do { try process.run() } catch { throw Failure("couldn't start Dew: \(error.localizedDescription)") }
+    do { try process.run() } catch { throw Failure("couldn't start Dew: \(error.localizedDescription)", code: 3) }
     process.waitUntilExit()
-    guard process.terminationStatus == 0 else { throw Failure("couldn't start Dew (open exited \(process.terminationStatus))") }
+    guard process.terminationStatus == 0 else { throw Failure("couldn't start Dew (open exited \(process.terminationStatus))", code: 3) }
   }
 
   /// The profile's saved switch says no: there's no use starting Dew or waiting for it. Read, not asked of the app, so
