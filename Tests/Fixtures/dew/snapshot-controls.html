@@ -1,0 +1,125 @@
+<!doctype html>
+<html data-fixture="dew.snapshot-controls">
+<head>
+<meta charset="utf-8">
+<title>Dew snapshot controls</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+/* Controls `dew snapshot` once left out or misnamed. The radios and checkboxes the page draws itself are the ways real
+   sites hide their inputs: GOV.UK's design system (govuk-frontend, MIT), TodoMVC's toggles (MIT), Bootstrap's
+   .btn-check, a screen-reader-only input, display:none and off the page. */
+section { margin: 8px 0; padding: 4px; }
+.govuk-radios__item { position: relative; min-height: 40px; margin-bottom: 10px; padding-left: 40px; }
+.govuk-radios__input { position: absolute; z-index: 1; top: -2px; left: -2px; width: 44px; height: 44px; margin: 0; opacity: 0; cursor: pointer; }
+.govuk-radios__label { display: inline-block; padding: 8px 15px 5px; cursor: pointer; }
+.govuk-radios__label::before { content: ""; box-sizing: border-box; position: absolute; top: 0; left: 0; width: 40px; height: 40px; border: 2px solid; border-radius: 50%; }
+.govuk-radios__label::after { content: ""; position: absolute; top: 10px; left: 10px; border: 10px solid; border-radius: 50%; opacity: 0; }
+.govuk-radios__input:checked + .govuk-radios__label::after { opacity: 1; }
+.todo-list { margin: 0; padding: 0; width: 400px; }
+.todo-list li { position: relative; font-size: 20px; border-bottom: 1px solid #ededed; list-style: none; }
+.todo-list li .toggle { text-align: center; width: 40px; height: auto; position: absolute; top: 0; bottom: 0; margin: auto 0; border: none; appearance: none; opacity: 0; }
+.todo-list li .toggle + label { background: linear-gradient(#ccc, #ccc) no-repeat 10px center / 20px 20px; }
+.todo-list li .toggle:checked + label { background-image: linear-gradient(#5dc2af, #5dc2af); }
+.todo-list li label { display: block; padding: 12px 12px 12px 50px; line-height: 1.2; }
+.btn-check { position: absolute; clip: rect(0, 0, 0, 0); pointer-events: none; }
+.btn { display: inline-block; padding: 6px 12px; border: 1px solid #555; cursor: pointer; }
+.btn-check:checked + .btn { background: #333; color: #fff; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
+.box::before { content: "☐ "; }
+</style>
+</head>
+<body>
+<main>
+<h1>Snapshot controls</h1>
+
+<section aria-label="GOV.UK radios">
+<p>Do you work irregular hours?</p>
+<div class="govuk-radios">
+<div class="govuk-radios__item"><input class="govuk-radios__input" id="irregular-yes" name="irregular" type="radio" value="yes"><label class="govuk-radios__label" for="irregular-yes">Yes</label></div>
+<div class="govuk-radios__item"><input class="govuk-radios__input" id="irregular-no" name="irregular" type="radio" value="no"><label class="govuk-radios__label" for="irregular-no">No</label></div>
+</div>
+</section>
+
+<section aria-label="TodoMVC">
+<ul class="todo-list">
+<li><div class="view"><input class="toggle" id="todo-milk" type="checkbox"><label>Buy milk</label></div></li>
+<li><div class="view"><input class="toggle" id="todo-dog" type="checkbox"><label>Walk the dog</label></div></li>
+<li><div class="view"><input class="toggle" id="todo-mum" type="checkbox" aria-describedby="mum-hint"><label>Call mum</label></div></li>
+</ul>
+<span id="mum-hint" hidden>Due today</span>
+</section>
+
+<section aria-label="Hidden inputs, labels shown">
+<input type="checkbox" class="btn-check" id="bold"><label class="btn" for="bold">Bold</label>
+<label class="box"><input type="checkbox" class="sr" id="dark" role="switch"> Dark mode</label>
+<input type="checkbox" id="menu" style="display:none"><label class="box" for="menu">Show menu</label>
+<input type="radio" name="size" id="size-m" style="position:absolute;left:-9999px"><label class="box" for="size-m">Medium</label>
+<input type="checkbox" class="sr" id="terms"><label class="box" for="terms">I agree to the <a id="terms-link" href="#terms">terms</a></label>
+<input type="checkbox" class="sr" id="two"><label for="two" style="display:none">First hidden</label><label class="box" for="two">Second shown</label>
+<input type="checkbox" id="by-selector" style="display:none"><label class="box" for="by-selector">Picked by selector</label>
+</section>
+
+<section aria-label="Hidden by a box around them, labels shown">
+<label class="box"><span style="display:none"><input type="checkbox" id="boxed"></span>Kept words</label>
+<span class="sr"><input type="checkbox" id="wrapped-sr"></span><label class="box" for="wrapped-sr">Wrapped for screen readers</label>
+<label class="box" for="wrapped-off">Wrapped off the page</label><span style="position:absolute;left:-9999px"><input type="checkbox" id="wrapped-off"></span>
+<label class="box" for="wrapped-sr-after">Screen readers, after</label><span class="sr"><input type="checkbox" id="wrapped-sr-after"></span>
+</section>
+
+<section aria-label="Hidden along with their labels">
+<input type="checkbox" id="ghost" style="opacity:0"><label for="ghost" style="display:none">Ghost option</label>
+<input type="checkbox" class="sr" id="phantom"><label class="sr" for="phantom">Phantom option</label>
+<div style="opacity:0"><input type="checkbox" class="sr" id="faded"><label for="faded">Faded option</label></div>
+<input type="checkbox" class="sr" id="linky"><label for="linky"><a href="#linked">Accept the conditions</a></label>
+</section>
+
+<section aria-label="Labels of controls the page hides">
+<label class="btn" id="upload-label" for="upload">Upload a photo</label><input type="file" id="upload" style="display:none">
+<label id="country-label" for="country">Country</label><select id="country" style="display:none"><option>Austria</option><option>Brazil</option></select>
+<div class="btn" role="combobox" aria-expanded="false" tabindex="0">Choose a country</div>
+</section>
+
+<section aria-label="Not to be ticked or misnamed">
+<input type="checkbox" id="honey" name="leave-this-unchecked" style="opacity:0;width:20px;height:20px">
+<input id="pin" aria-describedby="pin-hint"><span id="pin-hint">Must be 8 characters</span>
+</section>
+
+<section aria-label="Lists in labels">
+<label>Grind <select id="grind"><option>Whole bean</option><option selected>Espresso</option><option>Filter</option></select></label>
+<label><input type="checkbox" id="remind"> Remind me <select id="days"><option>1</option><option selected>2</option></select> days before</label>
+<product-card></product-card>
+</section>
+
+<section aria-label="Icons">
+<button id="i-close" title="Close">✕</button>
+<button id="i-delete" data-bs-original-title="Delete"><svg width="16" height="16"><rect width="16" height="16"/></svg></button>
+<button id="i-share" aria-describedby="tip-share"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></button>
+<div role="tooltip" id="tip-share" hidden>Share this page</div>
+<button id="i-archive"><span title="Archive"><svg width="16" height="16"><rect width="16" height="8"/></svg></span></button>
+<button id="i-settings"><svg width="16" height="16"><title>Settings</title><rect width="16" height="16"/></svg></button>
+<button id="i-pin"><svg width="16" height="16"><rect width="8" height="16"/></svg></button><span role="tooltip" style="display:none">Pin</span>
+<button id="i-mystery" class="icon-trash"><svg width="16" height="16"><rect width="4" height="16"/></svg></button>
+</section>
+<section aria-label="Labels before drawn boxes">
+<p><label for="v1">Plain label before visible box</label> <input type="checkbox" id="v1"></p>
+<p style="position:relative"><label for="v2">Label before covered box</label> <input type="checkbox" id="v2"><span style="position:absolute;left:0;right:0;top:0;bottom:0"></span></p>
+<p><label for="v3">Label at the fold</label></p>
+<p><a id="zero" href="#zero-hit" style="position:relative"><svg style="position:absolute" width="20" height="20"><rect width="20" height="20"/></svg></a>&nbsp;</p>
+<span id="contents-only" style="display:contents"><button type="button">Inside contents</button></span>
+</section>
+</main>
+<div style="height:1200px"></div>
+<p><input type="checkbox" id="v3"></p>
+<p><label for="v4">Offscreen label before box</label> <input type="checkbox" id="v4"></p>
+<script>
+customElements.define('product-card', class extends HTMLElement {
+  connectedCallback() {
+    this.attachShadow({ mode: 'open' }).innerHTML = '<label>Roast <select><option>Light</option><option>Dark</option></select></label>';
+  }
+});
+F.ready();
+</script>
+</body>
+</html>

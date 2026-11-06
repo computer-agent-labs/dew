@@ -698,6 +698,134 @@ extension UISuites {
       ctx.expectEqual(await dew("js", "document.title", "--tab", id).json as? String, "Slow settle", "on the page it led to")
     }
 
+    s.test("dew cli: snapshot lists the checkboxes and radios a page draws itself, names lists by their labels and icons by their tooltips, and clicks on those refs toggle them",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew snapshot controls")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/snapshot-controls.html").absoluteString, "--wait", "--timeout", "15")
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      try await ctx.waitUntil("the page is ready", timeout: 10) { await dew("js", "window.__ready === true", "--tab", id).json as? Bool == true }
+
+      let first = await dew("snapshot", "--tab", id)
+      try ctx.require(first.status == 0, "dew snapshot", first.stderr)
+      let items = (first.json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      let controls = items.filter { $0["kind"] as? String == "control" }
+      func control(_ name: String) -> [String: Any]? { controls.first { $0["name"] as? String == name } }
+      @MainActor func ref(_ name: String) throws -> Int { try ctx.unwrap(control(name)?["ref"] as? Int, "a ref for \(name)") }
+
+      // Inputs hidden under what the page draws (GOV.UK, TodoMVC), clipped, 1px, display:none or off the page, with a
+      // label that shows: listed, by role and label, and their label's text isn't said again after them.
+      let drawn: [(name: String, role: String, element: String)] = [
+        ("Yes", "radio", "irregular-yes"), ("No", "radio", "irregular-no"), ("Buy milk", "checkbox", "todo-milk"),
+        ("Walk the dog", "checkbox", "todo-dog"), ("Bold", "checkbox", "bold"), ("Dark mode", "switch", "dark"),
+        ("Show menu", "checkbox", "menu"), ("Medium", "radio", "size-m"), ("I agree to the terms", "checkbox", "terms"),
+        // A describedby hint doesn't name it before the label next to it; a hidden label's words aren't in its name.
+        ("Call mum", "checkbox", "todo-mum"), ("Second shown", "checkbox", "two"),
+        // Hidden by a box around it (display:none, screen-reader only, off the page), a label of it shown.
+        ("Kept words", "checkbox", "boxed"), ("Wrapped for screen readers", "checkbox", "wrapped-sr"), ("Wrapped off the page", "checkbox", "wrapped-off"),
+        ("Screen readers, after", "checkbox", "wrapped-sr-after"),
+      ]
+      for c in drawn { ctx.expectEqual(control(c.name)?["role"] as? String, c.role, "\(c.name) is listed as a \(c.role)") }
+      let repeated = items.filter { $0["kind"] as? String == "text" && ["Yes", "Buy milk", "Bold", "Dark mode", "Second shown", "Kept words",
+                                                                         "Wrapped off the page", "Screen readers, after"].contains($0["name"] as? String ?? "") }
+      ctx.expect(repeated.isEmpty, "a label that says its control's name isn't a line of its own too", "\(repeated)")
+      // Hidden along with their labels (a label display:none or screen-reader only, a transparent box around both): not.
+      let ghosts = items.filter { item in ["Ghost", "Phantom", "Faded"].contains { (item["name"] as? String ?? "").contains($0) } }
+      ctx.expect(ghosts.isEmpty, "inputs hidden with their labels are left out", "\(ghosts)")
+      // Nothing twice, on screen or with --all (a checkbox after its label, listed there because it's covered or off
+      // screen, isn't listed again at its own place).
+      let allItems = ((await dew("snapshot", "--all", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      for (what, list) in [("the snapshot", items), ("--all", allItems)] {
+        let refs = list.compactMap { $0["ref"] as? Int }
+        ctx.expectEqual(refs.count, Set(refs).count, "every ref in \(what) is listed once")
+      }
+      for name in ["Plain label before visible box", "Label before covered box", "Label at the fold", "Offscreen label before box"] {
+        ctx.expectEqual(allItems.filter { $0["kind"] as? String == "control" && $0["name"] as? String == name }.count, 1, "--all lists \(name) once")
+      }
+      // The viewport snapshot is the one --diff compares with below, as before the --all one.
+      _ = await dew("snapshot", "--tab", id)
+      // One hidden by a box around it after its label is listed at its label, in order, not at the end.
+      let order = controls.compactMap { $0["name"] as? String }
+      let wrapped = ["Wrapped for screen readers", "Wrapped off the page", "Screen readers, after"].map { order.firstIndex(of: $0) ?? -1 }
+      ctx.expect(wrapped[0] >= 0 && wrapped[1] == wrapped[0] + 1 && wrapped[2] == wrapped[1] + 1, "inputs after their labels are listed in place", "\(order)")
+      // A label that's all link takes no click for its box; a transparent box nothing names may be a trap for bots; a
+      // field's hint isn't its name.
+      ctx.expect(control("Accept the conditions")?["role"] as? String == "link", "a label that's all link lists only the link", "\(controls)")
+      ctx.expect(!controls.contains { ["checkbox", "radio"].contains($0["role"] as? String ?? "") && ($0["name"] as? String ?? "").isEmpty },
+                 "no unnamed checkbox: the unlabelled transparent one is left out", "\(controls)")
+      ctx.expect(!controls.contains { ($0["name"] as? String ?? "").contains("Must be 8") || ($0["name"] as? String ?? "") == "Due today" },
+                 "hints don't name fields", "\(controls)")
+
+      // A list inside its label is named by the label's own words and says its pick as its value; a control named by a
+      // label with a list in it hears the list's pick, not every option. Into an open shadow root too.
+      ctx.expect(control("Grind")?["role"] as? String == "combobox" && control("Grind")?["value"] as? String == "Espresso", "the list is named Grind", "\(controls)")
+      ctx.expect(control("Roast")?["role"] as? String == "combobox", "and the one in a shadow root Roast", "\(controls)")
+      ctx.expectEqual(control("Remind me 2 days before")?["role"] as? String, "checkbox", "the checkbox's label says the list's pick")
+      ctx.expect(!controls.contains { ($0["name"] as? String ?? "").contains("Whole bean") }, "no name has a list's options", "\(controls)")
+
+      // Icons with no text: their tooltip (a tooltip script's attribute, aria-describedby, a title inside, an SVG title,
+      // a tooltip right after); one with nothing but a class name stays unnamed.
+      for name in ["Delete", "Share this page", "Archive", "Settings", "Pin"] { ctx.expectEqual(control(name)?["role"] as? String, "button", "the \(name) icon is named") }
+      ctx.expectEqual(controls.filter { $0["role"] as? String == "button" && ($0["name"] as? String ?? "").isEmpty }.count, 1, "the icon named only by its class has no name")
+
+      // The same refs from dew elements.
+      let listed = ((await dew("elements", "--tab", id)).json as? [String: Any])?["elements"] as? [[String: Any]] ?? []
+      for name in ["Yes", "Walk the dog", "Bold", "Show menu"] {
+        let n = try ref(name)
+        ctx.expectEqual(listed.first { $0["name"] as? String == name }?["ref"] as? Int, n, "dew elements lists \(name) by the same ref")
+      }
+
+      // A click on each ref lands where it toggles: the input itself or its label, never the link in it.
+      for c in drawn {
+        let n = try ref(c.name)
+        let clicked = await dew("click", "@\(n)", "--tab", id)
+        ctx.expect(clicked.status == 0, "dew click \(c.name)", clicked.stderr)
+        ctx.expectEqual(await dew("js", "document.getElementById('\(c.element)').checked", "--tab", id).json as? Bool, true, "\(c.name) is checked")
+      }
+      ctx.expectEqual(await dew("js", "location.hash", "--tab", id).json as? String, "", "the terms link in a label wasn't followed")
+      // A CSS selector and text= reach them the same way: a display:none input is clicked at its label, not the page's corner.
+      ctx.expectEqual(await dew("click", "#by-selector", "--tab", id).status, 0, "dew click on a hidden input's selector")
+      ctx.expectEqual(await dew("js", "document.getElementById('by-selector').checked", "--tab", id).json as? Bool, true, "it's checked")
+      ctx.expectEqual(await dew("click", "text=Remind me 2 days before", "--tab", id).status, 0, "dew click text= with a list in the label")
+      ctx.expectEqual(await dew("js", "document.getElementById('remind').checked", "--tab", id).json as? Bool, true, "the checkbox it names is checked")
+      ctx.expectEqual(await dew("js", "document.getElementById('honey').checked", "--tab", id).json as? Bool, false, "and the trap box is untouched")
+      // text= on the label of a control the page hides (a file input, a list behind its own picker) clicks the label, not
+      // the page's corner; a selector for an input hidden with its label is refused.
+      _ = await dew("js", "window.__labelClicks = []; for (const l of ['upload-label', 'country-label']) document.getElementById(l).addEventListener('click', e => { e.preventDefault(); __labelClicks.push(l) }); 1", "--tab", id)
+      let path = await dew("js", "location.pathname", "--tab", id).json as? String
+      ctx.expectEqual(await dew("click", "text=Upload a photo", "--tab", id).status, 0, "dew click text= on a hidden file input's label")
+      ctx.expectEqual(await dew("click", "text=Country", "--tab", id).status, 0, "dew click text= on a hidden list's label")
+      ctx.expectEqual(await dew("js", "__labelClicks.join(',')", "--tab", id).json as? String, "upload-label,country-label", "both labels were clicked")
+      ctx.expectEqual(await dew("js", "location.pathname", "--tab", id).json as? String, path, "and nothing at the page's corner was")
+      // A link with no box of its own, its picture positioned out of it, is still clicked; a display:contents box isn't.
+      ctx.expectEqual(await dew("click", "#zero", "--tab", id).status, 0, "dew click on a link whose picture is positioned out of it")
+      ctx.expectEqual(await dew("js", "location.hash", "--tab", id).json as? String, "#zero-hit", "and it was followed")
+      let contents = await dew("click", "#contents-only", "--tab", id)
+      ctx.expect(contents.status == 1 && contents.stderr.contains("is hidden"), "a display:contents box is refused", contents.stderr)
+      let ghost = await dew("click", "#ghost", "--tab", id)
+      ctx.expect(ghost.status == 1 && ghost.stderr.contains("is hidden"), "a selector for an input hidden with its label is refused", ghost.stderr)
+      ctx.expectEqual(await dew("js", "document.getElementById('ghost').checked", "--tab", id).json as? Bool, false, "and it's untouched")
+      // The clicks above scrolled the page to what they clicked: back to where the last snapshot was.
+      _ = await dew("js", "scrollTo(0, 0); 1", "--tab", id)
+      let diff = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
+      let changed = diff?["changed"] as? [[String: Any]] ?? [], bold = try ref("Bold")
+      ctx.expect(changed.contains { $0["ref"] as? Int == bold && (($0["to"] as? [String: Any])?["states"] as? [String])?.contains("checked") == true },
+                 "the diff has the box checked", "\(diff ?? [:])")
+
+      // Its label hidden too now: nothing shows of it, so it's refused, and it's gone from the next snapshot.
+      let menu = try ref("Show menu")
+      _ = await dew("js", "document.querySelector('label[for=menu]').style.display = 'none'; 1", "--tab", id)
+      let hidden = await dew("click", "@\(menu)", "--tab", id)
+      ctx.expect(hidden.status == 1 && hidden.stderr.contains("hidden now"), "a ref whose label went is refused", hidden.stderr)
+      let after = ((await dew("snapshot", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      ctx.expect(!after.contains { $0["name"] as? String == "Show menu" }, "and it's left out")
+    }
+
     s.test("dew cli: refs stay their document's across the back-forward cache",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()

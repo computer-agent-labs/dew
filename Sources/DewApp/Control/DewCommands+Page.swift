@@ -57,10 +57,21 @@ extension DewCommands {
       const out = [], chosen = new Set(), active = deepActive();
       for (const el of document.querySelectorAll(selector)) {
         if (el.tagName === 'INPUT' && el.type === 'hidden') continue;
-        const r = el.getBoundingClientRect();
-        if (r.width < 2 || r.height < 2) continue;
+        let r = el.getBoundingClientRect();
         const style = getComputedStyle(el);
-        if (style.visibility === 'hidden' || style.display === 'none' || parseFloat(style.opacity) === 0) continue;
+        if (checkable(el) && unseen(el, style, r)) {
+          // A checkbox or radio the page draws itself, or hidden by a box around it: where a click on it lands, the input
+          // or a label of it (`standIns`), as the snapshot finds it (a hit test where it's on screen).
+          const onScreen = t => { const b = t.getBoundingClientRect(); return b.bottom > 0 && b.right > 0 && b.top < innerHeight && b.left < innerWidth; };
+          const stands = standIns(el);
+          const shown = stands.find(t => onScreen(t) && plainLabel(t, el) && outsideNoModal(t))
+            || stands.find(t => onScreen(t) ? hitPoint(el, t, 0, 0, viewportClip()).x !== undefined : all);
+          if (!shown) continue;
+          r = shown.getBoundingClientRect();
+        } else {
+          if (r.width < 2 || r.height < 2) continue;
+          if (style.visibility === 'hidden' || style.display === 'none' || parseFloat(style.opacity) === 0) continue;
+        }
         const onScreen = r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
         if (!all && !onScreen) continue;
         if (!['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(el.tagName)) {
@@ -284,21 +295,38 @@ extension DewCommands {
     let find = Self.finder(for: target)
     let script = """
       (() => {
-        const el = \(find);
-        if (!el) return null;
-        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-        const r = el.getBoundingClientRect();
+        const found = \(find);
+        if (!found) return null;
         \(Self.pageHelpers)
+        // A label is clicked as its control is when that's a checkbox or radio, or drawn: its middle may be another
+        // control it holds (a list in "Remind me [2] days before"). A hidden one's label is the label (a file input or a
+        // list a page draws its own picker over: the label is what opens it).
+        const drawnBox = e => { const b = e.getBoundingClientRect(); return sized(b) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true })); };
+        const ctl = found.tagName === 'LABEL' ? found.control : null;
+        const el = ctl && (checkable(ctl) || drawnBox(ctl)) ? ctl : found;
+        // A checkbox or radio the page draws itself, or hidden by a box around it, is clicked where it shows: the input
+        // or a label of it (`standIns`), as a click on its ref is; with nothing of it shown, nothing is.
+        const hiddenCheckable = checkable(el) && unseen(el, styleOf(el), el.getBoundingClientRect());
+        const target = hiddenCheckable ? standIns(el)[0] : el;
+        if (!target) return { hidden: true };
+        target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        const r = target.getBoundingClientRect();
+        // No box (display:none, display:contents): its middle is the page's corner, and a click there would click
+        // whatever is. A link with no box of its own whose picture is positioned out of it still takes the click there.
+        if (!sized(r) && !landsOn(deepHit(r.left + r.width / 2, r.top + r.height / 2), target)) return { hidden: true };
+        const at = target === el && !checkable(el) ? {} : hitPoint(el, target, 0, 0, viewportClip());
         // Never what a field holds or what's drawn masked: it may be a secret (a password, a PIN, an account number), and
         // this name is printed. A field goes by its label.
         const field = el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset'].includes((el.type || '').toLowerCase()));
-        const labels = el.labels ? [...el.labels].map(l => textOf(l)).join(' ') : '';
+        const labels = el.labels ? [...el.labels].map(l => labelText(l, el)).join(' ') : '';
         const name = String(el.getAttribute('aria-label') || (field ? labels : textOf(el) || el.value) || el.tagName)
           .replace(/\\s+/g, ' ').trim().slice(0, 60);
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2, name };
+        return { x: at.x !== undefined ? at.x : r.left + r.width / 2, y: at.y !== undefined ? at.y : r.top + r.height / 2, name };
       })()
       """
-    guard let found = try await evaluate(browser, script) as? [String: Any], let x = found["x"] as? Double, let y = found["y"] as? Double else {
+    let answer = try await evaluate(browser, script) as? [String: Any]
+    if answer?["hidden"] as? Bool == true { throw Failure("\(target) is hidden, so nothing was sent") }
+    guard let found = answer, let x = found["x"] as? Double, let y = found["y"] as? Double else {
       throw Failure("nothing on the page matches \(target)")
     }
     return (x, y, found["name"] as? String ?? target)
@@ -325,7 +353,8 @@ extension DewCommands {
       // by its label; a button by its value.
       const field = el => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset'].includes((el.type || '').toLowerCase()));
       const label = el => String(el.getAttribute('aria-label')
-        || (field(el) ? (el.labels ? [...el.labels].map(l => textOf(l, Infinity)).join(' ') : '') : textOf(el, Infinity) || el.value || ''))
+        || (field(el) ? (el.labels ? [...el.labels].map(l => labelText(l, el)).join(' ') : '')
+          : el.tagName === 'LABEL' && el.control ? labelText(el, el.control) : textOf(el, Infinity) || el.value || ''))
         .replace(/\\s+/g, ' ').trim().toLowerCase();
       const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
       const shown = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden'; };
@@ -452,6 +481,7 @@ extension DewCommands {
         const el = \(find);
         const want = \(want);
         if (!el) return want === null ? null : { error: 'missing' };
+        \(Self.pageHelpers)
         const option = el.closest('option');
         const select = option ? option.closest('select') : el.closest('select');
         if (!select) return want === null ? null : { error: 'not a list' };
@@ -475,7 +505,7 @@ extension DewCommands {
           select.dispatchEvent(new Event('change', { bubbles: true }));
         }
         return { value: pick.value, label: pick.text.trim(), index: pick.index, changed,
-                 list: String(select.getAttribute('aria-label') || (select.labels && select.labels[0] && select.labels[0].innerText) || select.name || select.id || 'the list').trim().slice(0, 60) };
+                 list: String(select.getAttribute('aria-label') || (select.labels && select.labels[0] && labelText(select.labels[0], select)) || select.name || select.id || 'the list').replace(/\\s+/g, ' ').trim().slice(0, 60) };
       })()
       """
     // `dew select`: the list is shown before it's picked from. An option clicked is only known to be one after.

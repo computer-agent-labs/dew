@@ -128,13 +128,56 @@ extension DewCommands {
       if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return 'textbox';
       return '';
     };
+    // Controls that say what they hold when they're inside a label naming something else.
+    const EMBEDDED = 'select, textarea, input, [role=listbox], [role=combobox], [role=textbox], [role=searchbox], [role=slider], [role=spinbutton]';
+    // A label's text as the name of `self`: a control inside it says what it holds (a list its pick, a box its text), not
+    // every option a list has (innerText gives them all), and `self` says nothing (the accessible-name rule for controls
+    // embedded in a label). A label holding no other control, and not a list it names, is its innerText, as before
+    // (innerText leaves out what a field holds, not a list's options; and gives a hidden label's text).
+    const labelText = (l, self) => {
+      const others = l.querySelectorAll ? [...l.querySelectorAll(EMBEDDED)].some(k => k !== self) : false;
+      const list = !!self && (self.tagName === 'SELECT' || /^(listbox|combobox)$/.test(roleOf(self))) && composedContains(l, self) && self.tagName !== 'INPUT';
+      if (!others && !list) return textOf(l);
+      if (masked(l)) return '••••';
+      const parts = [];
+      const walk = n => {
+        for (const k of n.childNodes) {
+          if (k.nodeType === 3) { parts.push(k.data); continue; }
+          if (k.nodeType !== 1 || k === self || /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(k.tagName) || !drawn(k)) continue;
+          const block = !styleOf(k).display.startsWith('inline');
+          if (k.matches(EMBEDDED)) {
+            const role = roleOf(k);
+            let v = valueOf(k, role);
+            if (v === undefined && (role === 'listbox' || role === 'combobox')) {
+              const o = k.querySelector('[role=option][aria-selected=true]');
+              v = o ? textOf(o, 80) : role === 'combobox' ? textOf(k, 80) : '';
+            }
+            parts.push(' ' + (v || '') + ' ');
+          } else if (k.querySelector(EMBEDDED)) {
+            if (block) parts.push(' ');
+            if (masked(k)) parts.push('••••'); else walk(k);
+            if (block) parts.push(' ');
+          } else {
+            parts.push(block ? ' ' + textOf(k) + ' ' : textOf(k));
+          }
+        }
+      };
+      walk(l);
+      return parts.join('');
+    };
+    // Tooltip text a page keeps in an attribute once its tooltip script takes `title` away (Bootstrap's, Tippy's).
+    const TOOLTIP_ATTRS = ['data-bs-original-title', 'data-original-title', 'data-tippy-content', 'data-tooltip'];
     const nameOf = (el, role) => {
       const doc = el.ownerDocument, tag = el.tagName;
       const by = el.getAttribute('aria-labelledby');
-      let n = by ? by.split(/\s+/).map(id => { const t = doc.getElementById(id); return t ? textOf(t) : ''; }).join(' ') : '';
+      let n = by ? by.split(/\s+/).map(id => { const t = doc.getElementById(id); return !t ? '' : t === el ? textOf(t) : labelText(t, el); }).join(' ') : '';
       n = n || el.getAttribute('aria-label') || '';
       const field = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-      if (!n.trim() && field && el.labels && el.labels.length) n = [...el.labels].map(textOf).join(' ');
+      if (!n.trim() && field && el.labels && el.labels.length) {
+        // The labels that are drawn, when one is: a hidden one's words aren't on the page.
+        const all = [...el.labels], shown = all.filter(drawn);
+        n = (shown.length ? shown : all).map(l => labelText(l, el)).join(' ');
+      }
       if (!n.trim() && tag === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) n = el.value || (el.type === 'submit' ? 'Submit' : el.type === 'reset' ? 'Reset' : '');
       if (!n.trim() && ((tag === 'INPUT' && el.type === 'image') || tag === 'IMG' || tag === 'AREA')) n = el.alt || '';
       if (!n.trim() && !field && role !== 'textbox') n = textOf(el) || '';
@@ -142,7 +185,103 @@ extension DewCommands {
         const inner = el.querySelector && el.querySelector('img[alt], [aria-label], svg title');
         if (inner) n = inner.getAttribute('alt') || inner.getAttribute('aria-label') || inner.textContent || '';
       }
-      return clip(n.trim() ? n : (el.getAttribute('title') || el.getAttribute('placeholder') || ''), 80);
+      n = n.trim() ? n : (el.getAttribute('title') || el.getAttribute('placeholder') || '');
+      if (!n.trim() && checkable(el)) {
+        // A checkbox the page draws next to a label that names nothing (TodoMVC's): that label.
+        for (const s of [el.nextElementSibling, el.previousElementSibling]) {
+          if (!n.trim() && s && s.tagName === 'LABEL' && !s.control) n = textOf(s);
+        }
+      }
+      if (n.trim() || field) return clip(n, 80);
+      // Nothing else names a button or an icon: what the page shows on hover or says to describe it. Never a field's (a
+      // hint or an error isn't its label), and never guessed from class names or file names.
+      if (el.querySelector) {
+        const titled = el.querySelector('[title]');
+        if (titled) n = titled.getAttribute('title') || '';
+      }
+      for (const a of TOOLTIP_ATTRS) if (!n.trim()) n = el.getAttribute(a) || '';
+      const described = el.getAttribute('aria-describedby');
+      if (!n.trim() && described) n = described.split(/\s+/).map(id => { const t = doc.getElementById(id); return t && t !== el ? textOf(t) : ''; }).join(' ');
+      if (!n.trim()) {
+        // A tooltip in it or right after it.
+        const tip = (el.querySelector && el.querySelector('[role=tooltip]')) || (el.nextElementSibling && el.nextElementSibling.matches('[role=tooltip]') ? el.nextElementSibling : null);
+        if (tip) n = textOf(tip);
+      }
+      return clip(n, 80);
+    };
+    // A checkbox or radio the page draws itself, its own input hidden: transparent over the page's drawing (GOV.UK's
+    // radios, TodoMVC's toggles), clipped or 1px for screen readers, off the page, or display:none, with a label that
+    // shows. A click on what shows still toggles it, so the snapshot lists it (`standIns`) and a click on its ref lands
+    // there. Hidden along with its label, it stays left out.
+    const checkable = el => el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type || '');
+    const clippedAway = s => ((s.position === 'absolute' || s.position === 'fixed') && !!s.clip && s.clip !== 'auto')
+      || /inset\(\s*50%|circle\(\s*0(px)?\s*(at|\))/.test(s.clipPath || '');
+    const onPage = (e, r) => { const w = e.ownerDocument.defaultView; return r.right + w.scrollX > 0 && r.bottom + w.scrollY > 0; };
+    // A box big enough to show anything: the one size every test here uses.
+    const sized = r => r.width > 1 && r.height > 1;
+    // Not drawn as itself: what the snapshot's walk leaves out, for an input.
+    const ownHidden = (el, s, r) => s.display === 'none' || s.visibility !== 'visible' || parseFloat(s.opacity) === 0
+      || !sized(r) || clippedAway(s) || !onPage(el, r);
+    // Not drawn, by itself or by a box around it.
+    const unseen = (el, s, r) => ownHidden(el, s, r) || (!!el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    const shownBox = e => {
+      const r = e.getBoundingClientRect();
+      return sized(r) && onPage(e, r) && (!e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    };
+    // Where a click on a hidden checkbox or radio should land, best first: the input itself while it takes clicks where
+    // it is (transparent at its full size, over what the page draws; whether a click there reaches it is for a hit test
+    // to say), then each label of it that shows. Empty: nothing of it shows, or it has labels and none of them shows
+    // (hidden along with its label, or hidden from assistive tech). The input with no label at all counts only when
+    // something names it: a transparent box no one names may be a trap for bots ("leave this unchecked").
+    const standIns = el => {
+      const s = styleOf(el), r = el.getBoundingClientRect(), parent = el.parentElement;
+      // A label the page hides from assistive tech (an ad's state machine of radios) doesn't count.
+      const labels = [...(el.labels || [])], shown = labels.filter(l => shownBox(l) && !l.closest('[aria-hidden=true]'));
+      // The cheap tests first: naming it is the dearest.
+      const itself = s.display !== 'none' && s.visibility === 'visible' && sized(r) && !clippedAway(s) && onPage(el, r)
+        && (labels.length ? shown.length > 0 : true)
+        && (!parent || !parent.checkVisibility || parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+        && (labels.length > 0 || !!nameOf(el, roleOf(el)).trim());
+      return itself ? [el, ...shown] : shown;
+    };
+    // Whether a click on `hit` reaches `el`: it's `el` or in it, or in a label of it and not in another control there (a
+    // link in "I agree to the terms").
+    const landsOn = (hit, el) => {
+      if (!hit) return false;
+      if (composedContains(el, hit) || hit.control === el) return true;
+      const label = hit.closest ? hit.closest('label') : null;
+      if (!label || label.control !== el) return false;
+      const other = hit.closest('a[href], button, input, select, textarea, [role=button], [role=link]');
+      return !other || other === el || !label.contains(other);
+    };
+    // Where a click on `target` (`el`, or a label of it) reaches `el`: the first of nine points of the part of its box
+    // inside `clip` (viewport coordinates; `ox`, `oy` where its document starts) that a hit test says lands on it, or
+    // what's there instead (`cover`, at `at`; none when no part of it is inside). The snapshot, `dew elements` and the
+    // ref lookup all ask this.
+    const HIT_POINTS = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.15, 0.15], [0.85, 0.85], [0.15, 0.85], [0.85, 0.15]];
+    const hitPoint = (el, target, ox, oy, clip) => {
+      const b = target.getBoundingClientRect();
+      const l = Math.max(clip.l, ox + b.left), t = Math.max(clip.t, oy + b.top), r = Math.min(clip.r, ox + b.right), btm = Math.min(clip.b, oy + b.bottom);
+      let cover;
+      if (r <= l || btm <= t) return { cover };
+      for (const [fx, fy] of HIT_POINTS) {
+        const px = l + (r - l) * fx, py = t + (btm - t) * fy;
+        const hit = deepHit(px, py);
+        if (landsOn(hit, el)) return { x: px, y: py };
+        if (!cover) cover = { hit, at: Math.round(px) + ',' + Math.round(py) };
+      }
+      return { cover };
+    };
+    const viewportClip = () => ({ l: 0, t: 0, r: innerWidth, b: innerHeight });
+    // A label of `el` with no other control in it: one that shows takes a click for it, without a hit test (one costs a
+    // millisecond on a page with thousands of transparent inputs, each a layer of its own).
+    const plainLabel = (l, el) => l !== el && [...l.querySelectorAll('a[href], button, input, select, textarea, [role=button], [role=link]')].every(k => k === el);
+    // A modal dialog open on the page (`:modal`, looked for once): a label outside it is behind it, so the shortcut above
+    // isn't taken for it and a hit test says. A page's own overlay that isn't a modal dialog isn't seen this way.
+    let modalSeen, modalOpen = null;
+    const outsideNoModal = l => {
+      if (modalSeen === undefined) { try { modalOpen = document.querySelector(':modal'); } catch (e) {} modalSeen = true; }
+      return !modalOpen || composedContains(modalOpen, l);
     };
     // A field whose value is a secret: a password, one masked like one with CSS (-webkit-text-security, which Chromium's
     // own page model redacts too; an editable box's too), or one the page marks as a password, a one-time code or card
@@ -309,11 +448,45 @@ extension DewCommands {
           }
         }
       };
+      // A checkbox or radio the page draws itself (`standIns`): listed where its input is in the document, when what a
+      // click would land on shows on screen and a hit test there reaches it (off screen, with `all`, without one).
+      // `labelsOnly`: its own box is hidden by one around it (an input in a screen-reader-only or display:none span),
+      // so only its labels count, and it's listed where its label is.
+      const visitHiddenCheckable = (el, c, labelsOnly) => {
+        if (listed.has(el)) return;
+        // Off screen, it and its labels (the viewport only): nothing more to look at, as the walk prunes a box.
+        const inClip = e => { const b = e.getBoundingClientRect(), x0 = b.left + c.ox, y0 = b.top + c.oy; return x0 + b.width > c.clip.l && y0 + b.height > c.clip.t && x0 < c.clip.r && y0 < c.clip.b; };
+        if (!all && !inClip(el) && ![...(el.labels || [])].some(inClip)) return;
+        let shows = false, inView = false;
+        const stands = standIns(el).filter(s => !labelsOnly || s !== el);
+        // On screen, a plain label (`plainLabel`) settles it; any other stand-in, a hit test: the input itself may be
+        // covered, and a label that's all link (`<label for=x><a href>terms</a></label>`) takes no click for it.
+        const seenNow = stands.filter(inClip);
+        if (seenNow.some(s => plainLabel(s, el) && outsideNoModal(s))) shows = inView = true;
+        else for (const s of stands) {
+          const seen = seenNow.includes(s);
+          if (!seen && !all) continue;
+          if (seen && hitPoint(el, s, c.ox, c.oy, c.clip).x === undefined) continue;
+          shows = true;
+          if (seen) { inView = true; break; }
+        }
+        if (!shows) return;
+        flush();
+        if (el.ownerDocument === document) topControls++;
+        const role = roleOf(el);
+        const item = { k: 'c', d: c.depth, ref: refOf(el), role, name: nameOf(el, role), st: statesOf(el, active) };
+        if (!inView) item.off = true;
+        items.push(item);
+        listed.set(el, item);
+      };
+      // Controls listed in this walk, with their items.
+      const listed = new Map();
       const visit = (el, c) => {
         visited++;
         const tag = el.tagName;
         if (SKIP.has(tag)) return;
         const style = styleOf(el), display = style.display;
+        if (checkable(el) && ownHidden(el, style, el.getBoundingClientRect())) return visitHiddenCheckable(el, c);
         if (display === 'none' || style.contentVisibility === 'hidden') return;
         if (display === 'contents') return walkKids(el, { ...c, masked: maskedStyle(style) });
         // Transparent: so is everything in it.
@@ -362,7 +535,8 @@ extension DewCommands {
         const control = !(tag === 'INPUT' && el.type === 'hidden') && (CONTROL_ROLES.has(role) || generic);
         const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer, masked: maskedStyle(style) };
         if (control) {
-          if (shows) {
+          // Listed already by its label (a checkbox after it that a click at its own box doesn't reach): not twice.
+          if (shows && !listed.has(el)) {
             flush();
             if (el.ownerDocument === document) topControls++;
             const item = { k: 'c', d: c.depth, ref: refOf(el), role: role || 'clickable', name: nameOf(el, role), st: statesOf(el, active) };
@@ -371,6 +545,7 @@ extension DewCommands {
             if (role === 'link' && el.href) { const u = shortURL(el.href); if (u) item.url = u; }
             if (!inView) item.off = true;
             items.push(item);
+            listed.set(el, item);
           }
           // What's in a button or link is its name; what's in a big clickable box still shows.
           if (!generic || clip(textOf(el), 81).length <= 80) next.mode = 1;
@@ -400,8 +575,39 @@ extension DewCommands {
           if (items.length === at + 1) items.pop();
           return;
         }
+        // A label that says just what its control's line does (the control listed before it, or inside it; or the
+        // checkbox right before a label that names nothing, as TodoMVC's): its text isn't said again.
+        const ctl = tag !== 'LABEL' || c.mode !== 0 ? null : el.control
+          || (el.previousElementSibling && checkable(el.previousElementSibling) ? el.previousElementSibling : null);
+        // This label's own checkbox or radio, hidden by a box around it (a screen-reader-only or display:none span, one
+        // off the page): a click on the label still toggles it, so it's listed by the label, before the label's words.
+        // One before the label wasn't listed at its place; one after it is listed here unless its own place will list it
+        // (drawn, and a click there reaches it). One inside the label is listed after its words.
+        const own = !!ctl && el.control === ctl && checkable(ctl), inside = own && composedContains(el, ctl);
+        if (own && !inside && !listed.has(ctl)) {
+          if (ctl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) visitHiddenCheckable(ctl, c, true);
+          else if (unseen(ctl, styleOf(ctl), ctl.getBoundingClientRect())) visitHiddenCheckable(ctl, c, false);
+          else {
+            // Drawn: its own place lists it if it's on screen and a click there reaches it, or, with `all`, if it's off
+            // screen (no hit test there). Covered, or pruned off screen in a viewport snapshot: listed here.
+            const b = ctl.getBoundingClientRect(), x0 = b.left + c.ox, y0 = b.top + c.oy;
+            const seen = x0 + b.width > c.clip.l && y0 + b.height > c.clip.t && x0 < c.clip.r && y0 < c.clip.b;
+            if (seen ? hitPoint(ctl, ctl, c.ox, c.oy, c.clip).x === undefined : !all) visitHiddenCheckable(ctl, c, true);
+          }
+        }
+        let said = '';
+        if (ctl && (listed.has(ctl) || composedContains(el, ctl))) {
+          said = clip(el.control ? labelText(el, ctl) : textOf(el), 81);
+          if (said && said.length <= 80 && said === (listed.has(ctl) ? listed.get(ctl).name : nameOf(ctl, roleOf(ctl)))) {
+            flush();
+            next.mode = 1;
+          }
+        }
         walkKids(el, next);
-        if (block) flush();
+        if (block || next.mode !== c.mode) flush();
+        if (inside && !listed.has(ctl)) visitHiddenCheckable(ctl, c, true);
+        // Its control wasn't listed after all (nothing of it takes a click): the label's text is said.
+        if (next.mode !== c.mode && !listed.has(ctl) && texts < MAX_TEXTS) { texts++; items.push({ k: 't', d: c.depth, name: said }); }
       };
       const top = { depth: 0, clip: { l: 0, t: 0, r: vw, b: vh }, ox: 0, oy: 0, mode: 0, textShows: false, pointer: false };
       visit(document.body || document.documentElement, top);
@@ -452,24 +658,25 @@ extension DewCommands {
       let off = el.isConnected ? frameOffset(el) : null;
       if (!off) return out;
       out.connected = true;
-      let r = el.getBoundingClientRect();
+      const r0 = el.getBoundingClientRect();
       const shown = el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
-      if (!shown || r.width < 1 || r.height < 1) return out;
+      // A checkbox or radio is clicked where it shows (`standIns`): itself when it's drawn, then a label of it (one
+      // covering it, a box around it clipping it away); the input or a label when the page draws it itself.
+      const targets = !checkable(el) ? (shown && r0.width >= 1 && r0.height >= 1 ? [el] : [])
+        : unseen(el, styleOf(el), r0) ? standIns(el) : [el, ...standIns(el).filter(t => t !== el)];
+      if (!targets.length) return out;
       out.visible = true;
-      const x = r.left + off.x, y = r.top + off.y;
-      if (x < 0 || y < 0 || x + r.width > innerWidth || y + r.height > innerHeight) {
-        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-        r = el.getBoundingClientRect();
-        off = frameOffset(el) || off;
-      }
       let cover = null, coverAt = null;
-      for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.15, 0.15], [0.85, 0.85], [0.15, 0.85], [0.85, 0.15]]) {
-        const px = off.x + r.left + r.width * fx, py = off.y + r.top + r.height * fy;
-        if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) continue;
-        const hit = deepHit(px, py);
-        const label = hit && hit.closest ? hit.closest('label') : null;
-        if (hit && (composedContains(el, hit) || hit.control === el || (label && label.control === el))) { out.x = px; out.y = py; return out; }
-        if (!cover) { cover = hit; coverAt = Math.round(px) + ',' + Math.round(py); }
+      for (const target of targets) {
+        const r = target.getBoundingClientRect();
+        const x = r.left + off.x, y = r.top + off.y;
+        if (x < 0 || y < 0 || x + r.width > innerWidth || y + r.height > innerHeight) {
+          target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+          off = frameOffset(el) || off;
+        }
+        const point = hitPoint(el, target, off.x, off.y, viewportClip());
+        if (point.x !== undefined) { out.x = point.x; out.y = point.y; return out; }
+        if (!cover && point.cover) { cover = point.cover.hit; coverAt = point.cover.at; }
       }
       out.cover = describe(cover) + (coverAt ? ' at ' + coverAt : '');
       // What's hit holds it: it lets clicks through to what's around it.
