@@ -47,10 +47,16 @@ public struct PaletteCommand: Identifiable {
 public extension CommandEnvironment {
   /// Every active command row, in registry order.
   func paletteCommands() -> [PaletteCommand] {
-    registry.rowOrder.compactMap { id in
+    let own = registry.rowOrder.compactMap { id -> PaletteCommand? in
       guard let row = registry[id]?.row?(self) else { return nil }
       return PaletteCommand(id: id, row: row, shortcutStrings: rowShortcutStrings(id, row: row))
     }
+    // The person's own commands, under "Yours".
+    let yours = userCommands().compactMap { definition -> PaletteCommand? in
+      guard let row = definition.row?(self) else { return nil }
+      return PaletteCommand(id: definition.id, row: row, shortcutStrings: rowShortcutStrings(definition.id, row: row))
+    }
+    return own + yours
   }
 
   /// The command bar's rows: every active one but those of AI features Settings › AI has off. Shortcuts, the cheat sheet

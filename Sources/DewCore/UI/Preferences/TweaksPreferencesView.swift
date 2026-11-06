@@ -22,7 +22,7 @@ struct TweaksPreferencesView: View {
 
   /// A row's subtitle: its kind, where it applies, and what keeps it from running when it's on.
   static func subtitle(_ tweak: Tweak, workspaceTitle: String?, trouble: String? = nil, problems: [TweakCheck.Problem] = []) -> String {
-    var parts: [String] = [tweak.recipe.knownKind?.title ?? "Needs a newer Dew"]
+    var parts: [String] = [tweak.recipe.isAICommand ? "AI command" : tweak.recipe.knownKind?.title ?? "Needs a newer Dew"]
     if let blocked = blockedReason(problems) { parts.append(blocked) }
     if let site = tweak.recipe.scope.site { parts.append(site) }
     if tweak.recipe.scope.workspaceID != nil { parts.append(workspaceTitle.map { "Only in \($0)" } ?? "Its workspace is gone") }

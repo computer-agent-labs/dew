@@ -1,0 +1,142 @@
+import XCTest
+@testable import DewCore
+
+/// User and AI commands: the step vocabulary, its checks, the commands under "Yours", their
+/// shortcuts, and running them.
+@MainActor
+final class CommandTweakTests: XCTestCase {
+  private func step(_ verb: String, _ args: LiveValue) -> LiveValue { .object([verb: args]) }
+
+  private func morning(workspace: String = "Work") -> TweakRecipe {
+    TweakRecipe(name: "Morning", emoji: "☀️", kind: .command, steps: [
+      step("workspace", .string(workspace)),
+      step("open", .string("https://mail.example")),
+      step("open", .object(["url": .string("https://calendar.example"), "side": .bool(true)])),
+      step("run", .string(CommandID.focusMode.rawValue)),
+    ])
+  }
+
+  func testTheVocabulary() {
+    XCTAssertEqual(CommandTweakStep(step("open", .string("https://a.example/x"))), .open(URL(string: "https://a.example/x")!, workspace: nil, side: false))
+    XCTAssertEqual(CommandTweakStep(step("open", .object(["url": .string("https://a.example"), "workspace": .string(" Work "), "side": .bool(true)]))),
+                   .open(URL(string: "https://a.example")!, workspace: "Work", side: true))
+    XCTAssertEqual(CommandTweakStep(step("workspace", .string("Work"))), .workspace("Work"))
+    XCTAssertEqual(CommandTweakStep(step("run", .string("zoomIn"))), .run(.zoomIn))
+    XCTAssertEqual(CommandTweakStep(step("ask", .string("Summarize {page}"))), .ask("Summarize {page}"))
+    XCTAssertEqual(CommandTweakStep.open(URL(string: "https://a.example")!, workspace: "W", side: true).value,
+                   step("open", .object(["url": .string("https://a.example"), "workspace": .string("W"), "side": .bool(true)])))
+  }
+
+  func testWhatACommandStepCantBe() {
+    func refused(_ v: LiveValue, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
+      if case .ok = CommandTweakCheck.parse(v) { XCTFail("kept: \(why)", file: file, line: line) }
+    }
+    refused(step("open", .string("javascript:alert(1)")), "not a website")
+    refused(step("open", .string("file:///etc/passwd")), "a file")
+    refused(step("open", .string("dew://settings")), "Dew's own page")
+    refused(step("open", .string("https://a.example/" + String(repeating: "x", count: 2100))), "too long")
+    refused(step("run", .string("deleteWorkspace")), "deletes")
+    refused(step("run", .string("clearHistory")), "clears")
+    refused(step("run", .string("logOut")), "a person-only command")
+    refused(step("run", .string("turnOffAllTweaks")), "tweaks are the person's")
+    refused(step("run", .string("hideOnPage")), "not on the list")
+    refused(step("workspace", .string("")), "no name")
+    refused(step("ask", .string("")), "no prompt")
+    refused(step("ask", .string("Hide \u{202E}this")), "a bidi override")
+    refused(step("shell", .string("rm -rf ~")), "not a command step")
+  }
+
+  func testACommandIsCheckedStepByStep() {
+    XCTAssertEqual(TweakCheck.check(morning()).problems, [])
+    var bad = morning()
+    bad.steps.append(step("run", .string("deleteWorkspace")))
+    XCTAssertEqual(TweakCheck.check(bad).problems, [.commandStep(4, "can't run “deleteWorkspace”")])
+    // An AI command is its one step.
+    var mixed = morning()
+    mixed.steps.append(step("ask", .string("Summarize {page}")))
+    XCTAssertEqual(TweakCheck.check(mixed).problems, [.commandStep(0, "asks Dew, so it's the command's only step")])
+    let ai = TweakRecipe(name: "Bullets", kind: .command, steps: [step("ask", .string("Summarize {page} as 3 bullets for Slack"))])
+    XCTAssertEqual(TweakCheck.check(ai).problems, [])
+    XCTAssertTrue(ai.isAICommand)
+    XCTAssertFalse(morning().isAICommand)
+  }
+
+  func testPlaceholders() {
+    XCTAssertEqual(CommandTweakStep.fill("Summarize {page} at {url}: {selection}", url: URL(string: "https://a.example/p"), selection: " the bit "),
+                   "Summarize this page at https://a.example/p: “the bit”")
+    XCTAssertEqual(CommandTweakStep.fill("Explain {selection}", url: nil, selection: nil), "Explain (nothing selected)")
+    XCTAssertEqual(CommandTweakStep.fill("Where am I? {url}", url: nil, selection: nil), "Where am I? (no page)")
+  }
+
+  // MARK: Yours
+
+  private func environment(_ library: BrowserLibrary, workspaces: [WorkspaceSummary]) -> (CommandEnvironment, PreviewCommandContext) {
+    let context = PreviewCommandContext(workspaces: workspaces, currentWorkspaceID: workspaces.first?.id)
+    context.tweakLibrary = library
+    return (CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence()), context)
+  }
+
+  func testAnActiveCommandTweakIsACommandUnderYours() throws {
+    let library = BrowserLibrary()
+    let home = WorkspaceSummary(title: "Home"), work = WorkspaceSummary(title: "Work")
+    let (env, context) = environment(library, workspaces: [home, work])
+    let t = try library.addTweak(morning()).get()
+    _ = try library.addTweak(TweakRecipe(name: "No Shorts", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                         steps: [step("dark", .null)])).get()
+    let id = UserCommands.id(t.id)
+    let yours = env.paletteCommands().filter { $0.row.category == .yours }
+    XCTAssertEqual(yours.map(\.id), [id], "only the command tweak")
+    XCTAssertEqual(yours.first?.row.title, "Morning")
+    XCTAssertEqual(yours.first?.row.subtitle, "4 steps")
+
+    env.run(id)
+    XCTAssertEqual(context.currentWorkspaceID, work.id, "went to Work by name")
+    XCTAssertTrue(context.log.contains("createTab(https://mail.example,side:false,last:true)"))
+    XCTAssertTrue(context.log.contains("createTab(https://calendar.example,side:true,last:true)"))
+    XCTAssertEqual(env.lastExecutedCommandID, .focusMode, "its run step ran Dew's command")
+
+    // Off: no row, and its id runs nothing.
+    library.setTweak(t.id, on: false)
+    XCTAssertTrue(env.paletteCommands().filter { $0.row.category == .yours }.isEmpty)
+    XCTAssertNil(env.definition(id))
+  }
+
+  func testAnAICommandAsksDew() throws {
+    let library = BrowserLibrary()
+    let (env, context) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])
+    let t = try library.addTweak(TweakRecipe(name: "Bullets", emoji: "📝", kind: .command,
+                                             steps: [step("ask", .string("Summarize {page} as 3 bullets"))])).get()
+    XCTAssertEqual(env.row(UserCommands.id(t.id))?.subtitle, "Ask Dew")
+    env.run(UserCommands.id(t.id))
+    XCTAssertEqual(context.log.last, "runAICommand(Summarize {page} as 3 bullets)", "filled when run, by the app")
+  }
+
+  func testTheShortcutStoreFollowsTheTweaks() async throws {
+    let library = BrowserLibrary()
+    let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])
+    UserCommands.follow(library, shortcuts: env.shortcuts)
+    let t = try library.addTweak(morning()).get()
+    for _ in 0..<50 where env.shortcuts.extraRemappableOrder.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(env.shortcuts.extraRemappableOrder, [UserCommands.id(t.id)], "a new command tweak's id becomes remappable")
+    library.removeTweak(id: t.id)
+    for _ in 0..<50 where !env.shortcuts.extraRemappableOrder.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(env.shortcuts.extraRemappableOrder, [])
+  }
+
+  func testAShortcutForAUserCommand() throws {
+    let library = BrowserLibrary()
+    let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])
+    let t = try library.addTweak(morning()).get()
+    let id = UserCommands.id(t.id)
+    let key = Shortcut("m", [.option])
+    // Set before the store followed the tweaks: it learns the id then.
+    env.shortcuts.setShortcuts([key], for: id)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key])
+    env.shortcuts.setShortcuts([key], for: CommandID("notACommand"))
+    XCTAssertEqual(env.shortcuts.shortcuts(for: CommandID("notACommand")), [], "an id that's neither Dew's nor a tweak's stays out")
+    UserCommands.follow(library, shortcuts: env.shortcuts)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key])
+    XCTAssertTrue(env.shortcuts.remappableIDs.contains(id))
+    XCTAssertEqual(env.shortcuts.settings.settings.remappedCommands[id.rawValue], [key], "kept with Dew's remaps")
+  }
+}

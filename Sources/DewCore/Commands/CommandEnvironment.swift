@@ -93,7 +93,10 @@ public final class CommandEnvironment {
 
   // MARK: Running commands
 
-  public func definition(_ id: CommandID) -> CommandDefinition? { registry[id] }
+  public func definition(_ id: CommandID) -> CommandDefinition? { registry[id] ?? UserCommands.definition(for: id, in: context.tweakLibrary) }
+
+  /// The person's own commands (`UserCommands`), after Dew's.
+  public func userCommands() -> [CommandDefinition] { UserCommands.definitions(context.tweakLibrary) }
 
   /// Last command run through `run(_:)` (shortcut pipeline, command bar, menus) — E2E / diagnostics.
   public private(set) var lastExecutedCommandID: CommandID?
@@ -103,7 +106,7 @@ public final class CommandEnvironment {
   public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil) {
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
     lastExecutedCommandID = id
-    if let definition = registry[id] {
+    if let definition = definition(id) {
       definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters))
     } else if let classic = DefaultShortcuts.classic.first(where: { $0.trapID == id }) {
       runClassicTrap(classic)
@@ -126,7 +129,7 @@ public final class CommandEnvironment {
   }
 
   /// Row for a command (nil when it has none or is inactive).
-  public func row(_ id: CommandID) -> CommandRow? { registry[id]?.row?(self) }
+  public func row(_ id: CommandID) -> CommandRow? { definition(id)?.row?(self) }
 
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
   public func rowShortcutStrings(_ id: CommandID, row: CommandRow) -> [String] {

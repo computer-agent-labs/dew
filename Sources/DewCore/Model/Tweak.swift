@@ -211,6 +211,8 @@ public enum TweakCheck {
     case noName, nameTooLong, nameCharacters, emoji, unknownKind(String), noSteps, tooManySteps, badStep(Int), site(String), needsSite, tooLarge
     /// A step of a page tweak that isn't in its vocabulary (`PageTweakCheck`), and why.
     case pageStep(Int, String)
+    /// A step of a command tweak that isn't in its vocabulary (`CommandTweakCheck`), and why.
+    case commandStep(Int, String)
 
     public var description: String {
       switch self {
@@ -226,6 +228,7 @@ public enum TweakCheck {
       case .needsSite: "A page tweak applies to one site."
       case .tooLarge: "A tweak is at most \(maxRecipeBytes / 1024) KB."
       case .pageStep(let i, let why): "Step \(i + 1) \(why)."
+      case .commandStep(let i, let why): "Step \(i + 1) \(why)."
       }
     }
   }
@@ -253,6 +256,9 @@ public enum TweakCheck {
     }
     if r.knownKind == .page, !problems.contains(where: { if case .badStep = $0 { true } else { false } }) {
       problems += PageTweakCheck.problems(r.steps).map { .pageStep($0.index, $0.why) }
+    }
+    if r.knownKind == .command, !problems.contains(where: { if case .badStep = $0 { true } else { false } }) {
+      problems += CommandTweakCheck.problems(r.steps).map { .commandStep($0.index, $0.why) }
     }
     if bytes(r) > maxRecipeBytes { problems.append(.tooLarge) }
     return (r, problems)

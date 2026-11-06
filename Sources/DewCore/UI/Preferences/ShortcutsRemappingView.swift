@@ -18,7 +18,8 @@ struct ShortcutsRemappingView: View {
   /// default shortcut first within each category.
   private func sections(conflicting: Set<Shortcut>) -> [(CommandCategory, [PaletteCommand])] {
     _ = store.revision
-    let remappable = Set(env.registry.remappableOrder)
+    // Dew's remappable commands and the person's own (`UserCommands`).
+    let remappable = env.shortcuts.remappableIDs
     let terms = searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     var result: [(CommandCategory, [PaletteCommand])] = []
     for command in env.paletteCommands() where remappable.contains(command.id) && !command.immutableShortcut {

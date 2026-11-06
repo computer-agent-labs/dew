@@ -218,6 +218,10 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) { record("startEditingWorkspace(\(attribute))") }
   public func goToWorkspace(_ workspaceID: UUID) { currentWorkspaceID = workspaceID; record("goToWorkspace(\(workspaceID))") }
+  /// Tweaks (tests): the library user commands come from.
+  public var tweakLibrary: BrowserLibrary?
+  public var shelfLibrary: BrowserLibrary?
+  public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
   public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }
   public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }

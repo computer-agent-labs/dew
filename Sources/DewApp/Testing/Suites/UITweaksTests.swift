@@ -284,5 +284,53 @@ extension UISuites {
       let privateWorld = (try? await PageTweakRuntime.evaluate(pb, PageTweakScript.report)) as? [String: Any]
       ctx.expect(privateWorld?.isEmpty ?? true, "no tweak plan reached its world")
     }
+
+    // Hide This, pointing at what to hide on a page (the agents' picker): their tests.
+    s.addTests(at: "tweaks.hideThis")
+
+    s.test("tweaks: a user command is a command under Yours; run, it goes to its workspace and opens its pages there, then runs Dew's command; a shortcut set for it is matched; off, it's gone",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let library = app.library
+      let before = Set(library.tweaks.map(\.id))
+      ctx.onCleanup {
+        for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) }
+        app.setFocusMode(false)
+      }
+      let target = try await ctx.workspace(d, "Tweak morning", tree: [("start", [])], urls: [try ctx.fixture("/nav/c.html")])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: target.ws) }
+      let workspace = try ctx.unwrap(UUID(uuidString: target.ws).flatMap(library.workspace(withID:)), "the workspace")
+      let a = try ctx.fixture("/nav/a.html"), b = try ctx.fixture("/nav/b.html")
+      let morning = try library.addTweak(TweakRecipe(name: "Morning", emoji: "☀️", kind: .command, steps: [
+        .object(["workspace": .string(workspace.displayTitle)]),
+        .object(["open": .string(a.absoluteString)]),
+        .object(["open": .object(["url": .string(b.absoluteString), "side": .bool(true)])]),
+        .object(["run": .string(CommandID.focusMode.rawValue)]),
+      ])).get()
+      let id = UserCommands.id(morning.id)
+      let row = try ctx.unwrap(env.paletteCommands().first { $0.id == id }, "its command-bar row")
+      ctx.expectEqual(row.row.category, .yours, "under Yours")
+      ctx.expectEqual(row.row.title, "Morning", "its name")
+
+      env.run(id)
+      try await ctx.waitUntil("its workspace, with both pages", timeout: 10) {
+        app.currentWorkspace === workspace && workspace.tabs.contains { $0.url == a } && workspace.tabs.contains { $0.url == b }
+      }
+      try await ctx.waitUntil("then Dew's command ran (focus mode)", timeout: 5) { env.lastExecutedCommandID == .focusMode }
+
+      // A shortcut set for it (Settings › Shortcuts lists it) is in the mapping the keys go through.
+      let key = Shortcut("m", [.command, .option, .control])
+      env.shortcuts.setShortcuts([key], for: id)
+      ctx.onCleanup { env.shortcuts.resetToDefault(id) }
+      ctx.expect(env.shortcuts.appMapping[id]?.contains(key) == true, "its shortcut is matched",
+                 "remappable: \(env.shortcuts.remappableIDs.contains(id)), extra: \(env.shortcuts.extraRemappableOrder.count), standard: \(String(describing: env.shortcuts.standardMapping[id])), app: \(String(describing: env.shortcuts.appMapping[id])), saved: \(String(describing: env.shortcuts.settings.settings.remappedCommands[id.rawValue]))")
+
+      library.setTweak(morning.id, on: false)
+      ctx.expect(!env.paletteCommands().contains { $0.id == id }, "off: no row")
+      ctx.expect(env.definition(id) == nil, "off: its id runs nothing")
+    }
   }
 }

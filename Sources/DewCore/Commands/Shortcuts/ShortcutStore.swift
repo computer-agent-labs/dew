@@ -9,7 +9,15 @@ public final class ShortcutStore {
   @ObservationIgnored public let settings: CommandSettingsStore
   /// Remappable command ids in registry order (commands with a persisted id and a command-bar row).
   @ObservationIgnored public let remappableOrder: [CommandID]
-  @ObservationIgnored public let remappableIDs: Set<CommandID>
+  @ObservationIgnored public private(set) var remappableIDs: Set<CommandID>
+  /// The person's own commands (`UserCommands`), remappable after Dew's: set as the tweaks change.
+  @ObservationIgnored public var extraRemappableOrder: [CommandID] = [] {
+    didSet {
+      guard extraRemappableOrder != oldValue else { return }
+      remappableIDs = Set(remappableOrder + extraRemappableOrder)
+      rebuild()
+    }
+  }
 
   /// Default mapping with remaps applied; remapped commands are removed and re-appended (they move to the end).
   public private(set) var standardMapping: ShortcutMapping = ShortcutMapping()
@@ -208,6 +216,7 @@ public final class ShortcutStore {
 
   /// Replace `oldShortcut` (or append when nil / not found) — recording a shortcut in the remap UI.
   public func update(_ shortcut: Shortcut, replacing oldShortcut: Shortcut?, for id: CommandID) {
+    knowUserCommand(id)
     guard remappableIDs.contains(id) else { return }
     var shortcuts = standardMapping[id] ?? []
     if let oldShortcut, let index = shortcuts.firstIndex(of: oldShortcut) {
@@ -220,6 +229,7 @@ public final class ShortcutStore {
 
   /// Replace all shortcuts of a command.
   public func setShortcuts(_ shortcuts: [Shortcut], for id: CommandID) {
+    knowUserCommand(id)
     guard remappableIDs.contains(id) else { return }
     persistRemap(shortcuts, for: id)
   }
@@ -228,6 +238,13 @@ public final class ShortcutStore {
     guard remappableIDs.contains(id), var shortcuts = standardMapping[id], let index = shortcuts.firstIndex(of: shortcut) else { return }
     shortcuts.remove(at: index)
     persistRemap(shortcuts, for: id)
+  }
+
+  /// A shortcut set for one of the person's own commands before the store heard of it (`UserCommands.follow` runs a
+  /// moment after a tweak changes) makes it remappable then.
+  private func knowUserCommand(_ id: CommandID) {
+    guard !remappableIDs.contains(id), UserCommands.tweakID(of: id) != nil else { return }
+    extraRemappableOrder.append(id)
   }
 
   public func resetToDefault(_ id: CommandID) {
@@ -261,7 +278,7 @@ public final class ShortcutStore {
     var mapping = defaultStandardMapping
     // Remaps in registry order: remove and re-append (moves remapped commands to the end of the priority order).
     let remaps = settings.settings.remappedCommands
-    for id in remappableOrder {
+    for id in remappableOrder + extraRemappableOrder {
       guard let shortcuts = remaps[id.rawValue] else { continue }
       // Remaps aren't saved with dispatch flags, and one recorded in the other mapping holds that mapping's: a default
       // shortcut the remap keeps gets this mapping's flags (Chrome's order in Traditional, Modern's layer-behind
@@ -277,10 +294,10 @@ public final class ShortcutStore {
     var added = Set<Shortcut>()
     let builtIn = defaultStandardMapping
     for (raw, shortcuts) in remaps where !DefaultShortcuts.givingWayToRemaps.contains(CommandID(raw)) {
-      // Only commands this Dew has: a remap synced from a newer Dew, or kept for a command since removed, binds nothing
-      // here and so takes no key either.
+      // Only commands this Dew has (or a person's own command): a remap synced from a newer Dew, or kept for a command
+      // since removed, binds nothing here and so takes no key either.
       let id = CommandID(raw)
-      guard remappableIDs.contains(id) else { continue }
+      guard remappableIDs.contains(id) || UserCommands.tweakID(of: id) != nil else { continue }
       let own = builtIn[id] ?? []
       for shortcut in shortcuts where !own.contains(shortcut) { added.insert(Shortcut(shortcut.key, shortcut.modifiers)) }
     }

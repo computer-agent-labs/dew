@@ -39,7 +39,8 @@ final class TweakTests: XCTestCase {
     for site in ["dew://settings", "file:///etc/passwd", "chrome://flags", "localhost", "a b.com"] {
       XCTAssertEqual(problems(TweakRecipe(name: "A", kind: .page, scope: TweakWhere(site: site), steps: shorts.steps)), [.site(site)], site)
     }
-    let big = TweakRecipe(name: "A", kind: .command, steps: [.object(["open": .string(String(repeating: "x", count: 5000))])])
+    let long = LiveValue.object(["open": .string("https://a.example/" + String(repeating: "x", count: 1900))])
+    let big = TweakRecipe(name: "A", kind: .command, steps: [long, long, long])
     XCTAssertEqual(problems(big), [.tooLarge])
   }
 
@@ -231,31 +232,6 @@ final class TweakTests: XCTestCase {
     await store.waitForWrites()
     let count = try await db.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM tweak") }
     XCTAssertEqual(count, 1)
-  }
-
-  // MARK: Settings › Tweaks
-
-  func testTheSettingsPageWords() {
-    XCTAssertEqual(TweaksPreferencesView.actionTitle(picked: 0, allOff: false), "Turn off all tweaks")
-    XCTAssertEqual(TweaksPreferencesView.actionTitle(picked: 0, allOff: true), "Turn tweaks back on")
-    XCTAssertEqual(TweaksPreferencesView.actionTitle(picked: 2, allOff: true), "Remove 2 tweaks")
-    XCTAssertEqual(TweaksPreferencesView.intro(off: false, held: true), "Dew opened with ⌥ held, so tweaks are off until you turn them back on.")
-    XCTAssertEqual(TweaksPreferencesView.intro(off: true, held: true), "All tweaks are off. Turn them back on below.")
-
-    var t = Tweak(recipe: TweakCheck.check(shorts).recipe)
-    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil), "Page · youtube.com")
-    t = t.changed(to: t.recipe)
-    t.recipe.scope.workspaceID = UUID()
-    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: "Work"), "Page · youtube.com · Only in Work · Version 2")
-    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil), "Page · youtube.com · Its workspace is gone · Version 2")
-    t.recipe.kind = "window"
-    XCTAssertTrue(TweaksPreferencesView.subtitle(t, workspaceTitle: "Work").hasPrefix("Needs a newer Dew"))
-
-    let tweaks = [Tweak(recipe: recipe("Morning")), Tweak(recipe: TweakCheck.check(shorts).recipe)]
-    XCTAssertEqual(TweaksPreferencesView.kinds(tweaks), ["page", "command"])
-    XCTAssertEqual(TweaksPreferencesView.shown(tweaks, kind: nil, search: "tube").map(\.recipe.name), ["No Shorts"], "found by site")
-    XCTAssertEqual(TweaksPreferencesView.shown(tweaks, kind: "command", search: "").map(\.recipe.name), ["Morning"])
-    XCTAssertEqual(TweaksPreferencesView.kindTitle("command"), "Commands")
   }
 
   func testOnlyThePersonTurnsTweaksOnAndOff() {

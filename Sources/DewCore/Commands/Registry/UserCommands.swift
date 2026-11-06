@@ -1,0 +1,85 @@
+import Foundation
+import Observation
+
+/// The person's own commands: each active command tweak is a command-bar row under "Yours",
+/// with the id `tweak.<uuid>`, which shortcuts are set for like any of Dew's (`ShortcutStore`, Settings › Shortcuts).
+/// Commands are made at run time from the library, so the registry stays Dew's own; `CommandEnvironment` looks here
+/// after it. `dew run` doesn't: an agent can't run them.
+@MainActor
+public enum UserCommands {
+  public static let prefix = "tweak."
+
+  public static func id(_ tweakID: UUID) -> CommandID { CommandID(prefix + tweakID.uuidString) }
+
+  public static func tweakID(of id: CommandID) -> UUID? {
+    guard id.rawValue.hasPrefix(prefix) else { return nil }
+    return UUID(uuidString: String(id.rawValue.dropFirst(prefix.count)))
+  }
+
+  /// The active command tweaks as commands, in the library's order.
+  public static func definitions(_ library: BrowserLibrary?) -> [CommandDefinition] {
+    (library?.activeTweaks ?? []).filter { $0.recipe.knownKind == .command }.map(definition)
+  }
+
+  public static func definition(for id: CommandID, in library: BrowserLibrary?) -> CommandDefinition? {
+    guard let tweakID = tweakID(of: id), let tweak = library?.tweak(withID: tweakID), library?.isTweakActive(tweak) == true,
+          tweak.recipe.knownKind == .command else { return nil }
+    return definition(tweak)
+  }
+
+  static func definition(_ tweak: Tweak) -> CommandDefinition {
+    CommandDefinition(id(tweak.id), row: { _ in
+      CommandRow(title: tweak.recipe.name, subtitle: subtitle(tweak.recipe), icon: .symbol(tweak.recipe.emoji), category: .yours,
+                 keywords: "yours tweak command" + (tweak.recipe.isAICommand ? " dewAgent ai prompt" : ""), priority: .high)
+    }) { inv in run(tweak.recipe, inv) }
+  }
+
+  /// A row's subtitle: what it does, in a few words.
+  public static func subtitle(_ recipe: TweakRecipe) -> String {
+    let steps = recipe.steps.compactMap(CommandTweakStep.init)
+    if recipe.isAICommand { return "Ask Dew" }
+    let opens = steps.filter { if case .open = $0 { true } else { false } }.count
+    if opens == steps.count { return "Opens \(opens) \("page".pluralize(count: opens))" }
+    return "\(steps.count) \("step".pluralize(count: steps.count))"
+  }
+
+  /// Runs a command tweak's steps in order, in the window it was run from.
+  static func run(_ recipe: TweakRecipe, _ inv: CommandInvocation) {
+    let context = inv.context
+    for step in recipe.steps.compactMap(CommandTweakStep.init) {
+      switch step {
+      case .open(let url, let workspace, let side):
+        let target = workspace.flatMap { workspaceID($0, in: context) }
+        if let target, target != context.currentWorkspaceID { context.goToWorkspace(target) }
+        context.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: true, workspaceID: target))
+      case .workspace(let name):
+        if let target = workspaceID(name, in: context) { context.goToWorkspace(target) }
+      case .run(let id):
+        // Checked again here: only what `runnable` lists, whatever the recipe says.
+        guard CommandTweakStep.runnable.contains(id), !DewAgentPolicy.isPersonOnly(id) else { continue }
+        inv.env.run(id, keyboardShortcut: inv.keyboardShortcut)
+      case .ask(let prompt):
+        context.runAICommand(prompt, tabID: inv.tabID(.activeTab))
+      }
+    }
+  }
+
+  /// A workspace by its id, or its name (any case).
+  static func workspaceID(_ name: String, in context: any CommandContext) -> UUID? {
+    if let id = UUID(uuidString: name), context.workspaces.contains(where: { $0.id == id }) { return id }
+    return context.workspaces.first { $0.title.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }?.id
+  }
+
+  /// Keeps the user commands' shortcuts in the shortcut store: their ids become remappable as the tweaks come and go, so
+  /// a shortcut set for one (Settings › Shortcuts) is matched and kept with the others.
+  public static func follow(_ library: BrowserLibrary, shortcuts: ShortcutStore) {
+    let ids = library.tweaks.filter { $0.recipe.knownKind == .command }.map { id($0.id) }
+    shortcuts.extraRemappableOrder = ids
+    withObservationTracking { _ = library.tweaks.map(\.id) } onChange: { [weak library, weak shortcuts] in
+      Task { @MainActor in
+        guard let library, let shortcuts else { return }
+        follow(library, shortcuts: shortcuts)
+      }
+    }
+  }
+}

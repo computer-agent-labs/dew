@@ -5,6 +5,8 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
   case workspaces, pages, customization, webNavigation, lazySearch, navigation, splitScreen, miniWindow, extensions
   case shelves, advanced, help, migration, passwordsCredentials, settingsPrivacy
   case webAppActions
+  /// The person's own commands (command tweaks).
+  case yours
 
   public var sectionTitle: String {
     switch self {
@@ -24,6 +26,7 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
     case .settingsPrivacy: return "Settings & Privacy"
     case .webAppActions: return "Quick Actions"
     case .miniWindow: return "Mini-window"
+    case .yours: return "Yours"
     }
   }
 }

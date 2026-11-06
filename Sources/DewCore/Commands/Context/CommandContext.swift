@@ -230,6 +230,8 @@ public protocol CommandContext: AnyObject {
   @discardableResult func openShelf(_ shelfID: String) -> Bool
   /// "Hide something on this page": hiding mode over the tab's page.
   func startHidePick(_ tabID: UUID)
+  /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
+  func runAICommand(_ prompt: String, tabID: UUID?)
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
   func makeDefaultBrowser() async -> Bool
 
@@ -339,6 +341,7 @@ public extension CommandContext {
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) { shelfLibrary?.removeShelfItems(ids) }
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
   func startHidePick(_ tabID: UUID) {}
+  func runAICommand(_ prompt: String, tabID: UUID?) {}
 }
 
 public extension CommandContext {
