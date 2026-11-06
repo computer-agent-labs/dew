@@ -192,7 +192,8 @@ public extension CommandEnvironment {
     var buttons = [ModalButton(title: "Unlock", style: .mainAction) { [weak self] in self?.context.setTabLocked([tabID], locked: false) }]
     if !children.isEmpty {
       buttons.append(ModalButton(title: "Mark \(children.count) \("subpage".pluralize(count: children.count)) as done",
-                                 keyboardShortcuts: ["option", "D"], style: .secondaryAction) { [weak self] in
+                                 keyboardShortcuts: shortcuts.keycaps(for: tab.isInSideView ? .doneSideSubPages : .doneMainSubPages),
+                                 style: .secondaryAction) { [weak self] in
         guard let self else { return }
         for child in children { self.context.closeTab(child.id, source: source, stackUndo: false, userInitiated: true, canUndo: true) }
         self.modals.dismiss()

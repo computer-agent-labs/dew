@@ -29,16 +29,16 @@ struct SplitScreenHomeView: View {
       .accessibilityIdentifier("sideView.home.newSidePage")
 
       // The actionable side views first, "Ask Dew" at the top (`SideViewType.allCases`).
-      actionRow(icon: "ellipses.bubble.fill", title: "Ask Dew", shortcuts: ["A"], id: "sideView.home.askDew") {
+      actionRow(icon: "ellipses.bubble.fill", title: "Ask Dew", shortcuts: app.keycaps(.toggleAssistant), id: "sideView.home.askDew") {
         show(.assistant)
       }
-      actionRow(icon: "puzzlepiece.extension.fill", title: "Extensions", shortcuts: ["option", "E"], id: "sideView.home.extensions") {
+      actionRow(icon: "puzzlepiece.extension.fill", title: "Extensions", shortcuts: app.keycaps(.toggleExtensionsManager), id: "sideView.home.extensions") {
         show(.extensions)
       }
       actionRow(icon: "arrow.down.circle.fill", title: "Downloads", shortcuts: nil, id: "sideView.home.downloads") {
         show(.downloadManager)
       }
-      actionRow(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send page to side", shortcuts: ["shift", "arrow.right"],
+      actionRow(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send page to side", shortcuts: app.keycaps(.sendToSideView),
                id: "sideView.home.sendToSide") {
         if let tab = app.currentWorkspace?.primaryTab { app.actions.toggleTabInSideView(tab) }
       }

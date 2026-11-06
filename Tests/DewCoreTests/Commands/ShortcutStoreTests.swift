@@ -55,7 +55,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .previousPageInActive), [Shortcut(.tab, [.control, .shift]), Shortcut("[", [.command, .shift]),
                                                                  Shortcut(.leftArrow, [.command, .option]), Shortcut(.pageUp, .control)])
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
-    XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("w", .shift))
+    XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("n", [.command, .shift]), "Traditional's hints show the browser's key")
   }
 
   /// Traditional follows Chrome's order: its reserved shortcuts run before the page, its others after it; Dew's own
@@ -217,7 +217,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(store.isDisabled(Shortcut("d")))
     XCTAssertTrue(store.isDisabled(Shortcut("d", .shift)))
     XCTAssertFalse(store.isDisabled(Shortcut("d", .command)))
-    XCTAssertEqual(store.displayShortcut(for: .doneMainPage), Shortcut("d", .command))
+    XCTAssertEqual(store.displayShortcut(for: .doneMainPage), Shortcut("w", .command), "the browser's ⌘W, on Done's active-page twin")
   }
 
   // MARK: Derived mappings

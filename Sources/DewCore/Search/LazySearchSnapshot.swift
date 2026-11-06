@@ -58,6 +58,8 @@ public struct LazySearchSnapshot: Sendable {
   /// Settings › AI has Look it up on: Dew's own research engine may be offered.
   public var lookItUpOn = true
   public var walkthroughOnPagesStep: Bool
+  /// Keycaps of the Command Line's own shortcut (the "Search all Dew Commands" row), `[]` when it has none.
+  public var commandLineKeycaps: [String] = ["command", "k"]
 
   // Derived indexes.
   public private(set) var tabByID: [UUID: TabSummary] = [:]
@@ -186,6 +188,7 @@ public struct LazySearchSnapshot: Sendable {
       now: now, historyTokens: cache.table, domains: cache.rankedDomains(history, now: now), precomputed: precomputed)
     cache.tabTokens = snapshot.tabTokens
     snapshot.lookItUpOn = env.backend?.ai.isOn(.lookItUp) ?? true
+    snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
     return snapshot
   }
 

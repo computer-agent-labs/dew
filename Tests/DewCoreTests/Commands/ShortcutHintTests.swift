@@ -1,0 +1,160 @@
+import Observation
+import XCTest
+@testable import DewCore
+
+/// The one shortcut every hint shows for a command (`ShortcutStore.displayShortcut` / `keycaps(for:)`): the active
+/// mapping, the user's remaps, the single-key preference.
+/// Set from an observation's `onChange` (called synchronously, on the mutating thread).
+private final class ChangeFlag: @unchecked Sendable { var value = false }
+
+@MainActor
+final class ShortcutHintTests: XCTestCase {
+  private func makeStore(_ mode: ShortcutMappingMode, singleKeys: Bool = true) -> ShortcutStore {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = mode
+    settings.enableSingleKeyShortcuts = singleKeys
+    return ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence(settings)),
+                         remappableOrder: CommandRegistry.standard.remappableOrder)
+  }
+
+  func testModernShowsDewsOwnKeys() {
+    let store = makeStore(.modern)
+    XCTAssertEqual(store.keycaps(for: .goBack), ["["])
+    XCTAssertEqual(store.keycaps(for: .goForward), ["]"])
+    XCTAssertEqual(store.keycaps(for: .goBackInSideView), ["shift", "["])
+    XCTAssertEqual(store.keycaps(for: .doneMainPage), ["d"])
+    XCTAssertEqual(store.keycaps(for: .editMainPageLink), ["option", "space"])
+    XCTAssertEqual(store.keycaps(for: .createWorkspace), ["w"], "Dew's own key before the ⌘N alias")
+    XCTAssertEqual(store.keycaps(for: .undoLastAction), ["z"])
+    XCTAssertEqual(store.keycaps(for: .lazySearch), ["space"])
+    XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
+    XCTAssertEqual(store.keycaps(for: .reloadPage), ["command", "r"])
+    XCTAssertEqual(store.keycaps(for: .toggleLeftPanel), ["command", "arrow.left"])
+    XCTAssertEqual(store.keycaps(for: .goToWorkspace(2)), ["command", "3"])
+  }
+
+  func testTraditionalShowsTheBrowsersKeys() {
+    let store = makeStore(.traditional)
+    // On the active-page twin: Chrome's back / forward, close tab, address bar.
+    XCTAssertEqual(store.keycaps(for: .goBack), ["command", "["])
+    XCTAssertEqual(store.keycaps(for: .goForward), ["command", "]"])
+    XCTAssertEqual(store.keycaps(for: .doneMainPage), ["command", "w"])
+    XCTAssertEqual(store.keycaps(for: .editMainPageLink), ["command", "l"])
+    XCTAssertEqual(store.keycaps(for: .nextPage), ["control", "tab"], "the fewest modifiers of Chrome's next-tab keys")
+    // On the command itself.
+    XCTAssertEqual(store.keycaps(for: .createWorkspace), ["command", "n"])
+    XCTAssertEqual(store.keycaps(for: .createPrivateWorkspace), ["shift", "command", "n"])
+    XCTAssertEqual(store.keycaps(for: .undoLastAction), ["command", "z"], "⌘Z before ⇧⌘T: fewer modifiers")
+    XCTAssertEqual(store.keycaps(for: .lazySearchHistory), ["command", "y"])
+    XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
+    // Commands without a browser key keep Dew's.
+    XCTAssertEqual(store.keycaps(for: .focusMode), ["f"])
+    XCTAssertEqual(store.keycaps(for: .copyLinkMainPage), ["l"])
+    XCTAssertEqual(store.keycaps(for: .goBackInSideView), ["shift", "["])
+    XCTAssertEqual(store.keycaps(for: .toggleMainPagePopOut), ["option", "o"])
+    XCTAssertEqual(store.glyphs(for: .goBack), "⌘[")
+  }
+
+  func testTraditionalWithoutSingleKeysShowsNoneForSingleKeyCommands() {
+    let store = makeStore(.traditional, singleKeys: false)
+    XCTAssertEqual(store.keycaps(for: .focusMode), [], "F is off: no hint")
+    XCTAssertEqual(store.keycaps(for: .lazySearch), [])
+    XCTAssertEqual(store.keycaps(for: .goBackInSideView), [], "⇧[ counts as a single key")
+    XCTAssertNil(store.glyphs(for: .copyLinkMainPage))
+    XCTAssertEqual(store.keycaps(for: .goBack), ["command", "["])
+    XCTAssertEqual(store.keycaps(for: .toggleMainPagePopOut), ["option", "o"])
+  }
+
+  func testARebindIsShownInBothMappings() {
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      let store = makeStore(mode)
+      store.setShortcuts([Shortcut("b", [.command, .option])], for: .goBack)
+      XCTAssertEqual(store.keycaps(for: .goBack), ["command", "option", "b"], "\(mode): the user's key, not ⌘[ / [")
+      store.setShortcuts([Shortcut("e", .command)], for: .doneMainPage)
+      XCTAssertEqual(store.keycaps(for: .doneMainPage), ["command", "e"], "\(mode)")
+      store.resetToDefault(.goBack)
+      XCTAssertEqual(store.keycaps(for: .goBack), mode == .modern ? ["["] : ["command", "["], "\(mode): back to the default")
+    }
+  }
+
+  func testARebindKeepsTheUsersOrderButTraditionalPrefersAModifiedKey() {
+    let modern = makeStore(.modern)
+    modern.update(Shortcut("b", .option), replacing: nil, for: .focusMode)
+    XCTAssertEqual(modern.keycaps(for: .focusMode), ["f"], "the user kept F first")
+    let traditional = makeStore(.traditional)
+    traditional.update(Shortcut("b", .option), replacing: nil, for: .focusMode)
+    XCTAssertEqual(traditional.keycaps(for: .focusMode), ["option", "b"])
+  }
+
+  func testAnUnboundCommandShowsNone() {
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      let store = makeStore(mode)
+      store.setShortcuts([], for: .goBack)
+      XCTAssertEqual(store.keycaps(for: .goBack), [], "\(mode): unbound, even though ⌘[ still goes back in Traditional")
+      store.clear(Shortcut("r", .command), for: .reloadPage)
+      XCTAssertNil(store.displayShortcut(for: .reloadPage), "\(mode)")
+    }
+  }
+
+  func testHintsFollowAModeSwitchAndARebindLive() {
+    let store = makeStore(.modern)
+    XCTAssertEqual(store.keycaps(for: .goBack), ["["])
+
+    let changed = ChangeFlag()
+    withObservationTracking { _ = store.keycaps(for: .goBack) } onChange: { changed.value = true }
+    store.settings.settings.shortcutMappingMode = .traditional
+    store.rebuild()
+    XCTAssertTrue(changed.value, "a view reading the hint redraws on a mode switch")
+    XCTAssertEqual(store.keycaps(for: .goBack), ["command", "["])
+
+    changed.value = false
+    withObservationTracking { _ = store.keycaps(for: .goBack) } onChange: { changed.value = true }
+    store.setShortcuts([Shortcut("b", .command)], for: .goBack)
+    XCTAssertTrue(changed.value, "and on a rebind")
+    XCTAssertEqual(store.keycaps(for: .goBack), ["command", "b"])
+
+    changed.value = false
+    withObservationTracking { _ = store.keycaps(for: .focusMode) } onChange: { changed.value = true }
+    store.settings.settings.enableSingleKeyShortcuts = false
+    XCTAssertTrue(changed.value, "and when single keys are turned off")
+    XCTAssertEqual(store.keycaps(for: .focusMode), [])
+  }
+
+  func testEveryTwinHoldsABrowserShortcutInTraditionalOnly() {
+    let traditional = makeStore(.traditional), modern = makeStore(.modern)
+    for (command, twin) in DefaultShortcuts.activePageTwins {
+      XCTAssertTrue(traditional.shortcuts(for: twin).contains { DefaultShortcuts.isBrowserShortcut($0, for: twin) }, "\(twin)")
+      XCTAssertNotEqual(modern.displayShortcut(for: command), traditional.displayShortcut(for: command), "\(command)")
+    }
+  }
+
+  func testCommandBarRowsFollowTheModeSwitch() throws {
+    let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
+    let row = try XCTUnwrap(env.row(.goBack))
+    XCTAssertEqual(env.rowShortcutStrings(.goBack, row: row), ["["])
+    env.setMappingMode(.traditional)
+    XCTAssertEqual(env.rowShortcutStrings(.goBack, row: row), ["command", "["])
+  }
+
+  /// Modern's tooltips show what the fixed table did (`TopBarShortcut`, removed), but where that table named a key the
+  /// command doesn't have.
+  func testModernTooltipsMatchTheOldTable() {
+    let store = makeStore(.modern)
+    let old: [(CommandID, [String])] = [
+      (.toggleLeftPanel, ["command", "arrow.left"]), (.toggleRightPanel, ["command", "arrow.right"]), (.lazySearch, ["space"]),
+      (.goBack, ["["]), (.goForward, ["]"]), (.goBackInSideView, ["shift", "["]), (.goForwardInSideView, ["shift", "]"]),
+      (.focusMode, ["f"]), (.toggleAssistant, ["a"]), (.editMainPageLink, ["option", "space"]),
+      (.editSidePageLink, ["shift", "option", "space"]), (.copyLinkMainPage, ["l"]), (.copyLinkSidePage, ["shift", "l"]),
+      (.reloadPage, ["command", "r"]), (.summarizeMainPage, ["s"]), (.summarizeSidePage, ["shift", "s"]),
+      (.togglePipInMainPage, ["o"]), (.togglePipInSidePage, ["shift", "o"]),
+      (.doneMainPage, ["d"]), (.doneSidePage, ["shift", "d"]), (.toggleMainPagePopOut, ["option", "o"]),
+      (.toggleSidePagePopOut, ["shift", "option", "o"]), (.goBackToMainLockedUrl, ["control", "r"]),
+      (.goBackToSideLockedUrl, ["shift", "control", "r"]), (.newPage, ["command", "t"]), (.favoriteExtensionsLauncher, ["e"]),
+    ]
+    for (command, keys) in old { XCTAssertEqual(store.keycaps(for: command), keys, "\(command)") }
+    // The old table's ⌘N is New workspace's browser alias; Modern's own key is W (rows and menus showed W already).
+    XCTAssertEqual(store.keycaps(for: .createWorkspace), ["w"])
+    // ⇧⌘T reopens a page: New page in the side has no shortcut.
+    XCTAssertEqual(store.keycaps(for: .newPageInSide), [])
+  }
+}

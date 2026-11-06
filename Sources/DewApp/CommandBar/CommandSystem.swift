@@ -39,25 +39,13 @@ final class CommandSystem {
       env.shortcuts.rebuild()
     }
     self.env = env
+    (context as? AppState)?.actions.shortcuts = env.shortcuts
     env.allowsBrowserCommands = { [weak env] in
       guard let app = env?.context as? AppState else { return true }
       return !app.requiresSignIn && app.onboarding == nil
     }
-    env.shortcuts.layoutTypes = { [weak translator] in translator?.types($0) ?? USKeyLayout.typed.contains($0) }
-    env.shortcuts.layoutCommandKey = { [weak translator] character, modifiers in
-      translator?.commandKeyCode(for: character, modifiers: modifiers).flatMap { translator?.label(ofKeyCode: $0) }
-    }
-    env.shortcuts.layoutNumberRowLabel = { [weak translator] digit in
-      KeyboardLayoutCharacters.digitRowKeyCodes.first { translator?.shortcutCharacters(forKeyCode: $0, command: true).numberRowDigit == digit }
-        .flatMap { translator?.label(ofKeyCode: $0) }
-    }
-    // macOS's keys for the shortcuts in use, asked when the layout or the mapping changes, not on a key.
-    env.shortcuts.didRebuild = { [weak translator, weak env] in
-      guard let translator, let shortcuts = env?.shortcuts else { return }
-      translator.prepareCommandKeys(for: shortcuts.appMapping.entries.flatMap(\.shortcuts) + shortcuts.popupMapping.entries.flatMap(\.shortcuts)
-        + [Shortcut(";", .command)])
-    }
-    env.shortcuts.didRebuild?()
+    // Labels read the layout through it, and every rebuild asks it for macOS's keys for the shortcuts in use.
+    env.shortcuts.translator = translator
     self.pipeline = KeyEventPipeline(env: env, translator: translator)
     self.resolver = KeyboardFocusResolver(context: context)
     self.monitor = KeyboardMonitor(pipeline: pipeline, resolver: resolver, translator: translator)

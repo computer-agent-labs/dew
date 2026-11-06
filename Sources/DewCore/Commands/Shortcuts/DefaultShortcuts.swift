@@ -293,6 +293,19 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut(",", .command), command: .accountPreferences, priority: .pageFirst),
   ]
 
+  /// Whether `shortcut` is one of the browser's own on `command` (`classic` or `chrome`): what Traditional's hints
+  /// prefer (`ShortcutStore.displayShortcut`).
+  public static func isBrowserShortcut(_ shortcut: Shortcut, for command: CommandID) -> Bool {
+    classic.contains { $0.command == command && $0.shortcut == shortcut } || chrome.contains { $0.command == command && $0.shortcut == shortcut }
+  }
+
+  /// Main-page commands and the active-page commands that hold the browser's shortcut for the same job (the main page
+  /// is the active one unless the side is): Traditional's hints for Go back show ⌘[, Done ⌘W, Edit link ⌘L.
+  public static let activePageTwins: [CommandID: CommandID] = [
+    .goBack: .goBackInActive, .goForward: .goForwardInActive, .doneMainPage: .doneActivePage,
+    .editMainPageLink: .editActivePageLink, .nextPage: .nextPageInActive, .previousPage: .previousPageInActive,
+  ]
+
   /// Chrome drops the key repeats of a held new tab / window / incognito window shortcut.
   public static let chromeUnrepeated: Set<CommandID> = [.newPage, .createWorkspace, .createPrivateWorkspace]
 

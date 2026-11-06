@@ -13,6 +13,7 @@ extension ExtensionsSystem {
 /// draggable tiles, pin toggles and the tile context menu. "+" switches to the store mode.
 struct ExtensionsManagerView: View {
   @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.commandEnvironment) private var env
   private var theme: CommandTheme { CommandTheme(palette) }
   let system: ExtensionsSystem
 
@@ -25,6 +26,9 @@ struct ExtensionsManagerView: View {
   @State private var hoveredDefault: String?
 
   enum DropTarget: Hashable { case global, workspace, disabled }
+
+  /// The ⌘-hover hint of a section: the shortcut that opens it.
+  private func keycaps(_ id: CommandID) -> [String] { env?.shortcuts.keycaps(for: id) ?? [] }
 
   init(system: ExtensionsSystem) {
     self.system = system
@@ -174,14 +178,14 @@ struct ExtensionsManagerView: View {
       ForEach(defaults) { info in
         VStack(alignment: .leading, spacing: 7) {
           ExtensionSectionTitle(title: info.id == pmID ? "Password manager" : "Ad blocker", icon: info.id == pmID ? "key.fill" : "shield.checkerboard",
-                                keycaps: info.id == pmID && hoveredDefault == info.id ? ["P"] : [], scale: 0.9)
+                                keycaps: info.id == pmID && hoveredDefault == info.id ? keycaps(.openPasswordManager) : [], scale: 0.9)
           tile(info, scope: .global, draggable: false)
         }
         .cmdHover { hoveredDefault = $0 ? info.id : nil }
       }
 
       VStack(alignment: .leading, spacing: 7) {
-        ExtensionSectionTitle(title: "Active everywhere", icon: "star.fill", keycaps: hoveredSection == .global ? ["E"] : [], scale: 0.9)
+        ExtensionSectionTitle(title: "Active everywhere", icon: "star.fill", keycaps: hoveredSection == .global ? keycaps(.favoriteExtensionsLauncher) : [], scale: 0.9)
         dropZone(.global, color: .star, isEmpty: global.isEmpty,
                  idleText: "Extensions here are active in all workspaces!", dropText: "Activate for all workspaces!") {
           grid(global, scope: .global)
@@ -193,7 +197,7 @@ struct ExtensionsManagerView: View {
         VStack(alignment: .leading, spacing: 7) {
           ExtensionSectionTitle(title: "Active in \(system.workspace(workspaceID)?.title ?? "this workspace")",
                                 icon: system.workspace(workspaceID)?.icon.nilIfEmpty ?? "paperclip",
-                                keycaps: hoveredSection == .workspace ? ["E"] : [])
+                                keycaps: hoveredSection == .workspace ? keycaps(.favoriteExtensionsLauncher) : [])
           dropZone(.workspace, color: theme.accent, isEmpty: inWorkspace.isEmpty,
                    idleText: "Extensions here are only active in \(workspaceLabel)", dropText: "Activate for \(workspaceLabel) only!") {
             grid(inWorkspace, scope: .workspace(workspaceID))
@@ -209,7 +213,7 @@ struct ExtensionsManagerView: View {
 
       VStack(alignment: .leading, spacing: 7) {
         if !disabled.isEmpty || dragOver == .disabled {
-          ExtensionSectionTitle(title: "Disabled", icon: "circle.slash", keycaps: hoveredSection == .disabled ? ["option", "E"] : [])
+          ExtensionSectionTitle(title: "Disabled", icon: "circle.slash", keycaps: hoveredSection == .disabled ? keycaps(.toggleExtensionsManager) : [])
           dropZone(.disabled, color: .secondary, isEmpty: disabled.isEmpty, idleText: "", dropText: "Drop here to disable!", tintWhenIdle: false) {
             grid(disabled, scope: .disabled).saturation(0.2)
           }

@@ -298,7 +298,7 @@ struct WorkspaceTileButton: View {
   }
 
   private var tooltip: TopBarToolTip {
-    return TopBarToolTip(workspace.displayTitle, shortcut: number.map { ["command", "\($0)"] } ?? [])
+    return TopBarToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
   }
 }
 
@@ -316,7 +316,7 @@ struct NewWorkspaceButton: View {
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
-    .topBarToolTip([TopBarToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: TopBarShortcut.createWorkspace)],
+    .topBarToolTip([TopBarToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                    placement: .trailing)
     .padding(3)
     .background(GeometryReader { g in

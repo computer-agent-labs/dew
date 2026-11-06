@@ -37,38 +37,13 @@ struct TopBarToolTip: Identifiable, Equatable {
   }
 }
 
-/// Default shortcuts of the commands the top bar advertises (the default mapping,
-/// rendered through `Shortcut.strings`: modifiers in shift/command/control/option order, then the key).
-enum TopBarShortcut {
-  static let toggleLeftPanel = ["command", "arrow.left"]
-  static let toggleRightPanel = ["command", "arrow.right"]
-  static let lazySearch = ["space"]
-  static let goBack = ["["]
-  static let goForward = ["]"]
-  static let goBackInSide = ["shift", "["]
-  static let goForwardInSide = ["shift", "]"]
-  static let focusMode = ["f"]
-  static let toggleAssistant = ["a"]
-  static let editMainPageLink = ["option", "space"]
-  static let editSidePageLink = ["shift", "option", "space"]
-  static let copyLinkMainPage = ["l"]
-  static let copyLinkSidePage = ["shift", "l"]
-  static let reloadPage = ["command", "r"]
-  static let summarizeMainPage = ["s"]
-  static let summarizeSidePage = ["shift", "s"]
-  static let toggleTagsManager = ["option", "t"]
-  static let togglePipMainPage = ["o"]
-  static let togglePipSidePage = ["shift", "o"]
-  static let doneMainPage = ["d"]
-  static let doneSidePage = ["shift", "d"]
-  static let toggleMainPagePopOut = ["option", "o"]
-  static let toggleSidePagePopOut = ["shift", "option", "o"]
-  static let goBackToMainLockedURL = ["control", "r"]
-  static let goBackToSideLockedURL = ["shift", "control", "r"]
-  static let newPage = ["command", "t"]
-  static let newPageInSide = ["shift", "command", "t"]
-  static let createWorkspace = ["command", "n"]
-  static let favoriteExtensionsLauncher = ["e"]
+extension AppState {
+  /// Keycaps of the shortcut a hint shows for a command (`ShortcutStore.displayShortcut`: the active mapping, the
+  /// user's remaps, none when it has none). Reading it in a view's body updates the view when the mapping changes.
+  func keycaps(_ id: CommandID) -> [String] { commandSystem?.env.shortcuts.keycaps(for: id) ?? [] }
+
+  /// Keycaps of a fixed key that isn't a command's shortcut (⌘Esc leaving focus mode), spelled like the others.
+  func keycaps(_ shortcut: Shortcut) -> [String] { commandSystem?.env.shortcuts.keycaps(for: shortcut) ?? shortcut.strings }
 }
 
 extension View {
@@ -214,7 +189,7 @@ private struct TopBarToolTipAnchor: NSViewRepresentable {
       // The bubble takes the frame's colour, so its text follows the frame's scheme, not the control's (the top bar
       // turns light under a light page while a dark frame stays dark).
       window.appearance = NSAppearance(named: palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
-      window.show(layout)
+      window.show(layout, tooltips: tooltips)
       if isNew {
         hosting.sizingOptions = []
         window.contentView = hosting
@@ -273,11 +248,13 @@ final class TopBarPassthroughView: NSView {
 
 /// The tooltip's own window: borderless, see-through, never key, clicks go through to what's under it.
 final class TopBarToolTipWindow: NSPanel {
-  /// Where it is and how its tip is drawn (read by the E2E tests).
+  /// Where it is and how its tip is drawn, and what it says (read by the E2E tests).
   private(set) var layout: TopBarToolTipLayout?
+  private(set) var tooltips: [TopBarToolTip] = []
 
-  func show(_ layout: TopBarToolTipLayout) {
+  func show(_ layout: TopBarToolTipLayout, tooltips: [TopBarToolTip]) {
     self.layout = layout
+    self.tooltips = tooltips
     setFrame(layout.frame, display: false)
   }
 

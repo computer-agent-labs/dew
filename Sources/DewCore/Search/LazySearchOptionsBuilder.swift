@@ -320,7 +320,7 @@ struct LazySearchOptionsBuilder {
   /// Old `CommandLine.showMoreCommand`.
   private func showAllCommandsOption() -> LazySearchOption {
     LazySearchOption(id: "|showAllCommands", action: .optionFilter(.command), title: "Search all Dew Commands", icon: .symbol("ellipsis"),
-                     keycaps: ["command", "k"], style: .command)
+                     keycaps: snapshot.commandLineKeycaps.isEmpty ? nil : snapshot.commandLineKeycaps, style: .command)
   }
 
   // MARK: - Filters

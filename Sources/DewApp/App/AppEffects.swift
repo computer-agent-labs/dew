@@ -260,7 +260,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     var action: Toast.Action?
     if toast.showsUndo {
       // Undo's first enabled key (remapped ones too), as tooltips and menus show it; none: no key caps.
-      let hint = app.commandSystem?.env.shortcuts.displayShortcut(for: .undoLastAction)?.strings ?? []
+      let hint = app.keycaps(.undoLastAction)
       action = Toast.Action(title: "Undo", shortcutHint: hint) { [weak app] in app?.undo() }
     } else if let title = toast.actionTitle, let perform = toast.action {
       action = Toast.Action(title: title, perform: perform)

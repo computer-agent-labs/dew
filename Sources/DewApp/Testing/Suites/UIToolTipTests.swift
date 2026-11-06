@@ -107,5 +107,59 @@ extension UISuites {
       (layout, control) = try await hover("update card", restart)
       ctx.expect(layout.side == .bottom && layout.frame.minY >= control.maxY - 1, "the card's tooltip is above its button", "\(layout)")
     }
+
+    // Found (2026-11-05): with Traditional shortcuts the tooltips still showed Modern's keys (a fixed table of
+    // Modern's defaults). They show the command's hint shortcut now (`ShortcutStore.displayShortcut`): the mapping in
+    // use, the user's remaps, none for an unbound command; and follow a change without a relaunch.
+    s.test("tooltips: Go back shows [ in Modern, ⌘[ in Traditional, a rebound key, and none when unbound",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let savedMode = env.settings.settings.shortcutMappingMode
+      let savedRemap = env.settings.settings.remappedCommands[CommandID.goBack.rawValue]
+      ctx.onCleanup {
+        env.settings.settings.remappedCommands[CommandID.goBack.rawValue] = savedRemap
+        env.setMappingMode(savedMode)
+      }
+      let ids = try await ctx.workspace(d, "Hints", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      try await ctx.loadFixture(browser, "/theme/blue.html")
+      try await ctx.waitUntil("the page has back", timeout: 5) { E2EViewFrames.frame("topbar.back", in: w) != nil }
+      await ctx.sleep(0.4)  // the button scales in
+
+      @MainActor func shown() -> TopBarToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? TopBarToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      }
+      /// Hovers Go back afresh and returns its tooltip's keycaps.
+      @MainActor func backKeys(_ label: String) async throws -> [String] {
+        await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+        try await ctx.waitUntil("\(label): no tooltip before", timeout: 3) { shown() == nil }
+        let back = try ctx.unwrap(E2EViewFrames.frame("topbar.back", in: w), "\(label): back button")
+        await E2EInput.hover(to: NSPoint(x: back.midX, y: back.midY), in: w)
+        try await ctx.waitUntil("\(label): Go back's tooltip shows", timeout: 3) { shown()?.tooltips.first?.title == "Go back" }
+        let keys = try ctx.unwrap(shown(), "\(label) tooltip").tooltips.first?.shortcut ?? []
+        ctx.log("\(label): \(keys)")
+        return keys
+      }
+
+      env.setMappingMode(.modern)
+      env.shortcuts.resetToDefault(.goBack)
+      ctx.expectEqual(try await backKeys("Modern"), ["["], "Modern: Dew's own key")
+      env.setMappingMode(.traditional)
+      ctx.expectEqual(try await backKeys("Traditional"), ["command", "["], "Traditional: the browser's key")
+      env.shortcuts.setShortcuts([Shortcut("b", [.command, .option])], for: .goBack)
+      ctx.expectEqual(try await backKeys("rebound"), ["command", "option", "b"], "a rebound key")
+
+      // A change while the tooltip is up redraws it.
+      env.setMappingMode(.modern)
+      env.shortcuts.resetToDefault(.goBack)
+      try await ctx.waitUntil("the shown tooltip follows the switch", timeout: 3) { shown()?.tooltips.first?.shortcut == ["["] }
+
+      env.shortcuts.setShortcuts([], for: .goBack)
+      ctx.expectEqual(try await backKeys("unbound"), [], "an unbound command shows no keys")
+    }
   }
 }

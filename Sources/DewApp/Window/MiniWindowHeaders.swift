@@ -93,7 +93,7 @@ private struct MiniWindowActions: View {
         }
         .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringExit))
         .frame(width: Metrics.leftIconWidth)
-        .topBarToolTip([TopBarToolTip("Back to the main window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
+        .topBarToolTip([TopBarToolTip("Back to the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
         .accessibilityIdentifier("miniWindow.popOutExit")
         .e2eFrame("miniWindow.popOutExit.\(tab.id.uuidString)")
       }
@@ -127,7 +127,7 @@ private struct MiniWindowActions: View {
     }
     // A page row's text action (13 pt, primary 50 % → 60 % hovered, the same hover fill as the icons).
     .buttonStyle(MiniWindowActionButtonStyle(style: .text, hovering: $hoveringKeep))
-    .topBarToolTip([TopBarToolTip("Keep it in the main window", shortcut: TopBarShortcut.toggleMainPagePopOut)])
+    .topBarToolTip([TopBarToolTip("Keep it in the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
     .accessibilityIdentifier("miniWindow.openIn")
     .e2eFrame("miniWindow.openIn.\(tab.id.uuidString)")
   }
@@ -149,7 +149,7 @@ private struct MiniWindowDoneButton: View {
     .buttonStyle(MiniWindowActionButtonStyle(hovering: $hovering))
     // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
     .frame(width: Metrics.leftIconWidth)
-    .topBarToolTip([TopBarToolTip("Mark as done", shortcut: TopBarShortcut.doneMainPage)])
+    .topBarToolTip([TopBarToolTip("Mark as done", shortcut: app.keycaps(.doneMainPage))])
     .accessibilityIdentifier("miniWindow.done")
     .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
     // Gone under the pointer (the page locked): no "exited" may come.
@@ -184,13 +184,16 @@ struct MiniWindowExternalTip: View {
 
   var body: some View {
     let shortcuts = app.commandSystem?.env.shortcuts
-    let keep = shortcuts?.displayShortcut(for: .toggleMainPagePopOut)?.glyphDescription ?? "⌥O"
-    let done = shortcuts?.displayShortcut(for: .doneMainPage)?.glyphDescription ?? "D"
+    // Each half only with its key: a command without a shortcut has nothing to teach.
+    let keys = [shortcuts?.glyphs(for: .toggleMainPagePopOut).map { "\($0) keeps it in \(tab.workspace?.displayTitle ?? "its workspace")" },
+                shortcuts?.glyphs(for: .doneMainPage).map { "\($0) when you're done" }].compactMap { $0 }
     VStack(alignment: .leading, spacing: 2) {
       Text("Links from other apps open here").font(.body.weight(.semibold))
-      Text("\(keep) keeps it in \(tab.workspace?.displayTitle ?? "its workspace") · \(done) when you're done")
-        .font(.callout)
-        .opacity(0.9)
+      if !keys.isEmpty {
+        Text(keys.joined(separator: " · "))
+          .font(.callout)
+          .opacity(0.9)
+      }
     }
     // White where it reads on the accent; a light accent (Magic: a yellow or lime page) takes a dark ink.
     .foregroundStyle(Color.white.readable(on: palette.accent))

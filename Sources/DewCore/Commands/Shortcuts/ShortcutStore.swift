@@ -19,15 +19,12 @@ public final class ShortcutStore {
   public private(set) var layoutTable: KeyboardLayoutTable?
   public private(set) var layoutID: String?
   @ObservationIgnored public var customLayoutTables: [KeyboardLayoutTable] = []
-  /// Whether the active layout types a character without ⇧ / ⌥ (`KeyTranslating.types`; set by the app).
-  @ObservationIgnored public var layoutTypes: @MainActor (Character) -> Bool = { USKeyLayout.typed.contains($0) }
-  /// The label of the key macOS gives a ⌘ shortcut whose character no key prints (`KeyTranslating.commandKeyCode`).
-  @ObservationIgnored public var layoutCommandKey: @MainActor (Character, ShortcutModifiers) -> Character? = { _, _ in nil }
-  /// The label of the number-row key that is `digit` under ⌘ (AZERTY's & key for 1).
-  @ObservationIgnored public var layoutNumberRowLabel: @MainActor (Character) -> Character? = { _ in nil }
-  /// Called after every rebuild (layout, mapping or remap change): the app asks macOS for its keys then
-  /// (`SystemKeyTranslator.prepareCommandKeys`), before menus and labels read them.
-  @ObservationIgnored public var didRebuild: (@MainActor () -> Void)?
+  /// The active keyboard layout's keys (the app's `SystemKeyTranslator`; `nil`: US/ABC labels). Labels ask it how a
+  /// key reads (`keycap`), and every rebuild asks it for macOS's keys for the shortcuts in use
+  /// (`KeyTranslating.prepareCommandKeys`), before menus and labels read them.
+  @ObservationIgnored public weak var translator: (any KeyTranslating)? {
+    didSet { prepareCommandKeys() }
+  }
 
   /// Bumped on every mapping change (menus rebuild their key equivalents).
   public private(set) var revision = 0
@@ -53,11 +50,53 @@ public final class ShortcutStore {
     !settings.settings.enableSingleKeyShortcuts && shortcut.isSingleKey
   }
 
-  /// The shortcut shown in tooltips, rows and menus: first non-disabled one, as its key is on the active layout
-  /// (`keycap`).
+  /// Whether the user changed the command's shortcuts (Preferences › Shortcuts).
+  public func isRemapped(_ id: CommandID) -> Bool { settings.settings.remappedCommands[id.rawValue] != nil }
+
+  /// The one shortcut every hint shows for a command right now (tooltips, keycaps, command bar rows, menus, toasts):
+  /// `hintShortcut` as its key is on the active layout (`keycap`); `nil` when it has none.
   public func displayShortcut(for id: CommandID) -> Shortcut? {
-    shortcuts(for: id).first { !isDisabled($0) }.map(keycap)
+    hintShortcut(for: id).map(keycap)
   }
+
+  /// Which of the command's shortcuts hints show, before the layout (`displayShortcut`): in the active mapping with the
+  /// user's remaps; `nil` when it has none, or only single keys while those are off. With more than one:
+  /// - a remapped command: the user's own list, in their order (Traditional: its first with ⌘ / ⌥ / ⌃, if any);
+  /// - Modern: the first in the mapping's order (Dew's own keys come before the browser aliases);
+  /// - Traditional: the browser shortcut (Chrome's / the classic ones) with the fewest modifiers, the command's own or
+  ///   its active-page twin's (`DefaultShortcuts.activePageTwins`: ⌘[ for Go back, ⌘W for Done, ⌘L for Edit link),
+  ///   else the command's first.
+  public func hintShortcut(for id: CommandID) -> Shortcut? {
+    let own = shortcuts(for: id).filter { !isDisabled($0) }
+    if isRemapped(id) {
+      return mappingMode == .traditional ? own.first { !$0.isSingleKey } ?? own.first : own.first
+    }
+    guard mappingMode == .traditional else { return own.first }
+    let browser = own.filter { DefaultShortcuts.isBrowserShortcut($0, for: id) }
+    // `min(by:)` keeps the first of equals: mapping order breaks ties.
+    if let best = browser.min(by: { $0.modifiers.flagStrings.count < $1.modifiers.flagStrings.count }) { return best }
+    if let twin = DefaultShortcuts.activePageTwins[id], let shortcut = hintShortcut(for: twin) { return shortcut }
+    return own.first
+  }
+
+  /// Keycap tokens of the command's hint shortcut (`displayShortcut`), `[]` when it has none: what tooltips and rows
+  /// show.
+  public func keycaps(for id: CommandID) -> [String] {
+    displayShortcut(for: id)?.strings ?? []
+  }
+
+  /// The hint shortcut's text form ("⌘[", "⌥Space"), `nil` when it has none: what sentences show.
+  public func glyphs(for id: CommandID) -> String? {
+    displayShortcut(for: id)?.glyphDescription
+  }
+
+  // MARK: Labels
+
+  /// Keycap tokens of a shortcut on the active layout (`["command", "^"]` for French ⌘[): `keycap(_:)`'s spelling.
+  public func keycaps(for shortcut: Shortcut) -> [String] { keycap(shortcut).strings }
+
+  /// A shortcut's text form on the active layout ("⌘&" for AZERTY ⌘1): the text twin of `keycaps(for:)`.
+  public func glyphs(for shortcut: Shortcut) -> String { keycap(shortcut).glyphDescription }
 
   /// A shortcut as the person presses it on the active layout: the one label function for keycaps, tooltips and menus.
   /// Moved by the layout table (German ⌥[ is ⌥5); a ⌘ shortcut whose character no key prints on the key macOS gives
@@ -68,13 +107,14 @@ public final class ShortcutStore {
     guard !shortcut.isFake else { return shortcut }
     let converted = layoutTable?.convert(shortcut) ?? shortcut
     if converted.modifiers.intersection(.flagsThatMatter) == .command, converted.key.character.isNumber,
-       let key = layoutNumberRowLabel(converted.key.character), !key.isNumber {
+       let key = numberRowLabel(converted.key.character), !key.isNumber {
       return Shortcut(ShortcutKey(key), converted.modifiers, layerBehind: converted.layerBehind, reserved: converted.reserved)
     }
-    if converted.modifiers.contains(.command), let key = layoutCommandKey(converted.key.character, converted.modifiers) {
+    if converted.modifiers.contains(.command),
+       let key = translator?.commandKeyCode(for: converted.key.character, modifiers: converted.modifiers).flatMap(label(ofKeyCode:)) {
       return Shortcut(ShortcutKey(key), converted.modifiers, layerBehind: converted.layerBehind, reserved: converted.reserved)
     }
-    if converted.key.character == "=", !layoutTypes("="), layoutTypes("+") {
+    if converted.key.character == "=", !types("="), types("+") {
       return Shortcut(ShortcutKey("+"), converted.modifiers, layerBehind: converted.layerBehind, reserved: converted.reserved)
     }
     return converted
@@ -82,6 +122,21 @@ public final class ShortcutStore {
 
   /// A shortcut converted through the layout table, as the dispatcher's mapping has it.
   public func onLayout(_ shortcut: Shortcut) -> Shortcut { layoutTable?.convert(shortcut) ?? shortcut }
+
+  /// Whether the active layout types a character without ⇧ / ⌥ (`KeyTranslating.types`; US/ABC without a translator).
+  private func types(_ character: Character) -> Bool { translator?.types(character) ?? USKeyLayout.typed.contains(character) }
+
+  /// The label of `keyCode` on the active layout.
+  private func label(ofKeyCode keyCode: UInt16) -> Character? {
+    translator?.shortcutCharacters(forKeyCode: keyCode, command: false).label
+  }
+
+  /// The label of the number-row key that is `digit` under ⌘ (AZERTY's & key for 1).
+  private func numberRowLabel(_ digit: Character) -> Character? {
+    guard let translator else { return nil }
+    return KeyboardLayoutCharacters.digitRowKeyCodes.first { translator.shortcutCharacters(forKeyCode: $0, command: true).numberRowDigit == digit }
+      .flatMap(label(ofKeyCode:))
+  }
 
   public func isDefault(_ id: CommandID) -> Bool {
     (defaultStandardMapping[id] ?? []) == (standardMapping[id] ?? [])
@@ -249,6 +304,13 @@ public final class ShortcutStore {
     }
     appMapping = app
     revision += 1
-    didRebuild?()
+    prepareCommandKeys()
+  }
+
+  /// macOS's keys for the shortcuts in use, asked when the layout or the mapping changes, not on a key (+ ⌘; which the
+  /// pipeline checks outside the mapping).
+  private func prepareCommandKeys() {
+    guard let translator else { return }
+    translator.prepareCommandKeys(for: appMapping.entries.flatMap(\.shortcuts) + popupMapping.entries.flatMap(\.shortcuts) + [Shortcut(";", .command)])
   }
 }

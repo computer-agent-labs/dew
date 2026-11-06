@@ -532,7 +532,7 @@ struct PeekModalContainer: View {
 
   private func keys(_ id: CommandID, preferring preferred: Shortcut? = nil) -> [String] {
     guard let store, let shortcuts = store.popupMapping[id]?.filter({ !store.isDisabled($0) }) else { return [] }
-    return (shortcuts.first { $0 == preferred } ?? shortcuts.first).map(store.keycap)?.strings ?? []
+    return (shortcuts.first { $0 == preferred } ?? shortcuts.first).map(store.keycaps(for:)) ?? []
   }
 
   /// D in Modern, ⌘W in Traditional.

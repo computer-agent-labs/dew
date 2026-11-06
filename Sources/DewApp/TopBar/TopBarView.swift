@@ -256,7 +256,7 @@ struct TopBarLeftSegment: View {
         Image(systemName: "sidebar.left")
       }
       .buttonStyle(TopBarButtonStyle())
-      .topBarToolTip([TopBarToolTip(sidebarToggleTitle, shortcut: TopBarShortcut.toggleLeftPanel)])
+      .topBarToolTip([TopBarToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
       .accessibilityIdentifier("topbar.sidebarToggle")
       .e2eFrame("topbar.sidebarToggle")
       // Left out when empty: they would still take the spacing before them.
@@ -285,8 +285,7 @@ struct TopBarLeftSegment: View {
               Image(systemName: "command")
             }
             .buttonStyle(TopBarButtonStyle())
-            .topBarToolTip([TopBarToolTip("Command line", shortcut: app.commandSystem?.env.shortcuts
-              .displayShortcut(for: .lazySearchCommands)?.strings ?? [])])
+            .topBarToolTip([TopBarToolTip("Command line", shortcut: app.keycaps(.lazySearchCommands))])
             .accessibilityIdentifier("topbar.commandLine")
             .e2eFrame("topbar.commandLine")
             // Even ink on both sides (2026-11-05): the ⌘ glyph is 17.5 pt wide to the magnifier's 15, both centred
@@ -301,7 +300,7 @@ struct TopBarLeftSegment: View {
               Image(systemName: "magnifyingglass")
             }
             .buttonStyle(TopBarButtonStyle())
-            .topBarToolTip([TopBarToolTip("Lazy Search", shortcut: TopBarShortcut.lazySearch)])
+            .topBarToolTip([TopBarToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
             .accessibilityIdentifier("topbar.lazySearch")
             .e2eFrame("topbar.lazySearch")
           }
@@ -438,7 +437,7 @@ struct TopBarRightButtons: View {
           Image(systemName: app.focus.focusMode ? "target" : "circle.circle")
         }
         .buttonStyle(TopBarButtonStyle())
-        .topBarToolTip([TopBarToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? ["command", "escape"] : TopBarShortcut.focusMode)])
+        .topBarToolTip([TopBarToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))])
         .accessibilityIdentifier("topbar.focusMode")
         // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
         let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
@@ -452,7 +451,7 @@ struct TopBarRightButtons: View {
               .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
           }
           .buttonStyle(TopBarButtonStyle())
-          .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: TopBarShortcut.toggleAssistant), TopBarToolTip("Reword page/selection")])
+          .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), TopBarToolTip("Reword page/selection")])
           .accessibilityIdentifier("topbar.dewAgent")
           .e2eFrame("topbar.dewAgent")
         }
@@ -468,7 +467,7 @@ struct TopBarRightButtons: View {
         }
         .buttonStyle(TopBarButtonStyle())
         .disabled(app.currentWorkspace == nil)
-        .topBarToolTip([TopBarToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: TopBarShortcut.toggleRightPanel)])
+        .topBarToolTip([TopBarToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: app.keycaps(.toggleRightPanel))])
         .accessibilityIdentifier("topbar.splitScreen")
         .e2eFrame("topbar.splitScreen")
       }
@@ -516,7 +515,7 @@ struct BackForwardButtons: View {
           Image(systemName: "chevron.left")
             .modifier(TopBarGlyph(hovering: hoverBack, pressed: pressBack))
             .overlay(surface(forward: false))
-            .topBarToolTip([TopBarToolTip(side ? "Go back in side" : "Go back", shortcut: side ? TopBarShortcut.goBackInSide : TopBarShortcut.goBack)],
+            .topBarToolTip([TopBarToolTip(side ? "Go back in side" : "Go back", shortcut: side ? app.keycaps(.goBackInSideView) : app.keycaps(.goBack))],
                            reversed: side, externalHover: hoverBack)
             .transition(.scale.combined(with: .opacity))
             .accessibilityIdentifier(identifier("back"))
@@ -527,7 +526,7 @@ struct BackForwardButtons: View {
             .rotationEffect(.degrees(180))
             .modifier(TopBarGlyph(hovering: hoverForward, pressed: pressForward))
             .overlay(surface(forward: true))
-            .topBarToolTip([TopBarToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? TopBarShortcut.goForwardInSide : TopBarShortcut.goForward)],
+            .topBarToolTip([TopBarToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? app.keycaps(.goForwardInSideView) : app.keycaps(.goForward))],
                            reversed: side, externalHover: hoverForward)
             .transition(.scale.combined(with: .opacity))
             .accessibilityIdentifier(identifier("forward"))
@@ -736,7 +735,7 @@ struct TitleBarPill: View {
     .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
     .onHover { hoveringButtons = $0 }
     .topBarToolTip([TopBarToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
-                                  shortcut: side ? ["shift", "option", "space"] : TopBarShortcut.editMainPageLink)],
+                                  shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
                    reversed: side, showWhen: hoveringTitle != nil)
     .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
     .contextMenu {
@@ -819,11 +818,11 @@ struct TitleBarPill: View {
         // Reload once the page's main content is in, as its pill is full; `isLoading` is unchanged.
         let loading = tab.liveState.displaysLoading
         return (loading ? "xmark" : "arrow.clockwise",
-                TopBarToolTip(loading ? "Stop loading" : "Reload page", shortcut: TopBarShortcut.reloadPage),
+                TopBarToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage)),
                 { loading ? app.runtime.stop(tab) : app.runtime.reload(tab) })
       case .pip:
         return (tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter",
-                TopBarToolTip("Toggle Picture-in-Picture", shortcut: side ? TopBarShortcut.togglePipSidePage : TopBarShortcut.togglePipMainPage),
+                TopBarToolTip("Toggle Picture-in-Picture", shortcut: side ? app.keycaps(.togglePipInSidePage) : app.keycaps(.togglePipInMainPage)),
                 { app.runtime.browser(for: tab)?.togglePictureInPicture() })
       case .passwords:
         return ("key.fill", TopBarToolTip(app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords"),
@@ -831,7 +830,7 @@ struct TitleBarPill: View {
       case .translator:
         return ("character.bubble.fill", TopBarToolTip("Translate"), { app.layout.showingTranslatorPopover = true })
       case .copyLink:
-        return ("link", TopBarToolTip(side ? "Copy side page link" : "Copy link", shortcut: side ? TopBarShortcut.copyLinkSidePage : TopBarShortcut.copyLinkMainPage),
+        return ("link", TopBarToolTip(side ? "Copy side page link" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage)),
                 { copyLink() })
       }
     }()

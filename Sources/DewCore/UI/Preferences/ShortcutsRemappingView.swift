@@ -133,7 +133,7 @@ struct ShortcutsRemappingView: View {
   /// "Search from any app with ⌥⌘N" (its current keys).
   private var searchFromAnyAppTitle: String {
     _ = store.revision
-    let keys = store.shortcuts(for: .searchFromAnyApp).first.map { " with \($0.glyphDescription)" } ?? ""
+    let keys = store.shortcuts(for: .searchFromAnyApp).first.map { " with \(store.glyphs(for: $0))" } ?? ""
     return "Search from any app\(keys)"
   }
 
@@ -228,7 +228,7 @@ struct ShortcutRemapRow: View {
 
   /// One shortcut's keycaps in a box you click to record new keys (empty: an unassigned slot).
   private func keys(_ shortcut: Shortcut?) -> some View {
-    let tokens = shortcut.map(store.keycap)?.strings ?? []
+    let tokens = shortcut.map(store.keycaps(for:)) ?? []
     let isConflicting = shortcut.map(conflicting.contains) ?? false
     return HStack(spacing: 2) {
       if tokens.isEmpty {

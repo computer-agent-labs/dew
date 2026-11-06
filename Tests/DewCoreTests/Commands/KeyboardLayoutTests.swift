@@ -45,15 +45,8 @@ final class KeyboardLayoutTests: XCTestCase {
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence(), keyboardLayoutID: layoutID)
     env.terminate = {}
     if mode != env.shortcuts.mappingMode { env.setMappingMode(mode) }
-    env.shortcuts.layoutTypes = { layout.types($0) }
     let translator = RecordedAppKitTranslator(layoutID: layoutID, layout: layout, answers: Self.appKitAnswers[layoutID] ?? [:])
-    env.shortcuts.layoutCommandKey = { character, modifiers in
-      translator.commandKeyCode(for: character, modifiers: modifiers).flatMap { layout.shortcutCharacters(forKeyCode: $0, command: false).label }
-    }
-    env.shortcuts.layoutNumberRowLabel = { digit in
-      KeyboardLayoutCharacters.digitRowKeyCodes.first { layout.shortcutCharacters(forKeyCode: $0, command: true).numberRowDigit == digit }
-        .flatMap { layout.shortcutCharacters(forKeyCode: $0, command: false).label }
-    }
+    env.shortcuts.translator = translator
     return Rig(context: context, env: env, pipeline: KeyEventPipeline(env: env, translator: translator), layout: layout)
   }
 
@@ -369,6 +362,26 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goToWorkspace(1))?.glyphDescription, "⌘É")
     XCTAssertEqual(press(french, keyCode: 18, .command).command, .goToWorkspace(0))
     XCTAssertEqual(try rig("com.apple.keylayout.US").env.shortcuts.displayShortcut(for: .goToWorkspace(0))?.glyphDescription, "⌘1")
+  }
+
+  /// Hints go through the layout's labels (`ShortcutStore.displayShortcut` / `keycaps(for:)`): Traditional's
+  /// Back tooltip is Go back's active-page twin, ⌘[, which French gives the ^ key;
+  /// the Workspace 1 tile is ⌘& on AZERTY; a remap reads the same way; a fixed key (⌘⎋) too.
+  func testHintsReadAsTheLayoutsKeys() throws {
+    let french = try rig("com.apple.keylayout.French", mode: .traditional)
+    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goBack), ["command", "^"], "Back in Traditional on French")
+    XCTAssertEqual(french.env.shortcuts.glyphs(for: .goForward), "⌘$")
+    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "&"], "Workspace 1 on AZERTY")
+    french.env.shortcuts.setShortcuts([Shortcut("[", .command)], for: .goBack)
+    XCTAssertEqual(french.env.shortcuts.glyphs(for: .goBack), "⌘^", "a remap to ⌘[ reads as its key")
+
+    let modern = try rig("com.apple.keylayout.French")
+    XCTAssertEqual(modern.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "&"])
+    XCTAssertEqual(modern.env.shortcuts.keycaps(for: Shortcut(.escape, .command)), Shortcut(.escape, .command).strings)
+
+    let us = try rig("com.apple.keylayout.US", mode: .traditional)
+    XCTAssertEqual(us.env.shortcuts.keycaps(for: .goBack), ["command", "["])
+    XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "1"])
   }
 
   /// Without ⌘ macOS moves nothing: a single key or ⇧ shortcut on a character the layout types with ⇧ is typing that

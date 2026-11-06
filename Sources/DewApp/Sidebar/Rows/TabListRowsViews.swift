@@ -183,7 +183,9 @@ struct CreatePageButtonView: View {
           .smoothCornerRadius(10)
         }
         .buttonStyle(.plain)
-        .topBarToolTip([TopBarToolTip("or just use", shortcut: inSide ? TopBarShortcut.newPageInSide : TopBarShortcut.newPage)],
+        // No key, no "or just use" (New page in the side has none; ⇧⌘T reopens a page).
+        .topBarToolTip(app.keycaps(inSide ? .newPageInSide : .newPage).isEmpty ? []
+                         : [TopBarToolTip("or just use", shortcut: app.keycaps(inSide ? .newPageInSide : .newPage))],
                        placement: .trailing)
         .onHover { hovering = $0 && !app.sidebar.isDragging }
         .padding(.vertical, 2)

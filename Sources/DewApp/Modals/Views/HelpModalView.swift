@@ -34,7 +34,7 @@ struct HelpModalView: View {
         env?.run(.restartWalkthrough)
       },
       ModalOption(title: "Search all Dew functions", icon: .symbol("square.2.stack.3d"),
-                  shortcutLabels: env?.shortcuts.displayShortcut(for: .lazySearchCommands)?.strings ?? []) {
+                  shortcutLabels: env?.shortcuts.keycaps(for: .lazySearchCommands) ?? []) {
         env?.run(.lazySearchCommands)
       },
     ]

@@ -14,7 +14,7 @@ struct ExtensionLauncherModalView: View {
         env?.toggleExtensionPopup(ext.id)
       }
     }
-    options.append(ModalOption(title: "See all other extensions", icon: .symbol("puzzlepiece.extension.fill"), shortcutLabels: ["option", "E"]) {
+    options.append(ModalOption(title: "See all other extensions", icon: .symbol("puzzlepiece.extension.fill"), shortcutLabels: env?.shortcuts.keycaps(for: .toggleExtensionsManager) ?? []) {
       env?.run(.toggleExtensionsManager)
     })
     return options

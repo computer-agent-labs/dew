@@ -130,7 +130,7 @@ public final class CommandEnvironment {
 
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
   public func rowShortcutStrings(_ id: CommandID, row: CommandRow) -> [String] {
-    row.fixedShortcut?.strings ?? shortcuts.displayShortcut(for: id)?.strings ?? []
+    row.fixedShortcut.map(shortcuts.keycaps(for:)) ?? shortcuts.keycaps(for: id)
   }
 
   // MARK: Focus & shortcut mode
@@ -268,10 +268,10 @@ public final class CommandEnvironment {
   /// Modern-mode "About Shortcuts…" teaching alert for an unmapped classic shortcut.
   func runClassicTrap(_ classic: ClassicShortcut) {
     guard strictMappingState(focusSnapshot) == .app, currentShortcutMode == .preferDew else { return }
-    guard let suggested = shortcuts.shortcuts(for: classic.mappedCommand ?? classic.command).first else { return }
+    guard let suggested = shortcuts.displayShortcut(for: classic.mappedCommand ?? classic.command) else { return }
     modals.present(.modalAlert(ModalContent(
       title: "About Shortcuts…",
-      icon: .shortcuts(shortcuts.keycap(classic.shortcut).strings, changedTo: shortcuts.keycap(suggested).strings),
+      icon: .shortcuts(shortcuts.keycaps(for: classic.shortcut), changedTo: suggested.strings),
       text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable traditional shortcuts!",
       buttons: [
         ModalButton(title: "Stick to Dew shortcuts", style: .mainAction) { [weak self] in

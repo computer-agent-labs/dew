@@ -344,7 +344,7 @@ struct TabRowView: View {
           Button { app.actions.removeTab(tab); hoveringDone = false } label: { Image(systemName: "checkmark") }
             .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
             .topBarToolTip([TopBarToolTip("Mark as done",
-                                          shortcut: tab.displayInSideView ? TopBarShortcut.doneSidePage : TopBarShortcut.doneMainPage)],
+                                          shortcut: tab.displayInSideView ? app.keycaps(.doneSidePage) : app.keycaps(.doneMainPage))],
                            placement: .trailing)
             // Gone under the pointer (locked, renamed, the hover moved on): no "exited" may come.
             .onDisappear { hoveringDone = false }
@@ -638,7 +638,7 @@ struct BackToLockedURLButton: View {
     } label: { Image(systemName: "arrow.left") }
       .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
       .topBarToolTip([TopBarToolTip("Go back to locked page",
-                                    shortcut: tab.displayInSideView ? TopBarShortcut.goBackToSideLockedURL : TopBarShortcut.goBackToMainLockedURL)])
+                                    shortcut: tab.displayInSideView ? app.keycaps(.goBackToSideLockedUrl) : app.keycaps(.goBackToMainLockedUrl))])
   }
 }
 
@@ -686,7 +686,7 @@ struct MiniWindowButton: View {
     }
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
     .topBarToolTip([TopBarToolTip("Close mini-window",
-                                  shortcut: tab.displayInSideView ? TopBarShortcut.toggleSidePagePopOut : TopBarShortcut.toggleMainPagePopOut)],
+                                  shortcut: tab.displayInSideView ? app.keycaps(.toggleSidePagePopOut) : app.keycaps(.toggleMainPagePopOut))],
                    placement: .trailing)
   }
 }

@@ -1,15 +1,62 @@
 import Foundation
 
-/// Shelves' commands come with their sheet and saving; until then there are none.
+/// Shelves: Save page (⌘S, page first; `b` as a single key), Save side page.
 extension Commands {
-  static var shelves: [CommandDefinition] { [] }
+  static var shelves: [CommandDefinition] {
+    [
+      CommandDefinition(.savePage, row: { env in
+        CommandRow(title: "Save page", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("tray.and.arrow.down.fill"),
+                   disabled: !canSave(env, .miniWindowAndPrimaryTab), category: .shelves,
+                   keywords: "bookmark read later shelf star favorite keep", priority: .high)
+      }) { inv in save(inv, .miniWindowAndPrimaryTab) },
+
+      CommandDefinition(.saveSidePage, row: { env in
+        CommandRow(title: "Save side page", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("tray.and.arrow.down.fill"),
+                   disabled: !canSave(env, .secondaryTab), shiftOption: true, category: .shelves,
+                   keywords: "bookmark read later shelf star favorite keep", priority: .medium)
+      }) { inv in save(inv, .secondaryTab) },
+    ]
+  }
+
+  /// The page a Save command keeps, with its address and title; nil when there's none Shelves can keep (`ShelfItem.canSave`).
+  @MainActor
+  static func savablePage(_ context: any CommandContext, _ target: CommandTarget) -> (url: URL, title: String)? {
+    let id: UUID? = switch target {
+    case .activeTab: context.activeTabID
+    case .miniWindowAndPrimaryTab: context.miniWindowOrPrimaryTabID
+    case .primaryTab: context.primaryTabID
+    case .secondaryTab: context.secondaryTabID
+    }
+    guard let id, let tab = context.tab(id), let url = tab.url, ShelfItem.canSave(url) else { return nil }
+    return (url, tab.overriddenTitle ?? tab.title)
+  }
+
+  @MainActor
+  private static func canSave(_ env: CommandEnvironment, _ target: CommandTarget) -> Bool {
+    env.context.shelfLibrary != nil && savablePage(env.context, target) != nil
+  }
+
+  /// The first press keeps the page at the top of Unsorted; on a page already on Shelves it opens the shelf picker.
+  @MainActor
+  private static func save(_ inv: CommandInvocation, _ target: CommandTarget) {
+    guard let library = inv.context.shelfLibrary, let page = savablePage(inv.context, target) else { return }
+    if library.isShelved(page.url) {
+      inv.modals.present(.shelfPicker(ShelfPickerRequest(url: page.url, title: page.title)), keyboardShortcut: inv.keyboardShortcut)
+      return
+    }
+    library.saveToUnsorted(url: page.url, title: page.title)
+    let command: CommandID = if case .secondaryTab = target { .saveSidePage } else { .savePage }
+    let again = inv.env.shortcuts.commandKeyShortcut(for: command).map(inv.env.shortcuts.keycap)
+    inv.context.showToast(ToastRequest(id: "shelves.saved", title: "Saved to Unsorted", icon: "tray.and.arrow.down.fill",
+                                       shortcut: again, shortcutText: again == nil ? nil : "Pick a shelf"))
+  }
 }
 
 extension ShortcutStore {
   /// The keys Shelves names for saving: a ⌘ one when the command has one (⌘S works with single keys off, and on any
-  /// page that doesn't keep ⌘S).
+  /// page that doesn't keep ⌘S), else its hint.
   public func commandKeyShortcut(for command: CommandID) -> Shortcut? {
-    shortcuts(for: command).first { $0.modifiers.contains(.command) && !isDisabled($0) }
+    shortcuts(for: command).first { $0.modifiers.contains(.command) && !isDisabled($0) } ?? hintShortcut(for: command)
   }
 }
 

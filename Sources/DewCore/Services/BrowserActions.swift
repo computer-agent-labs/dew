@@ -12,6 +12,8 @@ public final class BrowserActions {
   @ObservationIgnored public weak var effects: (any ActionEffects)?
   @ObservationIgnored private let fallbackEffects = NoEffects()
   var fx: any ActionEffects { effects ?? fallbackEffects }
+  /// Where hints get a command's keys (`ShortcutStore.keycaps(for:)`); set by the app's command system.
+  @ObservationIgnored public weak var shortcuts: ShortcutStore?
 
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
   @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = []
@@ -395,8 +397,9 @@ public final class BrowserActions {
         }
       ]
       if !children.isEmpty {
+        let keys = shortcuts?.keycaps(for: tab.displayInSideView ? .doneSideSubPages : .doneMainSubPages) ?? []
         buttons.append(.init(title: "Mark \(children.count) \(children.count == 1 ? "subpage" : "subpages") as done", style: .secondary,
-                             keyboardShortcut: ["option", "D"]) { [weak self] in
+                             keyboardShortcut: keys) { [weak self] in
           for child in children { self?.removingTab(child, userInitiated: true) }
           self?.fx.dismissModal()
         })

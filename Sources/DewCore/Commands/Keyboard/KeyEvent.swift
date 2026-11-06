@@ -95,11 +95,15 @@ public protocol KeyTranslating: AnyObject {
   func commandKeyCode(for character: Character, modifiers: ShortcutModifiers) -> UInt16?
   /// The other way round: the character of the ⌘ shortcut macOS puts on `keyCode` with `modifiers`, if any.
   func commandCharacter(forKeyCode keyCode: UInt16, modifiers: ShortcutModifiers) -> Character?
+  /// Ask macOS for its keys for `shortcuts` ahead of `commandKeyCode` / `commandCharacter` (`ShortcutStore` calls it
+  /// after every rebuild).
+  func prepareCommandKeys(for shortcuts: [Shortcut])
 }
 
 public extension KeyTranslating {
   func commandKeyCode(for character: Character, modifiers: ShortcutModifiers) -> UInt16? { nil }
   func commandCharacter(forKeyCode keyCode: UInt16, modifiers: ShortcutModifiers) -> Character? { nil }
+  func prepareCommandKeys(for shortcuts: [Shortcut]) {}
 }
 
 /// Bundled US/ABC table (tests, and fallback).
@@ -310,7 +314,7 @@ public final class SystemKeyTranslator: KeyTranslating {
   /// per such shortcut (localization on, its default), and each main-block key's event, as the system makes it, made
   /// once per modifier set; the item a key's event fires (`performKeyEquivalent`) is the shortcut macOS put there.
   /// Cached per layout id, so a layout costs it once and a shortcut asked for before nothing. Call when the layout or
-  /// the mapping changes (`ShortcutStore.didRebuild`), not per key.
+  /// the mapping changes (`ShortcutStore.rebuild`), not per key.
   public func prepareCommandKeys(for shortcuts: [Shortcut]) {
     guard let current, let id = current.sourceID, id == liveLayoutID else { return }
     var keys = commandKeys[id] ?? CommandKeys()
@@ -351,9 +355,6 @@ public final class SystemKeyTranslator: KeyTranslating {
     guard let id = currentLayoutID else { return nil }
     return commandKeys[id]?.characters[modifiers.intersection([.command, .shift, .option, .control]).rawValue]?[keyCode]
   }
-
-  /// The label of `keyCode` on the active layout (for labels of shortcuts on `commandKeyCode`).
-  public func label(ofKeyCode keyCode: UInt16) -> Character? { shortcutCharacters(forKeyCode: keyCode, command: false).label }
 
   private var liveLayoutID: String? {
     guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }

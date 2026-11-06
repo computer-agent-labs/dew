@@ -38,7 +38,7 @@ struct CommandCheatSheetView: View {
       byCategory[command.row.category, default: []].append(Entry(id: command.id.rawValue, title: command.row.title, keycaps: command.shortcutStrings))
     }
     let keyActions: [Entry] = [
-      Entry(id: "showAllCommands", title: "Search all Dew Commands", keycaps: ["command", "k"]),
+      Entry(id: "showAllCommands", title: "Search all Dew Commands", keycaps: env.shortcuts.keycaps(for: .lazySearchCommands)),
       byCategory[.lazySearch]?.first { $0.title.contains("Lazy") },
       byCategory[.navigation]?.first { $0.title.contains("Undo") },
       byCategory[.help]?.first { $0.title.contains("cheat") },
