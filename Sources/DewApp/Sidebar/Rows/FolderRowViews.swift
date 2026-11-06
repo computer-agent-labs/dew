@@ -658,7 +658,8 @@ struct FolderIconPicker: View {
       ScrollView {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(33), spacing: 1), count: 7), spacing: 1) {
           if tab == 0 {
-            ForEach(EmojiCatalog.sections(matching: query).flatMap(\.items), id: \.self) { emoji in
+            // Once each: the Favorites are in their groups too, and a ForEach needs its ids unique.
+            ForEach(EmojiCatalog.uniqueItems(matching: query), id: \.self) { emoji in
               IconCell(value: emoji, isEmoji: true, selected: selected == emoji) { onPick(emoji) }
             }
           } else {

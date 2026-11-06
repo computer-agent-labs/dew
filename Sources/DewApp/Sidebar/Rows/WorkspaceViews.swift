@@ -661,6 +661,12 @@ enum EmojiCatalog {
     return rows
   }
 
+  /// Every emoji of `sections(matching:)` in one list, each once (the Favorites lead and aren't repeated in their groups).
+  static func uniqueItems(matching query: String) -> [String] {
+    var seen = Set<String>()
+    return sections(matching: query).flatMap(\.items).filter { seen.insert($0).inserted }
+  }
+
   static func sections(matching query: String) -> [Section] {
     let q = query.lowercased().trimmingCharacters(in: .whitespaces)
     if !q.isEmpty {
