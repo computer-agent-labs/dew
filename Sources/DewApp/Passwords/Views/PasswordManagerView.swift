@@ -143,6 +143,11 @@ struct PasswordManagerView: View {
       .background(theme.background.highlighted(.low).opacity(0.5))
       .smoothCornerRadius(SettingsMetrics.cardRadius)  // a Settings card, like the locked view
       .animationWrapper(.slowSmooth, value: selection == nil && !creating)
+      // The list changed under the card (another account's logins now, or deleted elsewhere): a login that's gone
+      // closes its card, and its password with it.
+      .onChange(of: system.controller.revision) { _, _ in
+        if let selected = selection, !all.contains(where: { $0.id == selected.id }) { selection = nil }
+      }
     }
   }
 
