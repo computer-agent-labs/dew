@@ -2958,9 +2958,14 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _editableFrames.clear();
   _mediaFrames.clear();
   _isAudible = NO;
-  _hasProtectedVideo = NO;  // its frames are gone: nothing holds captures back
+  // Its frames are gone, video and Picture in Picture with them (as when freed in place, -markDiscarded): nothing holds
+  // captures back, and the camera / microphone / screen it was using are told as off.
+  _hasVideo = NO;
+  _hasProtectedVideo = NO;
+  _isInPictureInPicture = NO;
   _isEditableFocused = NO;
-  [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldFocus | [self resetMainContent]];
+  [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldMedia | DewStateFieldFocus |
+               DewStateFieldCapture | [self resetMainContent]];
 }
 
 // MARK: Popups in the page (Chromium patch 0011)
