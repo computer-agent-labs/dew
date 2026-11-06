@@ -444,20 +444,42 @@ public final class SessionStore {
     var appState: [AppStateRecord]
 
     static func fetch(_ db: Database) throws -> StoredRows {
-      StoredRows(workspaces: try WorkspaceRecord.order(Column("sortKey")).fetchAll(db),
-                 tabs: try TabRecord.order(Column("workspaceId"), Column("sortKey")).fetchAll(db),
-                 folders: try FolderRecord.order(Column("workspaceId"), Column("sortKey")).fetchAll(db),
-                 dividers: try DividerRecord.order(Column("folderId"), Column("sortKey")).fetchAll(db),
-                 applets: try AppletRecord.order(Column("scope"), Column("sortKey")).fetchAll(db),
-                 profiles: try ProfileRecord.order(Column("sortKey")).fetchAll(db),
-                 deletedProfiles: try DeletedProfileRecord.fetchAll(db),
-                 sites: try SiteRecord.fetchAll(db),
-                 linkRules: try LinkRuleRecord.order(Column("sortKey")).fetchAll(db),
-                 tweaks: try TweakRecord.order(Column("sortKey")).fetchAll(db),
-                 bookmarks: try BookmarkRecord.fetchAll(db),
-                 bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
-                 settings: try SettingRecord.fetchAll(db),
-                 appState: try AppStateRecord.fetchAll(db))
+      var skipped = 0
+      let rows = StoredRows(workspaces: try readable(WorkspaceRecord.order(Column("sortKey")), db, skipped: &skipped),
+                            tabs: try readable(TabRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped),
+                            folders: try readable(FolderRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped),
+                            dividers: try readable(DividerRecord.order(Column("folderId"), Column("sortKey")), db, skipped: &skipped),
+                            applets: try readable(AppletRecord.order(Column("scope"), Column("sortKey")), db, skipped: &skipped),
+                            profiles: try readable(ProfileRecord.order(Column("sortKey")), db, skipped: &skipped),
+                            deletedProfiles: try readable(DeletedProfileRecord.all(), db, skipped: &skipped),
+                            sites: try readable(SiteRecord.all(), db, skipped: &skipped),
+                            linkRules: try readable(LinkRuleRecord.order(Column("sortKey")), db, skipped: &skipped),
+                            tweaks: try readable(TweakRecord.order(Column("sortKey")), db, skipped: &skipped),
+                            bookmarks: try readable(BookmarkRecord.all(), db, skipped: &skipped),
+                            bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
+                            settings: try readable(SettingRecord.all(), db, skipped: &skipped),
+                            appState: try readable(AppStateRecord.all(), db, skipped: &skipped))
+      if skipped > 0 {
+        Logger(subsystem: "com.dewbrowser.macos", category: "persistence").error("load: \(skipped, privacy: .public) unreadable row(s) skipped")
+      }
+      return rows
+    }
+
+    /// A table's rows. One that can't be read (a value of the wrong kind) is skipped rather than failing the whole load:
+    /// a single bad row would otherwise keep Dew from opening at all.
+    static func readable<R: FetchableRecord & TableRecord>(_ request: QueryInterfaceRequest<R>, _ db: Database,
+                                                          skipped: inout Int) throws -> [R] {
+      do {
+        return try request.fetchAll(db)
+      } catch {
+        // Read row by row: a database error (not a bad row) fails here too, and is thrown.
+        var kept: [R] = []
+        let cursor = try Row.fetchCursor(db, request)
+        while let row = try cursor.next() {
+          if let record = try? R(row: row) { kept.append(record) } else { skipped += 1 }
+        }
+        return kept
+      }
     }
   }
 

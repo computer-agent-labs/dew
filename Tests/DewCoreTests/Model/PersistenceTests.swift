@@ -147,6 +147,26 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(r.zoomFactor, 1.25)
     XCTAssertEqual(restored.defaultPagePreference.autoPlay, .always)
   }
+
+  /// A row that can't be read (here a page whose creation date isn't a date) is skipped: the rest of the session loads,
+  /// instead of the whole load failing and Dew not opening.
+  func testUnreadableRowIsSkippedAndTheRestLoads() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    let keep = Fixture.tab("https://keep.com", in: ws)
+    let bad = Fixture.tab("https://bad.com", in: ws)
+    let rule = LinkRule(text: "example.com", workspaceID: ws.id)
+    library.saveLinkRule(rule)
+    await store.waitForWrites()
+    try await db.writer.write { db in
+      try db.execute(sql: "UPDATE tab SET createdAt = 'not a date' WHERE id = ?", arguments: [bad.id.uuidString])
+    }
+
+    let restored = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(restored.workspaces.map(\.id), [ws.id])
+    XCTAssertEqual(restored.workspaces[0].tabs.map(\.id), [keep.id])
+    XCTAssertEqual(restored.linkRules.map(\.text), ["example.com"])
+  }
 }
 
 final class HistoryStoreTests: XCTestCase {
@@ -228,4 +248,5 @@ final class HistoryStoreTests: XCTestCase {
     let count = try await store.itemCount()
     XCTAssertEqual(count, 0)
   }
+
 }
