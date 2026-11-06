@@ -111,6 +111,17 @@ struct FindBarView: View {
       // through them. A page shown again with the bar still open keeps its place.
       if hasQuery, tab.liveState.findResult == nil { findNow(writesPasteboard: false) }
     }
+    // Opened by Find Previous: from the first match its search lands on, one back (the last).
+    .onChange(of: tab.liveState.findResult) { _, result in
+      guard tab.liveState.findOpensBackward, let result, result.isFinal else { return }
+      tab.liveState.findOpensBackward = false
+      if FindInPageCopy.canStep(result) { step(forward: false) }
+    }
+    // ⌘F with the bar already open (the keys in the page): back to the field. Only for this page's ⌘F: the pane shows
+    // another page's bar in this view, and that page's count isn't a ⌘F (the field took the keys from the page).
+    .onChange(of: FocusRequest(tab: tab.id, count: tab.liveState.findFocusRequests)) { old, new in
+      if old.tab == new.tab { isFocused = true }
+    }
     .onDisappear {
       pendingFind?.cancel()
       pendingFind = nil
@@ -119,6 +130,11 @@ struct FindBarView: View {
   }
 
   private var hasQuery: Bool { !tab.liveState.findQuery.isEmpty }
+
+  private struct FocusRequest: Equatable {
+    let tab: UUID
+    let count: Int
+  }
 
   private func step(forward: Bool) {
     browser?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
@@ -131,6 +147,7 @@ struct FindBarView: View {
     pendingFind = nil
     browser?.stopFinding(clearSelection: true)
     tab.liveState.findResult = nil
+    tab.liveState.findOpensBackward = false
     tab.liveState.isFinding = false
   }
 

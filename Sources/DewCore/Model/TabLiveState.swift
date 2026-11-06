@@ -137,6 +137,10 @@ public final class TabLiveState {
   public var findQuery: String = ""
   public var findResult: FindResult?
   public var isFinding = false
+  /// Each ⌘F counts one: the find bar takes the keys again when it's already open.
+  public var findFocusRequests = 0
+  /// Find Previous opened the bar: once the bar's search lands on the first match, it steps back to the last.
+  public var findOpensBackward = false
   /// Link under the pointer in this page (Preview URL).
   public var hoveredLinkURL: URL?
 

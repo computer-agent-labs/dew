@@ -218,9 +218,10 @@ extension UISuites {
     }
 
     s.test("mini-window: Edit › Find Next, Find Previous and Find… act on the mini-window's page, not the main window's",
-           requires: [.shellDriver, .foreground]) { ctx in
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
-      let ids = try await ctx.workspace(d, "Find menu", tree: [("main", []), ("mini", [])])
+      let ids = try await ctx.workspace(d, "Find menu", tree: [("main", []), ("mini", [])],
+                                        urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/find/words.html")])
       let mainID = try ctx.unwrap(ids["main"], "main page"), miniID = try ctx.unwrap(ids["mini"], "mini page")
       await d.e2eOpenMiniWindow(tabID: miniID)
       try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: miniID) != nil }
@@ -230,17 +231,29 @@ extension UISuites {
       try await ctx.clickRow(d, w, mainID)
       try await ctx.waitUntil("main page shown", timeout: 3) { ctx.isDisplayed(d, w, mainID) }
       let mainTab = try ctx.unwrap(page(mainID), "main tab"), miniTab = try ctx.unwrap(page(miniID), "mini tab")
-      for tab in [mainTab, miniTab] { tab.liveState.findQuery = "dew"; tab.liveState.isFinding = false }
+      for tab in [mainTab, miniTab] { tab.liveState.findQuery = "lantern"; tab.liveState.isFinding = false }
       ctx.onCleanup { for tab in [mainTab, miniTab] { tab.liveState.isFinding = false; tab.liveState.findQuery = "" } }
+      try await ctx.waitUntil("the mini page's browser", timeout: 10) { d.e2eBrowser(tabID: miniID) != nil }
+      let miniBrowser = try ctx.unwrap(d.e2eBrowser(tabID: miniID), "mini page's browser")
+      try await ctx.waitForJS(miniBrowser, "window.__ready === true", timeout: 10)
       mini.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
       let delegate = try ctx.unwrap(ctx.runner.appDelegate, "app delegate")
+      // A mini-window has no find bar: the menu's items search its page themselves.
       delegate.findNext(nil)
       ctx.expect(miniTab.liveState.isFinding, "Find Next finds in the mini-window's page")
       ctx.expect(!mainTab.liveState.isFinding, "not in the main window's page")
+      try await ctx.waitUntil("Find Next searched the mini page", timeout: 5) {
+        miniTab.liveState.findResult?.isFinal == true && miniTab.liveState.findResult?.matchCount == 3
+      }
+      let ordinal = miniTab.liveState.findResult?.activeMatchOrdinal ?? 0
       miniTab.liveState.isFinding = false
       delegate.findPrevious(nil)
       ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Find Previous too")
+      try await ctx.waitUntil("Find Previous stepped back in the mini page", timeout: 5) {
+        miniTab.liveState.findResult?.isFinal == true && miniTab.liveState.findResult?.activeMatchOrdinal == (ordinal == 1 ? 3 : ordinal - 1)
+      }
+      ctx.expect(mainTab.liveState.findResult == nil, "nothing searched in the main window's page")
       miniTab.liveState.isFinding = false
       delegate.findInPage(nil)
       ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Find… too")

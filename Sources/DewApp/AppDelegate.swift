@@ -774,6 +774,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func findPrevious(_ sender: Any?) { find(forward: false) }
   private func find(forward: Bool) {
     guard let app = appState, let tab = findTab, !tab.liveState.findQuery.isEmpty else { return }
+    // A pane's page with its bar closed: the bar's search as it opens is Find Next's match (the first, the search ended
+    // with the bar), and Find Previous's is one back from it. A step now would be replaced by that search. A mini-window
+    // shows no find bar, so its page is searched here.
+    let inPane = app.miniWindowTabID.flatMap(app.findTab) == nil
+    if inPane, !tab.liveState.isFinding {
+      tab.liveState.findOpensBackward = !forward
+      tab.liveState.isFinding = true
+      return
+    }
+    tab.liveState.findOpensBackward = false
     tab.liveState.isFinding = true
     app.runtime.browser(for: tab)?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
   }

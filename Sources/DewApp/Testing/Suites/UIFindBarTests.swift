@@ -134,5 +134,79 @@ extension UISuites {
         live.findResult?.isFinal == true && live.findResult?.matchCount == 3
       }
     }
+
+    s.test("find bar: ⇧⌘G with the bar closed goes to the previous match, the last", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let ids = try await ctx.workspace(d, "Find previous", tree: [("t", [])], urls: [try ctx.fixture("/find/words.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      _ = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let live = tab.liveState
+      ctx.onCleanup {
+        live.isFinding = false
+        live.findQuery = ""
+      }
+      @MainActor func done() -> NSRect? { E2EViewFrames.frame("findBar.done.\(tab.id.uuidString)", in: w) }
+
+      live.findQuery = "lantern"
+      live.isFinding = true
+      try await ctx.waitUntil("the bar searched", timeout: 5) { live.findResult?.isFinal == true && live.findResult?.matchCount == 3 && done() != nil }
+      let doneFrame = try ctx.unwrap(done(), "Done")
+      await E2EInput.click(at: NSPoint(x: doneFrame.midX, y: doneFrame.midY), in: w)
+      try await ctx.waitUntil("Done closed the bar", timeout: 3) { !live.isFinding && done() == nil }
+
+      // Edit › Find › Find Previous (⇧⌘G): the bar opens on the match before the first, the last.
+      delegate.findPrevious(nil)
+      let onLast = await ctx.poll(timeout: 5) {
+        live.isFinding && live.findResult?.isFinal == true && live.findResult?.activeMatchOrdinal == 3
+      }
+      try ctx.require(onLast, "the bar opened on the last match", "open \(live.isFinding), \(String(describing: live.findResult))")
+      await ctx.sleep(0.5)
+      ctx.expect(FindInPageCopy.matchLabel(for: live.findResult) == "3 of 3 matches", "no search from the top over the step",
+                 "\(String(describing: live.findResult))")
+    }
+
+    s.test("find bar: switching between two pages with their bars open leaves the keys in the page", timeout: 60,
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let words = try ctx.fixture("/find/words.html")
+      let ids = try await ctx.workspace(d, "Find two pages", tree: [("a", []), ("b", [])], urls: [words, words])
+      let aID = try ctx.unwrap(ids["a"], "a"), bID = try ctx.unwrap(ids["b"], "b")
+      @MainActor func tab(_ id: String) throws -> BrowserTab {
+        try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: id), "tab id")), "tab")
+      }
+      let a = try tab(aID), b = try tab(bID)
+      ctx.onCleanup {
+        for t in [a, b] { t.liveState.isFinding = false; t.liveState.findQuery = "" }
+      }
+      @MainActor func fieldHasKeys() -> Bool { (w.firstResponder as? NSTextView)?.isFieldEditor == true }
+
+      // Each page's bar opened with ⌘F, A's twice: their ⌘F counts differ.
+      try await ctx.clickRow(d, w, aID)
+      _ = try await ctx.readyBrowser(d, w, aID)
+      a.liveState.findQuery = "lantern"
+      app.startFind(a.id)
+      app.startFind(a.id)
+      try await ctx.clickRow(d, w, bID)
+      _ = try await ctx.readyBrowser(d, w, bID)
+      b.liveState.findQuery = "second"
+      app.startFind(b.id)
+      try await ctx.waitUntil("B's bar searched", timeout: 5) { b.liveState.findResult?.isFinal == true }
+
+      try await ctx.clickRow(d, w, aID)
+      let browserA = try await ctx.readyBrowser(d, w, aID)
+      browserA.focusContent()
+      try await ctx.waitUntil("A's page has the keys", timeout: 3) { !fieldHasKeys() }
+
+      try await ctx.clickRow(d, w, bID)
+      _ = try await ctx.readyBrowser(d, w, bID)
+      await ctx.sleep(0.5)
+      ctx.expect(!fieldHasKeys(), "B's find field didn't take the keys",
+                 w.firstResponder.map { String(describing: type(of: $0)) } ?? "none")
+    }
   }
 }

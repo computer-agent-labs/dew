@@ -368,6 +368,7 @@ public final class TabRuntime {
     live.fullscreenExitPending = false
     live.startedFirstLoad = false
     live.findResult = nil
+    live.findOpensBackward = false
     live.isFinding = false
     live.openingFromExternalLink = false
     live.externalLinkRedirected = false
@@ -418,6 +419,7 @@ public final class TabRuntime {
     live.fullscreenExitPending = false
     live.startedFirstLoad = false
     live.findResult = nil
+    live.findOpensBackward = false
     live.isFinding = false
     comebacks.freed(tab, inPlace: true)
     return true

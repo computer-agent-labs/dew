@@ -265,6 +265,7 @@ extension AppState: CommandContext {
     guard let tab = findTab(tabID) else { return }
     if tab.liveState.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { tab.liveState.findQuery = s }
     tab.liveState.isFinding = true
+    tab.liveState.findFocusRequests += 1
   }
 
   func zoom(_ tabID: UUID, _ action: ZoomAction) {
