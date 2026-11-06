@@ -228,5 +228,10 @@ private struct DownloadRow: View {
     .accessibilityIdentifier("sideView.downloads.row")
   }
 
-  private func openOrShow() { app.effects.openOrShow(entry, isPDF: isPDF) }
+  /// The row's click, as its Open / Show: only a finished file. A PDF still downloading, held by Safe Browsing, cancelled
+  /// or failed isn't there to open (it opened in a page anyway), nor in Finder.
+  private func openOrShow() {
+    guard entry.state == .completed else { return }
+    app.effects.openOrShow(entry, isPDF: isPDF)
+  }
 }
