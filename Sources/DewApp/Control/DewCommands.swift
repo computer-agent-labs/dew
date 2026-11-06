@@ -73,7 +73,20 @@ final class DewCommands {
     }
   }
 
+  /// The shell the request came from: task-locals, since requests interleave across awaits on this one object (a
+  /// relative `-o` read after a permission wait mustn't take another request's folder).
+  struct Shell: Sendable {
+    var cwd: URL
+    var environment: [String: String]
+  }
+  @TaskLocal static var shell: Shell?
+
   func handle(_ request: DewRequest) async -> DewResponse {
+    let shell = Shell(cwd: URL(fileURLWithPath: request.cwd, isDirectory: true), environment: request.environment ?? [:])
+    return await Self.$shell.withValue(shell) { await handleInShell(request) }
+  }
+
+  private func handleInShell(_ request: DewRequest) async -> DewResponse {
     if request.client == DewRequest.agentToolClient, !Self.forAgentTool {
       return await Self.$forAgentTool.withValue(true) { await handle(request) }
     }
@@ -91,8 +104,6 @@ final class DewCommands {
     let args: DewArguments
     let caller: DewCaller
     do {
-      cwd = URL(fileURLWithPath: request.cwd, isDirectory: true)
-      environment = request.environment ?? [:]
       args = try DewArguments(parsing: argv)
       if args.has("help") || args.has("h") {
         return DewResponse(stdout: "usage: dew \(command.usage)\n\n\(command.summary)")
@@ -192,9 +203,9 @@ final class DewCommands {
   var pageToolsBusy: Set<UUID> = []
 
   /// The shell's working directory, for relative paths.
-  var cwd = URL(fileURLWithPath: NSHomeDirectory())
+  var cwd: URL { Self.shell?.cwd ?? URL(fileURLWithPath: NSHomeDirectory()) }
   /// The shell's `DewRequest.connectVariables`, for `connect`.
-  var environment: [String: String] = [:]
+  var environment: [String: String] { Self.shell?.environment ?? [:] }
 
   func path(_ argument: String) -> URL {
     let expanded = (argument as NSString).expandingTildeInPath
