@@ -9,6 +9,8 @@ struct JSDialogModalView: View {
   let onDismiss: () -> Void
 
   @State private var promptText: String
+  /// prompt()'s field takes the keys, not the page under the card.
+  @FocusState private var fieldFocused: Bool
 
   init(request: any JSDialogRequest, tabTitle: String?, onDismiss: @escaping () -> Void) {
     self.request = request
@@ -38,6 +40,8 @@ struct JSDialogModalView: View {
           TextField("", text: $promptText)
             .textFieldStyle(.plain)
             .contentSpaciousTextField(inModal: true)
+            .focused($fieldFocused)
+            .onAppear { fieldFocused = true }
         }
       } else {
         ContentModalCard(title: PromptCopy.alertTitle(tabTitle: tabTitle, origin: request.origin),

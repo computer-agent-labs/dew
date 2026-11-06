@@ -10,6 +10,8 @@ struct HTTPAuthModalView: View {
 
   @State private var username = ""
   @State private var password = ""
+  /// The keys go to the card, not the page under it.
+  @FocusState private var usernameFocused: Bool
 
   private func respond(login: Bool) {
     request.respond(username: login ? username : nil, password: login ? password : nil)
@@ -26,10 +28,12 @@ struct HTTPAuthModalView: View {
                      text: SiteName.origin(of: request.origin) ?? request.realm, buttons: buttons) {
       VStack(spacing: 5) {
         TextField("username", text: $username).contentSpaciousTextField(inModal: true)
+          .focused($usernameFocused)
         SecureField("password", text: $password).contentSpaciousTextField(inModal: true)
       }
     }
     .modalKeyHandling(buttons)
+    .onAppear { usernameFocused = true }
     .accessibilityIdentifier("modal.httpAuth")
   }
 }
