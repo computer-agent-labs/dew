@@ -147,7 +147,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL isCapturingMicrophone;
 @property(nonatomic, readonly) BOOL isCapturingScreen;
 @property(nonatomic, readonly, copy, nullable) NSString* contentMIMEType;
-/// Content size reported by auto-resize (hosted extension popups); zero when unknown.
+/// Content size reported by auto-resize (hosted extension popups), or the size Chrome lays out an extension's popup
+/// window at (`chrome.windows.create` / `update` width and height, without its title bar); zero when unknown.
 @property(nonatomic, readonly) NSSize autoSize;
 @property(nonatomic, readonly) BOOL isVisible;
 @property(nonatomic, readonly) BOOL isActive;

@@ -22,6 +22,9 @@ public protocol TabRuntimeHost: AnyObject {
   /// The page in the mini-window in focus, if any (the key one; behind another app, the one that was key last): an
   /// extension's popup window then shows over it (`TabRuntime.unparented`).
   func pageInFocusedMiniWindow() -> BrowserTab?
+  /// The page in focus in the active main window (its focused pane's), if any: an extension's popup window shows over
+  /// it when no mini-window or popup comes first (`TabRuntime.unparented`).
+  func pageInFocusedWindow() -> BrowserTab?
   /// A page's questions; `tab` is the asking page's (`TabRuntime.askingTab(for:)`: a popup's are its opener's).
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool
   func present(permission: any PermissionRequest, for tab: BrowserTab?)
@@ -50,6 +53,7 @@ public extension TabRuntimeHost {
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool { false }
   func pageWithPopupShown() -> BrowserTab? { nil }
   func pageInFocusedMiniWindow() -> BrowserTab? { nil }
+  func pageInFocusedWindow() -> BrowserTab? { nil }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { false }
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.respond(.deny, remember: false) }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
@@ -111,6 +115,8 @@ public final class TabRuntime {
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:]
+  /// Extensions' popup windows shown as popups (`unparented`): their cards take the size they ask for.
+  private var unparentedPopups: Set<BrowserID> = []
   /// The popups that are Peeks (`opensInPeek`): a link shown over its page instead of in a page of its own.
   private var peeks: Set<BrowserID> = []
   /// The modifier keys of the click that opened a link: the app's last mouse-down's (`LinkClickModifiers`), tests set
@@ -557,6 +563,13 @@ public final class TabRuntime {
 
   public func popupSource(of popup: any BrowserHandle) -> BrowserTab? { popups[registeredID(of: popup)].flatMap(findTab) }
 
+  /// The size an extension's popup window asked for (`chrome.windows.create` / `update`), nil for other popups: its card
+  /// takes it. Observable (the source page's `TabLiveState.popupContentSizes`).
+  public func popupContentSize(of popup: any BrowserHandle) -> CGSize? {
+    let id = registeredID(of: popup)
+    return popups[id].flatMap(findTab)?.liveState.popupContentSizes[id]
+  }
+
   /// The page a download came from: the one whose browser started it (a popup's: the page that opened it), and whether
   /// Dew Agent is off for it (a private page or popup). Nil when no page has that browser.
   public func downloadSource(_ browser: BrowserID) -> (tab: BrowserTab, dewAgentIsOff: Bool)? {
@@ -574,6 +587,7 @@ public final class TabRuntime {
     lastActivatedHandle = nil
     let id = registeredID(of: popup)
     peeks.remove(id)
+    unparentedPopups.remove(id)
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
     findTab(sourceID)?.liveState.forgetPopup(id)
@@ -587,6 +601,7 @@ public final class TabRuntime {
   public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?, inParentsPane: Bool = false) -> BrowserTab? {
     let id = registeredID(of: popup)
     peeks.remove(id)
+    unparentedPopups.remove(id)
     guard let sourceID = popups.removeValue(forKey: id) else { return nil }
     popupHandles[id] = nil
     let source = findTab(sourceID)
@@ -1331,6 +1346,7 @@ public final class TabRuntime {
 
   fileprivate func stateChanged(_ browser: any BrowserHandle, _ changed: BrowserState.Fields) {
     if changed.contains(.loading), !browser.state.isLoading { signInPageLoaded(browser) }
+    if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
     guard let tab = tab(for: browser) else { return }
     apply(browser.state, to: tab, changed: changed)
   }
@@ -1505,6 +1521,7 @@ public final class TabRuntime {
     launcherPages.remove(registered)
     leavingPages.remove(registered)
     peeks.remove(registered)
+    unparentedPopups.remove(registered)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.forgetPopup(registered)
@@ -1851,12 +1868,17 @@ public final class TabRuntime {
     // sign-in popup) shows over that popup, where the person is looking: as a page in the sidebar it was hidden behind
     // it. Its popup's page is the asker; the popup below comes back once the extension closes its window. The same over
     // a page in a mini-window, popup or not: the sidebar is in the main window, behind it. An extension's tab or normal
-    // window is a page, wherever the person is.
-    if disposition == .newPopup, let source = host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow(),
+    // window is a page, wherever the person is. With neither, over the page in the main window (a
+    // new page in the sidebar was jarring); a page only when there's none to show it over.
+    if disposition == .newPopup,
+       let source = host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow(),
        !source.isPrivatePage || browser.profile.isIncognito {
       popups[browser.id] = source.id
       popupHandles[browser.id] = browser
+      unparentedPopups.insert(browser.id)
       browser.delegate = delegateProxy
+      // Usually known by now (the engine reports it once Chrome's window is known, before handing the popup over).
+      popupContentSizeChanged(browser)
       host?.presentPopup(browser, for: source)
       return
     }
@@ -1891,6 +1913,15 @@ public final class TabRuntime {
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: disposition != .newBackgroundTab) {
       adopt(browser, for: tab)
     }
+  }
+
+  /// An extension's popup window asked for a size (`chrome.windows.create`, then `chrome.windows.update` or the page's
+  /// `window.resizeTo`): its card follows.
+  private func popupContentSizeChanged(_ browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    guard let source = popups[id].flatMap(findTab) else { return }
+    let size = browser.state.preferredContentSize
+    if source.liveState.popupContentSizes[id] != size { source.liveState.popupContentSizes[id] = size }
   }
 
   // MARK: Leftover pages (`LeftoverPages`)
@@ -2157,6 +2188,7 @@ extension TabLiveState {
   /// the page's sign-in popup isn't the page's own).
   func forgetPopup(_ id: BrowserID) {
     if popupBrowserID == id { popupBrowserID = nil }
+    popupContentSizes[id] = nil
   }
 }
 

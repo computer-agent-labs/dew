@@ -310,7 +310,10 @@ struct ModalLayer: View {
             .frame(width: size.width, height: size.height, alignment: .topLeading)
         } else {
           // A popup's card is centred below the top bar.
-          PresentedModalView(modal: modal, presenter: app.modals, popupSize: Metrics.popupModalSize)
+          PresentedModalView(modal: modal, presenter: app.modals, popupSize: Metrics.popupModalSize,
+                             popupLimit: PresentedModalView.popupLimit(in: CGSize(
+                               width: geometry.input.windowSize.width,
+                               height: geometry.input.windowSize.height - Metrics.topBarHeight)))
             .offset(y: modal.isPopup ? Metrics.topBarHeight / 2 : 0)
         }
       }
@@ -352,19 +355,42 @@ struct ModalLayer: View {
   }
 }
 
-/// A UI-track modal's card: a prompt, or a popup (`popupSize`) under its action bar.
+/// A UI-track modal's card: a prompt, or a popup (`popupSize`) under its action bar. An extension's popup window takes
+/// the size it asked for (`TabRuntime.popupContentSize(of:)`), up to `popupLimit`.
 struct PresentedModalView: View {
   let modal: ModalPresenter.Modal
   let presenter: ModalPresenter
   let popupSize: CGSize
+  let popupLimit: CGSize
   @Environment(AppState.self) private var app
+
+  /// The margin kept around a popup's card and its action bar.
+  static let popupMargin: CGFloat = 16
+  /// The smallest card an extension's popup window gets (its action bar stays over it).
+  static let popupMinimum = CGSize(width: 200, height: 120)
+
+  /// The most a popup's card can take in an area of `area` (its action bar above it, a margin around).
+  static func popupLimit(in area: CGSize) -> CGSize {
+    CGSize(width: max(popupMinimum.width, area.width - 2 * popupMargin),
+           height: max(popupMinimum.height, area.height - 2 * popupMargin - PopupActionBar.height - 8))
+  }
+
+  /// A popup's card: the size an extension's window asked for, within `limit`; else `standard`.
+  static func popupCardSize(requested: CGSize?, standard: CGSize, limit: CGSize) -> CGSize {
+    guard let requested, requested.width > 0, requested.height > 0 else { return standard }
+    return CGSize(width: min(max(requested.width, popupMinimum.width), limit.width).rounded(),
+                  height: min(max(requested.height, popupMinimum.height), limit.height).rounded())
+  }
 
   var body: some View {
     if case .popup = modal {
-      // By the popup's browser: the one waiting behind keeps its card (and page) when it comes back on top.
-      ZStack {
+      // By the popup's browser: the one waiting behind keeps its card (and page) when it comes back on top. Tops
+      // aligned: the card behind shows its top edge above the front one whatever their sizes.
+      ZStack(alignment: .top) {
         ForEach(popupCards) { card in
-          PopupModalContainer(handle: card.handle, sourceTabID: card.sourceTabID, presenter: presenter, size: popupSize,
+          PopupModalContainer(handle: card.handle, sourceTabID: card.sourceTabID, presenter: presenter,
+                              size: Self.popupCardSize(requested: app.runtime.popupContentSize(of: card.handle),
+                                                       standard: popupSize, limit: popupLimit),
                               isBehind: card.isBehind)
         }
       }
@@ -394,7 +420,8 @@ struct PresentedModalView: View {
   }
 }
 
-/// Popup modal: a 548×548 page card (smaller in a mini-window) with the floating action bar.
+/// Popup modal: a 548×548 page card (smaller in a mini-window; an extension's window at its own size) with the floating
+/// action bar.
 /// `isBehind`: a popup waiting under another (`PresentedModalView.popupCards`): its card shows its top edge above the
 /// one in front, dimmed, without the action bar, and takes no clicks.
 struct PopupModalContainer: View {

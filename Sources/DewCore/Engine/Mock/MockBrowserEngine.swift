@@ -141,11 +141,16 @@ public final class MockBrowserEngine: BrowserEngine {
 
   /// A browser created outside any page (extension `chrome.tabs.create`; `.newPopup`: `chrome.windows.create` with type
   /// popup), in `profile` (the extension's / page's).
-  public func simulateUnparentedBrowser(url: URL, profile: ProfileKind = .shared, disposition: OpenDisposition = .newForegroundTab) {
+  /// `size`: an extension's popup window's size (`chrome.windows.create` width / height), known when it's delivered.
+  @discardableResult
+  public func simulateUnparentedBrowser(url: URL, profile: ProfileKind = .shared, disposition: OpenDisposition = .newForegroundTab,
+                                        size: CGSize? = nil) -> MockBrowserHandle {
     let handle = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: profile), engine: self)
     browsers[handle.id] = handle
     handle.start()
+    if let size { handle.simulatePreferredSize(size) }
     delegate?.engine(self, didCreateUnparentedBrowser: handle, disposition: disposition)
+    return handle
   }
 }
 
@@ -704,6 +709,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// The page's last picture (`BrowserHandle.lastPicture`), set by tests.
   public var lastPicture: PagePicture?
+
+  /// The size the page asks to be shown at (an action popup's auto-resize, an extension's popup window resized).
+  public func simulatePreferredSize(_ size: CGSize?) {
+    state.preferredContentSize = size
+    notify(.preferredSize)
+  }
 
   public func simulateHTMLFullscreen(_ on: Bool) {
     state.isFullscreen = on

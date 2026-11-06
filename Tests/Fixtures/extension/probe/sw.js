@@ -40,6 +40,11 @@ chrome.contextMenus.onClicked.addListener(function (info, tab) {
 
 // The inline menu's frame connects; like Bitwarden, the service worker answers on the port with the menu's position.
 const menuPorts = {};  // tab id → the menu frame's port
+// Every size Chrome reports for the windows the probe opened (`window-bounds`): what an extension sees of its window.
+const windowBounds = [];
+if (chrome.windows && chrome.windows.onBoundsChanged) {
+  chrome.windows.onBoundsChanged.addListener(function (w) { windowBounds.push({id: w.id, width: w.width, height: w.height}); });
+}
 function positionMenu(port) {
   port.postMessage({tabId: port.sender && port.sender.tab ? port.sender.tab.id : null,
                     position: {top: '120px', left: '24px', width: '240px', height: '60px'}});
@@ -175,6 +180,23 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       chrome.storage.local.set({openedWindowId: w.id});
       sendResponse({windowId: w.id});
     }, function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'resize-window') {
+    // The extension resizes the window it opened (chrome.windows.update), as a password manager's window grows.
+    chrome.storage.local.get('openedWindowId').then(function (s) {
+      if (s.openedWindowId === undefined) { sendResponse({error: 'no window'}); return; }
+      return chrome.windows.update(s.openedWindowId, {width: msg.width, height: msg.height}).then(function (w) {
+        sendResponse({width: w.width, height: w.height});
+      });
+    }).catch(function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'window-bounds') {
+    chrome.storage.local.get('openedWindowId').then(function (s) {
+      sendResponse({supported: !!(chrome.windows && chrome.windows.onBoundsChanged),
+                    bounds: windowBounds.filter(function (b) { return b.id === s.openedWindowId; })});
+    });
     return true;
   }
   if (msg.type === 'close-window') {

@@ -150,6 +150,7 @@ static BOOL GhostKeyAllowed(NSWindow* w) {
 @interface DewBrowser (ForeignAdoption)
 - (BOOL)claimForeignWindow:(NSWindow*)w;
 - (BOOL)hasForeignWindow;
+- (void)foreignWindowSetFrame:(NSRect)frame;
 @end
 
 // Our own browsers disable Chrome's status bubble (and zoom bubble) through CefBrowserSettings, but Chrome-created ones
@@ -286,6 +287,19 @@ static void InstallGhostWindowHooks(Class cls) {
         return true;
       }
       return ((bool (*)(id, SEL))orig)(self, NSSelectorFromString(@"activationIndependence"));
+    };
+  });
+  // Chromium setting the frame of a window it created (`foreignWindowSetFrame:`): before reparenting, that's the size
+  // Chrome lays it out at (the popup card's size, should the web contents not be seen in it); after, an extension
+  // resizing its popup window (`chrome.windows.update` width / height, the page's `window.resizeTo`), which the card
+  // follows. Chromium's NativeWidgetNSWindowBridge::SetBounds goes through setFrame:display:animate:; Dew's syncGeometry
+  // uses setFrame:display: and marks itself anyway.
+  Hook(cls, @selector(setFrame:display:animate:), ^id(IMP orig) {
+    return ^(NSWindow* self, NSRect frame, BOOL display, BOOL animate) {
+      ((void (*)(id, SEL, NSRect, BOOL, BOOL))orig)(self, @selector(setFrame:display:animate:), frame, display, animate);
+      if (IsGhost(self)) {
+        [GhostOwner(self) foreignWindowSetFrame:frame];
+      }
     };
   });
   // Chromium's inactive show (orderWindow:NSWindowBelow / orderFrontKeepWindowKeyState). Only blocks ordering a ghost
@@ -826,6 +840,12 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSString* _pendingFileChooserPath;
   BOOL _autoResize;
   NSEdgeInsets _insets;  // web contents inset within the ghost window (Chrome-UI windows adopted from Chrome)
+  BOOL _settingGhostFrame;  // syncGeometry is moving the ghost: not Chrome resizing its window
+  // A Chrome-created window as Chrome laid it out, before Dew sized it (`syncGeometry`): its content area when it was
+  // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
+  NSSize _chromeContentSize;
+  NSSize _chromeWebContentsSize;
+  BOOL _ghostSizedByDew;
   NSSize _autoResizeMin, _autoResizeMax;
   NSString* _contextAutoSelect;
   BOOL _contextAutoSelectArmed;
@@ -1169,6 +1189,50 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   }
 }
 
+// An extension's popup window: the size it asked to be shown at, as `autoSize` (the app's `preferredContentSize`).
+// YES when that's a new size (the app was told).
+- (BOOL)reportForeignPopupSize:(NSSize)size {
+  size = NSMakeSize(round(size.width), round(size.height));
+  if (size.width < 1 || size.height < 1) {
+    return NO;
+  }
+  if (NSEqualSizes(size, _autoSize)) {
+    return NO;
+  }
+  Log("browser %ld: extension popup window asks for %.0fx%.0f", (long)_handleIdentifier, size.width, size.height);
+  _autoSize = size;
+  [self notify:DewStateFieldPreferredSize];
+  return YES;
+}
+
+// Chromium set its window's frame (the hook above): once the popup is in Dew, that's the extension resizing (or moving)
+// it. A new size goes to the app, whose card then resizes, and the host view's resize puts the window back over it at
+// that size: put back now, Chrome would see new → old → new (a relayout, and `windows.onBoundsChanged` with the old
+// size an extension might answer). In case the card doesn't change (already at its limit), it's put back a little later
+// anyway, a no-op once the card's resize has done it. A move or the same size: put back now.
+- (void)foreignWindowSetFrame:(NSRect)frame {
+  if (_closed || !_foreignWindow || _settingGhostFrame || !_ghostNSWindow) {
+    return;
+  }
+  if (_reparentedAtMs == 0) {
+    // Still Chrome's window: its content area as Chrome lays it out (adoption's fallback before the web contents show).
+    if (!_ghostSizedByDew) {
+      _chromeContentSize = [_ghostNSWindow contentRectForFrameRect:frame].size;
+    }
+    return;
+  }
+  if (!_foreignWindowIsPopup) {
+    return;
+  }
+  NSSize content = [_ghostNSWindow contentRectForFrameRect:frame].size;
+  BOOL resized = [self reportForeignPopupSize:NSMakeSize(content.width - _insets.left - _insets.right,
+                                                         content.height - _insets.top - _insets.bottom)];
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (resized ? 400 : 0) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [weakSelf syncGeometry];
+  });
+}
+
 - (void)beginForeignWindowAdoption {
   _foreignWindow = YES;
   if (!getenv("DEW_ENGINE_NO_EARLY_ADOPT")) {  // kill switch: adopt only by polling (window shown by Chrome first)
@@ -1204,6 +1268,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   // reparent on the next turn, once Chromium has finished showing (and laying out) the window.
   [PendingForeignAdoptions() removeObject:self];
   [self configureGhostNSWindow:w];
+  _chromeContentSize = [w contentRectForFrameRect:w.frame].size;  // Chrome's bounds: it's being shown at them
   Log("adoptForeignBrowser: window=%s claimed when Chrome showed it (visible=%d key=%d)", NSStringFromClass(w.class).UTF8String,
       w.isVisible, w.isKeyWindow);
   __weak DewBrowser* weakSelf = self;
@@ -1256,6 +1321,25 @@ std::string TopLevelSessionID(const char* message, size_t size) {
                                  MAX(0, NSMinY(web) - NSMinY(content)), MAX(0, NSMaxX(content) - NSMaxX(web)));
       Log("adoptForeignBrowser: web contents insets t=%.0f l=%.0f b=%.0f r=%.0f", _insets.top, _insets.left, _insets.bottom,
           _insets.right);
+    }
+    if (wcv && !_ghostSizedByDew && _chromeWebContentsSize.width < 1 && wcv.bounds.size.width >= 1 &&
+        wcv.bounds.size.height >= 1) {
+      _chromeWebContentsSize = wcv.bounds.size;
+    }
+    if (!_ghostSizedByDew && _chromeContentSize.width < 1) {
+      _chromeContentSize = [w contentRectForFrameRect:w.frame].size;
+    }
+    if (_foreignWindowIsPopup) {
+      // The size Chrome laid the popup out at is the one the extension asked for (`chrome.windows.create` width / height,
+      // less Chrome's title bar): the app's popup card takes it. Only Chrome's own layout counts: the web contents may
+      // already be in Dew, the window sized to Dew's placeholder host view (800 × 600) by then (Chrome inserted them
+      // right after showing the window and `tryReparent` ran before this). Their size as first seen in Chrome's window
+      // tells exactly; else the window's content area as Chrome showed it, corrected once they're seen.
+      if (_chromeWebContentsSize.width >= 1) {
+        [self reportForeignPopupSize:_chromeWebContentsSize];
+      } else if (_chromeContentSize.width >= 1) {
+        [self reportForeignPopupSize:_chromeContentSize];
+      }
     }
     if (_ghostNSWindow != w) {
       [self configureGhostNSWindow:w];
@@ -1375,6 +1459,14 @@ std::string TopLevelSessionID(const char* message, size_t size) {
           (long)_handleIdentifier, (long)_reattachCount);
     }
     NSRect frame = wcv.frame;
+    // Chrome's layout of a window it created, before Dew sizes it (whether it's a popup isn't always known yet).
+    if (_foreignWindow && _reparentedAtMs == 0 && !_ghostSizedByDew && _chromeWebContentsSize.width < 1 &&
+        frame.size.width >= 1 && frame.size.height >= 1) {
+      _chromeWebContentsSize = frame.size;
+      if (_foreignWindowIsPopup) {
+        [self reportForeignPopupSize:frame.size];
+      }
+    }
     [wcv removeFromSuperview];
     NSSize cs = _container.bounds.size;
     wcv.frame = NSMakeRect(_insets.left, _insets.bottom, cs.width - _insets.left - _insets.right,
@@ -1569,7 +1661,10 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   }
   _lastGhostFrame = frameInScreen;
   NSRect windowFrame = [_ghostNSWindow frameRectForContentRect:frameInScreen];
+  _settingGhostFrame = YES;
+  _ghostSizedByDew = YES;
   [_ghostNSWindow setFrame:windowFrame display:NO];
+  _settingGhostFrame = NO;
   [self enforceContentFill];
   // Moving an ancestor (sidebar / split-pane layout) leaves the render widget's own frame unchanged. Chromium
   // does not observe ancestor layout, so its cached GetViewBounds() — used by macOS accessibility — otherwise keeps

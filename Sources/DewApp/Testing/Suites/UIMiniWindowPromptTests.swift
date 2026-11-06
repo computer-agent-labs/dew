@@ -162,6 +162,15 @@ extension UISuites {
       ctx.expectEqual(sidebarPages(), pagesBefore, "not a page in the sidebar")
       ctx.expectEqual(app.modals.stack.count, mainQuestions, "nothing in the main window")
       try await ctx.waitForJS(ext, "document.readyState === 'complete' && document.visibilityState === 'visible'", timeout: 10)
+      // Its card is the size it asked for (400 wide), within the mini-window's page; the page fills it: no blank strip
+      // beside the extension's page.
+      let asked = try ctx.unwrap(app.runtime.popupContentSize(of: ext), "the size the window asked for")
+      ctx.expectEqual(asked.width, 400, "Chrome lays it out 400 wide")
+      @MainActor func card() -> CGSize { ext.view.bounds.size }
+      try await ctx.waitUntil("the card is no wider than the window asked for", timeout: 5) {
+        card().width <= asked.width + 1 && card().width > 0
+      }
+      try await ctx.waitForJS(ext, "Math.abs(innerWidth - \(Int(card().width))) <= 1", timeout: 5)
       await ctx.sleep(0.4)
       ctx.capture(mini, "mini-window-extension-window")
 
@@ -196,6 +205,17 @@ extension UISuites {
       let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID() ?? ""), "extension window browser")
       try await ctx.waitUntil("it's hosted in the mini-window", timeout: 5) { ext.view.window === mini }
       ctx.expect(app.library.workspaces.flatMap(\.tabs).allSatisfy { $0.url != windowURL }, "not a page in the sidebar")
+      // Its card is the size it asked for (400 wide), or the mini-window's page less a margin; the page fills it: no
+      // blank strip beside the extension's page.
+      let asked = try ctx.unwrap(app.runtime.popupContentSize(of: ext), "the size the window asked for")
+      @MainActor func card() -> CGSize { ext.view.bounds.size }
+      try await ctx.waitUntil("the card is no wider than the window asked for", timeout: 5) {
+        card().width <= asked.width + 1 && card().width > 0
+      }
+      try await ctx.waitForJS(ext, "document.readyState === 'complete'", timeout: 10)
+      try await ctx.waitForJS(ext, "Math.abs(innerWidth - \(Int(card().width))) <= 1", timeout: 5)
+      await ctx.sleep(0.3)
+      ctx.capture(mini, "mini-window-extension-window-sized")
 
       _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'close-window'}, '*'), true)")
       try await ctx.waitUntil("its card goes", timeout: 10) { questions.current == nil }

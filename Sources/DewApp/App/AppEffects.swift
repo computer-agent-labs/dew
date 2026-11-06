@@ -515,6 +515,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     focusedMiniWindowTabID.flatMap(app.library.tab(withID:))
   }
 
+  /// The page in this window's focused pane, while the window is on screen (not in the Dock).
+  func pageInFocusedWindow() -> BrowserTab? {
+    guard app.window?.isVisible == true else { return nil }
+    return app.focusedTab
+  }
+
   func popupDidClose(_ popup: any BrowserHandle) {
     app.modals.dismissPopup(popup)
     miniWindows.dismissPopup(popup)

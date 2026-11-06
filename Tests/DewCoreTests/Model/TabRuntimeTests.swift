@@ -21,6 +21,8 @@ final class TabRuntimeTests: XCTestCase {
     func pageWithPopupShown() -> BrowserTab? { shownPopupPage }
     var focusedMiniWindowPage: BrowserTab?
     func pageInFocusedMiniWindow() -> BrowserTab? { focusedMiniWindowPage }
+    var focusedWindowPage: BrowserTab?
+    func pageInFocusedWindow() -> BrowserTab? { focusedWindowPage }
   }
 
   var engine: MockBrowserEngine!
@@ -1114,6 +1116,7 @@ final class TabRuntimeTests: XCTestCase {
     let source = openTab("https://a.com")
     host.shownPopupPage = source
     host.focusedMiniWindowPage = source
+    host.focusedWindowPage = source
     engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!)
     XCTAssertEqual(ws.tabs.count, 2, "an extension's tab is a page in the sidebar")
     XCTAssertTrue(host.popups.isEmpty, "no card over the page")
@@ -1124,6 +1127,50 @@ final class TabRuntimeTests: XCTestCase {
     engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
     XCTAssertEqual(ws.tabs.count, 2)
     XCTAssertTrue(host.popups.isEmpty)
+  }
+
+  func testUnparentedPopupWindowShowsOverTheMainWindowPage() {
+    let page = openTab("https://a.com")
+    host.focusedWindowPage = page
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    XCTAssertEqual(ws.tabs.count, 1, "not a new page in the sidebar")
+    XCTAssertEqual(host.popups.count, 1)
+    XCTAssertTrue(host.popups[0].1 === page, "a card over the main window's page")
+    XCTAssertNil(page.liveState.popupBrowserID, "not the page's own popup")
+    ext.close(force: true)
+    XCTAssertTrue(host.closedPopups.contains { $0 === ext }, "its card goes when the extension closes its window")
+  }
+
+  func testUnparentedPopupWindowPrefersTheMiniWindowOverTheMainWindow() {
+    let main = openTab("https://a.com"), mini = openTab("https://b.com")
+    host.focusedWindowPage = main
+    host.focusedMiniWindowPage = mini
+    engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    XCTAssertEqual(host.popups.count, 1)
+    XCTAssertTrue(host.popups[0].1 === mini, "the mini-window in focus comes first")
+  }
+
+  func testUnparentedPopupWindowCardTakesTheSizeItAskedFor() {
+    let page = openTab("https://a.com")
+    host.focusedWindowPage = page
+    let asked = CGSize(width: 380, height: 602)
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup,
+                                               size: asked)
+    XCTAssertEqual(runtime.popupContentSize(of: ext), asked, "known when it's handed over")
+    ext.simulatePreferredSize(CGSize(width: 420, height: 500))
+    XCTAssertEqual(runtime.popupContentSize(of: ext), CGSize(width: 420, height: 500), "follows a resize")
+    ext.close(force: true)
+    XCTAssertTrue(page.liveState.popupContentSizes.isEmpty, "forgotten with the popup")
+  }
+
+  func testAPagesOwnPopupHasNoRequestedSize() async {
+    let source = openTab("https://a.com")
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let signIn = host.popups[0].0 as! MockBrowserHandle
+    signIn.simulatePreferredSize(CGSize(width: 300, height: 300))
+    XCTAssertNil(runtime.popupContentSize(of: signIn), "a site's pop-up keeps the standard card")
   }
 
   func testUnparentedBrowserShowsOverAMiniWindowPage() {

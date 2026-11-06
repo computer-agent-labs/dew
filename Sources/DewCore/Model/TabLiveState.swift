@@ -114,6 +114,9 @@ public final class TabLiveState {
   public var miniWindowClickedURL: URL?
   /// A page-initiated popup presented modally for this (source) tab (window.open with features).
   public var popupBrowserID: BrowserID?
+  /// The sizes extensions' popup windows shown over this page asked for (`chrome.windows.create` / `update` width and
+  /// height), by browser: their cards take them (`TabRuntime.popupContentSize(of:)`).
+  public var popupContentSizes: [BrowserID: CGSize] = [:]
   /// The tab was opened by another tab (window.open/_blank): "back" closes it and returns to the opener.
   public weak var opener: BrowserTab?
   /// The page closed itself after opening another app and Undo brought it back: it stays this time (it opens the app

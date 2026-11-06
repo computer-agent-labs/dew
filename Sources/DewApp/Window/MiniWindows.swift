@@ -910,7 +910,8 @@ struct MiniWindowRootView: View {
               Color.black.opacity(0.1)
                 .contentShape(Rectangle())
                 .onTapGesture { ModalLayer.backdropTapped(modal, in: modals, app: app) }
-              PresentedModalView(modal: modal, presenter: modals, popupSize: popupSize(in: pageFrame.size))
+              PresentedModalView(modal: modal, presenter: modals, popupSize: popupSize(in: pageFrame.size),
+                                 popupLimit: PresentedModalView.popupLimit(in: pageFrame.size))
             }
             .transition(.opacity)
           }

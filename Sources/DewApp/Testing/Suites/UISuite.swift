@@ -414,6 +414,13 @@ final class UISuites: E2ESuiteProvider {
         }
         let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID()!), "extension window browser")
         try await ctx.waitUntil("extension window hosted in the main window", timeout: 5) { ext.view.window === w }
+        // Its card is the size the extension asked for (the probe's 400 × 600 window), never the size Dew gave Chrome's
+        // window before its page was in (the 800 × 600 host view).
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let asked = try ctx.unwrap(app.runtime.popupContentSize(of: ext), "the size the window asked for")
+        ctx.expectEqual(asked.width, 400, "Chrome lays it out 400 wide")
+        ctx.expect(asked.height > 400 && asked.height <= 600, "600 tall, less Chrome's title bar", "\(asked)")
+        try await ctx.waitUntil("the card takes that size", timeout: 5) { abs(ext.view.bounds.width - asked.width) <= 1 }
         try await ctx.waitUntil("the sign-in popup's card shows behind it, its top edge above", timeout: 5) {
           guard signInPopup.view.window === w else { return false }
           let back = signInPopup.view.convert(signInPopup.view.bounds, to: nil), front = ext.view.convert(ext.view.bounds, to: nil)
@@ -434,6 +441,69 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.click(at: try await ctx.windowPoint(for: "#authorize", handle: popup), in: w)
         try await ctx.waitForJS(b, "window.__result.pass === true", timeout: 15)
         try await ctx.waitUntil("sign-in popup dismissed", timeout: 4) { d.e2ePresentedPopupTabID() == nil }
+        ctx.expectEqual(ctx.order(d, ws), tabsBefore, "still no page in the sidebar")
+      }
+
+      // Found: an extension's popup window (Bitwarden's unlock window) opened as a new page in the sidebar,
+      // and in a card it was the standard 548 pt card, the extension's page a column on its left with a blank strip
+      // beside it. The probe asks for 400 × 600 (`chrome.windows.create`), then 480 × 520 (`chrome.windows.update`).
+      s.test("popup: a window an extension opens over a page in the main window is a card at the size it asked for; it follows a resize and goes when the extension closes it",
+             requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        _ = try await ctx.probeExtension()
+        let t = try await ctx.workspace(d, "Extension window card", tree: [("site", [])])
+        let (ws, id) = (t.ws, t["site"])
+        try await ctx.clickRow(d, w, id)
+        try await ctx.waitUntil("site displayed", timeout: 3) { ctx.isDisplayed(d, w, id) }
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false)
+        try await ctx.loadFixture(b, "/popup/opener.html")
+        try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+        let tabsBefore = ctx.order(d, ws)
+        let windowURL = try ctx.fixture("/popup/child.html", ["via": "chrome-windows-create"])
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-window', url: '\(windowURL.absoluteString)'}, '*'), true)")
+        try await ctx.waitUntil("the extension's window shows as a card", timeout: 15) { d.e2ePresentedPopupTabID() != nil }
+        let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID()!), "extension window browser")
+        try await ctx.waitUntil("hosted in the main window", timeout: 5) { ext.view.window === w }
+        ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
+                   ext.state.url?.absoluteString ?? "nil")
+        ctx.expectEqual(ctx.order(d, ws), tabsBefore, "not a page in the sidebar")
+        let asked = try ctx.unwrap(app.runtime.popupContentSize(of: ext), "the size the window asked for")
+        ctx.expectEqual(asked.width, 400, "Chrome lays it out 400 wide")
+        ctx.expect(asked.height > 400 && asked.height <= 600, "600 tall, less Chrome's title bar", "\(asked)")
+        @MainActor func card() -> CGSize { ext.view.bounds.size }
+        try await ctx.waitUntil("the card takes that size", timeout: 5) {
+          abs(card().width - asked.width) <= 1 && abs(card().height - asked.height) <= 1
+        }
+        try await ctx.waitForJS(ext, "document.readyState === 'complete' && document.visibilityState === 'visible'", timeout: 10)
+        // The page fills the card: no blank strip beside it.
+        try await ctx.waitForJS(ext, "Math.abs(innerWidth - \(Int(card().width))) <= 1 && Math.abs(innerHeight - \(Int(card().height))) <= 1",
+                                timeout: 5)
+        try await Task.sleep(for: .milliseconds(300))
+        ctx.capture(w, "extension-window-card")
+
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'resize-window', width: 480, height: 520}, '*'), true)")
+        try await ctx.waitUntil("the card follows the resize", timeout: 10) { abs(card().width - 480) <= 1 }
+        ctx.expect(card().height < asked.height, "shorter too", "\(card())")
+        try await ctx.waitForJS(ext, "Math.abs(innerWidth - 480) <= 1", timeout: 5)
+        ctx.capture(w, "extension-window-card-resized")
+        // Chrome never sees the old size again once it took the new one (the window isn't put back before the card
+        // resized): no extra relayout, no `windows.onBoundsChanged` with the old width for the extension to answer.
+        try await Task.sleep(for: .milliseconds(600))
+        _ = try await ctx.js(b, "(document.documentElement.removeAttribute('data-dewprobe-window-bounds'), window.postMessage({type: 'dewprobe-request', what: 'window-bounds'}, '*'), true)")
+        try await ctx.waitForJS(b, "document.documentElement.hasAttribute('data-dewprobe-window-bounds')", timeout: 5)
+        let reply = JSONValue.parse(try await ctx.js(b, "document.documentElement.getAttribute('data-dewprobe-window-bounds')").string)
+        if reply.at("supported").bool == true {
+          let widths = (reply.at("bounds").array ?? []).compactMap { $0.at("width").int }
+          let afterResize = widths.drop { $0 != 480 }
+          ctx.expect(!afterResize.isEmpty, "Chrome reported the new width", "\(widths)")
+          ctx.expect(!afterResize.contains(400), "no bounce back to the old width after the resize", "\(widths)")
+        } else {
+          ctx.log("windows.onBoundsChanged unavailable: \(reply.brief())")
+        }
+
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'close-window'}, '*'), true)")
+        try await ctx.waitUntil("its card goes", timeout: 10) { d.e2ePresentedPopupTabID() == nil }
         ctx.expectEqual(ctx.order(d, ws), tabsBefore, "still no page in the sidebar")
       }
 

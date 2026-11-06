@@ -199,7 +199,8 @@ public struct BrowserState: Equatable, Sendable {
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
   /// Preferred content size reported by the page when auto-resize is on (extension action popups opened with
-  /// `openAction(.hosted)`); nil otherwise. Clamped by Chromium to 25×25…800×600.
+  /// `openAction(.hosted)`, clamped by Chromium to 25×25…800×600), or the size of an extension's popup window
+  /// (`chrome.windows.create` / `update` width and height, without Chrome's title bar); nil otherwise.
   public var preferredContentSize: CGSize?
   public init() {}
 
