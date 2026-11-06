@@ -128,6 +128,17 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.searchText, "news.ycombinator.com/")
   }
 
+  /// A title completes what was typed past "www." / "https://" (the title has neither): "www.hacker" ghosts " News",
+  /// not the title's last character.
+  func testGhostCompletionFromTitleAfterATypedScheme() {
+    let model = makeModel()
+    for typed in ["www.hacker", "https://hacker", "https://www.Hacker"] {
+      model.searchText = typed
+      model.highlightedIndex = model.flatOptions.firstIndex { $0.title == "Hacker News" } ?? -1
+      XCTAssertEqual(model.ghostText.completion, " News", typed)
+    }
+  }
+
   func testWebsiteTextGoesToAndCommandsSection() {
     let model = makeModel()
     model.searchText = "example.com"

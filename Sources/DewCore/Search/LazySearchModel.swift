@@ -292,7 +292,8 @@ public final class LazySearchModel {
     }
     var title = option.title
     for divider in [" – ", " - ", " | "] { title = title.components(separatedBy: divider)[0] }
-    if title.lowercased().hasPrefix(lowered) { return (typed, String(title.dropFirst(typed.count))) }
+    // The title follows what was typed past "https://" / "www.", which it doesn't have.
+    if title.lowercased().hasPrefix(lowered) { return (typed, String(title.dropFirst(lowered.count))) }
     return (typed, "")
   }
 
