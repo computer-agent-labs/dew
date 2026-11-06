@@ -1,0 +1,114 @@
+// Mock of the server's reports: problems and ideas from
+// Help, each account's own, with a thread. Limits and wording as the server's, kept small: no rate limits beyond the
+// daily count, no file storage (the crash report's text is kept on the report).
+//
+// Controls (under /mock-api), standing in for the server's developer controls:
+//   POST /__mock/report-status {number, status, closedReason?, fixedInBuild?}  a developer's status change
+//   POST /__mock/report-reply {number, text, internal?}                         the Dew team's message
+//   GET  /__mock/reports                                                        every report, crash text included
+
+const LIMITS = {title: 120, text: 4000, reply: 4000, crashReport: 2 * 1024 * 1024, perDay: 10, open: 20};
+const STATUSES = ['received', 'investigating', 'needs_info', 'planned', 'fixing', 'fixed', 'closed'];
+const ENDED = new Set(['fixed', 'closed']);
+
+function titleFrom(given, text) {
+  const source = ((given || '').trim() || text.split('\n').find((l) => l.trim())?.trim() || '').replace(/\s+/g, ' ');
+  if (source.length <= LIMITS.title) return source;
+  const cut = source.slice(0, LIMITS.title - 1);
+  return (cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,;:.–-]+$/, '') + '…';
+}
+
+export function createReportsRoutes(ctx) {
+  const {sendJSON, state, sendError} = ctx;
+  if (!state.reports) state.reports = [];
+
+  const view = (t) => ({
+    number: t.number, kind: t.kind, title: t.title, text: t.text, status: t.status, closedReason: t.closedReason ?? null,
+    fixedInBuild: t.fixedInBuild ?? null, createdAt: t.createdAt, updatedAt: t.updatedForPersonAt,
+    unread: t.updatedForPersonAt > t.personSeenAt, app: t.app, mac: t.mac,
+    attachments: t.crash ? [{kind: 'crash', name: t.crash.name, bytes: Buffer.byteLength(t.crash.text)}] : [],
+  });
+  const messages = (t) => t.messages.filter((m) => m.visibility === 'person').map(({author, text, at}) => ({author, text, at}));
+  // A later write than the last one, even within the same millisecond (the app compares these times).
+  const now = () => { state.reportClock = Math.max(Date.now(), (state.reportClock || 0) + 1); return state.reportClock; };
+  const byNumber = (n) => state.reports.find((t) => t.number === n);
+
+  return async function route(r) {
+    const {req, res, path, mount} = r;
+    if (mount !== 'api') return false;
+    const m = req.method;
+
+    if (path === '/__mock/reports' && m === 'GET') return sendJSON(res, 200, state.reports.map((t) => ({...view(t), email: t.email, crash: t.crash, messages: t.messages})));
+    if (path === '/__mock/report-status' && m === 'POST') {
+      const b = r.json() || {};
+      const t = byNumber(b.number);
+      if (!t || !STATUSES.includes(b.status)) return sendError(res, 400, 'bad_request', 'mock: unknown report or status');
+      Object.assign(t, {status: b.status, closedReason: b.status === 'closed' ? b.closedReason : undefined,
+                        fixedInBuild: b.status === 'fixed' ? b.fixedInBuild : undefined, updatedForPersonAt: now()});
+      return sendJSON(res, 200, view(t));
+    }
+    if (path === '/__mock/report-reply' && m === 'POST') {
+      const b = r.json() || {};
+      const t = byNumber(b.number);
+      if (!t || !b.text) return sendError(res, 400, 'bad_request', 'mock: unknown report or empty text');
+      t.messages.push({author: 'dew', visibility: b.internal ? 'internal' : 'person', text: b.text, at: now()});
+      if (!b.internal) t.updatedForPersonAt = now();
+      return sendJSON(res, 200, view(t));
+    }
+
+    if (path !== '/v1/tickets' && !path.startsWith('/v1/tickets/')) return false;
+    const user = ctx.requireUser(req, res);
+    if (!user) return;
+
+    if (path === '/v1/tickets' && m === 'POST') {
+      const b = r.json();
+      if (!b || (b.kind !== 'problem' && b.kind !== 'idea')) return sendError(res, 400, 'bad_request', '`kind` must be "problem" or "idea".');
+      const text = String(b.text || '').trim();
+      if (!text) return sendError(res, 400, 'bad_request', '`text` can\'t be empty.');
+      if (text.length > LIMITS.text) return sendError(res, 413, 'too_large', `Keep it under ${LIMITS.text} characters.`);
+      if (!b.app || typeof b.app.build !== 'number' || !b.mac?.model || !b.mac?.macOS) return sendError(res, 400, 'bad_request', '`app` and `mac` are required.');
+      if (b.crashReport && b.kind !== 'problem') return sendError(res, 400, 'bad_request', 'Only a problem can carry a crash report.');
+      if (b.crashReport && Buffer.byteLength(String(b.crashReport.text)) > LIMITS.crashReport) return sendError(res, 413, 'too_large', 'The crash report is too large to send.');
+      const own = state.reports.filter((t) => t.email === user.email);
+      if (own.filter((t) => t.createdAt > Date.now() - 86_400_000).length >= LIMITS.perDay) {
+        return sendError(res, 429, 'rate_limited', `That's ${LIMITS.perDay} reports today. Send more tomorrow, or add to one you've sent.`);
+      }
+      if (own.filter((t) => !ENDED.has(t.status)).length >= LIMITS.open) {
+        return sendError(res, 429, 'too_many_open', `You have ${LIMITS.open} open reports. Add to one of them, or wait for an answer.`);
+      }
+      const at = now();
+      const t = {number: state.reports.length + 1, email: user.email, kind: b.kind, title: titleFrom(b.title, text), text, status: 'received',
+                 app: b.app, mac: b.mac, crash: b.crashReport || null, createdAt: at, updatedForPersonAt: at, personSeenAt: at, messages: []};
+      state.reports.push(t);
+      return sendJSON(res, 201, {ticket: view(t)});
+    }
+    if (path === '/v1/tickets' && m === 'GET') {
+      const tickets = state.reports.filter((t) => t.email === user.email).sort((a, b) => b.updatedForPersonAt - a.updatedForPersonAt).slice(0, 100).map(view);
+      return sendJSON(res, 200, {tickets, unread: tickets.filter((t) => t.unread).length});
+    }
+    const match = /^\/v1\/tickets\/(\d+)(\/[a-z]+)?$/.exec(path);
+    const t = match && byNumber(Number(match[1]));
+    if (!t || t.email !== user.email) return sendError(res, 404, 'not_found', 'No such report.');
+    const rest = match[2] || '';
+    if (m === 'GET' && !rest) return sendJSON(res, 200, {ticket: view(t), messages: messages(t)});
+    if (m === 'POST' && rest === '/messages') {
+      const text = String((r.json() || {}).text || '').trim();
+      if (!text) return sendError(res, 400, 'bad_request', '`text` can\'t be empty.');
+      if (text.length > LIMITS.reply) return sendError(res, 413, 'too_large', `Keep it under ${LIMITS.reply} characters.`);
+      t.messages.push({author: 'person', visibility: 'person', text, at: now()});
+      // An answer to "needs info", or "still broken" on a fixed or closed report, goes back to the team.
+      if (t.status === 'needs_info' || ENDED.has(t.status)) Object.assign(t, {status: 'investigating', closedReason: undefined, fixedInBuild: undefined});
+      t.personSeenAt = Math.max(t.personSeenAt, t.updatedForPersonAt);
+      return sendJSON(res, 200, {ticket: view(t), messages: messages(t)});
+    }
+    if (m === 'POST' && rest === '/seen') {
+      t.personSeenAt = Math.max(t.personSeenAt, t.updatedForPersonAt);
+      return sendJSON(res, 200, {ticket: view(t)});
+    }
+    if (m === 'DELETE' && rest === '/attachments') {
+      t.crash = null;
+      return sendJSON(res, 200, {ticket: view(t)});
+    }
+    return sendError(res, 404, 'not_found', 'No such report.');
+  };
+}

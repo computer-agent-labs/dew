@@ -1,0 +1,228 @@
+import XCTest
+@testable import DewCore
+
+/// Help's reports: the wire shapes, the person's words for each status, what a crash report loses before it's sent, and
+/// the store's notices.
+@MainActor
+final class ReportsTests: XCTestCase {
+  static func reportJSON(number: Int = 1, kind: String = "problem", status: String = "received", updatedAt: Double = 1_000,
+                         unread: Bool = false, fixedInBuild: Int? = nil, closedReason: String? = nil) -> [String: Any] {
+    ["number": number, "kind": kind, "title": "Pages go blank", "text": "Pages go blank after the Mac wakes.", "status": status,
+     "closedReason": closedReason as Any? ?? NSNull(), "fixedInBuild": fixedInBuild as Any? ?? NSNull(), "createdAt": 500.0,
+     "updatedAt": updatedAt, "unread": unread, "app": ["version": "0.0.40 (41)", "build": 41],
+     "mac": ["model": "Mac14,6, Apple M3 Pro, 36 GB", "macOS": "26.1"], "attachments": [] as [Any]]
+  }
+
+  private func makeStore(_ transport: FakeDewTransport, token: String? = "dew_t", account: String? = "u_1",
+                         defaults: UserDefaults? = nil) -> (ReportsStore, UserDefaults) {
+    let defaults = defaults ?? UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    let api = DewAPIClient(config: DewTestConfig.config, transport: transport)
+    return (ReportsStore(api: api, token: { token }, accountID: { account }, defaults: defaults), defaults)
+  }
+
+  // MARK: Wire
+
+  func testSendPostsExactlyWhatTheSheetShowed() async throws {
+    let transport = FakeDewTransport()
+    transport.set("POST", "/v1/tickets", .json(["ticket": Self.reportJSON(number: 7)], status: 201))
+    let (store, _) = makeStore(transport)
+    store.drafts[.problem] = "draft"
+    let submission = DewReportSubmission(kind: .problem, text: "Pages go blank", app: .init(version: "0.0.40 (41)", build: 41),
+                                         mac: .init(model: "Mac14,6", macOS: "26.1"), crashReport: .init(name: "Dew.ips", text: "{}"))
+    let report = try await store.send(submission)
+    XCTAssertEqual(report.reference, "DEW-7")
+    XCTAssertNil(store.drafts[.problem], "a sent report's draft goes")
+    XCTAssertEqual(store.reports.map(\.number), [7])
+    let request = try XCTUnwrap(transport.requests("POST", "/v1/tickets").first)
+    XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer dew_t")
+    let body = try XCTUnwrap(request.jsonBody)
+    XCTAssertEqual(Set(body.keys), ["kind", "text", "app", "mac", "crashReport"])
+    XCTAssertEqual(body["kind"] as? String, "problem")
+    XCTAssertEqual((body["crashReport"] as? [String: Any])?["name"] as? String, "Dew.ips")
+  }
+
+  func testAnIdeaWithoutACrashReportSendsNoCrashField() async throws {
+    let transport = FakeDewTransport()
+    transport.set("POST", "/v1/tickets", .json(["ticket": Self.reportJSON(kind: "idea")], status: 201))
+    let (store, _) = makeStore(transport)
+    _ = try await store.send(DewReportSubmission(kind: .idea, text: "Pin a page everywhere", app: .init(version: "Development", build: 0),
+                                                 mac: .init(model: "Mac", macOS: "26.1")))
+    let body = try XCTUnwrap(transport.requests("POST", "/v1/tickets").first?.jsonBody)
+    XCTAssertNil(body["crashReport"])
+  }
+
+  func testSignedOutSendsNothing() async {
+    let transport = FakeDewTransport()
+    let (store, _) = makeStore(transport, token: nil)
+    do {
+      _ = try await store.send(DewReportSubmission(kind: .idea, text: "x", app: .init(version: "v", build: 1), mac: .init(model: "m", macOS: "26")))
+      XCTFail("sent while signed out")
+    } catch {}
+    await store.refresh()
+    XCTAssertTrue(transport.requests.isEmpty)
+  }
+
+  func testAnUnknownStatusStillShows() throws {
+    var json = Self.reportJSON()
+    json["status"] = "triaged_by_robot"
+    let data = try JSONSerialization.data(withJSONObject: json)
+    let report = try JSONDecoder().decode(DewReport.self, from: data)
+    XCTAssertEqual(report.status, .received)
+  }
+
+  // MARK: The person's words
+
+  func testStatusWords() throws {
+    func report(_ status: String, fixedIn: Int? = nil, reason: String? = nil) throws -> DewReport {
+      try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: Self.reportJSON(status: status, fixedInBuild: fixedIn, closedReason: reason)))
+    }
+    XCTAssertEqual(try report("investigating").statusTitle(currentBuild: 41), "Looking into it")
+    XCTAssertEqual(try report("needs_info").statusTitle(currentBuild: 41), "Needs your help")
+    XCTAssertEqual(try report("fixing").statusTitle(currentBuild: 41), "Being fixed")
+    let later = try report("fixed", fixedIn: 44)
+    XCTAssertTrue(later.fixArrivesLater(currentBuild: 41))
+    XCTAssertEqual(later.statusDetail(currentBuild: 41), "It arrives with your next update.")
+    XCTAssertEqual(later.statusDetail(currentBuild: 44), "You have the fix.")
+    XCTAssertEqual(try report("closed", reason: "duplicate").statusTitle(currentBuild: 41), "Reported already")
+    XCTAssertEqual(try report("closed", reason: "works_as_designed").statusDetail(currentBuild: 41), "This is how Dew works.")
+  }
+
+  // MARK: Crash reports
+
+  func testRedactionTakesOutTheHomeFolderUserNameAndMacIds() {
+    let ips = """
+    {"app_name":"Dew","bundleID":"com.dewbrowser.macos"}
+    {"crashReporterKey" : "8A1B-SECRET", "sleepWakeUUID":"WAKE-ID", "bootSessionUUID" : "BOOT-ID", "procPath" : "\\/Users\\/ada\\/Applications\\/Dew.app",
+     "path":"/Users/ada/Library/Application Support/Dew", "other":"/Users/adam/x", "owner":"Ada Lovelace",
+     "disk":"/Volumes/Ada's Disk/Apps/Dew.app", "escaped":"\\/Volumes\\/Backup 2\\/Dew.app"}
+    """
+    let out = ReportCrashAttachment.redact(ips, home: "/Users/ada", userName: "ada", fullName: "Ada Lovelace")
+    XCTAssertFalse(out.contains("8A1B-SECRET"))
+    XCTAssertFalse(out.contains("WAKE-ID"))
+    XCTAssertFalse(out.contains("BOOT-ID"))
+    XCTAssertFalse(out.contains("Lovelace"))
+    XCTAssertFalse(out.contains("Ada's Disk"))
+    XCTAssertFalse(out.contains("Backup 2"))
+    XCTAssertTrue(out.contains(#""disk":"/Volumes/<volume>/Apps/Dew.app""#))
+    XCTAssertTrue(out.contains(#""escaped":"\/Volumes\/<volume>\/Dew.app""#))
+    XCTAssertTrue(out.contains(#""crashReporterKey" : "<removed>""#))
+    XCTAssertTrue(out.contains(#""procPath" : "~\/Applications\/Dew.app""#))
+    XCTAssertTrue(out.contains(#""path":"~/Library/Application Support/Dew""#))
+    XCTAssertTrue(out.contains("com.dewbrowser.macos"))
+  }
+
+  func testFindsTheNewestCrashReportOfTheLastWeekOnly() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ReportsTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func write(_ name: String, capture: String, age: TimeInterval) throws {
+      let header = #"{"bug_type":"309","bundleID":"com.dewbrowser.macos"}"#
+      let body = #"{"pid" : 42, "captureTime" : "\#(capture)", "crashReporterKey" : "KEY"}"#
+      let url = folder.appendingPathComponent(name)
+      try (header + "\n" + body).write(to: url, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: url.path)
+    }
+    try write("Dew-old.ips", capture: "2026-10-01 10:00:00.0000 +0000", age: 9 * 86_400)
+    try write("Dew-new.ips", capture: "2026-11-05 14:02:11.0000 +0000", age: 3_600)
+    try write("Dew Helper-x.ips", capture: "2026-11-05 15:00:00.0000 +0000", age: 60)
+    let found = try XCTUnwrap(ReportCrashAttachment.find(in: [folder], appName: "Dew", appBundleID: "com.dewbrowser.macos",
+                                                        home: "/Users/nobody", userName: "nobody"))
+    XCTAssertEqual(found.name, "Dew-new.ips")
+    XCTAssertFalse(found.redacted.contains("\"KEY\""))
+    XCTAssertNil(ReportCrashAttachment.find(in: [folder], appName: "Dew", appBundleID: "com.example.other"))
+  }
+
+  func testMacDetailsAreShortAndNameMacOS() {
+    let details = ReportDetails.current(info: ["CFBundleShortVersionString": "0.0.40", "CFBundleVersion": "41", "SUFeedURL": "https://x"])
+    XCTAssertEqual(details.app, DewReport.App(version: "0.0.40 (41)", build: 41))
+    XCTAssertLessThanOrEqual(details.mac.model.count, 80)
+    XCTAssertFalse(details.mac.model.isEmpty)
+    XCTAssertTrue(details.macLine.contains("macOS \(details.mac.macOS)"))
+  }
+
+  func testAFullNameIsTakenOutOnlyAsAWholeNameOfTwoWordsOrMore() {
+    let text = #"{"cpu":"Apple M3 Pro","owner":"Ada Lovelace","other":"Ada Lovelaceish"}"#
+    let oneWord = ReportCrashAttachment.redact(text, home: "/Users/apple", userName: "apple", fullName: "Apple")
+    XCTAssertTrue(oneWord.contains("Apple M3 Pro"), "a one-word name isn't taken out: it would hit the Mac's own words")
+    let twoWords = ReportCrashAttachment.redact(text, home: "/Users/ada", userName: "ada", fullName: "Ada Lovelace")
+    XCTAssertTrue(twoWords.contains(#""owner":"<user>""#))
+    XCTAssertTrue(twoWords.contains("Ada Lovelaceish"), "only as a whole name")
+    XCTAssertTrue(twoWords.contains("Apple M3 Pro"))
+  }
+
+  func testLengthsAreCountedAsTheServerCountsThem() {
+    XCTAssertEqual(DewReportLimits.length("abc"), 3)
+    XCTAssertEqual(DewReportLimits.length("🙂"), 2, "an emoji is two UTF-16 code units, as in JavaScript")
+    XCTAssertEqual(DewReportLimits.length("é"), 1)
+  }
+
+  // MARK: Notices
+
+  func testNoticesAreKeptPerAccount() async {
+    let transport = FakeDewTransport()
+    let defaults = UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, updatedAt: 1_000, unread: true)], "unread": 1]))
+    let (ada, _) = makeStore(transport, account: "ada", defaults: defaults)
+    var notices: [String] = []
+    ada.onNotice = { _ in notices.append("ada") }
+    await ada.refresh()
+    // Another account on this Mac: its first look is quiet too, whatever Ada's store held.
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 9, updatedAt: 5_000, unread: true),
+                                                           Self.reportJSON(number: 10, updatedAt: 5_000, unread: true)], "unread": 2]))
+    let (bo, _) = makeStore(transport, account: "bo", defaults: defaults)
+    bo.onNotice = { _ in notices.append("bo") }
+    await bo.refresh()
+    XCTAssertEqual(notices, [])
+    bo.clear()
+    XCTAssertEqual(bo.reports, [])
+    XCTAssertEqual(bo.unread, 0)
+  }
+
+  func testANoticeForEachChangeOnceAndNoneOnTheFirstLook() async {
+    let transport = FakeDewTransport()
+    let (store, defaults) = makeStore(transport)
+    var notices: [Int] = []
+    store.onNotice = { notices.append($0.number) }
+
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, updatedAt: 1_000, unread: true)], "unread": 1]))
+    await store.refresh()
+    XCTAssertEqual(notices, [], "the first look on a Mac takes what's there")
+    XCTAssertEqual(store.unread, 1)
+
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, status: "needs_info", updatedAt: 2_000, unread: true),
+                                                           Self.reportJSON(number: 2, updatedAt: 1_500)], "unread": 1]))
+    await store.refresh()
+    XCTAssertEqual(notices, [1])
+    await store.refresh()
+    XCTAssertEqual(notices, [1], "the same change isn't noticed twice")
+
+    // Another launch (a new store on the same account's settings) doesn't repeat it either.
+    let (again, _) = makeStore(transport, defaults: defaults)
+    var later: [Int] = []
+    again.onNotice = { later.append($0.number) }
+    await again.refresh()
+    XCTAssertEqual(later, [])
+    XCTAssertEqual(again.reports.map(\.number), [1, 2])
+  }
+
+  func testOpeningAnUnreadReportMarksItSeen() async throws {
+    let transport = FakeDewTransport()
+    transport.set("GET", "/v1/tickets/3", .json(["ticket": Self.reportJSON(number: 3, updatedAt: 2_000, unread: true),
+                                                 "messages": [["author": "dew", "text": "Which site?", "at": 2_000.0]]]))
+    transport.set("POST", "/v1/tickets/3/seen", .json(["ticket": Self.reportJSON(number: 3, updatedAt: 2_000, unread: false)]))
+    let (store, _) = makeStore(transport)
+    let thread = try await store.thread(3)
+    XCTAssertFalse(thread.ticket.unread)
+    XCTAssertEqual(thread.messages.map(\.text), ["Which site?"])
+    XCTAssertEqual(transport.requests("POST", "/v1/tickets/3/seen").count, 1)
+  }
+
+  func testNoticeWords() throws {
+    let needs = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: Self.reportJSON(status: "needs_info")))
+    XCTAssertEqual(ReportsStore.noticeTitle(needs, currentBuild: 41), "The Dew team has a question")
+    let fixed = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: Self.reportJSON(status: "fixed")))
+    XCTAssertEqual(ReportsStore.noticeTitle(fixed, currentBuild: 41), "Fixed: Pages go blank")
+    let looking = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: Self.reportJSON(status: "investigating")))
+    XCTAssertEqual(ReportsStore.noticeTitle(looking, currentBuild: 41), "DEW-1: Looking into it")
+  }
+}
