@@ -73,8 +73,9 @@ public final class TabDragSession {
     var selected: [BrowserTab] = [tab]
     func add(_ t: BrowserTab) { if !selected.contains(t) { selected.append(t) } }
     for child in tab.childTabs where !child.liveState.pendingDeletion { add(child) }
+    // The selection joins the page and its subpages (a page dragged without being selected left its subpages out: they
+    // showed in place, yet the drop took them along).
     if let ws = tab.workspace, ws.isSelectMode {
-      selected = [tab]
       for s in ws.liveState.selection {
         add(s)
         for child in s.childTabs where !child.liveState.pendingDeletion { add(child) }

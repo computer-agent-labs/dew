@@ -261,6 +261,19 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(parentOf("b1"), "b")
   }
 
+  func testAnUnselectedPageDraggedInSelectModeKeepsItsSubpages() {
+    let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); let c = tab("c"); let d = tab("d")
+    actions.toggleSelection(a)
+    actions.toggleSelection(d)
+    XCTAssertTrue(ws.isSelectMode)
+    let s = TabDragSession(draggingTab: b)
+    XCTAssertEqual(s.selectedTabs.map(\.title), ["b", "b1", "a", "d"], "the page, its subpages, then the selection")
+    XCTAssertTrue(s.isSelected(b1), "its subpage isn't shown left behind (nor a slot next to it)")
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: c, above: true))
+    let rows = SidebarRowsBuilder.rows(from: SidebarRowsBuilder.base(for: ws), drag: s)
+    XCTAssertFalse(rows.contains { $0.tab === b1 }, "the subpage moves with its page")
+  }
+
   /// A page's menu acts on `selectionRoots`: a selection listing a sub-page before its parent (an upward ⇧-click range
   /// gives [x, p1, p]) sends the page to the split screen with its sub-page still under it.
   func testSelectionRootsKeepASubpageListedBeforeItsParent() {
