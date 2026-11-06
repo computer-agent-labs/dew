@@ -327,6 +327,7 @@ struct TabRowView: View {
           .tabActionStyle(.icon)
           .zIndex(2)
           .transition(.offset(x: 10).combined(with: .opacity))
+          .accessibilityLabel("Page options")
           .accessibilityIdentifier("tabRow.options")
           .e2eFrame("tabRow.options.\(tab.id.uuidString)")
         }
@@ -349,6 +350,7 @@ struct TabRowView: View {
             // Gone under the pointer (locked, renamed, the hover moved on): no "exited" may come.
             .onDisappear { hoveringDone = false }
             .zIndex(4)
+            .accessibilityLabel("Mark as done")
             .accessibilityIdentifier("tabRow.done")
             .e2eFrame("tabRow.done.\(tab.id.uuidString)")
         }
@@ -360,6 +362,7 @@ struct TabRowView: View {
           }
           .buttonStyle(.plain)
           .tabActionStyle(.icon)
+          .accessibilityLabel(tab.liveState.isMuted ? "Unmute page" : "Mute page")
           .transition(.scale)
         }
         if tab.liveState.miniWindowID != nil {
@@ -622,6 +625,7 @@ struct CollapseCaret: View {
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
     .animationWrapper(.interactiveSpring(), value: tab.collapseChildren)
     .dewPointerStyle(.link)
+    .accessibilityLabel(tab.collapseChildren ? "Show sub-pages" : "Hide sub-pages")
   }
 }
 
@@ -639,6 +643,7 @@ struct BackToLockedURLButton: View {
       .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
       .topBarToolTip([TopBarToolTip("Go back to locked page",
                                     shortcut: tab.displayInSideView ? app.keycaps(.goBackToSideLockedUrl) : app.keycaps(.goBackToMainLockedUrl))])
+      .accessibilityLabel("Go back to locked page")
   }
 }
 
@@ -670,6 +675,7 @@ struct LockToggle: View {
     }
     .buttonStyle(.plain)
     .topBarToolTip([TopBarToolTip(tab.locked ? "Unlock page" : "Lock page")])
+    .accessibilityLabel(tab.locked ? "Unlock page" : "Lock page")
     .accessibilityIdentifier("tabRow.lock")
   }
 }
@@ -688,6 +694,7 @@ struct MiniWindowButton: View {
     .topBarToolTip([TopBarToolTip("Close mini-window",
                                   shortcut: tab.displayInSideView ? app.keycaps(.toggleSidePagePopOut) : app.keycaps(.toggleMainPagePopOut))],
                    placement: .trailing)
+    .accessibilityLabel("Close mini-window")
   }
 }
 

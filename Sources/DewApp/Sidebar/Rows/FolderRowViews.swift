@@ -304,12 +304,14 @@ struct FolderRowView: View {
           .menuIndicator(.hidden)
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)
+          .accessibilityLabel("Folder options")
           .accessibilityIdentifier("folderRow.options")
           .e2eFrame("folderRow.options.\(folder.id.uuidString)")
         Button { app.actions.requestMarkFolderAsDone(folder); hoveringDone = false } label: { Image(systemName: "checkmark") }
           .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
           .help("Mark the folder's pages as done")
           .onDisappear { hoveringDone = false }
+          .accessibilityLabel("Mark folder as done")
           .accessibilityIdentifier("folderRow.done")
           .e2eFrame("folderRow.done.\(folder.id.uuidString)")
       }

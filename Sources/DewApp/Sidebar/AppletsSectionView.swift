@@ -177,6 +177,8 @@ private struct AppletTile: View {
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered || active)
     .dewPointerStyle(active ? nil : .link)
     .help(tab.titleForTabRow)
+    // Only a favicon on the tile: VoiceOver reads the page's name.
+    .accessibilityLabel(tab.titleForTabRow)
     .contextMenu {
       // Not from a private workspace (`BrowserActions.editsApplets(in:)`).
       if app.actions.editsApplets(in: workspace) {
@@ -275,6 +277,7 @@ private struct AppletSlot: View {
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .help("Add an applet")
+    .accessibilityLabel("Add an applet")
   }
 }
 

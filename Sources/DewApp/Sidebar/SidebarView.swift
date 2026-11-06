@@ -274,6 +274,8 @@ struct WorkspaceTileButton: View {
         })
     }
     .buttonStyle(BouncyButtonStyle.workspace)
+    // Only an icon on the tile: VoiceOver reads the workspace's name.
+    .accessibilityLabel(workspace.displayTitle)
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
@@ -316,6 +318,7 @@ struct NewWorkspaceButton: View {
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
+    .accessibilityLabel(hasWorkspaces ? "New workspace" : "Create your first workspace")
     .topBarToolTip([TopBarToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                    placement: .trailing)
     .padding(3)
