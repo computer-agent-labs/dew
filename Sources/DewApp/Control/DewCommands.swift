@@ -885,9 +885,9 @@ extension DewCommands {
       summary = created
     } else {
       summary = try tab(args[option: "tab"])
-      // A javascript: address runs in the page that's there.
-      if url.scheme?.lowercased() == "javascript" { try await requireAgentAccess(to: summary) }
       waited = try await waitForPerson(summary)
+      // A javascript: address runs in the page that's there (after the wait: the person may have taken it elsewhere).
+      if url.scheme?.lowercased() == "javascript" { try await requireAgentAccess(to: summary) }
       mark = try navigationMark(summary)
       app.navigate(tabID: summary.id, to: url)
     }

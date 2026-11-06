@@ -338,6 +338,8 @@ extension DewCommands {
     try await requireAgentAccess(at: point, in: window)
     // On a page the person has: when it's the agent's again.
     let waited = try await waitForPerson(at: point, in: window)
+    // The person may have taken that page to another site meanwhile.
+    if waited != nil { try await requireAgentAccess(at: point, in: window) }
     try requireNoAgentQuestion()
     // Posted through the queue: not the person's scroll if it lands on a page an agent is acting on.
     WindowInput.asDew { WindowInput.scroll(dy: -dy, at: point, in: window) }

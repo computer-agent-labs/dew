@@ -26,6 +26,8 @@ extension DewCommands {
     try await requireAgentAccess(to: page)
     // A script can change the page as much as a click: it waits for a page the person has, as input does.
     let waited = try await waitForPerson(page)
+    // They may have taken it to another site meanwhile.
+    if waited != nil { try await requireAgentAccess(to: page) }
     let browser = try await browser(page)
     return Self.noting(waited: waited, try await answering(page, midway: "a dialog opened while the script was running, so it may have done part of its work") { [self] in
       let result: Any?
@@ -384,6 +386,8 @@ extension DewCommands {
     let page = try tab(args[option: "tab"])
     try await requireAgentAccess(to: page)
     let waited = try await waitForPerson(page)
+    // The person may have taken the page to another site meanwhile.
+    if waited != nil { try await requireAgentAccess(to: page) }
     let browser = try await browser(page)
     return Self.noting(waited: waited, try await acting(on: page, browser) {
       try await sendInput(args, page, browser, send)
@@ -772,6 +776,8 @@ extension DewCommands {
     let page = try tab(args[option: "tab"])
     try await requireAgentAccess(to: page)
     let waited = try await waitForPerson(page)
+    // The person may have taken the page to another site meanwhile.
+    if waited != nil { try await requireAgentAccess(to: page) }
     let browser = try await browser(page)
     return Self.noting(waited: waited, try await acting(on: page, browser) { try await scroll(args, page, browser) })
   }
