@@ -43,7 +43,9 @@ public enum PageTweakScript {
         const all = document.querySelectorAll(target.selector);
         // A fallback for a role and name finds one element or nothing: on a page where the named thing is missing, a
         // selector that matches several is matching something else. A target that's only a selector takes all.
-        if (!(target.role && target.name) || all.length === 1) all.forEach(el => out.add(el));
+        // One kept with its count (Hide This) finds at most that many, or it's finding something else.
+        const most = target.role && target.name ? 1 : (target.count || Infinity);
+        if (all.length <= most) all.forEach(el => out.add(el));
       }
       return [...out];
     };

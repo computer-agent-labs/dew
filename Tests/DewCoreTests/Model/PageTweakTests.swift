@@ -133,7 +133,14 @@ final class PageTweakTests: XCTestCase {
     // No name, an anchored selector: that alone.
     let anchored = try XCTUnwrap(PageTweakFromPick.recipe(role: "", name: "", selector: "#promo", tag: "div", site: "example.com"))
     XCTAssertEqual(anchored.name, "Hide div")
-    XCTAssertEqual(anchored.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(selector: "#promo")))
+    XCTAssertEqual(anchored.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(selector: "#promo", count: 1)))
+    // An anchored selector without a name keeps how many it found here: on another page that finds more, it hides none.
+    let card = try XCTUnwrap(PageTweakFromPick.recipe(role: "", name: "", selector: "main > div[data-testid=\"card\"]", tag: "div",
+                                                      site: "example.com", matches: 1))
+    XCTAssertEqual(card.steps.first.flatMap(PageTweakStep.init),
+                   .hide(PageTweakTarget(selector: "main > div[data-testid=\"card\"]", count: 1)))
+    XCTAssertEqual(named.steps.first.flatMap(PageTweakStep.init)?.target?.count, nil, "a named target has no count: its name finds it")
+    XCTAssertNil(PageTweakStep(step("hide", .object(["selector": .string(".x"), "count": .number(0)]))), "a count is 1 to 100")
     // No name and only a place: refused, rather than hide something else on another page.
     XCTAssertNil(PageTweakFromPick.recipe(role: "", name: "", selector: "body > div:nth-of-type(3)", tag: "div", site: "example.com"))
     // A path from the root, or anchored only on an ancestor, is a place too: dropped, the name alone kept.

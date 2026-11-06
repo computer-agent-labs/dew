@@ -64,11 +64,15 @@ public struct PageTweakTarget: Equatable, Sendable {
   public var role: String?
   public var name: String?
   public var selector: String?
+  /// How many elements the selector found where it was kept (a target that's only a selector): on a page where it finds
+  /// more, it's finding something else, and hides nothing there. Nil: no limit.
+  public var count: Int?
 
-  public init(role: String? = nil, name: String? = nil, selector: String? = nil) {
+  public init(role: String? = nil, name: String? = nil, selector: String? = nil, count: Int? = nil) {
     self.role = role
     self.name = name
     self.selector = selector
+    self.count = count
   }
 
   public var value: [String: LiveValue] {
@@ -76,6 +80,7 @@ public struct PageTweakTarget: Equatable, Sendable {
     if let role { out["role"] = .string(role) }
     if let name { out["name"] = .string(name) }
     if let selector { out["fallback"] = .string(selector) }
+    if let count { out["count"] = .number(Double(count)) }
     return out
   }
 
@@ -84,6 +89,7 @@ public struct PageTweakTarget: Equatable, Sendable {
     if let role { out["role"] = role }
     if let name { out["name"] = name }
     if let selector { out["selector"] = selector }
+    if let count { out["count"] = count }
     return out
   }
 }
@@ -144,9 +150,11 @@ public enum PageTweakCheck {
     if let role, role.range(of: "^[a-z]{1,30}$", options: .regularExpression) == nil { return nil }
     if let name, name.isEmpty || name.count > maxName { return nil }
     if let selector, !isSelector(selector) { return nil }
+    let count = o["count"]?.number.map { Int($0) }
+    if let count, !(1...100).contains(count) { return nil }
     let byRole = role != nil && name != nil
     guard byRole || selector != nil, role == nil || name != nil else { return nil }
-    return PageTweakTarget(role: role, name: name, selector: selector)
+    return PageTweakTarget(role: role, name: name, selector: selector, count: count)
   }
 
   /// A selector's shape: no braces, at-rules, comments, markup or statement ends, so it can't be anything but a selector
@@ -232,12 +240,14 @@ public enum PageTweakPlan {
 /// selector as the fallback only when it's anchored: one with `:nth-` steps names a place in this page's layout, and
 /// would hide something else on another page of the site. Nil when there's nothing to find it by safely.
 public enum PageTweakFromPick {
-  public static func recipe(role: String, name: String, selector: String, tag: String, site: String) -> TweakRecipe? {
+  /// `matches`: how many elements the selector finds on this page (kept with a selector-only target, `PageTweakTarget.count`).
+  public static func recipe(role: String, name: String, selector: String, tag: String, site: String, matches: Int = 1) -> TweakRecipe? {
     let trimmed = name.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     let named = !trimmed.isEmpty && trimmed.count <= PageTweakCheck.maxName && role.range(of: "^[a-z]{1,30}$", options: .regularExpression) != nil
     let anchored = PageTweakCheck.isAnchored(selector) ? selector : nil
     guard named || anchored != nil else { return nil }
-    let target = PageTweakTarget(role: named ? role : nil, name: named ? trimmed : nil, selector: anchored)
+    let target = PageTweakTarget(role: named ? role : nil, name: named ? trimmed : nil, selector: anchored,
+                                 count: named || anchored == nil ? nil : max(1, min(matches, 100)))
     let label = named ? String(trimmed.prefix(40)) : (role.isEmpty ? tag : role)
     return TweakRecipe(name: "Hide \(label)", emoji: "🙈", kind: .page, scope: TweakWhere(site: site), steps: [.object(["hide": .object(target.value)])])
   }

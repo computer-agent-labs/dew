@@ -239,12 +239,26 @@ extension UISuites {
         return library.tweaks.count == beforeDeals + 1 && shown == "none"
       }
       let deals = try ctx.unwrap(library.tweaks.last, "the Deals tweak")
+      // An unnamed card with a test id: kept with its count here (one).
+      let cardRect = try ctx.unwrap(await js("JSON.stringify(document.querySelector('[data-testid=card]').getBoundingClientRect())"), "the card's box")
+      let cardBox = try ctx.unwrap((try? JSONSerialization.jsonObject(with: Data(cardRect.utf8))) as? [String: Double], "the card's box")
+      let beforeCard = library.tweaks.count
+      try await ctx.waitUntil("the card hidden", timeout: 10) {
+        let shown = await js("getComputedStyle(document.querySelector('[data-testid=card]')).display")
+        return library.tweaks.count == beforeCard + 1 && shown == "none"
+      }
+      let card = try ctx.unwrap(library.tweaks.last, "the card tweak")
+      ctx.expectEqual(card.recipe.steps.first.flatMap(PageTweakStep.init)?.target?.count, 1, "kept with its count")
       ctx.expectEqual(deals.recipe.steps.first.flatMap(PageTweakStep.init)?.target?.selector, nil, "no path from the root kept")
       try await ctx.waitUntil("the other page again", timeout: 10) { await js("document.title") == "Tweaks fixture, another page" }
       await ctx.sleep(1.5)
       ctx.expectEqual(await js("getComputedStyle(document.querySelector('section.deals')).display"), "block",
                       "the other page's section on the same path stays")
+      ctx.expectEqual(await js("[...document.querySelectorAll('[data-testid=card]')].filter(e => getComputedStyle(e).display === 'none').length"),
+                      "0", "the other page's three cards all stay")
       try await ctx.waitUntil("back on the first page", timeout: 10) { await display("promo") == "none" }
+      _ = app.undoStack.undo()
+      try await ctx.waitUntil("Undo takes the card tweak away", timeout: 5) { !library.tweaks.contains { $0.id == card.id } }
       _ = app.undoStack.undo()
       try await ctx.waitUntil("Undo takes the Deals tweak away", timeout: 5) { !library.tweaks.contains { $0.id == deals.id } }
 

@@ -3,9 +3,9 @@ import Foundation
 /// How page tweaks know an element by role and name: one function for the page script that
 /// finds what a tweak acts on (`PageTweakScript`) and for Hide This, which names what the person pointed at
 /// (`AgentPicker`), so the name a tweak is kept with is the name it finds things by. Close to the accessibility tree, not
-/// the same: a section is known by its own heading (not one nested in a section inside it), names are the elements'
-/// `textContent` (no layout forced, unlike `innerText`), and a name is at most `PageTweakCheck.maxName` characters, cut
-/// the same way on both sides.
+/// the same: a section is known by its own heading (not one nested in a section inside it), names are the elements' text
+/// read from the DOM (no layout forced, unlike `innerText`; hidden parts, scripts, styles and SVG titles left out, block
+/// children apart), and a name is at most `PageTweakCheck.maxName` characters, cut the same way on both sides.
 ///
 /// JavaScript, defining `tweakRoleOf(el)`, `tweakNameOf(el, role)` and `tweakCandidates(role)` (a selector for every
 /// element that can have that role).
@@ -19,6 +19,22 @@ public enum PageTweakNaming {
     'radio', 'switch', 'treeitem']);
   const TWEAK_SECTION = 'section,article,aside,nav,main,header,footer,form,dialog,[role=region],[role=article],[role=complementary],[role=navigation],[role=main],[role=banner],[role=contentinfo],[role=dialog],[role=group]';
   const tweakFlat = s => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > 120 ? s.slice(0, 120) : s; };
+  // An element's text as it reads: hidden parts, scripts, styles and SVG titles left out, block children apart.
+  const TWEAK_SKIP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'title']);
+  const tweakText = el => {
+    const parts = [];
+    const walk = n => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) { parts.push(c.data); continue; }
+        if (c.nodeType !== 1 || TWEAK_SKIP.has(c.tagName) || c.hidden || c.getAttribute('aria-hidden') === 'true') continue;
+        walk(c);
+        parts.push(' ');
+        if (parts.length > 2000) return;
+      }
+    };
+    walk(el);
+    return parts.join('');
+  };
   const tweakRoleOf = el => {
     const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0].toLowerCase();
     if (explicit) return explicit;
@@ -42,15 +58,15 @@ public enum PageTweakNaming {
   const tweakNameOf = (el, role) => {
     const by = el.getAttribute('aria-labelledby');
     if (by) {
-      const text = by.split(/\s+/).map(id => { const t = document.getElementById(id); return t ? t.textContent : ''; }).join(' ');
+      const text = by.split(/\s+/).map(id => { const t = document.getElementById(id); return t ? tweakText(t) : ''; }).join(' ');
       if (tweakFlat(text)) return tweakFlat(text);
     }
     const label = el.getAttribute('aria-label');
     if (label && tweakFlat(label)) return tweakFlat(label);
     if (el.getAttribute('alt')) return tweakFlat(el.getAttribute('alt'));
-    if (TWEAK_TEXT_NAMED.has(role)) return tweakFlat(el.textContent);
+    if (TWEAK_TEXT_NAMED.has(role)) return tweakFlat(tweakText(el));
     const h = tweakOwnHeading(el);
-    if (h) return tweakFlat(h.textContent);
+    if (h) return tweakFlat(tweakText(h));
     return tweakFlat(el.getAttribute('title') || '');
   };
   const tweakCandidates = role => {
@@ -62,7 +78,8 @@ public enum PageTweakNaming {
   """#
 
   /// What Hide This learns about the element `selector` finds (the one the picker checked): its role and name by
-  /// `source`, and how many elements have them. `{role, name, found, selector}`; `null` when the selector finds nothing.
+  /// `source`, how many elements have them, and how many the selector finds. `{role, name, found, selector, matches}`;
+  /// `null` when the selector finds nothing.
   /// (Whether the selector is kept is `PageTweakCheck.isAnchored`'s call.)
   public static func describe(selector: String) -> String {
     let quoted = (try? JSONSerialization.data(withJSONObject: [selector], options: [])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
@@ -77,7 +94,7 @@ public enum PageTweakNaming {
       const name = role ? tweakNameOf(el, role) : '';
       let found = 0;
       if (role && name) for (const c of document.querySelectorAll(tweakCandidates(role))) if (tweakRoleOf(c) === role && tweakNameOf(c, role) === name) found++;
-      return { role, name, found, selector: sel };
+      return { role, name, found, selector: sel, matches: document.querySelectorAll(sel).length };
     })()
     """
   }
