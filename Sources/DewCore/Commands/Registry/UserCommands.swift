@@ -90,16 +90,14 @@ public enum UserCommands {
                                    sentiment: .negative))
   }
 
-  /// Keeps the user commands' shortcuts in the shortcut store: the active command tweaks' ids are remappable, kept
-  /// current as tweaks and switches change (`BrowserLibrary.tweaksDidChange`, called at once), so a shortcut set for one
-  /// (Settings › Shortcuts) is matched, and an off one's key goes back to whatever has it otherwise.
-  public static func follow(_ library: BrowserLibrary, shortcuts: ShortcutStore) {
-    let update: @MainActor () -> Void = { [weak library, weak shortcuts] in
-      guard let library, let shortcuts else { return }
-      let ids = library.activeTweaks.filter { $0.recipe.knownKind == .command }.map { id($0.id) }
-      if shortcuts.extraRemappableOrder != ids { shortcuts.extraRemappableOrder = ids }
-    }
-    update()
-    library.tweaksDidChange.append(update)
+  /// Keeps the user commands' shortcuts in the shortcut store: the ids of those that are commands now
+  /// (`CommandEnvironment.followUserCommands`: active, for the workspace in front, no AI one with Ask Dew off) are
+  /// remappable, so a shortcut set for one (Settings › Shortcuts) is matched, and one that isn't a command here lets go
+  /// of its key, which goes to the page or to whatever has it otherwise. Kept current as tweaks, switches and workspaces
+  /// change (`BrowserLibrary.tweaksDidChange`, called at once), and at each key press (`KeyEventPipeline`), which covers
+  /// the workspace in front, the window and Settings › AI.
+  public static func follow(_ library: BrowserLibrary, env: CommandEnvironment) {
+    env.followUserCommands()
+    library.tweaksDidChange.append { [weak env] in env?.followUserCommands() }
   }
 }

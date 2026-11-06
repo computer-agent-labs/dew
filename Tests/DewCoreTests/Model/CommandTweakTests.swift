@@ -151,13 +151,29 @@ final class CommandTweakTests: XCTestCase {
   func testTheShortcutStoreFollowsTheTweaks() async throws {
     let library = BrowserLibrary()
     let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])
-    UserCommands.follow(library, shortcuts: env.shortcuts)
+    UserCommands.follow(library, env: env)
     let t = try library.addTweak(morning()).get()
     for _ in 0..<50 where env.shortcuts.extraRemappableOrder.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertEqual(env.shortcuts.extraRemappableOrder, [UserCommands.id(t.id)], "a new command tweak's id becomes remappable")
     library.removeTweak(id: t.id)
     for _ in 0..<50 where !env.shortcuts.extraRemappableOrder.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertEqual(env.shortcuts.extraRemappableOrder, [])
+  }
+
+  func testAnOutOfScopeCommandHoldsNoKey() throws {
+    let library = BrowserLibrary()
+    let work = Fixture.workspace("Work", in: library), home = Fixture.workspace("Home", in: library)
+    let (env, context) = environment(library, workspaces: [WorkspaceSummary(id: home.id, title: "Home"), WorkspaceSummary(id: work.id, title: "Work")])
+    let t = try library.addTweak(TweakRecipe(name: "Standup", kind: .command, scope: TweakWhere(workspaceID: work.id),
+                                             steps: [step("open", .string("https://standup.example"))])).get()
+    let id = UserCommands.id(t.id), key = Shortcut("s", [.option])
+    UserCommands.follow(library, env: env)
+    env.shortcuts.setShortcuts([key], for: id)
+    XCTAssertEqual(env.shortcuts.extraRemappableOrder, [], "in Home it's not a command")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [], "so its key goes to the page")
+    context.goToWorkspace(work.id)
+    env.followUserCommands()
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key], "in Work it has it")
   }
 
   func testAShortcutForAUserCommand() async throws {
@@ -172,7 +188,7 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.shortcuts(for: id), [])
     env.shortcuts.setShortcuts([key], for: CommandID("notACommand"))
     XCTAssertNil(env.shortcuts.settings.settings.remappedCommands["notACommand"], "an id that's neither Dew's nor a tweak's stays out")
-    UserCommands.follow(library, shortcuts: env.shortcuts)
+    UserCommands.follow(library, env: env)
     XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key])
     XCTAssertTrue(env.shortcuts.remappableIDs.contains(id))
     // Off: its key isn't its any more (it goes where it would otherwise); on again, it is.

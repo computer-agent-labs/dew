@@ -105,6 +105,14 @@ public final class CommandEnvironment {
 
   private var askDewOn: Bool { backend?.ai.isOn(.chat) ?? true }
 
+  /// Keeps the shortcut store's user command ids (`ShortcutStore.extraRemappableOrder`) to those that are commands here
+  /// now (`userCommands`): one for another workspace, or an AI one with Ask Dew off, holds no key, which goes to the
+  /// page. Cheap when nothing changed (no rebuild).
+  public func followUserCommands() {
+    let ids = userCommands().map(\.id)
+    if shortcuts.extraRemappableOrder != ids { shortcuts.extraRemappableOrder = ids }
+  }
+
   /// Last command run through `run(_:)` (shortcut pipeline, command bar, menus) — E2E / diagnostics.
   public private(set) var lastExecutedCommandID: CommandID?
   /// Extra history rows merged into Lazy Search snapshots (E2E latency stress: `e2eSeedHistory`).

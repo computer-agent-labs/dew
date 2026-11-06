@@ -56,6 +56,8 @@ public final class KeyEventPipeline {
 
   public func handleKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard env.allowsBrowserCommands() else { return .passThrough }
+    // The person's commands hold keys only where they're commands (the workspace in front, Ask Dew on).
+    env.followUserCommands()
     let keys = shortcutCharacters(event)
     let keyCharacter = keys.label
     let flags = event.relevantModifiers
@@ -209,6 +211,7 @@ public final class KeyEventPipeline {
   /// The page didn't consume the key: run layer-behind / ⌘ shortcuts. Returns whether the app handled it.
   public func handleUnconsumedKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> Bool {
     guard env.allowsBrowserCommands() else { return false }
+    env.followUserCommands()
     if case .other = snapshot.window { return false }
     return secondPass(event, snapshot: snapshot) != .passThrough
   }

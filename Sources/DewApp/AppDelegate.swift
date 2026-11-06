@@ -196,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // After the passwords' and Dew Agent' load hooks, which it chains.
       services.pageTweaks.install()
       // The person's own commands' shortcuts (command tweaks).
-      UserCommands.follow(services.library, shortcuts: commands.env.shortcuts)
+      UserCommands.follow(services.library, env: commands.env)
       guard firstLaunch else {
         for url in pendingURLs { open(url) }
         pendingURLs = []
