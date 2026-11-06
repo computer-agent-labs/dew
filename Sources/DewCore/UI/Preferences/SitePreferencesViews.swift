@@ -294,12 +294,24 @@ struct SitePreferencesListView: View {
   /// Selected host ("" = Default).
   @State private var selected: String?
   @State private var revision = 0
+  /// The selected site whose row went away, and where it was in the list.
+  @State private var kept: (host: String, index: Int)?
 
   enum InitialSelection { case firstSite, defaultRow }
 
   private var hosts: [String] {
     _ = revision
     return sites.store.sitePreferences.compactMap(\.host)
+  }
+
+  private var listedHosts: [String] { Self.listedHosts(hosts, kept: kept, selected: selected) }
+
+  /// `hosts`, with the selected site kept in its place once its row went away (also when an edit adds it back, at the end).
+  static func listedHosts(_ hosts: [String], kept: (host: String, index: Int)?, selected: String?) -> [String] {
+    guard let kept, kept.host == selected else { return hosts }
+    var listed = hosts.filter { $0 != kept.host }
+    listed.insert(kept.host, at: min(kept.index, listed.count))
+    return listed
   }
 
   var body: some View {
@@ -314,7 +326,7 @@ struct SitePreferencesListView: View {
         }
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(hosts, id: \.self) { host in rowView(host) }
+            ForEach(listedHosts, id: \.self) { host in rowView(host) }
           }
         }
         .frame(maxHeight: 450)
@@ -344,6 +356,15 @@ struct SitePreferencesListView: View {
     }
     .onAppear {
       if selected == nil { selected = initialSelection == .defaultRow ? "" : hosts.first ?? "" }
+    }
+    // The selected site's row going away (back to the default: Reset, or an edit that matches it again; removed by sync)
+    // keeps it listed, lit, where it was while it's selected: the pane goes on editing that site.
+    .onChange(of: hosts) { old, new in
+      guard let selected, !selected.isEmpty, !new.contains(selected) else { return }
+      if kept?.host != selected, let index = old.firstIndex(of: selected) { kept = (selected, index) }
+    }
+    .onChange(of: selected) { _, selected in
+      if kept?.host != selected { kept = nil }
     }
   }
 
