@@ -34,11 +34,10 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no AI, no password manager, no profiles, no tweaks yet) opens General instead.
+    // A tab this build leaves out (no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
       || (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
-      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -354,7 +353,8 @@ struct PagesAndLinksPreferencesView: View {
         .settingsUnavailable(!routes)
         SettingsPicker("Preferred workspace", subtitle: "Where links without a rule go.",
                        selection: Binding(get: { editor?.openIn ?? .sharedWithMe }, set: { editor?.setOpenIn($0) })) {
-          ForEach(ctx.workspaces.filter { !$0.isSpecial }) { workspace in
+          // Not an incognito workspace, as for link rules (`LinkRulesSection.choices`): every link from other apps would land there.
+          ForEach(ctx.workspaces.filter { !$0.isSpecial && !$0.isPrivate }) { workspace in
             Text(IconText.titleWithIcon(workspace)).tag(PagePreference.OpenInWorkspace.workspace(workspaceId: workspace.id.uuidString))
           }
           if let sharedWithMe = ctx.workspaces.first(where: \.isSpecial) {
