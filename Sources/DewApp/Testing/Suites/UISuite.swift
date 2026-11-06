@@ -983,6 +983,8 @@ final class UISuites: E2ESuiteProvider {
       addWorkspaceProfileTests(s)
       // MARK: Extensions reach every profile's workspaces (UIExtensionProfileTests.swift)
       addExtensionProfileTests(s)
+      // MARK: Installing: the Web Store prompt left unanswered, unpacked folders (UIExtensionInstallTests.swift)
+      addExtensionInstallTests(s)
 
       // MARK: Sidebar bottom: no footer, ⌘ in the top bar, the bottom place; title → Workspace Settings (UISidebarBottomTests.swift)
       addSidebarBottomTests(s)
