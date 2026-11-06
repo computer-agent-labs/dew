@@ -217,6 +217,74 @@ extension UISuites {
       ctx.expect(d.e2eMiniWindow(tabID: tabID) != nil, "the mini-window stays")
     }
 
+    s.test("mini-window: Edit › Find Next, Find Previous and Find… act on the mini-window's page, not the main window's",
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let ids = try await ctx.workspace(d, "Find menu", tree: [("main", []), ("mini", [])])
+      let mainID = try ctx.unwrap(ids["main"], "main page"), miniID = try ctx.unwrap(ids["mini"], "mini page")
+      await d.e2eOpenMiniWindow(tabID: miniID)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: miniID) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: miniID), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      ctx.onCleanup { returnPage(miniID) }
+      try await ctx.clickRow(d, w, mainID)
+      try await ctx.waitUntil("main page shown", timeout: 3) { ctx.isDisplayed(d, w, mainID) }
+      let mainTab = try ctx.unwrap(page(mainID), "main tab"), miniTab = try ctx.unwrap(page(miniID), "mini tab")
+      for tab in [mainTab, miniTab] { tab.liveState.findQuery = "dew"; tab.liveState.isFinding = false }
+      ctx.onCleanup { for tab in [mainTab, miniTab] { tab.liveState.isFinding = false; tab.liveState.findQuery = "" } }
+      mini.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
+      let delegate = try ctx.unwrap(ctx.runner.appDelegate, "app delegate")
+      delegate.findNext(nil)
+      ctx.expect(miniTab.liveState.isFinding, "Find Next finds in the mini-window's page")
+      ctx.expect(!mainTab.liveState.isFinding, "not in the main window's page")
+      miniTab.liveState.isFinding = false
+      delegate.findPrevious(nil)
+      ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Find Previous too")
+      miniTab.liveState.isFinding = false
+      delegate.findInPage(nil)
+      ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Find… too")
+    }
+
+    // Typing in the side page's find bar leaves the window's first responder outside both pages
+    // (`focusedArea` is `.app`), so the menu's items must still follow the focused pane, not `activeTabID`.
+    s.test("find: Edit › Find Next, Find Previous and Find… from the side page's find bar act on the side page",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Find side", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let mainID = try ctx.unwrap(ids["main"], "main page")
+      _ = try await ctx.readyBrowser(d, w, mainID)
+      let mainTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: mainID), "main id")), "main tab")
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      try await ctx.waitUntil("the split screen shows the side page", timeout: 10) {
+        app.rightPanel.showing && d.e2eBrowser(tabID: side.id.uuidString)?.view.window === w
+      }
+      ctx.onCleanup {
+        for tab in [mainTab, side] { tab.liveState.isFinding = false; tab.liveState.findQuery = "" }
+        if app.rightPanel.showing { app.toggleSplitScreen() }
+      }
+      // A click into the side page.
+      workspace.liveState.focusedOn = .secondary
+      ctx.expect(app.focusedTab === side, "the side page is the focused pane")
+      for tab in [mainTab, side] { tab.liveState.findQuery = "dew" }
+      app.startFind(side.id)
+      try await ctx.waitUntil("the side page's find bar has the typing focus", timeout: 3) {
+        w.isKeyWindow && w.firstResponder is NSTextView && app.focusedArea == .app
+      }
+      let delegate = try ctx.unwrap(ctx.runner.appDelegate, "app delegate")
+      delegate.findNext(nil)
+      ctx.expect(side.liveState.isFinding, "Find Next finds in the side page")
+      ctx.expect(!mainTab.liveState.isFinding, "not in the main page")
+      delegate.findPrevious(nil)
+      ctx.expect(!mainTab.liveState.isFinding, "Find Previous doesn't find in the main page")
+      delegate.findInPage(nil)
+      ctx.expect(side.liveState.isFinding && !mainTab.liveState.isFinding, "Find… stays on the side page")
+    }
+
     s.test("mini-window: the first link from another app shows the tip once; × dismisses it",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()

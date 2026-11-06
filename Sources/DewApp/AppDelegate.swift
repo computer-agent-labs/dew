@@ -759,15 +759,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func toggleSplitScreen(_ sender: Any?) {
     appState?.toggleSplitScreen()
   }
+  /// Edit › Find's items act on the key mini-window's page, else the focused pane's (`focusedTab`). Not `activeTabID`:
+  /// while a find bar's field has the typing focus `focusedArea` is `.app`, the main page, even in the side page's bar.
+  /// ⌘G and ⇧⌘G are only the menu's keys.
+  private var findTab: BrowserTab? {
+    guard let app = appState else { return nil }
+    return app.miniWindowTabID.flatMap(app.findTab) ?? app.focusedTab
+  }
   @objc func findInPage(_ sender: Any?) {
-    guard let tab = appState?.focusedTab else { return }
-    if let s = NSPasteboard(name: .find).string(forType: .string), tab.liveState.findQuery.isEmpty { tab.liveState.findQuery = s }
-    tab.liveState.isFinding = true
+    guard let app = appState, let tab = findTab else { return }
+    app.startFind(tab.id)
   }
   @objc func findNext(_ sender: Any?) { find(forward: true) }
   @objc func findPrevious(_ sender: Any?) { find(forward: false) }
   private func find(forward: Bool) {
-    guard let app = appState, let tab = app.focusedTab, !tab.liveState.findQuery.isEmpty else { return }
+    guard let app = appState, let tab = findTab, !tab.liveState.findQuery.isEmpty else { return }
     tab.liveState.isFinding = true
     app.runtime.browser(for: tab)?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
   }
