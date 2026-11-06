@@ -241,22 +241,39 @@ final class PasswordsSystem {
     }
   }
 
+  /// What an import saved, and why the first row that didn't save failed.
+  struct ImportResult: Sendable {
+    var saved = 0
+    var failed = 0
+    var firstFailure: String?
+  }
+
   /// Imports parsed rows off the main actor; returns how many were saved.
-  func importRows(_ rows: [PasswordCSV.Row]) async -> Int {
+  func importRows(_ rows: [PasswordCSV.Row]) async -> Int { await importLogins(rows).saved }
+
+  /// Imports parsed rows off the main actor. Passwords count as imported (no more "From Safari, Chrome…" row) once
+  /// one was saved.
+  func importLogins(_ rows: [PasswordCSV.Row]) async -> ImportResult {
     let store = controller.store
-    let saved = await Task.detached(priority: .userInitiated) { () -> Int in
+    let result = await Task.detached(priority: .userInitiated) { () -> ImportResult in
       // A login saved before keeps its label (a CSV has none).
       let labels = Dictionary(((try? store.credentials()) ?? []).map { ($0.id, $0.label) }) { first, _ in first }
-      var saved = 0
+      var result = ImportResult()
       for row in rows {
         let id = SavedCredential(host: SiteMatching.normalizedHost(row.host) ?? row.host, username: row.username).id
-        if (try? store.upsert(host: row.host, username: row.username, password: row.password, label: labels[id] ?? "")) != nil { saved += 1 }
+        do {
+          try store.upsert(host: row.host, username: row.username, password: row.password, label: labels[id] ?? "")
+          result.saved += 1
+        } catch {
+          result.failed += 1
+          if result.firstFailure == nil { result.firstFailure = String(describing: error) }
+        }
       }
-      return saved
+      return result
     }.value
-    importedPasswords = true
+    if result.saved > 0 { importedPasswords = true }
     controller.storeDidChange()
-    return saved
+    return result
   }
 
   /// "Export passwords…": authenticate, choose a file, write Chrome-format CSV.

@@ -100,6 +100,8 @@ struct ImportPasswordsView: View {
     }
   }
 
+  static func passwordCount(_ count: Int) -> String { "\(count) password\(count == 1 ? "" : "s")" }
+
   private func load(_ url: URL) {
     guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
       flash("Could not read file. Try again?")
@@ -113,16 +115,29 @@ struct ImportPasswordsView: View {
       return
     }
     let rows = parsed.rows
+    guard !rows.isEmpty else {
+      flash("No passwords found in this file")
+      return
+    }
     let env = system.env
     env.modals.present(.sensitiveOperation(SensitiveOperation(
-      title: nil, message: "Importing \(rows.count) credentials to Dew", icon: nil,
+      title: nil, message: "Importing \(Self.passwordCount(rows.count)) to Dew", icon: nil,
       buttons: [ModalButton(title: "Continue?", style: .mainAction) { [system] in
         system.context.showToast(ToastRequest(title: "Importing credentials…", icon: "seal.fill", importance: .critical))
         Task { @MainActor in
-          let saved = await system.importRows(rows)
+          let result = await system.importLogins(rows)
+          guard result.failed == 0 else {
+            // Some didn't save: the file may be the only copy of those, so it stays.
+            env.modals.present(.sensitiveOperation(SensitiveOperation(
+              title: result.saved == 0 ? "Couldn't import passwords" : "Imported \(result.saved) of \(Self.passwordCount(rows.count))",
+              message: result.firstFailure ?? "Keychain error",
+              icon: .symbol("exclamationmark.triangle.fill"),
+              buttons: [ModalButton(title: "OK", style: .mainAction) {}])))
+            return
+          }
           env.modals.present(.sensitiveOperation(SensitiveOperation(
             title: "Successfull import!",
-            message: "Imported \(saved) password\(saved == 1 ? "" : "s").\n\nWould you like to remove this file [\(url.lastPathComponent)]?",
+            message: "Imported \(Self.passwordCount(result.saved)).\n\nWould you like to remove this file [\(url.lastPathComponent)]?",
             icon: .symbol("key.icloud"),
             buttons: [
               ModalButton(title: "Yes, please!", style: .mainAction) { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) },
