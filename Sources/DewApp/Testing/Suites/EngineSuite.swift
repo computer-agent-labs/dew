@@ -905,6 +905,37 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(pre.count >= 4, "pre-dispatch sees every keyDown", "\(pre.count)")
       }
 
+      s.test("keys: a shortcut whose key-up goes elsewhere doesn't eat that letter's next press in the page", requires: web.union([.foreground])) { ctx in
+        let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html"))
+        br.handle.focusContent()
+        try await ctx.click("#text", in: br)
+        _ = try await ctx.js(br.handle, "(() => { window.__keys = []; for (const t of ['keydown', 'keypress', 'keyup']) addEventListener(t, e => __keys.push(t + ':' + e.key + (e.metaKey ? '+meta' : '')), true); return true })()")
+        // The app takes ⌘L before the page (as the address bar's shortcut does) and the keyboard moves away from the page
+        // before the key comes up: its key-up goes to the window, not the page.
+        br.probe.handleKeys = { $0.isPreDispatch && $0.type == .keyDown && $0.characters == "l" && $0.modifiers.contains(.command) }
+        ctx.onCleanup { br.probe.handleKeys = { _ in false } }
+        let l = try ctx.unwrap(E2EInput.Key.character("l"), "key l")
+        if let down = E2EInput.keyEvent(.keyDown, key: l, modifiers: .command, in: br.window) { E2EInput.dispatch(down) }
+        await ctx.sleep(0.2)
+        br.window.makeFirstResponder(nil)
+        if let up = E2EInput.keyEvent(.keyUp, key: l, modifiers: .command, in: br.window) { E2EInput.dispatch(up) }
+        await ctx.sleep(0.2)
+        br.probe.handleKeys = { _ in false }
+        try await ctx.click("#text", in: br)
+        await E2EInput.type("hello", in: br.window)
+        try await ctx.waitForJS(br.handle, "document.getElementById('text').value.length >= 4", timeout: 5)
+        await ctx.sleep(0.3)
+        let value = try await ctx.js(br.handle, "document.getElementById('text').value").string
+        let consumed = br.probe.keyEvents.contains { $0.isPreDispatch && $0.type == .keyDown && $0.characters == "l" && $0.modifiers.contains(.command) }
+        let keys = try await ctx.js(br.handle, "__keys.join(' ')").string ?? ""
+        ctx.log("⌘L taken before the page: \(consumed); the page saw: \(keys)")
+        ctx.expect(consumed, "the app took ⌘L before the page")
+        ctx.expectEqual(value, "hello", "every letter typed reaches the page")
+        let lDown = keys.components(separatedBy: " ").filter { $0 == "keydown:l" }.count
+        let lUp = keys.components(separatedBy: " ").filter { $0 == "keyup:l" }.count
+        ctx.expect(lDown == 2 && lUp == 2, "each l the page gets comes up again (none left held)", "down=\(lDown) up=\(lUp)")
+      }
+
       s.test("visibility: setVisible drives document.visibilityState per browser", requires: web) { ctx in
         let host = E2EBrowserWindow(title: "visibility")
         ctx.env.registerOwnWindow(host.window)
