@@ -290,7 +290,7 @@ extension DewCommands {
     }
     if target.hasPrefix("@") {
       guard let n = Int(target.dropFirst()), n > 0 else { throw Failure("\(target) isn't a ref: refs are @1, @2… from dew snapshot", code: 2) }
-      return try await refPoint(n, page: page, browser: browser)
+      return try usable(await refPoint(n, page: page, browser: browser), target)
     }
     let find = Self.finder(for: target)
     let script = """
@@ -329,7 +329,16 @@ extension DewCommands {
     guard let found = answer, let x = found["x"] as? Double, let y = found["y"] as? Double else {
       throw Failure("nothing on the page matches \(target)")
     }
-    return (x, y, found["name"] as? String ?? target)
+    return try usable((x, y, found["name"] as? String ?? target), target)
+  }
+
+  /// Where the page says something is. A page can say anything (a faked `getBoundingClientRect`), and a number past what an
+  /// `Int` holds traps where the point is printed.
+  private func usable(_ point: (x: Double, y: Double, label: String), _ target: String) throws -> (x: Double, y: Double, label: String) {
+    guard point.x.isFinite, point.y.isFinite, abs(point.x) <= 1e9, abs(point.y) <= 1e9 else {
+      throw Failure("the page puts \(target) where nothing can be clicked (\(point.x), \(point.y))")
+    }
+    return point
   }
 
   /// A JavaScript expression for the element a `text=…` or CSS `target` names.
@@ -797,7 +806,7 @@ extension DewCommands {
         // and a wheel takes it a few of those, more on a busy Mac. The page may refuse to move, so it has a limit; what's
         // already at its end won't move at all.
         position = before
-        let canMove = before.count == 3 && min(max(Double(before[0]) + dy, 0), Double(before[1] - before[2])) != Double(before[0])
+        let canMove = before.count == 3 && min(max(Double(before[0]) + dy, 0), Double(before[1]) - Double(before[2])) != Double(before[0])
         let limit: TimeInterval = !canMove ? 0 : browser.view.window == nil ? 10 : 1
         let started = Date()
         while Date().timeIntervalSince(started) < limit {
