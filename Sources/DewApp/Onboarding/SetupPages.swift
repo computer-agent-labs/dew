@@ -375,7 +375,8 @@ private struct PickAppsColumn: View {
   private var countText: String {
     let picked = system.pickedApps.count
     let left = system.appletPlaces - picked
-    if picked == 0 { return system.appletPlaces == 0 ? "Your applets are full" : "Room for \(system.appletPlaces) apps" }
+    let places = system.appletPlaces
+    if picked == 0 { return places == 0 ? "Your applets are full" : "Room for \(places) app\(places == 1 ? "" : "s")" }
     return left > 0 ? "\(picked) picked · room for \(left) more" : "\(picked) picked · that’s all of them"
   }
 
