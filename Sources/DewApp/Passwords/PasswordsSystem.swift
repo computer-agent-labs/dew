@@ -245,8 +245,13 @@ final class PasswordsSystem {
   func importRows(_ rows: [PasswordCSV.Row]) async -> Int {
     let store = controller.store
     let saved = await Task.detached(priority: .userInitiated) { () -> Int in
+      // A login saved before keeps its label (a CSV has none).
+      let labels = Dictionary(((try? store.credentials()) ?? []).map { ($0.id, $0.label) }) { first, _ in first }
       var saved = 0
-      for row in rows where (try? store.upsert(host: row.host, username: row.username, password: row.password)) != nil { saved += 1 }
+      for row in rows {
+        let id = SavedCredential(host: SiteMatching.normalizedHost(row.host) ?? row.host, username: row.username).id
+        if (try? store.upsert(host: row.host, username: row.username, password: row.password, label: labels[id] ?? "")) != nil { saved += 1 }
+      }
       return saved
     }.value
     importedPasswords = true
