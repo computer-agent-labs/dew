@@ -249,4 +249,68 @@ final class HistoryStoreTests: XCTestCase {
     XCTAssertEqual(count, 0)
   }
 
+  /// Clearing recent history takes those visits out of the page's counts too: it no longer ranks or sorts as visited then.
+  func testClearSinceTakesClearedVisitsOutOfTheItemsCounts() async throws {
+    let (store, _) = try makeStore()
+    let url = URL(string: "https://a.com/page")!
+    let old = Date(timeIntervalSince1970: 1_000_000)
+    let recent = Date(timeIntervalSince1970: 2_000_000)
+    try await store.recordVisit(.init(url: url, title: "Old", visitTime: old))
+    try await store.recordVisit(.init(url: url, title: "Recent", visitTime: recent))
+    try await store.recordVisit(.init(url: url, title: "Recent", visitTime: recent.addingTimeInterval(60)))
+    try await store.clear(since: recent)
+    let item = try await store.item(for: url)
+    XCTAssertEqual(item?.visitCount, 1)
+    XCTAssertEqual(item?.visitCountScore, AddToHistoryUseCase.visitScore)
+    XCTAssertEqual(item?.lastVisitAt, old)
+    let visits = try await store.visits(for: url)
+    XCTAssertEqual(visits.map(\.visitedAt), [old])
+  }
+
+  /// A page from the SigmaOS import is credited 100 a visit, but its visit rows keep SigmaOS's own score (often 0): a
+  /// clear takes 100 off for each visit it deletes, so the page stops ranking as visited then.
+  func testClearTakesTheCreditEachVisitGaveAnImportedPage() async throws {
+    let (store, db) = try makeStore()
+    let url = "https://imported.com/page"
+    let old = Date(timeIntervalSince1970: 1_000_000), recent = Date(timeIntervalSince1970: 2_000_000)
+    try await db.writer.write { db in
+      var item = HistoryItemRecord(id: nil, url: url, title: "I", overriddenTitle: nil, faviconURL: nil, visitCountScore: 300,
+                                   visitCount: 3, lastVisitAt: recent)
+      try item.insert(db)
+      for time in [old, recent, recent.addingTimeInterval(60)] {
+        var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: time, title: "I", score: 0, workspaceId: nil, tabId: nil)
+        try visit.insert(db)
+      }
+    }
+    try await store.clear(since: recent)
+    let item = try await store.item(for: URL(string: url)!)
+    XCTAssertEqual(item?.visitCount, 1)
+    XCTAssertEqual(item?.visitCountScore, AddToHistoryUseCase.visitScore)
+    XCTAssertEqual(item?.lastVisitAt, old)
+  }
+
+  /// Another Mac's clear: the synced visits it covers leave the counts, this Mac's own unsynced visit stays counted.
+  func testSyncedClearTakesClearedVisitsOutOfTheItemsCounts() async throws {
+    let (store, _) = try makeStore()
+    let url = URL(string: "https://a.com/page")!
+    let synced = Date(timeIntervalSince1970: 1_000_000)
+    let own = Date(timeIntervalSince1970: 2_000_000)
+    try await store.insertSyncedVisits([.init(uuid: UUID().uuidString, url: url.absoluteString, title: "T", time: synced)])
+    try await store.recordVisit(.init(url: url, title: "T", visitTime: own))
+    try await store.clearSyncedVisits(from: Date(timeIntervalSince1970: 0), until: synced.addingTimeInterval(1))
+    let item = try await store.item(for: url)
+    XCTAssertEqual(item?.visitCount, 1)
+    XCTAssertEqual(item?.visitCountScore, AddToHistoryUseCase.visitScore)
+    XCTAssertEqual(item?.lastVisitAt, own)
+  }
+
+  /// A page with no visit left after a ranged clear goes, as before (untagged).
+  func testClearSinceRemovesItemsWithNoVisitLeft() async throws {
+    let (store, _) = try makeStore()
+    let url = URL(string: "https://b.com")!
+    try await store.recordVisit(.init(url: url, title: "B", visitTime: Date(timeIntervalSince1970: 2_000_000)))
+    try await store.clear(since: Date(timeIntervalSince1970: 1_000_000))
+    let item = try await store.item(for: url)
+    XCTAssertNil(item)
+  }
 }

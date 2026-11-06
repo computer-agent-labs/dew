@@ -139,7 +139,7 @@ public actor HistoryStore {
   public func clear(since: Date? = nil) throws {
     try database.writer.write { db in
       if let since {
-        try db.execute(sql: "DELETE FROM historyVisit WHERE visitedAt >= ?", arguments: [since])
+        try Self.deleteVisits(db, where: "visitedAt >= ?", arguments: [since])
       } else {
         try db.execute(sql: "DELETE FROM historyVisit")
       }
@@ -291,11 +291,30 @@ public actor HistoryStore {
   /// Visits this Mac hasn't synced yet stay: the clear was of what the account had then.
   public func clearSyncedVisits(from: Date, until: Date) throws {
     try database.writer.write { db in
-      try db.execute(sql: "DELETE FROM historyVisit WHERE synced = 1 AND visitedAt >= ? AND visitedAt <= ?", arguments: [from, until])
-      try db.execute(sql: """
-        DELETE FROM historyItem WHERE id NOT IN (SELECT itemId FROM historyItemTag)
-          AND id NOT IN (SELECT itemId FROM historyVisit)
-        """)
+      try Self.deleteVisits(db, where: "synced = 1 AND visitedAt >= ? AND visitedAt <= ?", arguments: [from, until])
+      try db.execute(sql: "DELETE FROM historyItem WHERE id NOT IN (SELECT itemId FROM historyVisit) AND \(Self.keepsUnmovedTags)")
+    }
+  }
+
+  /// Deletes the visits `condition` picks, and takes them out of their items' counts: an item that keeps other visits
+  /// has the deleted ones' count taken off, and the score each of them gave it (`AddToHistoryUseCase.visitScore`, as every
+  /// writer credits a visit, a SigmaOS import's included, whatever score its visit row kept), and its last visit is its
+  /// latest one left. Otherwise a page whose
+  /// visits were cleared would still rank as often and recently visited (the command bar, recent history). An item left
+  /// without visits keeps its counts until it's deleted with them.
+  static func deleteVisits(_ db: Database, where condition: String, arguments: StatementArguments) throws {
+    let removed = try Row.fetchAll(db, sql: """
+      SELECT itemId, COUNT(*) AS n FROM historyVisit WHERE \(condition) GROUP BY itemId
+      """, arguments: arguments)
+    try db.execute(sql: "DELETE FROM historyVisit WHERE \(condition)", arguments: arguments)
+    let update = try db.makeStatement(sql: """
+      UPDATE historyItem SET visitCount = MAX(0, visitCount - ?), visitCountScore = MAX(0, visitCountScore - ?),
+        lastVisitAt = (SELECT MAX(visitedAt) FROM historyVisit WHERE itemId = historyItem.id)
+      WHERE id = ? AND EXISTS (SELECT 1 FROM historyVisit WHERE itemId = historyItem.id)
+      """)
+    for row in removed {
+      let itemID: Int64 = row["itemId"], count: Int = row["n"]
+      try update.execute(arguments: [count, Double(count) * AddToHistoryUseCase.visitScore, itemID])
     }
   }
 
