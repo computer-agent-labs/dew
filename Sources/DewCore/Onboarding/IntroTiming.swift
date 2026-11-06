@@ -13,7 +13,7 @@ import Foundation
 public struct IntroTiming: Sendable, Equatable {
   /// The picked timing (the mock's FINAL.json).
   public static let chosen = #"""
-  {"signStart": 6.0, "name": 0.3, "wordDelay": 0.08, "wordDur": 0.4, "wordMask": 0, "type": 1.0, "perChar": 0.05, "charFade": 0.16, "linePause": 0.1, "spark": 2.56, "sparkStep": 0.05, "sparkDur": 0.14, "sparkFromScale": 0.5, "sparkBack": 0.9, "sparkOpacityDur": 0.06, "glassStart": 8.22, "glassDur": 0.85, "glassCurve": 2, "rippleFadeStart": -1, "glassSweep": 0.15, "glassSweepDark": 0.1, "sweepStart": 8.2, "sweepDur": 0.8, "sweepLinear": 1, "inkStartT": -1, "inkFrom": 0.12, "inkTo": 0.38, "sunGlow": 0.35, "sunGlowEnd": 9.12, "sunGlowDark": 0.08, "sunGlowEndDark": 8.92, "nameScale": 2.0, "nameY": 196, "move": 3.0, "moveDur": 0.85, "moveCurve": 1, "window": 3.8, "windowDur": 0.5, "windowOpacityDur": 0.3, "windowBlur": 4, "windowBlurDur": 0.28, "windowDx": 20, "windowScale": 0.98, "rail": 3.83, "applets": 3.83, "title": 3.83, "rowStart": 3.83, "rowStep": 0.025, "page": 3.9, "pageDur": 0.35, "pageBlur": 4, "buttons": 3.68, "buttonStep": 0.06, "buttonDur": 0.32, "buttonOpacityDur": 0.24, "footer": 3.92, "footerDur": 0.26, "lights": 3.7, "end": 6.6, "buttonBlur": 2, "buttonBlurDur": 0.2, "buttonRise": 6, "glassBlurLeadDark": 0.35, "nameX": 465, "inkWipeStart": 8.4, "inkWipeStagger": 0.018, "inkWipeDur": 0.06, "darkTintDur": 0.8, "sunGlowStart": 8.62, "inkWipeLineStep": 0.03, "darkTintCurve": 1, "inkWipeCurve": 1, "inkShadowOpacity": 0.28}
+  {"signStart": 6.0, "name": 0.3, "wordDelay": 0.08, "wordDur": 0.4, "wordMask": 0, "type": 1.3, "perChar": 0.05, "charFade": 0.16, "linePause": 0.1, "spark": 2.2, "sparkStep": 0.05, "sparkDur": 0.14, "sparkFromScale": 0.5, "sparkBack": 0.9, "sparkOpacityDur": 0.06, "glassStart": 8.22, "glassDur": 0.85, "glassCurve": 2, "rippleFadeStart": -1, "glassSweep": 0.15, "glassSweepDark": 0.1, "sweepStart": 8.2, "sweepDur": 0.8, "sweepLinear": 1, "inkStartT": -1, "inkFrom": 0.12, "inkTo": 0.38, "sunGlow": 0.35, "sunGlowEnd": 9.12, "sunGlowDark": 0.08, "sunGlowEndDark": 8.92, "nameScale": 2.0, "nameY": 196, "move": 3.0, "moveDur": 0.85, "moveCurve": 1, "window": 3.8, "windowDur": 0.5, "windowOpacityDur": 0.3, "windowBlur": 4, "windowBlurDur": 0.28, "windowDx": 20, "windowScale": 0.98, "rail": 3.83, "applets": 3.83, "title": 3.83, "rowStart": 3.83, "rowStep": 0.025, "page": 3.9, "pageDur": 0.35, "pageBlur": 4, "buttons": 3.68, "buttonStep": 0.06, "buttonDur": 0.32, "buttonOpacityDur": 0.24, "footer": 3.92, "footerDur": 0.26, "lights": 3.7, "end": 6.6, "buttonBlur": 2, "buttonBlurDur": 0.2, "buttonRise": 6, "glassBlurLeadDark": 0.35, "nameX": 465, "inkWipeStart": 8.4, "inkWipeStagger": 0.018, "inkWipeDur": 0.06, "darkTintDur": 0.8, "sunGlowStart": 8.62, "inkWipeLineStep": 0.03, "darkTintCurve": 1, "inkWipeCurve": 1, "inkShadowOpacity": 0.28, "holdAt": 7.6, "welcome": 2.5, "nameByRing": 1, "sunGlowX": 0.06, "sunGlowY": -0.12, "dewType": 0.3, "dewPerChar": 0.09, "lift": 0.8, "liftDur": 0.6}
   """#
 
   public static let current: IntroTiming = {
@@ -74,9 +74,29 @@ public struct IntroTiming: Sendable, Equatable {
   public var sunGlowEnd = 9.55
   public var sunGlowDark = -1.0
   public var sunGlowEndDark = -1.0
+  /// Where that glow is centred, in the card's size (0,0 its top left): low in the middle for the sunrise, the top left
+  /// for the window's light.
+  public var sunGlowX = 0.5
+  public var sunGlowY = 1.15
+
+  /// The welcome waits here: the light stays on the wall, the glass gold, the name and "welcome home"
+  /// finish writing and a Get started button comes in; the rest (the light fading, the card's glass, the glide and the
+  /// build) plays from here only once it's pressed (`FirstLaunchIntroClock.resume`). Negative: no wait.
+  public var holdAt = -1.0
 
   // MARK: The sign-in's clock
 
+  /// The mark and the name come in where the ring wiping the glass's dew has passed, instead of spinning and wiping in
+  /// on their own (`name`…`wordMask`).
+  public var nameByRing = 0.0
+  /// The mark alone at the glass's middle, where the drop lands: the ring wiping the dew shows it, then
+  /// "Dew" types in beside it a letter at a time from `dewType` (`dewPerChar` apart, each over `charFade`; the pair stays
+  /// centred as it grows), and from `lift` the pair rises over `liftDur` to its place above the line, which types in
+  /// after it (`type`). Negative `dewType`: the mark and the name come in together where the line's left edge is.
+  public var dewType = -1.0
+  public var dewPerChar = 0.09
+  public var lift = 0.8
+  public var liftDur = 0.6
   /// The mark spins in, then the name: its delay after the mark, how long, and a wipe (1) or a blur-and-fade (0).
   public var name = 0.5
   public var wordDelay = 0.3
@@ -138,6 +158,11 @@ public struct IntroTiming: Sendable, Equatable {
   public var page = 4.25
   public var pageDur = 0.65
   public var pageBlur = 10.0
+  /// The welcome's Get started button comes in (on the writing's clock, as the words: `IntroFrame.writeTime`), for
+  /// how long, and how fast it goes once pressed.
+  public var welcome = 2.95
+  public var welcomeDur = 0.5
+  public var welcomeOut = 0.25
   /// The mock's last frame.
   public var end = 6.75
 
@@ -182,7 +207,8 @@ public struct IntroTiming: Sendable, Equatable {
       "windowOpacityDur": \.windowOpacityDur, "windowBlur": \.windowBlur, "windowBlurDur": \.windowBlurDur,
       "windowDx": \.windowDx, "windowScale": \.windowScale, "rail": \.rail, "applets": \.applets, "title": \.title,
       "rowStart": \.rowStart, "rowStep": \.rowStep, "page": \.page, "pageDur": \.pageDur, "pageBlur": \.pageBlur,
-      "end": \.end,
+      "end": \.end, "holdAt": \.holdAt, "nameByRing": \.nameByRing, "sunGlowX": \.sunGlowX, "sunGlowY": \.sunGlowY, "welcome": \.welcome, "welcomeDur": \.welcomeDur, "welcomeOut": \.welcomeOut,
+      "dewType": \.dewType, "dewPerChar": \.dewPerChar, "lift": \.lift, "liftDur": \.liftDur,
     ]
   }
 }

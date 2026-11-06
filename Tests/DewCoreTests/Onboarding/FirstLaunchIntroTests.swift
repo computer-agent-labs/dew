@@ -29,6 +29,15 @@ final class FirstLaunchIntroTests: XCTestCase {
     // Not in FINAL: the mock's defaults.
     XCTAssertEqual(timing.titleScale, 1.12)
     XCTAssertEqual(timing.titleY, 312)
+    // The welcome waits with the light on the wall.
+    XCTAssertEqual(timing.holdAt, 7.6)
+    XCTAssertEqual(timing.welcome, 2.5)
+    // The ring wiping the dew shows the mark at the glass's middle; "Dew" types in beside it as the ring is done (6.3 s),
+    // the pair rises, then the line types in under it.
+    XCTAssertEqual(timing.nameByRing, 1)
+    XCTAssertEqual(timing.dewType + timing.signStart, 6.3, accuracy: 1e-9)
+    XCTAssertGreaterThanOrEqual(timing.lift, timing.dewType + 2 * timing.dewPerChar + timing.charFade, "Dew is typed before it rises")
+    XCTAssertGreaterThan(timing.type, timing.lift, "the line comes once the pair is rising")
   }
 
   func testEveryNameInTheJSONIsKnown() throws {
@@ -226,6 +235,8 @@ final class FirstLaunchIntroTests: XCTestCase {
   // MARK: The clock
 
   func testClockFollowsTheGlass() {
+    var timing = timing
+    timing.holdAt = -1
     let clock = FirstLaunchIntroClock(timing: timing)
     let first = clock.frame(rippleTime: 0)
     XCTAssertEqual(first.glass, 0)
@@ -242,6 +253,54 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertFalse(glassIn.showsRipple, "the glass goes once its sheet has left")
     XCTAssertFalse(clock.frame(rippleTime: timing.signStart + clock.settledAt - 0.01).isFinished)
     XCTAssertEqual(clock.frame(rippleTime: timing.signStart + clock.settledAt + 0.001), .settled)
+  }
+
+  func testDewTypesBesideTheMarkThenRises() {
+    let t0 = timing.dewType
+    XCTAssertEqual(timing.dewTyped(at: t0 - 0.01), 0, "the mark alone")
+    XCTAssertEqual(timing.dewLetterOpacity(at: t0 - 0.01, index: 0), 0)
+    XCTAssertEqual(timing.dewLetterOpacity(at: t0 + timing.dewPerChar, index: 2), 0, "a letter at a time")
+    XCTAssertEqual(timing.dewLetterOpacity(at: t0 + 2 * timing.dewPerChar + timing.charFade, index: 2), 1, accuracy: 1e-9)
+    XCTAssertEqual(timing.dewTyped(at: t0 + 2 * timing.dewPerChar + timing.charFade), 1, accuracy: 1e-9)
+    XCTAssertEqual(timing.dewLift(at: timing.lift), 0)
+    XCTAssertEqual(timing.dewLift(at: timing.lift + timing.liftDur), 1, accuracy: 1e-9)
+    var off = timing
+    off.dewType = -1
+    XCTAssertEqual(off.dewTyped(at: 0), 1)
+    XCTAssertEqual(off.dewLetterOpacity(at: 0, index: 1), 1)
+    XCTAssertEqual(off.dewLift(at: 0), 1)
+  }
+
+  func testTheWelcomeWaitsForGetStarted() {
+    var clock = FirstLaunchIntroClock(timing: timing)
+    let hold = timing.holdAt
+    // Before the wait, one clock.
+    let before = clock.frame(rippleTime: hold - 0.5)
+    XCTAssertEqual(before.rippleTime, hold - 0.5, accuracy: 1e-9)
+    XCTAssertEqual(before.writeTime, before.signTime, accuracy: 1e-9)
+    XCTAssertFalse(before.holding)
+    // Then the story stops, the writing runs on, and the button comes in once the words are written.
+    XCTAssertFalse(clock.resume(at: timing.signStart + timing.welcome - 0.05), "no button yet")
+    let waiting = clock.frame(rippleTime: 30)
+    XCTAssertTrue(waiting.holding)
+    XCTAssertEqual(waiting.rippleTime, hold)
+    XCTAssertEqual(waiting.writeTime, 30 - timing.signStart, accuracy: 1e-9)
+    XCTAssertEqual(waiting.welcome, 1)
+    XCTAssertEqual(waiting.glass, 0, "the card's glass waits too")
+    XCTAssertEqual(waiting.sheet, 1)
+    XCTAssertFalse(waiting.isFinished)
+    let writtenBy = timing.spark + 2 * timing.sparkStep + timing.sparkDur + timing.signStart
+    XCTAssertLessThanOrEqual(writtenBy, timing.signStart + timing.welcome, "the words are written before the button comes")
+    XCTAssertLessThan(hold, timing.glassStart, "the wait comes before anything of the ending")
+    // Pressed: the story runs on from the wait, the button goes.
+    XCTAssertTrue(clock.resume(at: 30))
+    XCTAssertFalse(clock.resume(at: 31), "once")
+    let after = clock.frame(rippleTime: 31)
+    XCTAssertFalse(after.holding)
+    XCTAssertEqual(after.rippleTime, hold + 1, accuracy: 1e-9)
+    XCTAssertEqual(after.welcome, 0)
+    XCTAssertEqual(clock.frame(rippleTime: 30 + timing.glassStart + timing.glassDur - hold).glass, 1, accuracy: 1e-9)
+    XCTAssertEqual(clock.frame(rippleTime: 30 + timing.signStart + clock.settledAt - hold + 0.01), .settled)
   }
 
   func testSkipGoesStraightToTheEnd() {

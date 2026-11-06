@@ -102,7 +102,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
     window.makeKeyAndOrderFront(nil)
-    if signInCard == nil, fullScreen ?? app.defaults.bool(forKey: Self.fullScreenKey), !window.styleMask.contains(.fullScreen) {
+    restoreFullScreen(fullScreen)
+  }
+
+  /// Full screen when `fullScreen` (nil: as the active window was), not on the sign-in card. Entering it moves to a Space
+  /// of its own.
+  func restoreFullScreen(_ fullScreen: Bool? = nil) {
+    if let window, signInCard == nil, fullScreen ?? app.defaults.bool(forKey: Self.fullScreenKey),
+       !window.styleMask.contains(.fullScreen) {
       window.toggleFullScreen(nil)
     }
   }

@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   var quickSearchHotKey: QuickSearchHotKey?
   /// Held while the first-launch glass intro plays.
   var glassIntro: GlassIntro?
+  /// Ends the glass intro on a Space switch, while it plays.
+  private var glassIntroSpaceChange: NSObjectProtocol?
   let quickSearch = QuickSearchPanel()
   /// The sign-in card's first-launch intro, while it plays.
   var signInIntro: SignInIntro?
@@ -132,15 +134,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
       services.windows.restoreSavedWindows()
+      // The glass shows the window as it ends; after a Space switch or a quit, where the person is, without taking the focus
+      // (`IntroStage.mayActivate`). Its full screen waits for the desk to be back: entering it is a Space change, which
+      // would end the desk's return.
+      // Read now: the window becoming the active one again rewrites it with its own (still windowed) state.
+      let wantsFullScreen = app.defaults.bool(forKey: MainWindowController.fullScreenKey)
       if playsGlassIntro, let window = controller.window,
-         let intro = GlassIntro(over: window, reveal: { [weak controller] in controller?.showAndRestoreFullScreen() },
+         let intro = GlassIntro(over: window, reveal: { [weak controller] in
+                                  guard IntroStage.mayActivate else { return controller?.window?.orderFront(nil) ?? () }
+                                  controller?.showAndRestoreFullScreen(false)
+                                },
                                 // Played to the end, the window shown under it: only then is it the profile's one intro.
                                 done: { [weak self] in
                                   if self?.glassIntro?.playedThrough == true { introStore.markPlayed() }
                                   self?.glassIntro = nil
+                                  if let observer = self?.glassIntroSpaceChange {
+                                    NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                                  }
+                                  self?.glassIntroSpaceChange = nil
+                                  // Show Desktop's exit gives the focus back to the app in front before: the window
+                                  // takes it again once the others are back (not from a macOS prompt still up).
+                                  IntroStage.slideBack { [weak controller] in
+                                    guard let controller, let window = controller.window, window.isVisible,
+                                          window.isOnActiveSpace, !AppActivation.suppressedAtLaunch,
+                                          IntroStage.mayActivate else { return }
+                                    if !IntroStage.promptShowing {
+                                      AppActivation.activate(ignoringOtherApps: true)
+                                      window.makeKeyAndOrderFront(nil)
+                                    }
+                                    controller.restoreFullScreen(wantsFullScreen)
+                                  }
                                 }) {
         glassIntro = intro
-        intro.play()
+        // A Space switch ends it, as it does the sign-in card's: the glass would follow onto the new Space.
+        glassIntroSpaceChange = NSWorkspace.shared.notificationCenter.addObserver(
+          forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak intro] _ in
+          MainActor.assumeIsolated {
+            IntroStage.spaceChanged()
+            intro?.skip()
+          }
+        }
+        // Not before macOS's own prompts are answered (the first open of a downloaded app asks); if one stays up, the window
+        // shows under it and the intro plays at the next launch. The other windows slide aside as it starts (`IntroStage`).
+        intro.onAside = { [weak controller] in IntroStage.slideAside(keeping: controller?.window.map { [$0] } ?? []) }
+        IntroStage.afterSystemPrompts { [weak intro] answered in answered ? intro?.play() : intro?.skip(fading: 0) }
       } else {
         // Signed out, the sign-in card's intro instead: the card builds on the glass (`SignInIntro`). Only at launch: a
         // Log out later shows the card without it.
@@ -563,6 +600,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if engineShutDown { return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
+    // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
+    IntroStage.quitting = true
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
@@ -574,9 +613,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       _exit(70)
     }
     let engine = self.engine
+    // Before the watchdog, with time left to quit.
+    let restoreDeadline = CACurrentMediaTime() + Self.quitDeadline - 2
     Task { @MainActor [weak self] in
+      async let restored: Void = IntroStage.restoreForQuit(until: restoreDeadline)
       await engine.shutdown()
       Self.quitLog.notice("quit: engine shut down")
+      await restored
       self?.engineShutDown = true
       NSApp.terminate(nil)
     }

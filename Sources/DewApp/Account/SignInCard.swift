@@ -26,6 +26,8 @@ extension EnvironmentValues {
   @Entry var signInReveal = SignInCardReveal.shown
   /// The line's place in the card ("welcome home", unmoved): the name lines up with it on the ripple's glass.
   @Entry var signInIntroTitleFrame = CGRect.zero
+  /// The intro playing on the card, if one is: its Get started (`SignInWelcomeButton`).
+  @Entry var signInIntroModel: SignInIntroModel?
 }
 
 /// The line's place in the card, up to the card for the name (`signInIntroTitleFrame`).
@@ -84,6 +86,7 @@ private struct SignInIntroGlide: ViewModifier {
   let word: SignInIntroWord
   @Environment(\.signInReveal) private var reveal
   @Environment(\.signInIntroTitleFrame) private var titleFrame
+  @Environment(\.signInIntroModel) private var model
   /// Its place in the card, unmoved (read outside the move).
   @State private var frame = CGRect.zero
 
@@ -91,20 +94,77 @@ private struct SignInIntroGlide: ViewModifier {
     let timing = IntroTiming.current
     let m = reveal.isComplete ? 1 : timing.glide(at: reveal.frame.signTime)
     let middle = Metrics.signInWindowSize.width / 2
-    // The name's left edge on the line's (the mark over "welcome"), whatever the wordmark's length; `nameX` until the line
-    // has a place.
+    // The name's left edge on the line's (the mark over "welcome", the line on one row on the glass), whatever the
+    // wordmark's length; `nameX` until the line has a place.
+    let lineWidth = titleFrame.width + SignInWelcomeTitle.oneRowExtra()
     let nameX = titleFrame == .zero ? timing.nameX
-      : middle - titleFrame.width * timing.titleScale / 2 + frame.width * timing.nameScale / 2
+      : middle - lineWidth * timing.titleScale / 2 + frame.width * timing.nameScale / 2
     let scale = word == .name ? timing.nameScale : timing.titleScale
     // `nameY` was tuned for a 22 pt logo: a taller one rises by its extra height, so its bottom keeps its gap to the line.
     let nameY = timing.nameY - max(0, frame.height - 22) * scale / 2
-    let to = word == .name ? CGPoint(x: nameX, y: nameY) : CGPoint(x: middle, y: timing.titleY)
-    content
-      .scaleEffect(scale + (1 - scale) * m)
+    let to = word == .title ? CGPoint(x: middle, y: timing.titleY)
+      : timing.dewType >= 0 ? dewPlace(timing, middle: middle, nameY: nameY, scale: scale)
+      : CGPoint(x: nameX, y: nameY)
+    let k = scale + (1 - scale) * m
+    let center = CGPoint(x: frame.midX + (to.x - frame.midX) * (1 - m), y: frame.midY + (to.y - frame.midY) * (1 - m))
+    ringRevealed(content, center: center, scale: k)
+      .scaleEffect(k)
       .offset(x: (to.x - frame.midX) * (1 - m), y: (to.y - frame.midY) * (1 - m))
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(SignInCardMetrics.space)) } action: { frame = $0 }
       .preference(key: SignInIntroTitleFrameKey.self, value: word == .title ? frame : .zero)
   }
+
+  /// The mark and "Dew" on the glass (`IntroTiming.dewType`): the mark alone at the glass's middle, the pair kept centred
+  /// as "Dew" types in beside it, then rising to its place above the line, centred too.
+  private func dewPlace(_ timing: IntroTiming, middle: CGFloat, nameY: CGFloat, scale: CGFloat) -> CGPoint {
+    let t = reveal.frame.writeTime
+    // What isn't typed yet, right of the mark: the pair shifts right by half of it, so what shows is centred.
+    let untyped = max(0, frame.width - SignInLogo.cardTile) * (1 - timing.dewTyped(at: t))
+    let glassMiddle = Metrics.signInWindowSize.height / 2
+    return CGPoint(x: middle + untyped / 2 * scale, y: glassMiddle + (nameY - glassMiddle) * timing.dewLift(at: t))
+  }
+
+  /// The name in where the ring wiping the glass's dew has passed (`IntroTiming.nameByRing`): a disc from the card's
+  /// middle as wide as the ring, soft-edged as its wipe, in the name's own space (drawn at `center`, `scale` times its
+  /// size).
+  /// The name masked by the ring (the line isn't: a mask would cut it where its one row reaches past its frame).
+  @ViewBuilder private func ringRevealed(_ content: Content, center: CGPoint, scale: CGFloat) -> some View {
+    if word == .name {
+      content.mask { ringMask(center: center, scale: scale) }
+    } else {
+      content
+    }
+  }
+
+  /// Reaching past the name's frame (by `Self.maskRoom`), so its shadows aren't cut.
+  @ViewBuilder private func ringMask(center: CGPoint, scale: CGFloat) -> some View {
+    let room = Self.maskRoom
+    if reveal.isComplete || IntroTiming.current.nameByRing <= 0 || frame.width <= 0 {
+      Color.black.padding(-room)
+    } else if let ring = model?.ring {
+      let card = Metrics.signInWindowSize
+      let r = ring.speed * (reveal.frame.rippleTime - ring.start) / scale, soft = ring.soft / scale
+      // The card's middle in the name's space.
+      let c = CGPoint(x: frame.width / 2 + (card.width / 2 - center.x) / scale,
+                      y: frame.height / 2 + (card.height / 2 - center.y) / scale)
+      let far = [CGPoint(x: 0, y: 0), CGPoint(x: frame.width, y: 0), CGPoint(x: 0, y: frame.height),
+                 CGPoint(x: frame.width, y: frame.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max()!
+      if r <= 0 {
+        Color.clear
+      } else if r - soft >= far + room {
+        Color.black.padding(-room)
+      } else {
+        RadialGradient(stops: [.init(color: .black, location: max(0, (r - soft) / r)), .init(color: .clear, location: 1)],
+                       center: UnitPoint(x: (c.x + room) / (frame.width + 2 * room), y: (c.y + room) / (frame.height + 2 * room)),
+                       startRadius: 0, endRadius: r)
+          .padding(-room)
+      }
+    } else {
+      Color.black.padding(-room)
+    }
+  }
+
+  private static let maskRoom: CGFloat = 16
 }
 
 /// The card's left column, and its coordinate space (the card's: the window's).
@@ -135,6 +195,7 @@ struct SignInCard<Middle: View, Slot: View>: View {
   @ViewBuilder let middle: Middle
   @ViewBuilder let slot: Slot
   @State private var titleFrame = CGRect.zero
+  @Environment(\.signInReveal) private var reveal
 
   var body: some View {
     HStack(spacing: 0) {
@@ -158,6 +219,62 @@ struct SignInCard<Middle: View, Slot: View>: View {
     .background { SignInIntroGlass(cornerRadius: cornerRadius) }
     // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    // In the intro only its Get started takes a click (the rest is still out of sight).
+    .allowsHitTesting(reveal.isComplete)
+    .overlay { SignInWelcomeButton() }
+  }
+}
+
+/// The welcome's Get started (2026-11-03): under "welcome home" on the intro's glass, while the light waits on
+/// the wall; pressed (or Return), the intro plays on to the sign-in (`SignInIntro.resume`). Paper on the gold glass, as
+/// the card's own buttons' paper and ink.
+struct SignInWelcomeButton: View {
+  /// Its middle, in card points: under the line on the glass.
+  static let centerY: CGFloat = 378
+  static let size = CGSize(width: 200, height: 40)
+  @Environment(\.signInReveal) private var reveal
+  @Environment(\.signInIntroModel) private var model
+  @State private var hovering = false
+
+  var body: some View {
+    let shown = reveal.isComplete ? 0 : reveal.frame.welcome
+    if shown > 0.001 {
+      Button { model?.resume?() } label: {
+        HStack(spacing: 7) {
+          Text("Get started")
+          // Leans on towards the sign-in under the pointer.
+          Image(systemName: "arrow.right").font(.system(size: 12, weight: .semibold)).offset(x: hovering ? 2 : 0)
+        }
+      }
+      .buttonStyle(Style(hovering: hovering))
+      .onHover { hovering = $0 }
+      .opacity(shown)
+      .offset(y: 8 * (1 - shown))
+      .blur(radius: reveal.frame.holding ? 3 * (1 - shown) : 0)
+      .allowsHitTesting(reveal.frame.holding)
+      .position(x: Metrics.signInWindowSize.width / 2, y: Self.centerY)
+      .e2eFrame("signin.getStarted")
+    }
+  }
+
+  private struct Style: ButtonStyle {
+    let hovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+      let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+      return configuration.label
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(Color(red: 0.24, green: 0.15, blue: 0.08))
+        .frame(width: SignInWelcomeButton.size.width, height: SignInWelcomeButton.size.height)
+        .background {
+          shape.fill(Color.white.opacity(hovering ? 1 : 0.9))
+            .shadow(color: Color(red: 0.3, green: 0.15, blue: 0.02).opacity(0.25), radius: 10, y: 4)
+        }
+        .contentShape(shape)
+        .opacity(configuration.isPressed ? 0.85 : 1)
+        .scaleEffect(configuration.isPressed ? 0.985 : 1)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
   }
 }
 
@@ -237,7 +354,7 @@ struct SignInIntroGlass: View {
           let colors = glow.dark
             ? [Color(red: 1, green: 0.56, blue: 0.37), Color(red: 1, green: 0.56, blue: 0.37).opacity(0.3), .clear]
             : [Color(red: 1, green: 0.62, blue: 0.3), Color(red: 1, green: 0.45, blue: 0.4).opacity(0.5), .clear]
-          RadialGradient(colors: colors, center: UnitPoint(x: 0.5, y: 1.15), startRadius: 0, endRadius: 520)
+          RadialGradient(colors: colors, center: UnitPoint(x: timing.sunGlowX, y: timing.sunGlowY), startRadius: 0, endRadius: 520)
             .opacity(glow.strength)
             .blendMode(glow.dark ? .plusLighter : .normal)
             .clipShape(shape)
@@ -253,7 +370,9 @@ struct SignInIntroGlass: View {
 /// glass, so a hairline and a soft shadow hold its edge. In the intro the mark spins and springs in, then the name comes
 /// in beside it, written in the intro's ink.
 struct SignInLogo: View {
-  var tile: CGFloat = 42
+  /// The card's tile.
+  static let cardTile: CGFloat = 42
+  var tile: CGFloat = Self.cardTile
   var nameSize: CGFloat = 25
   var spacing: CGFloat = 9
   @Environment(\.signInReveal) private var reveal
@@ -266,9 +385,11 @@ struct SignInLogo: View {
         name(Text(verbatim: "Dew").foregroundStyle(.primary))
       } else {
         let timing = IntroTiming.current
-        let t = reveal.frame.signTime
-        let mark = timing.mark(at: t)
-        let word = timing.word(at: t)
+        let t = reveal.frame.writeTime
+        // Brought in by the ring wiping the dew instead (`SignInIntroGlide`): in place from the start.
+        let byRing = timing.nameByRing > 0
+        let mark = byRing ? (rotation: 0, scale: 1, opacity: 1) : timing.mark(at: t)
+        let word = byRing ? (opacity: 1, dx: 0, blur: 0, mask: nil) : timing.word(at: t)
         self.mark
           .rotationEffect(.degrees(mark.rotation))
           .scaleEffect(mark.scale)
@@ -300,7 +421,9 @@ struct SignInLogo: View {
     var text = AttributedString()
     for (i, letter) in "Dew".enumerated() {
       var glyph = AttributedString(String(letter))
-      glyph.foregroundColor = SignInIntroInk.glyph(1 + i, reveal.frame, dark: colorScheme == .dark) ?? .primary
+      let ink = SignInIntroInk.glyph(1 + i, reveal.frame, dark: colorScheme == .dark) ?? .primary
+      // Typed in beside the mark once the ring has shown it (`IntroTiming.dewType`).
+      glyph.foregroundColor = ink.opacity(IntroTiming.current.dewLetterOpacity(at: reveal.frame.writeTime, index: i))
       text += glyph
     }
     return text
@@ -348,19 +471,71 @@ enum SignInIntroInk {
 
 /// "welcome home", on two lines, with the brand's three-stroke spark at its top right. In the intro it types itself in,
 /// a letter at a time in the intro's ink, laid out as at rest from the first letter so nothing shifts; then the strokes
-/// pop.
+/// pop. On the intro's glass it's one row ("Dew", then "welcome home" on one line, then Get started), "home" beside
+/// "welcome", centred where the two lines are; it drops to its own line as the words glide into place.
 struct SignInWelcomeTitle: View {
   var size: CGFloat = 50
   @Environment(\.signInReveal) private var reveal
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
+    // 1 on the glass (one row), 0 in place (two lines).
+    let row = reveal.isComplete ? 0 : 1 - IntroTiming.current.glide(at: reveal.frame.signTime)
     lettering
       .font(DewFont.display(size, weight: .bold))
       .lineSpacing(-size * 0.18)
       .fixedSize()
-      .overlay(alignment: .topTrailing) { SignInSpark(size: size) }
+      .textRenderer(OneRow(row: row, space: Self.spaceWidth(size)))
+      .overlay(alignment: .topTrailing) { SignInSpark(size: size).offset(x: Self.oneRowExtra(size) / 2 * row) }
       .accessibilityLabel(Text(verbatim: "welcome home"))
+  }
+
+  /// How far "home" still has to go at `row` (1 on one row, 0 in place), down and across (each 1 → 0): one arc, falling
+  /// away from "welcome" first and swinging under it as it lands, so it never runs over it and never turns a corner.
+  static func homeSlide(_ row: Double) -> (down: Double, across: Double) {
+    let p = IntroEase.clamp01(1 - row)
+    return (pow(1 - p, 3), 1 - p * p)
+  }
+
+  /// How much wider the line is on one row than on two: a space and "home".
+  static func oneRowExtra(_ size: CGFloat = 50) -> CGFloat {
+    spaceWidth(size) + width("home", size)
+  }
+
+  private static func spaceWidth(_ size: CGFloat) -> CGFloat { width(" ", size) }
+
+  private static func width(_ text: String, _ size: CGFloat) -> CGFloat {
+    guard let font = NSFont(name: DewFont.brandPostScriptName(for: .bold), size: size) else { return size * 0.3 * CGFloat(text.count) }
+    return (text as NSString).size(withAttributes: [.font: font]).width
+  }
+
+  /// The second line beside the first (`row` 1) or under it (0), the row centred where the two lines are.
+  private struct OneRow: TextRenderer {
+    var row: Double
+    let space: CGFloat
+
+    var animatableData: Double {
+      get { row }
+      set { row = newValue }
+    }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+      let lines = Array(layout)
+      guard row > 0, lines.count == 2 else {
+        for line in lines { context.draw(line) }
+        return
+      }
+      let first = lines[0].typographicBounds, second = lines[1].typographicBounds
+      let slide = SignInWelcomeTitle.homeSlide(row)
+      // The row stays centred as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
+      let shift = -(space + second.width) / 2 * row
+      var a = context
+      a.translateBy(x: shift, y: 0)
+      a.draw(lines[0])
+      var b = context
+      b.translateBy(x: shift + (first.width + space) * slide.across, y: (first.origin.y - second.origin.y) * slide.down)
+      b.draw(lines[1])
+    }
   }
 
   @ViewBuilder private var lettering: some View {
@@ -381,7 +556,7 @@ struct SignInWelcomeTitle: View {
       for letter in word {
         var typed = AttributedString(String(letter))
         let ink = SignInIntroInk.glyph(8 + index, reveal.frame, dark: colorScheme == .dark) ?? .primary
-        typed.foregroundColor = ink.opacity(timing.letterOpacity(at: reveal.frame.signTime, index: index, line: line))
+        typed.foregroundColor = ink.opacity(timing.letterOpacity(at: reveal.frame.writeTime, index: index, line: line))
         text += typed
         index += 1
       }
@@ -396,7 +571,7 @@ private struct SignInIntroStroke: ViewModifier {
   @Environment(\.signInReveal) private var reveal
 
   func body(content: Content) -> some View {
-    let pop = reveal.isComplete ? (scale: 1.0, opacity: 1.0) : IntroTiming.current.stroke(at: reveal.frame.signTime, index: index)
+    let pop = reveal.isComplete ? (scale: 1.0, opacity: 1.0) : IntroTiming.current.stroke(at: reveal.frame.writeTime, index: index)
     content.scaleEffect(pop.scale).opacity(pop.opacity)
   }
 }

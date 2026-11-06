@@ -221,6 +221,25 @@ public extension IntroTiming {
     return IntroEase.bezier(0.2, 0, 0, 1, IntroEase.progress(t, start, charFade))
   }
 
+  /// A letter of "Dew" typed in beside the mark (`dewType`): the `index`th.
+  func dewLetterOpacity(at t: Double, index: Int) -> Double {
+    guard dewType >= 0 else { return 1 }
+    return IntroEase.bezier(0.2, 0, 0, 1, IntroEase.progress(t, dewType + Double(index) * dewPerChar, charFade))
+  }
+
+  /// How much of "Dew" shows beside the mark (0 the mark alone, 1 the whole name), smoothly as it types: what keeps the
+  /// pair centred.
+  func dewTyped(at t: Double) -> Double {
+    guard dewType >= 0 else { return 1 }
+    return IntroEase.bezier(0.4, 0, 0.2, 1, IntroEase.progress(t, dewType, 2 * dewPerChar + charFade))
+  }
+
+  /// The pair rising from the glass's middle to its place above the line (0 → 1).
+  func dewLift(at t: Double) -> Double {
+    guard dewType >= 0 else { return 1 }
+    return IntroEase.bezier(0.35, 0, 0.25, 1, IntroEase.progress(t, lift, liftDur))
+  }
+
   /// The `index`th of the three strokes popping: its scale and opacity.
   func stroke(at t: Double, index: Int) -> (scale: Double, opacity: Double) {
     let start = spark + Double(index) * sparkStep
@@ -352,8 +371,16 @@ public extension IntroTiming {
 public struct IntroFrame: Equatable, Sendable {
   /// The ripple's clock (`IntroTiming`).
   public var rippleTime: Double
-  /// The sign-in's clock; `.infinity` at rest.
+  /// The sign-in's clock; `.infinity` at rest. With a welcome that waits (`IntroTiming.holdAt`) it stops there until
+  /// it's pressed, as the ripple's does.
   public var signTime: Double
+  /// The writing's clock (the mark, the name, "welcome home", the strokes and the welcome's button): the sign-in's, but
+  /// running on through the wait.
+  public var writeTime: Double
+  /// The welcome's Get started button: how much of it shows (0…1).
+  public var welcome: Double
+  /// Waiting for Get started: the welcome is held.
+  public var holding: Bool
   /// The card's own glass, and dark's frost ahead of it.
   public var glass: Double
   public var frost: Double
@@ -366,10 +393,13 @@ public struct IntroFrame: Equatable, Sendable {
   /// Every part is in place: the card is at rest, and takes clicks and keys again.
   public var isFinished: Bool
 
-  public init(rippleTime: Double, signTime: Double, glass: Double, frost: Double, ink: Double?, sheet: Double,
-              showsRipple: Bool, isFinished: Bool) {
+  public init(rippleTime: Double, signTime: Double, writeTime: Double? = nil, welcome: Double = 0, holding: Bool = false,
+              glass: Double, frost: Double, ink: Double?, sheet: Double, showsRipple: Bool, isFinished: Bool) {
     self.rippleTime = rippleTime
     self.signTime = signTime
+    self.writeTime = writeTime ?? signTime
+    self.welcome = welcome
+    self.holding = holding
     self.glass = glass
     self.frost = frost
     self.ink = ink
@@ -393,19 +423,53 @@ public struct FirstLaunchIntroClock: Sendable {
   /// Sign-in time when the card is at rest (`IntroTiming.settled`).
   public let settledAt: Double
   public private(set) var skipped = false
+  /// When Get started was pressed (the glass's clock), with a welcome that waits (`IntroTiming.holdAt`).
+  public private(set) var resumedAt: Double?
 
   public init(timing: IntroTiming = .current, settledAt: Double? = nil) {
     self.timing = timing
     self.settledAt = settledAt ?? timing.settled()
   }
 
-  /// The frame at the glass's time `tr`.
+  /// The frame at the glass's time `tr` (seconds since its first frame on screen). With a welcome that waits, the story
+  /// (`rippleTime`, `signTime`) stops at `holdAt` until Get started is pressed and runs on from there, while the writing
+  /// (`writeTime`) keeps the real clock.
   public func frame(rippleTime tr: Double) -> IntroFrame {
-    let t = tr - timing.signStart
+    let story = storyTime(tr)
+    let t = story - timing.signStart
     guard !skipped, t < settledAt else { return .settled }
-    return IntroFrame(rippleTime: tr, signTime: t, glass: timing.glass(at: tr), frost: timing.frost(at: tr),
-                      ink: timing.ink(at: tr), sheet: timing.sheet(at: tr), showsRipple: tr < timing.rippleEnd,
+    return IntroFrame(rippleTime: story, signTime: t, writeTime: tr - timing.signStart, welcome: welcome(at: tr),
+                      holding: holding(at: tr), glass: timing.glass(at: story), frost: timing.frost(at: story),
+                      ink: timing.ink(at: story), sheet: timing.sheet(at: story), showsRipple: story < timing.rippleEnd,
                       isFinished: false)
+  }
+
+  /// The story's time at the glass's `tr`: held at `holdAt` until Get started, then on from there.
+  public func storyTime(_ tr: Double) -> Double {
+    let hold = timing.holdAt
+    guard hold >= 0, tr > hold else { return tr }
+    guard let resumedAt else { return hold }
+    return hold + max(0, tr - max(resumedAt, hold))
+  }
+
+  /// Waiting for Get started at `tr`.
+  public func holding(at tr: Double) -> Bool { timing.holdAt >= 0 && !skipped && resumedAt == nil && tr >= timing.holdAt }
+
+  /// How much of the welcome's button shows at `tr`: in once the words are written, gone fast once pressed.
+  public func welcome(at tr: Double) -> Double {
+    guard timing.holdAt >= 0, !skipped else { return 0 }
+    let shown = IntroEase.easeOutCubic(IntroEase.progress(tr - timing.signStart, timing.welcome, timing.welcomeDur))
+    guard let resumedAt else { return shown }
+    return shown * (1 - IntroEase.easeOutCubic(IntroEase.progress(tr, resumedAt, timing.welcomeOut)))
+  }
+
+  /// Get started is pressed at `tr` (the glass's clock): the story runs on. Only once, and only while it's waiting for it
+  /// with the button in (more than half shown); true if it did.
+  @discardableResult
+  public mutating func resume(at tr: Double) -> Bool {
+    guard resumedAt == nil, timing.holdAt >= 0, !skipped, welcome(at: tr) > 0.5 else { return false }
+    resumedAt = tr
+    return true
   }
 
   /// Straight to the end state.

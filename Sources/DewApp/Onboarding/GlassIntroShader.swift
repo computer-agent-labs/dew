@@ -3,9 +3,13 @@
 
 /// The first-launch intro's Metal source (`GlassIntro`), compiled when it plays.
 enum GlassIntroShader {
+  /// When the screen starts to darken (seconds since the first frame).
+  static let asideAt: Double = 0.1
+  /// When the glow behind the window is gone (seconds); 0: it goes with the sheet.
+  static let glowEnd: Double = 0
   static let source = #"""
 // The look's settings are constants; P holds what the app passes for the window about to open, in order:
-// paneHalfX, paneHalfY, paneCenterX, paneCenterY, paneRadius.
+// paneHalfX, paneHalfY, paneCenterX, paneCenterY, paneRadius, sheet.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -160,6 +164,44 @@ using namespace metal;
 #define P_spillWidth 0.05f
 #define P_edgeGlow 0.0f
 #define P_edgeGlowWidth 0.01f
+#define P_auraI 0.0f
+#define P_auraWidth 0.03f
+#define P_auraWide 0.12f
+#define P_auraWideI 0.35f
+#define P_auraPower 1.0f
+#define P_auraLowR 1.0f
+#define P_auraLowG 0.55f
+#define P_auraLowB 0.25f
+#define P_auraMidR 0.95f
+#define P_auraMidG 0.4f
+#define P_auraMidB 0.55f
+#define P_auraHighR 0.45f
+#define P_auraHighG 0.45f
+#define P_auraHighB 1.0f
+#define P_auraMidAt 0.5f
+#define P_auraSides 1.0f
+#define P_auraTop 1.0f
+#define P_auraStart 1.0f
+#define P_auraDur 2.5f
+#define P_auraRest 0.5f
+#define P_auraDrift 0.0f
+#define P_auraDriftAmt 0.15f
+#define P_auraRing 0.0f
+#define P_auraRingWidth 0.04f
+#define P_auraBreath 0.0f
+#define P_auraBreathRate 1.2f
+#define P_auraCover 0.0f
+#define P_auraRestShift 0.0f
+#define P_auraOut 0.0f
+#define P_auraOutDur 1.0f
+#define P_auraRestLow 1.0f
+#define P_auraRestCover -1.0f
+#define P_sheet P[5]
+#define P_sheetFadeStart 0.0f
+#define P_sheetFadeDur 0.0f
+#define P_studyCardR 0.0f
+#define P_studyCardG 0.0f
+#define P_studyCardB 0.0f
 #define P_dropTime 2.4f
 #define P_dropX 0.0f
 #define P_dropY 0.0f
@@ -176,6 +218,12 @@ using namespace metal;
 #define P_ringDecay 2.2f
 #define P_ringFalloff 0.12f
 #define P_reflect 0.12f
+#define P_ringLine 0.0f
+#define P_ringLineWidth 0.0025f
+#define P_ringLineDecay 2.5f
+#define P_ringLineColorR 1.0f
+#define P_ringLineColorG 0.93f
+#define P_ringLineColorB 0.86f
 #define P_dew 1.0f
 #define P_dewCell 0.0055f
 #define P_dewCellGrow 1.8f
@@ -203,6 +251,28 @@ using namespace metal;
 #define P_dewStart 0.0f
 #define P_dewGrow 0.0f
 #define P_dewSpread 0.0f
+#define P_dewWhite 0.0f
+#define P_dewPop 0.0f
+#define P_dewFlat 0.0f
+#define P_mist 0.0f
+#define P_mistColorR 1.0f
+#define P_mistColorG 0.96f
+#define P_mistColorB 0.92f
+#define P_mistBase 0.02f
+#define P_mistGlow 0.9f
+#define P_mistPatch 0.35f
+#define P_mistScale 3.0f
+#define P_mistStart 0.0f
+#define P_mistGrow 0.01f
+#define P_mistWipe 0.0f
+#define P_mistWipeSoft 0.12f
+#define P_mistBeadClear 1.0f
+#define P_mistWhite 0.0f
+#define P_mistEdge 0.0f
+#define P_mistEdgeWidth 0.1f
+#define P_mistCenter 0.2f
+#define P_mistEdgeWarp 0.03f
+#define P_mistBottom 0.6f
 #define P_dewWipe 1.0f
 #define P_dewWipeSoft 0.06f
 #define P_dewWipeClear 0.5f
@@ -496,7 +566,7 @@ static float dewBeads(float2 p, float t, float px, float wipe, constant float* P
     for (int k = 0; k < 4; k++) {
       float2 id = first + float2(k & 1, k >> 1);
       // Fades out rather than being cut where the amount changes across it.
-      float present = saturate((density * keep - hash12(id + salt)) / 0.08);
+      float present = saturate((density * keep - hash12(id + salt)) / mix(0.08, 0.012, V(dewPop)));
       if (present <= 0.0) continue;
       float size = mix(V(dewSizeMin), V(dewSize), hash12(id * 1.37 + salt + 3.1));
       float when = hash12(id * 2.13 + salt + 1.3);
@@ -511,7 +581,7 @@ static float dewBeads(float2 p, float t, float px, float wipe, constant float* P
       float r = length(v);
       if (r >= best) continue;
       // Soft towards the edge, and fainter when smaller than a pixel.
-      float cov = smoothstep(1.0, 1.0 - V(dewEdge), r) * saturate(cell * R / px) * present * grow;
+      float cov = smoothstep(1.0, 1.0 - V(dewEdge), r) * saturate(cell * R / px) * present * mix(grow, saturate(grow * 5.0), V(dewPop));
       if (cov <= 0.0) continue;
       best = r;
       // A bigger bead lies over the smaller ones it touches.
@@ -672,6 +742,10 @@ static float3 glassColor(float2 q, float2 pl, float d, float t, PaneState ps, co
   c += V3(rimColor) * V(rim) * exp(-rd * rd) * mix(0.25, 1.0, facing * facing) * (0.3 + here.r);
   float ew = d / V(edgeGlowWidth);
   c += V3(rimColor) * V(edgeGlow) * wave * exp(-ew * ew) * (0.25 + here.r);
+  if (V(ringLine) > 0.0 && tau > 0.0) {
+    float x = (length(pl - V2(drop)) - V(ringSpeed) * tau) / V(ringLineWidth);
+    c += V3(ringLineColor) * V(ringLine) * exp(-x * x) * exp(-tau / V(ringLineDecay)) * edgeIn * (0.35 + here.r);
+  }
   float ed = (d + V(bevelWidth) * 0.7) / (V(bevelWidth) * 0.35);
   c *= 1.0 - V(edgeDark) * exp(-ed * ed);
 
@@ -685,8 +759,92 @@ static float3 glassColor(float2 q, float2 pl, float d, float t, PaneState ps, co
   float2 hl = dw - float2(-0.3, 0.4);
   c += V(dewGlint) * dew * exp(-dot(hl, hl) / 0.03) * (V3(reflColor) * 0.15 + here);
 
+  c += here * V(dewFlat) * dew;
+  if (V(mist) > 0.0) {
+    float wipedM = 0.0;
+    if (tau > 0.0 && V(mistWipe) > 0.0) {
+      float ringR = V(ringSpeed) * tau;
+      wipedM = V(mistWipe) * smoothstep(ringR, ringR - V(mistWipeSoft), length(pl - V2(drop)));
+    }
+    float2 mp = pl * V(mistScale);
+    float patch = 0.6 * valueNoise(mp + 3.1) + 0.4 * valueNoise(mp * 2.3 + 7.7);
+    float m = V(mist) * mix(1.0 - V(mistPatch), 1.0, patch) * (1.0 - wipedM) * ease((t - V(mistStart)) / V(mistGrow));
+    // As on a real pane: thickest along the (colder) edges and corners, creeping in as it forms, thinner in the middle,
+    // with a soft, uneven line between the two (and further up from the bottom edge).
+    if (V(mistEdge) > 0.0) {
+      float grown = ease((t - V(mistStart)) / V(mistGrow));
+      float warp = V(mistEdgeWarp) * (1.2 * valueNoise(pl * 2.6 + 11.0) + 0.55 * valueNoise(pl * 7.0 + 5.0) + 0.25 * valueNoise(pl * 19.0 + 2.0) - 1.0);
+      float reach = V(mistEdgeWidth) * mix(0.35, 1.0, grown) * (1.0 + V(mistBottom) * smoothstep(0.0, -size.y, pl.y));
+      float edge = 1.0 - smoothstep(0.2 * reach, reach, -d + warp);
+      m *= mix(1.0, mix(V(mistCenter), 1.0, edge), V(mistEdge));
+    }
+    float3 lit = here * V(mistGlow);
+    lit = mix(lit, dot(lit, float3(0.2126, 0.7152, 0.0722)) * float3(1.0, 0.99, 0.97), V(mistWhite));
+    c = mix(c, lit + V3(mistColor) * V(mistBase), saturate(m) * (1.0 - dew * V(mistBeadClear)));
+  }
+  if (V(dewWhite) > 0.0 && dew > 0.0) {
+    float L = dot(c, float3(0.2126, 0.7152, 0.0722));
+    c = mix(c, L * float3(1.04, 0.97, 0.9), V(dewWhite) * dew * saturate(focus));
+  }
+
   c += V3(glassBase);
   return c;
+}
+
+// MARK: The glow behind the window
+
+/// 0 → 1 as the darkening lifts: the glow settles.
+static float auraResting(float t, constant float* P) {
+  float undimEnd = V(undimMid) > 0.0 ? V(undimEnd) : V(undimStart) + V(undimDur);
+  return ease((t - V(undimStart)) / max(0.01, undimEnd - V(undimStart)));
+}
+
+/// The glow around the sheet at `q`, in display units, added over whatever is behind (0 on the sheet itself).
+static float3 aura(float2 q, float t, float px, constant float* P) {
+  if (V(auraI) <= 0.0) return 0.0;
+  PaneState ps = paneState(t, P);
+  float2 size = V2(paneHalf);
+  float2 pl = (q - ps.center) / ps.scale;
+  float d = sdRoundRect(pl, size, V(paneRadius)) * ps.scale;
+  if (d <= 0.0) return 0.0;
+
+  // Up with the dawn, settling once the darkening lifts.
+  float rest = auraResting(t, P);
+  float level = V(auraI) * ease((t - V(auraStart)) / V(auraDur)) * mix(1.0, V(auraRest), rest) * ps.alpha;
+  if (V(auraOut) > 0.0) level *= 1.0 - ease((t - V(auraOut)) / V(auraOutDur));
+  if (level <= 0.0) return 0.0;
+  if (V(auraBreath) > 0.0) level *= 1.0 + V(auraBreath) * sin(t * V(auraBreathRate) * 6.2831853);
+
+  // Its hue by where round the sheet it is: low (bottom) → mid → high (top), drifting slowly round the edge.
+  float2 u = clamp(pl / size, -1.0, 1.0);
+  float k = 0.5 + 0.5 * u.y;
+  if (V(auraDriftAmt) > 0.0 && V(auraDrift) != 0.0) k += V(auraDriftAmt) * sin(atan2(u.y, u.x) * 2.0 + t * V(auraDrift));
+  k = saturate(k + V(auraRestShift) * rest);
+  float m = V(auraMidAt);
+  float3 col = k < m ? mix(V3(auraLow), V3(auraMid), ease(k / m)) : mix(V3(auraMid), V3(auraHigh), ease((k - m) / (1.0 - m)));
+  // Less at the sides and the top than at the bottom, where the sunrise is.
+  float side = mix(1.0, V(auraSides), smoothstep(0.6, 1.0, abs(u.x)) * (1.0 - smoothstep(0.2, 1.0, -u.y)));
+  float top = mix(1.0, V(auraTop), smoothstep(-0.2, 1.0, u.y));
+  top *= mix(1.0, V(auraRestLow), rest * smoothstep(0.6, -1.0, u.y));
+
+  float glow = exp(-pow(d / V(auraWidth), V(auraPower))) + V(auraWideI) * exp(-pow(d / V(auraWide), V(auraPower)));
+  // The ring flares it as it reaches the edge.
+  float tau = t - V(dropTime);
+  if (V(auraRing) > 0.0 && tau > 0.0) {
+    float2 edge = clamp(pl, -size, size);
+    float reach = length(edge - V2(drop)) - V(ringSpeed) * tau;
+    float fr = reach / V(auraRingWidth);
+    glow *= 1.0 + V(auraRing) * exp(-fr * fr) * exp(-tau / V(ringDecay));
+  }
+  // Off the sheet's antialiased edge.
+  return col * glow * level * side * top * saturate(d / px - 0.5);
+}
+
+/// How much of the sheet (and its darkening) shows: the app's, or the study's fade.
+static float sheetLevel(float t, constant float* P) {
+  if (V(sheet) >= 0.0) return V(sheet);
+  if (V(sheetFadeDur) <= 0.0) return 1.0;
+  return 1.0 - ease((t - V(sheetFadeStart)) / V(sheetFadeDur));
 }
 
 /// Light (tone-mapped later) for one sample; `base` gets the desktop seen at that sample, which is composited
@@ -728,6 +886,29 @@ kernel void glassIntro(texture2d<float, access::write> out [[texture(0)]],
   if (gid.x >= uint(W) || gid.y >= uint(H)) return;
   float t = frame.x;
 
+  float2 q0 = float2(float(gid.x) + 0.5 - 0.5 * W, 0.5 * H - float(gid.y) - 0.5) / H;
+  float3 glow = aura(q0, t, 1.0 / H, P);
+  float sheet = sheetLevel(t, P);
+  float2 seed = float2(gid) + frame.w * 17.0;
+  float n = hash12(seed) + hash12(seed + 71.3) - 1.0;
+  // The study's stand-in for the app's card, over everything, as the sheet leaves.
+  float card = 0.0;
+  if (any(V3(studyCard) > 0.0)) {
+    PaneState cs = paneState(t, P);
+    float cd = sdRoundRect((q0 - cs.center) / cs.scale, V2(paneHalf), V(paneRadius)) * cs.scale;
+    card = saturate(0.5 - cd * H) * (1.0 - sheet);
+  }
+  // The sheet gone, only the glow is left (and nothing else to work out).
+  // Premultiplied, over what's behind: in its own colour by `auraCover`, else added as light.
+  float cover = V(auraRestCover) >= 0.0 ? mix(V(auraCover), V(auraRestCover), auraResting(t, P)) : V(auraCover);
+  float glowAlpha = saturate(cover * max(glow.r, max(glow.g, glow.b)));
+  if (sheet <= 0.0) {
+    float3 g = glow + (any(glow > 0.0) ? n / 255.0 : 0.0);
+    float a = V(overlay) > 0.0 ? glowAlpha : 1.0;
+    out.write(mix(float4(saturate(g), a), float4(V3(studyCard), 1.0), card), gid);
+    return;
+  }
+
   // 4× rotated-grid supersampling for the videos; one sample live, at full Retina resolution.
   const float2 offs[4] = {float2(0.125, 0.375), float2(0.375, -0.125), float2(-0.125, -0.375), float2(-0.375, 0.125)};
   int samples = V(supersample) > 1.5 ? 4 : 1;
@@ -743,16 +924,16 @@ kernel void glassIntro(texture2d<float, access::write> out [[texture(0)]],
   float3 c = pow(base / samples + toneMap(acc / samples * V(exposure), V(tonemapHue), V(tonemapSoft)), float3(1.0 / 2.2));
 
   // Triangular dither so the dark gradients don't band after encoding.
-  float2 seed = float2(gid) + frame.w * 17.0;
-  float n = hash12(seed) + hash12(seed + 71.3) - 1.0;
   c += n / 255.0;
   if (V(overlay) > 0.0) {
     // Premultiplied over the real desktop: it stays at `keep` (darkened, as it would be in gamma space) and the light
-    // adds on top.
-    out.write(float4(saturate(c), 1.0 - pow(keep / samples, 1.0 / 2.2)), gid);
+    // adds on top; the sheet's share of both fades with it, and the glow adds over everything.
+    float4 o = float4(saturate(c), 1.0 - pow(keep / samples, 1.0 / 2.2)) * sheet;
+    o = float4(saturate(glow + o.rgb * (1.0 - glowAlpha)), glowAlpha + o.a * (1.0 - glowAlpha));
+    out.write(mix(o, float4(V3(studyCard), 1.0), card), gid);
     return;
   }
-  out.write(float4(saturate(c), 1.0), gid);
+  out.write(float4(saturate(c + glow), 1.0), gid);
 }
 """#
 }

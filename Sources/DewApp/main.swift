@@ -105,6 +105,17 @@ MainActor.assumeIsolated {
   if !launchOptions.engineHarness {
     do { accountData = try AccountDataWiring.open(options: &launchOptions) } catch { AccountDataWiring.failed(error) }
   }
+  // A launch the intro will play in (as `SignInIntro.start` decides it): its glass starts compiling now, while the engine
+  // loads (`GlassIntro.compileEarly`). Signed out (as a first launch is), the sign-in card's look plays.
+  let arguments = CommandLine.arguments
+  if !launchOptions.engineHarness, !FirstLaunchIntro.isAutomated(arguments: arguments),
+     !FirstLaunchIntro.isHeldBack(devOrTest: launchOptions.isDevOrTestLaunch, background: AppActivation.suppressedAtLaunch,
+                                  arguments: arguments),
+     !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+     FirstLaunchIntroStore(defaults: AppDelegate.profileDefaults(launchOptions)).isFirstLaunch(
+       setupCompleted: OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load().completed) {
+    GlassIntro.compileEarly(.signIn)
+  }
   let engine = EngineWiring.makeEngine(launchOptions)
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)

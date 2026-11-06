@@ -12,6 +12,11 @@ import UniformTypeIdentifiers
 @Observable
 final class SignInIntroModel {
   var reveal = SignInCardReveal(frame: .hidden)
+  /// Get started, pressed: the welcome plays on to the sign-in.
+  @ObservationIgnored var resume: (() -> Void)?
+  /// The ring wiping the glass's dew, in the card's points: when it starts (the story's seconds), how fast it grows (a
+  /// second) and its soft edge; nil: none.
+  @ObservationIgnored var ring: (start: Double, speed: Double, soft: Double)?
 }
 
 /// The card's views under the intro's clock: they read it from the environment (`signInReveal`), so only they redraw on
@@ -21,7 +26,7 @@ struct SignInIntroScope<Content: View>: View {
   @ViewBuilder let content: Content
 
   var body: some View {
-    content.environment(\.signInReveal, model?.reveal ?? .shown)
+    content.environment(\.signInReveal, model?.reveal ?? .shown).environment(\.signInIntroModel, model)
   }
 }
 
@@ -62,6 +67,10 @@ struct SignInWelcomeReady: View {
 /// it while Dew keeps the focus, then comes in front of the card with the focus once it's done. Only pop-ups move: with
 /// none, Dew stays in front. Leaving the Space ends it (not counted as played). The card takes clicks and keys again once
 /// it's at rest.
+///
+/// A macOS prompt already up when it would start (the first open of a downloaded app asks whether to open it) is answered
+/// first, the card out of sight meanwhile. As the screen starts to darken the other windows slide aside, so the light
+/// comes back on an empty desktop, and once the card is at rest they slide back (`IntroStage`).
 @MainActor
 final class SignInIntro: NSObject {
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
@@ -82,7 +91,10 @@ final class SignInIntro: NSObject {
   private var shadow: NSWindow?
   /// Host time of the glass's first frame on screen: the card's clock once the glass is gone runs on from it.
   private var origin: CFTimeInterval?
+  /// The story's time at the last frame (`IntroFrame.rippleTime`: held while the welcome waits).
   private var lastRippleTime = -Double.infinity
+  /// The glass's clock at the last frame (seconds since its first frame on screen, on through the wait).
+  private var lastClock = -Double.infinity
   private var link: CADisplayLink?
   private var observers: [NSObjectProtocol] = []
   /// Other apps' windows on screen when it began: one there at the end that isn't among them is a pop-up that came while
@@ -98,6 +110,7 @@ final class SignInIntro: NSObject {
   private let capture: SignInIntroCapture?
   private var captureStarted = false
   private(set) var isFinished = false
+  private var desktopReturned = false
   /// Called once the card is at rest and the glass gone.
   var onFinished: () -> Void = {}
 
@@ -126,6 +139,10 @@ final class SignInIntro: NSObject {
       return nil
     case .ripple:
       let intro = SignInIntro(app: app, window: window, store: store, capture: capture)
+      if capture == nil, IntroStage.promptShowing {
+        intro.beginAfterPrompts()
+        return intro
+      }
       guard intro.begin() else {
         fadeIn(window) { store.markPlayed() }
         return nil
@@ -155,13 +172,46 @@ final class SignInIntro: NSObject {
     super.init()
   }
 
+  /// A macOS prompt is up: the card stays out of sight (and lets clicks through) until it's answered, then plays. If the
+  /// prompt stays up, or there's no glass, the card fades in instead, under the prompt; the intro then plays at the next
+  /// launch (without Metal, never: counted as played, as `start` does).
+  private func beginAfterPrompts() {
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    model.reveal = SignInCardReveal(frame: .hidden)
+    app.signInIntro = model
+    IntroStage.afterSystemPrompts { [weak self] answered in
+      guard let self, !isFinished else { return }
+      window.ignoresMouseEvents = false
+      if answered, app.requiresSignIn {
+        window.alphaValue = 1
+        if begin() { return }
+      }
+      isFinished = true
+      app.signInIntro = nil
+      let noMetal = answered && app.requiresSignIn
+      Self.fadeIn(window) { [store] in if noMetal { store.markPlayed() } }
+      onFinished()
+    }
+  }
+
   /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
   /// now: `MainWindowController` sized and placed it) and plays. False without the glass (no Metal).
   private func begin() -> Bool {
-    guard let glass = GlassIntro(over: window, shader: SignInIntroShader.source, reveal: {},
+    guard let glass = GlassIntro(over: window, look: .signIn, reveal: {},
                                  done: { [weak self] in self?.glassDone() }) else { return false }
     self.glass = glass
+    if capture == nil {
+      glass.onAside = { [weak self] in
+        guard let self, !isFinished else { return }
+        IntroStage.slideAside(keeping: [window] + (shadow.map { [$0] } ?? []))
+      }
+    }
     model.reveal = SignInCardReveal(frame: .hidden)
+    model.resume = { [weak self] in self?.resume() }
+    if let ring = GlassIntro.Look.signIn.ring, let height = (window.screen ?? NSScreen.main)?.frame.height {
+      model.ring = (ring.start, ring.speed * height, ring.soft * height)
+    }
     app.signInIntro = model
     setStoplights(0)
     // The window's own shadow follows its pixels (on while the type is alone on the glass, it traced faint rings around
@@ -179,14 +229,19 @@ final class SignInIntro: NSObject {
     })
     observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
                                                                        queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.skip() }
+      MainActor.assumeIsolated {
+        IntroStage.spaceChanged()
+        self?.skip()
+      }
     })
-    glass.play(limit: IntroTiming.current.rippleEnd + 4) { [weak self] t in self?.glassFrame(t) ?? 0 }
+    glass.play(limit: IntroTiming.current.rippleEnd + 4) { [weak self] t in
+      self?.glassFrame(t) ?? GlassIntro.Follow(sheet: 0, storyTime: t)
+    }
     return true
   }
 
-  /// A frame of the glass at `t` (its clock): the card at the same moment; gives the glass's opacity.
-  private func glassFrame(_ t: CFTimeInterval) -> Double {
+  /// A frame of the glass at `t` (its clock): the card at the same moment; gives the glass's opacity and the story's time.
+  private func glassFrame(_ t: CFTimeInterval) -> GlassIntro.Follow {
     if let capture, !captureStarted {
       captureStarted = true
       capture.run(self)
@@ -196,10 +251,17 @@ final class SignInIntro: NSObject {
       if origin == nil { origin = now - t }
       noteFrame(at: now)
     }
-    lastRippleTime = t
+    lastClock = t
     let frame = clock.frame(rippleTime: t)
+    if !frame.isFinished { lastRippleTime = frame.rippleTime }
     show(frame)
-    return isFinished ? 0 : frame.sheet
+    return GlassIntro.Follow(sheet: isFinished ? 0 : frame.sheet, storyTime: clock.storyTime(t), holding: frame.holding)
+  }
+
+  /// Get started (its button, or Return): the welcome plays on to the sign-in, from now on the glass's clock.
+  func resume(at time: CFTimeInterval? = nil) {
+    guard !isFinished, clock.resume(at: time ?? lastClock) else { return }
+    Self.log.notice("get started at \(String(format: "%.2f", self.lastClock), privacy: .public) s")
   }
 
   /// The glass is gone: at its end, the card's clock runs on to its rest; before it (no frames came, or a click on it),
@@ -232,7 +294,8 @@ final class SignInIntro: NSObject {
     guard !frame.isFinished else { return finish(playedThrough: true) }
     guard app.requiresSignIn else { return finish() }
     // Until the name starts and the glass comes, nothing on the card changes: no updates (each one redraws it).
-    if frame.signTime >= 0 || frame.glass > 0 || capture != nil {
+    let ringNamesIt = IntroTiming.current.nameByRing > 0 && frame.rippleTime >= (model.ring?.start ?? .infinity)
+    if frame.signTime >= 0 || frame.glass > 0 || ringNamesIt || capture != nil {
       model.reveal = SignInCardReveal(frame: frame)
       setStoplights(IntroTiming.current.stoplights(at: frame.signTime))
     }
@@ -244,10 +307,26 @@ final class SignInIntro: NSObject {
   fileprivate var glassForCapture: GlassIntro? { glass }
 
   /// A click or a key while it plays goes nowhere: it can't be skipped, as the glass intro can't. ⌘ shortcuts
-  /// still work (⌘Q quits).
+  /// still work (⌘Q quits). While the welcome waits, Get started is the one thing that takes a press.
   private func intercept(_ event: NSEvent) -> Bool {
     guard !isFinished, capture == nil, FirstLaunchIntro.isPress(event.type) else { return false }
-    return !(event.type == .keyDown && event.modifierFlags.contains(.command))
+    if event.type == .keyDown, event.modifierFlags.contains(.command) { return false }
+    // Waiting at the welcome: Get started takes its click (nothing else on the card takes one yet: not its hidden
+    // stoplights, nor a drag of its title bar off the glass), and Return, Enter or Space press it.
+    if model.reveal.frame.holding {
+      if event.type == .leftMouseDown, event.window === window, onGetStarted(event.locationInWindow) { return false }
+      if event.type == .keyDown, [36, 76, 49].contains(event.keyCode), !event.isARepeat { resume() }
+    }
+    return true
+  }
+
+  /// `point` (in the window) is on Get started.
+  private func onGetStarted(_ point: NSPoint) -> Bool {
+    guard let view = window.contentView else { return false }
+    let local = view.convert(point, from: nil)
+    let fromTop = view.isFlipped ? local.y : view.bounds.height - local.y
+    let size = SignInWelcomeButton.size
+    return abs(local.x - view.bounds.midX) <= size.width / 2 && abs(fromTop - SignInWelcomeButton.centerY) <= size.height / 2
   }
 
   func skip() {
@@ -269,13 +348,24 @@ final class SignInIntro: NSObject {
     window.hasShadow = true
     shadow?.orderOut(nil)
     shadow = nil
-    window.level = .normal
     (NSApp as? DewApplication)?.interceptsEvent = nil
     for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     observers = []
     // Played to the end, the sign-in card now at rest: only then is it the profile's one intro.
     if playedThrough { store.markPlayed() }
-    bringPopupsForward()
+    // Ordering a normal-level card while Show Desktop is still on can itself exit Show Desktop, racing its flip
+    // back. Its exit also restores the previous app's focus/order. Lower and focus the card only after the return.
+    IntroStage.slideBack { [self] in
+      window.level = .normal
+      if window.isVisible, window.isOnActiveSpace, !AppActivation.suppressed, IntroStage.mayActivate {
+        AppActivation.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+      }
+      bringPopupsForward()
+      desktopReturned = true
+      Self.log.notice("intro handoff: desktop=\(IntroStage.showDesktopOn) key=\(self.window.isKeyWindow) active=\(NSApp.isActive)")
+      finished()
+    }
     DispatchQueue.main.async { [window] in window.invalidateShadow() }
     logFrameTimes()
     glass?.skip()
@@ -291,7 +381,7 @@ final class SignInIntro: NSObject {
           other.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
     let name = other.bundleIdentifier ?? "another app"
     DispatchQueue.main.async { [weak self] in
-      guard let self, !isFinished, window.isOnActiveSpace, focusTakeBacks < 3 else { return }
+      guard let self, !isFinished, window.isOnActiveSpace, IntroStage.mayActivate, focusTakeBacks < 3 else { return }
       focusTakeBacks += 1
       Self.log.notice("\(name, privacy: .public) took the focus during the intro: taking it back")
       AppActivation.activate(ignoringOtherApps: true)
@@ -302,7 +392,7 @@ final class SignInIntro: NSObject {
   /// of it, and the front one's app gets the focus. Only they move: with no pop-up the card stays in front of every
   /// window, and an app that merely had the focus for a moment doesn't come over it with its windows.
   private func bringPopupsForward() {
-    guard window.isOnActiveSpace else { return }
+    guard window.isOnActiveSpace, !NSApp.isHidden, IntroStage.mayActivate else { return }
     let popups = Self.otherAppsWindows().filter { !windowsAtStart.contains($0.number) }
     guard let front = popups.first, let lowest = popups.last else {
       // Back at its usual level, the card lands under windows it was over while it played (the app that was in front when
@@ -353,7 +443,7 @@ final class SignInIntro: NSObject {
 
   /// Once the card is at rest and the glass gone.
   private func finished() {
-    guard isFinished, glass == nil else { return }
+    guard isFinished, desktopReturned, glass == nil else { return }
     onFinished()
   }
 
@@ -402,7 +492,8 @@ final class SignInIntro: NSObject {
 /// `--intro-frame-times` (ripple seconds, a list "6.5,8.3" for PNG stills, or "from:to:fps" for a JPEG sequence), the
 /// card and what's under it captured as the mock did (the app's own windows: no screen recording), then
 /// `--intro-frames-quit` quits. `--intro-frames-desktop=<image>`: a picture in a window under the ripple standing in for
-/// the desktop, which the capture can't see (as the mock's backdrop).
+/// the desktop, which the capture can't see (as the mock's backdrop). `--intro-resume-at=<t>`: Get started pressed at
+/// ripple second `t` (else the welcome waits through every later frame).
 @MainActor
 final class SignInIntroCapture {
   let directory: URL
@@ -410,6 +501,7 @@ final class SignInIntroCapture {
   let sequence: Bool
   let quits: Bool
   let desktop: NSImage?
+  let resumeAt: Double?
 
   init?(arguments: [String]) {
     func value(_ name: String) -> String? {
@@ -428,6 +520,7 @@ final class SignInIntroCapture {
     }
     quits = arguments.contains("--intro-frames-quit")
     desktop = value("intro-frames-desktop").flatMap { NSImage(contentsOfFile: ($0 as NSString).expandingTildeInPath) }
+    resumeAt = value("intro-resume-at").flatMap(Double.init)
   }
 
   func run(_ intro: SignInIntro) {
@@ -436,6 +529,7 @@ final class SignInIntroCapture {
     Task { @MainActor in
       // Laid out once with everything in place (the glide reads the words' places), then the frames.
       try? await Task.sleep(for: .seconds(2))
+      if let resumeAt { intro.resume(at: resumeAt) }
       for (n, time) in times.enumerated() {
         intro.glassForCapture?.step(to: time)
         intro.show(intro.clockForCapture.frame(rippleTime: time))
