@@ -290,4 +290,87 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(relaunched.settings.workspacePinnedIDs.values.contains { $0.contains(grammar) }, "uninstalled: leaves the lists")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work))
   }
+
+  func testOverlappingChromeSyncsEndOnTheLastWorkspace() async {
+    // Two quick workspace switches each start a sync. Run together, the second worked from the list before the first's
+    // changes (nothing to do), and the first, finishing last, left Chrome matching the workspace before.
+    let slow = SlowExtensionsController()
+    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
+    model.move(grammar, to: .workspace(work), from: work)
+    model.move(ubol, to: .workspace(home), from: home)
+    let first = Task { await model.syncChromeEnabledState(for: work) }
+    try? await Task.sleep(nanoseconds: 20_000_000)  // the first is in its first setEnabled
+    await model.syncChromeEnabledState(for: home)
+    await first.value
+    let enabled = Set(slow.installed.filter(\.isEnabled).map(\.id))
+    XCTAssertEqual(enabled, [onePassword, ubol], "Chrome matches the workspace switched to last")
+    XCTAssertEqual(Set(model.installed.filter(\.isEnabled).map(\.id)), [onePassword, ubol])
+  }
+
+  /// A Chrome call that never returns holds the next sync only for the timeout, not until a relaunch.
+  func testAStuckChromeSyncLetsTheNextRunAfterTheTimeout() async {
+    let slow = SlowExtensionsController()
+    slow.firstCallDelay = 30_000_000_000
+    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
+    model.chromeSyncTimeout = .milliseconds(200)
+    model.move(grammar, to: .workspace(work), from: work)
+    model.move(ubol, to: .workspace(home), from: home)
+    let stuck = Task { await model.syncChromeEnabledState(for: work) }
+    defer { stuck.cancel() }
+    try? await Task.sleep(nanoseconds: 20_000_000)  // the first is in its stuck setEnabled
+    let start = ContinuousClock.now
+    await model.syncChromeEnabledState(for: home)
+    XCTAssertLessThan(ContinuousClock.now - start, .seconds(2), "the next sync ran after the timeout")
+    XCTAssertEqual(Set(slow.installed.filter(\.isEnabled).map(\.id)), [onePassword, ubol], "Chrome matches home meanwhile")
+  }
+
+  /// A slow Chrome call that returns after the next sync took over: the slow sync stops there, so it doesn't carry on
+  /// with the old workspace's plan and leave Chrome matching that workspace.
+  func testASlowChromeSyncStopsOnceTheNextTookOver() async {
+    let slow = SlowExtensionsController()
+    slow.firstCallDelay = 400_000_000
+    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
+    model.chromeSyncTimeout = .milliseconds(200)
+    model.move(grammar, to: .workspace(work), from: work)
+    model.move(ubol, to: .workspace(home), from: home)
+    let other = UUID()  // neither's own extension: its plan agrees with the slow call's, so only what follows it counts
+    // Work's plan: uBlock off (the slow call), then Grammar Helper on.
+    let first = Task { await model.syncChromeEnabledState(for: work) }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    await model.syncChromeEnabledState(for: other)
+    await first.value  // the slow call returned
+    XCTAssertEqual(Set(slow.installed.filter(\.isEnabled).map(\.id)), [onePassword], "Chrome matches the workspace switched to last")
+    XCTAssertEqual(Set(model.installed.filter(\.isEnabled).map(\.id)), [onePassword], "and so does Dew's list")
+  }
+}
+
+/// The mock controller with a `setEnabled` that takes a while, as Chrome's does (management page round trips).
+@MainActor
+private final class SlowExtensionsController: ExtensionsController {
+  let mock = MockExtensionsController()
+  var installed: [ExtensionInfo] { mock.installed }
+  var onChange: (@MainActor () -> Void)? {
+    get { mock.onChange }
+    set { mock.onChange = newValue }
+  }
+  var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? {
+    get { mock.onInstallRequest }
+    set { mock.onInstallRequest = newValue }
+  }
+  var webStoreURL: URL { mock.webStoreURL }
+  func refresh() async {}
+  /// The first `setEnabled`'s delay (a stuck Chrome call); the rest take 60 ms.
+  var firstCallDelay: UInt64 = 60_000_000
+  private var calls = 0
+  func setEnabled(_ id: String, enabled: Bool) async throws {
+    calls += 1
+    try? await Task.sleep(nanoseconds: calls == 1 ? firstCallDelay : 60_000_000)
+    try await mock.setEnabled(id, enabled: enabled)
+  }
+  func uninstall(_ id: String) async throws { try await mock.uninstall(id) }
+  func loadUnpacked(at url: URL) async throws -> String { try await mock.loadUnpacked(at: url) }
+  func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { mock.actionState(id, for: tab) }
+  func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
+    try await mock.openAction(id, for: tab, presentation: presentation)
+  }
 }

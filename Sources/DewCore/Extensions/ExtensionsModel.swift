@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// Where an installed extension is active (old manager sections).
 public enum ExtensionScope: Equatable, Hashable, Sendable {
@@ -305,14 +306,56 @@ public final class ExtensionsModel {
     return Set(installed.map(\.id).filter { isActive($0, in: workspace) })
   }
 
+  /// The running sync's number (0: none; -1: handed to the next, which hasn't started yet); the next ones wait for
+  /// it, in order.
+  @ObservationIgnored private var chromeSyncHolder = 0
+  @ObservationIgnored private var chromeSyncCount = 0
+  @ObservationIgnored private var chromeSyncWaiters: [CheckedContinuation<Void, Never>] = []
+  @ObservationIgnored private var chromeSyncWatchdog: Task<Void, Never>?
+  /// How long the next sync waits for one that hasn't finished (a Chrome call that never returns: the management
+  /// page's evaluate has no timeout) before it runs anyway.
+  @ObservationIgnored var chromeSyncTimeout: Duration = .seconds(10)
+
   /// Enables/disables extensions in Chrome to match the current workspace (call on workspace switch and after edits).
+  /// One at a time: each switch and edit starts its own, and two running at once (two quick workspace switches) each
+  /// worked from the list as it was before the other's changes, so the older one could finish last and leave Chrome
+  /// matching the workspace before (a workspace's own extension off there, its content scripts gone).
   public func syncChromeEnabledState(for workspace: UUID?) async {
+    if chromeSyncHolder != 0 { await withCheckedContinuation { chromeSyncWaiters.append($0) } }
+    chromeSyncCount += 1
+    let sync = chromeSyncCount
+    chromeSyncHolder = sync
+    chromeSyncWatchdog = Task { [weak self, timeout = chromeSyncTimeout] in
+      try? await Task.sleep(for: timeout)
+      guard !Task.isCancelled, let self, chromeSyncHolder == sync else { return }
+      Self.log.error("extensions: a Chrome enable sync is still running after \(timeout, privacy: .public); the next runs")
+      releaseChromeSync(sync)
+    }
+    defer { releaseChromeSync(sync) }
     let wanted = chromeEnabledIDs(for: workspace)
     for info in installed where info.isEnabled != wanted.contains(info.id) {
+      // Passed over by the watchdog: the rest of this plan is an old workspace's, and the next sync has the list now.
+      // (The call in flight when it fired can still land late; stopping it would need cancelling Chrome's calls.)
+      guard chromeSyncHolder == sync else { return }
       try? await controller.setEnabled(info.id, enabled: wanted.contains(info.id))
     }
     installed = Self.withDisplayNames(controller.installed)
   }
+
+  /// Ends `sync`'s turn (once: finishing after its watchdog let the next one run does nothing).
+  private func releaseChromeSync(_ sync: Int) {
+    guard chromeSyncHolder == sync else { return }
+    chromeSyncWatchdog?.cancel()
+    chromeSyncWatchdog = nil
+    if chromeSyncWaiters.isEmpty {
+      chromeSyncHolder = 0
+    } else {
+      chromeSyncHolder = -1  // handed straight to the next one
+      chromeSyncWaiters.removeFirst().resume()
+    }
+  }
+
+  private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "extensions")
 }
 
 public extension ExtensionScope {
