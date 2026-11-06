@@ -25,7 +25,7 @@ struct AdvancedPreferencesView: View {
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.prefer60FPS) }, set: { value in
                          ctx.setBoolPreference(.prefer60FPS, !value)
                          revision += 1
-                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: nil), large: false))
+                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
                        }))
         SettingsToggle("Hardware video on YouTube",
                        subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
