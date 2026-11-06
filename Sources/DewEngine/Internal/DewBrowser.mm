@@ -1351,6 +1351,11 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 
 - (void)popupChildReady:(DewBrowser*)child {
+  if (_closed) {
+    // The opener closed first, and its pending popups with it (-onBeforeClose): never handed to the app as a tab.
+    [child close:YES];
+    return;
+  }
   for (auto it = _pendingPopups.begin(); it != _pendingPopups.end(); ++it) {
     if (it->second.child == child) {
       DewDisposition disposition = it->second.disposition;
