@@ -863,6 +863,9 @@ bool Client::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
   if (event.type == KEYEVENT_CHAR) {
     return swallowed_keys_.count(event.native_key_code) > 0;
   }
+  // A new press of a key whose taken press never came up here (its key-up went where the keyboard moved: the address
+  // bar, another page): that press is over, and this one's key-up is the page's.
+  swallowed_keys_.erase(event.native_key_code);
   if ([b onKeyEvent:ns pre:YES]) {
     swallowed_keys_.insert(event.native_key_code);
     return true;
