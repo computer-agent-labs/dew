@@ -222,6 +222,58 @@ extension UISuites {
       ctx.expect(failures.isEmpty, "out of full screen the mini-window keeps the keyboard, and ⌃⌘F puts it back in", failures.joined(separator: "; "))
     }
   
+    // Found: the size new mini-windows take was the screen's while one was in full screen, and
+    // stayed so when it closed there: the next one opened as big as the display.
+    s.test("window full screen: a mini-window in full screen leaves the size new ones take as it was; closed there, the next opens at that size; a screen-sized one kept from before opens at the default",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Mini size", tree: [("m", []), ("n", []), ("o", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "73"]), try ctx.fixture("/tab", ["n": "74"]),
+                                             try ctx.fixture("/tab", ["n": "75"])])
+      let saved = app.defaults.string(forKey: MiniWindowRegistry.sizeKey)
+      ctx.onCleanup { app.defaults.set(saved, forKey: MiniWindowRegistry.sizeKey) }
+      let windowed = NSSize(width: 640, height: 520)
+      app.defaults.set(NSStringFromSize(windowed), forKey: MiniWindowRegistry.sizeKey)
+      let id = t["m"], next = t["n"]
+      try await ctx.clickRow(d, w, id)
+      await d.e2eOpenMiniWindow(tabID: id)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: id) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
+      ctx.onCleanup {
+        for tab in app.effects.miniWindows.tabs { app.effects.miniWindows.close(tabID: tab.id) }
+      }
+      ctx.expectEqual(mini.frame.size, windowed, "it opens at the kept size")
+      try await ctx.env.ensureForeground(mini)
+      mini.toggleFullScreen(nil)
+      try await ctx.waitUntil("the mini-window is in full screen", timeout: 8) {
+        mini.styleMask.contains(.fullScreen) && mini.frame.width > windowed.width
+      }
+      await ctx.sleep(0.5)
+      ctx.expectEqual(app.defaults.string(forKey: MiniWindowRegistry.sizeKey), NSStringFromSize(windowed),
+                      "in full screen the size new ones take is still the windowed one")
+      // Closed in full screen (its close button there), as the close light closes it.
+      app.effects.miniWindows.close(tabID: try ctx.unwrap(UUID(uuidString: id), "page id"))
+      try await ctx.waitUntil("its window closes", timeout: 8) { d.e2eMiniWindow(tabID: id) == nil }
+      try await ctx.waitUntil("out of its full-screen Space", timeout: 8) { !NSApp.windows.contains { $0.styleMask.contains(.fullScreen) } }
+      try await ctx.clickRow(d, w, next)
+      await d.e2eOpenMiniWindow(tabID: next)
+      try await ctx.waitUntil("the next mini-window opens", timeout: 3) { d.e2eMiniWindow(tabID: next) != nil }
+      let second = try ctx.unwrap(d.e2eMiniWindow(tabID: next), "the next mini-window")
+      ctx.expectEqual(second.frame.size, windowed, "the next one opens at the windowed size, not the screen's")
+      // A size kept by the old code from full screen (as big as a display) opens at the default, inside the display.
+      app.defaults.set(NSStringFromSize(NSSize(width: 5000, height: 5000)), forKey: MiniWindowRegistry.sizeKey)
+      let third = t["o"]
+      try await ctx.clickRow(d, w, third)
+      await d.e2eOpenMiniWindow(tabID: third)
+      try await ctx.waitUntil("a third mini-window opens", timeout: 3) { d.e2eMiniWindow(tabID: third) != nil }
+      let opened = try ctx.unwrap(d.e2eMiniWindow(tabID: third), "the third mini-window")
+      ctx.expectEqual(opened.frame.size, Metrics.miniWindowDefault, "a screen-sized kept size opens at the default")
+      let visible = try ctx.unwrap(opened.screen?.visibleFrame, "its display")
+      ctx.expect(visible.contains(opened.frame), "it's inside its display's usable area",
+                 "\(NSStringFromRect(opened.frame)) in \(NSStringFromRect(visible))")
+    }
+
     // Typing in the mini-window while it leaves full screen is the user going on with it, not choosing
     // another window: macOS's handoff to the browser window is still undone, and ⌃⌘F pressed next (to the real key
     // window) puts the mini-window back in full screen.

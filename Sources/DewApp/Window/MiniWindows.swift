@@ -422,8 +422,11 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     self.app = app
     self.onClose = onClose
     self.state = MiniWindowState(external: external)
-    let saved = app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString) ?? Metrics.miniWindowDefault
-    let size = NSSize(width: max(saved.width, Metrics.miniWindowMin.width), height: max(saved.height, Metrics.miniWindowMin.height))
+    // Fitted to the display it opens on; a screen-sized one kept from full screen opens at the default.
+    let size = MiniWindowSize.initial(
+      saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
+      visible: (screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: CGFloat.infinity, height: .infinity),
+      displays: NSScreen.screens.map(\.frame.size))
     let window = MiniWindow(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -603,8 +606,10 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     window?.setStandardButtonsHidden(hidden)
   }
 
+  /// The size new mini-windows take: this one's as the person sized it, not the screen's while it's in full screen (it
+  /// stayed the screen's when the window closed there, and the next mini-window opened as big as the display).
   func windowDidResize(_ notification: Notification) {
-    guard let window else { return }
+    guard let window, !state.isFullScreen, !window.styleMask.contains(.fullScreen) else { return }
     app.defaults.set(NSStringFromSize(window.frame.size), forKey: MiniWindowRegistry.sizeKey)
   }
 }
