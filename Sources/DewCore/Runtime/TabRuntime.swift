@@ -211,6 +211,10 @@ public final class TabRuntime {
   private func findTab(_ id: UUID) -> BrowserTab? {
     library.tab(withID: id) ?? pendingTabs[id]
   }
+
+  /// A page by its id: a workspace's or an applet, or one that belongs to none while it has a browser (a link's
+  /// mini-window, a popup kept as a page).
+  public func anyTab(withID id: UUID) -> BrowserTab? { findTab(id) }
   /// Tabs not (yet/any more) in a workspace list but still owning a browser (popup adoption, limbo).
   private var pendingTabs: [UUID: BrowserTab] = [:]
 

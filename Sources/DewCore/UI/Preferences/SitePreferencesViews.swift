@@ -219,7 +219,7 @@ public struct SitePreferencesView: View {
             }
           }
           Spacer(minLength: 0)
-          Toggle("", isOn: Binding(get: { tweak.isOn }, set: { library.setTweak(tweak.id, on: $0) }))
+          Toggle("", isOn: Binding(get: { library.tweakShowsOn(tweak) }, set: { library.setTweak(tweak.id, on: $0) }))
             .toggleStyle(.switch)
             .controlSize(.small)
             .labelsHidden()

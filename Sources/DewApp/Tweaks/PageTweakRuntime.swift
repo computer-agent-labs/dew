@@ -27,8 +27,10 @@ final class PageTweakRuntime {
   /// it carries and its DevTools identifier. Registered one at a time per page (`registering`).
   private var registered: [UUID: (plan: String, identifier: String)] = [:]
   private var registering: [UUID: Task<Void, Never>] = [:]
-  /// Pages that crashed once with tweaks in them (not soon enough after to be sure): a second crash with them pauses them.
-  private var crashedOnce: Set<UUID> = []
+  /// Pages that crashed once with tweaks in them (not soon enough after to be sure), and when: a second crash with them
+  /// within `secondCrashWindow` pauses them; two hours apart are two unrelated crashes.
+  private var crashedOnce: [UUID: Date] = [:]
+  var secondCrashWindow: TimeInterval = 10 * 60
   /// Whether the tweaks still find what they act on (`PageTweakHealth`).
   private var health = PageTweakHealth()
   private var installed = false
@@ -68,21 +70,30 @@ final class PageTweakRuntime {
 
   // MARK: Plans
 
-  private func page(_ id: UUID) -> BrowserTab? { library?.tab(withID: id) }
+  /// A page by its id: a workspace's, an applet, or a link's mini-window (which belongs to no workspace).
+  private func page(_ id: UUID) -> BrowserTab? { runtime?.anyTab(withID: id) }
 
   /// A page's plan now: its site's and workspace's active page tweaks, none on a private page.
   func plan(for id: UUID) -> (json: String, tweaks: Set<UUID>) {
     guard let library, let runtime, let tab = page(id) else { return ("[]", []) }
-    let isPrivate = runtime.isPrivate(tab) || tab.workspace?.isPrivate == true
+    // Dew Agent's rule too (`dewAgentIsOff`): an incognito page, and an applet while an incognito workspace is in front.
+    let isPrivate = runtime.dewAgentIsOff(on: tab) || tab.workspace?.isPrivate == true
     let plan = PageTweakPlan.plan(library.activeTweaks, host: SiteMatching.host(of: tab.url), workspaceID: tab.workspace?.id,
                                   isPrivate: isPrivate)
     return (PageTweakPlan.json(plan), Set(plan.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) }))
   }
 
-  /// Watches what plans are made of (the tweaks, their switches, "Turn off all tweaks", the ⌥ start, pauses); a change
-  /// sends each page its new plan where it differs.
+  /// Watches what plans are made of (the tweaks, their switches, "Turn off all tweaks", the ⌥ start, pauses, and, while
+  /// any page tweak runs, which workspace each page is in and which workspace is in front); a change sends each page its
+  /// new plan where it differs.
   private func follow() {
-    withObservationTracking { _ = library?.activeTweaks } onChange: { [weak self] in
+    withObservationTracking {
+      let active = library?.activeTweaks ?? []
+      if active.contains(where: { $0.recipe.knownKind == .page }) {
+        _ = library?.workspaces.map { $0.tabs.map(\.id) }
+        _ = library?.currentWorkspace?.isPrivate
+      }
+    } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
         updateAll()
@@ -173,11 +184,12 @@ final class PageTweakRuntime {
     guard let sent = applied.removeValue(forKey: id), !sent.tweaks.isEmpty, let library else { return }
     guard reason == "crashed" || reason == "abnormal" else { return }
     let soon = Date().timeIntervalSince(sent.at) < crashWindow
-    guard soon || crashedOnce.contains(id) else {
-      crashedOnce.insert(id)
+    let again = crashedOnce[id].map { Date().timeIntervalSince($0) < secondCrashWindow } ?? false
+    guard soon || again else {
+      crashedOnce[id] = Date()
       return
     }
-    crashedOnce.remove(id)
+    crashedOnce[id] = nil
     let tweaks = library.tweaks.filter { sent.tweaks.contains($0.id) }
     guard !tweaks.isEmpty else { return }
     for t in tweaks { library.tweaksPausedHere.insert(t.id) }

@@ -157,6 +157,20 @@ public enum PageTweakCheck {
     return s.rangeOfCharacter(from: CharacterSet(charactersIn: "{};@<\n\r\0")) == nil
   }
 
+  /// A selector that names the element itself by a real anchor: its last part (the element) has an id or an attribute
+  /// (`#promo`, `section#news`, `[data-testid=…]`, `div[aria-label=…]`), and nothing positional (`:nth-`) or `:has(`
+  /// anywhere. Hide This keeps the picker's selector only then. A path (`body > main > section > div`) or one anchored
+  /// only on an ancestor (`#contents > div > div`) names a place in this page's layout, and matches other things on other
+  /// pages of the site.
+  public static func isAnchored(_ s: String) -> Bool {
+    let t = s.trimmingCharacters(in: .whitespaces)
+    guard isSelector(t), !t.contains(":nth-") else { return false }
+    let last = t.split(whereSeparator: { " >+~".contains($0) }).last.map(String.init) ?? ""
+    let tag = last.prefix { $0.isLetter || $0.isNumber || $0 == "-" }.lowercased()
+    guard tag != "body", tag != "html" else { return false }
+    return last.contains("#") || last.contains("[")
+  }
+
   /// A value a style step may set: short, plain, and nothing that loads (`url(`, `image-set(`, `@import`) or runs.
   static func isValue(_ s: String, for prop: String) -> Bool {
     let v = s.trimmingCharacters(in: .whitespaces).lowercased()
@@ -221,7 +235,7 @@ public enum PageTweakFromPick {
   public static func recipe(role: String, name: String, selector: String, tag: String, site: String) -> TweakRecipe? {
     let trimmed = name.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     let named = !trimmed.isEmpty && trimmed.count <= PageTweakCheck.maxName && role.range(of: "^[a-z]{1,30}$", options: .regularExpression) != nil
-    let anchored = PageTweakCheck.isSelector(selector) && !selector.contains(":nth-") ? selector : nil
+    let anchored = PageTweakCheck.isAnchored(selector) ? selector : nil
     guard named || anchored != nil else { return nil }
     let target = PageTweakTarget(role: named ? role : nil, name: named ? trimmed : nil, selector: anchored)
     let label = named ? String(trimmed.prefix(40)) : (role.isEmpty ? tag : role)

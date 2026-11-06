@@ -136,6 +136,34 @@ final class PageTweakTests: XCTestCase {
     XCTAssertEqual(anchored.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(selector: "#promo")))
     // No name and only a place: refused, rather than hide something else on another page.
     XCTAssertNil(PageTweakFromPick.recipe(role: "", name: "", selector: "body > div:nth-of-type(3)", tag: "div", site: "example.com"))
+    // A path from the root, or anchored only on an ancestor, is a place too: dropped, the name alone kept.
+    for path in ["body > main > section > div", "#contents > div > div", "main section", "html > body > div.x"] {
+      let r = try XCTUnwrap(PageTweakFromPick.recipe(role: "region", name: "Deals", selector: path, tag: "section", site: "example.com"), path)
+      XCTAssertEqual(r.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(role: "region", name: "Deals")), path)
+      XCTAssertNil(PageTweakFromPick.recipe(role: "", name: "", selector: path, tag: "div", site: "example.com"), path)
+    }
+  }
+
+  func testWhatCountsAsAnchored() {
+    for s in ["#promo", "section#news", "[data-testid=\"shelf\"]", "div[aria-label=\"Ads\"]", "#feed > div[data-ad]"] {
+      XCTAssertTrue(PageTweakCheck.isAnchored(s), s)
+    }
+    for s in ["body", "html", "body > main", "#contents > div > div", ".ad", "div.banner", "#a > div:nth-of-type(2)", "div:has(#x)"] {
+      XCTAssertFalse(PageTweakCheck.isAnchored(s), s)
+    }
+  }
+
+  func testASwitchTurnedOnEndsAPauseHere() throws {
+    let library = BrowserLibrary()
+    let t = try library.addTweak(TweakRecipe(name: "A", kind: .page, scope: TweakWhere(site: "example.com"), steps: [step("dark", .null)])).get()
+    _ = library.changeLog.drain()
+    library.tweaksPausedHere.insert(t.id)
+    XCTAssertFalse(library.tweakShowsOn(t), "a paused tweak's switch shows off")
+    XCTAssertTrue(library.activeTweaks.isEmpty)
+    library.setTweak(t.id, on: true)
+    XCTAssertTrue(library.tweaksPausedHere.isEmpty, "turning it on ends the pause")
+    XCTAssertEqual(library.changeLog.drain().tweaks, [], "and writes nothing synced: it was on")
+    XCTAssertEqual(library.activeTweaks.map(\.id), [t.id])
   }
 
   func testEachPageGetsItsOwnPlan() throws {

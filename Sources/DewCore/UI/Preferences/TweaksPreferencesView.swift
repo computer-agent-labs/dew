@@ -112,7 +112,7 @@ struct TweaksPreferencesView: View {
                                                     problems: library.passesCheck(tweak) ? [] : TweakCheck.check(tweak.recipe).problems), allOff: library.tweaksAllOff,
                  selected: toRemove.contains(tweak.id), hoverEnabled: !showDropDown,
                  toggle: { if toRemove.contains(tweak.id) { toRemove.remove(tweak.id) } else { toRemove.insert(tweak.id) } },
-                 setOn: { library.setTweak(tweak.id, on: $0) },
+                 showsOn: library.tweakShowsOn(tweak), setOn: { library.setTweak(tweak.id, on: $0) },
                  restore: { library.restoreTweak(tweak.id, version: $0) })
       }
     }
@@ -151,6 +151,8 @@ private struct TweakRow: View {
   let selected: Bool
   let hoverEnabled: Bool
   let toggle: () -> Void
+  /// On, and not paused on this Mac.
+  let showsOn: Bool
   let setOn: (Bool) -> Void
   let restore: (Int) -> Void
   @State private var hovered = false
@@ -201,7 +203,7 @@ private struct TweakRow: View {
         .e2eFrame("preferences.versions.\(id)")
       }
 
-      Toggle(isOn: Binding(get: { tweak.isOn }, set: setOn)) {}
+      Toggle(isOn: Binding(get: { showsOn }, set: setOn)) {}
         .toggleStyle(.switch)
         .controlSize(.small)
         .tint(allOff ? .secondary : theme.accent)

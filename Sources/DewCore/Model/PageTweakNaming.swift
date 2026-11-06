@@ -3,8 +3,9 @@ import Foundation
 /// How page tweaks know an element by role and name: one function for the page script that
 /// finds what a tweak acts on (`PageTweakScript`) and for Hide This, which names what the person pointed at
 /// (`AgentPicker`), so the name a tweak is kept with is the name it finds things by. Close to the accessibility tree, not
-/// the same: a section is known by its own heading (not one nested in a section inside it), and a name is at most
-/// `PageTweakCheck.maxName` characters, cut the same way on both sides.
+/// the same: a section is known by its own heading (not one nested in a section inside it), names are the elements'
+/// `textContent` (no layout forced, unlike `innerText`), and a name is at most `PageTweakCheck.maxName` characters, cut
+/// the same way on both sides.
 ///
 /// JavaScript, defining `tweakRoleOf(el)`, `tweakNameOf(el, role)` and `tweakCandidates(role)` (a selector for every
 /// element that can have that role).
@@ -47,9 +48,9 @@ public enum PageTweakNaming {
     const label = el.getAttribute('aria-label');
     if (label && tweakFlat(label)) return tweakFlat(label);
     if (el.getAttribute('alt')) return tweakFlat(el.getAttribute('alt'));
-    if (TWEAK_TEXT_NAMED.has(role)) return tweakFlat(el.innerText !== undefined ? el.innerText : el.textContent);
+    if (TWEAK_TEXT_NAMED.has(role)) return tweakFlat(el.textContent);
     const h = tweakOwnHeading(el);
-    if (h) return tweakFlat(h.innerText !== undefined ? h.innerText : h.textContent);
+    if (h) return tweakFlat(h.textContent);
     return tweakFlat(el.getAttribute('title') || '');
   };
   const tweakCandidates = role => {
@@ -60,9 +61,9 @@ public enum PageTweakNaming {
   };
   """#
 
-  /// What Hide This keeps for the element `selector` finds (the one the picker checked): its role and name by
-  /// `source`, and the selector itself only when it's anchored (no `:nth-` steps, which would find other things on
-  /// other pages of the site). `{role, name, selector}`; `null` when the selector finds nothing.
+  /// What Hide This learns about the element `selector` finds (the one the picker checked): its role and name by
+  /// `source`, and how many elements have them. `{role, name, found, selector}`; `null` when the selector finds nothing.
+  /// (Whether the selector is kept is `PageTweakCheck.isAnchored`'s call.)
   public static func describe(selector: String) -> String {
     let quoted = (try? JSONSerialization.data(withJSONObject: [selector], options: [])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
     return """
@@ -76,7 +77,7 @@ public enum PageTweakNaming {
       const name = role ? tweakNameOf(el, role) : '';
       let found = 0;
       if (role && name) for (const c of document.querySelectorAll(tweakCandidates(role))) if (tweakRoleOf(c) === role && tweakNameOf(c, role) === name) found++;
-      return { role, name, found, selector: /:nth-|:has\\(/.test(sel) ? '' : sel };
+      return { role, name, found, selector: sel };
     })()
     """
   }

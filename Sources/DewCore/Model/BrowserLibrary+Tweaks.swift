@@ -65,7 +65,10 @@ extension BrowserLibrary {
     return restored
   }
 
+  /// Its switch. Turning one on also ends a pause on this Mac (after a crash, `tweaksPausedHere`); that alone writes
+  /// nothing synced when it was on already.
   public func setTweak(_ id: UUID, on: Bool) {
+    if on, tweaksPausedHere.contains(id) { tweaksPausedHere.remove(id) }
     guard let i = tweaks.firstIndex(where: { $0.id == id }), tweaks[i].isOn != on else { return }
     tweaks[i].isOn = on
     changeLog.touchTweak(id)
@@ -107,6 +110,10 @@ extension BrowserLibrary {
 }
 
 extension BrowserLibrary {
+  /// Whether a tweak's switch shows on here: on, and not paused on this Mac (a paused one shows off, so turning it on
+  /// ends the pause).
+  public func tweakShowsOn(_ tweak: Tweak) -> Bool { tweak.isOn && !tweaksPausedHere.contains(tweak.id) }
+
   /// The page tweaks for `host` (its site or a subdomain of it), on or off, in order.
   public func pageTweaks(forHost host: String?) -> [Tweak] {
     tweaks.filter { PageTweakPlan.applies($0, toHost: host) }

@@ -229,6 +229,25 @@ extension UISuites {
                       "nothing hidden on another page of the site")
       try await ctx.waitUntil("back: the promo still hidden", timeout: 10) { await display("promo") == "none" }
 
+      // A named section whose picked selector is only a path from the root (`main > section…`): kept by its name alone,
+      // so the other page's section on the same path, named otherwise, is left alone.
+      let dealsRect = try ctx.unwrap(await js("JSON.stringify(document.querySelector('section.deals').getBoundingClientRect())"), "Deals' box")
+      let dealsBox = try ctx.unwrap((try? JSONSerialization.jsonObject(with: Data(dealsRect.utf8))) as? [String: Double], "Deals' box")
+      let beforeDeals = library.tweaks.count
+      try await ctx.waitUntil("Deals hidden by name", timeout: 10) {
+        let shown = await js("getComputedStyle(document.querySelector('section.deals')).display")
+        return library.tweaks.count == beforeDeals + 1 && shown == "none"
+      }
+      let deals = try ctx.unwrap(library.tweaks.last, "the Deals tweak")
+      ctx.expectEqual(deals.recipe.steps.first.flatMap(PageTweakStep.init)?.target?.selector, nil, "no path from the root kept")
+      try await ctx.waitUntil("the other page again", timeout: 10) { await js("document.title") == "Tweaks fixture, another page" }
+      await ctx.sleep(1.5)
+      ctx.expectEqual(await js("getComputedStyle(document.querySelector('section.deals')).display"), "block",
+                      "the other page's section on the same path stays")
+      try await ctx.waitUntil("back on the first page", timeout: 10) { await display("promo") == "none" }
+      _ = app.undoStack.undo()
+      try await ctx.waitUntil("Undo takes the Deals tweak away", timeout: 5) { !library.tweaks.contains { $0.id == deals.id } }
+
       _ = app.undoStack.undo()
       try await ctx.waitUntil("Undo: the tweak goes and the promo is back", timeout: 5) {
         let shown = await display("promo"); return !library.tweaks.contains { $0.id == hidden.id } && shown == "block"
