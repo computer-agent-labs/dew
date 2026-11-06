@@ -221,7 +221,8 @@ extension DewCommands {
   }
 
   /// Clicks the window at a point in window points from its top-left corner: a screenshot's pixels divided by the
-  /// display's scale (`dew ui` gives it). Clicks reach the window with Dew in the background.
+  /// display's scale (`dew ui` gives it). Clicks reach the window with Dew in the background, but not ones that open a
+  /// menu (`DewBackgroundMenus`).
   func uiClick(_ target: String) async throws -> Output {
     let window = try screenshotWindow(DewArguments())
     guard case .point(let x, let y) = DewArguments.coordinates(target) else { throw Failure("usage: dew ui click <x,y> (window points from the top-left)", code: 2) }
@@ -236,10 +237,22 @@ extension DewCommands {
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
     try requireNoPause()
-    if let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window) { WindowInput.dispatch(down, via: .send) }
-    await WindowInput.settle(0.05)
-    if let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) { WindowInput.dispatch(up, via: .send) }
-    await WindowInput.settle(0.06)
+    let inBackground = !NSApp.isActive
+    if inBackground {
+      // After the move: a sidebar row's … shows only while the row is hovered.
+      await WindowInput.settle(Self.hoverSettle)
+      if DewBackgroundMenus.opensMenu(at: point, in: window) { throw Self.menuRefusal(closed: false) }
+    }
+    let overPage = inBackground && isOverPage(point, in: window)
+    let closed = try await BackgroundMenuGuard.shared.watching {
+      if let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window) { WindowInput.dispatch(down, via: .send) }
+      await WindowInput.settle(0.05)
+      if let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) { WindowInput.dispatch(up, via: .send) }
+      await WindowInput.settle(0.06)
+      // A page's `<select>` list comes after the engine's round trip: waited for as page input does.
+      if overPage { try? await Task.sleep(for: Self.nativeListWatchAfter) }
+    }
+    if closed > 0 { throw Self.menuRefusal(closed: true) }
     return Output("clicked the window at \(Int(x)),\(Int(y))", data: ["x": x, "y": y])
   }
 
@@ -285,6 +298,30 @@ extension DewCommands {
     let combos = text.split(separator: " ").map(String.init)
     let shortcuts = combos.compactMap(DewKeys.parse)
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }
+    // A field's command could show a menu: closed with Dew in the background. (Other keys reach no view then.)
+    let closed = try await BackgroundMenuGuard.shared.watching { try await uiKeys(shortcuts, in: window) }
+    if closed > 0 { throw Self.menuRefusal(closed: true) }
+    let names = shortcuts.map(\.dewDescription)
+    return Output("pressed \(names.joined(separator: " ")) in Dew", data: ["keys": names])
+  }
+
+  /// How long a hover takes to draw what it shows (a sidebar row's …).
+  static let hoverSettle: TimeInterval = 0.1
+
+  /// Whether a window point is over one of its pages, where a click can open the page's own list menu.
+  func isOverPage(_ point: NSPoint, in window: NSWindow) -> Bool {
+    guard let app = try? app else { return false }
+    return app.windowVisibleTabs.contains { tab in
+      guard let view = app.runtime.browser(for: tab)?.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { return false }
+      return view.convert(view.bounds, to: nil).contains(point)
+    }
+  }
+
+  static func menuRefusal(closed: Bool) -> Failure {
+    Failure(DewBackgroundMenus.refusal(closed: closed), code: DewBackgroundMenus.exitCode, data: ["menu": closed ? "closed" : "not clicked"])
+  }
+
+  private func uiKeys(_ shortcuts: [Shortcut], in window: NSWindow) async throws {
     for shortcut in shortcuts {
       // A field's own keys (Return, Esc, arrows, Tab) as the field's commands: they work with Dew in the background,
       // where key events only reach the key window.
@@ -309,8 +346,6 @@ extension DewCommands {
         try? await Task.sleep(for: .milliseconds(30))
       }
     }
-    let names = shortcuts.map(\.dewDescription)
-    return Output("pressed \(names.joined(separator: " ")) in Dew", data: ["keys": names])
   }
 
   static let textCommands: [ShortcutKey: Selector] = [

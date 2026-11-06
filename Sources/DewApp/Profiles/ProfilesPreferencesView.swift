@@ -161,6 +161,7 @@ struct ProfilesPreferencesView: View {
     .menuIndicator(.hidden)
     .buttonStyle(.basic)
     .frame(width: 22, height: 22)
+    .opensMenu()
     .accessibilityIdentifier("preferences.profiles.menu.\(profile.name)")
     .e2eFrame("preferences.profiles.menu.\(profile.name)")
   }
@@ -290,6 +291,7 @@ struct ProfilePickerMenu: View {
     .menuIndicator(.hidden)
     .buttonStyle(.basic)
     .fixedSize()
+    .opensMenu()
     .accessibilityIdentifier("profilePicker.\(workspace.id.uuidString)")
     .e2eFrame("profilePicker.\(workspace.id.uuidString)")
   }

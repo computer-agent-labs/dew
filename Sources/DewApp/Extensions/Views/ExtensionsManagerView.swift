@@ -82,6 +82,7 @@ struct ExtensionsManagerView: View {
           .menuIndicator(.hidden)
           .buttonStyle(.basic)
           .frame(width: 23, height: 23, alignment: .trailing)
+          .opensMenu()
         } else {
           Button { storeMode = true } label: { Image(systemName: "plus.app.fill").foregroundColor(.secondary) }
             .buttonStyle(.basic)

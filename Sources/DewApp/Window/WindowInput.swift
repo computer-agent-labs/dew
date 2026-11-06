@@ -7,7 +7,8 @@ import Carbon.HIToolbox
 /// Default delivery is `NSApp.postEvent(_:atStart:)`: events enter the app's event queue, so local NSEvent
 /// monitors (shortcut pipeline, sidebar drag engine), tracking loops (`nextEvent(matching:)`) and
 /// `-[NSApplication sendEvent:]` (→ SwiftUI / Chromium) all see them. `.send` dispatches directly with
-/// `NSApp.sendEvent` which BYPASSES local monitors (kept for comparison / special cases).
+/// `NSApp.sendEvent` (kept for comparison / special cases); a local monitor saw those too on a test Mac (2026-11-05):
+/// `isSending` tells them from the person's.
 ///
 /// Caveat for product code: `NSEvent.mouseLocation` and `NSEvent.pressedMouseButtons` reflect
 /// the hardware and do not change for synthetic events — drag/hover engines must use the event's own
@@ -40,9 +41,17 @@ enum WindowInput {
     E2EVirtualPointer.track(event)
     switch via ?? delivery {
     case .post: NSApp.postEvent(event, atStart: false)
-    case .send: NSApp.sendEvent(event)
+    case .send:
+      sending += 1
+      defer { sending -= 1 }
+      NSApp.sendEvent(event)
     }
   }
+
+  /// Whether the event being handled now is one `dispatch` is sending (`.send`), not the person's: a local monitor sees
+  /// those as well (`BackgroundMenuGuard`, 2026-11-05).
+  static var isSending: Bool { sending > 0 }
+  private static var sending = 0
 
   static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 

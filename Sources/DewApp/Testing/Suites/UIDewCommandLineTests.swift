@@ -918,6 +918,159 @@ extension UISuites {
       ctx.expectEqual(await dew("dialog", "dismiss").status, 0, "answered")
       try await ctx.waitUntil("and it's gone", timeout: 3) { (await state()["questions"] as? [String])?.isEmpty ?? true }
     }
+
+    // A Dew in the background must not take the keyboard from the app in front: a menu a `dew ui click` opens has the
+    // keyboard whichever app is active (WindowServer's StealKeyFocus).
+    s.test("dew cli: ui click and ui key open no menu with Dew in the background, so the app in front keeps the keyboard",
+           timeout: 90, requires: [.shellDriver]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let content = try ctx.unwrap(w.contentView, "the window's content")
+      let wasActive = NSApp.isActive
+      var added: [NSView] = []
+      ctx.onCleanup {
+        added.forEach { $0.removeFromSuperview() }
+        env.modals.dismiss()
+        if wasActive { NSApp.activate() }
+      }
+      if wasActive { NSApp.deactivate() }
+      try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
+
+      // The check itself: a menu Dew opens in the background shows up as Dew taking the keyboard.
+      var start = Date()
+      let control = NSMenu()
+      control.addItem(withTitle: "dew-fixture", action: nil, keyEquivalent: "")
+      RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in control.cancelTracking() }, forMode: .common)
+      control.popUp(positioning: nil, at: NSPoint(x: 40, y: 40), in: content)
+      let seen = try ctx.unwrap(await Self.keyboard(since: start), "WindowServer's log")
+      ctx.expect(seen.taken > 0, "a menu Dew opens in the background takes the keyboard (the check works)", "\(seen)")
+      ctx.expect(seen.back, "and gives it back when closed", "\(seen)")
+      try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
+
+      // A SwiftUI Menu (Settings › Profiles' … button): refused before anything is sent.
+      env.modals.present(.accountPreferences(.profiles))
+      let profile = try ctx.unwrap(app.library.profiles.first, "a profile")
+      let menu = try await ctx.visibleControl("preferences.profiles.menu.\(profile.name)", in: w, "the profile's … menu")
+      var chain: [String] = []
+      var view = content.superview?.hitTest(NSPoint(x: menu.midX, y: menu.midY))
+      while let current = view, chain.count < 6 { chain.append(String(describing: type(of: current))); view = current.superview }
+      ctx.log("under the click: \(chain.joined(separator: " < "))")
+      start = Date()
+      var result = await dew("ui", "click", "\(Int(menu.midX)),\(Int(w.frame.height - menu.midY))")
+      ctx.expect(result.status == DewBackgroundMenus.exitCode, "dew ui click on a menu exits 17", "\(result.status) \(result.stderr)")
+      ctx.expectEqual((result.json as? [String: Any])?["menu"] as? String, "not clicked", "nothing was clicked")
+      ctx.expect(result.stderr.contains("dew run") && !result.stderr.contains("dew focus"), "and it says how to go on, without taking the screen", result.stderr)
+      ctx.expect(NSApp.isActive == false, "Dew stayed in the background")
+      ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 3) { E2EViewFrames.frame("preferences.profiles.menu.\(profile.name)", in: w) == nil }
+
+      // A sidebar folder's …: an AppKit pop-up button that shows only while its row is hovered, as the click's own move
+      // does. Refused all the same.
+      let t = try await ctx.workspace(d, "Menus", tree: [("a", [])])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let folder = try ctx.unwrap(app.actions.createFolder(in: workspace), "a folder")
+      app.sidebar.renamingFolderItemID = nil
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+      let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("its … shows on hover", timeout: 3) { E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) != nil }
+      let options = try ctx.unwrap(E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w), "the …")
+      await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+      try await ctx.waitUntil("and goes with the pointer", timeout: 3) { E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) == nil }
+      start = Date()
+      result = await dew("ui", "click", "\(Int(options.midX)),\(Int(w.frame.height - options.midY))")
+      ctx.expect(result.status == DewBackgroundMenus.exitCode, "dew ui click on a row's … exits 17", "\(result.status) \(result.stderr)")
+      ctx.expectEqual((result.json as? [String: Any])?["menu"] as? String, "not clicked", "nothing was clicked")
+      ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+
+      // A control that pops a menu from its action, which nothing tells in advance: closed as it opens. Over the
+      // content, in the window's frame view.
+      let frameView = try ctx.unwrap(content.superview, "the window's frame view")
+      let presser = MenuOnPressView(frame: NSRect(x: 20, y: 20, width: 40, height: 40))
+      frameView.addSubview(presser)
+      added.append(presser)
+      ctx.log("under the press: \(frameView.hitTest(NSPoint(x: 40, y: 40)).map { String(describing: type(of: $0)) } ?? "nothing")")
+      start = Date()
+      result = await dew("ui", "click", "40,\(Int(w.frame.height - 40))")
+      ctx.expectEqual(presser.presses, 1, "the click reached the view")
+      ctx.expect(!presser.watchdogClosed, "Dew closed the menu, not the test's watchdog")
+      ctx.expect(result.status == DewBackgroundMenus.exitCode, "dew ui click that opened a menu exits 17", "\(result.status) \(result.stderr)")
+      ctx.expectEqual((result.json as? [String: Any])?["menu"] as? String, "closed", "and says Dew closed it")
+      try await ctx.waitUntil("no menu is open", timeout: 2) { ((await dew("ui", "state").json as? [String: Any])?["menus"] as? [Any])?.isEmpty ?? true }
+      var after = await Self.keyboard(since: start)
+      ctx.log("a menu nothing marks: the keyboard was taken \(after?.taken ?? -1)× while it was up")
+      ctx.expect(after?.back == true, "the keyboard went back to the app in front", "\(String(describing: after))")
+
+      // A key: with Dew in the background it reaches a window that isn't key only as a field's command (host,
+      // 2026-11-05), so a view's own key action, which could show a menu, never runs.
+      ctx.expect(w.makeFirstResponder(presser), "the view has the keyboard")
+      await ctx.sleep(0.3)
+      ctx.log("with the keyboard: \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing")")
+      start = Date()
+      result = await dew("ui", "key", "space")
+      ctx.expectEqual(presser.keys, 0, "the key didn't reach the view")
+      ctx.expect(!presser.watchdogClosed, "no menu was left for the test's watchdog")
+      ctx.expectEqual(result.status, 0, "dew ui key")
+      ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+      ctx.expect(NSApp.isActive == false, "Dew stayed in the background")
+    }
+  }
+
+  /// How many times WindowServer gave this Dew the keyboard since `start` (its `StealKeyFocus…` "key thief updated
+  /// <connection> <ASN> (Dew)" lines: the ASN, as other runs' Dews may be up too), and whether it went back after (a later "key thief updated 0" or another app's); nil when its log can't be
+  /// read.
+  nonisolated static func keyboard(since start: Date) async -> (taken: Int, back: Bool)? {
+    // The log takes a moment to have it.
+    try? await Task.sleep(for: .seconds(1))
+    guard let asn = await asn() else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    let stamp = DateFormatter()
+    stamp.locale = formatter.locale
+    stamp.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+    let log = Process()
+    log.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+    log.arguments = ["show", "--style", "compact", "--start", formatter.string(from: start.addingTimeInterval(-2)),
+                     "--predicate", "process == \"WindowServer\" AND eventMessage CONTAINS \"key thief updated\""]
+    let out = FileManager.default.temporaryDirectory.appendingPathComponent("dew-keythief-\(UUID().uuidString)")
+    FileManager.default.createFile(atPath: out.path, contents: nil)
+    defer { try? FileManager.default.removeItem(at: out) }
+    guard let handle = try? FileHandle(forWritingTo: out) else { return nil }
+    log.standardOutput = handle
+    log.standardError = FileHandle.nullDevice
+    let status: Int32? = await withCheckedContinuation { continuation in
+      log.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+      do { try log.run() } catch { log.terminationHandler = nil; continuation.resume(returning: nil) }
+    }
+    try? handle.close()
+    guard status == 0, let text = try? String(contentsOf: out, encoding: .utf8) else { return nil }
+    // The thief is on a line of its own, after the message's first line, which has the time.
+    var at: Date?
+    var taken = 0
+    var back = true
+    for line in text.split(separator: "\n") {
+      if let time = stamp.date(from: String(line.prefix(23))) { at = time }
+      guard let at, at >= start, line.hasPrefix("} for reason: key thief updated") else { continue }
+      let ours = line.contains(" \(asn) (")
+      if ours { taken += 1 }
+      back = !ours
+    }
+    return (taken, back)
+  }
+
+  /// This process's ASN as WindowServer's log writes it ("0x0-0x676676"), from `lsappinfo`.
+  nonisolated static func asn() async -> String? {
+    let tool = URL(fileURLWithPath: "/usr/bin/lsappinfo")
+    let out = await runDew(tool, ["info", "-only", "asn", "\(getpid())"], in: FileManager.default.temporaryDirectory)
+    guard out.status == 0, let range = out.stdout.range(of: #"0x[0-9a-f]+-0x[0-9a-f]+"#, options: .regularExpression) else { return nil }
+    return String(out.stdout[range])
   }
 
   /// `dew text`, `--markdown` and `dew html` on a page that hides injection text every way the rule knows
@@ -1180,5 +1333,39 @@ extension UISuites {
       ctx.expectEqual(await dew("click", "#hit", "--tab", id).status, 0, "dew click after that")
       ctx.expectEqual(await dew("js", "window.__hits", "--tab", id).json as? Int, 2, "the click got there")
     }
+  }
+}
+
+/// A view that pops a menu when pressed or on a key, as a control whose action shows one: nothing about it says so in
+/// advance.
+private final class MenuOnPressView: NSView {
+  var presses = 0
+  var keys = 0
+  /// A menu Dew failed to close is closed after 3 s, so the test fails rather than the app hanging in its tracking loop.
+  var watchdogClosed = false
+  override var acceptsFirstResponder: Bool { true }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) {
+    presses += 1
+    pop(event)
+  }
+  override func keyDown(with event: NSEvent) {
+    keys += 1
+    pop(event)
+  }
+  private func pop(_ event: NSEvent) {
+    let menu = NSMenu()
+    menu.addItem(withTitle: "dew-fixture", action: nil, keyEquivalent: "")
+    var open = true
+    nonisolated(unsafe) let tracked = menu
+    RunLoop.main.add(Timer(timeInterval: 3, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard open else { return }
+        self?.watchdogClosed = true
+        tracked.cancelTracking()
+      }
+    }, forMode: .common)
+    NSMenu.popUpContextMenu(menu, with: event, for: self)
+    open = false
   }
 }

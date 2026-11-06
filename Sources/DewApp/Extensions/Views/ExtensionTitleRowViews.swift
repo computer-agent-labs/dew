@@ -161,6 +161,7 @@ struct ExtensionOverflowMenu: View {
     .menuIndicator(.hidden)
     .buttonStyle(.tabIcon)
     .fixedSize()
+    .opensMenu()
     .opacity(visible ? 1 : 0)
     .animationWrapper(.slowSmooth, value: visible)
     .e2eFrame("extension.menu.\(workspaceID.uuidString)")

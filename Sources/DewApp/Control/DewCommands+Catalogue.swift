@@ -91,6 +91,7 @@ extension DewCommands {
     14: "the person ended picking without sending anything: ask them in your chat what they meant",
     15: "only the person can allow a page's permission (the camera, notifications…): `dialog ask` puts it to them, `dialog deny` turns it down",
     16: "that command uses Dew's own AI, which is off in Settings › AI: only the person turns it on; don't retry",
+    17: "that `ui click` would open a menu, which takes the person's keyboard while Dew is in the background, so nothing was clicked (or Dew closed it): run what it leads to with `dew run` / `dew press` (`dew commands` lists them), or ask the person in your chat",
   ]
 
   /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped (the skill

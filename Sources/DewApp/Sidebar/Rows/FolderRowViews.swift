@@ -305,6 +305,7 @@ struct FolderRowView: View {
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)
           .accessibilityIdentifier("folderRow.options")
+          .e2eFrame("folderRow.options.\(folder.id.uuidString)")
         Button { app.actions.requestMarkFolderAsDone(folder); hoveringDone = false } label: { Image(systemName: "checkmark") }
           .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
           .help("Mark the folder's pages as done")
