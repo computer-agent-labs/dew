@@ -349,7 +349,8 @@ final class PermissionGuide {
       }
       guard let self, self.session == current, let request = self.request else { return }
       let alertIsUp = self.alertIsUp
-      self.completeGranted(bringBack: request.returnsToDew)
+      // The person gone to another app meanwhile (⌘Tab to Slack) stays there, as with Full Disk Access's alert.
+      self.completeGranted(bringBack: request.returnsToDew && (self.settingsIsFront() || NSRunningApplication.current.isActive))
       guard noAlert else { return }
       // An alert later than the wait is left behind Dew: logged, to see if the wait should be longer.
       try? await Task.sleep(nanoseconds: 3_000_000_000)
