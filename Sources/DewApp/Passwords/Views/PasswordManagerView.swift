@@ -49,7 +49,11 @@ struct PasswordManagerView: View {
     guard !authenticating else { return }
     authenticating = true
     defer { authenticating = false }
-    if await system.authenticator.authenticate(reason: "access your saved passwords") { locked = false }
+    if await system.authenticator.authenticate(reason: "access your saved passwords") {
+      // Read the logins afresh: an earlier refused read (a locked keychain) is retried now, not after its delay.
+      system.controller.storeDidChange()
+      locked = false
+    }
   }
 
   // MARK: Locked

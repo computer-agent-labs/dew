@@ -74,6 +74,8 @@ public final class PasswordsController {
   @ObservationIgnored private var recentUsernames: [UUID: (site: String, username: String, date: Date)] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var cachedCredentials: [SavedCredential]?
+  /// When the store last refused to list logins (`allCredentials`).
+  @ObservationIgnored private var failedReadAt: Date?
   /// Logins the user declined to save in a tab ("Not now"): not offered again until the tab closes.
   @ObservationIgnored private var declined: [UUID: Set<String>] = [:]
 
@@ -91,6 +93,9 @@ public final class PasswordsController {
   /// Delay before a blur hides the list (lets a click on the popover land first).
   @ObservationIgnored public var blurDelay: Duration = .milliseconds(250)
   @ObservationIgnored public var now: () -> Date = Date.init
+  /// How long a refused read lists nothing before the store is asked again. A locked login keychain may ask to be
+  /// unlocked on each read, and logins are read on every login-field focus and Settings redraw.
+  @ObservationIgnored public var retryAfterFailedRead: TimeInterval = 60
 
   public init(store: any PasswordStore, isActive: Bool = true, importedPasswords: Bool = false) {
     self.store = store
@@ -101,12 +106,20 @@ public final class PasswordsController {
   // MARK: Saved logins
 
   /// Every saved login (no secrets), cached until `storeDidChange()`. A read the store refused (a locked keychain, a
-  /// denied prompt) lists nothing and isn't cached, so the next one tries again.
+  /// denied prompt) lists nothing, and the store is asked again after `storeDidChange()` (Settings › Passwords calls
+  /// it when unlocked) or `retryAfterFailedRead`, not on every call: before, the empty list was kept until a save.
   public func allCredentials() -> [SavedCredential] {
     if let cachedCredentials { return cachedCredentials }
-    guard let all = try? store.credentials() else { return [] }
-    cachedCredentials = all
-    return all
+    if let failedReadAt, now().timeIntervalSince(failedReadAt) < retryAfterFailedRead { return [] }
+    do {
+      let all = try store.credentials()
+      cachedCredentials = all
+      failedReadAt = nil
+      return all
+    } catch {
+      failedReadAt = now()
+      return []
+    }
   }
 
   public func credentials(forPageHost host: String, typedUsername: String = "") -> [SavedCredential] {
@@ -116,6 +129,7 @@ public final class PasswordsController {
   /// Call after any change to the store made elsewhere (manager, import).
   public func storeDidChange() {
     cachedCredentials = nil
+    failedReadAt = nil
     revision += 1
   }
 

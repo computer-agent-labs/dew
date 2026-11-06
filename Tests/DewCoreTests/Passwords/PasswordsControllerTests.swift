@@ -168,13 +168,30 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(try controller.store.password(host: "github.com", username: "octo-2"), "newer-pass")
   }
 
-  func testAFailedReadIsntCached() {
+  func testAFailedReadIsRetriedLaterNotOnEveryCall() {
     let store = FlakyPasswordStore()
     let controller = PasswordsController(store: store)
+    var clock = Date(timeIntervalSinceReferenceDate: 0)
+    controller.now = { clock }
     store.failing = true
+    for _ in 0..<5 { XCTAssertEqual(controller.allCredentials(), []) }
+    XCTAssertEqual(store.reads, 1, "a refused read (a locked keychain's unlock prompt) isn't repeated on every call")
+
+    store.failing = false
+    clock += controller.retryAfterFailedRead - 1
+    XCTAssertEqual(controller.allCredentials(), [])
+    XCTAssertEqual(store.reads, 1)
+    clock += 1
+    XCTAssertEqual(controller.allCredentials().map(\.username), ["octo"], "asked again once the retry delay passed")
+    XCTAssertEqual(store.reads, 2)
+
+    store.failing = true
+    controller.storeDidChange()
     XCTAssertEqual(controller.allCredentials(), [])
     store.failing = false
-    XCTAssertEqual(controller.allCredentials().map(\.username), ["octo"], "the next read tries the store again")
+    controller.storeDidChange()
+    XCTAssertEqual(controller.allCredentials().map(\.username), ["octo"], "a store change asks again at once")
+    XCTAssertEqual(store.reads, 4)
   }
 
   func testNoSavePromptWhileTheStoreCantSave() {
@@ -237,12 +254,14 @@ final class PasswordsControllerTests: XCTestCase {
   }
 }
 
-/// Lists one login, or throws while `failing` (a locked keychain); `saves` false is a signed-out store.
+/// Lists one login (counting `reads`), or throws while `failing` (a locked keychain); `saves` false is a signed-out store.
 private final class FlakyPasswordStore: PasswordStore, @unchecked Sendable {
   var failing = false
   var saves = true
   var canSave: Bool { saves }
+  private(set) var reads = 0
   func credentials() throws -> [SavedCredential] {
+    reads += 1
     if failing { throw PasswordStoreError.keychain(-25308) }
     return [SavedCredential(host: "github.com", username: "octo")]
   }
