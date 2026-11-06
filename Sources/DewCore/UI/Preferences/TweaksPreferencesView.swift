@@ -21,12 +21,27 @@ struct TweaksPreferencesView: View {
   }
 
   /// A row's subtitle: its kind, where it applies, and what keeps it from running when it's on.
-  static func subtitle(_ tweak: Tweak, workspaceTitle: String?) -> String {
+  static func subtitle(_ tweak: Tweak, workspaceTitle: String?, stopped: Bool = false, problems: [TweakCheck.Problem] = []) -> String {
     var parts: [String] = [tweak.recipe.knownKind?.title ?? "Needs a newer Dew"]
+    if let blocked = blockedReason(problems) { parts.append(blocked) }
     if let site = tweak.recipe.scope.site { parts.append(site) }
     if tweak.recipe.scope.workspaceID != nil { parts.append(workspaceTitle.map { "Only in \($0)" } ?? "Its workspace is gone") }
     if tweak.version > 1 { parts.append("Version \(tweak.version)") }
+    if stopped { parts.append("Stopped working") }
     return parts.joined(separator: " · ")
+  }
+
+  /// Why a tweak that came by sync doesn't run here, when its kind alone doesn't say: a step this Dew doesn't know
+  /// (likely a newer Dew's), else anything else its check refuses.
+  static func blockedReason(_ problems: [TweakCheck.Problem]) -> String? {
+    guard !problems.isEmpty, !problems.contains(where: { if case .unknownKind = $0 { true } else { false } }) else { return nil }
+    let stepProblem = problems.contains { problem in
+      switch problem {
+      case .badStep, .pageStep, .noSteps, .tooManySteps: true
+      default: false
+      }
+    }
+    return stepProblem ? "Needs a newer Dew" : "Can't run here"
   }
 
   /// The button at the bottom: what's picked, else all tweaks off or back on (search aside, as Data's clears all).
@@ -81,7 +96,8 @@ struct TweaksPreferencesView: View {
     } rows: {
       ForEach(Array(rows.enumerated()), id: \.element.id) { index, tweak in
         if index > 0 { SettingsHairline() }
-        TweakRow(tweak: tweak, subtitle: Self.subtitle(tweak, workspaceTitle: workspaceTitle(tweak)), allOff: library.tweaksAllOff,
+        TweakRow(tweak: tweak, subtitle: Self.subtitle(tweak, workspaceTitle: workspaceTitle(tweak), stopped: library.tweakTrouble[tweak.id] != nil,
+                                                    problems: library.passesCheck(tweak) ? [] : TweakCheck.check(tweak.recipe).problems), allOff: library.tweaksAllOff,
                  selected: toRemove.contains(tweak.id), hoverEnabled: !showDropDown,
                  toggle: { if toRemove.contains(tweak.id) { toRemove.remove(tweak.id) } else { toRemove.insert(tweak.id) } },
                  setOn: { library.setTweak(tweak.id, on: $0) },

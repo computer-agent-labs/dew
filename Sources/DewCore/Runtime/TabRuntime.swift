@@ -182,6 +182,10 @@ public final class TabRuntime {
   // MARK: Lookup
 
   public func browser(for tab: BrowserTab) -> (any BrowserHandle)? { browsers[tab.id] }
+  /// The tabs that have a browser now.
+  public var tabIDsWithBrowsers: [UUID] { Array(browsers.keys) }
+  /// A tab's browser by its id.
+  public func browser(forTabID id: UUID) -> (any BrowserHandle)? { browsers[id] }
 
   public func tab(for browser: any BrowserHandle) -> BrowserTab? {
     guard let id = tabIDByBrowser[registeredID(of: browser)] else { return nil }
@@ -1534,6 +1538,8 @@ public final class TabRuntime {
   var crashClock: () -> ContinuousClock.Instant = { ContinuousClock.now }
   /// A page's renderer crashed (counted for the crash summary, `CrashReports`).
   public var onPageCrash: (@MainActor () -> Void)?
+  /// Which page's renderer crashed, and at what address (page tweaks that ran there turn off, `PageTweakRuntime`).
+  public var onTabCrashed: (@MainActor (UUID, URL?) -> Void)?
 
   /// A crash reload and how far its navigation got. Forgotten once another page loads in the tab,
   /// if it fails or is cancelled, or after a reload by hand: a crash then is a new one.
@@ -1600,6 +1606,7 @@ public final class TabRuntime {
       return
     }
     onPageCrash?()
+    onTabCrashed?(tab.id, tab.url)
     let again = crashReloads[tab.id].map { crashClock() - $0.at < crashRetryWindow } ?? false
     if visibleTabIDs.contains(tab.id) || again {
       if again { log.info("page renderer \(reason, privacy: .public) again soon after its reload: left crashed") }

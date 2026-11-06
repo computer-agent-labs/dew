@@ -193,6 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       // The `dew` tool's socket answers for the open data's services (stopped with them at a switch).
       startCommandLineControl(services: services)
+      // After the passwords' and Dew Agent' load hooks, which it chains.
+      services.pageTweaks.install()
       guard firstLaunch else {
         for url in pendingURLs { open(url) }
         pendingURLs = []

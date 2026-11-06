@@ -277,7 +277,7 @@ final class TweakLiveSyncTests: XCTestCase {
   }
 
   private let shorts = TweakRecipe(name: "No Shorts", emoji: "🩳", kind: .page, scope: TweakWhere(site: "youtube.com"),
-                                   steps: [.object(["hide": .object(["name": .string("Shorts")])])])
+                                   steps: [.object(["hide": .object(["role": .string("region"), "name": .string("Shorts")])])])
 
   func testATweakReachesTheOtherMacAndBothMacsEditsHold() async throws {
     try await a.start()

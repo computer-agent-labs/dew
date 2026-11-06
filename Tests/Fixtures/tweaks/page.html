@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Tweaks fixture</title>
+<style>body { font-family: Helvetica, sans-serif; margin: 20px } section, .promo { padding: 12px; margin: 8px 0; background: #eef }</style>
+</head>
+<body>
+  <header><h1>Fixture tube</h1></header>
+  <!-- Page tweaks: a shelf named "Shorts" by its heading, one more added later, and others. -->
+  <section id="shorts" class="reel-shelf"><h2>Shorts</h2><p>A short</p></section>
+  <section id="news"><h2>News</h2><p>The news</p></section>
+  <div class="promo" id="promo">A promo banner</div>
+  <p id="text">Body text</p>
+  <script>
+    setTimeout(() => {
+      const s = document.createElement('section');
+      s.id = 'late';
+      s.innerHTML = '<h2>Shorts</h2><p>Another short</p>';
+      document.body.appendChild(s);
+    }, 400);
+  </script>
+</body>
+</html>

@@ -209,6 +209,8 @@ public enum TweakCheck {
 
   public enum Problem: Equatable, Sendable, CustomStringConvertible {
     case noName, nameTooLong, nameCharacters, emoji, unknownKind(String), noSteps, tooManySteps, badStep(Int), site(String), needsSite, tooLarge
+    /// A step of a page tweak that isn't in its vocabulary (`PageTweakCheck`), and why.
+    case pageStep(Int, String)
 
     public var description: String {
       switch self {
@@ -223,6 +225,7 @@ public enum TweakCheck {
       case .site(let site): "“\(site)” isn't a website."
       case .needsSite: "A page tweak applies to one site."
       case .tooLarge: "A tweak is at most \(maxRecipeBytes / 1024) KB."
+      case .pageStep(let i, let why): "Step \(i + 1) \(why)."
       }
     }
   }
@@ -247,6 +250,9 @@ public enum TweakCheck {
       if let tidy = self.site(site) { r.scope.site = tidy } else { problems.append(.site(site)) }
     } else if r.knownKind == .page {
       problems.append(.needsSite)
+    }
+    if r.knownKind == .page, !problems.contains(where: { if case .badStep = $0 { true } else { false } }) {
+      problems += PageTweakCheck.problems(r.steps).map { .pageStep($0.index, $0.why) }
     }
     if bytes(r) > maxRecipeBytes { problems.append(.tooLarge) }
     return (r, problems)
@@ -295,8 +301,8 @@ public enum TweakCheck {
   /// domain (`SiteMatching.site`). Nil for anything else: Dew's own pages, files, other schemes, single labels, IP
   /// addresses, malformed labels (`a..com`, `-x-.com`), and a public suffix by itself (`co.uk`, `github.io`).
   ///
-  /// `SiteMatching`'s suffix list is short: a host under a private suffix it doesn't list (`alice.substack.com`,
-  /// `x.myshopify.com`) folds into that suffix's site.
+  /// A host under a platform where each person's site is a subdomain keeps its label (`personalSiteSuffixes`:
+  /// `alice.substack.com`, `x.myshopify.com`), beyond the hosting platforms `SiteMatching` lists.
   public static func site(_ text: String) -> String? {
     var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if t.contains("://") {
@@ -318,8 +324,21 @@ public enum TweakCheck {
     guard labels.count >= 2, t.count <= 253, labels.allSatisfy(isLabel),
           !(labels.last ?? "").allSatisfy(\.isNumber),
           !SiteMatching.multiLabelSuffixes.contains(t) else { return nil }
+    // A person's own site on a platform: its label too, so a tweak for one blog isn't for all of them.
+    if let suffix = personalSiteSuffixes.first(where: { t.hasSuffix("." + $0) }),
+       let label = t.dropLast(suffix.count + 1).split(separator: ".").last {
+      return "\(label).\(suffix)"
+    }
     return SiteMatching.site(of: t)
   }
+
+  /// Platforms where each person's site is a subdomain, beyond `SiteMatching`'s list (which passwords and agent grants
+  /// share): a tweak's site keeps the label under them (`alice.substack.com`, not `substack.com`). The platform's own site
+  /// (`substack.com`) is a site as it is.
+  static let personalSiteSuffixes: [String] = [
+    "substack.com", "myshopify.com", "wordpress.com", "tumblr.com", "notion.site", "webflow.io", "wixsite.com",
+    "squarespace.com", "itch.io", "neocities.org", "carrd.co", "bandcamp.com", "medium.com", "ghost.io", "framer.website",
+  ]
 
   /// A host's label: 1–63 letters, digits and hyphens, not starting or ending with a hyphen.
   static func isLabel(_ label: Substring) -> Bool {

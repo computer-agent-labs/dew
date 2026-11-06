@@ -1,0 +1,134 @@
+import XCTest
+@testable import DewCore
+
+/// Page tweaks: the step vocabulary, its checks, the plan the page script reads.
+@MainActor
+final class PageTweakTests: XCTestCase {
+  private func step(_ verb: String, _ args: LiveValue) -> LiveValue { .object([verb: args]) }
+  private func target(_ fields: [String: String]) -> LiveValue { .object(fields.mapValues(LiveValue.string)) }
+
+  func testTheVocabulary() {
+    XCTAssertEqual(PageTweakStep(step("hide", target(["role": "Region", "name": " Shorts ", "fallback": "ytd-reel-shelf-renderer"]))),
+                   .hide(PageTweakTarget(role: "region", name: "Shorts", selector: "ytd-reel-shelf-renderer")))
+    XCTAssertEqual(PageTweakStep(step("hide", target(["selector": "#promo > .ad"]))), .hide(PageTweakTarget(selector: "#promo > .ad")))
+    XCTAssertEqual(PageTweakStep(step("style", .object(["selector": .string("#text"), "set": .object(["color": .string("#333"),
+                                                                                                   "max-width": .string("60ch")])]))),
+                   .style(PageTweakTarget(selector: "#text"), ["color": "#333", "max-width": "60ch"]))
+    XCTAssertEqual(PageTweakStep(step("zoom", .number(1.25))), .zoom(1.25))
+    XCTAssertEqual(PageTweakStep(step("zoom", .object(["level": .number(2)]))), .zoom(2))
+    XCTAssertEqual(PageTweakStep(step("dark", .bool(true))), .dark)
+    XCTAssertEqual(PageTweakStep(step("font", .string("Georgia"))), .font("Georgia"))
+    XCTAssertEqual(PageTweakStep(step("font", .object(["family": .string("monospace")]))), .font("monospace"))
+  }
+
+  func testWhatAPageStepCantBe() {
+    func refused(_ v: LiveValue, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
+      if case .ok = PageTweakCheck.parse(v) { XCTFail("kept: \(why)", file: file, line: line) }
+    }
+    refused(step("js", .string("alert(1)")), "no script step")
+    refused(step("click", target(["selector": "button"])), "not in a2's vocabulary")
+    refused(step("hide", target(["role": "link"])), "a role without a name would hide every link")
+    refused(step("hide", target(["name": "Shorts"])), "a name without a role")
+    refused(step("hide", target(["selector": "a{} body"])), "braces")
+    refused(step("hide", target(["selector": "@import url(x)"])), "an at-rule")
+    refused(step("hide", target(["selector": "a /* x */"])), "a comment")
+    refused(step("hide", target(["selector": "<script>"])), "markup")
+    refused(step("hide", target(["selector": String(repeating: "a", count: 301)])), "too long")
+    refused(step("style", .object(["selector": .string("p"), "set": .object(["background-image": .string("none")])])), "a property off the list")
+    refused(step("style", .object(["selector": .string("p"), "set": .object(["background-color": .string("url(https://x.example/a)")])])),
+            "a value that loads")
+    refused(step("style", .object(["selector": .string("p"), "set": .object(["color": .string("red; position: fixed")])])), "a second declaration")
+    refused(step("style", .object(["selector": .string("p"), "set": .object(["color": .string("image-set(x)")])])), "a function off the list")
+    refused(step("style", .object(["selector": .string("p"), "set": .object(["display": .string("table")])])), "a display value off the list")
+    refused(step("style", .object(["selector": .string("p"), "set": .object([:])])), "nothing set")
+    refused(step("zoom", .number(5)), "past 300%")
+    refused(step("font", .string("Comic Sans; color: red")), "more than a name")
+    // Allowed functions.
+    XCTAssertNotNil(PageTweakStep(step("style", .object(["selector": .string("p"), "set": .object(["color": .string("rgba(0, 0, 0, 0.5)"),
+                                                                                                    "width": .string("calc(100% - 20px)")])]))))
+  }
+
+  func testAPageTweakIsCheckedStepByStep() {
+    let site = TweakWhere(site: "example.com")
+    let ok = TweakRecipe(name: "Quiet", kind: .page, scope: site, steps: [step("dark", .null), step("hide", target(["selector": ".ad"]))])
+    XCTAssertEqual(TweakCheck.check(ok).problems, [])
+    let bad = TweakRecipe(name: "Quiet", kind: .page, scope: site, steps: [step("dark", .null), step("js", .string("x"))])
+    XCTAssertEqual(TweakCheck.check(bad).problems, [.pageStep(1, "“js” isn't a page step")])
+    // Commands and rules aren't page steps: their own pieces check them.
+    XCTAssertEqual(TweakCheck.check(TweakRecipe(name: "Morning", kind: .command, steps: [step("open", .string("https://a.example"))])).problems, [])
+  }
+
+  func testThePlanIsDataForEverySitesActiveTweaks() throws {
+    let library = BrowserLibrary()
+    let a = try library.addTweak(TweakRecipe(name: "No Shorts", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                             steps: [step("hide", target(["role": "region", "name": "Shorts"]))])).get()
+    let b = try library.addTweak(TweakRecipe(name: "Dark docs", kind: .page, scope: TweakWhere(site: "docs.example.com"),
+                                             steps: [step("dark", .null)])).get()
+    _ = try library.addTweak(TweakRecipe(name: "Morning", kind: .command, steps: [step("open", .string("https://mail.example"))])).get()
+    library.setTweak(b.id, on: false)
+    let plan = PageTweakPlan.plan(library.activeTweaks)
+    XCTAssertEqual(plan.count, 1, "only active page tweaks")
+    XCTAssertEqual(plan[0]["id"] as? String, a.id.uuidString)
+    XCTAssertEqual(plan[0]["site"] as? String, "youtube.com")
+    let json = PageTweakPlan.json(plan)
+    XCTAssertTrue(json.contains(#""op":"hide""#), json)
+    // A name with quotes stays data in the script: JSON, never pasted into code.
+    let quoted = try library.addTweak(TweakRecipe(name: "Q", kind: .page, scope: TweakWhere(site: "x.example"),
+                                                  steps: [step("hide", target(["role": "region", "name": "a\"); alert(1); (\""]))])).get()
+    let script = PageTweakScript.apply(PageTweakPlan.json(PageTweakPlan.plan([quoted])))
+    XCTAssertTrue(script.contains(#"a\"); alert(1); (\""#), "escaped inside a JSON string")
+  }
+
+  func testWhichPagesATweakIsFor() throws {
+    let t = Tweak(recipe: TweakCheck.check(TweakRecipe(name: "A", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                                       steps: [step("dark", .null)])).recipe)
+    XCTAssertTrue(PageTweakPlan.applies(t, toHost: "youtube.com"))
+    XCTAssertTrue(PageTweakPlan.applies(t, toHost: "www.youtube.com"))
+    XCTAssertTrue(PageTweakPlan.applies(t, toHost: "m.youtube.com"))
+    XCTAssertFalse(PageTweakPlan.applies(t, toHost: "notyoutube.com"))
+    XCTAssertFalse(PageTweakPlan.applies(t, toHost: "youtube.com.evil.example"))
+    XCTAssertFalse(PageTweakPlan.applies(t, toHost: nil))
+    let library = BrowserLibrary()
+    _ = try library.addTweak(t.recipe).get()
+    XCTAssertEqual(library.pageTweaks(forHost: "www.youtube.com").count, 1)
+    XCTAssertEqual(library.pageTweaks(forHost: "example.com").count, 0)
+  }
+
+  func testOnePersonsSiteOnAPlatformIsItsOwnSite() throws {
+    XCTAssertEqual(TweakCheck.site("alice.substack.com"), "alice.substack.com")
+    XCTAssertEqual(TweakCheck.site("https://news.alice.substack.com/p/1"), "alice.substack.com")
+    XCTAssertEqual(TweakCheck.site("substack.com"), "substack.com", "the platform's own site")
+    XCTAssertEqual(TweakCheck.site("shop.myshopify.com"), "shop.myshopify.com")
+    let t = Tweak(recipe: TweakCheck.check(TweakRecipe(name: "A", kind: .page, scope: TweakWhere(site: "alice.substack.com"),
+                                                       steps: [step("dark", .null)])).recipe)
+    XCTAssertTrue(PageTweakPlan.applies(t, toHost: "alice.substack.com"))
+    XCTAssertFalse(PageTweakPlan.applies(t, toHost: "bob.substack.com"))
+    XCTAssertFalse(PageTweakPlan.applies(t, toHost: "substack.com"))
+  }
+
+  func testASyncedTweakThatDoesntPassSaysWhy() {
+    var t = Tweak(recipe: TweakRecipe(name: "Click", kind: .page, scope: TweakWhere(site: "example.com"), steps: [step("click-once", .null)]))
+    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+                   "Page · Needs a newer Dew · example.com", "a step a newer Dew added")
+    t.recipe.steps = [step("dark", .null)]
+    t.recipe.name = "Two\nlines"
+    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+                   "Page · Can't run here · example.com")
+    t.recipe.kind = "window"
+    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+                   "Needs a newer Dew · example.com", "the kind says it already")
+  }
+
+  func testHideThisMakesATweakFromWhatWasPointedAt() {
+    let named = PageTweakFromPick.recipe(role: "region", name: "  Shorts\n ", selector: "#shorts", tag: "section", site: "youtube.com")
+    XCTAssertEqual(named.name, "Hide Shorts")
+    XCTAssertEqual(named.scope.site, "youtube.com")
+    XCTAssertEqual(named.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(role: "region", name: "Shorts", selector: "#shorts")))
+    XCTAssertEqual(TweakCheck.check(named).problems, [])
+    // Nothing to name it by: the selector alone, named after the role or tag.
+    let unnamed = PageTweakFromPick.recipe(role: "", name: "", selector: "body > div:nth-of-type(3)", tag: "div", site: "example.com")
+    XCTAssertEqual(unnamed.name, "Hide div")
+    XCTAssertEqual(unnamed.steps.first.flatMap(PageTweakStep.init), .hide(PageTweakTarget(selector: "body > div:nth-of-type(3)")))
+    XCTAssertEqual(TweakCheck.check(unnamed).problems, [])
+  }
+}

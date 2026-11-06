@@ -219,6 +219,17 @@ public protocol CommandContext: AnyObject {
   /// Settings › Tweaks and the tweak commands: the library whose tweaks they show and change (`BrowserLibrary+Tweaks`).
   /// Default: none.
   var tweakLibrary: BrowserLibrary? { get }
+  /// Shelves (`BrowserLibrary+Shelves`): the library whose shelves the Save commands and the
+  /// Shelves modal show and change. Default: none.
+  var shelfLibrary: BrowserLibrary? { get }
+  /// Takes these off Shelves (`BrowserLibrary.removeShelfItems`), with an Undo toast (`toastTitle`, `subtitle`) that puts
+  /// them back; ⌘Z too.
+  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?)
+  /// Shelves' Open: the shelf's pages as a folder in the current workspace (`BrowserActions.openShelf`). False when
+  /// there's nothing to open.
+  @discardableResult func openShelf(_ shelfID: String) -> Bool
+  /// "Hide something on this page": hiding mode over the tab's page.
+  func startHidePick(_ tabID: UUID)
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
   func makeDefaultBrowser() async -> Bool
 
@@ -272,9 +283,6 @@ public protocol CommandContext: AnyObject {
   var popupModalTabID: UUID? { get }
   /// That popup is a Peek (a link shown over its page): Esc closes it too, and it can be kept as a page.
   var popupModalIsPeek: Bool { get }
-  /// Shelves (`BrowserLibrary+Shelves`): the library whose shelves the Save commands and the
-  /// Shelves modal show and change. Default: none.
-  var shelfLibrary: BrowserLibrary? { get }
 }
 
 /// `keepAsPage`: a Peek only (⌥→, ⌘O in Traditional), it becomes a subpage of its page.
@@ -318,7 +326,6 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
-  var shelfLibrary: BrowserLibrary? { nil }
   var linkRules: [LinkRule] { [] }
   var linkPreviewMode: LinkPreviewMode {
     get { .always }
@@ -328,6 +335,10 @@ public extension CommandContext {
   func updateLinkRule(_ rule: LinkRule) {}
   func removeLinkRule(id: UUID) {}
   var tweakLibrary: BrowserLibrary? { nil }
+  var shelfLibrary: BrowserLibrary? { nil }
+  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) { shelfLibrary?.removeShelfItems(ids) }
+  @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
+  func startHidePick(_ tabID: UUID) {}
 }
 
 public extension CommandContext {

@@ -110,12 +110,16 @@ public struct SitePreferencesView: View {
   let editor: SitePreferenceEditor
   var showsWebsiteData = false
   var env: CommandEnvironment?
+  /// The page the popover is about (the site menu): its site's page tweaks show, and "Hide something…" points at it.
+  var tabID: UUID?
   @State private var resetHovered = false
+  @Environment(\.dismiss) private var dismiss
 
-  public init(editor: SitePreferenceEditor, showsWebsiteData: Bool = false, env: CommandEnvironment? = nil) {
+  public init(editor: SitePreferenceEditor, showsWebsiteData: Bool = false, env: CommandEnvironment? = nil, tabID: UUID? = nil) {
     self.editor = editor
     self.showsWebsiteData = showsWebsiteData
     self.env = env
+    self.tabID = tabID
   }
 
   public var body: some View {
@@ -175,6 +179,10 @@ public struct SitePreferencesView: View {
         .frame(width: 120)
       }
 
+      if let tabID, let host = editor.host, let library = env?.context.tweakLibrary {
+        tweaksSection(library: library, host: host, tabID: tabID)
+      }
+
       if showsWebsiteData, let host = editor.host {
         sectionTitle("Website data")
         HStack(spacing: 0) {
@@ -191,6 +199,53 @@ public struct SitePreferencesView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
+  }
+
+  /// The site's page tweaks: "2 tweaks on youtube.com", each with its switch and, once it
+  /// found nothing on a page here, "Stopped working"; then "Hide something…", pointing at the page.
+  @ViewBuilder private func tweaksSection(library: BrowserLibrary, host: String, tabID: UUID) -> some View {
+    let tweaks = library.pageTweaks(forHost: host)
+    let site = TweakCheck.site(host) ?? host
+    sectionTitle(tweaks.isEmpty ? "Tweaks" : "\(tweaks.count) \("tweak".pluralize(count: tweaks.count)) on \(site)")
+    VStack(spacing: 10) {
+      ForEach(tweaks) { tweak in
+        HStack(spacing: 8) {
+          Text(tweak.recipe.emoji).frame(width: 16)
+          VStack(alignment: .leading, spacing: 1) {
+            Text(tweak.recipe.name).font(SettingsMetrics.titleFont).lineLimit(1)
+            if library.tweakTrouble[tweak.id] == .stoppedMatching, tweak.isOn {
+              Text("Stopped working").font(.system(size: 11)).foregroundColor(.secondary)
+                .accessibilityIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)")
+            }
+          }
+          Spacer(minLength: 0)
+          Toggle("", isOn: Binding(get: { tweak.isOn }, set: { library.setTweak(tweak.id, on: $0) }))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .labelsHidden()
+            .tint(theme.accent)
+            .disabled(library.tweaksAllOff)
+            .accessibilityLabel(tweak.recipe.name)
+            .accessibilityIdentifier("sitePreferences.tweak.\(tweak.id.uuidString)")
+            .e2eFrame("sitePreferences.tweak.\(tweak.id.uuidString)")
+        }
+      }
+      HStack(spacing: 0) {
+        if library.tweaksAllOff && !tweaks.isEmpty {
+          Text("All tweaks are off").font(SettingsMetrics.titleFont).foregroundColor(.secondary)
+        }
+        Spacer(minLength: 0)
+        Button {
+          dismiss()
+          env?.context.startHidePick(tabID)
+        } label: {
+          Text("Hide something…").font(.callout).padding(.horizontal, 3)
+        }
+        .buttonStyle(.simple(theme.accent, slim: true))
+        .accessibilityIdentifier("sitePreferences.hideSomething")
+        .e2eFrame("sitePreferences.hideSomething")
+      }
+    }
   }
 
   private func sectionTitle(_ title: String) -> some View {

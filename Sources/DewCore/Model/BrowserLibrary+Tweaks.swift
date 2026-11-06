@@ -106,6 +106,19 @@ extension BrowserLibrary {
   }
 }
 
+extension BrowserLibrary {
+  /// The page tweaks for `host` (its site or a subdomain of it), on or off, in order.
+  public func pageTweaks(forHost host: String?) -> [Tweak] {
+    tweaks.filter { PageTweakPlan.applies($0, toHost: host) }
+  }
+}
+
+/// What went wrong with a page tweak on this Mac (`BrowserLibrary.tweakTrouble`).
+public enum TweakTrouble: Equatable, Sendable {
+  /// A page of its site loaded and its steps found nothing to act on (the site changed).
+  case stoppedMatching
+}
+
 /// Why a tweak wasn't kept or changed.
 public struct TweakError: Error, Equatable, Sendable, CustomStringConvertible {
   public var problems: [TweakCheck.Problem]

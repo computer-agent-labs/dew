@@ -538,6 +538,25 @@ extension AppState: CommandContext {
   func updateLinkRule(_ rule: LinkRule) { library.updateLinkRule(rule) }
   func removeLinkRule(id: UUID) { library.removeLinkRule(id: id) }
   var tweakLibrary: BrowserLibrary? { library }
+  var shelfLibrary: BrowserLibrary? { library }
+
+  @discardableResult func openShelf(_ shelfID: String) -> Bool {
+    guard let source = library.shelfOpenSource(shelfID) else { return false }
+    return actions.openShelf(source) != nil
+  }
+
+  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) {
+    let removed = library.removeShelfItems(ids)
+    guard !removed.isEmpty else { return }
+    effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+      self?.library.restoreRemovedShelfItems(removed)
+    }, cleanup: nil)
+    effects.present(toast: ActionToast(title: toastTitle, subtitle: subtitle, icon: "books.vertical", showsUndo: true))
+  }
+  func startHidePick(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    AppExtras.appChat?.startPick(tab, hiding: true, in: self)
+  }
 
   func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
 

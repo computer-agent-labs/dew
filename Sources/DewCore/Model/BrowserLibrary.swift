@@ -75,6 +75,9 @@ public final class BrowserLibrary {
   /// Whether each tweak's recipe passes `TweakCheck`, as last checked (`BrowserLibrary.passesCheck`): a recipe that came
   /// by sync, from the database or from a newer Dew wasn't checked here when kept.
   @ObservationIgnored var tweakChecks: [UUID: (recipe: TweakRecipe, ok: Bool)] = [:]
+  /// Page tweaks that stopped finding what they act on in a page here (this Mac's, never saved), shown once in the site
+  /// menu: `PageTweakRuntime` sets and clears it.
+  public var tweakTrouble: [UUID: TweakTrouble] = [:]
 
   /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace

@@ -235,6 +235,8 @@ public extension CommandID {
   static let showTweaks: CommandID = "showTweaks"
   /// "Turn off all tweaks", or back on (`BrowserLibrary.tweaksOff`).
   static let turnOffAllTweaks: CommandID = "turnOffAllTweaks"
+  /// Hiding mode over the page: what the person points at is hidden on the site (a page tweak).
+  static let hideOnPage: CommandID = "hideOnPage"
   static let changeAdBlocker: CommandID = "changeAdBlocker"
   static let autoHideTopbar: CommandID = "autoHideTopbar"
   static let editAutoSyncPreferences: CommandID = "editAutoSyncPreferences"

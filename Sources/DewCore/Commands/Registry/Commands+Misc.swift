@@ -60,6 +60,16 @@ extension Commands {
         inv.context.startAgentPick(tabID)
       },
 
+      // Pointing, then the thing is hidden on the site for good (a page tweak).
+      CommandDefinition(.hideOnPage, row: { env in
+        CommandRow(title: "Hide something on this page", subtitle: "Point at it to hide it on this site", icon: .symbol("eye.slash"),
+                   disabled: env.context.primaryTabID == nil, category: .advanced,
+                   keywords: "tweak hide remove block zap element annoying banner", priority: .medium)
+      }) { inv in
+        guard let tabID = inv.tabID(.activeTab) else { return }
+        inv.context.startHidePick(tabID)
+      },
+
       CommandDefinition(.toggleFocus, row: { env in
         let chrome = env.context.chrome
         let icon = chrome.rightPanelShowing && chrome.sideView == nil ? "rectangle.lefthalf.inset.fill" : "rectangle.inset.fill"
