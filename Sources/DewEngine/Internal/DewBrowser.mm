@@ -1967,8 +1967,11 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)observeFirstResponder {
   static NSMapTable* observed = [NSMapTable weakToWeakObjectsMapTable];
+  // A closed browser observes nothing, wherever its host view goes: the window would keep (unretained) a browser the
+  // app lets go.
+  NSWindow* target = _closed ? nil : _hostView.window;
   NSWindow* old = [observed objectForKey:self];
-  if (old == _hostView.window) {
+  if (old == target && (target || !_hostOcclusionObserver)) {
     return;
   }
   if (old) {
@@ -1978,16 +1981,16 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     }
     [observed removeObjectForKey:self];
   }
-  if (_hostView.window) {
-    [_hostView.window addObserver:self forKeyPath:@"firstResponder" options:0 context:(void*)kFirstResponderContext];
-    [observed setObject:_hostView.window forKey:self];
+  if (target) {
+    [target addObserver:self forKeyPath:@"firstResponder" options:0 context:(void*)kFirstResponderContext];
+    [observed setObject:target forKey:self];
   }
   // Host window ordered in / out, minimised, restored: occlusion changes with each (see -shouldShowGhost).
   for (id o in (NSArray*)_hostOcclusionObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:o];
   }
   _hostOcclusionObserver = nil;
-  if (NSWindow* w = _hostView.window) {
+  if (NSWindow* w = target) {
     __weak DewBrowser* weakSelf = self;
     NSMutableArray* observers = [NSMutableArray array];
     for (NSNotificationName name in @[ NSWindowDidChangeOcclusionStateNotification, NSWindowDidBecomeKeyNotification,
@@ -2128,16 +2131,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _devToolsRegistration = nullptr;
   _routedSessions->Clear();
   [_routedSessionHandlers removeAllObjects];
-  if (_hostView.window) {
-    @try {
-      [_hostView.window removeObserver:self forKeyPath:@"firstResponder" context:(void*)kFirstResponderContext];
-    } @catch (NSException*) {
-    }
-  }
-  for (id o in (NSArray*)_hostOcclusionObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:o];
-  }
-  _hostOcclusionObserver = nil;
+  [self observeFirstResponder];  // closed: stops observing the window it observed (first responder, occlusion)
   for (id o in _fillObservers) {
     [NSNotificationCenter.defaultCenter removeObserver:o];
   }
