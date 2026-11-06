@@ -136,24 +136,26 @@ struct ProfilesPreferencesView: View {
     return parts.joined(separator: " · ")
   }
 
+  private func profileMenuItems(_ profile: BrowserProfile, isDefault: Bool) -> [DewMenuItem] {
+    var items: [DewMenuItem] = [
+      .button("Rename") { startRenaming(profile) },
+      .menu("Color", ProfileColor.allCases.map { color in
+        .button(color.title, checked: color == profile.color) { actions.setProfileColor(profile.id, to: color) }
+      }),
+      .button(isDefault ? "Default for New Workspaces" : "Use for New Workspaces", checked: isDefault, enabled: !isDefault) {
+        actions.setDefaultProfile(profile.id)
+      },
+    ]
+    if !profile.isPersonal {
+      items += [.divider, .button("Delete Profile…", role: .destructive) { confirmDelete(profile) }]
+    }
+    return items
+  }
+
   private func profileMenu(_ profile: BrowserProfile, isDefault: Bool) -> some View {
-    Menu {
-      Button("Rename") { startRenaming(profile) }
-      Menu("Color") {
-        ForEach(ProfileColor.allCases, id: \.self) { color in
-          Button { actions.setProfileColor(profile.id, to: color) } label: {
-            if color == profile.color { Label(color.title, systemImage: "checkmark") } else { Text(color.title) }
-          }
-        }
-      }
-      Button { actions.setDefaultProfile(profile.id) } label: {
-        if isDefault { Label("Default for New Workspaces", systemImage: "checkmark") } else { Text("Use for New Workspaces") }
-      }
-      .disabled(isDefault)
-      if !profile.isPersonal {
-        Divider()
-        Button("Delete Profile…", role: .destructive) { confirmDelete(profile) }
-      }
+    let items = profileMenuItems(profile, isDefault: isDefault)
+    return Menu {
+      DewMenuContent(items)
     } label: {
       Image(systemName: "ellipsis.circle.fill").font(.system(size: 17, weight: .semibold)).foregroundColor(.secondary)
     }
@@ -161,7 +163,7 @@ struct ProfilesPreferencesView: View {
     .menuIndicator(.hidden)
     .buttonStyle(.basic)
     .frame(width: 22, height: 22)
-    .opensMenu()
+    .opensMenu(items)
     .accessibilityIdentifier("preferences.profiles.menu.\(profile.name)")
     .e2eFrame("preferences.profiles.menu.\(profile.name)")
   }
@@ -266,17 +268,20 @@ struct ProfilePickerMenu: View {
   let workspace: Workspace
   var manageProfiles: (() -> Void)?
 
+  private func menuItems(current: BrowserProfile) -> [DewMenuItem] {
+    var items: [DewMenuItem] = app.library.profiles.map { profile in
+      .button(profile.name, checked: profile.id == current.id) { app.actions.setProfile(profile.id, for: workspace) }
+    }
+    items += [.divider, .button("New Profile…") { app.actions.createProfile(for: workspace) }]
+    if let manageProfiles { items.append(.button("Manage Profiles…") { manageProfiles() }) }
+    return items
+  }
+
   var body: some View {
     let current = app.library.profile(of: workspace)
+    let items = menuItems(current: current)
     Menu {
-      ForEach(app.library.profiles) { profile in
-        Button { app.actions.setProfile(profile.id, for: workspace) } label: {
-          if profile.id == current.id { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
-        }
-      }
-      Divider()
-      Button("New Profile…") { app.actions.createProfile(for: workspace) }
-      if let manageProfiles { Button("Manage Profiles…", action: manageProfiles) }
+      DewMenuContent(items)
     } label: {
       HStack(spacing: 5) {
         ProfileBadge(profile: current, size: 16)
@@ -291,7 +296,7 @@ struct ProfilePickerMenu: View {
     .menuIndicator(.hidden)
     .buttonStyle(.basic)
     .fixedSize()
-    .opensMenu()
+    .opensMenu(items)
     .accessibilityIdentifier("profilePicker.\(workspace.id.uuidString)")
     .e2eFrame("profilePicker.\(workspace.id.uuidString)")
   }

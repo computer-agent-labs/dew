@@ -192,12 +192,17 @@ extension DewCommands {
     // Reading what's open drives nothing, so it goes on while an agent question is open. Scrolling presses nothing.
     if verb != nil, verb != "state" { try requireNoAgentQuestion() }
     if verb != nil, verb != "state", verb != "scroll" { try requireNoPermissionQuestion() }
-    if ["click", "press", "type", "key"].contains(verb ?? "") { try requireNoPause() }
+    if ["click", "press", "pick", "type", "key"].contains(verb ?? "") { try requireNoPause() }
     switch verb {
     case nil, "state": return try uiState()
     case "click", "press":
       guard let target = rest else { throw Failure("usage: dew ui click <x,y>", code: 2) }
       return try await uiClick(target)
+    case "pick":
+      guard args.positionals.count >= 3, let item = args.rest(from: 2) else {
+        throw Failure("usage: dew ui pick <x,y> <title> (as dew ui click listed it; a submenu's: \"Color > Blue\")", code: 2)
+      }
+      return try await uiPick(args.positionals[1], item)
     case "scroll":
       guard let amount = rest.flatMap(DewArguments.number) else { throw Failure("usage: dew ui scroll <dy> [--at x,y] (points; negative is up)", code: 2) }
       return try await uiScroll(amount, at: args[option: "at"])
@@ -208,7 +213,7 @@ extension DewCommands {
       guard let text = rest else { throw Failure("usage: dew ui key <keys>", code: 2) }
       return try await uiKey(text)
     default:
-      throw Failure("usage: dew ui [state | click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]", code: 2)
+      throw Failure("usage: dew \(Self.uiUsage)", code: 2)
     }
   }
 
@@ -220,28 +225,46 @@ extension DewCommands {
                   + "until they hand it back. Page commands wait for it", code: AgentExit.asking)
   }
 
-  /// Clicks the window at a point in window points from its top-left corner: a screenshot's pixels divided by the
-  /// display's scale (`dew ui` gives it). Clicks reach the window with Dew in the background, but not ones that open a
-  /// menu (`DewBackgroundMenus`).
-  func uiClick(_ target: String) async throws -> Output {
-    let window = try screenshotWindow(DewArguments())
-    guard case .point(let x, let y) = DewArguments.coordinates(target) else { throw Failure("usage: dew ui click <x,y> (window points from the top-left)", code: 2) }
+  nonisolated static let uiUsage = "ui [state | click <x,y> | pick <x,y> <item> | scroll <dy> [--at x,y] | type <text> | key <keys>]"
+
+  /// A `dew ui` point (window points from the top-left) in `window`'s own coordinates, its pointer moved there and the
+  /// checks made again right before the input: a question may have come up meanwhile (one while this one asked, a page's
+  /// permission question while the pointer moved).
+  func uiPoint(_ target: String, _ verb: String, in window: NSWindow) async throws -> (NSPoint, x: Double, y: Double) {
+    guard case .point(let x, let y) = DewArguments.coordinates(target) else {
+      throw Failure("usage: dew ui \(verb) <x,y> (window points from the top-left)", code: 2)
+    }
     guard x >= 0, y >= 0, x <= window.frame.width, y <= window.frame.height else {
       throw Failure("\(Int(x)),\(Int(y)) is outside the window (\(Int(window.frame.width))×\(Int(window.frame.height)))")
     }
     let point = NSPoint(x: x, y: window.frame.height - y)
     try await requireAgentAccess(at: point, in: window)
-    // The pointer moves first; checked again right before the press: a question may have come up meanwhile (one while
-    // this one asked, a page's permission question while the pointer moved).
     await WindowInput.move(to: point, in: window, via: .send)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
     try requireNoPause()
+    return (point, x, y)
+  }
+
+  /// Clicks the window at a point in window points from its top-left corner: a screenshot's pixels divided by the
+  /// display's scale (`dew ui` gives it). Clicks reach the window with Dew in the background, but not ones that open a
+  /// menu (`DewBackgroundMenus`): that menu's items come back instead, for `dew ui pick`, or it's refused when they
+  /// can't be read.
+  func uiClick(_ target: String) async throws -> Output {
+    let window = try screenshotWindow(DewArguments())
+    let (point, x, y) = try await uiPoint(target, "click", in: window)
     let inBackground = !NSApp.isActive
     if inBackground {
       // After the move: a sidebar row's … shows only while the row is hovered.
       await WindowInput.settle(Self.hoverSettle)
-      if DewBackgroundMenus.opensMenu(at: point, in: window) { throw Self.menuRefusal(closed: false) }
+      if DewBackgroundMenus.opensMenu(at: point, in: window) {
+        guard let items = DewBackgroundMenus.items(at: point, in: window) else { throw Self.menuRefusal(closed: false) }
+        let at = "\(Int(x)),\(Int(y))"
+        return Output("didn't open the menu at \(at): with Dew in the background it would take the person's keyboard. "
+                      + "dew ui pick \(at) \"<title>\" picks one of its items without opening it (a submenu's: \"Color > Blue\"):\n"
+                      + DewMenuEntry.text(items),
+                      data: ["x": x, "y": y, "clicked": false, "menu": "listed", "items": items.map(\.json)])
+      }
     }
     let overPage = inBackground && isOverPage(point, in: window)
     let closed = try await BackgroundMenuGuard.shared.watching {
@@ -254,6 +277,53 @@ extension DewCommands {
     }
     if closed > 0 { throw Self.menuRefusal(closed: true) }
     return Output("clicked the window at \(Int(x)),\(Int(y))", data: ["x": x, "y": y])
+  }
+
+  /// Picks an item from the menu a click at a point would open (`DewBackgroundMenus.items`), without opening it: what
+  /// choosing it in the open menu does. Dew in front or not.
+  func uiPick(_ target: String, _ query: String) async throws -> Output {
+    let window = try screenshotWindow(DewArguments())
+    let (point, x, y) = try await uiPoint(target, "pick", in: window)
+    // A sidebar row's … shows only while the row is hovered.
+    await WindowInput.settle(Self.hoverSettle)
+    let at = "\(Int(x)),\(Int(y))"
+    guard let items = DewBackgroundMenus.items(at: point, in: window) else {
+      if DewBackgroundMenus.opensMenu(at: point, in: window) {
+        throw Failure("Dew can't read the items of the menu at \(at), so it can't pick from it: run what it leads to with dew run or dew press "
+                      + "(dew commands lists them), or ask the person in your chat", code: DewBackgroundMenus.exitCode, data: ["menu": "not listed"])
+      }
+      throw Failure("nothing at \(at) opens a menu (dew ui click clicks it)")
+    }
+    let entry: DewMenuEntry, name: String
+    switch DewMenuEntry.find(query, in: items) {
+    case .none(let suggestions):
+      let hint = suggestions.isEmpty ? "" : " Did you mean \(suggestions.map { "\"\($0)\"" }.joined(separator: " or "))?"
+      throw Failure("the menu at \(at) has no item titled \"\(query)\" (titles are matched whole).\(hint) Its items:\n\(DewMenuEntry.text(items))",
+                    data: ["items": items.map(\.json), "suggestions": suggestions])
+    case .ambiguous(let candidates):
+      throw Failure("the menu at \(at) has more than one \"\(query)\": pick one with its id and title, \(candidates.map { "\"\($0)\"" }.joined(separator: " or "))",
+                    data: ["items": items.map(\.json)])
+    case .needsTitle(let example):
+      throw Failure("pick by title, or an id with its title (\"\(example)\"): an id alone could name another item once the menu changes",
+                    code: 2, data: ["items": items.map(\.json)])
+    case .changed(let expected, let now):
+      throw Failure("the menu at \(at) changed since it was listed: that place is \"\(now)\" now, not \"\(expected)\", so nothing was picked. Its items:\n"
+                    + DewMenuEntry.text(items), data: ["items": items.map(\.json)])
+    case .found(let found, let path):
+      entry = found
+      name = path.joined(separator: " › ")
+    }
+    if let submenu = entry.submenu {
+      throw Failure("\(name) opens a submenu: pick one of its items\n\(DewMenuEntry.text(submenu))", data: ["items": submenu.map(\.json)])
+    }
+    guard entry.enabled else { throw Failure("\(name) is disabled in that menu, so it wasn't picked") }
+    // The item's own action could show another menu: closed with Dew in the background.
+    let closed = try await BackgroundMenuGuard.shared.watching {
+      entry.pick()
+      await WindowInput.settle(0.06)
+    }
+    if closed > 0 { throw Self.menuRefusal(closed: true) }
+    return Output("picked \(name)", data: ["x": x, "y": y, "picked": name, "id": entry.id])
   }
 
   /// Scrolls what's under a window point (window points from the top-left; the window's middle by default), as

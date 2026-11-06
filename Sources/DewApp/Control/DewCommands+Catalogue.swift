@@ -15,7 +15,7 @@ extension DewCommands {
   /// workspace stays: it comes back. Reading the UI's state stays.
   static let personOnlyVerbs: [String: [String]] = [
     "settings": ["set"], "shortcuts": ["set", "add", "remove", "reset"], "workspaces": ["delete"],
-    "ui": ["click", "press", "type", "key"], "dialog": ["button"],
+    "ui": ["click", "press", "pick", "type", "key"], "dialog": ["button"],
   ]
 
   /// Set for the whole of a request that came through `dew mcp`, so what runs other commands (`run`, `press`, a batch's
@@ -91,7 +91,7 @@ extension DewCommands {
     14: "the person ended picking without sending anything: ask them in your chat what they meant",
     15: "only the person can allow a page's permission (the camera, notifications…): `dialog ask` puts it to them, `dialog deny` turns it down",
     16: "that command uses Dew's own AI, which is off in Settings › AI: only the person turns it on; don't retry",
-    17: "that `ui click` would open a menu, which takes the person's keyboard while Dew is in the background, so nothing was clicked (or Dew closed it): run what it leads to with `dew run` / `dew press` (`dew commands` lists them), or ask the person in your chat",
+    17: "that `ui click` would open a menu Dew can't read the items of, which takes the person's keyboard while Dew is in the background, so nothing was clicked (or a menu opened and Dew closed it): run what it leads to with `dew run` / `dew press` (`dew commands` lists them), or ask the person in your chat. A menu Dew can read comes back as its items instead, exit 0, and `ui pick` picks one",
   ]
 
   /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped (the skill

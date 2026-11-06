@@ -71,10 +71,11 @@ struct ExtensionsManagerView: View {
         .e2eFrame("extensions.back")
         Spacer()
         if storeMode {
+          let items: [DewMenuItem] = [.section("Advanced", [
+            .button("Load unpacked extension", systemImage: "puzzlepiece.extension.fill") { system.loadUnpacked() },
+          ])]
           Menu {
-            Section("Advanced") {
-              Button { system.loadUnpacked() } label: { Label("Load unpacked extension", systemImage: "puzzlepiece.extension.fill") }
-            }
+            DewMenuContent(items)
           } label: {
             Image(systemName: "ellipsis.circle.fill").font(.system(size: 20, weight: .semibold)).foregroundColor(.secondary)
           }
@@ -82,7 +83,7 @@ struct ExtensionsManagerView: View {
           .menuIndicator(.hidden)
           .buttonStyle(.basic)
           .frame(width: 23, height: 23, alignment: .trailing)
-          .opensMenu()
+          .opensMenu(items)
         } else {
           Button { storeMode = true } label: { Image(systemName: "plus.app.fill").foregroundColor(.secondary) }
             .buttonStyle(.basic)

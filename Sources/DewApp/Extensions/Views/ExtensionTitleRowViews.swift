@@ -144,16 +144,19 @@ struct ExtensionOverflowMenu: View {
   let extensions: [ExtensionInfo]
   let visible: Bool
 
+  private var menuItems: [DewMenuItem] {
+    var items: [DewMenuItem] = extensions.map { info in
+      .button(info.name, image: system.icon(info.id)?.resized(to: 17)) { system.togglePopup(info.id) }
+    }
+    if !extensions.isEmpty { items.append(.divider) }
+    items.append(.button("Workspace Settings", systemImage: "gearshape.fill") { system.openWorkspaceSettings(workspaceID) })
+    return items
+  }
+
   var body: some View {
+    let items = menuItems
     Menu {
-      ForEach(extensions) { info in
-        Button { system.togglePopup(info.id) } label: {
-          if let icon = system.icon(info.id) { Image(nsImage: icon.resized(to: 17)) }
-          Text(info.name)
-        }
-      }
-      if !extensions.isEmpty { Divider() }
-      Button { system.openWorkspaceSettings(workspaceID) } label: { Label("Workspace Settings", systemImage: "gearshape.fill") }
+      DewMenuContent(items)
     } label: {
       Image(systemName: "ellipsis").rotationEffect(.degrees(-90)).padding(6)
     }
@@ -161,7 +164,7 @@ struct ExtensionOverflowMenu: View {
     .menuIndicator(.hidden)
     .buttonStyle(.tabIcon)
     .fixedSize()
-    .opensMenu()
+    .opensMenu(items)
     .opacity(visible ? 1 : 0)
     .animationWrapper(.slowSmooth, value: visible)
     .e2eFrame("extension.menu.\(workspaceID.uuidString)")

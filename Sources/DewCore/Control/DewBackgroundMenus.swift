@@ -3,11 +3,12 @@ import SwiftUI
 
 /// `dew ui click` and `dew ui key` with Dew in the background, and native menus: an open menu has the keyboard
 /// (WindowServer's StealKeyFocus) whichever app is in front, Dew active or
-/// not, and keeps it until someone picks or dismisses. So a click on a control that opens one is refused before anything
-/// is sent, and a menu that opens anyway is closed once it's up and the command fails.
+/// not, and keeps it until someone picks or dismisses. So a click on a control that opens one answers with the menu's
+/// items instead (`items(at:in:)`, picked with `dew ui pick`), or is refused before anything is sent when they can't be
+/// read, and a menu that opens anyway is closed once it's up and the command fails.
 @MainActor
 public enum DewBackgroundMenus {
-  /// What the refusal exits with (`DewCommands.exitStatuses`).
+  /// What the refusal exits with (`DewCommands.exitStatuses`): a menu that can't be read, or one that was closed.
   public static let exitCode: Int32 = 17
 
   /// Whether a click at `point` (window coordinates) opens a menu: the window's hit test lands in a pop-up or pull-down
@@ -30,6 +31,54 @@ public enum DewBackgroundMenus {
       view = current.superview
     }
     return false
+  }
+
+  /// The items of the menu a click at `point` (window coordinates) opens, read without opening it: a pop-up button's, or
+  /// the list a control marked `.opensMenu(_:)` was given, when it's what the click reaches. Nil when there's none, or it
+  /// can't be listed (a combo box, a control marked `.opensMenu()` alone, a SwiftUI menu that came back empty, a marked
+  /// control something is over), which a click with Dew in the background refuses.
+  public static func items(at point: NSPoint, in window: NSWindow) -> [DewMenuEntry]? {
+    let found = readItems(at: point, in: window)
+    return found?.isEmpty == false ? found : nil
+  }
+
+  static func readItems(at point: NSPoint, in window: NSWindow) -> [DewMenuEntry]? {
+    let root = window.contentView.flatMap { $0.superview ?? $0 }
+    let hit = root?.hitTest(point)
+    var view = hit
+    while let current = view {
+      if let popUp = current as? NSPopUpButton { return DewMenuEntry.entries(of: popUp) }
+      if current is NSComboBox { return nil }
+      view = current.superview
+    }
+    return markOnTop(at: point, in: window, hit: hit)?.items.map { DewMenuEntry.entries($0) }
+  }
+
+  /// The marked control at `point` when it's what a click there reaches. SwiftUI draws it inside its hosting view, so
+  /// the window's hit test lands in that hosting view (on the view itself or a container of SwiftUI's), never on the
+  /// mark: it counts only when the hit is in the mark's own hosting view and isn't another AppKit control. A layer over
+  /// it in a hosting view of its own (Dew's modals, `CommandModalHostingView`) takes the hit, so a control under Settings
+  /// isn't listed. Something SwiftUI draws over it in the same hosting view can't be told apart.
+  static func markOnTop(at point: NSPoint, in window: NSWindow, hit: NSView?) -> MenuControlProbeView? {
+    guard let hit, !(hit is NSControl), let hitHost = hostingView(holding: hit) else { return nil }
+    return markers.lazy.compactMap { $0.view as? MenuControlProbeView }.first { probe in
+      probe.window === window && !probe.isHiddenOrHasHiddenAncestor && visibleFrame(of: probe).contains(point)
+        && probe.superview.flatMap(hostingView(holding:)) === hitHost
+    }
+  }
+
+  /// The nearest SwiftUI hosting view holding `view`, itself included (`NSHostingView` is generic, and subclassed).
+  static func hostingView(holding view: NSView) -> NSView? {
+    var current: NSView? = view
+    while let candidate = current {
+      var type: AnyClass? = Swift.type(of: candidate)
+      while let cls = type {
+        if String(describing: cls).hasPrefix("NSHostingView<") { return candidate }
+        type = class_getSuperclass(cls)
+      }
+      current = candidate.superview
+    }
+    return nil
   }
 
   /// The part of `view` its scroll views show, in window coordinates.
@@ -79,8 +128,11 @@ public enum DewBackgroundMenus {
   }
 }
 
-/// Behind a control marked `.opensMenu()`: says where it is, takes no clicks.
+/// Behind a control marked `.opensMenu()`: says where it is and what its menu has, takes no clicks.
 final class MenuControlProbeView: NSView {
+  /// The menu's items, when the mark has them (`.opensMenu(_:)`).
+  var items: [DewMenuItem]?
+
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -89,14 +141,22 @@ final class MenuControlProbeView: NSView {
 }
 
 private struct MenuControlProbe: NSViewRepresentable {
+  let items: [DewMenuItem]?
   func makeNSView(context: Context) -> MenuControlProbeView { MenuControlProbeView() }
-  func updateNSView(_ view: MenuControlProbeView, context: Context) {}
+  func updateNSView(_ view: MenuControlProbeView, context: Context) { view.items = items }
 }
 
 extension View {
   /// Marks a control that opens a native menu when clicked and that SwiftUI draws itself (a `.button`-style `Menu`), so
-  /// `dew ui click` refuses it with Dew in the background (`DewBackgroundMenus`). Pop-up buttons need no mark.
+  /// `dew ui click` refuses it with Dew in the background (`DewBackgroundMenus`). Pop-up buttons need no mark. Prefer
+  /// `.opensMenu(_:)`, which lets `dew` list and pick from it.
   public func opensMenu() -> some View {
-    background(MenuControlProbe().allowsHitTesting(false))
+    background(MenuControlProbe(items: nil).allowsHitTesting(false))
+  }
+
+  /// Marks a control that opens a menu drawn from `items` (`DewMenuContent`), so with Dew in the background `dew ui click`
+  /// lists them and `dew ui pick` runs one without the menu opening.
+  public func opensMenu(_ items: [DewMenuItem]) -> some View {
+    background(MenuControlProbe(items: items).allowsHitTesting(false))
   }
 }

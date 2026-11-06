@@ -596,8 +596,8 @@ extension DewCommands {
     // Screen and the app's own UI (DewCommands+Screen.swift)
     Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full] [--cursor]",
             summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it). Neither shows the agent's pointer over the page; --cursor draws it into a page's (where it last acted).") { dew, args in try await dew.screenshot(args) },
-    Command(name: "ui", usage: "ui [state | click <x,y> | scroll <dy> [--at x,y] | type <text> | key <keys>]",
-            summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it.") { dew, args in try await dew.ui(args) },
+    Command(name: "ui", usage: uiUsage,
+            summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it. With Dew in the background a click on a menu lists its items instead of opening it; pick runs one.") { dew, args in try await dew.ui(args) },
     Command(name: "modal", usage: "modal [close]", summary: "What's open over the window (command bar, Settings, an alert), or closes it.") { dew, args in try dew.modal(args) },
     Command(name: "ask-human", usage: "ask-human <message> [--tab <page>] [--reply] [--timeout s]",
             summary: "Asks the person to do a step on a page (sign in, 2FA…): a banner with Done and Can't; waits for the answer (exit 0, 11 can't, 6 timeout).") { dew, args in

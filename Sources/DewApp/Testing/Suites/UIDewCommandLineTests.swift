@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import SwiftUI
 
 /// The `dew` command line tool, run as a user or an agent runs it: the binary inside the app, over
 /// the profile's socket, with the app in the background. Opens, reads and clicks in a fixture page, takes a window
@@ -923,7 +924,7 @@ extension UISuites {
     // keyboard whichever app is active (WindowServer's StealKeyFocus).
     s.test("dew cli: ui click and ui key open no menu with Dew in the background, so the app in front keeps the keyboard",
            timeout: 90, requires: [.shellDriver]) { [self] ctx in
-      let (d, w) = try await ctx.shell()
+      let (_, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -951,47 +952,27 @@ extension UISuites {
       ctx.expect(seen.back, "and gives it back when closed", "\(seen)")
       try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
 
-      // A SwiftUI Menu (Settings › Profiles' … button): refused before anything is sent.
-      env.modals.present(.accountPreferences(.profiles))
-      let profile = try ctx.unwrap(app.library.profiles.first, "a profile")
-      let menu = try await ctx.visibleControl("preferences.profiles.menu.\(profile.name)", in: w, "the profile's … menu")
-      var chain: [String] = []
-      var view = content.superview?.hitTest(NSPoint(x: menu.midX, y: menu.midY))
-      while let current = view, chain.count < 6 { chain.append(String(describing: type(of: current))); view = current.superview }
-      ctx.log("under the click: \(chain.joined(separator: " < "))")
+      // A control marked as opening a menu whose items Dew can't read: refused before anything is sent. (Dew's own
+      // menus are all listed now; see the next test.)
+      let frameView = try ctx.unwrap(content.superview, "the window's frame view")
+      let marked = NSHostingView(rootView: Color.clear.frame(width: 40, height: 40).opensMenu())
+      marked.frame = NSRect(x: 80, y: 20, width: 40, height: 40)
+      frameView.addSubview(marked)
+      added.append(marked)
+      marked.layoutSubtreeIfNeeded()
+      await ctx.sleep(0.2)
       start = Date()
-      var result = await dew("ui", "click", "\(Int(menu.midX)),\(Int(w.frame.height - menu.midY))")
-      ctx.expect(result.status == DewBackgroundMenus.exitCode, "dew ui click on a menu exits 17", "\(result.status) \(result.stderr)")
+      var result = await dew("ui", "click", "100,\(Int(w.frame.height - 40))")
+      ctx.expect(result.status == DewBackgroundMenus.exitCode, "dew ui click on a menu it can't list exits 17", "\(result.status) \(result.stderr)")
       ctx.expectEqual((result.json as? [String: Any])?["menu"] as? String, "not clicked", "nothing was clicked")
       ctx.expect(result.stderr.contains("dew run") && !result.stderr.contains("dew focus"), "and it says how to go on, without taking the screen", result.stderr)
       ctx.expect(NSApp.isActive == false, "Dew stayed in the background")
       ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
-      env.modals.dismiss()
-      try await ctx.waitUntil("Settings closed", timeout: 3) { E2EViewFrames.frame("preferences.profiles.menu.\(profile.name)", in: w) == nil }
-
-      // A sidebar folder's …: an AppKit pop-up button that shows only while its row is hovered, as the click's own move
-      // does. Refused all the same.
-      let t = try await ctx.workspace(d, "Menus", tree: [("a", [])])
-      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
-      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
-      let folder = try ctx.unwrap(app.actions.createFolder(in: workspace), "a folder")
-      app.sidebar.renamingFolderItemID = nil
-      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
-      let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
-      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
-      try await ctx.waitUntil("its … shows on hover", timeout: 3) { E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) != nil }
-      let options = try ctx.unwrap(E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w), "the …")
-      await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
-      try await ctx.waitUntil("and goes with the pointer", timeout: 3) { E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) == nil }
-      start = Date()
-      result = await dew("ui", "click", "\(Int(options.midX)),\(Int(w.frame.height - options.midY))")
-      ctx.expect(result.status == DewBackgroundMenus.exitCode, "dew ui click on a row's … exits 17", "\(result.status) \(result.stderr)")
-      ctx.expectEqual((result.json as? [String: Any])?["menu"] as? String, "not clicked", "nothing was clicked")
-      ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+      result = await dew("ui", "pick", "100,\(Int(w.frame.height - 40))", "anything")
+      ctx.expect(result.status == DewBackgroundMenus.exitCode, "nor can it pick from one", "\(result.status) \(result.stderr)")
 
       // A control that pops a menu from its action, which nothing tells in advance: closed as it opens. Over the
       // content, in the window's frame view.
-      let frameView = try ctx.unwrap(content.superview, "the window's frame view")
       let presser = MenuOnPressView(frame: NSRect(x: 20, y: 20, width: 40, height: 40))
       frameView.addSubview(presser)
       added.append(presser)
@@ -1018,6 +999,123 @@ extension UISuites {
       ctx.expect(!presser.watchdogClosed, "no menu was left for the test's watchdog")
       ctx.expectEqual(result.status, 0, "dew ui key")
       ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+      ctx.expect(NSApp.isActive == false, "Dew stayed in the background")
+    }
+
+    // An agent can still use Dew's menus in the background. A click lists the menu's items without
+    // opening it, and `ui pick` runs one as choosing it would.
+    s.test("dew cli: ui click lists a menu's items with Dew in the background and ui pick picks one, so the app in front keeps the keyboard",
+           timeout: 90, requires: [.shellDriver]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func listed(_ result: DewResult) -> [[String: Any]] {
+        guard let json = result.json as? [String: Any], json["menu"] as? String == "listed" else { return [] }
+        return json["items"] as? [[String: Any]] ?? []
+      }
+      let frameView = try ctx.unwrap(w.contentView?.superview, "the window's frame view")
+      let wasActive = NSApp.isActive
+      var added: [NSView] = []
+      ctx.onCleanup {
+        added.forEach { $0.removeFromSuperview() }
+        env.modals.dismiss()
+        if wasActive { NSApp.activate() }
+      }
+      if wasActive { NSApp.deactivate() }
+      try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
+
+      // An AppKit pop-up button: picked as a choice, its action sent and its binding following.
+      let popUp = NSPopUpButton(frame: NSRect(x: 20, y: 20, width: 160, height: 26), pullsDown: false)
+      popUp.addItems(withTitles: ["dew-fixture small", "dew-fixture medium", "dew-fixture large"])
+      popUp.autoenablesItems = false
+      popUp.item(at: 1)?.isEnabled = false
+      let choice = PopUpChoice()
+      popUp.target = choice
+      popUp.action = #selector(PopUpChoice.chose(_:))
+      popUp.bind(.selectedIndex, to: choice, withKeyPath: "index")
+      frameView.addSubview(popUp)
+      added.append(popUp)
+      let at = "100,\(Int(w.frame.height - 33))"
+      var start = Date()
+      var result = await dew("ui", "click", at)
+      var items = listed(result)
+      ctx.expectEqual(result.status, 0, "dew ui click on a pop-up button lists it")
+      ctx.expectEqual(items.compactMap { $0["title"] as? String }, ["dew-fixture small", "dew-fixture medium", "dew-fixture large"], "its items")
+      ctx.expectEqual(items.compactMap { $0["enabled"] as? Bool }, [true, false, true], "which are enabled")
+      ctx.expectEqual(items.compactMap { $0["checked"] as? Bool }, [true, false, false], "which is chosen")
+      result = await dew("ui", "pick", at, "large")
+      ctx.expect(result.status == 1 && popUp.indexOfSelectedItem == 0, "part of a title picks nothing", "\(result.status) \(result.stderr)")
+      result = await dew("ui", "pick", at, "3:dew-fixture small")
+      ctx.expect(result.status == 1 && result.stderr.contains("changed"), "an id whose title is another now is refused", "\(result.status) \(result.stderr)")
+      result = await dew("ui", "pick", at, "dew-fixture large")
+      ctx.expectEqual(result.status, 0, "dew ui pick dew-fixture large: \(result.stderr)")
+      ctx.expectEqual(popUp.indexOfSelectedItem, 2, "it's chosen")
+      ctx.expectEqual(choice.chosen, 1, "the button's action went")
+      ctx.expectEqual(choice.index, 2, "and its binding followed")
+      result = await dew("ui", "pick", at, "2:dew-fixture medium")
+      ctx.expect(result.status == 1 && result.stderr.contains("disabled"), "a disabled item is refused", "\(result.status) \(result.stderr)")
+      ctx.expectEqual(popUp.indexOfSelectedItem, 2, "and nothing changed")
+      var seen = await Self.keyboard(since: start)
+      ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (pop-up button)")
+
+      // A sidebar folder's …: a pull-down, shown only while its row is hovered.
+      let t = try await ctx.workspace(d, "Menus", tree: [("a", [])])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let folder = try ctx.unwrap(app.actions.createFolder(in: workspace), "a folder")
+      app.sidebar.renamingFolderItemID = nil
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+      let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("its … shows on hover", timeout: 3) { E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) != nil }
+      let options = try ctx.unwrap(E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w), "the …")
+      await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+      let dots = "\(Int(options.midX)),\(Int(w.frame.height - options.midY))"
+      ctx.expect(!folder.isCollapsed, "the folder is open")
+      start = Date()
+      result = await dew("ui", "click", dots)
+      items = listed(result)
+      ctx.expectEqual(result.status, 0, "dew ui click on a row's … lists it: \(result.stderr)")
+      ctx.expect(items.contains { $0["title"] as? String == "Close Folder" }, "its items", "\(items.compactMap { $0["title"] })")
+      // Listing asked SwiftUI to fill the menu as its click would: it mustn't think the menu is open, which keeps the …
+      // up after the pointer leaves.
+      await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+      try await ctx.waitUntil("the … goes with the pointer after listing", timeout: 3) {
+        E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) == nil
+      }
+      result = await dew("ui", "pick", dots, "Close Folder")
+      ctx.expectEqual(result.status, 0, "dew ui pick Close Folder: \(result.stderr)")
+      try await ctx.waitUntil("the folder closed", timeout: 3) { folder.isCollapsed }
+      await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+      try await ctx.waitUntil("and after picking", timeout: 3) { E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) == nil }
+      seen = await Self.keyboard(since: start)
+      ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (a row's …)")
+
+      // A menu Dew draws itself (Settings › Profiles' …), listed from the items it's drawn from: a submenu's item.
+      env.modals.present(.accountPreferences(.profiles))
+      let profile = try ctx.unwrap(app.library.profiles.first, "a profile")
+      let color = profile.color
+      let other = try ctx.unwrap(ProfileColor.allCases.first { $0 != color }, "another color")
+      ctx.onCleanup { app.actions.setProfileColor(profile.id, to: color) }
+      let menu = try await ctx.visibleControl("preferences.profiles.menu.\(profile.name)", in: w, "the profile's … menu")
+      let point = "\(Int(menu.midX)),\(Int(w.frame.height - menu.midY))"
+      start = Date()
+      result = await dew("ui", "click", point)
+      items = listed(result)
+      ctx.expectEqual(result.status, 0, "dew ui click on the profile's … lists it: \(result.stderr)")
+      ctx.expectEqual(items.first?["title"] as? String, "Rename", "its items")
+      let colors = (items.first { $0["title"] as? String == "Color" }?["submenu"] as? [[String: Any]]) ?? []
+      ctx.expectEqual(colors.compactMap { $0["title"] as? String }, ProfileColor.allCases.map(\.title), "and the Color submenu's")
+      ctx.expectEqual(colors.filter { $0["checked"] as? Bool == true }.compactMap { $0["title"] as? String }, [color.title], "with its color checked")
+      result = await dew("ui", "pick", point, "Color > \(other.title)")
+      ctx.expectEqual(result.status, 0, "dew ui pick Color > \(other.title): \(result.stderr)")
+      try await ctx.waitUntil("the profile's color changed", timeout: 3) { app.library.profile(withID: profile.id)?.color == other }
+      seen = await Self.keyboard(since: start)
+      ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (Settings › Profiles' …)")
+      ctx.expect(((await dew("ui", "state").json as? [String: Any])?["menus"] as? [Any])?.isEmpty ?? true, "no menu is open")
       ctx.expect(NSApp.isActive == false, "Dew stayed in the background")
     }
   }
@@ -1338,6 +1436,13 @@ extension UISuites {
 
 /// A view that pops a menu when pressed or on a key, as a control whose action shows one: nothing about it says so in
 /// advance.
+/// The target of a pop-up button the E2E picks from, and what it's bound to.
+private final class PopUpChoice: NSObject {
+  @objc dynamic var index = 0
+  var chosen = 0
+  @objc func chose(_ sender: Any?) { chosen += 1 }
+}
+
 private final class MenuOnPressView: NSView {
   var presses = 0
   var keys = 0

@@ -40,6 +40,8 @@ protocol AppChatExtras: AnyObject {
   func documentLoadStarted(_ id: UUID, url: URL?, in app: AppState)
   /// A page an agent is acting on, or in an agent's session workspace: Hindsight doesn't keep it.
   func isAgentPage(_ tab: BrowserTab, dataDirectory: URL) -> Bool
+  /// A thread's chat page's menu items (Archive, Delete Chat…).
+  func threadMenuItems(threadID: UUID, app: AppState) -> [DewMenuItem]
   /// Quick's Organize (Dew Agent's proposals).
   func canOrganize(_ workspace: Workspace, in app: AppState) -> Bool
   func organize(_ workspace: Workspace, in app: AppState)
