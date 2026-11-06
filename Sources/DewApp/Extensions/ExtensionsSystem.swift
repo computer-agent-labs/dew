@@ -320,7 +320,7 @@ final class ExtensionsSystem {
 
   private func presentInstallPrompt(_ request: any ExtensionInstallRequest) {
     pendingInstall?.respond(install: false)
-    pendingInstall = request
+    pendingInstall = nil
     let icon: IconSpec
     if let data = request.iconPNG {
       let url = iconDirectory.appendingPathComponent("pending-\(request.extensionID).png")
@@ -330,7 +330,10 @@ final class ExtensionsSystem {
     } else {
       icon = .symbol("puzzlepiece.extension.fill")
     }
+    // The prompt this replaces was answered no above. Shown first, then pending, so `modalDidChange` (which sees an
+    // install prompt go when this one replaces it) doesn't answer this request.
     env.modals.present(.installExtensionPrompt(extensionName: request.name, icon: icon, isTest: false))
+    pendingInstall = request
   }
 
   /// "Only add to <workspace>" / "Add to all workspaces" / "Cancel".
@@ -407,6 +410,12 @@ extension ExtensionsSystem: ExtensionCommandHandling {
   }
 
   func modalDidChange(from oldValue: Modal?, to newValue: Modal?) {
+    // The Web Store install prompt left unanswered (Esc, a click outside, another modal): no. Kept waiting, the store's
+    // request never ended and its "Add to Dew" button hung until the next install.
+    if case .installExtensionPrompt = oldValue, newValue != oldValue, let request = pendingInstall {
+      pendingInstall = nil
+      request.respond(install: false)
+    }
     guard case .extensionPopup(let id) = oldValue, newValue != oldValue, let session = popup, session.extensionID == id,
           session.placement == .center else { return }
     popup = nil
