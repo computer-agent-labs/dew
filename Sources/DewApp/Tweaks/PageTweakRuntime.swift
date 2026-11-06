@@ -159,12 +159,14 @@ final class PageTweakRuntime {
     if current.json != "[]" { apply(to: id, current) }
     guard applied[id] != nil, let tab = page(id) else { return }
     let generation = tab.liveState.documentGeneration
-    let path = PageTweakHealth.path(tab.url)
     Task { @MainActor [weak self] in
       guard let delay = self?.checkDelay else { return }
       try? await Task.sleep(for: delay)
-      guard let self, tab.liveState.documentGeneration == generation, let browser = runtime?.browser(forTabID: id),
-            let found = try? await Self.evaluate(browser, PageTweakScript.report) as? [String: Any] else { return }
+      // The address as the report is read: a site that changes its route in place (an app's own navigation) has moved on
+      // from the address it loaded, and what's found is the new route's.
+      guard let self, tab.liveState.documentGeneration == generation, let browser = runtime?.browser(forTabID: id) else { return }
+      let path = PageTweakHealth.path(tab.url)
+      guard let found = try? await Self.evaluate(browser, PageTweakScript.report) as? [String: Any] else { return }
       noteFound(found, path: path)
     }
   }
