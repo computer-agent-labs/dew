@@ -111,14 +111,32 @@ extension DewCommands {
   }
 
   /// What a window's screenshot shows: its pages (main, and the split screen's side) and the popups and Peeks over them.
+  /// The person may answer slowly while the window goes on (another page in front, a page elsewhere, a popup): asked
+  /// again until what it shows held still through the questions.
   func requireAgentAccess(toPagesIn window: AppState) async throws {
     guard isAsking else { return }
-    for id in [window.primaryTabID, window.secondaryTabID].compactMap({ $0 }) {
-      if let summary = window.tab(id) { try await requireAgentAccess(to: summary) }
+    for _ in 0..<5 {
+      let before = showing(window)
+      for id in [window.primaryTabID, window.secondaryTabID].compactMap({ $0 }) {
+        if let summary = window.tab(id) { try await requireAgentAccess(to: summary) }
+      }
+      for case .popup(let handle, _) in window.modals.stack {
+        try await requireAgentAccess(toSite: await popupSite(handle))
+      }
+      if showing(window) == before { return }
     }
-    for case .popup(let handle, _) in window.modals.stack {
-      try await requireAgentAccess(toSite: await popupSite(handle))
+    throw Failure("the window kept changing while Dew asked the person; try again")
+  }
+
+  /// The window's pages and popups, and where each is.
+  private func showing(_ window: AppState) -> [String] {
+    let pages = [window.primaryTabID, window.secondaryTabID].compactMap { $0 }.map { id in
+      let url = window.library.tab(withID: id).flatMap { window.runtime.browser(for: $0)?.state.url } ?? window.tab(id)?.url
+      return "\(id) \(url?.absoluteString ?? "")"
     }
+    var popups: [String] = []
+    for case .popup(let handle, _) in window.modals.stack { popups.append("popup \(handle.state.url?.absoluteString ?? "")") }
+    return pages + popups
   }
 
   /// `dew ui` input at a window point: the page under it, when it lands on one.

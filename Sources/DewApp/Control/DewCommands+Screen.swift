@@ -28,7 +28,11 @@ extension DewCommands {
     } else {
       if args.has("cursor") { throw Failure("--cursor goes with --page or --tab: a window's screenshot leaves the agent's pointer out", code: 2) }
       let window = try screenshotWindow(args)
-      if let state = windowState(of: window) { try await requireAgentAccess(toPagesIn: state) }
+      if let state = windowState(of: window) {
+        try await requireAgentAccess(toPagesIn: state)
+      } else if isAsking {
+        throw Failure("Dew can't tell which pages that window shows, so it didn't take its picture")
+      }
       // Without the agent marker (the page, not the glow and label of this very command).
       image = try await presence.withMarkersHidden { try await windowImage(window) }
       scale = window.backingScaleFactor
