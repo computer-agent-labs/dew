@@ -5,7 +5,7 @@ import DewCore
 /// `CommandEnvironment.performMenuCommand`; `system` placeholders expand to the standard AppKit items (text editing,
 /// Services, Window). Rebuilt whenever the shortcut mapping changes (`ShortcutStore.revision`).
 @MainActor
-final class MenuBarBuilder: NSObject {
+final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   let env: CommandEnvironment
   /// Target for the app's own items (Find…, Import).
   weak var appTarget: AppDelegate?
@@ -97,6 +97,12 @@ final class MenuBarBuilder: NSObject {
     // The shortcut is already the key pressed on the active layout (`ShortcutStore.keycap`), rebuilt when it changes:
     // AppKit mustn't move it again (macOS 12's localization would, for some layouts).
     item.allowsAutomaticKeyEquivalentLocalization = false
+  }
+
+  /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print greyed).
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    guard item.action == #selector(runCommand(_:)), let raw = item.representedObject as? String else { return true }
+    return env.isMenuCommandEnabled(CommandID(rawValue: raw))
   }
 
   @objc private func runCommand(_ sender: NSMenuItem) {

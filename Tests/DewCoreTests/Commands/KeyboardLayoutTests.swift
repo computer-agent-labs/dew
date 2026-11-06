@@ -453,6 +453,67 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(czech.pipeline.menuEvent(event(czech, keyCode: 18, .command))?.characters, "1", "Czech's + key")
   }
 
+  /// View ▸ Actual Size / Zoom In / Zoom Out on French and French PC: the items show the key you press, and each zoom
+  /// key runs once, from a page and from inside its text field, where the menu is offered the key
+  /// before the second pass (⌘ + a number-row key as its digit). Actual Size is ⌘ + the à key: the menu sees ⌘0, which
+  /// its ⌘À item doesn't match, so the second pass runs it. French PC's 6 key stays Workspace 6 (the menu sees ⌘6), and
+  /// its Zoom Out is ⌘).
+  func testViewMenuZoomItemsOnFrenchLayouts() throws {
+    let zoom: [CommandID] = [.zoomReset, .zoomIn, .zoomOut]
+    let textField = KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary), editableFocused: true)
+    let menuTarget = MenuTarget()
+    /// The View menu's zoom item, as `MenuBarBuilder` makes it, alone in a menu (`performKeyEquivalent` says whether it
+    /// matched; the unit test has no app to send the action).
+    func menu(_ rig: Rig, _ command: CommandID) throws -> NSMenu {
+      let shortcut = try XCTUnwrap(rig.env.shortcuts.displayShortcut(for: command))
+      let menu = NSMenu()
+      let item = NSMenuItem(title: command.rawValue, action: #selector(MenuTarget.fire(_:)), keyEquivalent: String(shortcut.key.character).lowercased())
+      item.keyEquivalentModifierMask = .command
+      item.allowsAutomaticKeyEquivalentLocalization = false
+      item.target = menuTarget
+      menu.addItem(item)
+      return menu
+    }
+    /// What ⌘ + the key runs and which way, routed as `KeyboardMonitor` does: the pipeline's first pass; else (the page
+    /// passed it on) inside a text field the menu, then the second pass; on a page the second pass, then the menu.
+    func run(_ id: String, _ mode: ShortcutMappingMode, keyCode: UInt16, inTextField: Bool) throws -> String {
+      let rig = try rig(id, mode: mode)
+      let snapshot = inTextField ? textField : page
+      let down = event(rig, keyCode: keyCode, .command)
+      let offered = try XCTUnwrap((rig.pipeline.menuEvent(down) ?? down).nsEvent(type: .keyDown, windowNumber: 0))
+      func ran() -> String { rig.env.lastExecutedCommandID?.rawValue ?? "nothing" }
+      if rig.pipeline.handleKeyDown(down, snapshot: snapshot) == .consume { return "first pass \(ran())" }
+      func menuRuns() throws -> String? {
+        let matched = try zoom.filter { try menu(rig, $0).performKeyEquivalent(with: offered) }
+        return matched.isEmpty ? nil : "menu \(matched.map(\.rawValue).joined(separator: " "))"
+      }
+      func secondPass() -> String? { rig.pipeline.handleUnconsumedKeyDown(down, snapshot: snapshot) ? "second pass \(ran())" : nil }
+      return try (inTextField ? menuRuns() ?? secondPass() : secondPass() ?? menuRuns()) ?? "nothing"
+    }
+    for (id, zoomOut) in [("com.apple.keylayout.French", "-"), ("com.apple.keylayout.French-PC", ")")] {
+      for mode in [ShortcutMappingMode.modern, .traditional] {
+        let rig = try rig(id, mode: mode)
+        let name = "\(id) \(mode)"
+        XCTAssertEqual(rig.layout.eventCharacters(forKeyCode: 29, flags: []), "à")
+        XCTAssertEqual(zoom.map { rig.env.shortcuts.displayShortcut(for: $0)?.glyphDescription }, ["⌘À", "⌘=", "⌘\(zoomOut)"], name)
+        // Modern takes ⌘= / ⌘- / ⌘0 before a page, Traditional after (Chrome's page-first keys); in a text field the
+        // page has them first either way.
+        let onPage = mode == .modern ? "first pass" : "second pass"
+        let keys: [(String, UInt16?, page: String, textField: String)] = [
+          ("the à key", 29, "\(onPage) zoomReset", "second pass zoomReset"),
+          ("=", key(rig, "=", .command), "\(onPage) zoomIn", "menu zoomIn"),
+          (zoomOut, key(rig, Character(zoomOut), .command, labelOnly: true), "\(onPage) zoomOut", "menu zoomOut"),
+          ("the 6 key", 22, "first pass \(CommandID.goToWorkspace(5).rawValue)", "second pass \(CommandID.goToWorkspace(5).rawValue)"),
+        ]
+        for (key, keyCode, page, field) in keys {
+          let keyCode = try XCTUnwrap(keyCode, "\(name): no key for \(key)")
+          XCTAssertEqual(try run(id, mode, keyCode: keyCode, inTextField: false), page, "\(name) ⌘ + \(key) on a page")
+          XCTAssertEqual(try run(id, mode, keyCode: keyCode, inTextField: true), field, "\(name) ⌘ + \(key) in a text field")
+        }
+      }
+    }
+  }
+
   /// "Search from any app" is a system hot key, registered by key code: the key printing its character on the active
   /// layout, as inside Dew (⌥⌘N is the key labelled N on Dvorak).
   func testSystemHotKeysAreOnTheKeyPrintingTheirCharacter() throws {

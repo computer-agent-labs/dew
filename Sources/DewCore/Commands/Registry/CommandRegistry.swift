@@ -104,6 +104,11 @@ enum Commands {
     return (secondary ? ctx.secondaryTab : ctx.primaryTab)?.commandSubtitle
   }
 
+  /// Zoom acts on the active page; a popup or Peek's page isn't it, and the popup's own mapping has no zoom.
+  static func noPageToZoom(_ env: CommandEnvironment) -> Bool {
+    env.context.activeTabID == nil || env.context.popupModalTabID != nil
+  }
+
   static func noTarget(_ env: CommandEnvironment, secondary: Bool, selectionAware: Bool = true) -> Bool {
     let ctx = env.context
     if selectionAware, ctx.isSelectMode { return false }

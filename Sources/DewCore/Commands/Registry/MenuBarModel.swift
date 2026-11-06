@@ -87,6 +87,11 @@ public extension CommandEnvironment {
         .init(id: "emoji", title: "Emoji & Symbols", kind: .command(.showEmojiPicker), shortcut: Shortcut(" ", [.command, .control])),
       ]),
       .init(title: "View", items: [
+        // The zoom group: a way to zoom out where the keyboard has none.
+        commandItem(.zoomReset, "Actual Size"),
+        commandItem(.zoomIn, "Zoom In"),
+        commandItem(.zoomOut, "Zoom Out"),
+        .separator("view.sep1"),
         .init(id: "fullScreen", title: "Enter Full Screen", kind: .command(.windowFullscreen), shortcut: shortcuts.displayShortcut(for: .windowFullscreen)),
       ]),
       .init(title: "Commands", items: [
@@ -106,5 +111,11 @@ public extension CommandEnvironment {
   /// Run a menu item's command. `keyEvent` is the key-down that triggered it (nil for mouse clicks).
   func performMenuCommand(_ id: CommandID, keyEvent: KeyEvent?) {
     run(id, keyboardShortcut: keyEvent != nil)
+  }
+
+  /// A command item is greyed out (and its key equivalent left to the pipeline) when its command-bar row is: zoom
+  /// with no page, Print with no page. Commands without a row stay enabled.
+  func isMenuCommandEnabled(_ id: CommandID) -> Bool {
+    registry[id]?.row?(self)?.disabled != true
   }
 }

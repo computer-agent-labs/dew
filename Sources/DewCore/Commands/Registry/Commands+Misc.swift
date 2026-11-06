@@ -402,11 +402,8 @@ extension Commands {
         guard let id = inv.context.currentWorkspaceID else { return }
         inv.context.moveWorkspaceDown(id)
       },
-      CommandDefinition(.zoomIn) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .zoomIn) } },
-      CommandDefinition(.zoomOut) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .zoomOut) } },
       CommandDefinition(.zoomTextIn) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .textIn) } },
       CommandDefinition(.zoomTextOut) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .textOut) } },
-      CommandDefinition(.zoomReset) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .reset) } },
       CommandDefinition(.windowFullscreen) { inv in inv.context.toggleFullScreen() },
       CommandDefinition(.goForwardInActive) { inv in if let id = inv.tabID(.activeTab) { inv.context.goForward(id) } },
       CommandDefinition(.goBackInActive) { inv in if let id = inv.tabID(.activeTab) { inv.context.goBack(id) } },

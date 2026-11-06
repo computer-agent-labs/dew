@@ -289,4 +289,46 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
     XCTAssertEqual(file.items[1].shortcut, Shortcut("w", [.command, .shift]))
   }
+
+  /// View ▸ Actual Size / Zoom In / Zoom Out: the zoom commands, with the active set's shortcuts and rebinds, greyed
+  /// out with no page; command-bar rows for the same three.
+  func testViewMenuZoomItemsRunTheZoomCommands() {
+    let view = { self.env.menuBarModel().menus.first { $0.title == "View" }! }
+    XCTAssertEqual(view().items.map(\.title), ["Actual Size", "Zoom In", "Zoom Out", "", "Enter Full Screen"])
+    let ids: [CommandID] = [.zoomReset, .zoomIn, .zoomOut]
+    XCTAssertEqual(view().items.prefix(3).map(\.kind), ids.map { .command($0) })
+    XCTAssertEqual(view().items.prefix(3).map(\.shortcut), [Shortcut("0", .command), Shortcut("=", .command), Shortcut("-", .command)])
+    for (id, entry) in zip(ids, ["zoom(reset)", "zoom(zoomIn)", "zoom(zoomOut)"]) {
+      env.performMenuCommand(id, keyEvent: nil)
+      XCTAssertEqual(context.log.last, entry)
+      XCTAssertTrue(env.isMenuCommandEnabled(id))
+    }
+    env.shortcuts.setShortcuts([Shortcut("m", [.command, .option])], for: .zoomOut)
+    XCTAssertEqual(view().items[2].shortcut, Shortcut("m", [.command, .option]), "a rebind shows in the menu")
+
+    let rows = env.paletteCommands()
+    XCTAssertEqual(ids.map { id in rows.first { $0.id == id }?.row.title }, ["Actual size", "Zoom in", "Zoom out"])
+    XCTAssertEqual(rows.first { $0.id == .zoomOut }?.shortcutStrings, ["command", "option", "m"])
+
+    context.popupModalTabID = context.tabs[1].id
+    for id in ids { XCTAssertFalse(env.isMenuCommandEnabled(id), "a popup's mapping has no zoom: not the page under it") }
+    XCTAssertTrue(env.isMenuCommandEnabled(.printPage))
+    context.popupModalTabID = nil
+
+    // Print follows the page it prints (the active one): a mini-window's with no page in the main window.
+    context.primaryTabID = nil
+    context.secondaryTabID = nil
+    context.focusedArea = .app
+    context.miniWindowTabID = context.tabs[1].id
+    XCTAssertTrue(env.isMenuCommandEnabled(.printPage))
+    XCTAssertTrue(env.isMenuCommandEnabled(.zoomOut))
+    context.miniWindowTabID = nil
+    XCTAssertFalse(env.isMenuCommandEnabled(.printPage))
+    for id in ids {
+      XCTAssertFalse(env.isMenuCommandEnabled(id), "no page to zoom")
+      XCTAssertEqual(env.paletteCommands().first { $0.id == id }?.row.disabled, true)
+    }
+    XCTAssertTrue(env.isMenuCommandEnabled(.newWindow))
+    XCTAssertTrue(env.isMenuCommandEnabled(.zoomTextIn), "no row: stays enabled")
+  }
 }

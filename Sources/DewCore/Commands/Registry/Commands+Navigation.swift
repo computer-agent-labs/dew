@@ -212,12 +212,30 @@ extension Commands {
       documentationRow(.smoothScrollRight, "Smooth scroll right", icon: "arrow.right.square", keywords: "horizontal", fixed: Shortcut("l", .control)),
 
       CommandDefinition(.printPage, layerBehind: true, row: { env in
-        CommandRow(title: "Print page", icon: .symbol("printer.fill"), disabled: env.context.primaryTabID == nil, category: .webNavigation,
+        CommandRow(title: "Print page", icon: .symbol("printer.fill"), disabled: env.context.activeTabID == nil, category: .webNavigation,
                    keywords: "tab", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.activeTab) else { return }
         inv.context.printPage(tabID)
       },
+
+      // Rows for the View menu's Zoom In / Zoom Out / Actual Size (with ⌘ + a number-row key always the digit, French
+      // PC laptops have no zoom out by key otherwise). Same commands as ⌘= / ⌘- / ⌘0; zoom of the active page.
+      // Off while a popup or Peek is open: its mapping has no zoom, and the active page is the one under it.
+      CommandDefinition(.zoomIn, row: { env in
+        CommandRow(title: "Zoom in", icon: .symbol("plus.magnifyingglass"), disabled: Commands.noPageToZoom(env), category: .webNavigation,
+                   keywords: "bigger larger magnify page", priority: .low)
+      }) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .zoomIn) } },
+
+      CommandDefinition(.zoomOut, row: { env in
+        CommandRow(title: "Zoom out", icon: .symbol("minus.magnifyingglass"), disabled: Commands.noPageToZoom(env), category: .webNavigation,
+                   keywords: "smaller page", priority: .low)
+      }) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .zoomOut) } },
+
+      CommandDefinition(.zoomReset, row: { env in
+        CommandRow(title: "Actual size", icon: .symbol("1.magnifyingglass"), disabled: Commands.noPageToZoom(env), category: .webNavigation,
+                   keywords: "zoom reset 100% default page", priority: .low)
+      }) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .reset) } },
 
       CommandDefinition(.goBackInSideView, row: { _ in
         CommandRow(title: "Go back in side page history", icon: .symbol("arrow.left.to.line.alt"), shiftOption: true, category: .webNavigation,
