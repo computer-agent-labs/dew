@@ -403,7 +403,8 @@ private struct ReportThreadView: View {
   }
 
   private func send() {
-    guard let store, !sending, !trimmed.isEmpty else { return }
+    // ⏎ in the field comes here too: the same limit as the Send button.
+    guard let store, !sending, !trimmed.isEmpty, DewReportLimits.length(trimmed) <= DewReportLimits.reply else { return }
     sending = true
     error = nil
     let text = trimmed
