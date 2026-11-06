@@ -34,10 +34,11 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no password manager, no profiles, no tweaks yet) opens General instead.
+    // A tab this build leaves out (no AI, no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
       || (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
+      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -121,13 +122,13 @@ public struct PreferencesModalView: View {
     case .websiteSettings(let section): WebsitePreferencesView(env: env, section: section, sites: sites) { selected = $0 }
     case .passwordManager:
       PasswordsPreferencesView(env: env) {
-        if let passwords { passwords() } else { PreferencesPlaceholder(text: "The password manager isn't available in this build yet.") }
+        if let passwords { passwords() } else { PreferencesPlaceholder(text: "The password manager isn't in this build.") }
       }
     case .profiles:
       if let profiles {
         ScrollView(.vertical, showsIndicators: false) { profiles() }
       } else {
-        PreferencesPlaceholder(text: "Profiles aren't available in this build yet.")
+        PreferencesPlaceholder(text: "Profiles aren't in this build.")
       }
     case .shortcuts: ShortcutsRemappingView(env: env)
     case .tweaks:

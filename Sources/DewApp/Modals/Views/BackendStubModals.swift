@@ -17,9 +17,9 @@ struct BackendStubModalView: View {
     case backend, extensionRuntime, notPorted
     var text: String {
       switch self {
-      case .backend: return "This needs the Dew backend and isn't available in this build yet."
-      case .extensionRuntime: return "This needs the extension runtime and isn't available in this build yet."
-      case .notPorted: return "This isn't available in this build yet."
+      case .backend: return "This needs the Dew backend and isn't in this build."
+      case .extensionRuntime: return "This needs the extension runtime and isn't in this build."
+      case .notPorted: return "This isn't in this build."
       }
     }
   }

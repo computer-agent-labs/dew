@@ -81,7 +81,7 @@ struct WebsitePreferencesView: View {
           SitePreferencesListView(sites: sites, env: env, initialSelection: .defaultRow, showsTitle: false)
             .frame(height: 300)
         } else {
-          SettingsRow("Per-website settings aren't available in this build yet.")
+          SettingsRow("Website settings aren't in this build.")
         }
         SettingsLinkRow("Website data", subtitle: "See and clear the cookies and storage websites keep on this Mac.", id: "websites.data") {
           navigate(.websiteSettings(.manageWebsiteData))

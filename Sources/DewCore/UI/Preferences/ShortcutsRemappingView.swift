@@ -113,7 +113,7 @@ struct ShortcutsRemappingView: View {
 
       if !conflicting.isEmpty {
         HStack(spacing: 0) {
-          Text("⚠️ You have \(conflicting.count) conflicting shortcuts – please fix this to avoid undefined behavior.")
+          Text(conflicting.count == 1 ? "1 shortcut shares its keys." : "\(conflicting.count) shortcuts share keys.")
             .fontWeight(.medium)
             .layoutPriority(1)
           Spacer()

@@ -391,7 +391,7 @@ struct ModalStubView: View {
   @Environment(\.commandEnvironment) private var env
   let title: String
   var body: some View {
-    ModalDialogView(title: title, icon: .symbol("hammer.fill"), text: "This screen isn't available in this build yet.",
+    ModalDialogView(title: title, icon: .symbol("hammer.fill"), text: "This screen isn't in this build.",
                     buttons: [ModalButton(title: "Got it!", style: .mainAction) { [env] in env?.modals.dismiss() }])
   }
 }
