@@ -95,10 +95,17 @@ extension DewCommands {
     case .mediaCapture(let r, _, _): origin = r.origin
     case .httpAuth(let r): origin = r.origin
     case .certificate(let r): origin = r.url
-    case .externalProtocol, .confirmation, .popup, .whatsNew: return
+    // Opening another app from the page acts for its site as a click there would.
+    case .externalProtocol(let r): origin = r.origin
+    case .confirmation, .popup, .whatsNew: return
     case .agentPermission, .agentSwitch: throw agentQuestionIsOpen()
     }
-    try await requireAgentAccess(toSite: AgentSite.site(of: origin))
+    if case .externalProtocol = modal, origin == nil, let asker = presenter.asker(of: modal), let page = try app.tab(asker) {
+      // A link with no initiator to go by: the page it's over.
+      try await requireAgentAccess(to: page)
+    } else {
+      try await requireAgentAccess(toSite: AgentSite.site(of: origin))
+    }
     // The answer is still wanted (the person may have answered while the agent waited).
     guard presenter.stack.contains(where: { $0.id == modal.id }) else { throw Failure("that question was answered meanwhile") }
   }
