@@ -199,14 +199,16 @@ public struct SitePreferencesView: View {
         HStack(spacing: 0) {
           Text("Cookies, cache & local storage").font(SettingsMetrics.titleFont)
           Spacer(minLength: 0)
+          // "Cleared" is a success message, so it stays full strength (not `.disabled`, which dims), without hover, and
+          // does nothing.
           Button {
+            guard !clearedWebsiteData else { return }
             clearedWebsiteData = true
             Task { await env?.context.clearWebsiteData(domains: [host], profileID: profileID) }
           } label: {
             Text(clearedWebsiteData ? "Cleared" : "Clear").font(.callout).padding(.horizontal, 3)
           }
           .buttonStyle(.simple(theme.accent, slim: true, disabled: clearedWebsiteData))
-          .disabled(clearedWebsiteData)
         }
       }
     }

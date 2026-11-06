@@ -6,8 +6,8 @@ import SwiftUI
 
 // MARK: - Top bar
 
-/// 16pt secondary symbol in a ≤35×28 frame,
-/// 50% when disabled, hover scale 1.2 (`interactiveSpring`), clipped r5. Tooltips are the
+/// A 16pt secondary symbol in a ≤35×28 frame,
+/// 50% when disabled (the `.disabled` option or a `.disabled(_:)` button), hover scale 1.2 (`interactiveSpring`), clipped r5. Tooltips are the
 /// caller's business (`.help` or the app's tooltip view).
 public struct TopBarButtonStyle: ButtonStyle {
   public struct DisplayOptions: OptionSet, Sendable {
@@ -49,7 +49,7 @@ public struct TopBarButtonStyle: ButtonStyle {
 
   public func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .opacity(disabled ? 0.5 : 1)
+      .modifier(DisabledDimming(disabled: disabled))
       .frame(height: 50)
       .scaleEffect(scale)
       .padding(5)
@@ -62,16 +62,28 @@ public struct TopBarButtonStyle: ButtonStyle {
       .frame(alignment: .trailing)
   }
 
+  /// Half opacity when disabled, by the option or by the environment (once, not twice when both say so).
+  private struct DisabledDimming: ViewModifier {
+    let disabled: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+      content.opacity(disabled || !isEnabled ? StandardButtonStyle.disabledOpacity : 1)
+    }
+  }
+
   private struct HoverScale: ViewModifier {
     let disabled: Bool
+    @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
     func body(content: Content) -> some View {
+      // A hover that began before the button was disabled ends with it.
+      let grown = hovering && !disabled && isEnabled
       content
-        .scaleEffect(hovering ? 1.2 : 1)
-        .animationWrapper(.interactiveSpring(), value: hovering)
+        .scaleEffect(grown ? 1.2 : 1)
+        .animationWrapper(.interactiveSpring(), value: grown)
         .onHover { hovering in
-          guard !disabled else { return }
           self.hovering = hovering
         }
     }
@@ -147,6 +159,8 @@ public extension ButtonStyle where Self == BasicButtonStyle {
 
 /// Filled button (`ButtonStyles.Standard`): hover `color.highlighted(.low)`, press `.highlighted(.mild)`, press scale
 /// (default 0.97) with `interactiveSpring` in / `spring(0.2, 0.3)` out, radius 5, padding 10×8.
+/// A `.disabled(_:)` button draws at half opacity with no hover (it looked and lit up like an enabled one: sign-in's
+/// "Continue with email" before the address was valid); `disabled` only drops the hover.
 /// The old animated shine and unused `shadow` flag are not ported.
 public struct StandardButtonStyle: ButtonStyle {
   public enum ScaleStyle: Sendable { case content, button }
@@ -218,6 +232,9 @@ public struct StandardButtonStyle: ButtonStyle {
     self.clipsLabel = clipsLabel
   }
 
+  /// A `.disabled(_:)` button's opacity (the top bar's disabled buttons' too).
+  public static let disabledOpacity: CGFloat = 0.5
+
   func currentColor(pressed: Bool, hovered: Bool) -> Color {
     if pressed { return pressedColor ?? hoveredColor?.highlighted(.low) ?? color.highlighted(.mild) }
     if hovered { return hoveredColor ?? color.highlighted(.low) }
@@ -232,8 +249,11 @@ public struct StandardButtonStyle: ButtonStyle {
 private struct StandardButtonBody: View {
   let configuration: ButtonStyleConfiguration
   let style: StandardButtonStyle
+  @Environment(\.isEnabled) private var isEnabled
 
-  @State private var hovered = false
+  /// The pointer is over the button (kept while disabled, so the hover shows again once it's enabled).
+  @State private var pointerInside = false
+  private var hovered: Bool { pointerInside && isEnabled && !style.disabled }
   // Driven from `isPressed` via onChange so the press animation never blocks removal transitions.
   @State private var animatableIsPressed = false
 
@@ -279,12 +299,9 @@ private struct StandardButtonBody: View {
             .stroke(style.borderColor ?? fill, lineWidth: style.hollow ? 2 : hovered ? style.borderLineWidth / 2 : style.borderLineWidth)
         )
       }
-      .opacity(hovered ? style.hoveredOpacity : style.defaultOpacity)
+      .opacity((hovered ? style.hoveredOpacity : style.defaultOpacity) * (isEnabled ? 1 : StandardButtonStyle.disabledOpacity))
       .applyIf(style.scaleStyle == .button) { $0.scaleEffect(scale) }
-      .onHover { hovering in
-        guard !style.disabled else { return }
-        hovered = hovering
-      }
+      .onHover { pointerInside = $0 }
       .applyIf(style.animateHover) { $0.animationWrapper(.interactiveSpring(), value: hovered) }
       .animationWrapper(animatableIsPressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: animatableIsPressed)
   }
