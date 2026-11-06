@@ -85,6 +85,7 @@ export function createSyncRoutes(ctx) {
     if (!c.set || typeof c.set !== 'object' || Array.isArray(c.set) || Object.keys(c.set).length === 0) return 'invalid';
     if (Object.values(c.set).some((pair) => !Array.isArray(pair) || pair.length !== 2 || typeof pair[1] !== 'number')) return 'invalid';
     if (c.collection === 'tweak' && Object.keys(c.set).some((f) => !TWEAK_FIELDS.has(f))) return 'invalid';
+    if (c.collection === 'tweaksettings' && Object.keys(c.set).some((f) => f !== 'off')) return 'invalid';
     return JSON.stringify(c.set).length > (c.collection === 'cookies' || c.collection === 'tweak' ? 64 : 16) * 1024 ? 'too_large' : null;
   }
   const given = (c) => {

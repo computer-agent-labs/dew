@@ -201,7 +201,7 @@ public struct AppDatabase: Sendable {
         t.column("createdAt", .double).notNull()
         t.column("updatedAt", .double).notNull()
       }
-      try applyLearnedRecords(db, keys: "key LIKE 'tweak/%' OR key = 'settings/tweaks'")
+      try applyLearnedRecords(db, keys: tweakRecordKeys)
     }
     return m
   }
@@ -209,6 +209,9 @@ public struct AppDatabase: Sendable {
   /// Live sync records of a kind an earlier build didn't know (it took them in and left them, with nothing to apply them
   /// to) are applied with the next sync, now that they mean something here, rather than taken for ones deleted on this
   /// Mac and deleted everywhere. `keys` is the SQL condition on `liveRecord.key`.
+  /// The live-sync records `v8-tweaks` learned (`applyLearnedRecords`): the tweaks, and "Turn off all tweaks".
+  static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
+
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
     try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")
   }

@@ -4,12 +4,22 @@ import Foundation
 /// (`ModelChangeLog.touchTweak`): written with the next flush and synced. Only what the person does reaches them: an agent
 /// proposes, and keeping is the person's.
 extension BrowserLibrary {
-  /// Whether a tweak runs now: its switch is on, "Turn off all tweaks" isn't, Dew didn't start with ⌥ held, this Dew knows
-  /// its kind, and its workspace (when it names one) is here and open.
+  /// Whether a tweak runs now: its switch is on, "Turn off all tweaks" isn't, Dew didn't start with ⌥ held, its recipe
+  /// passes this Dew's check (so its kind is one it knows), and its workspace (when it names one) is here and open.
   public func isTweakActive(_ tweak: Tweak) -> Bool {
-    guard tweak.isOn, !tweaksOff, !tweaksHeldThisLaunch, tweak.recipe.knownKind != nil else { return false }
+    guard tweak.isOn, !tweaksOff, !tweaksHeldThisLaunch, passesCheck(tweak) else { return false }
     guard let id = tweak.recipe.scope.workspaceID else { return true }
     return workspaces.contains { $0.id == id }
+  }
+
+  /// Whether `tweak`'s recipe passes `TweakCheck` as it is. Only a recipe that does can run, whichever way it came: kept
+  /// here (checked then), or synced in, loaded from the database, made by a newer Dew. Checked once per recipe.
+  func passesCheck(_ tweak: Tweak) -> Bool {
+    if let known = tweakChecks[tweak.id], known.recipe == tweak.recipe { return known.ok }
+    let checked = TweakCheck.check(tweak.recipe)
+    let ok = checked.problems.isEmpty && checked.recipe == tweak.recipe
+    tweakChecks[tweak.id] = (tweak.recipe, ok)
+    return ok
   }
 
   /// The tweaks that run now, in order.

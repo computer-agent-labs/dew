@@ -72,6 +72,9 @@ public final class BrowserLibrary {
   }
   /// ⌥ was held while Dew opened: no tweak runs until the person turns them back on. This launch only, never saved.
   public var tweaksHeldThisLaunch = false
+  /// Whether each tweak's recipe passes `TweakCheck`, as last checked (`BrowserLibrary.passesCheck`): a recipe that came
+  /// by sync, from the database or from a newer Dew wasn't checked here when kept.
+  @ObservationIgnored var tweakChecks: [UUID: (recipe: TweakRecipe, ok: Bool)] = [:]
 
   /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace

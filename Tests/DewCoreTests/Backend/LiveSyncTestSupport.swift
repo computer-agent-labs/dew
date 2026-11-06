@@ -52,6 +52,11 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     lock.withLock { _ = merge(["collection": collection, "id": id, "set": fields.mapValues { [$0, time] as [Any] }, "create": create], device: device) }
   }
 
+  /// A delete from another Mac, merged as its push would be.
+  func injectDelete(_ collection: String, _ id: String, device: String, at time: Double = Date().timeIntervalSince1970 * 1000) {
+    lock.withLock { _ = merge(["collection": collection, "id": id, "delete": time], device: device) }
+  }
+
   /// Rows of a collection, by id.
   func rows(_ collection: String) -> [Row] { lock.withLock { rows.values.filter { $0.collection == collection } } }
 

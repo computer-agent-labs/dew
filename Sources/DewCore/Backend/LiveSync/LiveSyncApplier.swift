@@ -514,13 +514,18 @@ public struct LiveSyncApplier {
         library.takeSyncedTweak(t)
         if existing == nil { summary.created += 1 } else { summary.changed += 1 }
       }
-    }
-
-    mutating func settings() {
-      if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.tweaksID)], let off = f["off"]?.bool {
+      // "Turn off all tweaks". A delete of it (no Mac makes one: it's always there) is let go: this Mac's value stays, and
+      // goes up again.
+      if deletes(LiveSyncRecords.tweakSettings).contains(LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID)) {
+        library.changeLog.touchSetting(SettingKey.tweaksOff)
+      }
+      if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID)], let off = f["off"]?.bool {
         library.tweaksOff = off
         summary.changed += 1
       }
+    }
+
+    mutating func settings() {
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID)] {
         if let id = f["defaultProfile"]?.uuid, library.profiles.contains(where: { $0.id == id }) { library.defaultProfileID = id }
         if let mode = f["linkPreviewMode"]?.string.flatMap(LinkPreviewMode.init(rawValue:)) { library.linkPreviewMode = mode }

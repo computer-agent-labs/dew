@@ -208,12 +208,13 @@ public enum TweakCheck {
   public static let maxRecipeBytes = 4 * 1024
 
   public enum Problem: Equatable, Sendable, CustomStringConvertible {
-    case noName, nameTooLong, emoji, unknownKind(String), noSteps, tooManySteps, badStep(Int), site(String), needsSite, tooLarge
+    case noName, nameTooLong, nameCharacters, emoji, unknownKind(String), noSteps, tooManySteps, badStep(Int), site(String), needsSite, tooLarge
 
     public var description: String {
       switch self {
       case .noName: "A tweak needs a name."
       case .nameTooLong: "A tweak's name is at most \(maxName) characters."
+      case .nameCharacters: "A tweak's name is one line of plain text."
       case .emoji: "A tweak's emoji is one emoji."
       case .unknownKind(let kind): "“\(kind)” isn't a kind of tweak this Dew knows."
       case .noSteps: "A tweak needs at least one step."
@@ -234,11 +235,10 @@ public enum TweakCheck {
     r.name = r.name.trimmingCharacters(in: .whitespacesAndNewlines)
     if r.name.isEmpty { problems.append(.noName) }
     if r.name.count > maxName { problems.append(.nameTooLong) }
+    if !isPlainName(r.name) { problems.append(.nameCharacters) }
     r.emoji = r.emoji.trimmingCharacters(in: .whitespacesAndNewlines)
     if r.emoji.isEmpty { r.emoji = TweakRecipe.defaultEmoji }
-    if r.emoji.count != 1 || r.emoji.unicodeScalars.contains(where: \.isASCII) {
-      problems.append(.emoji)
-    }
+    if !isOneEmoji(r.emoji) { problems.append(.emoji) }
     if r.knownKind == nil { problems.append(.unknownKind(r.kind)) }
     if r.steps.isEmpty { problems.append(.noSteps) }
     if r.steps.count > maxSteps { problems.append(.tooManySteps) }
@@ -252,25 +252,79 @@ public enum TweakCheck {
     return (r, problems)
   }
 
+  /// No characters that hide or reorder what a name says: control characters, line and paragraph separators, bidi
+  /// controls (U+202A–U+202E, U+2066–U+2069), the zero-width space and the byte-order mark. Other format characters stay:
+  /// the zero-width joiner and non-joiner (emoji sequences, Persian and Indic text), the variation selector, tag letters
+  /// (flags), soft hyphens.
+  static func isPlainName(_ name: String) -> Bool {
+    !name.unicodeScalars.contains { scalar in
+      switch scalar.value {
+      case 0x202A...0x202E, 0x2066...0x2069, 0x200B, 0xFEFF: return true
+      default: break
+      }
+      switch scalar.properties.generalCategory {
+      case .control, .lineSeparator, .paragraphSeparator: return true
+      default: return false
+      }
+    }
+  }
+
+  /// One emoji: one character made only of emoji (with the variation selector, joiners, keycaps and tag letters that
+  /// build them), shown as an emoji: "🩳", "☀️", "1️⃣", "👩‍💻", a flag. Not "1", "©" alone, "é", "中", or an invisible
+  /// character.
+  static func isOneEmoji(_ s: String) -> Bool {
+    guard s.count == 1 else { return false }
+    let builders: Set<UInt32> = [0xFE0F, 0x200D, 0x20E3]
+    let scalars = s.unicodeScalars
+    guard scalars.allSatisfy({ $0.properties.isEmoji || builders.contains($0.value) || (0xE0020...0xE007F).contains($0.value) }) else {
+      return false
+    }
+    // At least one emoji itself: a selector or joiner alone shows nothing.
+    let isBuilder = { (scalar: Unicode.Scalar) in builders.contains(scalar.value) || (0xE0020...0xE007F).contains(scalar.value) }
+    guard scalars.contains(where: { $0.properties.isEmoji && !isBuilder($0) }) else { return false }
+    return scalars.contains { $0.properties.isEmojiPresentation || $0.value == 0xFE0F || $0.value == 0x20E3 }
+  }
+
   /// One step: an object with one key, a lowercase verb (`hide`, `open`, `move-to-folder`).
   static func isStep(_ step: LiveValue) -> Bool {
     guard let o = step.object, o.count == 1, let verb = o.keys.first else { return false }
     return verb.range(of: "^[a-z][a-z0-9-]{0,31}$", options: .regularExpression) != nil
   }
 
-  /// A site as tweaks keep it: a web host (typed or as a link) cut to its registrable domain. Nil for anything else:
-  /// Dew's own pages, files, an address with a scheme other than the web's, IPs aside from what agent grants allow.
+  /// A site as tweaks keep it: a web host (typed or as a link; a Unicode name as its punycode) cut to its registrable
+  /// domain (`SiteMatching.site`). Nil for anything else: Dew's own pages, files, other schemes, single labels, IP
+  /// addresses, malformed labels (`a..com`, `-x-.com`), and a public suffix by itself (`co.uk`, `github.io`).
+  ///
+  /// `SiteMatching`'s suffix list is short: a host under a private suffix it doesn't list (`alice.substack.com`,
+  /// `x.myshopify.com`) folds into that suffix's site.
   public static func site(_ text: String) -> String? {
-    var t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if t.contains("://") {
-      guard let url = URL(string: t), let host = SiteMatching.host(of: url) else { return nil }
+      guard let url = URL(string: t), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = url.host(percentEncoded: false) else { return nil }
       t = host
     }
     if let slash = t.firstIndex(of: "/") { t = String(t[..<slash]) }
+    if let colon = t.lastIndex(of: ":"), t[t.index(after: colon)...].allSatisfy(\.isNumber) { t = String(t[..<colon]) }
+    t = t.lowercased()
+    if !t.allSatisfy(\.isASCII) {
+      var c = URLComponents()
+      c.host = t
+      guard let encoded = c.encodedHost?.lowercased(), encoded.allSatisfy(\.isASCII) else { return nil }
+      t = encoded
+    }
     if t.hasPrefix("www.") { t.removeFirst(4) }
-    guard !t.isEmpty, t.contains("."), !t.hasPrefix("."), !t.hasSuffix("."),
-          t.range(of: "^[a-z0-9.-]+$", options: .regularExpression) != nil else { return nil }
+    let labels = t.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count >= 2, t.count <= 253, labels.allSatisfy(isLabel),
+          !(labels.last ?? "").allSatisfy(\.isNumber),
+          !SiteMatching.multiLabelSuffixes.contains(t) else { return nil }
     return SiteMatching.site(of: t)
+  }
+
+  /// A host's label: 1–63 letters, digits and hyphens, not starting or ending with a hyphen.
+  static func isLabel(_ label: Substring) -> Bool {
+    guard (1...63).contains(label.count), label.first != "-", label.last != "-" else { return false }
+    return label.allSatisfy { ($0.isASCII && $0.isLetter) || ($0.isASCII && $0.isNumber) || $0 == "-" }
   }
 
   static func bytes(_ recipe: TweakRecipe) -> Int {

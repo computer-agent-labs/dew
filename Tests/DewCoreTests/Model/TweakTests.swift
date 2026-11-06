@@ -43,6 +43,56 @@ final class TweakTests: XCTestCase {
     XCTAssertEqual(problems(big), [.tooLarge])
   }
 
+  func testANameIsOneLineOfPlainText() {
+    for name in ["Hide \u{202E}stroh", "Two\nlines", "Zero\u{200B}width", "\u{FEFF}BOM", "Line\u{2028}sep", "Para\u{2029}sep",
+                 "Isolate \u{2066}x\u{2069}", "Embed \u{202A}x", "Tab\there", "Bell\u{7}"] {
+      XCTAssertEqual(TweakCheck.check(recipe(name)).problems, [.nameCharacters], name.debugDescription)
+    }
+    // Format characters that real names need stay.
+    for name in ["Morning ☀️ · Työ", "Hide 👩‍💻 ads", "Hide 🏴󠁧󠁢󠁳󠁣󠁴󠁿 news", "می‌خواهم", "Hy\u{00AD}phen", "☀\u{FE0F} days"] {
+      XCTAssertEqual(TweakCheck.check(recipe(name)).problems, [], name.debugDescription)
+    }
+  }
+
+  func testTheEmojiIsOneEmoji() {
+    func ok(_ e: String) -> Bool { TweakCheck.check(TweakRecipe(name: "A", emoji: e, kind: .command, steps: recipe("A").steps)).problems.isEmpty }
+    for e in ["🩳", "☀️", "1️⃣", "👩‍💻", "🇫🇷", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "👍🏽", "✨"] { XCTAssertTrue(ok(e), e) }
+    for e in ["\u{202E}", "\u{FEFF}", "é", "中", "1", "©", "A", "🩳🩳", "\u{FE0F}", "\u{20E3}", "\u{200D}"] { XCTAssertFalse(ok(e), e.debugDescription) }
+    // A zero-width space is trimmed away like a space: the default takes its place.
+    XCTAssertEqual(TweakCheck.check(TweakRecipe(name: "A", emoji: "\u{200B}", kind: .command, steps: recipe("A").steps)).recipe.emoji, "✨")
+  }
+
+  func testWhatASiteMayBe() {
+    XCTAssertEqual(TweakCheck.site("https://www.YouTube.com/feed"), "youtube.com")
+    XCTAssertEqual(TweakCheck.site("example.com:8080"), "example.com")
+    XCTAssertEqual(TweakCheck.site("alice.github.io"), "alice.github.io", "a listed hosting suffix keeps its label")
+    XCTAssertEqual(TweakCheck.site("news.bbc.co.uk"), "bbc.co.uk")
+    XCTAssertEqual(TweakCheck.site("bücher.de"), "xn--bcher-kva.de", "a Unicode name as its punycode")
+    XCTAssertEqual(TweakCheck.site("https://bücher.de/x"), "xn--bcher-kva.de")
+    XCTAssertEqual(TweakCheck.site("tweaks.localhost"), "tweaks.localhost")
+    for bad in ["a..com", "-x-.com", "x-.com", ".com", "com.", "github.io", "co.uk", "1.2.3.4", "127.0.0.1", "[::1]", "localhost",
+                "dew://settings", "ftp://example.com", "file:///etc", "exa mple.com", String(repeating: "a", count: 64) + ".com"] {
+      XCTAssertNil(TweakCheck.site(bad), bad)
+    }
+  }
+
+  func testOnlyARecipeThatPassesTheCheckRuns() throws {
+    let library = BrowserLibrary()
+    // As sync or the database could bring them: never checked here.
+    let ok = Tweak(recipe: TweakCheck.check(recipe("Fine")).recipe)
+    var bad = Tweak(recipe: recipe("Fine"))
+    bad.recipe.name = "Two\nlines"
+    var untidy = Tweak(recipe: TweakCheck.check(shorts).recipe)
+    untidy.recipe.scope.site = "www.YouTube.com"
+    for t in [ok, bad, untidy] { library.takeSyncedTweak(t) }
+    XCTAssertEqual(library.tweaks.count, 3, "kept, as they came")
+    XCTAssertEqual(library.activeTweaks.map(\.id), [ok.id], "only the one that passes runs")
+    // Changed by another sync to pass: runs.
+    bad.recipe.name = "One line"
+    library.takeSyncedTweak(bad)
+    XCTAssertEqual(Set(library.activeTweaks.map(\.id)), [ok.id, bad.id])
+  }
+
   func testARecipeReadsBackAsWritten() throws {
     let unknown = TweakRecipe(name: "Quiet", emoji: "🤫", kind: "window", scope: TweakWhere(site: nil, workspaceID: UUID()),
                               steps: [.object(["knob": .object(["topBar": .string("hides"), "n": .number(2)])])])
@@ -298,6 +348,48 @@ final class TweakLiveSyncTests: XCTestCase {
     XCTAssertNil(server.row(LiveSyncRecords.tweak, t.id.uuidString))
   }
 
+  /// "Turn off all tweaks" with a Mac on a build from before tweaks: that build diffs its own
+  /// collections as a whole and deletes what it has a row of but doesn't make. All-off is a collection it doesn't know,
+  /// so it leaves it alone; and a delete of it, should one come, is let go here.
+  func testAnOlderBuildLeavesAllOffAlone() async throws {
+    try await a.start()
+    a.library.setAllTweaksOff(true)
+    try await a.round()
+    let key = LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID)
+    XCTAssertEqual(field(key, "off"), .bool(true))
+
+    // The older build: its records (no tweaks, no all-off) against the server's rows, its own collections only.
+    var old = LiveSyncState()
+    old.epoch = 0
+    _ = LiveSyncEngine.receive(server.rows(LiveSyncRecords.tweakSettings).map(row) + server.rows(LiveSyncRecords.settings).map(row),
+                               state: &old)
+    var olderRecords = LiveSyncRecords.all(LiveSyncSources(library: BrowserLibrary()))
+    olderRecords = olderRecords.filter { $0.key.collection != LiveSyncRecords.tweak && $0.key.collection != LiveSyncRecords.tweakSettings }
+    let olderStructure = LiveSyncRecords.structure.subtracting([LiveSyncRecords.tweak, LiveSyncRecords.tweakSettings])
+    _ = LiveSyncEngine.diffAll(olderRecords, collections: olderStructure, state: &old, now: 2_000_000_000_000)
+    XCTAssertNil(old.pending[key.string], "nothing of all-off goes up from it")
+
+    // A delete of it (from any Mac) is let go: this Mac keeps its value and sends it again.
+    server.injectDelete(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID, device: "mac-old", at: a.clock * 1000 + 5000)
+    try await a.round(after: 10)
+    XCTAssertTrue(a.library.tweaksOff, "kept here")
+    try await a.round()
+    XCTAssertEqual(field(key, "off"), .bool(true), "and sent again")
+    XCTAssertNil(server.row(key.collection, key.id)?.deletedAt)
+  }
+
+  private func row(_ r: FakeLiveServer.Row) -> LiveRow {
+    let fields = (try? JSONSerialization.data(withJSONObject: r.fields)).flatMap { try? JSONDecoder().decode(LiveFields.self, from: $0) } ?? [:]
+    return LiveRow(collection: r.collection, id: r.id, seq: r.seq, device: r.device, deleted: r.deletedAt != nil, fields: fields,
+                   times: r.times, deletedAt: r.deletedAt)
+  }
+
+  private func field(_ key: LiveRecordKey, _ name: String) -> LiveValue? {
+    guard let any = server.row(key.collection, key.id)?.fields[name],
+          let data = try? JSONSerialization.data(withJSONObject: [any], options: [.fragmentsAllowed]) else { return nil }
+    return (try? JSONDecoder().decode([LiveValue].self, from: data))?.first
+  }
+
   /// A Mac whose build had no tweaks took the other Macs' tweak records in and left them. Updated, it must apply them,
   /// not take them for tweaks deleted here (which would delete them on every Mac).
   func testAMacThatUpdatesKeepsTheTweaksItSawBefore() async throws {
@@ -308,7 +400,7 @@ final class TweakLiveSyncTests: XCTestCase {
     try await a.round()
     try await b.round()
     try await asOlderBuild(b)
-    try await b.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: "key LIKE 'tweak/%' OR key = 'settings/tweaks'") }
+    try await b.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: AppDatabase.tweakRecordKeys) }
     try await b.relaunch()
     try await b.round()
     try await a.round()

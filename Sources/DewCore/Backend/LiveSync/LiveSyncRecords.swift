@@ -29,6 +29,10 @@ public enum LiveSyncRecords {
   public nonisolated static let rule = "rule"
   /// A tweak (`Tweak`).
   public nonisolated static let tweak = "tweak"
+  /// "Turn off all tweaks" (`BrowserLibrary.tweaksOff`), one record (`tweakSettingsID`). A collection of its own, not a
+  /// record of `settings`: a build from before tweaks diffs `settings` as a whole, so it would delete a record there it
+  /// doesn't make (`LiveSyncEngine.diffAll`), at every start. A collection it doesn't know it leaves alone.
+  public nonisolated static let tweakSettings = "tweaksettings"
   public nonisolated static let settings = "settings"
   public nonisolated static let visit = "visit"
   /// A range of history cleared on a Mac (`LiveHistory`).
@@ -36,19 +40,19 @@ public enum LiveSyncRecords {
   public nonisolated static let cookies = "cookies"
 
   /// In the order they're applied: what a record points at comes first.
-  public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, tweak, settings, visit,
-                                               historyClear, cookies]
+  public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+                                               settings, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
-  public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, tweak, settings]
+  public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+                                                          settings]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
   public nonisolated static let libraryID = "library"
   public nonisolated static let preferencesID = "preferences"
   public nonisolated static let dewAgentID = "dewAgent"
-  /// "Turn off all tweaks" (`BrowserLibrary.tweaksOff`): a record of its own, not a field of `library`'s, so a Mac whose
-  /// build had no tweaks yet never sends its library record back without it (`v8-tweaks`).
-  public nonisolated static let tweaksID = "tweaks"
+  /// The one `tweakSettings` record's id.
+  public nonisolated static let tweakSettingsID = "all"
   /// The change log's setting keys for the settings kept outside the library (`ModelChangeLog.touchSetting`).
   public nonisolated static let preferencesSetting = "live.preferences"
   public nonisolated static let dewAgentSetting = "live.dewAgent"
@@ -102,7 +106,7 @@ public enum LiveSyncRecords {
       out[LiveRecordKey(rule, id.uuidString)] = .some(library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) })
     }
     if !drained.settings.isDisjoint(with: librarySettings) { out[LiveRecordKey(settings, libraryID)] = .some(libraryRecord(library)) }
-    if drained.settings.contains(SettingKey.tweaksOff) { out[LiveRecordKey(settings, tweaksID)] = .some(tweaksRecord(library)) }
+    if drained.settings.contains(SettingKey.tweaksOff) { out[LiveRecordKey(tweakSettings, tweakSettingsID)] = .some(tweaksRecord(library)) }
     for id in drained.tweaks { out[LiveRecordKey(tweak, id.uuidString)] = .some(library.tweak(withID: id).flatMap { tweakRecord($0, in: library) }) }
     if drained.settings.contains(preferencesSetting), let p = sources.preferences {
       out[LiveRecordKey(settings, preferencesID)] = .some(preferencesRecord(p))
@@ -130,7 +134,7 @@ public enum LiveSyncRecords {
     for r in library.linkRules { if let fields = ruleRecord(r, in: library) { out[LiveRecordKey(rule, r.id.uuidString)] = fields } }
     for t in library.tweaks { if let fields = tweakRecord(t, in: library) { out[LiveRecordKey(tweak, t.id.uuidString)] = fields } }
     out[LiveRecordKey(settings, libraryID)] = libraryRecord(library)
-    out[LiveRecordKey(settings, tweaksID)] = tweaksRecord(library)
+    out[LiveRecordKey(tweakSettings, tweakSettingsID)] = tweaksRecord(library)
     if let p = sources.preferences { out[LiveRecordKey(settings, preferencesID)] = preferencesRecord(p) }
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
     return out
@@ -155,10 +159,10 @@ public enum LiveSyncRecords {
       return library.pagePreferences.first { siteID($0.host) == key.id }.map(siteFields)
     case rule: return library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) }
     case tweak: return id.flatMap(library.tweak(withID:)).flatMap { tweakRecord($0, in: library) }
+    case tweakSettings: return key.id == tweakSettingsID ? tweaksRecord(library) : nil
     case settings:
       switch key.id {
       case libraryID: return libraryRecord(library)
-      case tweaksID: return tweaksRecord(library)
       case preferencesID: return sources.preferences.map(preferencesRecord)
       case dewAgentID: return sources.dewAgent.map(dewAgentRecord)
       default: return nil
@@ -331,7 +335,7 @@ public enum LiveSyncRecords {
 
   static func tweaksRecord(_ library: BrowserLibrary) -> LiveFields { ["off": .bool(library.tweaksOff)] }
 
-  /// The library settings `library`'s record holds (`tweaksOff` has a record of its own).
+  /// The library settings `library`'s record holds (`tweaksOff` has a collection of its own, `tweakSettings`).
   nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff])
 
   static func libraryRecord(_ library: BrowserLibrary) -> LiveFields {
