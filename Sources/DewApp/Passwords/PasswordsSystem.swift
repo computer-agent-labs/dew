@@ -293,8 +293,7 @@ final class PasswordsSystem {
             guard let password = try store.password(host: credential.host, username: credential.username) else { return nil }
             return (credential, password)
           }
-          try PasswordCSV.export(entries).write(to: url, atomically: true, encoding: .utf8)
-          try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+          try Self.writePrivately(Data(PasswordCSV.export(entries).utf8), to: url)
           return entries.count
         }
       }.value
@@ -305,6 +304,29 @@ final class PasswordsSystem {
       case .failure(let error):
         context.showToast(ToastRequest(title: "Export failed", subtitle: String(describing: error), icon: "exclamationmark.triangle.fill", sentiment: .negative))
       }
+    }
+  }
+
+  /// Writes `data` to `url` readable by its owner only from the first byte: a file created 0600 next to it, then
+  /// renamed over it. (Writing first and setting the permissions after left the passwords readable by anyone on the
+  /// Mac for a moment.)
+  nonisolated static func writePrivately(_ data: Data, to url: URL) throws {
+    let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
+    func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let descriptor = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    guard descriptor >= 0 else { throw posixError() }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    do {
+      try handle.write(contentsOf: data)
+      try handle.close()
+    } catch {
+      unlink(temp.path)
+      throw error
+    }
+    guard rename(temp.path, url.path) == 0 else {
+      let error = posixError()
+      unlink(temp.path)
+      throw error
     }
   }
 
