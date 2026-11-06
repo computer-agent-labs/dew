@@ -110,7 +110,9 @@ final class DragController {
     guard monitor == nil else { return }
     // No Esc-cancel: while the button is held AppKit's mouse tracking loop only dequeues mouse
     // events, so a key press can't reach any monitor until mouse-up anyway.
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+    // A mouse-down too: with the button held none comes, so one means the mouse-up went elsewhere (a hot corner's Mission
+    // Control, a system sheet). The drag ends there with no drop; it stayed on, and the next click anywhere was its drop.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
       nonisolated(unsafe) let event = event
       let consumed = MainActor.assumeIsolated { self?.process(event) ?? false }
       return consumed ? nil : event
@@ -130,6 +132,10 @@ final class DragController {
       guard lastMouseUpNumber != event.eventNumber else { return true }
       lastMouseUpNumber = event.eventNumber
       handleMouseUp(event)
+      return false
+    case .leftMouseDown:
+      // The mouse-up was lost: nothing is dropped, and the click goes on to what it's on.
+      finish()
       return false
     default:
       return false
