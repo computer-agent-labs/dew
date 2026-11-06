@@ -670,6 +670,15 @@ public enum DewLogFormat {
     return Int(value)
   }
 
+  /// Whether a file that's there may be replaced by `dew console` / `dew network -o`: one of Dew's logs, by its name (a
+  /// log, JSON lines, a HAR, text) and how it starts (nothing, a JSON object, or a line's time). Never `~/.zshrc`.
+  public static func isDewLog(name: String, head: Data) -> Bool {
+    let ext = (name as NSString).pathExtension.lowercased()
+    guard ["log", "jsonl", "har", "txt"].contains(ext) else { return false }
+    let text = String(decoding: head.prefix(64), as: UTF8.self)
+    return text.isEmpty || text.hasPrefix("{") || text.range(of: #"^\d\d:\d\d:\d\d\.\d\d\d "#, options: .regularExpression) != nil
+  }
+
   /// `14:02:03.120`, local time: what `--since 14:02:03` takes back.
   public static func clock(_ date: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute, .second, .nanosecond], from: date)

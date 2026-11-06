@@ -44,6 +44,16 @@ final class DewLogsTests: XCTestCase {
     XCTAssertEqual(DewLogFormat.whole(-3), -3)
   }
 
+  func testOnlyDewsOwnLogsAreReplaced() {
+    XCTAssertTrue(DewLogFormat.isDewLog(name: "console.log", head: Data("14:02:03.120 info    hello\n".utf8)))
+    XCTAssertTrue(DewLogFormat.isDewLog(name: "requests.jsonl", head: Data("{\"url\":\"https://a.test/\"}\n".utf8)))
+    XCTAssertTrue(DewLogFormat.isDewLog(name: "page.har", head: Data("{\n  \"log\"".utf8)))
+    XCTAssertTrue(DewLogFormat.isDewLog(name: "empty.log", head: Data()), "a listing with nothing in it")
+    XCTAssertFalse(DewLogFormat.isDewLog(name: ".zshrc", head: Data("export PATH=…\n".utf8)))
+    XCTAssertFalse(DewLogFormat.isDewLog(name: "notes.txt", head: Data("Meeting notes\n".utf8)))
+    XCTAssertFalse(DewLogFormat.isDewLog(name: "package.json", head: Data("{\n".utf8)), "JSON that isn't a log's")
+  }
+
   func testConsoleErrorKeepsItsStack() throws {
     let entry = try XCTUnwrap(DewConsoleEvents.entry(method: "Runtime.consoleAPICalled", params: [
       "type": "error", "args": [["type": "string", "value": "boom"]],

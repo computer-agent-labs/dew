@@ -141,7 +141,11 @@ extension DewCommands {
   /// `-o FILE`, else one file per page and kind in `$TMPDIR/dew/`, rewritten each time: the latest look is always there.
   /// A follow has a file of its own, which a look meanwhile doesn't replace under it.
   func logFile(_ args: DewArguments, _ kind: String, _ summary: TabSummary, _ format: LogFormat) throws -> URL {
-    if let given = args[option: "output"] { return path(given) }
+    if let given = args[option: "output"] {
+      let file = path(given)
+      try refuseReplacing(file)
+      return file
+    }
     let ext = format == .har ? "har" : format == .jsonl ? "jsonl" : "log"
     let name = "\(kind)-\(Self.shortID(summary.id))\(args.has("follow") ? "-follow" : "")"
     return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dew/\(name).\(ext)")
@@ -192,6 +196,20 @@ extension DewCommands {
   }
 
   // MARK: Files
+
+  /// `-o` replaces a file only when it's one of Dew's logs (`DewLogFormat.isDewLog`): a mistyped path mustn't wipe a
+  /// person's file.
+  func refuseReplacing(_ file: URL) throws {
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else { return }
+    if isDirectory.boolValue { throw Failure("\(file.path) is a folder: -o takes a file", code: 2) }
+    let handle = try? FileHandle(forReadingFrom: file)
+    let head = (try? handle?.read(upToCount: 64)) ?? nil
+    try? handle?.close()
+    guard DewLogFormat.isDewLog(name: file.lastPathComponent, head: head ?? Data()) else {
+      throw Failure("\(file.path) is there and isn't one of Dew's logs, so it wasn't replaced: give -o a new file", code: 2)
+    }
+  }
 
   @discardableResult
   func write(_ file: URL, format: LogFormat, secrets: Bool, _ fill: (LogWriter) -> Void) throws -> LogWriter {
