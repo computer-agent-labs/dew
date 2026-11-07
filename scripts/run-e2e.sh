@@ -141,6 +141,10 @@ run_app() {
       && { (( crash_count++ )); crash_names+=("${f:t}"); [[ -z "$DEW_E2E_REAL_PROFILE" ]] && cp "$f" "$out/crash-external/"; }
   done
   python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "$APP" "$out/process-drain.json" --profile "$PROFILE"
+  # quit-logout / quit-event: the sender (osascript) writes the reply it got once it has it.
+  if [[ -s "$out/quit-event-sent" ]]; then
+    for i in {1..150}; do [[ -s "$out/quit-event-reply.json" ]] && break; sleep 0.1; done
+  fi
   # External assertions (things the app can't judge about itself): clean exit after a real quit, no crash reports.
   local crashes=($out/crash-external/*(N))
   node -e '
@@ -163,10 +167,28 @@ run_app() {
     if (remaining) tests.push({suite: "process", name: "all dedicated test-app processes exit", status: "failed",
       reason: `${remaining} process(es) remain`, durationMs: 0, assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: ["external"]});
     const quitMs = fs.existsSync(quitFile) ? Number(fs.readFileSync(quitFile, "utf8")) : null;
+    // A quit Apple event instead of ⌘Q (quit-logout: as macOS logs out; quit-event: none, as the Dock or a script).
+    const eventReason = fs.existsSync(out + "/quit-event-sent") ? fs.readFileSync(out + "/quit-event-sent", "utf8").trim() : null;
+    const quitSuite = eventReason === null ? "quit-clean" : eventReason === "none" ? "quit-event" : "quit-logout";
+    if (eventReason !== null) {
+      let reply = null;
+      try { reply = JSON.parse(fs.readFileSync(out + "/quit-event-reply.json", "utf8")); } catch {}
+      // macOS reads an error in the reply as a cancel: loginwindow shows "Dew interrupted logout". The plain quit gets
+      // answer AppKit gave before: userCanceledErr (-128), the first request being cancelled.
+      const expected = eventReason === "none" ? -128 : 0;
+      const ok = reply !== null && reply.sendError === null && reply.replyError === expected;
+      tests.push({suite: quitSuite, name: eventReason === "none" ? "a quit Apple event without a reason gets the same answer from AppKit as before"
+                                                                 : "the quit macOS sends as the Mac logs out is answered with no error",
+        status: ok ? "passed" : "failed", reason: ok ? null : `reply: ${reply ? JSON.stringify(reply) : "none"}`,
+        startedAt: new Date().toISOString(), durationMs: reply ? reply.replyMs : 0,
+        assertions: [{description: `reply error ${expected}`, passed: ok, detail: reply ? JSON.stringify(reply) : "no reply file", atMs: 0}],
+        steps: [], metrics: reply && reply.replyMs != null ? [{name: "quit.reply_ms", unit: "ms", value: reply.replyMs}] : [],
+        artifacts: [], log: [], tags: ["external"]});
+    }
     if (quitMs) {
       const dt = Number(exitMs) - quitMs;
       const ok = dt <= 10000 && Number(crashCount) === 0;
-      tests.push({suite: "quit-clean", name: "app exits within 10 s of ⌘Q with no crash report", status: ok ? "passed" : "failed",
+      tests.push({suite: quitSuite, name: `app exits within 10 s of ${eventReason === null ? "⌘Q" : "the quit Apple event"} with no crash report`, status: ok ? "passed" : "failed",
         reason: ok ? null : (Number(crashCount) ? `crash report(s): ${crashNames}` : `exit took ${dt} ms`), startedAt: new Date().toISOString(), durationMs: dt,
         assertions: [{description: "exit within 10 s of the quit request", passed: dt <= 10000, detail: `${dt} ms`, atMs: 0},
                      {description: "no crash report for this pid", passed: Number(crashCount) === 0, detail: crashNames || null, atMs: 0}],

@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     _ = DewFont.registerBundledFonts()
     do {
       try openAccountData(firstLaunch: true)
@@ -578,6 +579,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    let reply = terminateReply()
+    // A held log out / restart / shutdown quit whose request ends here without starting Dew's quit ("Quitting Dew?"):
+    // answered at once, cancelled, as AppKit did, instead of never (`PowerOffQuit`). Checked here, not after the
+    // request: DewEngineApplication runs the terminate later.
+    if reply == .terminateCancel, !isTerminating { PowerOffQuit.answerHeld(cancelled: true) }
+    return reply
+  }
+
+  private func terminateReply() -> NSApplication.TerminateReply {
     // With the command system installed, ⌘Q hold / double-tap is the keyboard pipeline's (it calls terminate once
     // confirmed); this fallback guard only runs without it.
     guard commandSystem == nil else { return shutDownThenTerminate() }
@@ -600,6 +610,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// (`BrowserEngine.shutdown()`) on the NORMAL run loop — the first request is cancelled and terminate is sent again
   /// once the engine is done (a `.terminateLater` modal loop can starve the engine's message pump). A background-thread
   /// deadline exits the process if the teardown stalls (the session is already on disk).
+  ///
+  /// A log out, restart or shutdown's quit is held meanwhile and answered just before Dew terminates (`PowerOffQuit`):
+  /// cancelling it would show "“Dew” interrupted logout" until Dew is gone.
   private func shutDownThenTerminate() -> NSApplication.TerminateReply {
     if engineShutDown { return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
@@ -616,6 +629,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let forcedExitMarker { try? "quit watchdog\n".write(to: forcedExitMarker, atomically: true, encoding: .utf8) }
       _exit(70)
     }
+    // An engine shutdown that overruns: macOS's held quit is still answered (no error) before the watchdog exits.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitDeadline - 1) { PowerOffQuit.answerHeld() }
     let engine = self.engine
     // Before the watchdog, with time left to quit.
     let restoreDeadline = CACurrentMediaTime() + Self.quitDeadline - 2
@@ -684,6 +699,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     Self.quitLog.notice("quit: will terminate")
+    PowerOffQuit.answerHeld()
     services?.commandLine?.stop()
     AppExtras.core?.terminating(services)
     appState?.shutdown()

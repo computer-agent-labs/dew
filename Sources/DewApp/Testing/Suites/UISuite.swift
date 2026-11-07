@@ -1577,7 +1577,49 @@ final class QuitSuites: E2ESuiteProvider {
         }
         ctx.runner.requestRealQuit()
       }
+    },
+    E2ESuite("quit-logout", explicitOnly: true) { s in
+      s.summary = "Live pages and a mini-window, then the quit macOS sends as the Mac logs out (a quit Apple event with kAEReallyLogOut, from another process). The script asserts the reply has no error (an error shows \"Dew interrupted logout\"), exit ≤ 10 s, a clean CefShutdown and no crash report."
+      s.test("prepare pages + mini-window, then quit as the Mac logs out", requires: [.shellDriver, .fixtures]) { ctx in
+        let event = { (reason: OSType?) in
+          let e = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+                                         targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
+                                         transactionID: AETransactionID(kAnyTransactionID))
+          if let reason { e.setAttribute(NSAppleEventDescriptor(typeCode: reason), forKeyword: AEKeyword(kAEQuitReason)) }
+          return e
+        }
+        for reason in [kAELogOut, kAEReallyLogOut, kAERestart, kAEShutDown] {
+          ctx.expect(PowerOffQuit.reason(of: event(OSType(reason))) == OSType(reason), "a quit for \(PowerOffQuit.describe(OSType(reason))) is macOS's")
+        }
+        ctx.expect(PowerOffQuit.reason(of: event(nil)) == nil, "a quit without a reason (⌘Q, the Dock, scripts) isn't")
+        try await Self.preparePagesForQuit(ctx, "Log out")
+        ctx.runner.requestRealQuit(.appleEvent(reason: OSType(kAEReallyLogOut)))
+      }
+    },
+    E2ESuite("quit-event", explicitOnly: true) { s in
+      s.summary = "Live pages and a mini-window, then a plain quit Apple event (as the Dock or a script sends), from another process: AppKit's answer as before (userCanceledErr from the first, cancelled request) and the script's exit ≤ 10 s, CefShutdown and crash report checks."
+      s.test("prepare pages + mini-window, then a quit Apple event without a reason", requires: [.shellDriver, .fixtures]) { ctx in
+        try await Self.preparePagesForQuit(ctx, "Quit event")
+        ctx.runner.requestRealQuit(.appleEvent(reason: nil))
+      }
     }]
+  }
+
+  /// Three live pages, each shown once, and the third in a mini-window.
+  private static func preparePagesForQuit(_ ctx: E2EContext, _ name: String) async throws {
+    let (d, w) = try await ctx.shell()
+    let t = try await ctx.workspace(d, name, tree: [("1", []), ("2", []), ("3", [])],
+                                    urls: try (1...3).map { try ctx.fixture("/tab", ["n": "\($0)"]) })
+    for id in t.order {
+      try await ctx.clickRow(d, w, id)
+      _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, id) }
+    }
+    await d.e2eOpenMiniWindow(tabID: t["3"])
+    try await ctx.waitUntil("mini-window open", timeout: 5) { d.e2eMiniWindow(tabID: t["3"]) != nil }
+    if let mini = d.e2eMiniWindow(tabID: t["3"]) { ctx.env.registerOwnWindow(mini) }
+    let live = d.e2eLiveBrowserCount() ?? -1
+    ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
+    ctx.log("state before quit: \(live) live browsers, mini-window open")
   }
 }
 

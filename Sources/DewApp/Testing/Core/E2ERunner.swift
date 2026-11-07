@@ -378,12 +378,20 @@ final class E2ERunner {
   /// Set by a test (quit-clean suite): after results are written the app quits through the real ⌘Q path instead of
   /// the runner's exit; scripts/run-e2e.sh times the exit and checks for crash reports of this pid.
   private(set) var realQuitRequested = false
-  func requestRealQuit() { realQuitRequested = true }
+  /// How the real quit comes: ⌘Q, or a quit Apple event from another process, as macOS sends it as the Mac logs out
+  /// (`kAEQuitReason`) or as the Dock and scripts do (no reason): the quit-logout and quit-event suites.
+  enum RealQuit { case commandQ, appleEvent(reason: OSType?) }
+  private var realQuit = RealQuit.commandQ
+  func requestRealQuit(_ how: RealQuit = .commandQ) {
+    realQuitRequested = true
+    realQuit = how
+  }
 
   private func quitForReal(code: Int32) async {
     let epochMs = Int(Date().timeIntervalSince1970 * 1000)
     try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("quit-requested"), atomically: true, encoding: .utf8)
     Thread.detachNewThread { Thread.sleep(forTimeInterval: 60); _exit(98) }   // never hang the caller forever
+    if case .appleEvent(let reason) = realQuit { return sendQuitAppleEvent(reason: reason) }
     guard let w = appDelegate?.mainWindowController?.window ?? NSApp.keyWindow else { exit(code) }
     try? await environment.ensureForeground(w)
     let monitor = appDelegate?.commandSystem?.monitor
@@ -409,6 +417,46 @@ final class E2ERunner {
     }
     // The app now terminates through NSApplication.terminate → applicationWillTerminate → engine shutdown.
   }
+
+  /// Sends this app a quit Apple event from another process (osascript, so the reply comes as it would to loginwindow:
+  /// from inside the app, waiting for it would block the run loop the quit needs). The child writes the reply's error,
+  /// or the send's, to `quit-event-reply.json`; scripts/run-e2e.sh checks it once the app has exited.
+  private func sendQuitAppleEvent(reason: OSType?) {
+    let script = outputDirectory.appendingPathComponent("quit-event.js")
+    let reply = outputDirectory.appendingPathComponent("quit-event-reply.json")
+    try? Self.quitEventScript.write(to: script, atomically: true, encoding: .utf8)
+    try? "\(reason.map(PowerOffQuit.describe) ?? "none")\n".write(to: outputDirectory.appendingPathComponent("quit-event-sent"),
+                                                                 atomically: true, encoding: .utf8)
+    FileManager.default.createFile(atPath: reply.path, contents: nil)
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    child.arguments = ["-l", "JavaScript", script.path, "\(ProcessInfo.processInfo.processIdentifier)", "\(reason ?? 0)"]
+    child.standardOutput = try? FileHandle(forWritingTo: reply)
+    child.standardError = FileHandle.nullDevice
+    do { try child.run() } catch { try? "{\"launchError\": \"\(error)\"}".write(to: reply, atomically: true, encoding: .utf8) }
+  }
+
+  private static let quitEventScript = """
+    ObjC.import('Foundation');
+    function run(argv) {
+      const pid = Number(argv[0]), reason = Number(argv[1]);
+      const target = $.NSAppleEventDescriptor.descriptorWithProcessIdentifier(pid);
+      // aevt/quit; kAutoGenerateReturnID, kAnyTransactionID; the reason in kAEQuitReason ('why?').
+      const event = $.NSAppleEventDescriptor.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
+        0x61657674, 0x71756974, target, -1, 0);
+      if (reason) event.setAttributeDescriptorForKeyword($.NSAppleEventDescriptor.descriptorWithTypeCode(reason), 0x7768793F);
+      const started = Date.now(), error = Ref();
+      const reply = event.sendEventWithOptionsTimeoutError(3, 30, error);   // waitForReply
+      const result = {reason, replyMs: Date.now() - started, replyError: null, sendError: null};
+      if (reply && !reply.isNil()) {
+        const number = reply.paramDescriptorForKeyword(0x6572726E);   // keyErrorNumber
+        result.replyError = number && !number.isNil() ? number.int32Value : 0;
+      } else {
+        result.sendError = error[0] && !error[0].isNil() ? Number(error[0].code) : 'no reply';
+      }
+      return JSON.stringify(result);
+    }
+    """
 
   private func finish(exitCode code: Int32, note: String? = nil) async {
     guard !finished else { return }
