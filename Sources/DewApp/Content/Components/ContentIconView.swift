@@ -47,9 +47,12 @@ struct ContentIconPrime: View {
   var body: some View {
     switch icon {
     case .icon(let name):
+      // An emoji is wider than its point size (🙌 at 30 pt is about 37 wide): it keeps its own size, centered, so a
+      // `size` frame as wide as the font doesn't cut its sides off.
       ContentIconView(icon: name, color: color)
         .font(font)
         .aspectRatio(contentMode: .fit)
+        .fixedSize()
         .frame(width: size, height: size, alignment: .center)
     case .image(let image):
       Image(nsImage: image)
