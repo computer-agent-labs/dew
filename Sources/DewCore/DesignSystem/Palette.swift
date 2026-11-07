@@ -26,11 +26,11 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
     }
   }
 
-  /// Markdown (`*Light*`), as in the old preferences UI.
+  /// Plain text: the Change color scheme picker and Settings show it as is (dogfood 2026-11-06).
   public var subtitle: String {
     switch self {
     case .light, .dark: return ""
-    case .system: return "Automatically switch between *Light* and *Dark* to match your system theme."
+    case .system: return "Automatically switch between Light and Dark to match your system theme."
     case .magic: return "Magically matches the active webpage. It was custom built by the Dew team to help you focus!"
     }
   }
