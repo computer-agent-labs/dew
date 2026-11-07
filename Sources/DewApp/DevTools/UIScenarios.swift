@@ -198,6 +198,7 @@ enum UIScenarios {
       prefslook, prefslookdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
+      folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
@@ -885,6 +886,31 @@ enum UIScenarios {
         }
         app.refreshDisplayedTabs(immediately: true)
         try? await Task.sleep(for: .milliseconds(900))
+      case .folderpeek, .folderpeekdark, .folderpeekdivider:
+        // The folder peek (2026-11-07): "Reading" (closed) peeked, or the closed "Later" divider in "Design"; the popover
+        // is `<name>-popover0.png`.
+        app.preferences.colorScheme = self == .folderpeekdark ? .dark : .light
+        app.updatePalette()
+        if let ws { DemoContent.seedFolderScene(app: app, in: ws) }
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(600))
+        let design = DemoContent.sceneFolders.first
+        let target = self == .folderpeekdivider ? design?.dividers.last?.id : DemoContent.sceneFolders.dropFirst().first?.id
+        app.sidebar.peekItemID = target
+        try? await Task.sleep(for: .milliseconds(900))
+      case .folders, .foldersdark, .foldershover, .foldershoverdark, .dividerhover, .dividerhoverdark:
+        // Every folder and divider state at once (folder polish, 2026-11-07): an open folder with a loose page, an open
+        // divider and a closed one; a closed folder with its shown page under it; an empty folder; `…hover` with the
+        // open folder's row hovered (⋯ and ✓).
+        app.preferences.colorScheme = [.foldersdark, .foldershoverdark, .dividerhoverdark].contains(self) ? .dark : .light
+        app.updatePalette()
+        if let ws { DemoContent.seedFolderScene(app: app, in: ws) }
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(900))
+        // After the list's own hover pass (a refresh works it out again from the pointer).
+        if self == .foldershover || self == .foldershoverdark { app.sidebar.hoveredFolderItemID = DemoContent.sceneFolders.first?.id }
+        // `dividerhover…`: the open "Planning" divider's row.
+        if self == .dividerhover || self == .dividerhoverdark { app.sidebar.hoveredFolderItemID = DemoContent.sceneFolders.first?.dividers.first?.id }
       case .wsextensions:
         // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
         DemoContent.seedApplets(app: app, count: 6)
@@ -1189,6 +1215,12 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
         }
         app.updatePalette()
+      case .folders, .foldersdark, .foldershover, .foldershoverdark, .dividerhover, .dividerhoverdark, .folderpeek, .folderpeekdark, .folderpeekdivider:
+        app.sidebar.hoveredFolderItemID = nil
+        app.sidebar.peekItemID = nil
+        if let ws = app.currentWorkspace { DemoContent.clearFolderScene(app: app, in: ws) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
@@ -1453,6 +1485,55 @@ enum DemoContent {
     for tab in demoFolderTabs { tab.workspace?.removeFromTabs(tab) }
     demoFolder = nil
     demoFolderTabs = []
+  }
+
+  /// The `folders` scene: "Design" open (Figma loose, "Planning" open with Linear and a brief, "Later" closed with two
+  /// pages), "Reading" closed with its shown page under it, and an empty "Ideas".
+  static var sceneFolders: [PageFolder] = []
+  static var sceneTabs: [BrowserTab] = []
+
+  static func seedFolderScene(app: AppState, in ws: Workspace) {
+    guard sceneFolders.isEmpty,
+          let figma = ws.primaryTabs.first(where: { $0.title?.hasPrefix("Figma") == true }),
+          let linear = ws.primaryTabs.first(where: { $0.title?.hasPrefix("Linear") == true }) else { return }
+    func page(_ url: String, _ title: String) -> BrowserTab {
+      let tab = BrowserTab(url: URL(string: url)!, title: title)
+      ws.addToTabs(tab)
+      sceneTabs.append(tab)
+      return tab
+    }
+    let brief = page("https://docs.google.com/document/d/brief", "Q4 product brief")
+    let moodboard = page("https://www.are.na/dew/moodboard", "Moodboard – Are.na")
+    let inter = page("https://fonts.google.com/specimen/Inter", "Inter – Google Fonts")
+    let pasta = page("https://cooking.nytimes.com/recipes/pasta-al-limone", "Pasta al limone – NYT Cooking")
+    let essay = page("https://paulgraham.com/greatwork.html", "How to Do Great Work")
+    let verge = page("https://www.theverge.com", "The Verge")
+    guard case .folder(let design)? = app.actions.group([figma, linear, brief, moodboard, inter]) else { return }
+    app.actions.renameFolder(design, as: "Design")
+    if let planning = app.actions.createDivider(with: [linear, brief], in: design) {
+      app.actions.renameDivider(planning, as: "Planning")
+    }
+    if let later = app.actions.createDivider(with: [moodboard, inter], in: design) {
+      app.actions.renameDivider(later, as: "Later")
+      later.isCollapsed = true
+    }
+    sceneFolders.append(design)
+    if case .folder(let reading)? = app.actions.group([pasta, essay, verge]) {
+      app.actions.renameFolder(reading, as: "Reading")
+      reading.isCollapsed = true
+      sceneFolders.append(reading)
+      app.actions.goToTab(essay)
+    }
+    if let ideas = app.actions.createFolder(in: ws, name: "Ideas") { sceneFolders.append(ideas) }
+  }
+
+  static func clearFolderScene(app: AppState, in ws: Workspace) {
+    for folder in sceneFolders { app.actions.removeFolder(folder) }
+    for tab in sceneTabs { tab.workspace?.removeFromTabs(tab) }
+    sceneFolders = []
+    sceneTabs = []
+    if let gh = ws.primaryTabs.first(where: { $0.title?.hasPrefix("dewbrowser") == true }) { app.actions.goToTab(gh) }
+    app.refreshDisplayedTabs(immediately: true)
   }
 
   /// The pages the long-list scenarios add, and the New Page `longlistfresh` opens (their reset removes them).
