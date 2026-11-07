@@ -159,7 +159,7 @@ public enum SiteUserAgent {
   public static let titles = ["Safari", "Edge", "Chrome", "Mobile"]
 
   /// Chrome / Edge presets' major version when the engine doesn't say (the mock engine).
-  public static let fallbackChromeMajorVersion = 154
+  public static let fallbackChromeMajorVersion = 156
 
   /// The Chromium major version in the engine's `versionDescription` ("Chromium 156.0.8078.80 (CEF 156.0.15)" → 156).
   public static func chromeMajorVersion(in engineVersion: String) -> Int? {

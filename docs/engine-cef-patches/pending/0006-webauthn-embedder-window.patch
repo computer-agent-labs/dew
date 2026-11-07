@@ -1,0 +1,105 @@
+diff -ru a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc	2026-11-03 19:31:06
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc	2026-11-03 19:31:06
+@@ -106,6 +106,7 @@
+ 
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h"
++#include "content/public/browser/visibility.h"
+ #include "device/fido/mac/credential_metadata.h"
+ #include "ui/views/widget/widget.h"
+ #endif
+@@ -1256,7 +1257,36 @@
+     if (window) {
+       discovery_factory->set_nswindow(window);
+     }
++    return;
+   }
++
++  // Dew: an embedder can host the WebContents view in its own, non-Views
++  // NSWindow (a CEF Chrome-style browser view moved into the app's window).
++  // No widget is found then, and without a window the iCloud Keychain
++  // discovery is skipped. Use the window that contains the view now. If the
++  // page is hidden when discoveries are configured, keep it only for passkey
++  // autofill and ambient requests, which dispatch to the system sheet only
++  // after the user selects a credential: a modal get() from a hidden page
++  // could otherwise open the sheet over another page (creating a credential
++  // already requires focus). A detached view gets no window, as in Chrome.
++  const UIPresentation presentation = dialog_controller_->ui_presentation();
++  if (web_contents->GetVisibility() == content::Visibility::HIDDEN &&
++      presentation != UIPresentation::kAutofill &&
++      presentation != UIPresentation::kAmbient) {
++    FIDO_LOG(EVENT) << "Hidden page and a request that can present at once; "
++                       "no window for the platform credential sheet";
++    return;
++  }
++  const gfx::NativeWindow window =
++      GetWindowContainingView(web_contents->GetNativeView());
++  if (!window) {
++    FIDO_LOG(EVENT) << "No window contains the web contents; no window for "
++                       "the platform credential sheet";
++    return;
++  }
++  FIDO_LOG(EVENT) << "Using the embedder window that contains the web "
++                     "contents for the platform credential sheet";
++  discovery_factory->set_nswindow(window);
+ }
+ void ChromeAuthenticatorRequestDelegate::ConfigureICloudKeychain(
+     RequestSource request_source,
+diff -ru a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h	2026-11-03 19:31:06
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h	2026-11-03 19:31:06
+@@ -7,6 +7,11 @@
+ 
+ #include <memory>
+ 
++namespace gfx {
++class NativeView;
++class NativeWindow;
++}  // namespace gfx
++
+ // Returns true if iCloud Keychain is configured for passkeys on this device.
+ // When available, this queries Apple's
+ // `isDeviceConfiguredForPasskeys` API. Otherwise, it falls back to checking
+@@ -20,5 +25,11 @@
+ // Override `IsICloudKeychainConfiguredForPasskeys` for testing purposes.
+ std::unique_ptr<ScopedICloudKeychainOverride>
+ OverrideICloudKeychainConfiguredForPasskeys(bool configured);
++
++// Dew: the NSWindow that contains `view` right now, or a null window when
++// the view is detached. Unlike WebContents::GetTopLevelNativeWindow(), it never
++// falls back to the WebContents delegate's browser window, which an embedder
++// may keep hidden.
++gfx::NativeWindow GetWindowContainingView(gfx::NativeView view);
+ 
+ #endif  // CHROME_BROWSER_WEBAUTHN_CHROME_AUTHENTICATOR_REQUEST_DELEGATE_MAC_H_
+diff -ru a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm	2026-11-03 19:31:06
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm	2026-11-03 19:31:06
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h"
+ 
++#import <AppKit/AppKit.h>
+ #import <Foundation/Foundation.h>
+ 
+ #include <memory>
+@@ -12,6 +13,7 @@
+ #include "base/feature_list.h"
+ #include "device/fido/mac/icloud_keychain.h"
+ #include "device/fido/public/features.h"
++#include "ui/gfx/native_ui_types.h"
+ 
+ static bool g_override = false;
+ static bool g_override_value = false;
+@@ -47,4 +49,10 @@
+ std::unique_ptr<ScopedICloudKeychainOverride>
+ OverrideICloudKeychainConfiguredForPasskeys(bool configured) {
+   return std::make_unique<Override>(configured);
++}
++
++gfx::NativeWindow GetWindowContainingView(gfx::NativeView view) {
++  NSView* ns_view = view.GetNativeNSView();
++  return ns_view.window ? gfx::NativeWindow(ns_view.window)
++                        : gfx::NativeWindow();
+ }

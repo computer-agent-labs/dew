@@ -1,6 +1,6 @@
 diff --git a/cef/libcef/browser/chrome/chrome_browser_host_impl.cc b/cef/libcef/browser/chrome/chrome_browser_host_impl.cc
---- a/cef/libcef/browser/chrome/chrome_browser_host_impl.cc
-+++ b/cef/libcef/browser/chrome/chrome_browser_host_impl.cc
+--- a/cef/libcef/browser/chrome/chrome_browser_host_impl.cc	2026-11-06 20:22:44
++++ b/cef/libcef/browser/chrome/chrome_browser_host_impl.cc	2026-11-06 20:22:44
 @@ -4,7 +4,12 @@
  
  #include "cef/libcef/browser/chrome/chrome_browser_host_impl.h"
@@ -14,16 +14,16 @@ diff --git a/cef/libcef/browser/chrome/chrome_browser_host_impl.cc b/cef/libcef/
  #include "base/notimplemented.h"
  #include "cef/libcef/browser/browser_platform_delegate.h"
  #include "cef/libcef/browser/chrome/browser_platform_delegate_chrome.h"
-@@ -22,6 +27,8 @@
- #include "chrome/browser/ui/tabs/tab_strip_model.h"
+@@ -23,6 +28,8 @@
  #include "chrome/browser/ui/views/frame/contents_web_view.h"
+ #include "chrome/browser/ui/views/frame/multi_contents_view.h"
  #include "chrome/common/pref_names.h"
 +#include "content/public/browser/web_contents.h"
 +#include "content/public/common/buildflags.h"
  
  // static
  CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserHostImpl::Create(
-@@ -603,4 +610,69 @@
+@@ -606,4 +613,69 @@
      return browser_->tab_strip_model()->GetIndexOfWebContents(GetWebContents());
    }
    return TabStripModel::kNoTab;

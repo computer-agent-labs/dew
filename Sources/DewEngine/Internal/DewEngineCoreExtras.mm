@@ -127,7 +127,7 @@ std::string dew::MediaSiteURL(NSURL* url) {
     return failures;
   }
   NSMutableArray* f = [NSMutableArray array];
-  // Private Chromium classes the ghost-window reparenting depends on (pinned CEF 154).
+  // Private Chromium classes the ghost-window reparenting depends on (CEF 154 and 156).
   for (NSString* cls in @[ @"ViewsCompositorSuperview", @"WebContentsViewCocoa", @"RenderWidgetHostViewCocoa",
                            @"BridgedContentView", @"NativeWidgetMacNSWindow" ]) {
     if (!NSClassFromString(cls)) {

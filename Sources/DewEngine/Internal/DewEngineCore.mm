@@ -313,7 +313,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Autoplay allowed by default (page preference default "Allow").
     command_line->AppendSwitchWithValue("autoplay-policy", "no-user-gesture-required");
     // Cast/DIAL discovery triggers the macOS local-network TCC prompt and is not used.
-    // GlicActorUi (default-on in 154) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
+    // GlicActorUi (default-on in 154 and 156) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
     // for Chrome-style BrowserViews in frameless CefWindows (browser-process SIGSEGV at creation). Glic is
     // Google-only UI we never host.
     // FedCm: no Chrome account chooser for "Sign in with Google" and the like; sites fall back to their popup or
@@ -369,12 +369,12 @@ class App : public CefApp, public CefBrowserProcessHandler {
       command_line->AppendSwitch("remote-debugging-pipe");
     }
     // Chrome's page buttons that ask for a permission (<usermedia>, <camera>, <microphone>, <geolocation>; on by
-    // default in 154, Google Meet uses <usermedia>) need Chrome's own prompt: an Allow through the CEF prompt aborts
+    // default in 154 and 156, Google Meet uses <usermedia>) need Chrome's own prompt: an Allow through the CEF prompt aborts
     // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
     // FedCm: also the page-side API (IdentityCredential, navigator.credentials.get({identity})), so sites see no FedCM.
     std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement,FedCm";
     // An extension's process runs at user-blocking priority while any of its workers runs (Chromium's
-    // ExtensionServiceWorkerVoter, off by default in 154). Without it Chromium's process priority policy leaves an
+    // ExtensionServiceWorkerVoter, off by default in 154 and 156). Without it Chromium's process priority policy leaves an
     // extension's process at the lowest (background) priority while none of its pages shows,
     // --disable-renderer-backgrounding or not: on a busy Mac a password manager's worker then answered a focused login
     // field 10–25 s late, and its inline menu never opened. The cost: every extension's process competes with the shown

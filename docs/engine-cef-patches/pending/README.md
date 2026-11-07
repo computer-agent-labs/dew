@@ -4,7 +4,13 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: `0011-popups-in-page.patch`: a page draws `<select>` and other popups itself while `dew`
+The patches here are for CEF 156 (the release engine); `../8037/pending/` keeps the 154 copies of
+0011 and 0012.
+
+Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passkey sheet gets the window that holds
+the page. It is here for the 156 copy; it was ported and compiled with the switch.
+
+Also waiting: `0011-popups-in-page.patch`: a page draws `<select>` and other popups itself while `dew`
 drives it. Without it `dew click` on a drop-down list focuses it and points to `dew select` instead of opening a native
 menu.
 

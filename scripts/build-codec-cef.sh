@@ -5,16 +5,16 @@
 # Needs: ~100 GB disk, Xcode + Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), several hours.
 # NOTE: the app must run Chromium with --disable-field-trial-config.
 #
-# --branch B: which CEF branch to build (default 8037):
-#   8037: CEF 154.0.28 (commit 564dd6c), Chromium 154.0.8037.58: today's engine. Tree ../cef-chromium-build next to the
-#         main checkout, patches docs/engine-cef-patches/*.patch. A dev build repoints ThirdParty/cef/current at its dist.
-#   8078: CEF 156.0.15 (commit cf671c0), Chromium 156.0.8078.80. Tree ../cef-chromium-build-156, patches
-#         docs/engine-cef-patches/8078/*.patch (the same patches re-fitted to 156; see its README). Its dists sit next to
-#         154's under their own names, and no build of it repoints ThirdParty/cef/current: to try one, point a worktree's
-#         own ThirdParty/cef/current at it. The stock dist (headers, wrapper) comes from the CEF CDN
-#         (scripts/bootstrap-cef.sh --stock); the tree is checked out at exactly its commit.
-#   The publisher's release engine follows scripts/bootstrap-cef.sh's CEF_VERSION (154) and docs/engine-cef-patches/*.patch,
-#   whatever is built here.
+# --branch B: which CEF branch to build (default 8078):
+#   8078: CEF 156.0.15 (commit cf671c0), Chromium 156.0.8078.80: the release engine since 2026-11.
+#         Tree ../cef-chromium-build-156 next to the main checkout, patches docs/engine-cef-patches/*.patch. The tree
+#         is checked out at exactly that commit, so it matches the stock dist (headers, wrapper) from the CEF CDN
+#         (scripts/bootstrap-cef.sh --stock). A dev build repoints ThirdParty/cef/current at its dist.
+#   8037: CEF 154.0.28 (commit 564dd6c), Chromium 154.0.8037.58, the engine before. Tree ../cef-chromium-build, patches
+#         docs/engine-cef-patches/8037/*.patch (the 154 set as of the switch; see its README). Its dists keep their
+#         154 names, and no build of it repoints ThirdParty/cef/current: to try one, point a worktree's own
+#         ThirdParty/cef/current at it.
+#   The official release engine follows scripts/bootstrap-cef.sh's CEF_VERSION and docs/engine-cef-patches/*.patch.
 #
 # --official: the same Chromium, codecs and patches built the way Chrome releases are (is_official_build=true: PGO with
 #   the branch's Chrome profile, ThinLTO, symbol_level=1), in its own out dir (out/Official_GN_arm64) and dist
@@ -39,8 +39,8 @@
 set -euo pipefail
 ROOT="${0:A:h:h}"
 OFFICIAL=0
-BRANCH=8037
-usage() { echo "usage: ${0:t} [--branch 8037|8078] [--official]" >&2; exit 2; }
+BRANCH=8078
+usage() { echo "usage: ${0:t} [--branch 8078|8037] [--official]" >&2; exit 2; }
 while (( $# )); do
   case "$1" in
     --official) OFFICIAL=1 ;;
@@ -52,11 +52,11 @@ done
 # Per branch: the CEF version of its stock dist, the CEF commit to check out (none: the branch's head, as the 154 tree
 # was set up), the source tree's folder next to the main checkout, and its patches.
 case "$BRANCH" in
-  8037) CEF_VERSION=154.0.28+g564dd6c+chromium-154.0.8037.58; CEF_COMMIT=""; TREE=cef-chromium-build
-        PATCH_DIR="$ROOT/docs/engine-cef-patches" ;;
   8078) CEF_VERSION=156.0.15+gcf671c0+chromium-156.0.8078.80; CEF_COMMIT=cf671c072925b27823a61181152f4f288e8e4306
-        TREE=cef-chromium-build-156; PATCH_DIR="$ROOT/docs/engine-cef-patches/8078" ;;
-  *) echo "unknown CEF branch $BRANCH (8037: Chromium 154, 8078: Chromium 156)" >&2; exit 2 ;;
+        TREE=cef-chromium-build-156; PATCH_DIR="$ROOT/docs/engine-cef-patches" ;;
+  8037) CEF_VERSION=154.0.28+g564dd6c+chromium-154.0.8037.58; CEF_COMMIT=""; TREE=cef-chromium-build
+        PATCH_DIR="$ROOT/docs/engine-cef-patches/8037" ;;
+  *) echo "unknown CEF branch $BRANCH (8078: Chromium 156, 8037: Chromium 154)" >&2; exit 2 ;;
 esac
 # The source build sits next to the main checkout (worktrees resolve to it too), unless CEF_SOURCE_BUILD_DIR says otherwise.
 MAIN_ROOT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && MAIN_ROOT="${MAIN_ROOT:h}" || MAIN_ROOT="$ROOT"
@@ -162,7 +162,7 @@ if (( OFFICIAL )); then
   echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
   exit 0
 fi
-if [[ "$BRANCH" != 8037 ]]; then
+if [[ "$BRANCH" != 8078 ]]; then
   echo "Codec CEF $CEF_VERSION ready (patches: ${PATCHES[*]:-none}): $DEST"
   echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
   exit 0

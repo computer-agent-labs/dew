@@ -1,0 +1,19 @@
+diff -ru a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+--- a/chrome/browser/chrome_browser_main.cc	2026-09-28 09:43:41
++++ b/chrome/browser/chrome_browser_main.cc	2026-09-28 09:43:41
+@@ -1645,7 +1645,14 @@
+   }
+ #endif
+ 
+-#if BUILDFLAG(ENABLE_RLZ) && !BUILDFLAG(IS_CHROMEOS)
++// Dew: no RLZ in CEF. RLZ is Google Chrome's install/search attribution:
++// on macOS it takes the brand code from Google Chrome's own brand file
++// (~/Library/Google/Google Chrome Brand.plist), sends a "financial ping" to
++// Google with it and records events in Google Chrome's RLZ store
++// (~/Library/Application Support/Google/RLZ). CEF still needs enable_rlz for
++// the CDM storage ID (machine ID only). Every RLZTracker entry point tolerates
++// a tracker without a delegate.
++#if BUILDFLAG(ENABLE_RLZ) && !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(ENABLE_CEF)
+   if (is_initial_profile) {
+     // Init the RLZ library. This just binds the dll and schedules a task on the
+     // file thread to be run sometime later. If this is the first run we record

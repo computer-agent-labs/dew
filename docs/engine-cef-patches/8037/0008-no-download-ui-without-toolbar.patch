@@ -1,0 +1,40 @@
+diff --git a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+index 68ff793722..76594a894a 100644
+--- a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
++++ b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+@@ -859,7 +859,14 @@ void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
+     return;
+   }
+   // Animation cleans itself up after it's done.
+-  if (auto* button = GetDownloadsButton(browser_view_)) {
++  auto* button = GetDownloadsButton(browser_view_);
++  // Dew: the animation flies to the downloads button; without a toolbar
++  // on screen (CEF_CTT_NONE) there is nowhere to fly to.
++  if (button &&
++      (!button->IsDrawn() || button->GetBoundsInScreen().IsEmpty())) {
++    return;
++  }
++  if (button) {
+     const ui::ColorProvider* color_provider = button->GetColorProvider();
+     new DownloadBubbleStartedAnimationViews(
+         web_contents, button->GetBoundsInScreen(),
+@@ -980,6 +987,19 @@ void DownloadToolbarUIController::OnBubbleAnchorAssembled(
+   if (!anchor.has_value()) {
+     return;
+   }
++  // Dew: nor if the anchor isn't on screen (CEF_CTT_NONE hides the
++  // toolbar); the embedder shows its own download UI. Immersive fullscreen
++  // reveals the toolbar below.
++  views::BubbleAnchor resolved = anchor.value();
++  if (views::View* view = resolved.GetIfView();
++      view && (!view->IsDrawn() || view->GetBoundsInScreen().IsEmpty())) {
++    auto* const controller =
++        browser_view_ ? ImmersiveModeController::From(browser_view_->browser())
++                      : nullptr;
++    if (!controller || !controller->IsEnabled()) {
++      return;
++    }
++  }
+   std::vector<DownloadUIModel::DownloadUIModelPtr> primary_view_models =
+       GetPrimaryViewModels();
+   if (primary_view_models.empty()) {

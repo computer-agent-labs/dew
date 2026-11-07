@@ -2,13 +2,13 @@
 # Fetch (or adopt) a CEF binary distribution and build libcef_dll_wrapper.a.
 # Usage: scripts/bootstrap-cef.sh                # download pinned Spotify CDN build
 #        scripts/bootstrap-cef.sh --dist DIR     # use a custom CEF distribution (e.g. proprietary-codec build)
-#        scripts/bootstrap-cef.sh --stock VER    # download another CEF version's stock build (e.g.
-#          156.0.15+gcf671c0+chromium-156.0.8078.80) into ThirdParty/cef and build its wrapper; ThirdParty/cef/current is
-#          left alone (scripts/build-codec-cef.sh --branch takes its headers and wrapper)
+#        scripts/bootstrap-cef.sh --stock VER    # download a CEF version's stock build (e.g.
+#          154.0.28+g564dd6c+chromium-154.0.8037.58) into ThirdParty/cef and build its wrapper; ThirdParty/cef/current is
+#          left alone (scripts/build-codec-cef.sh takes its headers and wrapper)
 # Release tooling reads the CEF_VERSION line below to pick the release engine: keep its form.
 set -euo pipefail
 ROOT="${0:A:h:h}"
-CEF_VERSION="154.0.28+g564dd6c+chromium-154.0.8037.58"
+CEF_VERSION="156.0.15+gcf671c0+chromium-156.0.8078.80"
 CEF_DIST_NAME="cef_binary_${CEF_VERSION}_macosarm64"
 CEF_DIR="$ROOT/ThirdParty/cef"
 mkdir -p "$CEF_DIR" "$ROOT/ThirdParty/downloads"
