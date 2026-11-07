@@ -111,10 +111,16 @@ struct LazySearchRow: View {
       Text(model.secondaryText(secondary))
         .foregroundColor(secondarySelected ? .primary : .secondary)
         .fontWeight(.medium)
-      Image(systemName: "command")
-        .font(.body.weight(.semibold))
-        .foregroundColor(secondarySelected ? .primary : .secondary)
-        .frame(width: 16, height: 16)
+      // ⌘↩ runs it: ⌘ alone read as a key with nothing after it (dogfood, 2026-11-06).
+      HStack(spacing: 1) {
+        Image(systemName: "command")
+        Image(systemName: "return")
+      }
+      .font(.body.weight(.semibold))
+      .foregroundColor(secondarySelected ? .primary : .secondary)
+      .frame(height: 16)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Command Return")
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 6)
