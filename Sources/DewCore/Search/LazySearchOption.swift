@@ -125,9 +125,10 @@ public enum SearchNavigation {
   public static func url(for text: String, engine: SearchEngine, forceSearch: Bool) -> URL? {
     var search = text
     if URL.isWebsite(search) && !forceSearch {
-      let scheme = URL(string: search)?.scheme
-      if scheme == nil || scheme == "localhost" { search = "http://\(search)" }
-    } else if URL(string: search) != nil, search.hasSuffix("/") {
+      // `host:port` reads as a scheme (`example.com:8080/a`) or doesn't parse (`127.0.0.1:8765/a`): it has none.
+      let scheme = URL.isHostWithPort(search) ? nil : URL(string: search)?.scheme
+      if scheme == nil { search = "http://\(search)" }
+    } else if URL.isLocalPath(search) {
       // Local path, used as is.
     } else {
       return engine.searchURL(for: search)

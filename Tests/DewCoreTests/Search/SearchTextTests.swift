@@ -81,6 +81,46 @@ final class URLExtensionTests: XCTestCase {
     XCTAssertFalse(URL.isWebsite("example.fake"))
   }
 
+  /// `127.0.0.1:8765/find/many.html` is an address, not a Google search, and `tab127.0.0.1:8765/…` doesn't load as a
+  /// `tab127.0.0.1:` scheme (a blank page).
+  func testHostWithPortIsAWebsite() {
+    for text in ["127.0.0.1:8765/find/many.html", "127.0.0.1:8765", "localhost:8765/a?b#c", "example.com:8080",
+                 "dew-e2e-does-not-exist.invalid:8765/a", "[::1]:8080/a", "LOCALHOST:3000"] {
+      XCTAssertTrue(URL.isHostWithPort(text), text)
+      XCTAssertTrue(URL.isWebsite(text), text)
+    }
+    for text in ["tel:5551234", "tel:911", "foo:bar", "example.com", "127.0.0.1", "example.com:http", "a b.com:80", ".com:80",
+                 "example.com:123456"] {
+      XCTAssertFalse(URL.isHostWithPort(text), text)
+    }
+    XCTAssertFalse(URL.isWebsite("hello world:80"))
+  }
+
+  /// A host ending in a number is an IPv4 address or nothing (Chromium refuses `http://tab127.0.0.1:8765/`): no Go to,
+  /// and not a `tab127.0.0.1:` scheme either.
+  func testAHostEndingInANumberMustBeAnIPAddress() {
+    for text in ["tab127.0.0.1:8765/find/many.html", "1.2.3.4.5:80", "example.123:80", "10.1:80"] {
+      XCTAssertFalse(URL.isHostWithPort(text), text)
+      XCTAssertFalse(URL.isWebsite(text), text)
+    }
+  }
+
+  /// Times and ratios are searched (shorthand IPv4 such as `10` or `1.5` isn't an address).
+  func testTimesAndRatiosAreSearched() {
+    for text in ["10:30", "12:00", "23:59", "0:00", "16:9", "1:1", "3:16", "1.5:1", "0x10:80"] {
+      XCTAssertFalse(URL.isHostWithPort(text), text)
+      XCTAssertFalse(URL.isWebsite(text), text)
+      XCTAssertEqual(SearchNavigation.url(for: text, engine: .google, forceSearch: false)?.host, "www.google.com", text)
+    }
+  }
+
+  /// `host:port/` isn't a local path used as typed (as a scheme it would load a blank page).
+  func testHostWithPortAndASlashIsntALocalPath() {
+    XCTAssertFalse(URL.isLocalPath("tab127.0.0.1:8765/"))
+    XCTAssertTrue(URL.isLocalPath("file:///Users/"))
+    XCTAssertEqual(SearchNavigation.url(for: "tab127.0.0.1:8765/", engine: .google, forceSearch: false)?.host, "www.google.com")
+  }
+
   func testFaviconServiceURL() {
     XCTAssertEqual(FaviconURL.forPage(URL(string: "https://docs.google.com/a")!)?.absoluteString, "https://www.google.com/favicon.ico")
     XCTAssertEqual(FaviconURL.forPage(URL(string: "https://www.github.com/x")!)?.absoluteString,
@@ -99,6 +139,17 @@ final class SearchNavigationTests: XCTestCase {
     XCTAssertEqual(SearchNavigation.url(for: "example.com", engine: .google, forceSearch: false)?.absoluteString, "http://example.com")
     XCTAssertEqual(SearchNavigation.url(for: "https://example.com/a", engine: .google, forceSearch: false)?.absoluteString, "https://example.com/a")
     XCTAssertEqual(SearchNavigation.url(for: "localhost:3000", engine: .google, forceSearch: false)?.absoluteString, "http://localhost:3000")
+  }
+
+  func testHostWithPortGetsAScheme() {
+    for (typed, url) in [("127.0.0.1:8765/find/many.html", "http://127.0.0.1:8765/find/many.html"),
+                         ("example.com:8080/a", "http://example.com:8080/a"),
+                         ("http://127.0.0.1:8765/a", "http://127.0.0.1:8765/a")] {
+      let loaded = SearchNavigation.url(for: typed, engine: .google, forceSearch: false)
+      XCTAssertEqual(loaded?.absoluteString, url, typed)
+    }
+    XCTAssertEqual(SearchNavigation.url(for: "tab127.0.0.1:8765/a", engine: .google, forceSearch: false)?.host, "www.google.com",
+                   "not an address: searched, not loaded as a tab127.0.0.1: scheme")
   }
 
   func testQueriesUseTheEngineTemplate() {

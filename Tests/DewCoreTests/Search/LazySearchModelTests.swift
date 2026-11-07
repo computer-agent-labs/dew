@@ -180,6 +180,23 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.disabled)
   }
 
+  /// An IP and port is an address to go to, not only a Google search.
+  func testHostWithPortGoesTo() {
+    let model = makeModel()
+    model.searchText = "127.0.0.1:8765/find/many.html"
+    XCTAssertEqual(titles(model).first, "Go to")
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(http://127.0.0.1:8765/find/many.html,side:false,last:false)")
+
+    let invalid = makeModel()
+    invalid.searchText = "tab127.0.0.1:8765/find/many.html"
+    XCTAssertEqual(titles(invalid).first, "Search", "not an address (Chromium refuses the host): no Go to")
+    for text in ["tab127.0.0.1:8765/", "10:30", "16:9", "1.5:1"] {
+      invalid.searchText = text
+      XCTAssertEqual(titles(invalid).first, "Search", "\(text): no Go to")
+    }
+  }
+
   func testReplaceAndSplitLocks() {
     let primary = context.primaryTabID!
     var model = makeModel(LazySearchRequest(modifiers: .here))

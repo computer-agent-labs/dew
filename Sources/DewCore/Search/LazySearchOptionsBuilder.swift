@@ -93,7 +93,7 @@ struct LazySearchOptionsBuilder {
   /// "Go to" text: a known domain offered inline, a website, or a local path ending in "/".
   private func goToText() -> String? {
     if let suggestion = model.currentAutocompleteSuggestion, snapshot.domainSet.contains(suggestion) { return suggestion }
-    if URL.isWebsite(text) || (URL(string: text) != nil && text.hasSuffix("/")) { return text }
+    if URL.isWebsite(text) || URL.isLocalPath(text) { return text }
     return nil
   }
 

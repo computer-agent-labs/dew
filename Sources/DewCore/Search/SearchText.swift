@@ -73,7 +73,13 @@ public extension URL {
 
   /// Old `URL.isWebsite(_:)`: parses; with a scheme → website (`localhost:3000`, `foo:bar`); otherwise the host
   /// (text up to the first "/") must end in a known TLD with valid host characters, or be localhost/IPv4/IPv6.
+  /// A host with a port (`127.0.0.1:8765/a`, `example.com:8080`) is a website too, though it has no scheme; a dotted host
+  /// with a port that isn't a valid one (`tab127.0.0.1:8765`) is neither a website nor a scheme.
   static func isWebsite(_ text: String) -> Bool {
+    if let host = hostBeforePort(text) {
+      if isHostWithPort(text) { return true }
+      if host.contains(".") { return false }
+    }
     guard let url = URL(string: text) else { return false }
     guard url.scheme == nil else { return true }
     guard let host = text.split(separator: "/").first else { return false }
@@ -83,6 +89,42 @@ public extension URL {
       return true
     }
     return host.split(separator: ":").first.map { String($0).isIPAddress } ?? false
+  }
+
+  /// `host:port` with an optional path, query or fragment and no scheme: `127.0.0.1:8765/a`, `localhost:3000`,
+  /// `example.com:8080?q`, `[::1]:8080`. `URL(string:)` reads the host as a scheme (`example.com:` or `localhost:`) or
+  /// fails (`127.0.0.1:`, which starts with a digit). The host needs a dot, or is localhost or an IP literal, so a scheme
+  /// followed by digits (`tel:911`) stays a scheme. A host ending in a number is a full dotted IPv4 address or nothing:
+  /// browsers take it for IPv4 (the URL Standard's "ends in a number"), so Chromium refuses `http://tab127.0.0.1:8765/`
+  /// as an invalid URL and loads nothing, with no error to show; and times and ratios (`10:30`, `16:9`, `1.5:1`) are
+  /// searched, not gone to (shorthand IPv4 such as `10` or `1.5` doesn't count).
+  static func isHostWithPort(_ text: String) -> Bool {
+    guard var host = hostBeforePort(text) else { return false }
+    if host.hasPrefix("[") { return String(host.dropFirst().dropLast()).isIPAddress }
+    host = host.lowercased()
+    if let last = host.split(separator: ".").last, last.allSatisfy(\.isNumber) || last.hasPrefix("0x") { return host.isIPAddress }
+    return host.contains(".") || host.isIPAddress
+  }
+
+  /// A local path used as typed: text that parses and ends in "/" (`file:///Users/`), and isn't `host:port/…`
+  /// (`tab127.0.0.1:8765/`, which isn't a website: loaded as typed, it was a blank page).
+  static func isLocalPath(_ text: String) -> Bool {
+    URL(string: text) != nil && text.hasSuffix("/") && hostBeforePort(text) == nil
+  }
+
+  /// The host of text shaped `host:port[/…|?…|#…]` (a 1–5 digit port; host characters only, or a bracketed IPv6
+  /// literal), else nil.
+  private static func hostBeforePort(_ text: String) -> String? {
+    let end = text.firstIndex { "/?#".contains($0) } ?? text.endIndex
+    let authority = text[..<end]
+    guard let colon = authority.lastIndex(of: ":") else { return nil }
+    let port = authority[authority.index(after: colon)...]
+    guard (1...5).contains(port.count), port.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+    let host = String(authority[..<colon])
+    if host.hasPrefix("["), host.hasSuffix("]") { return host }
+    guard !host.isEmpty, !host.hasPrefix("."), !host.hasSuffix("."),
+          host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else { return nil }
+    return host
   }
 }
 
