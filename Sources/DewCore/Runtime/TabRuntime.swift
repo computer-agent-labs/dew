@@ -83,6 +83,9 @@ public final class TabRuntime {
   /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
   /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
+  /// A tab's main-frame navigation was allowed to start (or go on, redirected) to this URL: called inside the engine's
+  /// `OnBeforeBrowse`, before the new document exists (`dew cdp` detaches a client from a page going to a file there).
+  public var onMainFrameNavigationStarting: (@MainActor (UUID, URL) -> Void)?
   /// Browsers that never download: true for one of the app's hidden pages (Magic Previews' page loads a ⌘-hovered
   /// link, and a link to a file must not save it). Their downloads are cancelled before they're tracked or shown.
   public var refusesDownloads: (@MainActor (BrowserID) -> Bool)?
@@ -2097,7 +2100,11 @@ public final class TabRuntime {
       runtime?.didOpenChild(browser, child: child, disposition: disposition, features: features)
     }
     func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy {
-      runtime?.decidePolicy(browser, request) ?? .allow
+      let policy = runtime?.decidePolicy(browser, request) ?? .allow
+      if policy == .allow, request.isMainFrame, let runtime, let tab = runtime.tab(for: browser) {
+        runtime.onMainFrameNavigationStarting?(tab.id, request.url)
+      }
+      return policy
     }
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }

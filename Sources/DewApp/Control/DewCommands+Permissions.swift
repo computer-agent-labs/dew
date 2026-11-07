@@ -98,7 +98,7 @@ extension DewCommands {
     // Opening another app from the page acts for its site as a click there would.
     case .externalProtocol(let r): origin = r.origin
     case .confirmation, .popup, .whatsNew: return
-    case .agentPermission, .agentSwitch: throw agentQuestionIsOpen()
+    case .agentPermission, .agentSwitch, .agentFiles: throw agentQuestionIsOpen()
     }
     if case .externalProtocol = modal, origin == nil, let asker = presenter.asker(of: modal), let page = try app.tab(asker) {
       // A link with no initiator to go by: the page it's over.

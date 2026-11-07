@@ -26,11 +26,13 @@ final class ModalPresenter {
     case agentPermission(AgentQuestion)
     /// "Let Claude Code use Dew?" while AI agents are off (`AgentPermissions.askToTurnOn`): only the person answers it.
     case agentSwitch(AgentSwitchQuestion)
+    /// "Codex wants to give example.com a file" (`AgentPermissions.askToGiveFiles`): only the person answers it.
+    case agentFiles(AgentFileQuestion)
 
     /// Dew's own questions about agents, which only the person answers.
     var isAgentQuestion: Bool {
       switch self {
-      case .agentPermission, .agentSwitch: return true
+      case .agentPermission, .agentSwitch, .agentFiles: return true
       default: return false
       }
     }
@@ -40,6 +42,7 @@ final class ModalPresenter {
       switch ask {
       case let question as AgentQuestion: return .agentPermission(question)
       case let question as AgentSwitchQuestion: return .agentSwitch(question)
+      case let question as AgentFileQuestion: return .agentFiles(question)
       default: return nil
       }
     }
@@ -49,6 +52,7 @@ final class ModalPresenter {
       case .whatsNew: return "whatsNew"
       case .agentPermission(let q): return "agent.\(q.id.uuidString)"
       case .agentSwitch(let q): return "agentSwitch.\(q.id.uuidString)"
+      case .agentFiles(let q): return "agentFiles.\(q.id.uuidString)"
       case .confirmation(let c): return "confirm.\(c.title)"
       case .jsDialog(let r, _): return "js.\(ObjectIdentifier(r).hashValue)"
       case .permission(let r, _): return "perm.\(ObjectIdentifier(r).hashValue)"
@@ -156,6 +160,8 @@ final class ModalPresenter {
     case .agentPermission(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
     // As Not now.
     case .agentSwitch(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
+    // Nothing is given.
+    case .agentFiles(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
     }
   }
 }

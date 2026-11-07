@@ -82,6 +82,12 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     return s
   }
 
+  /// As `state` has them, without building the rest.
+  var addresses: BrowserAddresses {
+    BrowserAddresses(url: EnginePages.appURL(BrowserTab.isInternal(core.url) ? core.documentURL : core.url), document: core.documentURL,
+                     pending: core.pendingNavigationURL)
+  }
+
   private var topEdge: PageTopEdge? {
     guard let source = core.topEdge else { return nil }
     if let cache = topEdgeCache, cache.source === source { return cache.edge }

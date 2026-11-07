@@ -116,6 +116,15 @@ public enum PageUnderBar: Equatable, Sendable {
   case color(RGBA)
 }
 
+/// Where a page is: what it shows, the document it has committed, and where a navigation that's started is going
+/// (`BrowserState`'s fields of those names).
+public struct BrowserAddresses: Equatable, Sendable {
+  public var url: URL?
+  public var document: URL?
+  public var pending: URL?
+  public init(url: URL?, document: URL?, pending: URL?) { self.url = url; self.document = document; self.pending = pending }
+}
+
 /// Snapshot of page state. `BrowserHandleDelegate.browserDidUpdateState` reports which fields changed.
 public struct BrowserState: Equatable, Sendable {
   public var url: URL?
@@ -468,6 +477,9 @@ public enum ActivationReason: Sendable, Equatable {
   var view: NSView { get }
   var delegate: (any BrowserHandleDelegate)? { get set }
   var state: BrowserState { get }
+  /// `state`'s `url`, `documentURL` and `pendingNavigationURL` alone, for what reads them very often (every message a
+  /// `dew cdp` client gets from a page, `ScopedCDPHost.isInScope`).
+  var addresses: BrowserAddresses { get }
 
   func load(_ url: URL)
   func goBack()

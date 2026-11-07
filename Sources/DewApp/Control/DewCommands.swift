@@ -701,6 +701,7 @@ extension DewCommands {
     case .whatsNew: return "What's new"
     case .agentPermission(let q): return "\(AgentPermissionModalView.title(q)) (only the person can answer this)"
     case .agentSwitch(let q): return "\(AgentSwitchQuestion.title(q.agent)) (only the person can answer this)"
+    case .agentFiles(let q): return "\(q.title) (only the person can answer this)"
     }
   }
 
@@ -1258,7 +1259,7 @@ extension DewCommands {
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
       // A permission never gets here (`personOnly`).
-      case .permission, .mediaCapture, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch:
+      case .permission, .mediaCapture, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }

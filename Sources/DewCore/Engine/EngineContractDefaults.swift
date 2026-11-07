@@ -82,6 +82,10 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 }
 
 public extension BrowserHandle {
+  var addresses: BrowserAddresses {
+    let state = state
+    return BrowserAddresses(url: state.url, document: state.documentURL, pending: state.pendingNavigationURL)
+  }
   func rendererProcessIDs() async -> [Int32] { [] }
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String { throw DevToolsUnavailable() }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }

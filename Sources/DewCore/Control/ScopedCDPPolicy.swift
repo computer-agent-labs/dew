@@ -77,6 +77,9 @@ public enum ScopedCDPPolicy {
       return isWebURL(url) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
     case "Page.close", "Page.bringToFront":
       return .handle
+    case "Input.dispatchDragEvent":
+      let files = (params["data"] as? [String: Any])?["files"] as? [Any] ?? []
+      return files.isEmpty ? .forward : .refuse(refusal("dragging files onto a page; use DOM.setFileInputFiles, which asks the person"))
     case "Page.setDownloadBehavior":
       return .refuse(refusal("downloads stay the person's, in Dew"))
     case "Network.getAllCookies":
@@ -159,6 +162,39 @@ public enum ScopedCDPPolicy {
     case "blob": return URL(string: String(url.absoluteString.dropFirst(5))).map { showsWebPage($0) && $0.scheme != nil } ?? false
     default: return false
     }
+  }
+
+  /// The local files a command hands the page, as the client names them: `DOM.setFileInputFiles`'s `files`. Empty for
+  /// every other command and a cleared file input (`files: []`). The router asks the person before these go
+  /// (`ScopedCDPHost.allowFiles`). A drag with files (`Input.dispatchDragEvent`'s `data.files`) is refused instead
+  /// (`pageCommand`): where a drop lands (the page, or a frame of another site under the point) can't be told beforehand.
+  public static func files(_ method: String, params: [String: Any]) -> [String] {
+    guard method == "DOM.setFileInputFiles" else { return [] }
+    return (params["files"] as? [Any] ?? []).map { ($0 as? String) ?? "\($0)" }
+  }
+
+  /// Whether the router checks a command before it goes, after any wait for the person (`ScopedCDPRouter.check`): one
+  /// that hands the page files (the person is asked), or goes to a history entry (its URL is checked as `Page.navigate`'s).
+  public static func needsCheck(_ method: String, params: [String: Any]) -> Bool {
+    method == "Page.navigateToHistoryEntry" || !files(method, params: params).isEmpty
+  }
+
+  /// `Page.navigateToHistoryEntry` to an entry at `url` (nil: the page has no entry with that id): the same rule as
+  /// `Page.navigate`'s, so a client can't go back to a file or an engine page the person opened in that tab.
+  public static func historyEntry(url: String?) -> Verdict {
+    guard let url else { return .refuse(refusal("the page has no history entry with that id")) }
+    return isWebURL(url) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
+  }
+
+  /// Whether a page is the client's to see this moment: what it shows (`url`), the document it has committed, and where a
+  /// navigation that's started is going. Nothing from a page out of view reaches the client (`ScopedCDPRouter.upstream`).
+  /// What keeps the client's own scripts (`Page.addScriptToEvaluateOnNewDocument`) out of a file or an engine page is
+  /// the detach as such a navigation starts (`ScopedCDPRouter.pageLeaving`), not this. A `javascript:` address never
+  /// commits nor ends as a navigation does, so it doesn't count as one.
+  public static func showsWebPage(url: URL?, document: URL?, pending: URL?) -> Bool {
+    guard showsWebPage(url), showsWebPage(document) else { return false }
+    guard let pending, pending.scheme?.lowercased() != "javascript" else { return true }
+    return showsWebPage(pending)
   }
 
   /// Every URL is on the page's site (none at all is the page's own: `Network.getCookies` without `urls`).

@@ -60,6 +60,29 @@ final class AgentSwitchQuestion: AgentAsk {
   static func title(_ agent: AgentIdentity) -> String { "Let \(agent.name) use Dew?" }
 }
 
+/// "Codex wants to give example.com a file from your Mac": a `dew cdp` client handing a page local files
+/// (`DOM.setFileInputFiles`, a drag's drop), asked every time. Allow covers that one command; nothing is remembered,
+/// and a late answer does nothing: the card goes when its command stops waiting.
+@MainActor
+final class AgentFileQuestion: AgentAsk {
+  /// The site the files would go to; nil for a page with none (`about:blank`, `data:`).
+  let site: String?
+  /// As the client named them: full paths.
+  let files: [String]
+
+  init(agent: AgentIdentity, site: String?, files: [String]) {
+    self.site = site; self.files = files
+    super.init(agent: agent)
+  }
+
+  /// "a file to example.com", "3 files to this page": the card's and the refusals' words.
+  static func what(_ count: Int, to site: String?) -> String {
+    "\(count == 1 ? "a file" : "\(count) files") to \(site ?? "this page")"
+  }
+
+  var title: String { "\(agent.name) wants to give \(site ?? "this page") \(files.count == 1 ? "a file" : "\(files.count) files") from your Mac" }
+}
+
 /// Per-agent, per-site permission for `dew`. Commands that read
 /// or act on a page's content ask here first (`DewCommands.requireAgentAccess`); the first time an agent touches a site,
 /// Dew asks the person in the main window (`AgentPermissionModalView`), with a notification and a Dock bounce when Dew is
@@ -91,6 +114,8 @@ final class AgentPermissions {
   private(set) var questions: [AgentQuestion] = []
   /// "Let Claude Code use Dew?", while it's open.
   private(set) var switchQuestion: AgentSwitchQuestion?
+  /// "Codex wants to give example.com a file", one per command waiting.
+  private(set) var fileQuestions: [AgentFileQuestion] = []
   /// What a command gets while the switch is off, and the quiet after a Not now.
   private(set) var gate = AgentSwitchGate()
 
@@ -99,7 +124,7 @@ final class AgentPermissions {
     self.asks = asks
   }
 
-  var hasOpenQuestion: Bool { !questions.isEmpty || switchQuestion != nil }
+  var hasOpenQuestion: Bool { !questions.isEmpty || switchQuestion != nil || !fileQuestions.isEmpty }
 
   enum Outcome: Equatable {
     case allowed
@@ -206,6 +231,29 @@ final class AgentPermissions {
     if let switchQuestion { settle(switchQuestion, .allowed) }
   }
 
+  // MARK: Giving a page files
+
+  /// Asks the person whether `agent` may give a page these files, for one command, and waits (`waitLimit`). Each command
+  /// asks on its own; a Dew that doesn't ask (`asks` off: dev copies, test runs) lets them go, as it does page access.
+  func askToGiveFiles(_ files: [String], to site: String?, for agent: AgentIdentity) async -> Outcome {
+    guard asks else { return .allowed }
+    let question = AgentFileQuestion(agent: agent, site: site, files: files)
+    fileQuestions.append(question)
+    show(question, title: question.title)
+    return await wait(on: question)
+  }
+
+  func answer(_ question: AgentFileQuestion, allow: Bool) {
+    guard fileQuestions.contains(where: { $0 === question }) else { return }
+    settle(question, allow ? .allowed : .denied)
+  }
+
+  /// Closed without an answer (a click beside it, signing out): nothing is given.
+  func dismissed(_ question: AgentFileQuestion) {
+    guard fileQuestions.contains(where: { $0 === question }) else { return }
+    settle(question, .closed)
+  }
+
   // MARK: Questions and their waiters
 
   private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind, _ title: String?) -> AgentQuestion {
@@ -224,7 +272,9 @@ final class AgentPermissions {
     }
   }
 
-  private func isOpen(_ ask: AgentAsk) -> Bool { questions.contains { $0 === ask } || switchQuestion === ask }
+  private func isOpen(_ ask: AgentAsk) -> Bool {
+    questions.contains { $0 === ask } || switchQuestion === ask || fileQuestions.contains { $0 === ask }
+  }
 
   /// Closes a question and gives its waiting commands the outcome.
   private func settle(_ ask: AgentAsk, _ outcome: Outcome) {
@@ -237,6 +287,7 @@ final class AgentPermissions {
   private func close(_ ask: AgentAsk) {
     ask.withdrawal?.cancel()
     questions.removeAll { $0 === ask }
+    fileQuestions.removeAll { $0 === ask }
     if switchQuestion === ask { switchQuestion = nil }
     withdraw(ask)
     AgentPermissionNotification.remove(for: ask)
@@ -274,9 +325,11 @@ final class AgentPermissions {
     scheduleWithdrawal(of: question)
   }
 
-  /// A question nobody waits for any more stays open `openWithoutWaiters`, then goes.
+  /// A question nobody waits for any more stays open `openWithoutWaiters`, then goes. A file question goes at once: its
+  /// one command has failed, so an answer would give nothing.
   private func scheduleWithdrawal(of question: AgentAsk) {
     guard !question.isWaitedFor, isOpen(question), question.withdrawal == nil else { return }
+    if question is AgentFileQuestion { return close(question) }
     question.withdrawal = Task { @MainActor [weak self, weak question] in
       try? await Task.sleep(for: .seconds(Self.openWithoutWaiters))
       guard !Task.isCancelled, let question, !question.isWaitedFor else { return }
