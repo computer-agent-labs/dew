@@ -283,4 +283,19 @@ final class DewSnapshotTests: XCTestCase {
     XCTAssertTrue(args.has("diff") && args.has("settled") && args.has("all"))
     XCTAssertEqual(args[option: "max-chars"], "500")
   }
+
+  /// A click's handler changes the page as the click lands, before the wait's first look: counted from the total when
+  /// the watch began, those changes are the click's (a cart badge going to 1), not "nothing happened".
+  func testSettleCountsTheChangesTheInputMade() {
+    var count = DewSettle.MutationCount(atBegin: 10)
+    XCTAssertEqual(count.count(total: 13), 3, "the click's own three changes, there at the first look")
+    XCTAssertEqual(count.count(total: 15), 5)
+    XCTAssertEqual(count.count(total: 2), 2, "a new document counts again from 0")
+    var unknown = DewSettle.MutationCount(atBegin: nil)
+    XCTAssertEqual(unknown.count(total: 13), 0, "no total from the start: counted from the first look")
+    XCTAssertEqual(unknown.count(total: 14), 1)
+    XCTAssertEqual(DewSettle.Report(settled: true, waited: 0.6, mutations: 3).text,
+                   "settled after 0.6 s: 3 DOM changes, then quiet, and a frame drawn")
+  }
+
 }

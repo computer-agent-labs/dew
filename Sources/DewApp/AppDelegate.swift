@@ -651,10 +651,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// Asks the person before an agent reads or acts on a site through `dew` (`AgentPermissions`).
   private(set) var agentPermissions: AgentPermissions?
+  /// The app's `dew` commands, which the socket and Dew's tools share (`DewAgentAppCommands`).
+  private(set) var dewCommands: DewCommands?
 
   /// The `dew` command line tool's socket (`DewControlServer`), while Settings › AI allows it.
   private func startCommandLineControl(services: AppServices) {
     let commands = DewCommands(appDelegate: self)
+    dewCommands = commands
     let table = LiveProcessTable()
     let store = AgentGrantStore(file: options.resolvedUserDataDirectory.appendingPathComponent(AgentGrantStore.fileName),
                                 isAlive: { $0.isAlive(in: table) })

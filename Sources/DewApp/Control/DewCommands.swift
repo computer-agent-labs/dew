@@ -60,6 +60,9 @@ final class DewCommands {
   @TaskLocal static var caller: AgentIdentity?
   /// Sends the tool a line to print to stderr while the command waits (`DewNotice`).
   @TaskLocal static var notice: (@Sendable (String) -> Void)?
+  /// Set round Dew Agent's `ask-human` while its chat is closed: the question is a notice on the page that opens the chat
+  /// (`AgentPresence.Question.opensChat`), not the card with Done and Skip. Never from the socket.
+  @TaskLocal static var opensChat: (@MainActor @Sendable (AppState?) -> Void)?
 
   func handle(_ request: DewRequest, caller: AgentIdentity, stream: @escaping @Sendable (String) -> Void,
               notice: @escaping @Sendable (String) -> Void) async -> DewResponse {

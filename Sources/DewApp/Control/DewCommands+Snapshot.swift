@@ -975,6 +975,8 @@ extension DewCommands {
   /// A sample still waiting on the page: the next one isn't asked for until it answers.
   var sampling = false
   var mutations = 0
+  /// The page's DOM-change count when the watch began (before the command's input), when it answered.
+  var mutationsAtBegin: Int?
   let rules = DewSettle.Rules()
 
   private init(_ commands: DewCommands, _ browser: any BrowserHandle) {
@@ -995,9 +997,12 @@ extension DewCommands {
       _ = await commands.within(DewCommands.sampleDeadline) { await network.value }
     }
     let rules = watch.rules
-    _ = await commands.within(DewCommands.sampleDeadline) {
-      try await commands.evaluateInDewWorld(browser, DewCommands.settleSampleScript(begin: true, window: rules.domWindow))
+    let first = await commands.within(DewCommands.sampleDeadline) {
+      try await commands.evaluateInDewWorld(browser, DewCommands.settleSampleScript(begin: true, window: rules.domWindow)) as? [String: Any]
     }
+    // The count from here: what the command's input changes at once (a click's handler) happens before the first look
+    // in `finish`, and is the command's doing.
+    watch.mutationsAtBegin = ((first ?? nil)?["total"] as? NSNumber)?.intValue
     return watch
   }
 
@@ -1005,7 +1010,7 @@ extension DewCommands {
 
   func finish(by deadline: Date) async throws -> DewSettle.Report {
     defer { end() }
-    var mutationsAtStart: Int?
+    var counted = DewSettle.MutationCount(atBegin: mutationsAtBegin)
     while true {
       try Task.checkCancellation()
       let now = elapsed
@@ -1018,10 +1023,7 @@ extension DewCommands {
           return now - ms / 1000
         }
         let total = (page["total"] as? NSNumber)?.intValue ?? 0
-        if mutationsAtStart == nil { mutationsAtStart = total }
-        // A new document starts its count again.
-        if total < (mutationsAtStart ?? 0) { mutationsAtStart = 0 }
-        mutations = total - (mutationsAtStart ?? 0)
+        mutations = counted.count(total: total)
         sample.recentMutations = (page["recent"] as? NSNumber)?.intValue ?? 0
         sample.lastMutation = ago("mutation")
         sample.lastShift = ago("shift")

@@ -37,6 +37,8 @@ public final class BrowserActions {
   @ObservationIgnored public var onWorkspaceEdited: (@MainActor (Workspace) -> Void)?
   /// The pages of a workspace that just turned incognito (`pagesTurnedPrivate`): the Dew Agent chat drops their reads.
   @ObservationIgnored public var onPagesTurnedPrivate: (@MainActor ([BrowserTab]) -> Void)?
+  /// A workspace that just turned incognito: its Dew Agent chat's run stops, pages or none (nothing more of it goes out).
+  @ObservationIgnored public var onWorkspaceTurnedPrivate: (@MainActor (Workspace) -> Void)?
 
   public init(library: BrowserLibrary, preferences: Preferences, effects: (any ActionEffects)? = nil) {
     self.library = library
@@ -1014,7 +1016,10 @@ public final class BrowserActions {
     if let icon { ws.icon = icon }
     if let iconURL { ws.iconURL = iconURL }
     if let isPrivate { ws.isPrivate = isPrivate }
-    if ws.isPrivate && !wasPrivate { pagesTurnedPrivate(ws.tabs) }
+    if ws.isPrivate && !wasPrivate {
+      pagesTurnedPrivate(ws.tabs)
+      onWorkspaceTurnedPrivate?(ws)
+    }
     if let ownProfile, !ws.isPrivate { ws.profileID = ownProfile ? (ws.profileID ?? ws.id) : nil }
     if userInitiated { ws.closesWhenEmpty = false }
     workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)

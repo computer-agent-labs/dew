@@ -289,7 +289,7 @@ extension UISuites {
     s.test("agent cursor: what drawing the pointer costs a click", timeout: 150,
            requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let page = try await cursorPage(ctx, "E2E pointer cost")
-      let commands = DewCommands(appDelegate: page.delegate)
+      let commands = try ctx.unwrap(page.delegate.dewCommands, "the app's dew commands")
       let bot = AgentIdentity(name: "E2E Agent", key: "e2e-cursor-\(UUID().uuidString.prefix(6))", kind: .agent, session: Self.thisProcess())
       ctx.onCleanup { DewCommands.drawsAgentCursor = true }
       var on: [Double] = [], off: [Double] = []

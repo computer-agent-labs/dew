@@ -48,13 +48,13 @@ public enum CommandTweakStep: Equatable, Sendable {
     }
   }
 
-  /// The prompt with its placeholders filled: `{url}` the page's address, `{selection}` what's selected in it, `{page}`
-  /// "this page" (Dew Agent reads the page with the question, as the chat does). One that has no value says so.
-  public static func fill(_ prompt: String, url: URL?, selection: String?) -> String {
-    var out = prompt.replacingOccurrences(of: "{url}", with: url?.absoluteString ?? "(no page)")
-    let picked = selection?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    out = out.replacingOccurrences(of: "{selection}", with: picked.isEmpty ? "(nothing selected)" : "“\(picked.prefix(4000))”")
-    return out.replacingOccurrences(of: "{page}", with: "this page")
+  /// The prompt with its placeholders naming what goes with it, never the page's words themselves (the page and its
+  /// selection go separately, so a selection can't pose as the person's instruction). `{page}` is "this page", `{url}`
+  /// "this page's address", `{selection}` "the selected text"; one that has nothing says so.
+  public static func fill(_ prompt: String, hasPage: Bool, hasSelection: Bool) -> String {
+    prompt.replacingOccurrences(of: "{url}", with: hasPage ? "this page's address" : "(no page)")
+      .replacingOccurrences(of: "{selection}", with: hasSelection ? "the selected text" : "(nothing selected)")
+      .replacingOccurrences(of: "{page}", with: hasPage ? "this page" : "(no page)")
   }
 }
 

@@ -101,7 +101,7 @@ private struct AgentsPanelRow: View {
   private var presence: AgentPresence { AgentPresence.shared }
   private var isStopped: Bool { presence.isStopped([agent.key]) }
   private var question: AgentPresence.Question? { presence.questions.values.first { $0.key == agent.key } }
-  private var colour: Color { agent.colour.map { Color(nsColor: $0.color) } ?? .accentColor }
+  private var colour: Color { AgentPresence.colour(of: agent.key, agent.colour, else: .accentColor) }
 
   private var status: String {
     if isStopped { return "Stopped" }

@@ -19,7 +19,7 @@ struct AgentCursorOverlay: View {
     }
     ZStack(alignment: .topLeading) {
       if let cursor {
-        let colour = cursor.colour.map { Color(nsColor: $0.color) } ?? palette.accent
+        let colour = AgentPresence.colour(of: presence.marks[tab.id]?.key, cursor.colour, else: palette.accent)
         if let box = cursor.target {
           AgentTargetBox(box: box, colour: colour, serial: cursor.serial, tabID: tab.id)
         }

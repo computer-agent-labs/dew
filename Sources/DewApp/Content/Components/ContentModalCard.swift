@@ -10,6 +10,8 @@ struct ContentModalButton: Identifiable {
   /// Key caps to show; empty → "return" for main, "esc" for cancel.
   var keyboardShortcuts: [String] = []
   var shortcutEnabled = true
+  /// The button's accessibility and E2E id when it isn't `promptModal.button.<title>` (an agent's question's).
+  var testID: String?
   var action: () -> Void
 
   var triggerShortcuts: [String] {
@@ -40,16 +42,39 @@ struct ContentModalCard<Content: View>: View {
   /// Gap from the text to `content` when the content continues the text (a permission prompt's "This website would
   /// like to:" and its list); nil: the text keeps its own bottom padding and the content sits a section below.
   var contentSpacing: CGFloat?
+  /// The card's width; nil: as wide as it's given (Dew Agent's question card spans its chat).
+  var width: CGFloat? = Metrics.modalWidthSkinny
+  /// Two buttons in one row, the main one on the right (macOS order), at equal widths, each with its key cap.
+  var buttonsSideBySide = false
   @ViewBuilder var content: () -> Content
 
   var body: some View {
     VStack(spacing: 20) {
       VStack(spacing: contentSpacing ?? 20) {
         ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts,
-                                iconFlipped: iconFlipped, textBottomPadding: contentSpacing == nil ? 18 : 0)
+                                iconFlipped: iconFlipped, textBottomPadding: contentSpacing == nil ? 18 : 0,
+                                width: width == nil ? nil : 220)
         content()
       }
-      if !buttons.isEmpty {
+      if buttonsSideBySide, buttons.count == 2 {
+        // In a row while both fit whole at one width; stacked (main on top) in a narrow panel.
+        ViewThatFits(in: .horizontal) {
+          ContentModalButtonRow(spacing: 8) {
+            ForEach(Array(buttons.sorted { Self.rowOrder($0) < Self.rowOrder($1) }.enumerated()), id: \.offset) { _, button in
+              ContentModalActionButton(button: button, minWidth: 0)
+            }
+          }
+          VStack(spacing: 8) {
+            ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in ContentModalActionButton(button: button, minWidth: 0) }
+          }
+          // The narrowest panel: the titles whole, without their key caps (the keys still work).
+          VStack(spacing: 8) {
+            ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
+              ContentModalActionButton(button: button, minWidth: 0, showsShortcuts: false)
+            }
+          }
+        }
+      } else if !buttons.isEmpty {
         VStack(spacing: 8) {
           ForEach(Array(buttons.enumerated()), id: \.offset) { index, button in
             ContentModalActionButton(button: button)
@@ -60,12 +85,40 @@ struct ContentModalCard<Content: View>: View {
     }
     .padding(.vertical, 20)
     .padding(.horizontal, 20)
-    .frame(width: Metrics.modalWidthSkinny)
+    .frame(width: width)
+    .frame(maxWidth: width == nil ? .infinity : nil)
     .background {  // the Lazy Search glass from macOS 26, like the app's dialogs (2026-10-29)
       if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: 1) } else { palette.background }
     }
     .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: 18)
   }
+}
+
+/// Buttons in a row at one width, the widest's: its ideal width is what that takes, so `ViewThatFits` picks the row only
+/// when every title and key cap fits whole.
+struct ContentModalButtonRow: Layout {
+  var spacing: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+    let count = CGFloat(subviews.count)
+    let needed = (ideals.map(\.width).max() ?? 0) * count + spacing * max(0, count - 1)
+    return CGSize(width: proposal.width ?? needed, height: ideals.map(\.height).max() ?? 0)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let count = CGFloat(subviews.count)
+    let width = (bounds.width - spacing * max(0, count - 1)) / max(1, count)
+    for (index, subview) in subviews.enumerated() {
+      subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (width + spacing), y: bounds.minY),
+                    proposal: ProposedViewSize(width: width, height: bounds.height))
+    }
+  }
+}
+
+extension ContentModalCard {
+  /// In a row: the main action last, on the right.
+  static func rowOrder(_ button: ContentModalButton) -> Int { button.role == .mainAction ? 1 : 0 }
 }
 
 extension ContentModalCard where Content == EmptyView {
@@ -87,6 +140,8 @@ struct ContentModalPageContent: View {
   var keyboardShortcuts: [String] = []
   var iconFlipped = false
   var textBottomPadding: CGFloat = 18
+  /// nil: as wide as the card.
+  var width: CGFloat? = 220
 
   private var keyCapStyle: ContentKeyCapView.Style {
     if keyboardShortcuts == ["command", ";"] { return .plain }
@@ -123,7 +178,8 @@ struct ContentModalPageContent: View {
           .padding(.bottom, textBottomPadding)
       }
     }
-    .frame(width: 220)
+    .frame(width: width)
+    .frame(maxWidth: width == nil ? .infinity : nil)
   }
 }
 
@@ -132,11 +188,15 @@ struct ContentModalPageContent: View {
 /// centred. Keyboard triggering is done by the presenting view's key monitor.
 struct ContentModalActionButton: View {
   let button: ContentModalButton
+  /// 0 in a row of two (`ContentModalCard.buttonsSideBySide`).
+  var minWidth: CGFloat = 200
+  /// Off where there's no room for them (`ContentModalCard.buttonsSideBySide` in the narrowest panel).
+  var showsShortcuts = true
   @State private var hovering = false
 
   @ViewBuilder
   private var shortcuts: some View {
-    if hovering || [.mainAction, .cancelAction].contains(button.role), !button.triggerShortcuts.isEmpty {
+    if showsShortcuts, hovering || [.mainAction, .cancelAction].contains(button.role), !button.triggerShortcuts.isEmpty {
       HStack(spacing: 0) {
         ForEach(Array(button.triggerShortcuts.enumerated()), id: \.offset) { _, key in
           ContentKeyCapView(keyboardShortcut: key, highlighted: hovering, size: 17, style: .actionButton(button.role))
@@ -151,7 +211,7 @@ struct ContentModalActionButton: View {
         shortcuts
           .opacity(0)
           .padding(.trailing, 5)
-          .frame(minWidth: 0)
+          .frame(minWidth: 0, idealWidth: 0)  // only centres the title: not part of what the button needs
           .layoutPriority(-1)
 
         Spacer(minLength: 0)
@@ -171,11 +231,11 @@ struct ContentModalActionButton: View {
       }
       .frame(maxWidth: .infinity)
     }
-    .frame(minWidth: 200, maxWidth: .infinity)
+    .frame(minWidth: minWidth, maxWidth: .infinity)
     .buttonStyle(ActionButtonStyle(button.role))
     .onHover { hovering = $0 }
-    .accessibilityIdentifier("promptModal.button.\(button.title)")
-    .e2eFrame("promptModal.button.\(button.title)")
+    .accessibilityIdentifier(button.testID ?? "promptModal.button.\(button.title)")
+    .e2eFrame(button.testID ?? "promptModal.button.\(button.title)")
   }
 }
 

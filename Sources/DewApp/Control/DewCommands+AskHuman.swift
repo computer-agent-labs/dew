@@ -99,7 +99,7 @@ extension DewCommands {
       Task { await Self.notify(id: id, title: "\(caller.label) needs you", body: message, tabID: summary.id, questionID: questionID) }
     }
     let answer = await presence.ask(tabID: summary.id, message: message, key: caller.key, label: caller.label, colour: caller.colour,
-                                    allowsReply: allowsReply, forPrompt: forPrompt,
+                                    allowsReply: allowsReply, forPrompt: forPrompt, opensChat: forPrompt ? nil : Self.opensChat,
                                     questionID: questionID, timeout: timeout)
     if let thread { extras?.noteThreadAnswer(self, thread, questionID: questionID, answer: answer) }
     if let notification {

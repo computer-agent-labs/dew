@@ -69,16 +69,19 @@ extension DewCommands {
   }
 
   /// While a question to the person is open, these could answer it for them (a click on Done, keys into its reply): a
-  /// page's question, or `other` (one of the hub's).
+  /// page's question, or in Dew's own build a card in a Dew Agent chat (Allow on "It pays.", Return on Done) for any caller
+  /// but Dew Agent, or `other` (one of the hub's).
   func checkNoOpenQuestion(_ caller: DewCaller, args: DewArguments, other: String? = nil) throws {
-    let pageAsks = !presence.questions.isEmpty
-    guard pageAsks || other != nil else { return }
+    // A notice (Dew Agent's, while its chat is closed) has nothing on it to press.
+    let pageAsks = presence.questions.values.contains { !$0.isNotice }
+    let dewAgentAsks = !DewCaller.isDewAgent(caller.key) && presence.dewAgentIsAsking?() == true
+    guard pageAsks || dewAgentAsks || other != nil else { return }
     // Dew's own UI, and picking (which takes the pointer): the person's while they answer. `ui state` only reads.
     let verb = args.positionals.first?.lowercased()
     let acts = caller.command == "press" || (caller.command == "ui" && verb != nil && verb != "state")
       || (caller.command == "picked" && args.has("pick"))
     guard acts else { return }
-    let what = pageAsks ? "a question in Dew (dew ask-human)" : other ?? ""
+    let what = pageAsks ? "a question in Dew (dew ask-human)" : dewAgentAsks ? "Dew Agent's question in its chat" : other ?? ""
     throw Failure("the person is answering \(what): dew \(caller.command) waits until they have", code: AgentExit.asking)
   }
 

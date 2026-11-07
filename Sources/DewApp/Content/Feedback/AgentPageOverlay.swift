@@ -6,7 +6,7 @@ import SwiftUI
 /// - while a `dew` command acts on it (and `AgentPresence.linger` after), a label with the session or agent and Stop: on
 ///   the card's top edge (`AgentEdgeLabels`), or here at the page's top left where there's no frame
 ///   above the card. The glow round the card is drawn over the top bar (`AgentEdgeGlows`);
-/// - a question an agent put to the person (`dew ask-human`), as a banner at the page's top with Done and Can't (and a
+/// - a question an agent put to the person (`dew ask-human`), as a card at the page's top with Done and Skip (and a
 ///   reply field when the agent asked for one). Nothing here takes the focus or brings Dew forward.
 /// Self-contained: the pane only places it (`PaneContent`).
 struct AgentPageOverlay: View {
@@ -20,20 +20,21 @@ struct AgentPageOverlay: View {
   var body: some View {
     let mark = presence.marks[tab.id]
     let question = presence.questions[tab.id]
+    let notice = question.flatMap { $0.isNotice ? $0 : nil }
     ZStack(alignment: .top) {
-      // A question makes the page the person's: the banner alone, no "agent at work" marker beside it.
-      if let mark, question == nil, presence.markersHidden == 0 {
-        let colour = mark.colour.map { Color(nsColor: $0.color) } ?? palette.accent
-        if !labelOnEdge {
-          AgentMarkerLabel(tab: tab, mark: mark, colour: colour)
+      // A question makes the page the person's: the banner alone, no "agent at work" marker beside it. A notice leaves
+      // the page to the person as it is: the marker stays, the notice beside it.
+      HStack(spacing: 8) {
+        if let mark, question == nil || notice != nil, presence.markersHidden == 0, !labelOnEdge {
+          AgentMarkerLabel(tab: tab, mark: mark, colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent))
             .e2eFrame("agent.marker.page.\(tab.id.uuidString)")
-            .padding(.top, topInset + 10)
-            .padding(.leading, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .transition(.opacity.combined(with: .offset(y: -4)))
         }
       }
-      if let question {
+      .padding(.top, topInset + 10)
+      .padding(.horizontal, 10)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if let question, notice == nil {
         AgentQuestionBanner(question: question)
           .id(question.id)
           .padding(.top, topInset + 12)
@@ -71,7 +72,7 @@ struct AgentEdgeGlows: View {
     let presence = AgentPresence.shared
     if let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil, presence.pauses[tab.id] == nil,
        presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow {
-      AgentEdgeGlow(colour: mark.colour.map { Color(nsColor: $0.color) } ?? palette.accent, cornerRadius: geometry.cornerRadius)
+      AgentEdgeGlow(colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent), cornerRadius: geometry.cornerRadius)
         .frame(width: card.width, height: card.height)
         .e2eFrame("agent.glow.\(tab.id.uuidString)")
         .position(x: card.midX, y: card.midY)
@@ -129,18 +130,26 @@ struct AgentEdgeLabels: View {
   @ViewBuilder
   private func label(for tab: BrowserTab?, card: CGRect) -> some View {
     let presence = AgentPresence.shared
-    if let tab, let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand),
-       let mark = presence.marks[tab.id], presence.questions[tab.id] == nil, presence.markersHidden == 0 {
-      let colour = mark.colour.map { Color(nsColor: $0.color) } ?? palette.accent
-      ViewThatFits(in: .horizontal) {
-        AgentMarkerLabel(tab: tab, mark: mark, colour: colour, dense: true)
-        AgentMarkerLabel(tab: tab, mark: mark, colour: colour, showsName: false, dense: true)
-        AgentMarkerLabel(tab: tab, mark: mark, colour: colour, showsName: false, showsPaused: false, dense: true)
+    if let tab, let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand), presence.markersHidden == 0 {
+      let notice = presence.questions[tab.id].flatMap { $0.isNotice ? $0 : nil }
+      let mark = presence.questions[tab.id] == nil || notice != nil ? presence.marks[tab.id] : nil
+      if mark != nil || notice != nil {
+        HStack(spacing: 6) {
+          if let mark {
+            let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)
+            ViewThatFits(in: .horizontal) {
+              if notice == nil { AgentMarkerLabel(tab: tab, mark: mark, colour: colour, dense: true) }
+              AgentMarkerLabel(tab: tab, mark: mark, colour: colour, showsName: false, dense: true)
+              AgentMarkerLabel(tab: tab, mark: mark, colour: colour, showsName: false, showsPaused: false, dense: true)
+            }
+            .layoutPriority(1)
+            .e2eFrame("agent.marker.edge.\(tab.id.uuidString)")
+          }
+        }
+        .frame(maxWidth: room.upperBound - room.lowerBound, alignment: .leading)
+        .offset(x: room.lowerBound, y: AgentEdgeLabel.top(of: card))
+        .transition(.opacity)
       }
-      .frame(maxWidth: room.upperBound - room.lowerBound, alignment: .leading)
-      .e2eFrame("agent.marker.edge.\(tab.id.uuidString)")
-      .offset(x: room.lowerBound, y: AgentEdgeLabel.top(of: card))
-      .transition(.opacity)
     }
   }
 }
@@ -267,77 +276,49 @@ struct AgentMarkerLabel: View {
   }
 }
 
-/// The question: who asks, the message, a reply field if asked for, and Can't / Done (Can't alone for a page's permission
-/// question, which has its own buttons).
+/// The question, asked as Dew asks (`AgentAskCard`, as Dew Agent's card in its panel): who needs the person, the message, a
+/// reply field if asked for, and Done / Skip (Skip alone for a page's permission question, which has its own buttons).
+/// Skip answers the agent as "Can't" (`dew ask-human`'s exit 11).
 struct AgentQuestionBanner: View {
   let question: AgentPresence.Question
   @State private var reply = ""
   @Environment(Palette.self) private var palette
 
-  private var colour: Color { question.colour.map { Color(nsColor: $0.color) } ?? palette.accent }
+  /// The agent's colour; Dew Agent's own (its question is Dew Agent's, as its panel card is).
+  private var colour: Color { AgentPresence.colour(of: question.key, question.colour, else: palette.accent) }
 
-  private var cancelStyle: StandardButtonStyle {
-    let colors = ActionButtonStyle.colors(for: .cancelAction, background: palette.background, accent: palette.accent)
-    return StandardButtonStyle(color: colors.background, hoveredColor: colors.hoveredBackground, radius: 8, scaleAmount: 0.98,
-                               scaleStyle: .button, foregroundColor: colors.foreground, hoveredForegroundColor: colors.hoveredForeground,
-                               font: .system(size: 13, weight: .semibold), horizontalPadding: 15, verticalPadding: 8)
+  private var buttons: [ContentModalButton] {
+    var buttons: [ContentModalButton] = []
+    // A page's permission question has its own Allow (`dew dialog ask`).
+    if !question.forPrompt {
+      buttons.append(ContentModalButton(title: "Done", role: .mainAction, testID: "agent.question.done") {
+        answer(.done(question.allowsReply ? reply : nil))
+      })
+    }
+    buttons.append(ContentModalButton(title: "Skip", role: .cancelAction, testID: "agent.question.cant") {
+      answer(.cant(question.allowsReply ? reply : nil))
+    })
+    return buttons
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 7) {
-        Image(systemName: "hand.raised.fill")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(colour)
-        Text("\(question.label) needs you")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-      Text(question.message)
-        .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(.primary)
-        .lineLimit(5)
-        .fixedSize(horizontal: false, vertical: true)
-        .e2eFrame("agent.question.message")
-      if question.allowsReply {
-        TextField("Reply (optional)", text: $reply)
-          .textFieldStyle(.roundedBorder)
-          .accessibilityIdentifier("agent.question.reply")
-          .e2eFrame("agent.question.reply")
-      }
-      HStack(spacing: 8) {
-        Spacer(minLength: 0)
-        Button("Can't") { answer(.cant(question.allowsReply ? reply : nil)) }
-          .buttonStyle(cancelStyle)
-          .dewPointerStyle(.link)
-          .accessibilityIdentifier("agent.question.cant")
-          .e2eFrame("agent.question.cant")
-        // A page's permission question has its own Allow (`dew dialog ask`).
-        if !question.forPrompt {
-          Button("Done") { answer(.done(question.allowsReply ? reply : nil)) }
-            .buttonStyle(.mainAction)
-            .dewPointerStyle(.link)
-            .accessibilityIdentifier("agent.question.done")
-            .e2eFrame("agent.question.done")
-        }
-      }
-    }
-    .padding(16)
-    .frame(maxWidth: 440, alignment: .leading)
-    .background {
-      let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-      shape.fill(palette.background)
-        .overlay(alignment: .top) { Rectangle().fill(colour).frame(height: 3) }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
-    }
-    .accessibilityIdentifier("agent.question")
-    .e2eFrame("agent.question")
+    AgentAskCard(title: "\(question.label) needs you", text: question.message, colour: colour, reply: question.allowsReply ? $reply : nil,
+                 announcement: "\(question.label) needs you: \(question.message)", buttons: buttons)
+      .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+      .accessibilityIdentifier("agent.question")
+      .e2eFrame("agent.question")
   }
 
   private func answer(_ answer: AgentPresence.Answer) {
     AgentPresence.shared.resolve(question.id, answer)
+  }
+}
+
+extension AgentPresence {
+  /// An agent's colour on a page (its marker, glow, pointer and question): its session's; Dew Agent's own purple, as its chat
+  /// cards are; else `fallback` (Dew's accent).
+  static func colour(of key: AgentCallerKey?, _ colour: AgentColour?, else fallback: Color) -> Color {
+    if key == .agent(DewCaller.processKey(.dewAgent)) { return .dewAgent }
+    return colour.map { Color(nsColor: $0.color) } ?? fallback
   }
 }

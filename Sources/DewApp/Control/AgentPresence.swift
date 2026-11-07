@@ -64,6 +64,11 @@ final class AgentPresence {
     /// Put for a page's permission question (`dew dialog ask`): that question's own buttons answer it, so the banner has
     /// Can't only.
     var forPrompt = false
+    /// Dew Agent's question while its chat is closed (`DewCommands.opensChat`): a notice at the page's top that opens the chat,
+    /// where it's answered. It has no buttons and never takes the keyboard. Given the window the notice was clicked in, it
+    /// opens the chat there; nil (the notification), in a window showing the chat's workspace.
+    var opensChat: (@MainActor (AppState?) -> Void)?
+    var isNotice: Bool { opensChat != nil }
     let askedAt = Date()
     fileprivate let continuation: CheckedContinuation<Answer, Never>
   }
@@ -107,6 +112,11 @@ final class AgentPresence {
   private(set) var links: [UUID: [String: String]] = [:]
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
   @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
+  /// Shows a workspace's Dew Agent chat in front: the notification of a question Dew Agent asks there.
+  /// A Dew Agent chat (in Dew's own build) has a card waiting for the person (an approval or a hand-off), drawn in an
+  /// open panel, seen or not: another agent's `dew press` or `dew ui` could answer it
+  /// (`DewCommands.checkNoOpenQuestion`). Not while that chat's panel is closed: cards don't time out.
+  @ObservationIgnored var dewAgentIsAsking: (@MainActor () -> Bool)?
   /// Called after any change the menu bar item cares about.
   @ObservationIgnored var onChange: (@MainActor () -> Void)?
   @ObservationIgnored private var clockTask: Task<Void, Never>?
@@ -238,7 +248,11 @@ final class AgentPresence {
   /// The person's Stop: the caller's next commands are refused (exit 10) until they resume it, what it's running now is
   /// cancelled (with a script it's running in a page, `DewCommands.run(as:)`), and its open questions are taken back;
   /// the same for the keys linked to it (`related`).
+  /// Told about each Stop (by owner: Dew Agent's chat, which ends its runs: `DewAgentChatController.installStop`).
+  var stopObservers: [String: @MainActor (AgentCallerKey) -> Void] = [:]
+
   func stop(_ key: AgentCallerKey) {
+    defer { for observe in stopObservers.values { observe(key) } }
     stopped.insert(key)
     let keys = related(key)
     for k in keys { for stop in (stoppers[k] ?? [:]).values { stop() } }
@@ -281,13 +295,14 @@ final class AgentPresence {
 
   /// Puts a question on a page and waits for the person's answer, the timeout, or the caller going away (cancellation).
   func ask(tabID: UUID, message: String, key: AgentCallerKey, label: String, colour: AgentColour?, allowsReply: Bool,
-           forPrompt: Bool = false, questionID: UUID = UUID(), timeout: TimeInterval) async -> Answer {
+           forPrompt: Bool = false, opensChat: (@MainActor (AppState?) -> Void)? = nil, questionID: UUID = UUID(),
+           timeout: TimeInterval) async -> Answer {
     return await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
         // Checked and put in one go, before anything awaits: a second question can't slip in between.
         guard questions[tabID] == nil else { return continuation.resume(returning: .busy) }
         let question = Question(id: questionID, tabID: tabID, message: message, key: key, label: label, colour: colour, allowsReply: allowsReply,
-                                forPrompt: forPrompt, continuation: continuation)
+                                forPrompt: forPrompt, opensChat: opensChat, continuation: continuation)
         questions[tabID] = question
         onChange?()
         Task { @MainActor [weak self] in

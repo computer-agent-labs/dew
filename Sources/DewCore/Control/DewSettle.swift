@@ -128,6 +128,23 @@ public enum DewSettle {
     }
   }
 
+  /// The page's DOM changes during a wait, from the page's running total. Counted from the total when the watch began,
+  /// before the command's input: a click's handler changes the page as the click lands, before the wait's first look, and
+  /// those changes are the click's doing (a cart badge going to 1). Without a total from the start, from the first look.
+  /// A new document starts its total again.
+  public struct MutationCount: Equatable, Sendable {
+    var start: Int?
+
+    public init(atBegin: Int?) { start = atBegin }
+
+    /// The changes so far, given the page's total now.
+    public mutating func count(total: Int) -> Int {
+      if start == nil { start = total }
+      if total < (start ?? 0) { start = 0 }
+      return total - (start ?? 0)
+    }
+  }
+
   /// How a wait ended.
   public struct Report: Equatable, Sendable {
     public var settled: Bool

@@ -61,11 +61,12 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertFalse(morning().isAICommand)
   }
 
+  /// The placeholders name what goes beside the prompt as marked data; the page's words never go inside it.
   func testPlaceholders() {
-    XCTAssertEqual(CommandTweakStep.fill("Summarize {page} at {url}: {selection}", url: URL(string: "https://a.example/p"), selection: " the bit "),
-                   "Summarize this page at https://a.example/p: “the bit”")
-    XCTAssertEqual(CommandTweakStep.fill("Explain {selection}", url: nil, selection: nil), "Explain (nothing selected)")
-    XCTAssertEqual(CommandTweakStep.fill("Where am I? {url}", url: nil, selection: nil), "Where am I? (no page)")
+    XCTAssertEqual(CommandTweakStep.fill("Summarize {page} at {url}: {selection}", hasPage: true, hasSelection: true),
+                   "Summarize this page at this page's address: the selected text")
+    XCTAssertEqual(CommandTweakStep.fill("Explain {selection}", hasPage: true, hasSelection: false), "Explain (nothing selected)")
+    XCTAssertEqual(CommandTweakStep.fill("Where am I? {url} {page}", hasPage: false, hasSelection: false), "Where am I? (no page) (no page)")
   }
 
   // MARK: Yours

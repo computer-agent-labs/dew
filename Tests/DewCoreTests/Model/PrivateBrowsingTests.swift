@@ -466,6 +466,18 @@ final class PrivateBrowsingTests: XCTestCase {
     return browser
   }
 
+  /// A workspace turning incognito is said once, pages or none: its Dew Agent chat's run stops (`DewAgentChatController`).
+  func testTurningIncognitoSaysWhichWorkspace() {
+    @MainActor final class Turned { var workspaces: [UUID] = [] }
+    let turned = Turned()
+    actions.onWorkspaceTurnedPrivate = { turned.workspaces.append($0.id) }
+    actions.editWorkspace(normal, isPrivate: true)
+    XCTAssertEqual(turned.workspaces, [normal.id])
+    actions.editWorkspace(normal, isPrivate: true)
+    actions.editWorkspace(normal, isPrivate: false)
+    XCTAssertEqual(turned.workspaces, [normal.id], "only when it turns incognito")
+  }
+
   // MARK: Sync
 
   func testSyncedRecordsLeavePrivateWorkspacesOut() {
