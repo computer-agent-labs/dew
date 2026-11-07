@@ -271,17 +271,46 @@ extension DewCommands {
                       data: ["x": x, "y": y, "clicked": false, "menu": "listed", "items": items.map(\.json)])
       }
     }
+    // A text field of Dew's own, with Dew in the background: focused, not clicked. AppKit brings an app to the front
+    // for a mouse-down on a field in its inactive window (the person's keyboard went to Dew, dogfood 2026-11-06);
+    // `dew ui type` types into the window's focused field, key or not.
+    if inBackground, let field = Self.textInput(at: point, in: window) {
+      guard window.makeFirstResponder(field) else { throw Failure("the field at \(Int(x)),\(Int(y)) doesn't take typing") }
+      if let editor = window.firstResponder as? NSTextView {
+        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+      }
+      return Output("clicked the field at \(Int(x)),\(Int(y)): dew ui type types into it", data: ["x": x, "y": y, "field": true])
+    }
     let overPage = inBackground && isOverPage(point, in: window)
     let closed = try await BackgroundMenuGuard.shared.watching {
-      if let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window) { WindowInput.dispatch(down, via: .send) }
-      await WindowInput.settle(0.05)
-      if let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) { WindowInput.dispatch(up, via: .send) }
+      guard let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window),
+            let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) else { return }
+      // The mouse-up waits in the queue before the mouse-down is sent: a control that follows the mouse inside its
+      // mouseDown (a text field's selection, a slider) reads it there. Sent after, it never came while that loop
+      // waited for it: `dew ui click` on a field hung Dew and every command after it (dogfood, 2026-11-06).
+      // Posted as Dew's own: handled later, outside `isSending`, it isn't the person's release (`BackgroundMenuGuard`).
+      WindowInput.asDew { WindowInput.dispatch(up, via: .post) }
+      WindowInput.dispatch(down, via: .send)
       await WindowInput.settle(0.06)
       // A page's `<select>` list comes after the engine's round trip: waited for as page input does.
       if overPage { try? await Task.sleep(for: Self.nativeListWatchAfter) }
     }
     if closed > 0 { throw Self.menuRefusal(closed: true) }
     return Output("clicked the window at \(Int(x)),\(Int(y))", data: ["x": x, "y": y])
+  }
+
+  /// The text field or editable text at a window point (its view, or the field it edits), for a click that focuses it.
+  static func textInput(at point: NSPoint, in window: NSWindow) -> NSView? {
+    var view = window.contentView?.superview?.hitTest(point)
+    while let v = view {
+      if let field = v as? NSTextField { return field.isEnabled && (field.isEditable || field.isSelectable) ? field : nil }
+      if let text = v as? NSTextView, text.isEditable {
+        // The field editor of a field being edited: the field.
+        return text.isFieldEditor ? (text.delegate as? NSTextField) ?? text : text
+      }
+      view = v.superview
+    }
+    return nil
   }
 
   /// Picks an item from the menu a click at a point would open (`DewBackgroundMenus.items`), without opening it: what

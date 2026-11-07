@@ -18,7 +18,8 @@ import DewCore
   private var holds = 0
   private var closed = 0
   private var observer: (any NSObjectProtocol)?
-  /// The person's own presses and releases while the guard is on, not `dew ui`'s (`WindowInput.isSending`).
+  /// The person's own presses and releases while the guard is on, not `dew ui`'s (`WindowInput.isSending`, or posted
+  /// as Dew's own: `WindowInput.isOwn`).
   private var personMonitor: Any?
   private var personInputAt: TimeInterval?
 
@@ -41,7 +42,7 @@ import DewCore
     guard observer == nil else { return }
     personMonitor = NSEvent.addLocalMonitorForEvents(matching: DewNativeLists.personEvents) { [weak self] event in
       MainActor.assumeIsolated {
-        if event.windowNumber != 0, !WindowInput.isSending { self?.personInputAt = event.timestamp }
+        if event.windowNumber != 0, !WindowInput.isSending, !WindowInput.isOwn(event) { self?.personInputAt = event.timestamp }
       }
       return event
     }

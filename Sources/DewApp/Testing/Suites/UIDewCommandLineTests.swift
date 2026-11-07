@@ -1130,6 +1130,79 @@ extension UISuites {
       ctx.expect(NSApp.isActive == false, "Dew stayed in the background")
     }
 
+    // `dew ui click` on a text field (the sign-in card's Email field) can hang Dew: the field's mouseDown waits for a
+    // mouse-up sent only after it returns, every later command times out, and the click brings Dew to the front.
+    s.test("dew cli: ui click on a text field with Dew in the background focuses it and answers, Dew stays behind, and later commands answer",
+           timeout: 90, requires: [.shellDriver]) { [self] ctx in
+      let (_, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let frameView = try ctx.unwrap(w.contentView?.superview, "the window's frame view")
+      let wasActive = NSApp.isActive
+      let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 200, height: 24))
+      let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
+      slider.frame = NSRect(x: 240, y: 20, width: 200, height: 24)
+      frameView.addSubview(field)
+      frameView.addSubview(slider)
+      ctx.onCleanup {
+        field.removeFromSuperview()
+        slider.removeFromSuperview()
+        if wasActive { NSApp.activate() }
+      }
+      if wasActive { NSApp.deactivate() }
+      try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
+      await ctx.sleep(0.2)
+
+      let start = Date()
+      var result = await dew("ui", "click", "120,\(Int(w.frame.height - 32))")
+      ctx.expectEqual(result.status, 0, "dew ui click on a text field answers")
+      ctx.expectEqual((result.json as? [String: Any])?["field"] as? Bool, true, "and says it's a field")
+      ctx.expect((w.firstResponder as? NSTextView)?.delegate === field, "the field has the window's typing")
+      ctx.expect(NSApp.isActive == false, "Dew stayed in the background")
+      ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+      ctx.expectEqual(await dew("ui", "type", "dew-fixture").status, 0, "dew ui type after it")
+      ctx.expectEqual(field.stringValue, "dew-fixture", "typed into the field")
+      result = await dew("status")
+      ctx.expectEqual(result.status, 0, "a later command answers")
+      ctx.expectEqual((result.json as? [String: Any])?["active"] as? Bool, false, "dew status says Dew is in the background")
+
+      // A control that follows the mouse in its mouseDown: the click's mouse-up is already waiting for it.
+      result = await dew("ui", "click", "390,\(Int(w.frame.height - 32))")
+      ctx.expectEqual(result.status, 0, "dew ui click on a slider answers")
+      ctx.log("slider at \(slider.doubleValue); Dew active after: \(NSApp.isActive)")
+      ctx.expectEqual(await dew("status").status, 0, "and a later command answers")
+    }
+
+    // The hang itself, whether Dew is in front or not (the test above needs it behind): a field's and a slider's
+    // mouseDown follow the mouse until a mouse-up, which `dew ui click` now has waiting.
+    s.test("dew cli: ui click on a text field or a slider answers, and a later command answers", timeout: 60,
+           requires: [.shellDriver]) { [self] ctx in
+      let (_, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let frameView = try ctx.unwrap(w.contentView?.superview, "the window's frame view")
+      let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 200, height: 24))
+      let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
+      slider.frame = NSRect(x: 240, y: 20, width: 200, height: 24)
+      frameView.addSubview(field)
+      frameView.addSubview(slider)
+      ctx.onCleanup {
+        field.removeFromSuperview()
+        slider.removeFromSuperview()
+      }
+      await ctx.sleep(0.2)
+      ctx.log("Dew in front: \(NSApp.isActive)")
+      ctx.expectEqual(await dew("ui", "click", "120,\(Int(w.frame.height - 32))").status, 0, "dew ui click on a text field answers")
+      ctx.expect((w.firstResponder as? NSTextView)?.delegate === field, "the field has the window's typing")
+      ctx.expectEqual(await dew("ui", "type", "dew-fixture").status, 0, "dew ui type after it")
+      ctx.expectEqual(field.stringValue, "dew-fixture", "typed into the field")
+      ctx.expectEqual(await dew("ui", "click", "390,\(Int(w.frame.height - 32))").status, 0, "dew ui click on a slider answers")
+      ctx.log("slider at \(slider.doubleValue)")
+      ctx.expectEqual(await dew("status").status, 0, "a later command answers")
+    }
+
     // An agent can still use Dew's menus in the background. A click lists the menu's items without
     // opening it, and `ui pick` runs one as choosing it would.
     s.test("dew cli: ui click lists a menu's items with Dew in the background and ui pick picks one, so the app in front keeps the keyboard",
