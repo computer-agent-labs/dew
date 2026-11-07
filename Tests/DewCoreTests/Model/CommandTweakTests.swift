@@ -1,8 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// User and AI commands: the step vocabulary, its checks, the commands under "Yours", their
-/// shortcuts, and running them.
+/// User and AI commands: the step vocabulary, its checks, the commands under "Your commands", their shortcuts, and
+/// running them.
 @MainActor
 final class CommandTweakTests: XCTestCase {
   private func step(_ verb: String, _ args: LiveValue) -> LiveValue { .object([verb: args]) }
@@ -101,23 +101,29 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertNil(env.definition(id))
   }
 
-  /// ⌘K's full list, unfiltered: Yours is the first category (after the pinned rows and New Features), and not there
-  /// with no commands of yours.
+  /// ⌘K's full list, unfiltered: "Your commands" is the first category (after the pinned rows and New Features), and
+  /// not there with no commands of yours; typing "your commands" finds them.
   func testYoursLeadsTheCommandLine() throws {
     let library = BrowserLibrary()
     let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Work")])
-    func titles() -> [String] {
+    func model(_ text: String = "") -> LazySearchModel {
       let request = LazySearchRequest(filter: .command)
       env.modals.present(.lazySearch(request))
-      return LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient()).sections.map(\.title)
+      let model = LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient())
+      model.searchText = text
+      return model
     }
-    XCTAssertFalse(titles().contains("Yours"))
+    func titles() -> [String] { model().sections.map(\.title) }
+    XCTAssertEqual(CommandCategory.yours.sectionTitle, "Your commands")
+    XCTAssertFalse(titles().contains("Your commands"))
     let t = try library.addTweak(morning()).get()
     let shown = titles()
     let firstCategory = shown.first { t in CommandCategory.allCases.contains { $0.sectionTitle == t } }
-    XCTAssertEqual(firstCategory, "Yours", "\(shown)")
+    XCTAssertEqual(firstCategory, "Your commands", "\(shown)")
+    let found = model("your commands").sections.first { $0.title == "Your commands" }?.options.map(\.title)
+    XCTAssertEqual(found, ["Morning"], "searched by its section's name")
     library.setTweak(t.id, on: false)
-    XCTAssertFalse(titles().contains("Yours"), "off: no Yours section")
+    XCTAssertFalse(titles().contains("Your commands"), "off: no Your commands section")
   }
 
   func testAnAICommandAsksDew() throws {

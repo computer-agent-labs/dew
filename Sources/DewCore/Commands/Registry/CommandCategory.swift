@@ -3,8 +3,8 @@ import Foundation
 /// Command-bar category. Case order = section order in the palette and the cheat sheet
 /// (Yours first).
 public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
-  /// The person's own commands (command tweaks): first, so they lead ⌘K's list and the
-  /// cheat sheet; no section when there are none.
+  /// The person's own commands (command tweaks), shown as "Your commands": first, so they
+  /// lead ⌘K's list and the cheat sheet; no section when there are none.
   case yours
   case workspaces, pages, customization, webNavigation, lazySearch, navigation, splitScreen, miniWindow, extensions
   case shelves, advanced, help, migration, passwordsCredentials, settingsPrivacy
@@ -28,7 +28,7 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
     case .settingsPrivacy: return "Settings & Privacy"
     case .webAppActions: return "Quick Actions"
     case .miniWindow: return "Mini-window"
-    case .yours: return "Yours"
+    case .yours: return "Your commands"
     }
   }
 
