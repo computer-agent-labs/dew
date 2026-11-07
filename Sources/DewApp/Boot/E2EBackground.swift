@@ -289,7 +289,10 @@ extension NSWindow {
     E2EBackground.showOnTestDesktop(self) { e2eBackground_makeKeyAndOrderFront(sender) }
   }
 
-  @objc fileprivate func e2eBackground_addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
+  @objc fileprivate func e2eBackground_addChildWindow(_ child: NSWindow?, ordered place: NSWindow.OrderingMode) {
+    // macOS's own completion list under a text field (SafariPlatformSupport) adds a nil child: passed on as it is (taken
+    // as non-optional, describing it crashed the app mid-test).
+    guard let child else { return e2eBackground_addChildWindow(nil, ordered: place) }
     // The child is ordered in with its parent: keep it invisible until it is on the test desktop too.
     E2EBackground.showOnTestDesktop(child) { e2eBackground_addChildWindow(child, ordered: place) }
   }
