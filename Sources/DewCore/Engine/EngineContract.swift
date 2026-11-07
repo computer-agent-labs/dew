@@ -754,6 +754,9 @@ public struct UserScript: Sendable, Hashable {
   /// de-duplicates the name inside it) or nil to cancel. Asked before `destinationFor`; false = use `destinationFor`.
   func engine(_ engine: any BrowserEngine, chooseDestinationFor suggestedFilename: String, mimeType: String,
               completion: @escaping @MainActor (URL?) -> Void) -> Bool
+  /// Whether `browser` never downloads (`TabRuntime.refusesDownloads`): asked as a download starts, before
+  /// `chooseDestinationFor`; true cancels it before anything is asked, saved or shown.
+  func engine(_ engine: any BrowserEngine, refusesDownloadFrom browser: BrowserID) -> Bool
   func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem)
   func engine(_ engine: any BrowserEngine, downloadDidUpdate item: any DownloadItem)
   /// A browser created outside any page's control (e.g. extension `chrome.tabs.create`). The app should adopt it as a tab.

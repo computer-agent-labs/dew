@@ -2009,6 +2009,14 @@ static NSString* const kWebStoreLabelScript =
     dew::Log("download %u: Web Store extension package, left to Chrome's installer", item->GetId());
     return NO;
   }
+  id<DewEngineDelegate> delegate = self.delegate;
+  // A page that never downloads (Magic Previews' hidden one, loading a ⌘-hovered link to a file): cancelled before
+  // "Ask me first" would ask for a folder, as the shutdown path cancels, by keeping the callback unexecuted.
+  if (browser && [delegate respondsToSelector:@selector(engine:refusesDownloadFromBrowser:)] &&
+      [delegate engine:self refusesDownloadFromBrowser:browser->GetIdentifier()]) {
+    dew::Log("download %u: refused (its page never downloads)", item->GetId());
+    return YES;
+  }
   DewDownload* d = [[DewDownload alloc] initWithIdentifier:item->GetId()];
   d.browserIdentifier = browser ? browser->GetIdentifier() : 0;
   // Kept with the download through the folder choice: a private page's file is never named in the log.
@@ -2018,7 +2026,6 @@ static NSString* const kWebStoreLabelScript =
     name = @"download";
   }
   NSString* mime = dew::ToNS(item->GetMimeType());
-  id<DewEngineDelegate> delegate = self.delegate;
   if ([delegate respondsToSelector:@selector(engine:chooseDestinationForSuggestedFilename:mimeType:completion:)]) {
     // "Ask me first": CEF waits while the callback is kept; dropping it unexecuted cancels the download.
     uint32_t itemID = item->GetId();

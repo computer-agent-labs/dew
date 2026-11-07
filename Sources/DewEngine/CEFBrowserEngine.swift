@@ -276,6 +276,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     delegate?.engine(self, chooseDestinationFor: filename, mimeType: mimeType) { completion($0) } ?? false
   }
 
+  func engine(_ engine: DewEngineCore, refusesDownloadFromBrowser browserIdentifier: Int) -> Bool {
+    delegate?.engine(self, refusesDownloadFrom: BrowserID(browserIdentifier)) ?? false
+  }
+
   func engine(_ engine: DewEngineCore, didStart download: DewDownload) {
     let item = CEFDownloadItem(core: download)
     downloads[download.identifier] = item

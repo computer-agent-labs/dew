@@ -2180,6 +2180,10 @@ public final class TabRuntime {
       host.chooseDownloadFolder(for: suggestedFilename, completion: completion)
       return true
     }
+    /// The engine asks first (before "Ask me first" asks for a folder); `refused` below stays for an engine that doesn't.
+    func engine(_ engine: any BrowserEngine, refusesDownloadFrom browser: BrowserID) -> Bool {
+      runtime?.refusesDownloads?(browser) ?? false
+    }
     func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) {
       if refused(item) {
         item.cancel()   // (the engine may not take it yet: the updates below stop it)

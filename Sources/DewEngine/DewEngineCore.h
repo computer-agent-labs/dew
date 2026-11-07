@@ -23,6 +23,9 @@ NS_SWIFT_UI_ACTOR
     chooseDestinationForSuggestedFilename:(NSString*)filename
                                  mimeType:(NSString*)mimeType
                                completion:(void (^)(NSURL* _Nullable directory))completion;
+/// Whether the page that started a download never downloads (one of the app's hidden pages, such as Magic Previews'):
+/// asked before anything else about it, the folder question included. YES cancels it there.
+- (BOOL)engine:(DewEngineCore*)engine refusesDownloadFromBrowser:(NSInteger)browserIdentifier;
 /// An isolated profile (workspace with separate cookies) finished loading: its extensions can be synced.
 - (void)engine:(DewEngineCore*)engine isolatedProfileDidLoad:(NSString*)profileID;
 @end

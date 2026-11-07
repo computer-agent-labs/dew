@@ -36,6 +36,7 @@ public extension BrowserHandleDelegate {
 }
 
 public extension BrowserEngineDelegate {
+  func engine(_ engine: any BrowserEngine, refusesDownloadFrom browser: BrowserID) -> Bool { false }
   func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? { nil }
   func engine(_ engine: any BrowserEngine, chooseDestinationFor suggestedFilename: String, mimeType: String,
               completion: @escaping @MainActor (URL?) -> Void) -> Bool { false }
