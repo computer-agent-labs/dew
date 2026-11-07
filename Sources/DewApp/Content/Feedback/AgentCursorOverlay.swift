@@ -13,9 +13,12 @@ struct AgentCursorOverlay: View {
 
   var body: some View {
     let presence = AgentPresence.shared
+    let cursor = presence.cursors[tab.id].flatMap { cursor in
+      presence.marks[tab.id] != nil && presence.pauses[tab.id] == nil && presence.questions[tab.id] == nil
+        && presence.markersHidden == 0 ? cursor : nil
+    }
     ZStack(alignment: .topLeading) {
-      if let cursor = presence.cursors[tab.id], presence.marks[tab.id] != nil, presence.pauses[tab.id] == nil,
-         presence.questions[tab.id] == nil, presence.markersHidden == 0 {
+      if let cursor {
         let colour = cursor.colour.map { Color(nsColor: $0.color) } ?? palette.accent
         if let box = cursor.target {
           AgentTargetBox(box: box, colour: colour, serial: cursor.serial, tabID: tab.id)
@@ -28,7 +31,9 @@ struct AgentCursorOverlay: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .clipped()
     .allowsHitTesting(false)
-    .e2eFrame("agent.cursor.\(tab.id.uuidString)")
+    // E2E's frame probe only while the agent's pointer shows: a native view over every page, it was clipped each frame
+    // while a Peek's cut-back closed in, about 150 ms of dropped frames per Peek in E2E runs (none outside them).
+    .background { if cursor != nil { Color.clear.e2eFrame("agent.cursor.\(tab.id.uuidString)") } }
   }
 }
 

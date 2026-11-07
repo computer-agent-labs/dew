@@ -494,6 +494,9 @@ struct PeekModalContainer: View {
   var inMiniWindow = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.animationPolicy) private var animationPolicy
+  @Environment(\.sidebarShown) private var sidebarShown
   @State private var opened = false
 
   /// The eye's spring, in SwiftUI's terms (the card's shadow and outline, the page cards behind) and Core Animation's
@@ -537,22 +540,37 @@ struct PeekModalContainer: View {
       }
       .frame(width: card.width, height: card.height)
       .offset(x: card.minX, y: card.minY)
-      VStack(spacing: ShellGeometry.peekButtonSpacing) {
-        button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
-        if !inMiniWindow {
-          button(icon: "arrow.up.left.and.arrow.down.right", title: "Keep as a page", id: "peek.keep", keys: keepKeys, action: keep)
-          button(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send to split screen", id: "peek.sendToSide",
-                 keys: keys(.sendPopupToSideView), action: sendToSide)
-        }
-        button(icon: "pip.exit", title: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
-               keys: keys(.sendPopupToMiniWindow), action: popOut)
+      // The buttons slide in after the card, run by Core Animation (`PeekButtonColumn`): a SwiftUI slide and fade
+      // re-rendered them every frame on the main thread while the Peek's page loads.
+      PeekButtonColumn(entrance: handle.id, environment: buttonEnvironment, count: buttonCount) {
+        buttons
       }
-      .opacity(opened ? 1 : 0)
-      .offset(x: frames.buttons.minX + (opened ? 0 : -12), y: frames.buttons.minY)
-      .animationWrapper(.spring(response: 0.36, dampingFraction: 0.86).delay(0.08), value: opened)
+      .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + 2 * PeekButtonColumnView.overflow)
+      .offset(x: frames.buttons.minX - PeekButtonColumnView.overflow, y: frames.buttons.minY - PeekButtonColumnView.overflow)
     }
     .animationWrapper(Self.openSpring, value: opened)
     .onAppear { opened = true }
+  }
+
+  private var buttonCount: Int { inMiniWindow ? 2 : 4 }
+
+  /// What the buttons read from their surroundings, handed to their own hosting view.
+  private var buttonEnvironment: PeekButtonColumnView.Surroundings {
+    PeekButtonColumnView.Surroundings(app: app, palette: palette, colorScheme: colorScheme, animationPolicy: animationPolicy,
+                                  sidebarShown: sidebarShown)
+  }
+
+  private var buttons: some View {
+    VStack(spacing: ShellGeometry.peekButtonSpacing) {
+      button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
+      if !inMiniWindow {
+        button(icon: "arrow.up.left.and.arrow.down.right", title: "Keep as a page", id: "peek.keep", keys: keepKeys, action: keep)
+        button(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send to split screen", id: "peek.sendToSide",
+               keys: keys(.sendPopupToSideView), action: sendToSide)
+      }
+      button(icon: "pip.exit", title: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
+             keys: keys(.sendPopupToMiniWindow), action: popOut)
+    }
   }
 
   private func button(icon: String, title: String, id: String, keys: [String], action: @escaping () -> Void) -> some View {
@@ -613,6 +631,137 @@ struct PeekModalContainer: View {
       app.effects.openMiniWindows(for: [tab])
     }
     app.updateMouseShield()
+  }
+}
+
+/// Peek's button column in a hosting view of its own, so it slides in with Core Animation: 12 pt from the left and from
+/// clear, on its spring (response 0.36, damping 0.86) 0.08 s after the card starts to open, as SwiftUI's offset and
+/// opacity did, but moved by the render server. It sits where the buttons end, so they take clicks there from the
+/// start (as SwiftUI's did), and only on the buttons: the gaps between them are the Peek's backdrop, a click there
+/// closes it. `overflow` around the column leaves room for the buttons' emboss.
+struct PeekButtonColumn<Content: View>: NSViewRepresentable {
+  /// The Peek it's for: a new one slides in again.
+  let entrance: AnyHashable
+  let environment: PeekButtonColumnView.Surroundings
+  let count: Int
+  @ViewBuilder let content: () -> Content
+
+  func makeNSView(context: Context) -> PeekButtonColumnView { PeekButtonColumnView(root: root) }
+
+  func updateNSView(_ view: PeekButtonColumnView, context: Context) {
+    view.update(root, count: count, entrance: entrance)
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: PeekButtonColumnView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+
+  private var root: AnyView {
+    AnyView(
+      content()
+        .padding(PeekButtonColumnView.overflow)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .environment(environment.app)
+        .environment(environment.palette)
+        .environment(\.colorScheme, environment.colorScheme)
+        .environment(\.animationPolicy, environment.animationPolicy)
+        .environment(\.sidebarShown, environment.sidebarShown)
+        .ignoresSafeArea())
+  }
+}
+
+final class PeekButtonColumnView: NSView {
+  /// What the buttons read from the window's SwiftUI (a hosting view of its own doesn't inherit it).
+  struct Surroundings {
+    let app: AppState
+    let palette: Palette
+    let colorScheme: ColorScheme
+    let animationPolicy: AnimationPolicy
+    let sidebarShown: Bool
+  }
+
+  static let overflow: CGFloat = 8
+  /// The slide: from this far left, after this long, on this spring.
+  static let slide: CGFloat = -12
+  static let delay: CFTimeInterval = 0.08
+  static let response: Double = 0.36
+  static let damping: Double = 0.86
+
+  private static let keys = ["dew.peek.buttons.opacity", "dew.peek.buttons.transform.translation.x"]
+  private let host: NSHostingView<AnyView>
+  private var count = 0
+  private var entrance: AnyHashable?
+  private var shownEntrance: AnyHashable?
+
+  init(root: AnyView) {
+    host = NSHostingView(rootView: root)
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.allowsGroupOpacity = true
+    host.sizingOptions = []
+    host.safeAreaRegions = []
+    host.autoresizingMask = [.width, .height]
+    addSubview(host)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func update(_ root: AnyView, count: Int, entrance: AnyHashable) {
+    host.rootView = root
+    self.count = count
+    self.entrance = entrance
+    // Animations turned off while it slides in: in place at once.
+    if !AnimationPolicy.app.enabled { for key in Self.keys { layer?.removeAnimation(forKey: key) } }
+    slideIn()
+  }
+
+  override func layout() {
+    super.layout()
+    host.frame = bounds
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    slideIn()
+  }
+
+  /// Clicks only on a button; beside them, and in the gaps between them, they go to the Peek's backdrop.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, let superview else { return nil }
+    let local = convert(point, from: superview)
+    let size = ShellGeometry.peekButtonSize
+    for index in 0..<count {
+      let y = Self.overflow + CGFloat(index) * (size.height + ShellGeometry.peekButtonSpacing)
+      if CGRect(x: Self.overflow, y: y, width: size.width, height: size.height).contains(local) { return super.hitTest(point) }
+    }
+    return nil
+  }
+
+  /// Once per Peek, once it's in a window: the model at the end (in place, opaque), the animations from the start.
+  private func slideIn() {
+    guard window != nil, let entrance, entrance != shownEntrance, let layer else { return }
+    shownEntrance = entrance
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 1
+    CATransaction.commit()
+    guard AnimationPolicy.app.enabled else { return }
+    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Self.delay
+    for (keyPath, from, to) in [("opacity", 0.0, 1.0), ("transform.translation.x", Double(Self.slide), 0)] {
+      let spring = CASpringAnimation(keyPath: keyPath)
+      spring.mass = 1
+      spring.stiffness = pow(2 * .pi / Self.response, 2)
+      spring.damping = 4 * .pi * Self.damping / Self.response
+      spring.fromValue = from
+      spring.toValue = to
+      spring.duration = spring.settlingDuration
+      spring.beginTime = begin
+      spring.fillMode = .backwards
+      layer.add(spring, forKey: "dew.peek.buttons.\(keyPath)")
+    }
   }
 }
 

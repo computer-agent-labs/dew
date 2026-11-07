@@ -878,21 +878,16 @@ struct MiniWindowRootView: View {
           MiniWindowHeaderView(tab: tab, window: window, workspaceList: workspaceList)
             .frame(width: proxy.size.width, height: header)
         }
+        // Behind a Peek the page and its outline close in on the Peek's spring, run by Core Animation: the page's own
+        // view by its mask (`BrowserContainerView.cutBack`), the outline by `PeekCardEdges`.
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: pageFrame.size),
                         cornerRadius: pageRadius, isMiniWindow: true, cutBack: peekInset,
                         browserGeneration: tab.liveState.browserGeneration)
           .frame(width: pageFrame.width, height: pageFrame.height)
-          .animation(AnimationPolicy.app(PeekModalContainer.openSpring)) { page in
-            page
-              .clipShape(PeekCutBack(inset: peekInset, cornerRadius: pageRadius))
-              .overlay {
-                if !fullscreen {
-                  RoundedRectangle(cornerRadius: radius, style: .continuous).inset(by: 0.5)
-                    .stroke(Color.primary.opacity(0.05), lineWidth: 1)
-                    .padding(peekInset)
-                    .allowsHitTesting(false)
-                }
-              }
+          .overlay {
+            if !fullscreen {
+              PeekCardEdges(role: .outline, color: Color.primary.opacity(0.05), lineWidth: 1, cornerRadius: radius, inset: peekInset)
+            }
           }
           .withElevation(fullscreen ? .base : .low)
           .offset(x: pageFrame.minX, y: pageFrame.minY)

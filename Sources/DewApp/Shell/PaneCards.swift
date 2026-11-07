@@ -32,7 +32,18 @@ struct PaneCard: View {
                                width: content.width - 2 * inset, height: content.height - 2 * inset)
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
     let contentRadius = max(0, cornerRadius - inset)
+    let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab)
+    // Behind a Peek its edges close in on the Peek's spring, each part run by Core Animation (the same
+    // look and motion, "AppKit for the animation, so it is more optimized"): SwiftUI animating one clip over the whole
+    // card, the page's view in it, cost about 300 ms of dropped frames per Peek on a real profile. The page's own
+    // view (`BrowserContainerView.cutBack`), the band (`ToolbarBandFillView.cutBack`) and the faint fill and outline
+    // (`PeekCardEdges`) each have a mask or layer on the same spring; only the SwiftUI drawn over the page (find bar,
+    // overlays) or instead of it (new page, error page) is still clipped by SwiftUI, in `PaneContent`.
     ZStack(alignment: .topLeading) {
+      // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3, y1),
+      // which, cast by this 3 % fill, came out at about 0.1 %.
+      PeekCardEdges(role: .fill, color: Color(white: 0.1).opacity(0.03), cornerRadius: cornerRadius, inset: peekInset)
+        .frame(width: max(0, clip.width), height: max(0, clip.height))
       PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band,
                   peekInset: peekInset,
                   agentLabelOnEdge: tab.flatMap { AgentEdgeLabel.room(for: $0.id, card: card, band: band) } != nil)
@@ -43,35 +54,18 @@ struct PaneCard: View {
         let tint = PaneToolbarTint(tab: tab, palette: palette)
         // A gradient runs from the page's left edge to its right, 1 pt inside the band's.
         let width = max(1, clip.width)
-        ToolbarBandFill(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width)
+        ToolbarBandFill(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width,
+                        divider: !tint.overBackdrop, cutBack: peekInset, cornerRadius: contentRadius, paneSize: clip.size)
           .id(tab?.id)  // another page in the pane: its look at once, like its controls (fades are within a page)
           .frame(width: max(0, clip.width), height: band)
-          .overlay(alignment: .bottom) { if !tint.overBackdrop { ToolbarBandDivider(colorScheme: tint.colorScheme) } }
           .allowsHitTesting(false)
           .transition(.opacity)
       }
+      PeekCardEdges(role: .outline, color: typing ? palette.accent : Color.primary.opacity(0.05), lineWidth: typing ? 2 : 1,
+                    glow: typing ? palette.accent.opacity(0.12) : .clear, cornerRadius: cornerRadius, inset: peekInset)
+        .frame(width: max(0, clip.width), height: max(0, clip.height))
     }
     .frame(width: max(0, clip.width), height: max(0, clip.height), alignment: .topLeading)
-    .animation(AnimationPolicy.app(PeekModalContainer.openSpring)) { content in
-      content
-        .clipShape(PeekCutBack(inset: peekInset, cornerRadius: contentRadius))
-        .overlay {
-          let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab)
-          RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-            .inset(by: typing ? 1 : 0.5)
-            .stroke(typing ? palette.accent : Color.primary.opacity(0.05), lineWidth: typing ? 2 : 1)
-            .shadow(color: typing ? palette.accent.opacity(0.12) : .clear, radius: 4)
-            .padding(peekInset)
-            .allowsHitTesting(false)
-        }
-        .background {
-          // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3,
-          // y1), which, cast by this 3 % fill, came out at about 0.1 %.
-          RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-            .fill(Color(white: 0.1).opacity(0.03))
-            .padding(peekInset)
-        }
-    }
     .offset(x: clip.minX, y: clip.minY)
   }
 
@@ -99,6 +93,236 @@ struct PeekCutBack: Shape {
   }
   func path(in rect: CGRect) -> Path {
     RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style).path(in: rect.insetBy(dx: inset, dy: inset))
+  }
+}
+
+/// A layer cut back behind a Peek: a rounded mask `inset` in on every side of its area (the layer's bounds, or the pane
+/// the layer is the top of), closing in and opening out on the Peek's spring in Core Animation, so the render server
+/// moves it and the main thread does nothing per frame. Its area isn't moved or resized: the content keeps its place
+/// and size. With no inset left the mask goes once the spring has settled, so the layer's own corners clip again, unless
+/// it `keepsMask` (a layer whose own corners aren't its area's: the band, the top of its pane).
+@MainActor final class PeekCutBackMask {
+  private(set) var inset: CGFloat = 0
+  var keepsMask = false
+  private var area: (CGRect) -> CGRect = { $0 }
+  /// The area the mask was last placed on (a resize while it moves: it goes to the new one at once).
+  private var placedArea: CGRect?
+  /// Bumped on every change: a settle from an earlier close doesn't take off the mask of a later Peek.
+  private var generation = 0
+
+  func set(_ inset: CGFloat, cornerRadius: CGFloat, on layer: CALayer, area: @escaping (CGRect) -> CGRect = { $0 }) {
+    self.area = area
+    let animates = AnimationPolicy.app.enabled
+    guard inset != self.inset else {
+      if keepsMask, layer.mask == nil { layer.mask = Self.makeMask() }
+      if let mask = layer.mask {
+        if mask.cornerRadius != cornerRadius { Self.withoutActions { mask.cornerRadius = cornerRadius } }
+        // Animations turned off while it moves: where it ends, at once.
+        if !animates, mask.animation(forKey: Self.key) != nil {
+          mask.removeAnimation(forKey: Self.key)
+          if inset == 0, !keepsMask { layer.mask = nil }
+        }
+      }
+      place(on: layer)
+      return
+    }
+    let full = area(layer.bounds)
+    let from = layer.mask?.presentation()?.bounds.size ?? layer.mask?.bounds.size
+      ?? CGSize(width: full.width - 2 * self.inset, height: full.height - 2 * self.inset)
+    self.inset = inset
+    generation &+= 1
+    let mask = layer.mask ?? Self.makeMask()
+    Self.withoutActions {
+      mask.cornerRadius = cornerRadius
+      mask.frame = full.insetBy(dx: inset, dy: inset)
+    }
+    placedArea = full
+    layer.mask = mask
+    mask.removeAnimation(forKey: Self.key)
+    guard animates else {
+      if inset == 0, !keepsMask { layer.mask = nil }
+      return
+    }
+    let spring = PeekSpring.animation("bounds", from: NSValue(rect: CGRect(origin: .zero, size: from)), to: NSValue(rect: mask.bounds))
+    mask.add(spring, forKey: Self.key)
+    guard inset == 0, !keepsMask else { return }
+    let generation = self.generation
+    Task { @MainActor [weak self, weak layer, weak mask] in
+      try? await Task.sleep(for: .seconds(spring.duration))
+      guard let self, self.generation == generation, let layer, layer.mask === mask else { return }
+      layer.mask = nil
+    }
+  }
+
+  /// After the layer's bounds (or its area) change: the mask on the new area at once, a spring under way ended there.
+  func place(on layer: CALayer) {
+    guard let mask = layer.mask else { return }
+    let full = area(layer.bounds)
+    guard full != placedArea else { return }
+    placedArea = full
+    mask.removeAnimation(forKey: Self.key)
+    Self.withoutActions { mask.frame = full.insetBy(dx: inset, dy: inset) }
+  }
+
+  private static let key = "dew.peek.cutBack"
+
+  private static func makeMask() -> CALayer {
+    let mask = CALayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    mask.cornerCurve = WindowCorners.layerCurve
+    return mask
+  }
+
+  private static func withoutActions(_ body: () -> Void) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    body()
+    CATransaction.commit()
+  }
+}
+
+/// A page card's faint fill (`.fill`, under the page) or its outline and typing glow (`.outline`, over it), drawn by
+/// Core Animation so that behind a Peek it closes in with the card on the Peek's spring (`PeekCutBackMask`) without
+/// SwiftUI re-rendering per frame. The outline is `RoundedRectangle(cornerRadius:).inset(by: lineWidth / 2)
+/// .stroke(lineWidth:)` on the card `inset` in: a border that wide; its glow is cast by the border alone. A change of
+/// colour, width or glow (typing starts or stops) eases over on the same spring, as SwiftUI's did.
+struct PeekCardEdges: NSViewRepresentable {
+  enum Role { case fill, outline }
+  let role: Role
+  let color: Color
+  var lineWidth: CGFloat = 0
+  var glow: Color = .clear
+  let cornerRadius: CGFloat
+  let inset: CGFloat
+
+  func makeNSView(context: Context) -> PeekCardEdgesView { PeekCardEdgesView() }
+
+  func updateNSView(_ view: PeekCardEdgesView, context: Context) {
+    let environment = context.environment
+    view.show(PeekCardEdgesView.Look(filled: role == .fill, color: color.resolve(in: environment).cgColor, lineWidth: lineWidth,
+                                     glow: glow.resolve(in: environment).cgColor, cornerRadius: cornerRadius),
+              inset: inset)
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: PeekCardEdgesView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+}
+
+final class PeekCardEdgesView: NSView {
+  struct Look: Equatable {
+    var filled: Bool
+    var color: CGColor
+    var lineWidth: CGFloat
+    var glow: CGColor
+    var cornerRadius: CGFloat
+  }
+
+  private let shape = CALayer()
+  private var look: Look?
+  private var inset: CGFloat = 0
+  /// Bumped on every change of glow: a fade's end only takes the shadow away if no later change came.
+  private var glowGeneration = 0
+  private static let keys = ["dew.peek.cutBack", "dew.peek.borderColor", "dew.peek.borderWidth", "dew.peek.shadowColor"]
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    shape.cornerCurve = WindowCorners.layerCurve
+    shape.shadowOffset = .zero
+    shape.shadowRadius = 4
+    shape.shadowOpacity = 0
+    layer?.addSublayer(shape)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let frame = bounds.insetBy(dx: inset, dy: inset)
+    guard shape.frame != frame else { return }
+    // A resize while it moves: the new size at once.
+    shape.removeAnimation(forKey: "dew.peek.cutBack")
+    Self.withoutActions { self.shape.frame = frame }
+  }
+
+  func show(_ new: Look, inset newInset: CGFloat) {
+    let animates = AnimationPolicy.app.enabled
+    // Animations turned off while something moves: where it ends, at once.
+    if !animates, shape.animationKeys()?.isEmpty == false {
+      for key in Self.keys { shape.removeAnimation(forKey: key) }
+      glowGeneration &+= 1
+      if let look, !look.filled, look.glow.alpha == 0 { Self.withoutActions { self.shape.shadowOpacity = 0 } }
+    }
+    if new != look {
+      let old = look
+      look = new
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      shape.cornerRadius = new.cornerRadius
+      if new.filled {
+        shape.backgroundColor = new.color
+        shape.shadowOpacity = 0
+      } else {
+        // Each change from what shows now, on the spring.
+        var glowFades = false
+        if animates, let old, !old.filled {
+          let shown = shape.presentation() ?? shape
+          if old.color != new.color { ease("borderColor", from: shown.borderColor, to: new.color) }
+          if old.lineWidth != new.lineWidth { ease("borderWidth", from: shown.borderWidth, to: new.lineWidth) }
+          if old.glow != new.glow {
+            ease("shadowColor", from: shown.shadowColor, to: new.glow)
+            glowFades = old.glow.alpha > 0
+          }
+        }
+        if old?.glow != new.glow { glowGeneration &+= 1 }
+        shape.borderColor = new.color
+        shape.borderWidth = new.lineWidth
+        shape.shadowColor = new.glow
+        // No glow: no shadow pass at all, once a fading one is out.
+        if new.glow.alpha > 0 || glowFades {
+          shape.shadowOpacity = 1
+        } else {
+          shape.shadowOpacity = 0
+        }
+        if glowFades, new.glow.alpha == 0 {
+          let duration = PeekSpring.animation("shadowColor", from: nil, to: new.glow).duration
+          let generation = glowGeneration
+          Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, self.glowGeneration == generation else { return }
+            Self.withoutActions { self.shape.shadowOpacity = 0 }
+          }
+        }
+      }
+      CATransaction.commit()
+    }
+    guard newInset != inset else { return }
+    let from = (shape.presentation() ?? shape).bounds
+    inset = newInset
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    shape.frame = bounds.insetBy(dx: inset, dy: inset)
+    CATransaction.commit()
+    shape.removeAnimation(forKey: "dew.peek.cutBack")
+    // Never laid out yet (it just appeared): where it is, with nothing to close in from.
+    guard animates, bounds.width > 0, from.width > 0 else { return }
+    shape.add(PeekSpring.animation("bounds", from: NSValue(rect: from), to: NSValue(rect: shape.bounds)), forKey: "dew.peek.cutBack")
+  }
+
+  private func ease(_ keyPath: String, from: Any?, to: Any) {
+    shape.add(PeekSpring.animation(keyPath, from: from, to: to), forKey: "dew.peek.\(keyPath)")
+  }
+
+  private static func withoutActions(_ body: () -> Void) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    body()
+    CATransaction.commit()
   }
 }
 
@@ -278,6 +502,13 @@ struct ToolbarBandFill: NSViewRepresentable {
   let tint: PaneToolbarTint
   let start: CGFloat
   let end: CGFloat
+  /// The faint divider along its bottom (`ToolbarBandDivider`'s look), drawn here so the Peek's cut-back mask clips it.
+  var divider = false
+  /// Behind a Peek: the card cut back by this on every side (`ToolbarBandFillView.cutBack`), its corners `cornerRadius`,
+  /// on the pane `paneSize` big (the band is its top).
+  var cutBack: CGFloat = 0
+  var cornerRadius: CGFloat = 0
+  var paneSize: CGSize = .zero
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   func makeNSView(context: Context) -> ToolbarBandFillView { ToolbarBandFillView() }
@@ -288,6 +519,9 @@ struct ToolbarBandFill: NSViewRepresentable {
 
   func updateNSView(_ view: ToolbarBandFillView, context: Context) {
     view.show(ToolbarBandFillView.Look(tint: tint, start: start, end: end), fade: !reduceMotion)
+    view.showDivider(divider ? ToolbarBandDivider.color(tint.colorScheme, in: context.environment) : nil,
+                     scale: context.environment.displayScale)
+    view.cutBack(by: cutBack, cornerRadius: cornerRadius, pane: paneSize)
   }
 }
 
@@ -300,13 +534,24 @@ final class ToolbarBandFillView: NSView {
 
   static let fadeDuration: CFTimeInterval = 0.2
   private var look: Look?
-  /// The visible look's layer (on top); layers under it are earlier looks still fading out from under it.
+  /// The visible look's layer (on top of the fills); layers under it are earlier looks still fading out from under it.
   private var top: CAGradientLayer?
+  /// Over the fills, along the bottom: never stretched to the band or removed with an old look.
+  private let divider = CALayer()
+  private var dividerHeight: CGFloat = 1
+  private let cutBackMask = {
+    // Its own corners are the band's, not its pane's: the pane's rounded top clips it at rest too.
+    let mask = PeekCutBackMask()
+    mask.keepsMask = true
+    return mask
+  }()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     layer?.masksToBounds = true
+    divider.isHidden = true
+    layer?.addSublayer(divider)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -318,8 +563,32 @@ final class ToolbarBandFillView: NSView {
     super.layout()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for sublayer in layer?.sublayers ?? [] { sublayer.frame = bounds }
+    for sublayer in layer?.sublayers ?? [] where sublayer !== divider { sublayer.frame = bounds }
+    placeDivider()
     CATransaction.commit()
+    if let layer { cutBackMask.place(on: layer) }
+  }
+
+  /// The divider in `color` (nil: none), one pixel at `scale`.
+  func showDivider(_ color: CGColor?, scale: CGFloat) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    divider.isHidden = color == nil
+    divider.backgroundColor = color
+    dividerHeight = 1 / max(1, scale)
+    placeDivider()
+    CATransaction.commit()
+  }
+
+  private func placeDivider() {
+    divider.frame = CGRect(x: 0, y: bounds.height - dividerHeight, width: bounds.width, height: dividerHeight)
+  }
+
+  /// Cuts the band back with its card behind a Peek, on the Peek's spring: a mask the pane's size, `inset` in on every
+  /// side, so its top corners and sides are the card's (`PeekCutBack`) and its bottom is past the band's.
+  func cutBack(by inset: CGFloat, cornerRadius: CGFloat, pane: CGSize) {
+    guard let layer else { return }
+    cutBackMask.set(inset, cornerRadius: cornerRadius, on: layer, area: { _ in CGRect(origin: .zero, size: pane) })
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -337,7 +606,7 @@ final class ToolbarBandFillView: NSView {
     CATransaction.setDisableActions(true)
     fill.frame = bounds
     configure(fill, new)
-    host.addSublayer(fill)
+    host.insertSublayer(fill, below: divider)
     CATransaction.commit()
     top = fill
     // A new page in the pane, or only the gradient's span moved (a resize): at once. Also when the band turns from light to
@@ -371,7 +640,7 @@ final class ToolbarBandFillView: NSView {
     guard let sublayers = layer?.sublayers, let index = sublayers.firstIndex(of: fill) else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for below in sublayers[..<index] { below.removeFromSuperlayer() }
+    for below in sublayers[..<index] where below !== divider { below.removeFromSuperlayer() }
     CATransaction.commit()
   }
 
@@ -406,6 +675,13 @@ private extension RGBA {
 struct ToolbarBandDivider: View {
   /// The band's appearance (nil = the window's).
   let colorScheme: ColorScheme?
+
+  /// Its colour in the band's appearance (`scheme`, nil = the inherited one), for the band's own layer.
+  static func color(_ scheme: ColorScheme?, in environment: EnvironmentValues) -> CGColor {
+    var environment = environment
+    if let scheme { environment.colorScheme = scheme }
+    return Color.primary.opacity(0.05).resolve(in: environment).cgColor
+  }
   @Environment(\.displayScale) private var displayScale
 
   var body: some View {
@@ -439,7 +715,8 @@ struct PaneContent: View {
   var containerSize: CGSize?
   /// The card's toolbar band: the views drawn here (all but the page) start below it.
   var topInset: CGFloat = 0
-  /// Behind a Peek, how far the card is cut back (`PaneCard`): SwiftUI's clip doesn't reach the page's own view.
+  /// Behind a Peek, how far the card is cut back (`PaneCard`): what's drawn here is clipped to it on the Peek's spring,
+  /// the page's own view by its mask (`BrowserContainerView.cutBack`).
   var peekInset: CGFloat = 0
   /// An agent's marker label is on the card's edge (`AgentEdgeLabels`), not over the page.
   var agentLabelOnEdge = false
@@ -458,59 +735,81 @@ struct PaneContent: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.top, topInset)
           .background(palette.background)
+          .peekCutBack(peekInset, cornerRadius: cornerRadius)
       } else if let error = tab.liveState.loadState.error {
         ErrorPageView(tab: tab, error: error)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.top, topInset)
           .background(palette.background)
+          .peekCutBack(peekInset, cornerRadius: cornerRadius)
       } else {
         ZStack(alignment: .top) {
           BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius, containerSize: containerSize,
                           cutBack: peekInset, browserGeneration: tab.liveState.browserGeneration)
-          if let passwords = app.passwords {
-            // Suggestions under the focused login field (page coordinates → the page view's frame, top-left).
-            passwords.suggestionsOverlay(tabID: tab.id)
-              .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
-              .offset(x: contentFrame.minX, y: contentFrame.minY)
-          }
-          if !tab.liveState.startedFirstLoad {
-            palette.titleBar.allowsHitTesting(false)
-          }
-          // Freed to save memory and coming back: its last picture until the live page has painted. Under the cards
-          // below: a slow page's or a stuck or crashed page's card always shows over it.
-          PageComebackOverlay(tab: tab, contentFrame: contentFrame)
-          // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
-          // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
-          if tab.liveState.trouble == nil {
-            SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
-          }
-          // Stuck or crashed: only this page frosts over, with its card.
-          PageTroubleOverlay(tab: tab, contentFrame: contentFrame, topInset: topInset)
-          if tab.liveState.isFinding {
-            FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
-          }
-          // The agent's pointer and the box round what it's about to act on, over the page view's frame (not in the page).
-          AgentCursorOverlay(tab: tab)
-            .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
-            .offset(x: contentFrame.minX, y: contentFrame.minY)
-          // An agent acting on the page, or asking the person something on it (`dew`):
-          // its label where the card's edge has no room, and its question. (Its glow is over the top bar: `AgentEdgeGlows`.)
-          AgentPageOverlay(tab: tab, topInset: topInset, labelOnEdge: agentLabelOnEdge)
-          if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
-            PageLinkPreview(link: link, page: tab.url, isPrivate: app.runtime.isPrivate(tab))
-              .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
-              .offset(x: contentFrame.minX, y: contentFrame.minY)
-          }
+          // What's drawn over the page: cut back behind a Peek with it (the page's own view is, by its mask).
+          pageOverlays(tab).peekCutBack(peekInset, cornerRadius: cornerRadius)
         }
       }
     } else if palette.incognito {
       IncognitoNewPageView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, topInset)
+        .peekCutBack(peekInset, cornerRadius: cornerRadius)
     } else {
       // Up under the toolbar band, which is clear over it (`PaneToolbarTint.overBackdrop`).
       NewPageBackgroundView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .peekCutBack(peekInset, cornerRadius: cornerRadius)
+    }
+  }
+
+  private func pageOverlays(_ tab: BrowserTab) -> some View {
+    ZStack(alignment: .top) {
+      if let passwords = app.passwords {
+        // Suggestions under the focused login field (page coordinates → the page view's frame, top-left).
+        passwords.suggestionsOverlay(tabID: tab.id)
+          .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+          .offset(x: contentFrame.minX, y: contentFrame.minY)
+      }
+      if !tab.liveState.startedFirstLoad {
+        palette.titleBar.allowsHitTesting(false)
+      }
+      // Freed to save memory and coming back: its last picture until the live page has painted. Under the cards
+      // below: a slow page's or a stuck or crashed page's card always shows over it.
+      PageComebackOverlay(tab: tab, contentFrame: contentFrame)
+      // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
+      // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
+      if tab.liveState.trouble == nil {
+        SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
+      }
+      // Stuck or crashed: only this page frosts over, with its card.
+      PageTroubleOverlay(tab: tab, contentFrame: contentFrame, topInset: topInset)
+      if tab.liveState.isFinding {
+        FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
+      }
+      // The agent's pointer and the box round what it's about to act on, over the page view's frame (not in the page).
+      AgentCursorOverlay(tab: tab)
+        .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+        .offset(x: contentFrame.minX, y: contentFrame.minY)
+      // An agent acting on the page, or asking the person something on it (`dew`):
+      // its label where the card's edge has no room, and its question. (Its glow is over the top bar: `AgentEdgeGlows`.)
+      AgentPageOverlay(tab: tab, topInset: topInset, labelOnEdge: agentLabelOnEdge)
+      if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
+        PageLinkPreview(link: link, page: tab.url, isPrivate: app.runtime.isPrivate(tab))
+          .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+          .offset(x: contentFrame.minX, y: contentFrame.minY)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+  }
+}
+
+private extension View {
+  /// Cut back by `inset` on every side behind a Peek, its corners `cornerRadius`, closing in on the Peek's spring
+  /// (`PeekCutBack`): what SwiftUI draws in a pane (the page's own view and the band are cut back by Core Animation).
+  func peekCutBack(_ inset: CGFloat, cornerRadius: CGFloat) -> some View {
+    animation(AnimationPolicy.app(PeekModalContainer.openSpring)) { content in
+      content.clipShape(PeekCutBack(inset: inset, cornerRadius: cornerRadius))
     }
   }
 }
@@ -661,43 +960,16 @@ final class BrowserContainerView: NSView {
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     placePage()
-    if let mask = layer?.mask, cutBackInset > 0 { placeCutBack(mask) }
+    if let layer { cutBackMask.place(on: layer) }
   }
 
   /// How far the page is cut back behind a Peek, on every side (a mask): it stays where it is, at its size.
-  private var cutBackInset: CGFloat = 0
+  private let cutBackMask = PeekCutBackMask()
 
   /// Cuts the page back by `inset` on every side on the Peek's spring (`PeekSpring`), or brings its edges back (0).
   func cutBack(by inset: CGFloat, cornerRadius: CGFloat) {
-    guard inset != cutBackInset, let layer else { return }
-    let from = layer.mask?.presentation()?.bounds.size
-      ?? CGSize(width: bounds.width - 2 * cutBackInset, height: bounds.height - 2 * cutBackInset)
-    cutBackInset = inset
-    let mask = layer.mask ?? CALayer()
-    mask.backgroundColor = NSColor.black.cgColor
-    mask.cornerRadius = cornerRadius
-    mask.cornerCurve = WindowCorners.layerCurve
-    placeCutBack(mask)
-    layer.mask = mask
-    guard AnimationPolicy.app.enabled else {
-      if inset == 0 { layer.mask = nil }
-      return
-    }
-    let spring = PeekSpring.animation("bounds", from: NSValue(rect: CGRect(origin: .zero, size: from)), to: NSValue(rect: mask.bounds))
-    mask.add(spring, forKey: "dew.peek.cutBack")
-    guard inset == 0 else { return }
-    // Its edges back: the container's own corners clip it again, and a later resize isn't held to the mask.
-    Task { @MainActor [weak self, weak mask] in
-      try? await Task.sleep(for: .seconds(spring.duration))
-      if let self, self.cutBackInset == 0, let layer = self.layer, layer.mask === mask { layer.mask = nil }
-    }
-  }
-
-  private func placeCutBack(_ mask: CALayer) {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    mask.frame = bounds.insetBy(dx: cutBackInset, dy: cutBackInset)
-    CATransaction.commit()
+    guard let layer else { return }
+    cutBackMask.set(inset, cornerRadius: cornerRadius, on: layer)
   }
 
   override func viewDidEndLiveResize() {
