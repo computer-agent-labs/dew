@@ -338,6 +338,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         // A window still moving (an earlier test's card going away) isn't the frame to come back to.
         await Self.waitForWindowToSettle(w, ctx)
         let frame = w.frame
+        // The sidebar as it was: the card isn't a small window, so it comes back as it was, not hidden.
+        let sidebar = (shown: app.layout.showLeftPanel, floating: app.layout.leftPanelFloatingEnabled, small: app.layout.isSmallWindow)
         backend.account.logOut()
         app.onboarding = nil
         app.enforcesAccountGate = true
@@ -355,6 +357,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await ctx.env.ensureForeground(w)
         _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "sign-in card", timeout: 12)
         try await Self.waitForCard(w, controller, ctx)
+        ctx.expectEqual(app.layout.isSmallWindow, sidebar.small, "the card's frame isn't taken for a small window")
         ctx.expect(!w.styleMask.contains(.resizable), "the card isn't resizable")
         let close = w.standardWindowButton(.closeButton), zoom = w.titleBarZoomButton
         ctx.expect(close?.isHidden == false && zoom?.isHidden == false, "the card has the system's stoplights",
@@ -407,6 +410,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         await E2EInput.click(at: NSPoint(x: codeField.midX, y: codeField.midY), in: w)
         await E2EInput.type(code, in: w)   // the sixth digit signs in by itself
         let name = try await ctx.visibleControl("signin.name", in: w, "Name", timeout: 5)
+        // Typing goes to the name at once, with no click first.
+        try await ctx.waitUntil("the name field has the keyboard", timeout: 2) { w.firstResponder is NSTextView }
         ctx.expect(backend.account.isSignedIn && backend.account.isNewAccount, "the code made the account and signed in")
         ctx.expect(app.requiresSignIn, "the name comes before the browser")
         await E2EInput.click(at: NSPoint(x: name.midX, y: name.midY), in: w)
@@ -421,6 +426,9 @@ final class DewAccountSuites: E2ESuiteProvider {
         }
         ctx.expect(w.standardWindowButton(.closeButton)?.isHidden == true && w.titleBarZoomButton?.isHidden == true,
                    "the app's own stoplights again")
+        ctx.expect(app.layout.showLeftPanel == sidebar.shown && app.layout.leftPanelFloatingEnabled == sidebar.floating,
+                   "the sidebar is as it was before the card",
+                   "shown \(app.layout.showLeftPanel) floating \(app.layout.leftPanelFloatingEnabled), was \(sidebar)")
         let popout = try ctx.unwrap(app.actions.createTab(in: app.library.currentWorkspace,
           url: try ctx.fixture("/tab"), switchToTab: true), "pop-out test page")
         defer { app.effects.miniWindows.close(tabID: popout.id); app.actions.removeTab(popout, canUndo: false) }

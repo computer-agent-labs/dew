@@ -310,6 +310,12 @@ struct SignInModalView: View {
         .e2eFrame("signin.skipName")
     }
     .onAppear { focusedField = .name }
+    // The code's last digit signs in, and the card is rebuilt under this step as it appears: the focus onAppear gives
+    // can be lost, leaving nothing with the keyboard (dogfood, 2026-11-06). Again, once it's in the window.
+    .task {
+      try? await Task.sleep(for: .milliseconds(150))
+      if focusedField != .name { focusedField = .name }
+    }
   }
 
   // MARK: Welcome
