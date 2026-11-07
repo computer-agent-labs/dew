@@ -332,6 +332,19 @@ public final class BrowserLibrary {
     return (workspaces + archivedWorkspaces.filter { !workspaces.contains($0) }).filter { $0.profileID == target }
   }
 
+  /// The workspaces Settings › Profiles lists, and a profile can be picked for: open ones, not incognito (it never uses
+  /// a profile), "Shared with me" or Quick (Dew's own, on Personal for good).
+  public var profileListedWorkspaces: [Workspace] {
+    workspaces.filter { !$0.isPrivate && !$0.isSpecial }
+  }
+
+  /// `profileListedWorkspaces` on a profile: what its card counts, leaving out archived ones and Dew's own so the
+  /// count matches the list.
+  public func profileListedWorkspaces(onProfile id: UUID) -> [Workspace] {
+    let target: UUID? = id == BrowserProfile.personalID ? nil : id
+    return profileListedWorkspaces.filter { $0.profileID == target }
+  }
+
   /// Where a page for a profile opens: the current workspace when it's on the profile, else the one on it used last
   /// (open, not incognito, not Dew's own); nil when it has none.
   public func workspaceToOpen(on profile: BrowserProfile) -> Workspace? {

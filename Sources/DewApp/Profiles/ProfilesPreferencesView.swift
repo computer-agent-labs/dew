@@ -18,12 +18,8 @@ struct ProfilesPreferencesView: View {
   private var library: BrowserLibrary { app.library }
   private var actions: BrowserActions { app.actions }
 
-  /// The workspaces a profile can be picked for: incognito pages never use one, "Shared with me" and a quick
-  /// workspace's "+" placeholder aren't the user's to sort.
-
-  private var assignableWorkspaces: [Workspace] {
-    library.workspaces.filter { !$0.isPrivate && !$0.isSpecial }
-  }
+  /// The workspaces a profile can be picked for (`BrowserLibrary.profileListedWorkspaces`).
+  private var assignableWorkspaces: [Workspace] { library.profileListedWorkspaces }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -78,7 +74,8 @@ struct ProfilesPreferencesView: View {
   }
 
   private func profileRow(_ profile: BrowserProfile) -> some View {
-    let workspaces = library.workspaces(onProfile: profile.id).filter { !$0.isPrivate }
+    // What the Workspaces list shows for it.
+    let workspaces = library.profileListedWorkspaces(onProfile: profile.id)
     let isDefault = profile.id == library.defaultProfileID
     return HStack(spacing: 10) {
       ProfileBadge(profile: profile, size: 26)

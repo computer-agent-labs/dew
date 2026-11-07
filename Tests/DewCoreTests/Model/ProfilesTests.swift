@@ -41,6 +41,23 @@ final class ProfilesTests: XCTestCase {
     XCTAssertNotNil(library.profile(withID: team.id), "the profile stays, with its logins")
   }
 
+  /// A profile's card counts the workspaces its list shows: never "4 workspaces" over a list showing only Home.
+  func testAProfilesCardCountsTheWorkspacesItsListShows() {
+    let archived = Fixture.workspace("Old", in: library)
+    actions.archiveWorkspace(archived)
+    Fixture.sharedWithMe(in: library)
+    let incognito = Fixture.workspace("Private", in: library)
+    incognito.isPrivate = true
+    XCTAssertEqual(library.workspaces(onProfile: BrowserProfile.personalID).count, 4, "every workspace on Personal")
+    XCTAssertEqual(library.profileListedWorkspaces(onProfile: BrowserProfile.personalID), [home])
+    XCTAssertEqual(library.profileListedWorkspaces, [home])
+    let work = actions.createProfile(name: "Work")
+    let a = Fixture.workspace("A", in: library)
+    actions.setProfile(work.id, for: a)
+    XCTAssertEqual(library.profileListedWorkspaces(onProfile: work.id), [a])
+    XCTAssertEqual(library.profileListedWorkspaces(onProfile: BrowserProfile.personalID), [home])
+  }
+
   func testWorkspacesOnOneProfileShareItsCookiesAndApplets() {
     let work = actions.createProfile(name: "Work")
     let a = Fixture.workspace("A", in: library), b = Fixture.workspace("B", in: library)
