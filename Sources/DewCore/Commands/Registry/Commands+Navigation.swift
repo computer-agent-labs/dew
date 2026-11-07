@@ -97,8 +97,8 @@ extension Commands {
 
       CommandDefinition(.unlockSidePage, row: { env in
         let tab = env.context.secondaryTab
-        // Old quirk kept: `secondary == nil && secondary?.locked == false` is never true.
-        return CommandRow(title: "Unlock side page", subtitle: tab?.commandSubtitle, icon: .symbol("lock.open.fill"), disabled: tab == nil && tab?.isLocked == false,
+        // As Unlock main page: unavailable with no side page, or one that isn't locked.
+        return CommandRow(title: "Unlock side page", subtitle: tab?.commandSubtitle, icon: .symbol("lock.open.fill"), disabled: tab == nil || tab?.isLocked == false,
                           shiftOption: true, category: .customization, keywords: "pin unpin tab lock unlock", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in

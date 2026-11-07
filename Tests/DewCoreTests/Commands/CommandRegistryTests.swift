@@ -35,6 +35,21 @@ final class CommandRegistryTests: XCTestCase {
     }
   }
 
+  /// Unlock side page needs a locked side page: it isn't available with no split screen open.
+  func testUnlockSidePageNeedsALockedSidePage() {
+    func disabled(_ id: CommandID) -> Bool? { env.paletteCommands().first { $0.id == id }?.row.disabled }
+    context.secondaryTabID = nil
+    XCTAssertEqual(disabled(.unlockSidePage), true, "no side page")
+    XCTAssertEqual(disabled(.lockSidePage), true, "no side page")
+    context.secondaryTabID = context.tabs[1].id
+    context.setTabLocked([context.tabs[1].id], locked: false)
+    XCTAssertEqual(disabled(.unlockSidePage), true, "not locked")
+    XCTAssertEqual(disabled(.lockSidePage), false)
+    context.setTabLocked([context.tabs[1].id], locked: true)
+    XCTAssertEqual(disabled(.unlockSidePage), false)
+    XCTAssertEqual(disabled(.lockSidePage), true)
+  }
+
   func testPersistedIDsKeepOldTypos() {
     XCTAssertEqual(CommandID.reloadPage.rawValue, "reloadMainPage")
     XCTAssertEqual(CommandID.doneMainSubPages.rawValue, "doneSubPages")
