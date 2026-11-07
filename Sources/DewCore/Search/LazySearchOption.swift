@@ -8,6 +8,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case workspace(UUID)
   /// An applet of the current workspace's set, offered in ⌥⌘N's bar: shown in a mini-window, as an open page is.
   case applet(UUID)
+  /// A sidebar folder: opens it.
+  case folder(UUID)
   case goTo(String)
   case search(query: String)
   case command(CommandID)
@@ -26,6 +28,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .tab: return "Jump"
     case .workspace: return "Jump"
     case .applet: return "Jump"
+    case .folder: return "Open"
     case .goTo: return "Go"
     case .search: return "Search"
     case .command, .reword: return "Run"
@@ -42,6 +45,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .tab: return "tab"
     case .workspace: return "workspace"
     case .applet: return "applet"
+    case .folder: return "folder"
     case .goTo: return "goTo"
     case .search: return "search"
     case .command: return "command"
@@ -110,7 +114,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
-    case .workspace, .applet: return []
+    case .workspace, .applet, .folder: return []
     case .command, .reword: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }
@@ -138,5 +142,15 @@ public enum SearchNavigation {
       return engine.searchURL(for: search)
     }
     return URL(string: search)
+  }
+
+  /// A link pasted from the clipboard ("Paste Link into Folder"): one web address, nothing else; nil for any other text.
+  public static func link(fromPasted text: String) -> URL? {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, !text.contains(where: \.isWhitespace), URL.isWebsite(text) else { return nil }
+    if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
+      return (scheme == "http" || scheme == "https") && url.host() != nil ? url : nil
+    }
+    return URL(string: "https://\(text)")
   }
 }

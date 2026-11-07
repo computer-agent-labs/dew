@@ -565,6 +565,13 @@ final class SidebarUIState {
   var iconPickerItemID: UUID?
   /// The folder or divider row under the pointer (`TabListController.reconcileHover` writes it, like the page rows').
   var hoveredFolderItemID: UUID?
+  /// The closed folder or divider whose peek shows (`FolderPeek`).
+  var peekItemID: UUID?
+  @ObservationIgnored var peekTask: Task<Void, Never>?
+  /// The pointer is in the peek.
+  @ObservationIgnored var peekHovered = false
+  /// The peek was typed in or keyed through: it stays until a pick, Esc or a click elsewhere.
+  @ObservationIgnored var peekEngaged = false
   var hoveringCleanUp = false
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?

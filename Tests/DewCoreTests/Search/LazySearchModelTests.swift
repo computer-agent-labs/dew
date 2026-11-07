@@ -706,6 +706,36 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(snapshot.tabCandidates.map(\.title), ["Docs"])
     XCTAssertEqual(snapshot.tabCandidates.first?.isInCurrentWorkspace, true)
   }
+
+  // MARK: Folders ("Open [folder]")
+
+  func testTypingAFoldersNameOffersItAndChoosingItOpensIt() {
+    let work = context.workspaces[0], personal = context.workspaces[1]
+    let design = FolderSummary(id: UUID(), name: "Design", icon: nil, workspaceID: personal.id, pageCount: 1)
+    let reading = FolderSummary(id: UUID(), name: "Design reading", icon: "📚", workspaceID: work.id, pageCount: 4)
+    context.folders = [design, reading, FolderSummary(id: UUID(), name: "Taxes", icon: nil, workspaceID: work.id, pageCount: 2)]
+    let model = makeModel()
+    XCTAssertFalse(titles(model).contains("Folders"), "only while typing")
+    model.searchText = "design"
+    let folders = rows(model, "Folders")
+    XCTAssertEqual(folders.map(\.title), ["Design reading", "Design"], "this workspace's first")
+    XCTAssertEqual(folders.map(\.subtitle), ["– 4 pages", "– 1 page in Personal"])
+    XCTAssertEqual(folders.map(\.icon), [.symbol("📚"), .symbol("folder")])
+    XCTAssertEqual(folders[0].action.verb, "Open")
+    model.perform(folders[1])
+    XCTAssertEqual(lastAction, "openFolder(\(design.id))")
+    XCTAssertFalse(env.modals.isPresented)
+  }
+
+  func testFoldersMatchEveryTypedWord() {
+    let work = context.workspaces[0]
+    context.folders = [FolderSummary(id: UUID(), name: "Trip to Rome", icon: nil, workspaceID: work.id, pageCount: 3)]
+    let model = makeModel()
+    model.searchText = "rome trip"
+    XCTAssertEqual(rows(model, "Folders").map(\.title), ["Trip to Rome"])
+    model.searchText = "rome paris"
+    XCTAssertTrue(rows(model, "Folders").isEmpty)
+  }
 }
 
 private final class FakeSuggestions: SearchSuggestionsFetching {
@@ -714,4 +744,5 @@ private final class FakeSuggestions: SearchSuggestionsFetching {
     queries.value.append(query)
     return ["\(query) suggestion"]
   }
+
 }

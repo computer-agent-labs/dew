@@ -224,6 +224,11 @@ struct FolderRowView: View {
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: folder.icon) { app.actions.setIcon($0, for: folder) }
       }
+      .background {
+        Color.clear.popover(isPresented: FolderPeek.binding(for: folder.id, app: app), arrowEdge: .trailing) {
+          FolderPeekView(item: .folder(folder))
+        }
+      }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = folder.name } }
       .accessibilityIdentifier("folderRow.\(folder.id.uuidString)")
       .e2eFrame("folderRow.\(folder.id.uuidString)")
@@ -375,6 +380,11 @@ struct DividerRowView: View {
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: divider.icon) { app.actions.setIcon($0, for: divider) }
       }
+      .background {
+        Color.clear.popover(isPresented: FolderPeek.binding(for: divider.id, app: app), arrowEdge: .trailing) {
+          FolderPeekView(item: .divider(divider))
+        }
+      }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = divider.name } }
       .accessibilityIdentifier("dividerRow.\(divider.id.uuidString)")
       .e2eFrame("dividerRow.\(divider.id.uuidString)")
@@ -509,6 +519,7 @@ struct FolderMenuContent: View {
 
   var body: some View {
     Button { app.actions.newPage(in: folder) } label: { Label("New Page in Folder", systemImage: "plus") }
+    Button { FolderLinkActions.paste(into: folder, app: app) } label: { Label("Paste Link into Folder", systemImage: "doc.on.clipboard") }
     Button {
       let divider = app.actions.createDivider(in: folder)
       app.sidebar.renamingFolderItemID = divider.id
@@ -523,6 +534,9 @@ struct FolderMenuContent: View {
     Button { app.sidebar.iconPickerItemID = folder.id } label: { Label("Change Icon…", systemImage: "face.smiling") }
     Button { app.actions.toggleCollapse(folder) } label: {
       Label(folder.isCollapsed ? "Open Folder" : "Close Folder", systemImage: folder.isCollapsed ? "chevron.down" : "chevron.right")
+    }
+    Button { FolderLinkActions.copy(app.actions.links(in: folder), from: folder.displayName, app: app) } label: {
+      Label("Copy All Links", systemImage: "link")
     }
     Divider()
     Button { app.actions.removeFolder(folder) } label: { Label("Remove Folder, Keep Pages", systemImage: "folder.badge.minus") }
@@ -541,6 +555,9 @@ struct DividerMenuContent: View {
     Button { app.actions.newPage(in: divider.folder ?? folder, divider: divider) } label: {
       Label("New Page Under Divider", systemImage: "plus")
     }
+    Button { FolderLinkActions.paste(into: divider.folder ?? folder, divider: divider, app: app) } label: {
+      Label("Paste Link Under Divider", systemImage: "doc.on.clipboard")
+    }
     if let workspace = folder.workspace {
       let own = divider.folder ?? folder
       MoveToFolderMenu(folders: FolderLayout.shownFolders(of: workspace).filter { $0 !== own }, asDividerTitle: "As a Divider",
@@ -553,6 +570,9 @@ struct DividerMenuContent: View {
     Button { app.sidebar.iconPickerItemID = divider.id } label: { Label("Change Icon…", systemImage: "face.smiling") }
     Button { app.actions.toggleCollapse(divider) } label: {
       Label(divider.isCollapsed ? "Open Divider" : "Close Divider", systemImage: divider.isCollapsed ? "chevron.down" : "chevron.right")
+    }
+    Button { FolderLinkActions.copy(app.actions.links(in: divider.folder ?? folder, divider: divider), from: divider.name.isEmpty ? "this divider" : divider.name, app: app) } label: {
+      Label("Copy All Links", systemImage: "link")
     }
     Divider()
     Button { app.actions.removeDivider(divider) } label: { Label("Remove Divider", systemImage: "minus.circle") }
@@ -577,7 +597,12 @@ struct FolderPageMenuItems: View {
       Button { group(roots) } label: {
         Label(shared != nil ? "Turn into Divider" : "Turn into Folder", systemImage: shared != nil ? "minus" : "folder.badge.plus")
       }
+      // Folders in other workspaces too (Arc: "move it to a Folder in any space"); not across the private boundary.
+      let elsewhere = app.library.visibleWorkspaces.filter {
+        $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+      }
       MoveToFolderMenu(folders: FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }, asDividerTitle: "As a New Divider",
+                       here: workspace, elsewhere: elsewhere,
                        asPages: { app.actions.move(roots, into: $0) },
                        asDivider: { folder in
                          if let divider = app.actions.moveAsDivider(roots, into: folder) { app.sidebar.renamingFolderItemID = divider.id }
@@ -599,26 +624,64 @@ struct FolderPageMenuItems: View {
 }
 
 /// "Move to Folder ▸ <folder> ▸ As Pages / As a (New) Divider" (the same small menu for every folder,
-/// landing at its end), for pages, a folder or a divider. Nothing without another folder.
+/// landing at its end), for pages, a folder or a divider. Nothing without another folder. For pages, `elsewhere`'s
+/// folders too, each workspace under its name (`here` names the first group then).
 struct MoveToFolderMenu: View {
   let folders: [PageFolder]
   let asDividerTitle: String
+  var here: Workspace? = nil
+  var elsewhere: [Workspace] = []
   let asPages: (PageFolder) -> Void
   let asDivider: (PageFolder) -> Void
 
   var body: some View {
-    if !folders.isEmpty {
+    if !folders.isEmpty || !elsewhere.isEmpty {
       Menu {
-        ForEach(folders, id: \.id) { folder in
-          Menu(folder.displayName) {
-            Button("As Pages") { asPages(folder) }
-            Button(asDividerTitle) { asDivider(folder) }
+        if elsewhere.isEmpty {
+          items(folders)
+        } else {
+          if !folders.isEmpty { Section(here?.titleWithIcon() ?? "") { items(folders) } }
+          ForEach(elsewhere) { workspace in
+            Section(workspace.titleWithIcon()) { items(FolderLayout.shownFolders(of: workspace)) }
           }
         }
       } label: {
         Label("Move to Folder", systemImage: "folder")
       }
     }
+  }
+
+  private func items(_ folders: [PageFolder]) -> some View {
+    ForEach(folders, id: \.id) { folder in
+      Menu(folder.displayName) {
+        Button("As Pages") { asPages(folder) }
+        Button(asDividerTitle) { asDivider(folder) }
+      }
+    }
+  }
+}
+
+/// "Copy All Links" and "Paste Link into Folder" (Arc's folder actions; pick, 2026-11-07).
+@MainActor
+enum FolderLinkActions {
+  /// The links, one per line, and a toast saying how many.
+  static func copy(_ links: [URL], from name: String, app: AppState) {
+    guard !links.isEmpty else {
+      app.toasts.post(Toast(title: "No links to copy", text: "Only New Pages in \(name)", icon: "link"))
+      return
+    }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(links.map(\.absoluteString).joined(separator: "\n"), forType: .string)
+    app.toasts.post(Toast(title: links.count == 1 ? "Copied 1 link" : "Copied \(links.count) links", text: name, icon: "link"))
+  }
+
+  /// The link on the clipboard as a page at the end of the folder (or divider), shown; a toast without one.
+  static func paste(into folder: PageFolder, divider: PageDivider? = nil, app: AppState) {
+    guard let url = NSPasteboard.general.string(forType: .string).flatMap(SearchNavigation.link(fromPasted:)) else {
+      app.toasts.post(Toast(title: "No link to paste", text: "Copy a web address first", icon: "doc.on.clipboard"))
+      return
+    }
+    app.actions.newPage(in: folder, divider: divider, url: url)
   }
 }
 

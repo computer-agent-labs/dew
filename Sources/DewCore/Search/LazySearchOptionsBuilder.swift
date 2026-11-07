@@ -69,6 +69,11 @@ struct LazySearchOptionsBuilder {
       sections.append(section("Workspaces", workspaces.map { workspaceOption($0, section: "Workspaces") }))
     }
 
+    let folders = matchingFolders()
+    if !folders.isEmpty, !walkthroughPages {
+      sections.append(section("Folders", folders.map { folderOption($0, section: "Folders") }))
+    }
+
     if isBlank, !walkthroughPages {
       let others = snapshot.visibleWorkspaces.filter { $0.id != snapshot.currentWorkspaceID && $0.lastAccessed != nil }
       if !others.isEmpty {
@@ -264,6 +269,26 @@ struct LazySearchOptionsBuilder {
     let visible = snapshot.visibleWorkspaces
     if query.isEmpty { return Array(visible.prefix(3)) }
     return Array(visible.filter { $0.title.lowercased().contains(query) }.prefix(3))
+  }
+
+  /// Folders whose name has every typed word (only while typing), the current workspace's first; at most 3.
+  private func matchingFolders() -> [FolderSummary] {
+    let terms = text.lowercased().split(separator: " ", omittingEmptySubsequences: true)
+    guard !terms.isEmpty else { return [] }
+    let matching = snapshot.folders.filter { folder in
+      let name = folder.name.lowercased()
+      return terms.allSatisfy { name.contains($0) }
+    }
+    let here = matching.filter { $0.workspaceID == snapshot.currentWorkspaceID }
+    return Array((here + matching.filter { $0.workspaceID != snapshot.currentWorkspaceID }).prefix(3))
+  }
+
+  private func folderOption(_ folder: FolderSummary, section: String) -> LazySearchOption {
+    let pages = "\(folder.pageCount) page".pluralize(count: folder.pageCount)
+    let place = folder.workspaceID == snapshot.currentWorkspaceID ? "" : snapshot.workspaceByID[folder.workspaceID].map { " in \($0.title)" } ?? ""
+    return LazySearchOption(
+      id: "\(section)|folder:\(folder.id.uuidString)", action: .folder(folder.id), title: folder.name,
+      subtitle: "– \(pages)\(place)", icon: .symbol(folder.icon ?? "folder"))
   }
 
   private func workspaceOption(_ workspace: WorkspaceSummary, section: String) -> LazySearchOption {

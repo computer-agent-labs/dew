@@ -1142,6 +1142,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Tidy's glide (`animateRowLayers`): each moved row's slide, and the wait before the next row's.
   private static let glideDuration: CFTimeInterval = 0.5, glideStagger: CFTimeInterval = 0.07
 
+  /// Scrolls the folder's row into view (Lazy Search's "Folders" row).
+  func scrollToFolder(_ id: UUID, animated: Bool = false) {
+    guard let i = rows.firstIndex(where: { if case .folder(let f) = $0.kind { return f.id == id } else { return false } }) else { return }
+    scrollRowToVisible(i, animated: animated)
+  }
+
   func scrollToActive(animated: Bool = false) {
     guard app.sidebar.tabDrag == nil, let active = workspace?.activeTab, let i = rowIndex(ofTab: active.id) else { return }
     scrollRowToVisible(i, animated: animated)
@@ -1204,7 +1210,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
     let folderItem = target == nil ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0) } : nil
-    if app.sidebar.hoveredFolderItemID != folderItem { app.sidebar.hoveredFolderItemID = folderItem }
+    if app.sidebar.hoveredFolderItemID != folderItem {
+      app.sidebar.hoveredFolderItemID = folderItem
+      FolderPeek.hoverChanged(app)
+    }
   }
 
   /// The folder or divider whose row is under the pointer at `point` (window coordinates), in view and not covered.

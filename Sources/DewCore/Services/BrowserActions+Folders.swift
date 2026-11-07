@@ -97,18 +97,19 @@ extension BrowserActions {
     return divider
   }
 
-  /// A New Page in the folder, at its end (or at the end of `divider`'s pages), shown, with the command bar.
+  /// A New Page in the folder, at its end (or at the end of `divider`'s pages), shown, with the command bar; with `url`
+  /// ("Paste Link into Folder"), that page instead, without the command bar.
   @discardableResult
-  public func newPage(in folder: PageFolder, divider: PageDivider? = nil, openCommandBar: Bool = true) -> BrowserTab? {
+  public func newPage(in folder: PageFolder, divider: PageDivider? = nil, url: URL? = nil, openCommandBar: Bool = true) -> BrowserTab? {
     guard let workspace = folder.workspace,
-          let tab = createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, createLastTab: true) else { return nil }
+          let tab = createTab(in: workspace, url: url ?? BrowserTab.newPageURL, switchToTab: false, createLastTab: true) else { return nil }
     move([tab], into: folder, divider: divider)
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
     endAppletForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
     workspace.liveState.focusedOn = .primary
-    if openCommandBar { fx.openCommandBarForNewPage(inSide: false) }
+    if openCommandBar && url == nil { fx.openCommandBarForNewPage(inSide: false) }
     return tab
   }
 
@@ -185,6 +186,7 @@ extension BrowserActions {
   /// in the order they show. Split screen and shared pages come to Main; applets stay.
   public func move(_ pages: [BrowserTab], into folder: PageFolder, divider: PageDivider? = nil) {
     guard let workspace = folder.workspace else { return }
+    bringOver(pages, to: workspace)
     let roots = rootsToMove(pages, in: workspace)
     guard !roots.isEmpty else { return }
     let moving = Set(roots.map(ObjectIdentifier.init))
@@ -194,6 +196,28 @@ extension BrowserActions {
     place(roots, at: gap, in: workspace)
     for root in roots { root.setMembership(membership) }
     FolderLayout.normalize(workspace)
+  }
+
+  /// Pages from another workspace, moved into `workspace` first (Move to Folder ▸ a folder in another workspace).
+  /// Not across the private browsing boundary (`moveTab` skips those).
+  func bringOver(_ pages: [BrowserTab], to workspace: Workspace) {
+    let foreign = pages.filter { $0.workspace != nil && $0.workspace !== workspace }
+    guard !foreign.isEmpty else { return }
+    let roots = groupedRoots(foreign).filter { canMove($0, to: workspace) }
+    guard !roots.isEmpty else { return }
+    // Undo puts them back in the folders they were in too (`moveTab`'s brings them back to their workspace only): under
+    // the moves, chained to them, so it runs once they're back, for the ones that went back.
+    let before = roots.map { ($0, $0.membership) }
+    fx.registerUndo(title: "Page moved", stack: false, undo: {
+      for (root, membership) in before where root.workspace !== workspace { root.setMembership(membership) }
+    }, cleanup: nil)
+    for root in roots { moveTab(root, to: workspace, stackUndo: true) }
+  }
+
+  /// "Copy All Links": the links of the folder's pages (or `divider`'s), subpages too, top to bottom, without New Pages.
+  public func links(in folder: PageFolder, divider: PageDivider? = nil) -> [URL] {
+    let pages = divider.map(FolderLayout.pages(under:)) ?? FolderLayout.pages(in: folder)
+    return pages.filter { !$0.isNewPage }.compactMap(\.url)
   }
 
   /// Takes the pages out of their folders: right under the folder of the first, in the order they show.
@@ -240,7 +264,9 @@ extension BrowserActions {
   /// starts its rename.
   @discardableResult
   public func moveAsDivider(_ pages: [BrowserTab], into folder: PageFolder) -> PageDivider? {
-    guard let workspace = folder.workspace, !rootsToMove(pages, in: workspace).isEmpty else { return nil }
+    guard let workspace = folder.workspace else { return nil }
+    bringOver(pages, to: workspace)
+    guard !rootsToMove(pages, in: workspace).isEmpty else { return nil }
     let divider = createDivider(in: folder)
     move(pages, into: folder, divider: divider)
     workspace.liveState.selection = []

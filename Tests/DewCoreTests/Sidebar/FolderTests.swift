@@ -1287,4 +1287,85 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(effects.confirmations.count, asked, "only locked pages: nothing to ask about")
     _ = a1
   }
+
+  // MARK: Folder actions (Copy All Links, Paste Link into Folder, Move to a folder anywhere)
+
+  func testCopyAllLinksListsTheFoldersPagesAndSubpagesInOrderWithoutNewPages() {
+    let a = tab("a"); let b = tab("b"); _ = tab("b1", parent: b); _ = tab("out")
+    let fresh = Fixture.tab(BrowserTab.newPageURL.absoluteString, title: "New Page", in: ws)
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f); put(b, in: f, 0); put(fresh, in: f)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(actions.links(in: f).map(\.absoluteString), ["https://a.com", "https://b.com", "https://b1.com"])
+    XCTAssertEqual(actions.links(in: f, divider: f.dividers[0]).map(\.absoluteString), ["https://b.com", "https://b1.com"], "a divider: only its pages")
+  }
+
+  func testPastingALinkIntoAFolderAddsThatPageAtItsEndShownAndOpensTheFolder() throws {
+    let a = tab("a"); _ = tab("b")
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f)
+    f.isCollapsed = true
+    let page = try XCTUnwrap(actions.newPage(in: f, url: URL(string: "https://pasted.com")!))
+    XCTAssertEqual(page.url?.absoluteString, "https://pasted.com")
+    XCTAssertTrue(FolderLayout.folder(of: page) === f)
+    XCTAssertTrue(FolderLayout.rootPages(in: f).last === page, "at its end")
+    XCTAssertTrue(FolderLayout.pages(under: f.dividers[0]).isEmpty, "loose, not in the divider")
+    XCTAssertFalse(f.isCollapsed)
+    XCTAssertTrue(ws.primaryTab === page, "shown")
+    let underDivider = try XCTUnwrap(actions.newPage(in: f, divider: f.dividers[0], url: URL(string: "https://two.com")!))
+    XCTAssertTrue(FolderLayout.pages(under: f.dividers[0]) == [underDivider])
+  }
+
+  func testMovingPagesToAFolderInAnotherWorkspaceBringsThemOverWithTheirSubpages() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); _ = tab("b")
+    let other = Fixture.workspace("Other", in: library)
+    let x = Fixture.tab("https://x.com", title: "x", in: other)
+    let g = PageFolder(name: "G")
+    other.insertFolder(g)
+    x.setMembership(FolderMembership(folderID: g.id))
+    actions.move([a], into: g)
+    XCTAssertTrue(a.workspace === other && a1.workspace === other)
+    XCTAssertEqual(FolderLayout.pages(in: g).map { $0.title ?? "" }, ["x", "a", "a1"])
+    XCTAssertEqual(order, ["b"])
+  }
+
+  func testUndoingAMoveToAnotherWorkspacesFolderPutsThePageBackInItsOwnFolder() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); _ = tab("b")
+    let f = folder("F", dividers: ["D"])
+    put(a, in: f, 0)
+    FolderLayout.normalize(ws)
+    let other = Fixture.workspace("Other", in: library)
+    let g = PageFolder(name: "G")
+    other.insertFolder(g)
+    actions.move([a], into: g)
+    XCTAssertTrue(FolderLayout.folder(of: a) === g)
+    // One undo, as `UndoStack` runs it: the top entry, then down its chain.
+    var entries = effects.undoStack
+    while let entry = entries.popLast() {
+      entry.undo()
+      if !entry.stack { break }
+    }
+    XCTAssertTrue(a.workspace === ws && a1.workspace === ws)
+    XCTAssertTrue(FolderLayout.folder(of: a) === f && FolderLayout.divider(of: a) === f.dividers[0], "back under its divider")
+    XCTAssertTrue(FolderLayout.folder(of: a1) === f)
+  }
+
+  func testMovingPagesAsANewDividerIntoAnotherWorkspacesFolder() throws {
+    let a = tab("a")
+    let other = Fixture.workspace("Other", in: library)
+    let g = PageFolder(name: "G")
+    other.insertFolder(g)
+    let divider = try XCTUnwrap(actions.moveAsDivider([a], into: g))
+    XCTAssertTrue(a.workspace === other)
+    XCTAssertEqual(FolderLayout.pages(under: divider), [a])
+  }
+
+  func testAPastedLinkIsOneWebAddress() {
+    XCTAssertEqual(SearchNavigation.link(fromPasted: "  example.com/a\n")?.absoluteString, "https://example.com/a")
+    XCTAssertEqual(SearchNavigation.link(fromPasted: "http://x.org")?.absoluteString, "http://x.org")
+    XCTAssertNil(SearchNavigation.link(fromPasted: "hello world"))
+    XCTAssertNil(SearchNavigation.link(fromPasted: "two links.com three.com"))
+    XCTAssertNil(SearchNavigation.link(fromPasted: "mailto:me@x.com"))
+    XCTAssertNil(SearchNavigation.link(fromPasted: ""))
+  }
 }

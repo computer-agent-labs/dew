@@ -394,6 +394,10 @@ public final class LazySearchModel {
       ctx.openInMiniWindow(tabID: id)
       finish()
 
+    case .folder(let id):
+      ctx.openFolder(id)
+      finish()
+
     case .goTo(let string):
       open(string, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
       finish()

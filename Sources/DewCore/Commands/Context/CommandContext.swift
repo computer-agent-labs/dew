@@ -16,6 +16,8 @@ public protocol CommandContext: AnyObject {
   var workspaces: [WorkspaceSummary] { get }
   /// Archived workspaces, newest archive first.
   var archivedWorkspaces: [WorkspaceSummary] { get }
+  /// The sidebar folders of the open workspaces, in sidebar order.
+  var folders: [FolderSummary] { get }
   var currentWorkspaceID: UUID? { get }
   /// Open tabs of all workspaces, in workspace order then tree order (excludes recently closed tabs).
   var tabs: [TabSummary] { get }
@@ -121,6 +123,8 @@ public protocol CommandContext: AnyObject {
   @discardableResult func createPrivateWorkspace() -> UUID?
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute)
   func goToWorkspace(_ workspaceID: UUID)
+  /// Shows the folder: its workspace, the folder open, in view.
+  func openFolder(_ folderID: UUID)
   func goToNextWorkspace()
   func goToPreviousWorkspace()
   func goToLastAccessedWorkspace()
@@ -350,6 +354,11 @@ public extension CommandContext {
 
 public extension CommandContext {
   func dismissToast(id: String) {}
+}
+
+public extension CommandContext {
+  var folders: [FolderSummary] { [] }
+  func openFolder(_ folderID: UUID) {}
 }
 
 public extension CommandContext {

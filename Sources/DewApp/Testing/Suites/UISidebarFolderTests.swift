@@ -386,6 +386,140 @@ extension UISuites {
                    "on screen \(real), whole \(whole)")
       }
     }
+
+    // Folder peek: rest on a closed folder for half a second.
+    s.test("folders: resting on a closed folder peeks into it; typing picks the first match, Return shows it under the still-closed folder; Esc and leaving close it",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Folder peek", tree: [("a", []), ("b", []), ("c", []), ("d", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      guard case .folder(let folder)? = app.actions.group(Array(pages[1...])) else { try ctx.fail("a folder") }
+      folder.name = "Reading"
+      folder.isCollapsed = true
+      try await ctx.clickRow(d, w, t["a"])
+      try await ctx.waitUntil("the closed folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+      @MainActor func peekWindow() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+      }
+      @MainActor func hoverFolder() async throws {
+        let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
+        await E2EInput.hover(to: NSPoint(x: row.minX + row.width * 0.4, y: row.midY), in: w)
+      }
+
+      // 1. Resting on it: nothing at first, the peek after about half a second, beside the row.
+      try await hoverFolder()
+      await ctx.sleep(0.25)
+      ctx.expect(app.sidebar.peekItemID == nil, "not at once")
+      try await ctx.waitUntil("the peek", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
+      let peek = try ctx.unwrap(peekWindow(), "the peek's window")
+      ctx.expect(peek.frame.minX >= w.frame.minX + (E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w)?.maxX ?? 0) - 4,
+                 "beside the row", "peek \(peek.frame), window \(w.frame)")
+      await ctx.sleep(0.3)
+      ctx.capture(peek, "folder-peek")
+
+      // 2. Typing the last page's name: the first match picked; Return shows it, the folder stays closed with it in view.
+      let target = pages[3]
+      let name = FolderPeekView.title(of: target)
+      try await ctx.waitUntil("its field has the keys", timeout: 3) { peek.firstResponder is NSTextView }
+      await E2EInput.type(name, in: peek)
+      try await ctx.waitUntil("typed", timeout: 3) { app.sidebar.peekEngaged }
+      await E2EInput.press(.returnKey, in: peek)
+      try await ctx.waitUntil("the page shown", timeout: 3) { workspace.primaryTab === target }
+      try await ctx.waitUntil("the peek closed", timeout: 2) { app.sidebar.peekItemID == nil && peekWindow() == nil }
+      ctx.expect(folder.isCollapsed, "the folder stays closed")
+      try await ctx.waitUntil("the page in view under it", timeout: 2) { d.e2eSidebarRowFrame(tabID: target.id.uuidString) != nil }
+      ctx.expect(d.e2eSidebarRowFrame(tabID: t["b"]) == nil, "the others stay in")
+
+      // 3. Esc closes it.
+      try await ctx.clickRow(d, w, t["a"])
+      try await hoverFolder()
+      try await ctx.waitUntil("the peek again", timeout: 3) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
+      await ctx.sleep(0.3)
+      await E2EInput.press(.escape, in: try ctx.unwrap(peekWindow(), "the peek"))
+      try await ctx.waitUntil("Esc closes it", timeout: 2) { app.sidebar.peekItemID == nil }
+
+      // 4. Leaving the row (not into the peek) closes it.
+      try await ctx.clickRow(d, w, t["a"])
+      try await hoverFolder()
+      try await ctx.waitUntil("the peek once more", timeout: 3) { app.sidebar.peekItemID == folder.id }
+      let aRow = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "row a")
+      await E2EInput.hover(to: NSPoint(x: aRow.midX, y: aRow.midY), in: w)
+      try await ctx.waitUntil("leaving closes it", timeout: 2) { app.sidebar.peekItemID == nil }
+
+      // 5. An open folder never peeks.
+      folder.isCollapsed = false
+      try await hoverFolder()
+      await ctx.sleep(0.9)
+      ctx.expect(app.sidebar.peekItemID == nil && peekWindow() == nil, "no peek on an open folder")
+    }
+
+    // Folder actions: Copy All Links, Paste Link into Folder; Lazy Search opens a folder.
+    s.test("folders: its menu copies all its links and pastes a link into it; Lazy Search finds it by name and opens it",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(app.commandSystem, "command system")
+      let t = try await ctx.workspace(d, "Folder links", tree: [("a", []), ("b", ["b1"]), ("c", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      guard case .folder(let folder)? = app.actions.group([pages[1], pages[3]]) else { try ctx.fail("a folder") }
+      let name = "Links \(Int.random(in: 1000...9999))"
+      folder.name = name
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+      // The Mac's clipboard is the user's too: put back what was there.
+      let saved = NSPasteboard.general.pasteboardItems?.map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } } ?? []
+      defer {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(saved.map { formats in
+          let item = NSPasteboardItem()
+          for (type, data) in formats { item.setData(data, forType: type) }
+          return item
+        })
+      }
+
+      // 1. The folder's menu has both, in its first and second groups.
+      let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
+      let menu = try ctx.unwrap(Self.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the folder's menu")
+      let titles = menu.items.map(\.title)
+      ctx.expect(titles.contains("Paste Link into Folder") && titles.contains("Copy All Links"), "both in its menu", "\(titles)")
+
+      // 2. Copy All Links: its pages' links, subpage too, one per line.
+      menu.performActionForItem(at: try ctx.unwrap(menu.items.firstIndex { $0.title == "Copy All Links" }, "Copy All Links"))
+      let expected = [pages[1], pages[2], pages[3]].compactMap { $0.url?.absoluteString }.joined(separator: "\n")
+      try await ctx.waitUntil("its links copied", timeout: 2) { NSPasteboard.general.string(forType: .string) == expected }
+
+      // 3. Paste Link into Folder: the copied address as a page at its end, shown.
+      let url = try ctx.fixture("/tab", ["n": "pasted-\(UUID().uuidString.prefix(6))"])
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(url.absoluteString, forType: .string)
+      let again = try ctx.unwrap(Self.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the folder's menu again")
+      again.performActionForItem(at: try ctx.unwrap(again.items.firstIndex { $0.title == "Paste Link into Folder" }, "Paste Link into Folder"))
+      try await ctx.waitUntil("the pasted page in the folder", timeout: 3) {
+        workspace.tabs.first { $0.url == url }.map { FolderLayout.folder(of: $0) === folder && workspace.primaryTab === $0 } ?? false
+      }
+      ctx.expect(FolderLayout.rootPages(in: folder).last?.url == url, "at its end")
+
+      // 4. Lazy Search: its name offers it under Folders; Return opens it, closed before.
+      folder.isCollapsed = true
+      try await ctx.clickRow(d, w, t["a"])
+      let key = try ctx.unwrap(commands.env.shortcuts.shortcuts(for: .lazySearch).first, "Lazy Search's key")
+      w.makeFirstResponder(nil)
+      await LagInput.press(key, in: w)
+      try await ctx.waitUntil("Lazy Search open", timeout: 3) { commands.currentLazySearchModel != nil }
+      try await ctx.waitUntil("its field has the keys", timeout: 3) { NSApp.keyWindow?.firstResponder is NSTextView }
+      await E2EInput.type(name, in: w)
+      try await ctx.waitUntil("the folder offered", timeout: 3) {
+        commands.currentLazySearchModel?.sections.first { $0.title == "Folders" }?.options.first?.title == name
+      }
+      let model = try ctx.unwrap(commands.currentLazySearchModel, "Lazy Search")
+      let option = try ctx.unwrap(model.sections.first { $0.title == "Folders" }?.options.first, "the folder's row")
+      model.perform(option)
+      try await ctx.waitUntil("the folder open", timeout: 3) { !folder.isCollapsed && commands.currentLazySearchModel == nil }
+      try await ctx.waitUntil("its pages in view", timeout: 3) { d.e2eSidebarRowFrame(tabID: t["c"]) != nil }
+    }
+
   }
 
   /// The size (points) of the bounds of the pixels in `area` (top-left window points) that differ from `background`.

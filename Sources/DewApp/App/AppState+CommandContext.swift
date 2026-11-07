@@ -17,6 +17,25 @@ extension AppState: CommandContext {
 
   var currentWorkspaceID: UUID? { currentWorkspace?.id }
 
+  /// The folders of the visible workspaces, as they show; laid out only for workspaces that have any.
+  var folders: [FolderSummary] {
+    library.visibleWorkspaces.filter { !$0.folders.isEmpty }.flatMap { ws in
+      FolderLayout.entries(of: ws).compactMap { entry in
+        entry.folder.map { FolderSummary(id: $0.id, name: $0.displayName, icon: $0.icon, workspaceID: ws.id, pageCount: entry.families.count) }
+      }
+    }
+  }
+
+  /// Lazy Search's "Folders" row: its workspace, the folder open, scrolled into view.
+  func openFolder(_ folderID: UUID) {
+    guard let ws = library.workspaces.first(where: { $0.folder(withID: folderID) != nil }),
+          let folder = ws.folder(withID: folderID) else { return }
+    if currentWorkspace !== ws { actions.goToWorkspace(ws) }
+    folder.isCollapsed = false
+    refreshDisplayedTabs(immediately: true)
+    DispatchQueue.main.async { [weak self] in self?.dragController.tabList?.scrollToFolder(folderID, animated: true) }
+  }
+
   /// Tabs of the open workspaces, then of archived ones (the Archived Workspaces modal reads them through
   /// `tabs(inWorkspace:)`; Lazy Search only offers tabs of visible workspaces).
   var tabs: [TabSummary] {

@@ -43,6 +43,8 @@ public struct LazySearchSnapshot: Sendable {
   /// Every workspace (hidden ones included, for "already open in …").
   public var workspaces: [WorkspaceSummary]
   public var currentWorkspaceID: UUID?
+  /// The sidebar folders of the shown workspaces.
+  public var folders: [FolderSummary] = []
   /// Open tabs of every workspace (pending-deletion ones included).
   public var tabs: [TabSummary]
   /// Recently closed ("limbo") tabs.
@@ -189,6 +191,8 @@ public struct LazySearchSnapshot: Sendable {
       walkthroughOnPagesStep: ctx.chrome.walkthroughOnPagesStep,
       now: now, historyTokens: cache.table, domains: cache.rankedDomains(history, now: now), precomputed: precomputed)
     cache.tabTokens = snapshot.tabTokens
+    let shownIDs = Set(snapshot.workspaces.map(\.id))
+    snapshot.folders = ctx.folders.filter { shownIDs.contains($0.workspaceID) }
     snapshot.lookItUpOn = env.backend?.ai.isOn(.lookItUp) ?? true
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
     snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)

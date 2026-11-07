@@ -220,6 +220,8 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) { record("startEditingWorkspace(\(attribute))") }
   public func goToWorkspace(_ workspaceID: UUID) { currentWorkspaceID = workspaceID; record("goToWorkspace(\(workspaceID))") }
+  public var folders: [FolderSummary] = []
+  public func openFolder(_ folderID: UUID) { record("openFolder(\(folderID))") }
   /// Tweaks (tests): the library user commands come from.
   public var tweakLibrary: BrowserLibrary?
   public var shelfLibrary: BrowserLibrary?

@@ -139,6 +139,20 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   }
 }
 
+/// A sidebar folder, for Lazy Search ("Open [folder]").
+public struct FolderSummary: Identifiable, Hashable, Sendable {
+  public var id: UUID
+  public var name: String
+  /// An emoji or an SF Symbol name; nil: the folder symbol.
+  public var icon: String?
+  public var workspaceID: UUID
+  /// Its pages (not subpages).
+  public var pageCount: Int
+  public init(id: UUID, name: String, icon: String?, workspaceID: UUID, pageCount: Int) {
+    self.id = id; self.name = name; self.icon = icon; self.workspaceID = workspaceID; self.pageCount = pageCount
+  }
+}
+
 /// A history item (one per URL) with its accumulated visit score.
 public struct HistoryEntry: Identifiable, Hashable, Sendable {
   public var id: UUID
