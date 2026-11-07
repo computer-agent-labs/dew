@@ -66,6 +66,9 @@ struct LazySearchView: View {
     // Private browsing: icons only from this Mac (nothing typed or listed reaches a server).
     .environment(\.commandImagesOffline, model.isPrivate)
     .background(PanelGlass(rimInset: 1))
+    // Rows scrolled past the bottom drew under the rounded border: the keycaps of the row after the last visible one
+    // showed below the panel (dogfood, 2026-11-06).
+    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
     .onChange(of: model.env.keyboard.modifierLockGestureCount) { _, _ in
       model.applyLockGesture(model.env.keyboard.lastLockGestureModifiers)
