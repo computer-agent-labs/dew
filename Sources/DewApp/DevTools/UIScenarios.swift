@@ -183,7 +183,7 @@ enum UIScenarios {
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
-      peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, renamemodal, listmodal, lockedurl,
+      peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
@@ -740,6 +740,18 @@ enum UIScenarios {
           flow.profile = flow.profiles.first
         }
         flow.showOptions = true
+      case .importempty:
+        // Import from Safari with no kind picked (an empty home, so nothing real is read or asked for): Start is
+        // disabled, in the shared button styles' disabled look.
+        guard let importer = app.commandSystem?.importer else { break }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-import-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        UIScenarios.importLocatorBefore = importer.locator
+        UIScenarios.importHome = home
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.presentImport(browser: .safari)
+        for _ in 0..<100 where importer.currentFlow?.scanning == true { try? await Task.sleep(for: .milliseconds(100)) }
+        importer.currentFlow?.selectedTypes = []
       case .renamemodal:
         if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
       case .floatingopen, .floatingopendark:
@@ -1137,7 +1149,7 @@ enum UIScenarios {
         app.layout.showLeftPanel = true
       case .sitesettings, .importsheet, .renamemodal:
         app.commandSystem?.env.modals.dismiss()
-      case .importoptions, .importoptionsdark, .importoptionschrome:
+      case .importoptions, .importoptionsdark, .importoptionschrome, .importempty:
         guard let importer = app.commandSystem?.importer else { break }
         importer.currentFlow?.showOptions = false
         importer.dismiss()
