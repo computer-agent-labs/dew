@@ -256,7 +256,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidResize(_ notification: Notification) {
     guard let window else { return }
     app.windowWidth = window.frame.width
-    app.layout.updateWindowWidth(window.frame.width)
+    // Not the sign-in card's frame (940 pt): it isn't a small window the person chose. Taken for one, it hid the sidebar
+    // and saved it hidden, so the window the person signed in to had no sidebar.
+    if signInCard == nil { app.layout.updateWindowWidth(window.frame.width) }
     fitRightPanelToWindow()
     saveFrame()
   }
