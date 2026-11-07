@@ -152,7 +152,12 @@ extension AppState: CommandContext {
 
   func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool) {
     guard let tab = findTab(tabID) else { return }
-    actions.duplicateTab(tab, belowTab: inSide == tab.displayInSideView ? tab : nil, switchToTab: switchToTab, openInSide: inSide)
+    // An applet is in no workspace: its copy is a page in the one in front, so Duplicate still makes one.
+    if tab.isApplet {
+      actions.duplicateTab(tab, in: currentWorkspace, switchToTab: switchToTab, openInSide: inSide)
+    } else {
+      actions.duplicateTab(tab, belowTab: inSide == tab.displayInSideView ? tab : nil, switchToTab: switchToTab, openInSide: inSide)
+    }
   }
 
   func duplicateTabHere(_ tabID: UUID, inSide: Bool) {
