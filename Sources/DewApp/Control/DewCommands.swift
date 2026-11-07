@@ -638,7 +638,7 @@ extension DewCommands {
     let open = app.allWindows
     lines.append("windows     \(open.count)")
     let workspace = app.currentWorkspace
-    lines.append("workspace   " + (workspace.map { "\($0.displayTitle) (\(Self.shortID($0.id)), \($0.tabs.count) pages)" } ?? "none"))
+    lines.append("workspace   " + (workspace.map { "\($0.displayTitle) (\(Self.shortID($0.id)), \($0.tabs.count) \("page".pluralize(count: $0.tabs.count)))" } ?? "none"))
     let active = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab)
     lines.append("page        " + (active.map { $0.isFreshNewPage ? "New Page" : "\(Self.clip($0.overriddenTitle ?? $0.title)) — \($0.url?.absoluteString ?? "")" } ?? "none"))
     if let side = app.secondaryTabID.flatMap(app.tab) {
@@ -735,7 +735,8 @@ extension DewCommands {
         if w.id == app.currentWorkspaceID { flags.append("current") }
         if w.isPrivate { flags.append("private") }
         if w.isSpecial { flags.append("special") }
-        rows.append(["\(i + 1)", Self.shortID(w.id), "\(w.icon) \(w.title)", "\(w.tabCount) pages", flags.joined(separator: ",")])
+        if w.isQuick { flags.append("quick") }
+        rows.append(["\(i + 1)", Self.shortID(w.id), "\(w.icon) \(w.title)", "\(w.tabCount) \("page".pluralize(count: w.tabCount))", flags.joined(separator: ",")])
         data.append(["number": i + 1, "id": w.id.uuidString, "title": w.title, "icon": w.icon, "pages": w.tabCount, "flags": flags])
       }
       return Output(Self.table(rows), data: data)
