@@ -560,6 +560,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   func windowDidBecomeKey(_ notification: Notification) {
     state.isKey = true
     // Its page is the one extensions act on now (Chrome's active tab and current window: `AppState.activateFocusedPage`).
+    // Not as the app quits, when it is key only because the browser window left the screen before it.
+    guard app.services.windows?.quitting != true else { return }
     if let tab, app.runtime.browser(for: tab) != nil { app.runtime.activate(tab, notesAccess: false) }
   }
   func windowDidResignKey(_ notification: Notification) {

@@ -171,7 +171,9 @@ run_app() {
     const eventReason = fs.existsSync(out + "/quit-event-sent") ? fs.readFileSync(out + "/quit-event-sent", "utf8").trim() : null;
     // The close light of the last browser window instead (quit-close-light): it closes everything and AppKit quits.
     const closeLight = fs.existsSync(out + "/quit-close-light-sent");
-    const quitSuite = closeLight ? "quit-close-light" : eventReason === null ? "quit-clean" : eventReason === "none" ? "quit-event" : "quit-logout";
+    const namedSuite = fs.existsSync(out + "/quit-suite") ? fs.readFileSync(out + "/quit-suite", "utf8").trim() : "";
+    const quitSuite = namedSuite.startsWith("quit-") ? namedSuite
+      : closeLight ? "quit-close-light" : eventReason === null ? "quit-clean" : eventReason === "none" ? "quit-event" : "quit-logout";
     const quitWhat = closeLight ? "the close light" : eventReason === null ? "⌘Q" : "the quit Apple event";
     if (eventReason !== null) {
       let reply = null;
@@ -206,6 +208,18 @@ run_app() {
         startedAt: new Date().toISOString(), durationMs: hidden ? hidden.ms : 0,
         assertions: [{description: "no visible window and the app hidden", passed: gone, detail: hidden ? JSON.stringify(hidden) : null, atMs: 0}],
         steps: [], metrics: hidden ? [{name: "quit.hidden_ms", unit: "ms", value: hidden.ms}] : [], artifacts: [], log: [], tags: ["external"]});
+      // A window becoming key as the others leave the screen must not become the active one: the session saves the
+      // current workspace once more as the app terminates, and the next launch opens its first window on it.
+      let kept = null;
+      try { kept = JSON.parse(fs.readFileSync(out + "/quit-kept.json", "utf8")); } catch {}
+      const same = kept !== null && kept.workspaceKept === true && kept.activeKept === true;
+      tests.push({suite: quitSuite, name: `the active window and current workspace stay as they were when ${quitWhat} started the quit`,
+        status: same ? "passed" : "failed",
+        reason: same ? null : (kept ? `workspace kept ${kept.workspaceKept}, active window kept ${kept.activeKept}` : "no quit-kept.json"),
+        startedAt: new Date().toISOString(), durationMs: 0,
+        assertions: [{description: "same active window and current workspace at termination", passed: same, detail: kept ? JSON.stringify(kept) : null, atMs: 0}],
+        steps: [], metrics: kept ? [{name: "quit.key_changes_while_quitting", unit: "count", value: kept.keyChanges}] : [],
+        artifacts: [], log: [], tags: ["external"]});
     } else if (Number(crashCount)) {
       tests.push({suite: "process", name: "no crash report for the app process (incl. teardown after the run)", status: "failed",
         reason: `crash report(s): ${crashNames}`, startedAt: new Date().toISOString(), durationMs: 0,

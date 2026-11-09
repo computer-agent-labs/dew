@@ -1619,6 +1619,32 @@ final class QuitSuites: E2ESuiteProvider {
         ctx.expect(ctx.runner.appDelegate?.services?.windows.open.filter { !$0.isClosed }.count == 1, "one browser window: its close light is the last one's")
         ctx.runner.requestRealQuit(.closeLight)
       }
+    },
+    E2ESuite("quit-two-windows", explicitOnly: true) { s in
+      s.summary = "Two browser windows on two workspaces, the first in front, then the real ⌘Q (double tap). As the quit starts the windows leave the screen one by one: the script asserts the one behind didn't become the active window, so the current workspace the session saves last (the next launch's first window) is the one at the quit, plus the quit-clean checks."
+      s.test("two windows on two workspaces, the first in front, then ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let windows = try ctx.unwrap(first.services.windows, "windows")
+        let a = try await ctx.workspace(d, "Quit A", tree: [("a", [])], urls: [try ctx.fixture("/tab", ["n": "1"])])
+        let b = try await ctx.workspace(d, "Quit B", tree: [("b", [])], urls: [try ctx.fixture("/tab", ["n": "2"])])
+        let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+        await d.e2eSelectWorkspace(id: b.ws)
+        _ = try await ctx.readyBrowser(d, w, b["b"])
+        await d.e2eSelectWorkspace(id: a.ws)
+        _ = try await ctx.readyBrowser(d, w, a["a"])
+        let second = windows.openWindow(showing: workspaceB, frame: NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640),
+                                        makeKey: false)
+        let w2 = try ctx.unwrap(second.window, "second window")
+        ctx.env.registerOwnWindow(w2)
+        try await ctx.waitUntil("B's page shows in the second window", timeout: 10) { d.e2eBrowser(tabID: b["b"])?.view.window === w2 }
+        try await ctx.env.ensureForeground(w)
+        try await ctx.waitUntil("the first window is key and the active one", timeout: 4) { w.isKeyWindow && windows.active === first }
+        ctx.expect(first.library.currentWorkspace?.id.uuidString == a.ws, "the current workspace is A, the first window's")
+        let order = NSApp.windows.filter(\.isVisible).map { $0 === w ? "first" : $0 === w2 ? "second" : "other" }
+        ctx.log("visible windows in NSApp.windows order before the quit: \(order.joined(separator: ", "))")
+        ctx.runner.requestRealQuit()
+      }
     }]
   }
 

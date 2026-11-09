@@ -391,6 +391,8 @@ final class E2ERunner {
   private func quitForReal(code: Int32) async {
     let epochMs = Int(Date().timeIntervalSince1970 * 1000)
     try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("quit-requested"), atomically: true, encoding: .utf8)
+    // Which quit suite: the script names its checks after it.
+    try? "\(spec)\n".write(to: outputDirectory.appendingPathComponent("quit-suite"), atomically: true, encoding: .utf8)
     Thread.detachNewThread { Thread.sleep(forTimeInterval: 60); _exit(98) }   // never hang the caller forever
     if case .appleEvent(let reason) = realQuit { return sendQuitAppleEvent(reason: reason) }
     if case .closeLight = realQuit {

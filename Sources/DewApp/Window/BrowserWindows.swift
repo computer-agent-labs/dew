@@ -31,7 +31,10 @@ final class BrowserWindows {
   /// Set while `activate` gives the library the active window's workspace and applet (not a switch to follow).
   private var applyingActiveWindow = false
   /// The app is quitting (`prepareForQuit`): windows closing now keep the saved windows and their workspaces as they are.
-  private var quitting = false
+  private(set) var quitting = false
+  /// Windows that became key while the app was quitting and didn't become the active one (`activate`); E2E's quit specs
+  /// read it.
+  private(set) var keyChangesWhileQuitting = 0
   /// The saved windows wait for sign-in or onboarding to finish (`restoreSavedWindows`); they aren't overwritten meanwhile.
   private var restorePending = false
   /// What every window gets once built (key handling, drags, edge reveal…): set by `AppDelegate`.
@@ -188,6 +191,13 @@ final class BrowserWindows {
   /// is left behind in the window before), the command system acts on it, and what hung from the previous one closes.
   func activate(_ app: AppState) {
     guard active !== app, !app.isClosed, entries.contains(where: { $0.app === app }) else { return }
+    // Quitting, the windows leave the screen one by one (`AppDelegate.leaveScreenForQuit`) and AppKit makes the next one
+    // key: it doesn't become the active one, or its workspace would be the current one the session saves last (the next
+    // launch's first window), its pages refreshed and the extensions told just before the engine goes.
+    if quitting {
+      keyChangesWhileQuitting += 1
+      return
+    }
     let previous = active
     if let previous, !previous.isClosed { leaveActiveWindow(previous) }
     previous?.isActiveWindow = false

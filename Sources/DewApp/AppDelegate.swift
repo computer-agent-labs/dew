@@ -632,6 +632,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // An engine shutdown that overruns: macOS's held quit is still answered (no error) before the watchdog exits.
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitDeadline - 1) { PowerOffQuit.answerHeld() }
     let engine = self.engine
+    if let output = options.e2eOutput {
+      quitKept = QuitKept(marker: output.appendingPathComponent("quit-kept.json"),
+                          workspace: appState?.library.currentWorkspace?.id, active: services?.windows.active)
+    }
     // Before the watchdog, with time left to quit.
     let quitStarted = CACurrentMediaTime()
     let restoreDeadline = quitStarted + Self.quitDeadline - 2
@@ -682,6 +686,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// E2E runs: rewrites `quit-hidden.json` once the quit's hide has taken effect.
   private static var quitHideObserver: (any NSObjectProtocol)?
+  /// E2E runs: the active window and current workspace as the quit began, compared as the app terminates (the session's
+  /// last flush saves the current workspace then) in `quit-kept.json`.
+  private struct QuitKept {
+    let marker: URL
+    let workspace: UUID?
+    weak var active: AppState?
+  }
+  private var quitKept: QuitKept?
   static let quitDeadline: TimeInterval = 10
   static let quitLog = Logger(subsystem: "com.dewbrowser.macos", category: "quit")
   private var engineShutDown = false
@@ -743,6 +755,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     services?.commandLine?.stop()
     AppExtras.core?.terminating(services)
     appState?.shutdown()
+    if let kept = quitKept, let windows = services?.windows {
+      let workspaceKept = appState?.library.currentWorkspace?.id == kept.workspace
+      let activeKept = windows.active === kept.active
+      try? #"{"workspaceKept": \#(workspaceKept), "activeKept": \#(activeKept), "keyChanges": \#(windows.keyChangesWhileQuitting), "windows": \#(windows.open.count)}"#
+        .write(to: kept.marker, atomically: true, encoding: .utf8)
+    }
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !isSwitchingAccountData }
