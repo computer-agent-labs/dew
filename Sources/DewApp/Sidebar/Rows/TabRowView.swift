@@ -30,6 +30,8 @@ struct TabRowView: View {
   @State private var renameText = ""
   /// The rename field holds Dew Agent's suggestion (the Dew Agent mark replaces the highlighter).
   @State private var renameWithDew = false
+  /// Dew Agent's suggestion as it came: left as it is, a click away doesn't save it.
+  @State private var dewAgentSuggestion = ""
   /// The mouse is down on the row. Its own gesture, as the button never reports a press: the drag gesture on its label
   /// takes the mouse down.
   @GestureState private var mouseDown = false
@@ -147,6 +149,7 @@ struct TabRowView: View {
       AppExtras.sidebar?.suggestTitle(for: tab, app: app) { suggestion in
         guard isRenaming, renameText.isEmpty else { return }
         renameText = suggestion
+        dewAgentSuggestion = suggestion
         renameWithDew = true
       }
     }
@@ -204,7 +207,7 @@ struct TabRowView: View {
             if isRenaming {
               SidebarTextField(placeholder: tab.renamePlaceholder, text: $renameText,
                                font: .systemFont(ofSize: 13), accent: NSColor(palette.accent),
-                               onSubmit: commitRename, onCancel: cancelRename, onResign: { app.sidebar.renamingTabID = nil })
+                               onSubmit: commitRename, onCancel: cancelRename, onResign: resignRename, endsOnClickAway: true)
                 .frame(height: 16)
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
@@ -434,6 +437,16 @@ struct TabRowView: View {
 
   private func cancelRename() {
     renameText = tab.overriddenTitle ?? ""
+    app.sidebar.renamingTabID = nil
+  }
+
+  /// Clicking away keeps what was typed, as Return does (like Arc); Esc has already ended it. Dew Agent's
+  /// suggestion left untouched isn't saved: only Return takes it (typed onto, it's the user's).
+  private func resignRename() {
+    guard isRenaming else { return }
+    if !renameWithDew || renameText != dewAgentSuggestion {
+      app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+    }
     app.sidebar.renamingTabID = nil
   }
 }

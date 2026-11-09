@@ -367,6 +367,50 @@ extension UISuites {
       ctx.checkTree(d, "after a page came back from the split screen")
     }
 
+    // Renaming a folder or a divider, a click elsewhere keeps what was typed; Esc still
+    // puts the old name back.
+    s.test("folders: a click away keeps a folder's or divider's new name; Esc keeps the old one", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Folder rename", tree: [("a", []), ("b", []), ("c", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      guard case .folder(let folder)? = app.actions.group([pages[1], pages[2]]) else { try ctx.fail("a folder") }
+      folder.name = "Work"
+      let divider = try ctx.unwrap(app.actions.createDivider(with: [pages[2]], in: folder), "a divider")
+      divider.name = "Later"
+      @MainActor func renameField(in view: NSView) -> SidebarNSTextField? {
+        if let field = view as? SidebarNSTextField { return field }
+        for sub in view.subviews { if let found = renameField(in: sub) { return found } }
+        return nil
+      }
+      @MainActor func editing() -> Bool { w.contentView.flatMap(renameField)?.currentEditor() != nil }
+      @MainActor func rename(_ id: UUID, to text: String) async throws {
+        // A double-click on its name, as a person starts it (a rename set in code while the page has the keys never
+        // gets them).
+        let tag = id == folder.id ? "folderRow.\(id.uuidString)" : "dividerRow.\(id.uuidString)"
+        try await ctx.waitUntil("the row on screen", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
+        await ctx.sleep(0.3)
+        let row = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the row")
+        await E2EInput.click(at: NSPoint(x: row.minX + 85, y: row.midY), in: w, clickCount: 2)
+        try await ctx.waitUntil("the rename field has the keys", timeout: 3) { editing() }
+        await E2EInput.press("a", modifiers: .command, in: w)
+        await E2EInput.type(text, in: w)
+        await ctx.sleep(0.2)
+      }
+      for (id, name, old) in [(folder.id, "Reading list", "Work"), (divider.id, "Someday", "Later")] {
+        try await rename(id, to: name)
+        try await ctx.clickRow(d, w, t["a"])
+        try await ctx.waitUntil("a click away ends the rename", timeout: 3) { app.sidebar.renamingFolderItemID == nil }
+        let saved = id == folder.id ? folder.name : divider.name
+        ctx.expectEqual(saved, name, "a click away keeps “\(name)” (was “\(old)”)")
+        try await rename(id, to: "Not kept")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc ends the rename", timeout: 3) { app.sidebar.renamingFolderItemID == nil }
+        ctx.expectEqual(id == folder.id ? folder.name : divider.name, name, "Esc keeps “\(name)”")
+      }
+    }
+
     // Found: a folder's emoji icon (🏛) was cut flat at the top: a 16 pt emoji is bigger than the
     // 17 pt box it was laid out in. On screen its ink is as big as the same emoji's drawn with room around it.
     s.test("folders: an emoji folder icon is drawn whole, not cut at the top", requires: shell) { ctx in

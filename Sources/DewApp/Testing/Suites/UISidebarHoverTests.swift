@@ -272,6 +272,19 @@ extension UISuites {
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Escape closes rename", timeout: 2) { app.sidebar.renamingTabID == nil }
       ctx.expectEqual(tab.overriddenTitle, "Blended rename", "Escape keeps the saved title")
+
+      // A click elsewhere keeps what was typed, as Return does.
+      app.sidebar.renamingTabID = b
+      try await ctx.waitUntil("rename reopens for a click away", timeout: 3) {
+        w.contentView.flatMap(renameField)?.currentEditor() != nil
+      }
+      await E2EInput.press("a", modifiers: .command, in: w)
+      await E2EInput.type("Clicked away", in: w)
+      try await ctx.waitUntil("typing reaches the field", timeout: 2) { w.contentView.flatMap(renameField)?.stringValue == "Clicked away" }
+      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.waitUntil("a click away ends rename and keeps the name", timeout: 3) {
+        app.sidebar.renamingTabID == nil && tab.overriddenTitle == "Clicked away"
+      }
     }
   }
 }

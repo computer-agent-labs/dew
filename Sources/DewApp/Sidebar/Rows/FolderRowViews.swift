@@ -310,7 +310,7 @@ struct FolderRowView: View {
         if isRenaming {
           SidebarTextField(placeholder: PageFolder.defaultName, text: $renameText, font: .systemFont(ofSize: 13, weight: .semibold),
                            accent: NSColor(palette.accent), onSubmit: commitRename, onCancel: cancelRename,
-                           onResign: { app.sidebar.renamingFolderItemID = nil })
+                           onResign: resignRename, endsOnClickAway: true)
             .frame(height: 16)
           SaveFromTextFieldButton(showCancelButton: renameText.trimmingCharacters(in: .whitespaces) == folder.name, action: commitRename)
         } else {
@@ -377,6 +377,13 @@ struct FolderRowView: View {
 
   private func cancelRename() {
     renameText = folder.name
+    app.sidebar.renamingFolderItemID = nil
+  }
+
+  /// Clicking away keeps what was typed, as Return does (like Arc); Esc has already ended it.
+  private func resignRename() {
+    guard isRenaming else { return }
+    app.actions.renameFolder(folder, as: renameText)
     app.sidebar.renamingFolderItemID = nil
   }
 }
@@ -452,7 +459,7 @@ struct DividerRowView: View {
       if isRenaming {
         SidebarTextField(placeholder: "Divider name", text: $renameText, font: .systemFont(ofSize: 12, weight: .semibold),
                          accent: NSColor(palette.accent), onSubmit: commitRename, onCancel: cancelRename,
-                         onResign: { app.sidebar.renamingFolderItemID = nil })
+                         onResign: resignRename, endsOnClickAway: true)
           .frame(width: 120, height: 16)
       } else {
         let count = divider.isCollapsed ? FolderLayout.pages(under: divider).count : 0
@@ -522,6 +529,13 @@ struct DividerRowView: View {
 
   private func cancelRename() {
     renameText = divider.name
+    app.sidebar.renamingFolderItemID = nil
+  }
+
+  /// Clicking away keeps what was typed, as Return does (like Arc); Esc has already ended it.
+  private func resignRename() {
+    guard isRenaming else { return }
+    app.actions.renameDivider(divider, as: renameText)
     app.sidebar.renamingFolderItemID = nil
   }
 }

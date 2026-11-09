@@ -246,12 +246,16 @@ struct SidebarTextField: NSViewRepresentable {
   var onSubmit: () -> Void
   var onCancel: (() -> Void)?
   var onResign: (() -> Void)?
+  /// A rename: a click anywhere outside the field ends it (`onResign`). A click on another sidebar row doesn't take the
+  /// keys by itself, so without this the field stayed open.
+  var endsOnClickAway = false
 
   func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
   func makeNSView(context: Context) -> SidebarNSTextField {
     let field = SidebarNSTextField(fieldFont: font, autoFocus: autoFocus, accent: accent)
     field.focusOnDemand = focusOnDemand && !autoFocus
+    field.endsOnClickAway = endsOnClickAway
     field.drawsBackground = false
     field.backgroundColor = .clear
     field.isBezeled = false
@@ -323,7 +327,9 @@ final class SidebarNSTextField: NSTextField {
   private let autoFocus: Bool
   var accent: NSColor
   var focusOnDemand = false
+  var endsOnClickAway = false
   private weak var lastWindow: NSWindow?
+  private var clickAwayMonitor: Any?
 
   init(fieldFont: NSFont, autoFocus: Bool, accent: NSColor) {
     self.fieldFont = fieldFont
@@ -350,7 +356,38 @@ final class SidebarNSTextField: NSTextField {
   override func becomeFirstResponder() -> Bool {
     let result = super.becomeFirstResponder()
     configureEditor()
+    if result && endsOnClickAway { watchClicksAway() }
     return result
+  }
+
+  override func textDidEndEditing(_ notification: Notification) {
+    stopWatchingClicks()
+    super.textDidEndEditing(notification)
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil { stopWatchingClicks() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  /// While editing, a mouse-down outside the field (another row, a button, the page, another window) ends editing
+  /// first; the click itself goes on as usual.
+  private func watchClicksAway() {
+    guard clickAwayMonitor == nil else { return }
+    clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+      nonisolated(unsafe) let e = event
+      MainActor.assumeIsolated {
+        guard let self, let window = self.window, self.currentEditor() != nil else { self?.stopWatchingClicks(); return }
+        let inside = e.window === window && self.bounds.contains(self.convert(e.locationInWindow, from: nil))
+        if !inside { window.makeFirstResponder(nil) }
+      }
+      return event
+    }
+  }
+
+  private func stopWatchingClicks() {
+    if let monitor = clickAwayMonitor { NSEvent.removeMonitor(monitor) }
+    clickAwayMonitor = nil
   }
 
   func configureEditor() {
