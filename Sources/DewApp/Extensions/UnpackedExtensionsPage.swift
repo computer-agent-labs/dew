@@ -22,6 +22,10 @@ struct DewPageView: View {
       }
     case .acknowledgements:
       AcknowledgementsPageView()
+    case .agents:
+      // Never reached: `PaneCards` draws the agents' pages itself (`NativePages`: past threads or the live wall, on
+      // their own background, hidden from agents), before it comes to this view.
+      EmptyView()
     case .agentThread:
       EmptyView()
     case .findTheRaccoon:

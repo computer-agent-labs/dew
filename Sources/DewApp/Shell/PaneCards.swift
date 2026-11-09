@@ -683,7 +683,8 @@ struct PaneToolbarTint: Equatable {
 
   /// A page card's band: the page's top (`TabLiveState.toolbarAppearance`). Before a new page's first colours: the
   /// pre-paint cover's colour (the title-bar colour); an error page or a mini-window placeholder: the frame colour
-  /// they're drawn on; New Page (or no page): clear over its gradient, with controls for the gradient's lightness.
+  /// they're drawn on; New Page, a `DewPage` (or no page): clear over its gradient, with controls for the gradient's
+  /// lightness; the agents' pages: the title-bar colour.
   @MainActor init(tab: BrowserTab?, palette: Palette) {
     if palette.incognito {
       self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
@@ -718,7 +719,8 @@ struct PaneToolbarTint: Equatable {
         return
       }
     }
-    if tab?.isNativePage ?? true {
+    // The agents' pages (`NativePages`) paint their own background under a title-bar band, not New Page's gradient.
+    if tab?.isNativePage ?? true, !NativePages.isNative(tab?.url) {
       let look = NewPageBackgroundView.look(palette)
       self.init(color: .clear, colorScheme: look.prefersLightScheme ? .light : .dark)
       // Inked against what is under the band: the gradient's top edge, or the picture's dots there (`topBand`).

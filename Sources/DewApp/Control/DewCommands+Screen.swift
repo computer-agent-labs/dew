@@ -178,6 +178,14 @@ extension DewCommands {
   /// GPU process hadn't given the window server a frame: a window that just opened, or a setup where it never does),
   /// the page's own picture goes there instead (`Page.captureScreenshot`).
   func windowImage(_ window: NSWindow) async throws -> CGImage {
+    // Dew's agents pages and panel are the person's: a placeholder where they are (`HiddenFromAgents`), wherever they
+    // were as the capture began or are as it ends (the window may change while the pages draw).
+    let before = HiddenFromAgents.frames(in: window)
+    let image = try await pagesWindowImage(window)
+    return HiddenFromAgents.blanking(image, in: window, also: before)
+  }
+
+  private func pagesWindowImage(_ window: NSWindow) async throws -> CGImage {
     let app = try app
     // Through dew mcp, the window draws what it shows now before its picture is taken: after a stall of the main thread
     // the window server may still have a frame from before it (a passage folded, a panel closed), longer than
@@ -306,6 +314,7 @@ extension DewCommands {
       throw Failure("\(Int(x)),\(Int(y)) is outside the window (\(Int(window.frame.width))×\(Int(window.frame.height)))")
     }
     let point = NSPoint(x: x, y: window.frame.height - y)
+    try requireNotHidden(at: point, verb, in: window)
     try await requireAgentAccess(at: point, in: window)
     try await requireAgentAccessForCommandBarScript()
     await WindowInput.move(to: point, in: window, via: .send)
@@ -435,6 +444,7 @@ extension DewCommands {
       guard case .point(let x, let y) = DewArguments.coordinates(target) else { throw Failure("--at needs x,y (window points from the top-left)", code: 2) }
       point = NSPoint(x: x, y: window.frame.height - y)
     }
+    try requireNotHidden(at: point, "scroll", in: window)
     try await requireAgentAccess(at: point, in: window)
     // On a page the person has: when it's the agent's again.
     let waited = try await waitForPerson(at: point, in: window)
@@ -450,6 +460,7 @@ extension DewCommands {
 
   func uiType(_ text: String) async throws -> Output {
     let window = try screenshotWindow(DewArguments())
+    try requireKeysNotInHidden(window, "type")
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
@@ -463,6 +474,7 @@ extension DewCommands {
 
   func uiKey(_ text: String) async throws -> Output {
     let window = try screenshotWindow(DewArguments())
+    try requireKeysNotInHidden(window, "press keys")
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
@@ -475,6 +487,45 @@ extension DewCommands {
     if closed > 0 { throw Self.menuRefusal(closed: true) }
     let names = shortcuts.map(\.dewDescription)
     return Output("pressed \(names.joined(separator: " ")) in Dew", data: ["keys": names])
+  }
+
+  /// `dew ui` input at a point over one of Dew's agents pages (`HiddenFromAgents`) is refused.
+  func requireNotHidden(at point: NSPoint, _ verb: String, in window: NSWindow) throws {
+    guard HiddenFromAgents.covers(point, in: window) else { return }
+    throw Failure(HiddenFromAgents.refusal("dew ui can't \(verb) there"), code: HiddenFromAgents.code)
+  }
+
+  /// `dew ui type` / `key` while a field (or anything) in one of Dew's agents pages has the keyboard. With `key` (each
+  /// key of a `dew ui key` run, checked as it comes: an earlier Tab can move the focus), also a key that moves or acts
+  /// on Dew's own controls (Tab, Space, Return, Esc, the arrows) while they have the keyboard and the window shows a
+  /// hidden area: with keyboard navigation those reach the Agents panel's cards, Stop, Start and its menus.
+  func requireKeysNotInHidden(_ window: NSWindow, _ verb: String, key: Shortcut? = nil) throws {
+    if HiddenFromAgents.cardHasKeys(in: window) {
+      throw Failure(HiddenFromAgents.refusal("dew ui can't \(verb) now: an agent's permission card has the keyboard, and Return would answer it"),
+                    code: HiddenFromAgents.code)
+    }
+    if let responder = window.firstResponder as? NSView, HiddenFromAgents.covers(responder) {
+      throw Failure(HiddenFromAgents.refusal("dew ui can't \(verb) there: the keyboard is in that page"), code: HiddenFromAgents.code)
+    }
+    guard let key, Self.controlKeys.contains(key.key),
+          isOnDewControls(window.firstResponder, in: window), !HiddenFromAgents.frames(in: window).isEmpty else { return }
+    throw Failure(HiddenFromAgents.refusal("dew ui can't press \(key.dewDescription) now: Dew's own controls have the keyboard, and it could reach the Agents panel"),
+                  code: HiddenFromAgents.code)
+  }
+
+  /// Keys that move between or act on Dew's own controls (with any modifiers: ⌃Tab moves focus too).
+  static let controlKeys: Set<ShortcutKey> = [.tab, .space, .return, .escape, .upArrow, .downArrow, .leftArrow, .rightArrow]
+
+  /// Whether the keyboard is on Dew's own controls: not in a text field and not in a page.
+  func isOnDewControls(_ responder: NSResponder?, in window: NSWindow) -> Bool {
+    guard let responder else { return true }
+    guard let view = responder as? NSView else { return true }
+    if view is NSTextView || view is NSTextField { return false }
+    guard let app = try? app else { return true }
+    return !app.windowVisibleTabs.contains { tab in
+      guard let page = app.runtime.browser(for: tab)?.view, page.window === window else { return false }
+      return view === page || view.isDescendant(of: page)
+    }
   }
 
   /// How long a hover takes to draw what it shows (a sidebar row's …).
@@ -495,6 +546,12 @@ extension DewCommands {
 
   private func uiKeys(_ shortcuts: [Shortcut], in window: NSWindow) async throws {
     for (index, shortcut) in shortcuts.enumerated() {
+      // Each key on what has the keyboard now: an earlier key may have moved it (a card takes the focus a moment later).
+      if index > 0 {
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      try requireKeysNotInHidden(window, "press keys", key: shortcut)
       // What Return opens is the bar's text now: earlier keys of this run may have made it a script.
       if shortcut.key == .return {
         // Earlier keys' effects come a beat after them: settled while still the agent's, before the access question

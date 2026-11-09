@@ -133,7 +133,8 @@ public struct DewUIState: Codable, Equatable, Sendable {
   }
 
   public struct Focus: Codable, Equatable, Sendable {
-    /// "page" (the main or side page has it), "command bar", "field" (one of Dew's own), "other", or "none".
+    /// "page" (the main or side page has it), "command bar", "field" (one of Dew's own), "hidden" (in one of Dew's agents
+    /// pages, which `dew` doesn't see into), "other", or "none".
     public var kind: String
     /// Which page: "primary", "secondary", or "app" (Dew's own UI), as `dew status` says.
     public var area: String

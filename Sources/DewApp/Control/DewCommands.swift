@@ -449,10 +449,16 @@ final class DewCommands {
   func browser(_ summary: TabSummary) async throws -> any BrowserHandle {
     let app = try app
     let tab = try browserTab(summary)
+    try requireNotHidden(tab)
     let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
     if !wasLoaded { _ = try await waitForLoad(summary, timeout: 30) }
     guard let browser = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
     return browser
+  }
+
+  /// A page `dew` can't read or act in (`HiddenFromAgents`): Dew's agents pages.
+  func requireNotHidden(_ tab: BrowserTab, _ what: String = "dew can't read or act in that page") throws {
+    if HiddenFromAgents.hides(tab.url) { throw Failure(HiddenFromAgents.refusal(what), code: HiddenFromAgents.code) }
   }
 
   func noWebsite(_ summary: TabSummary) -> Failure {
@@ -511,6 +517,7 @@ final class DewCommands {
   func waitForLoad(_ summary: TabSummary, timeout: TimeInterval, since mark: NavigationMark? = nil) async throws -> TabSummary {
     let app = try app
     let tab = try browserTab(summary)
+    try requireNotHidden(tab)
     let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
     guard let first = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
     let mark = mark ?? (wasLoaded ? nil : NavigationMark(url: first.state.url))
@@ -996,6 +1003,7 @@ extension DewCommands {
     let app = try app
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew open <url or search>", code: 2) }
     let url = try url(from: text)
+    if HiddenFromAgents.hides(url) || HiddenFromAgents.hides(URL(string: text)) { throw Failure(HiddenFromAgents.refusal("dew can't open \(url.absoluteString)"), code: HiddenFromAgents.code) }
     let asked = Date()
     // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named. An outside agent's session's
     // page: in its thread's folder there.
@@ -1039,6 +1047,7 @@ extension DewCommands {
     let app = try app
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew navigate <url or search>", code: 2) }
     let url = try url(from: text)
+    if HiddenFromAgents.hides(url) || HiddenFromAgents.hides(URL(string: text)) { throw Failure(HiddenFromAgents.refusal("dew can't open \(url.absoluteString)"), code: HiddenFromAgents.code) }
     var summary: TabSummary
     var mark = NavigationMark(url: nil)
     var waited: TimeInterval?

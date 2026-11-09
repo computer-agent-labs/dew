@@ -251,7 +251,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
       if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
       if let title, !title.isEmpty { return title }
     }
-    if let dewPage { return dewPage.title }
+    if let dewPage { return NativePages.title(url) ?? dewPage.title }
     if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
     if let terms = SearchTerms.extract(from: url) { return terms }
     if let title, !title.isEmpty { return title }

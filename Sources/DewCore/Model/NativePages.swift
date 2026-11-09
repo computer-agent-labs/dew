@@ -1,0 +1,20 @@
+import Foundation
+
+/// Dew's own pages drawn natively in the page's place, with no browser (as New Page is): `dew://agents`, the coding
+/// agents' past threads. They're opened by Dew, never loaded, and a page can't open one.
+public enum NativePages {
+  /// `dew://agents…` (or SigmaOS's `sigma://`): the agents' `DewPage`.
+  public nonisolated static func isNative(_ url: URL?) -> Bool {
+    guard let url, BrowserTab.isInternal(url), let host = url.host()?.lowercased() else { return false }
+    return host == "agents"
+  }
+
+  /// The past threads page.
+  public nonisolated static let agentsURL = URL(string: "dew://agents")!
+
+  /// A native page's title.
+  public nonisolated static func title(_ url: URL?) -> String? {
+    guard isNative(url) else { return nil }
+    return "Agent threads"
+  }
+}

@@ -214,6 +214,10 @@ extension DewCommands {
   func focus(in window: NSWindow, app: AppState) -> DewUIState.Focus {
     let area = app.focusedArea.rawValue
     guard let responder = window.firstResponder else { return DewUIState.Focus(kind: "none", area: area) }
+    // In one of Dew's agents pages: that it's there, nothing of what's in it (`HiddenFromAgents`).
+    if let view = responder as? NSView, HiddenFromAgents.covers(view) {
+      return DewUIState.Focus(kind: "hidden", area: area, label: HiddenFromAgents.placeholder)
+    }
     let editor = responder as? NSTextView
     // A field being edited answers through its field editor, whose delegate is the field.
     let field = editor.flatMap { $0.isFieldEditor ? $0.delegate as? NSTextField : nil } ?? responder as? NSTextField
