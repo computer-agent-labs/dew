@@ -34,6 +34,8 @@ std::atomic<bool> g_pipe_writing{false};
 pumpwatch::Name g_pipe_method;
 std::atomic<uint64_t> g_pipe_bytes{0};
 std::atomic<uint64_t> g_pipe_start_ns{0};
+std::atomic<uint64_t> g_pipe_seq{0};  // one per write
+std::atomic<uint64_t> g_long_pipe_writes{0};  // writes that took past the threshold
 std::atomic<bool> g_has_last_write{false};
 pumpwatch::Name g_last_write_method;
 std::atomic<uint64_t> g_last_write_bytes{0};
@@ -125,6 +127,32 @@ void OnLoopActivity(CFRunLoopActivity activity) {
   }
 }
 
+// The turn running now, or a browser-pipe write blocking the main thread outside any turn.
+Turn ReadTurn() {
+  const Turn t = g_turn.Read();
+  if (t.id || !g_pipe_writing.load()) {
+    return t;
+  }
+  Turn w;
+  const uint64_t seq = g_pipe_seq.load();
+  w.id = pumpwatch::kOutsideTurn | seq;
+  w.start_ns = g_pipe_start_ns.load();
+  w.wake = "a browser-pipe write";
+  w.loop_wakes_at_start = g_loop_wakes.load();
+  w.deferred_at_start = g_deferred.load();
+  if (!g_pipe_writing.load() || g_pipe_seq.load() != seq || g_turn.Read().id) {
+    return Turn{};  // it changed meanwhile: not stuck
+  }
+  return w;
+}
+
+bool StillRunning(const Turn& t) {
+  if (t.id & pumpwatch::kOutsideTurn) {
+    return g_pipe_writing.load() && (pumpwatch::kOutsideTurn | g_pipe_seq.load()) == t.id;
+  }
+  return g_turn.Read().id == t.id;
+}
+
 // Symbol names for the sampled addresses, from dladdr on a thread of its own, waited for at most a second: dladdr can
 // wait for dyld's lock, which the stuck main thread may hold. Then the report goes out with image offsets only (and a
 // lookup still stuck from an earlier report isn't joined by another).
@@ -197,13 +225,20 @@ pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
     if (i > 0) {
       usleep(kSampleGapUs);
     }
-    if (g_turn.Read().id != t.id) {
+    if (!StillRunning(t)) {
       s.turn_ended = true;
       break;
     }
+    // At the highest QoS while the main thread is suspended, so a busy Mac doesn't preempt the sampler then.
     uintptr_t pcs[kMaxFrames];
-    const int n = pumpwatch::SampleThread(g_main_thread, g_stack_top, pcs, kMaxFrames);
-    if (g_turn.Read().id != t.id) {
+    uintptr_t* out = pcs;
+    __block int n = 0;
+    dispatch_block_t sample = dispatch_block_create_with_qos_class(DISPATCH_BLOCK_ENFORCE_QOS_CLASS,
+                                                                   QOS_CLASS_USER_INTERACTIVE, 0, ^{
+      n = pumpwatch::SampleThread(g_main_thread, g_stack_top, out, kMaxFrames);
+    });
+    sample();
+    if (!StillRunning(t)) {
       s.turn_ended = true;
       break;
     }
@@ -225,6 +260,16 @@ pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
     s.samples.push_back(std::move(frames));
   }
   return s;
+}
+
+void StartTimer() {
+  g_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_queue);
+  dispatch_source_set_timer(g_timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
+  dispatch_source_set_event_handler(g_timer, ^{
+    g_ticks.fetch_add(1, std::memory_order_relaxed);
+    g_watch->Tick();
+  });
+  dispatch_resume(g_timer);
 }
 
 }  // namespace
@@ -249,12 +294,18 @@ void PumpWatchStart() {
   if (g_timer) {
     return;
   }
-  g_queue = dispatch_queue_create("DewEngine.PumpWatch",
-                                  dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+  if (!g_queue) {
+    g_queue = dispatch_queue_create("DewEngine.PumpWatch",
+                                    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+  }
+  if (g_watch) {  // started again after a stop: same watch, same budget
+    StartTimer();
+    return;
+  }
   g_watch = new pumpwatch::Watch();
   g_watch->detector.threshold_ns = kThresholdNs;
   g_watch->now = [] { return NowNs(); };
-  g_watch->read_turn = [] { return g_turn.Read(); };
+  g_watch->read_turn = [] { return ReadTurn(); };
   g_watch->snapshot = [](const Turn& t, uint64_t now_ns) {
     // Before the samples (they take 0.2 s): a turn that ends meanwhile still says it has this report.
     g_last_report_turn.store(t.id);
@@ -266,13 +317,7 @@ void PumpWatchStart() {
   g_watch->write = [](const std::vector<std::string>& lines, uint32_t, const Turn&) {
     LogLinesBounded(lines, g_log_path);
   };
-  g_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_queue);
-  dispatch_source_set_timer(g_timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
-  dispatch_source_set_event_handler(g_timer, ^{
-    g_ticks.fetch_add(1, std::memory_order_relaxed);
-    g_watch->Tick();
-  });
-  dispatch_resume(g_timer);
+  StartTimer();
 }
 
 void PumpWatchStop() {
@@ -316,6 +361,7 @@ void PumpWatchPipeWriteBegin(const std::string& method, size_t bytes) {
   g_pipe_method.Set(method.data(), method.size());
   g_pipe_bytes.store(bytes, std::memory_order_relaxed);
   g_pipe_start_ns.store(NowNs(), std::memory_order_relaxed);
+  g_pipe_seq.fetch_add(1);
   g_pipe_writing.store(true);
 }
 
@@ -329,6 +375,10 @@ void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes) {
   g_last_write_end_ns.store(end, std::memory_order_relaxed);
   g_has_last_write.store(true);
   g_ring.Add(pumpwatch::kEventPipeWrite, end, 0, 0, bytes, took, method.data(), method.size());
+  if (took >= kThresholdNs) {  // rare: fine to log from here
+    g_long_pipe_writes.fetch_add(1);
+    Log("browser pipe: writing %s (%zu bytes) took %.1f s", method.c_str(), bytes, pumpwatch::Seconds(took));
+  }
 }
 
 NSDictionary* PumpWatchStats() {
@@ -336,6 +386,7 @@ NSDictionary* PumpWatchStats() {
     @"thresholdMs" : @(kThresholdNs / pumpwatch::kNsPerMs),
     @"longTurns" : @(g_long_turns.load()),
     @"longestTurnMs" : @(pumpwatch::Millis(g_longest_ns.load())),
+    @"longPipeWrites" : @(g_long_pipe_writes.load()),
     @"reports" : @(g_reports.load()),
     @"watchdogTicks" : @(g_ticks.load()),
   } mutableCopy];

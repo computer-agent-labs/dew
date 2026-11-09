@@ -79,36 +79,57 @@ class ActiveTurn {
   std::atomic<uint64_t> deferred_{0};
 };
 
-// Decides when to write a report: once per turn, the first check after it has run `threshold_ns`; at most `max_reports`
-// a run and `min_gap_ns` apart (a turn that crosses the threshold inside the gap is counted, not reported).
+// Decides when to write a report about a turn (once per turn):
+// - at the first check after it has run `threshold_ns`, when the budget allows: at most `max_reports` a run, `min_gap_ns`
+//   apart. A turn the gap holds back is reported at a later check, once the gap has passed;
+// - when the budget is spent (menus held open for seconds run inside a turn too), a turn that has run `escalate_ns` is
+//   reported anyway, at most `max_escalations` times a run.
 class Detector {
  public:
   uint64_t threshold_ns = 2 * kNsPerSecond;
   uint64_t min_gap_ns = 60 * kNsPerSecond;
   uint32_t max_reports = 10;
+  uint64_t escalate_ns = 30 * kNsPerSecond;
+  uint32_t max_escalations = 3;
 
   bool Check(const Turn& t, uint64_t now_ns) {
-    if (!t.id || now_ns < t.start_ns || now_ns - t.start_ns < threshold_ns || t.id == last_long_turn_) {
+    if (!t.id || now_ns < t.start_ns || now_ns - t.start_ns < threshold_ns) {
       return false;
     }
-    last_long_turn_ = t.id;
-    ++long_turns_;
-    if (reports_ >= max_reports || (reports_ && now_ns - last_report_ns_ < min_gap_ns)) {
+    if (t.id != counted_turn_) {
+      counted_turn_ = t.id;
+      ++long_turns_;
+    }
+    if (t.id == reported_turn_) {
       return false;
     }
+    const bool budget = normal_reports_ < max_reports && (!reports_ || now_ns - last_report_ns_ >= min_gap_ns);
+    const bool escalate = !budget && now_ns - t.start_ns >= escalate_ns && escalations_ < max_escalations;
+    if (!budget && !escalate) {
+      return false;
+    }
+    ++(budget ? normal_reports_ : escalations_);
     ++reports_;
+    reported_turn_ = t.id;
     last_report_ns_ = now_ns;
     return true;
   }
   uint64_t long_turns() const { return long_turns_; }  // turns seen running past the threshold
-  uint32_t reports() const { return reports_; }
+  uint32_t reports() const { return reports_; }        // every report; the latest one's number
 
  private:
-  uint64_t last_long_turn_ = 0;
+  uint64_t counted_turn_ = 0;
+  uint64_t reported_turn_ = 0;
   uint64_t long_turns_ = 0;
   uint32_t reports_ = 0;
+  uint32_t normal_reports_ = 0;
+  uint32_t escalations_ = 0;
   uint64_t last_report_ns_ = 0;
 };
+
+// The id of a "turn" that is really a browser-pipe write blocking the main thread outside any pump turn (Swift and
+// Objective-C callers send from the main thread): pages stop just the same, since no turn can start.
+constexpr uint64_t kOutsideTurn = 1ULL << 63;
 
 // A short name copied into atomics (the watchdog reads it while the main thread may be writing it).
 constexpr size_t kNameWords = 6;  // 47 characters and a NUL
@@ -155,7 +176,8 @@ class Ring {
            size_t method_len) {
     const uint64_t n = next_.fetch_add(1, std::memory_order_relaxed);
     Slot& s = slots_[n % N];
-    s.seq.store(2 * n + 1, std::memory_order_release);  // odd: being written
+    s.seq.store(2 * n + 1, std::memory_order_relaxed);  // odd: being written
+    std::atomic_thread_fence(std::memory_order_release);  // ...before any of the fields below
     s.kind.store(kind, std::memory_order_relaxed);
     s.at_ns.store(at_ns, std::memory_order_relaxed);
     s.depth.store(depth, std::memory_order_relaxed);
@@ -390,21 +412,31 @@ inline std::string SymbolName(uintptr_t pc, bool return_address) {
 }
 
 // The report's lines, each prefixed "pump freeze #<n>:". Names only what the engine log already may: DevTools method
-// names, byte counts, run-loop modes, code locations (image name and offset, symbol). Never parameters or addresses.
+// names, byte counts, run-loop modes, code locations (image name and offset, symbol; a bare code address for an image loaded after install). Never
+// parameters or page addresses.
 inline std::vector<std::string> ReportLines(uint32_t number, const Snapshot& s) {
   std::vector<std::string> lines;
   const std::string p = Format("pump freeze #%u:", number);
   const uint64_t running = s.now_ns > s.turn.start_ns ? s.now_ns - s.turn.start_ns : 0;
-  lines.push_back(Format("%s turn %llu (woken by %s) has been running %.1f s; in work %s, %llu pump calls deferred "
-                         "since it started%s, the main run loop woke %llu times since",
-                         p.c_str(), (unsigned long long)s.turn.id, s.turn.wake, Seconds(running),
-                         s.in_work ? "yes" : "no", (unsigned long long)s.deferred_since_start,
-                         s.nested_pump_waiting ? " (one waiting)" : "", (unsigned long long)s.loop_wakes_since_start));
+  if (s.turn.id & kOutsideTurn) {
+    lines.push_back(Format("%s no pump turn is running: a browser-pipe write on the main thread has been blocking for "
+                           "%.1f s; %llu pump calls deferred since, the main run loop woke %llu times since",
+                           p.c_str(), Seconds(running), (unsigned long long)s.deferred_since_start,
+                           (unsigned long long)s.loop_wakes_since_start));
+  } else {
+    lines.push_back(Format("%s turn %llu (woken by %s) has been running %.1f s; in work %s, %llu pump calls deferred "
+                           "since it started%s, the main run loop woke %llu times since",
+                           p.c_str(), (unsigned long long)s.turn.id, s.turn.wake, Seconds(running),
+                           s.in_work ? "yes" : "no", (unsigned long long)s.deferred_since_start,
+                           s.nested_pump_waiting ? " (one waiting)" : "", (unsigned long long)s.loop_wakes_since_start));
+  }
   std::string modes;
   for (size_t i = 0; i < s.modes.size(); ++i) {
     modes += (i ? " > " : "") + std::string(ModeName(s.modes[i]));
   }
-  lines.push_back(Format("%s run loop depth %d%s%s", p.c_str(), s.depth, modes.empty() ? "" : ": ", modes.c_str()));
+  // Only loops in the common modes are seen: a nested loop in a private mode shows in the stack, not here.
+  lines.push_back(Format("%s run loop depth (common modes) %d%s%s", p.c_str(), s.depth, modes.empty() ? "" : ": ",
+                         modes.c_str()));
   std::string pipe = s.pipe_writing ? Format("%s browser pipe: writing %s (%llu bytes) for %.1f ms", p.c_str(),
                                              s.pipe_method.c_str(), (unsigned long long)s.pipe_bytes,
                                              Millis(s.pipe_write_running_ns))
