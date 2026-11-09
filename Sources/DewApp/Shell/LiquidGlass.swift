@@ -21,7 +21,8 @@ enum LiquidGlass {
 }
 
 /// The window's frame, behind the cards, the sidebar and the top bar: glass (`Palette.glassFrame`), or the solid frame
-/// colour. In Magic + focus mode with the chrome hidden it fades (slowSmooth) to an accent-tinted glass:
+/// colour; the Custom theme's gradient and grain either way (`ThemeFrameFill`). In Magic + focus mode with the chrome
+/// hidden it fades (slowSmooth) to an accent-tinted glass:
 /// Liquid Glass tinted with the accent from macOS 26, also on the solid frame; the old behind-window material
 /// before.
 struct FrameBackground: View {
@@ -34,7 +35,7 @@ struct FrameBackground: View {
   var body: some View {
     if palette.glassFrame {
       ZStack {
-        palette.background.opacity(focusGlass ? 0 : palette.frameGlassFillOpacity(dark: colorScheme == .dark))
+        ThemeFrameFill().opacity(focusGlass ? 0 : palette.frameGlassFillOpacity(dark: colorScheme == .dark))
         palette.accent.opacity(focusGlass ? 0.35 : 0)
       }
       .animationWrapper(.slowSmooth, value: focusGlass)
@@ -50,7 +51,7 @@ struct FrameBackground: View {
             palette.accent.opacity(0.35).blendMode(.color)
           }
         }
-        palette.background.opacity(focusGlass ? 0 : 1)
+        ThemeFrameFill().opacity(focusGlass ? 0 : 1)
           .animationWrapper(.slowSmooth, value: focusGlass)
       }
     }
@@ -88,18 +89,24 @@ struct IncognitoWindowOutline: View {
 
 /// The floating sidebar's panel over the page (`SidebarContainer`): the frame's look, so it reads as the sidebar that
 /// docks there: on the glass frame the frame's glass (the page shows through it, blurred), else the frame colour, with
-/// the cards' faint outline.
+/// the cards' faint outline. Its fill is the frame's (`ThemeFrameFill`), so a Custom theme's gradient and grain float
+/// with it (2026-11-10).
 struct FloatingSidebarBackground: View {
   let cornerRadius: CGFloat
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
     ZStack {
       if palette.glassFrame {
-        FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+        // FrameGlass's look, with the frame's fill in place of its flat colour.
+        ThemeFrameFill()
+          .opacity(palette.frameGlassFillOpacity(dark: colorScheme == .dark))
+          .clipShape(shape)
+          .liquidGlass(in: shape)
       } else {
-        shape.fill(palette.background)
+        ThemeFrameFill().clipShape(shape)
       }
       shape.strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
     }

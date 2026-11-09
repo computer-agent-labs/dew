@@ -199,6 +199,10 @@ public protocol CommandContext: AnyObject {
   func boolPreference(_ key: AppPreference) -> Bool
   func setBoolPreference(_ key: AppPreference, _ value: Bool)
   var colorScheme: ColorSchemeSetting { get set }
+  /// The Custom theme's colours (default: `CustomTheme.default`, unsaved).
+  var customTheme: CustomTheme { get set }
+  /// Shows the theme picker over the window, switching to the Custom theme (default: nothing).
+  func showThemePicker()
   var notificationSetting: WebNotificationSetting { get set }
   /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
   var downloadsFolder: URL? { get set }
@@ -357,6 +361,18 @@ public extension CommandContext {
 
 public extension CommandContext {
   func dismissToast(id: String) {}
+}
+
+/// The Custom theme (`ColorSchemeSetting.custom`) and its picker. The app keeps the theme in its preferences and shows the
+/// picker over its window; elsewhere (previews, tests) nothing happens.
+public extension CommandContext {
+  var customTheme: CustomTheme {
+    get { .default }
+    set {}
+  }
+
+  /// Shows the theme picker (on Magic's HSLuv rails) over the window, switching to the Custom theme.
+  func showThemePicker() {}
 }
 
 public extension CommandContext {

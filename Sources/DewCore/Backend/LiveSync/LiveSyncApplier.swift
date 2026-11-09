@@ -546,6 +546,9 @@ public struct LiveSyncApplier {
         summary.changed += 1
       }
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)], let p = applier.sources.preferences {
+        if let json = f["customTheme"]?.string, let v = try? JSONDecoder().decode(CustomTheme.self, from: Data(json.utf8)), v != p.customTheme {
+          p.customTheme = v
+        }
         if let v = f["colorScheme"]?.string.flatMap(ColorSchemeSetting.init(rawValue:)), v != p.colorScheme { p.colorScheme = v }
         if let v = f["notifications"]?.string.flatMap(WebNotificationSetting.init(rawValue:)), v != p.notificationSetting {
           p.notificationSetting = v

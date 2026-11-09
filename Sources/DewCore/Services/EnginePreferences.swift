@@ -31,7 +31,7 @@ public final class EnginePreferences {
     switch preferences.colorScheme {
     case .light: scheme = .light
     case .dark: scheme = .dark
-    case .system, .magic: scheme = .system
+    case .system, .magic, .custom: scheme = .system
     }
     guard scheme != appliedColorScheme else { return }
     engine.setColorScheme(scheme)

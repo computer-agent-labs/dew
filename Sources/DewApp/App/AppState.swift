@@ -139,6 +139,9 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
+  /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
+  /// rails, for the Custom theme.
+  var showsThemePicker = false
   var windowWidth: CGFloat = 1200
 
   /// Debounced (0.1 s) pages shown in the main / side panes (absorbs rapid j/k switching).
@@ -453,6 +456,7 @@ final class AppState {
   func updatePalette() {
     enginePreferences.applyColorScheme()
     palette.setting = preferences.colorScheme
+    palette.customTheme = preferences.customTheme
     palette.includeFaviconColor = paletteIncludesFaviconColor
     // Only on a change: every sidebar row reads it, and this runs at every page switch.
     if palette.glassFrame != frameIsGlass { palette.glassFrame = frameIsGlass }

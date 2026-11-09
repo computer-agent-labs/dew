@@ -14,6 +14,10 @@ public final class Preferences {
   @ObservationIgnored private let defaults: UserDefaults
 
   public var colorScheme: ColorSchemeSetting { didSet { defaults.set(colorScheme.rawValue, forKey: Keys.colorScheme) } }
+  /// The Custom theme's colours (the theme picker), kept when another theme is picked so going back finds them.
+  public var customTheme: CustomTheme {
+    didSet { if let data = try? JSONEncoder().encode(customTheme) { defaults.set(data, forKey: Keys.customTheme) } }
+  }
   /// "Allow Animations" (default on).
   public var enableAnimations: Bool { didSet { defaults.set(enableAnimations, forKey: Keys.enableAnimations) } }
   /// Locked tabs are kept ahead of unlocked ones within each sibling group (default off).
@@ -71,6 +75,7 @@ public final class Preferences {
     self.defaults = defaults
     Self.moveLegacyKeys(in: defaults)
     colorScheme = defaults.string(forKey: Keys.colorScheme).flatMap(ColorSchemeSetting.init(rawValue:)) ?? .magic
+    customTheme = defaults.data(forKey: Keys.customTheme).flatMap { try? JSONDecoder().decode(CustomTheme.self, from: $0) } ?? .default
     enableAnimations = defaults.object(forKey: Keys.enableAnimations) as? Bool ?? true
     orderedLockedTabList = defaults.object(forKey: Keys.orderedLockedTabList) as? Bool ?? false
     onlyColorLoadedTabIcons = defaults.object(forKey: Keys.onlyColorLoadedTabIcons) as? Bool ?? true
@@ -175,6 +180,7 @@ public final class Preferences {
 
   public enum Keys {
     public static let colorScheme = "colorScheme"
+    public static let customTheme = "customTheme"
     public static let enableAnimations = "enableAnimations"
     public static let orderedLockedTabList = "orderedLockedTabList"
     public static let onlyColorLoadedTabIcons = "onlyColorLoadedTabIcons"

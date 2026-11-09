@@ -31,7 +31,11 @@ struct NewPageBackgroundView: View {
     case .light: false
     case .dark: true
     case .system, .magic: palette.systemIsDark
+    case .custom: palette.customTheme.appearance.isDark(systemIsDark: palette.systemIsDark)
     }
+    // The Custom theme's new page is its own colours, softer (`CustomTheme.newPageColors`), as Dia's new tab takes the
+    // profile's colour.
+    if palette.setting == .custom { return palette.customTheme.newPageLook(dark: dark) }
     return NewPageBackdrop.pick(on: date ?? Date()).look(dark: dark)
   }
 }

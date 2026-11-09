@@ -348,6 +348,8 @@ public enum LiveSyncRecords {
   static func preferencesRecord(_ p: Preferences) -> LiveFields {
     var out: LiveFields = [
       "colorScheme": .string(p.colorScheme.rawValue),
+      // The Custom theme's colours (JSON), so another Mac picking Custom shows the same ones.
+      "customTheme": .string(p.customTheme.json),
       "notifications": .string(p.notificationSetting.rawValue),
       "translationLanguage": .string(p.preferredLanguage),
       "notTranslated": .array(p.languagesWithTranslationDisabled.map(LiveValue.string)),

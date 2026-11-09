@@ -195,7 +195,7 @@ enum UIScenarios {
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
-      prefslook, prefslookdark,
+      prefslook, prefslookdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -631,6 +631,25 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(500))
         UIScenarios.scrollToBottom(in: window.contentView)
         try? await Task.sleep(for: .milliseconds(300))
+      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
+        // The Custom theme (Arc's picker on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
+        // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards.
+        var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
+        theme.grain = 0.35
+        theme.appearance = [.themepickerdark, .themegradientdark].contains(self) ? .dark : .light
+        app.preferences.customTheme = theme
+        app.preferences.colorScheme = .custom
+        app.updatePalette()
+        switch self {
+        case .themepicker, .themepickerdark: app.showsThemePicker = true
+        case .themenewpage: _ = app.newPage(inSide: false)
+        case .themeprefs:
+          app.commandSystem?.env.modals.present(.accountPreferences(.general))
+          try? await Task.sleep(for: .milliseconds(500))
+          UIScenarios.scrollToBottom(in: window.contentView)
+        default: break
+        }
+        try? await Task.sleep(for: .milliseconds(600))
       case .privatecommand:
         // ⌘K, "incog": the command that makes an incognito workspace, its symbol and ⇧W.
         UIScenarios.postKey("k", modifiers: .command, window: window)
@@ -1175,6 +1194,12 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
       case .prefslook, .prefslookdark:
         app.commandSystem?.env.modals.dismiss()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
+        app.commandSystem?.env.modals.dismiss()
+        app.showsThemePicker = false
+        app.preferences.customTheme = .default
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .privatehistory:

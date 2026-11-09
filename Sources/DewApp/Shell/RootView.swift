@@ -37,6 +37,10 @@ struct RootView: View {
         if !app.requiresSignIn, app.isActiveWindow, let extensions = app.extensions {
           extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
         }
+        // The theme picker, over the shell and under the modals: the window around it is its preview.
+        if !app.showsWelcomeCard, app.showsThemePicker {
+          ThemePickerPanel(windowSize: proxy.size)
+        }
         // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
         // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
         // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer is gated here; the command layer lives in its own
@@ -67,6 +71,7 @@ struct RootView: View {
       // overlays the main card and the drop target fades in/out on its own (0.2 s).
       .animationWrapper(.fastSnap, value: app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth)
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
+      .animationWrapper(.fastSnap, value: app.showsThemePicker)
     }
     .ignoresSafeArea()
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
@@ -95,6 +100,7 @@ struct RootView: View {
     case .light: return .light
     case .dark: return .dark
     case .system, .magic: return palette.systemIsDark ? .dark : .light
+    case .custom: return palette.customTheme.appearance.isDark(systemIsDark: palette.systemIsDark) ? .dark : .light
     }
   }
 
@@ -192,6 +198,7 @@ private struct PaletteInputs: ViewModifier {
       .onChange(of: app.displayedPageColors) { _, _ in app.updatePalette() }
       .onChange(of: app.paletteIncludesFaviconColor) { _, _ in app.updatePalette() }
       .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
+      .onChange(of: app.preferences.customTheme) { _, _ in app.updatePalette() }
       .onChange(of: app.frameIsGlass) { _, _ in app.updatePalette() }
       .onChange(of: app.showsIncognito) { _, _ in app.updatePalette() }
   }

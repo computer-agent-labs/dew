@@ -62,7 +62,7 @@ struct GeneralPreferencesView: View {
 
       SettingsGroup("Look") {
         ThemePickerRow(selection: Binding(get: { _ = revision; return ctx.colorScheme }, set: { ctx.colorScheme = $0; revision += 1 }),
-                       thumbnail: lookThumbnail)
+                       thumbnail: lookThumbnail, editCustom: { ctx.showThemePicker() })
         if let appIcons { AppIconPickerRow(choices: appIcons) }
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
         SettingsToggle("Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
@@ -77,7 +77,7 @@ struct GeneralPreferencesView: View {
   }
 }
 
-/// The theme as the setup's Look cards, bigger, 4 across (2026-10-30): a picture of the app in each look, its name
+/// The theme as the setup's Look cards, bigger, 5 across (2026-10-30; Custom joined 2026-11-09): a picture of the app in each look, its name
 /// and a line on what it does, the chosen one raised with the accent's ring and a check. The pictures are the app's
 /// (`thumbnail`, the setup's `SetupLookThumbnail`); without them (tests, previews) a flat swatch of each look.
 struct ThemePickerRow: View {
@@ -85,12 +85,14 @@ struct ThemePickerRow: View {
   @Binding var selection: ColorSchemeSetting
   /// The app's picture of a look, `width` wide.
   var thumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
+  /// Opens the theme picker (Custom's card, picked or not); nil: Custom is only picked.
+  var editCustom: (() -> Void)?
   @State private var hovered: ColorSchemeSetting?
 
-  /// The setup's order: Magic first.
-  static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system]
-  /// 4 across the card's 716 pt (the 744 pt page less the row's insets), 10 pt apart.
-  static let tileWidth: CGFloat = 171
+  /// The setup's order (Magic first), then Custom.
+  static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system, .custom]
+  /// 5 across the card's 716 pt (the 744 pt page less the row's insets), 10 pt apart.
+  static let tileWidth: CGFloat = 135
   static let tilePadding: CGFloat = 9
   static var pictureWidth: CGFloat { tileWidth - 2 * tilePadding }
 
@@ -99,7 +101,10 @@ struct ThemePickerRow: View {
       SettingsRowText(title: "Theme", subtitle: "How the window around your pages looks.")
       HStack(spacing: 10) {
         ForEach(Self.looks, id: \.self) { scheme in
-          Button { selection = scheme } label: { tile(scheme) }
+          Button {
+            selection = scheme
+            if scheme == .custom { editCustom?() }
+          } label: { tile(scheme) }
             .buttonStyle(.plain)
             .cmdHover { hovered = $0 ? scheme : nil }
             .accessibilityLabel("\(scheme.title) theme")
@@ -143,6 +148,7 @@ struct ThemePickerRow: View {
         case .dark: dark
         case .system: HStack(spacing: 0) { light; dark }
         case .magic: CommandTheme(palette).accent.opacity(0.35)
+        case .custom: CustomThemeSwatch(theme: palette?.customTheme ?? .default)
         }
       }
       .frame(width: width, height: width * 69 / 130)
@@ -158,6 +164,7 @@ struct ThemePickerRow: View {
     case .light: return "Always light"
     case .dark: return "Always dark"
     case .system: return "Follows your Mac"
+    case .custom: return "Your own colours"
     }
   }
 }
@@ -202,5 +209,23 @@ struct SettingsChoiceCheck: View {
       .foregroundStyle(CommandTheme(palette).background)
       .frame(width: 16, height: 16)
       .background(Circle().fill(CommandTheme(palette).accent))
+  }
+}
+
+/// The Custom theme as a flat picture: its frame's gradient (or colour) with its grain, in the theme's appearance (the
+/// window's when it's auto).
+public struct CustomThemeSwatch: View {
+  let theme: CustomTheme
+  @Environment(\.colorScheme) private var colorScheme
+
+  public init(theme: CustomTheme) { self.theme = theme }
+
+  public var body: some View {
+    let dark = theme.appearance == .auto ? colorScheme == .dark : theme.appearance == .dark
+    let colors = (theme.frameGradient(dark: dark) ?? [theme.frameColor(dark: dark)]).map { Color(rgba: $0) }
+    ZStack {
+      LinearGradient(colors: colors.count > 1 ? colors : colors + colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+      if theme.grain > 0 { ThemeGrain().opacity(theme.grainOpacity) }
+    }
   }
 }

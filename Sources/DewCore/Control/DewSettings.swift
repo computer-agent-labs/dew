@@ -63,6 +63,18 @@ public enum DewSettings {
     DewSetting("theme", section: "General", title: "Theme", kind: .choice(ColorSchemeSetting.allCases.map(\.rawValue)),
                get: { $0.context.colorScheme.rawValue },
                set: { env, value in env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic }),
+    // The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
+    // "appearance":"auto"}; setting it switches the theme to Custom.
+    DewSetting("theme-colors", section: "General", title: "Custom theme colours (JSON)", kind: .text,
+               get: { $0.context.customTheme.json },
+               set: { env, value in
+                 guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else {
+                   throw DewSettingError.invalidValue(key: "theme-colors", value: value,
+                                                      expected: "the theme as JSON, as `dew settings get theme-colors` prints it")
+                 }
+                 env.context.customTheme = theme
+                 env.context.colorScheme = .custom
+               }),
     .bool("animations", section: "General", title: "Allow animations", .enableAnimations),
     .bool("always-show-top-bar", section: "General", title: "Always show top bar", .enableAutoHideTopbar, inverted: true),
     .bool("url-in-title-bar", section: "General", title: "Show the URL in the title bar", .showUrlInTitleBar),

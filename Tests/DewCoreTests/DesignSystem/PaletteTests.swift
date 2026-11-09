@@ -10,7 +10,9 @@ final class PaletteTests: XCTestCase {
 
   func testColorSchemeSettingTitlesAndDefault() {
     XCTAssertEqual(ColorSchemeSetting.default, .magic)
-    XCTAssertEqual(ColorSchemeSetting.allCases.map(\.rawValue), ["light", "dark", "system", "magic"])
+    XCTAssertEqual(ColorSchemeSetting.allCases.map(\.rawValue), ["light", "dark", "system", "magic", "custom"])
+    XCTAssertEqual(ColorSchemeSetting.custom.displayTitle, "🎨 Custom")
+    XCTAssertNil(ColorSchemeSetting.custom.webViewColorScheme, "Custom follows the Mac for pages, as Magic does")
     XCTAssertEqual(ColorSchemeSetting.magic.displayTitle, "🔮 Magic")
     XCTAssertTrue(ColorSchemeSetting.magic.subtitle.hasPrefix("Magically matches the active webpage"))
     XCTAssertNil(ColorSchemeSetting.magic.webViewColorScheme)

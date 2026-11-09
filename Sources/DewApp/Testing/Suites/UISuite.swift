@@ -929,6 +929,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Magic theme follows the page's sampled top colour (UIMagicPaletteTests.swift)
       addMagicPaletteTests(s)
+      // MARK: The Custom theme's picker (UIThemePickerTests.swift)
+      addThemePickerTests(s)
       addDiscardTests(s)
       // MARK: A freed page comes back with its last picture (UICrashNoteComebackTests.swift)
       addComebackTests(s)

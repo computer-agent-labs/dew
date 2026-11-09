@@ -525,6 +525,20 @@ extension AppState: CommandContext {
     }
   }
 
+  var customTheme: CustomTheme {
+    get { preferences.customTheme }
+    set {
+      preferences.customTheme = newValue
+      updatePalette()
+    }
+  }
+
+  func showThemePicker() {
+    if preferences.colorScheme != .custom { colorScheme = .custom }
+    commandSystem?.env.modals.dismiss()
+    showsThemePicker = true
+  }
+
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
     set {

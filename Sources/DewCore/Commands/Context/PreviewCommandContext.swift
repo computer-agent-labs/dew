@@ -29,6 +29,13 @@ public final class PreviewCommandContext: CommandContext {
   private var lastRemovedHistory: ([HistoryVisitEntry], @MainActor () -> Void)?
   public var activeExtensions: [ExtensionSummary] = []
   public var colorScheme: ColorSchemeSetting = .magic
+  public var customTheme: CustomTheme = .default
+  /// How many times the theme picker was asked for (tests).
+  public var themePickerRequests = 0
+  public func showThemePicker() {
+    colorScheme = .custom
+    themePickerRequests += 1
+  }
   public var notificationSetting: WebNotificationSetting = .all
   public var downloadsFolder: URL? = URL(fileURLWithPath: "/Users/preview/Downloads", isDirectory: true)
   public var defaultBrowserStatus: DefaultBrowserStatus = .dew

@@ -253,6 +253,7 @@ public extension CommandID {
   static let showAccountInformation: CommandID = "showAccountInformation"
   static let notificationSettings: CommandID = "settings.notificationSettings"
   static let changeColorScheme: CommandID = "settings.changeColorScheme"
+  static let editTheme: CommandID = "settings.editTheme"
   static let changeSearchEngine: CommandID = "settings.changeSearchEngine"
   static let manageWebsiteData: CommandID = "settings.manageWebsiteData"
   static let toggleThirdPartyCookies: CommandID = "settings.toggleThirdPartyCookies"

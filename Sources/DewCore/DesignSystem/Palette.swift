@@ -5,6 +5,8 @@ import SwiftUI
 /// The user's theme setting. Persist the raw value; default `.magic`.
 public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
   case light, dark, system, magic
+  /// Your own colours, picked with the theme picker (`CustomTheme`, 2026-11-09).
+  case custom
 
   public static let `default`: ColorSchemeSetting = .magic
 
@@ -14,6 +16,7 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
     case .dark: return "🌙"
     case .system: return "💻"
     case .magic: return "🔮"
+    case .custom: return "🎨"
     }
   }
 
@@ -23,6 +26,7 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
     case .dark: return "Dark"
     case .system: return "System"
     case .magic: return "Magic"
+    case .custom: return "Custom"
     }
   }
 
@@ -32,6 +36,7 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
     case .light, .dark: return ""
     case .system: return "Automatically switch between Light and Dark to match your system theme."
     case .magic: return "Magically matches the active webpage. It was custom built by the Dew team to help you focus!"
+    case .custom: return "Your own colours, from the theme picker."
     }
   }
 
@@ -44,7 +49,7 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
     switch self {
     case .light: return .light
     case .dark: return .dark
-    case .system, .magic: return nil
+    case .system, .magic, .custom: return nil
     }
   }
 }
@@ -196,6 +201,11 @@ public final class Palette {
     didSet { if oldValue != incognito { recompute() } }
   }
 
+  /// The Custom theme's colours (`Preferences.customTheme`), used while `setting` is `.custom`.
+  public var customTheme: CustomTheme = .default {
+    didSet { if oldValue != customTheme { recompute() } }
+  }
+
   // MARK: Outputs on the frame
 
   /// How much of `background` fills the glass frame (and a mini-window's glass) in a dark or light window: 85 % dark,
@@ -205,8 +215,10 @@ public final class Palette {
   public static func glassFillOpacity(dark: Bool) -> Double { dark ? 0.85 : 0.65 }
 
   /// How much of `background` fills the frame's glass here: almost opaque in incognito (`InkGlass.glassFillOpacity`),
-  /// else by appearance (`glassFillOpacity(dark:)`).
-  public func frameGlassFillOpacity(dark: Bool) -> Double { incognito ? InkGlass.glassFillOpacity : Self.glassFillOpacity(dark: dark) }
+  /// else by appearance (`glassFillOpacity(dark:)`), a touch more for a bold Custom theme (`frameGlassBoost`).
+  public func frameGlassFillOpacity(dark: Bool) -> Double {
+    incognito ? InkGlass.glassFillOpacity : min(1, Self.glassFillOpacity(dark: dark) + frameGlassBoost)
+  }
 
   /// Fill for views drawn on the frame or the floating sidebar's panel that hide what's under them (the tab list's
   /// section headers): the frame colour, or nothing on glass (the glass is under them).
@@ -239,6 +251,13 @@ public final class Palette {
   public private(set) var accentComplement: Color = .accentComplement
   /// Accent for "here" modifiers (pink fallback).
   public private(set) var accentHereModifier: Color = Swatch.pink
+  /// The Custom theme's frame gradient, top-leading to bottom-trailing (nil: the frame is `background`, flat).
+  public private(set) var frameGradient: [Color]?
+  /// How much grain lies over the frame (the Custom theme's, 0 otherwise): the grain layer's opacity.
+  public private(set) var frameGrain: Double = 0
+  /// How much more of `background` fills the frame's glass (the Custom theme's: up to 4 points at full intensity, so a
+  /// bold theme reads a little more solid, deliberately only slightly; 0 otherwise).
+  public private(set) var frameGlassBoost: Double = 0
   /// Window appearance; nil = follow the system.
   public private(set) var preferredColorScheme: ColorScheme?
   /// Title-bar appearance; nil = follow the system.
@@ -339,6 +358,7 @@ public final class Palette {
     var pageColor: PageColor?
     var titleSource: TitleSource?
     var accentSource: RGBA?
+    var customTheme: CustomTheme?
   }
 
   /// Title colour: a concrete colour, or the wallpaper's light/dark neutral pair.
@@ -367,10 +387,14 @@ public final class Palette {
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
     let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: isMagic && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
-                        titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil)
+                        titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil,
+                        customTheme: setting == .custom && !incognito ? customTheme : nil)
     guard inputs != lastInputs else { return }
     lastInputs = inputs
 
+    frameGradient = nil
+    frameGrain = 0
+    frameGlassBoost = 0
     guard !incognito else {
       // Ink glass: the frame and the toolbar bands ink, the brand accents (their dark shades), always dark.
       background = InkGlass.frame
@@ -381,6 +405,11 @@ public final class Palette {
       accentHereModifier = Swatch.pink
       preferredColorScheme = .dark
       titleBarColorScheme = .dark
+      return
+    }
+
+    if setting == .custom {
+      applyCustom(customTheme)
       return
     }
 
@@ -444,6 +473,37 @@ public final class Palette {
       titleBar = Color(rgba: resolved)
       titleBarColorScheme = resolved.prefersLightScheme ? .light : .dark
     }
+  }
+
+  /// The Custom theme (`CustomTheme`): its frame colour and gradient on the HSLuv rails, its accent (mandarin for a grey
+  /// main dot), its grain, and its appearance (auto follows the Mac, so its colours are light/dark pairs).
+  private func applyCustom(_ theme: CustomTheme) {
+    let fixedDark: Bool? = theme.appearance == .auto ? nil : theme.appearance == .dark
+    func color(_ make: (Bool) -> RGBA) -> Color {
+      if let fixedDark { return Color(rgba: make(fixedDark)) }
+      return .dynamic(light: make(false), dark: make(true))
+    }
+    background = color { theme.frameColor(dark: $0) }
+    titleBar = background.highlighted(.low)
+    if theme.isGradient, let light = theme.frameGradient(dark: false), let dark = theme.frameGradient(dark: true) {
+      frameGradient = zip(light, dark).map { pair in
+        if let fixedDark { return Color(rgba: fixedDark ? pair.1 : pair.0) }
+        return .dynamic(light: pair.0, dark: pair.1)
+      }
+    }
+    frameGrain = theme.grainOpacity
+    frameGlassBoost = 0.04 * theme.intensity
+    if let lightAccent = theme.accent(dark: false), let darkAccent = theme.accent(dark: true) {
+      accent = color { $0 ? darkAccent : lightAccent }
+      accentAlt = color { ($0 ? darkAccent : lightAccent).withHue(273.2) }
+    } else {
+      accent = .accentMain
+      accentAlt = .accentSide
+    }
+    accentComplement = accent
+    accentHereModifier = theme.hasOwnAccent ? accent : Swatch.pink
+    preferredColorScheme = fixedDark.map { $0 ? .dark : .light }
+    titleBarColorScheme = preferredColorScheme
   }
 
   /// The frame colour from the wallpaper (New Page, an empty workspace, setup): its average when that is light on a light

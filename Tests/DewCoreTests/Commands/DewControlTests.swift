@@ -215,6 +215,16 @@ final class DewControlTests: XCTestCase {
     XCTAssertThrowsError(try DewSettings.set("downloads-folder", to: dir.appendingPathComponent("missing").path, env: env))
   }
 
+  func testThemeColorsIsJSONAndBadJSONIsRefused() throws {
+    let (env, context) = environment()
+    XCTAssertThrowsError(try DewSettings.set("theme-colors", to: "{not json", env: env))
+    XCTAssertEqual(context.colorScheme, .magic, "a refused value changes nothing")
+    XCTAssertEqual(context.customTheme, .default)
+    _ = try DewSettings.set("theme-colors", to: #"{"dots":[{"hue":200,"chroma":0.6}]}"#, env: env)
+    XCTAssertEqual(context.colorScheme, .custom)
+    XCTAssertEqual(context.customTheme.dots.first?.hue ?? 0, 200, accuracy: 0.001)
+  }
+
   func testBadValuesAndKeysAreRefused() {
     let (env, _) = environment()
     XCTAssertThrowsError(try DewSettings.set("animations", to: "maybe", env: env)) { error in

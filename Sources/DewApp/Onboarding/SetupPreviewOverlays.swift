@@ -129,6 +129,7 @@ struct SetupLookThumbnail: View {
   /// The picture's width (the setup's tiles: 130 pt); the height and the app's scale follow.
   var width: CGFloat = 130
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(Palette.self) private var palette: Palette?
 
   /// Magic's tint when there's no page colour to take (the setup, Settings): a violet.
   static let defaultMagicTint = Color(red: 0.36, green: 0.13, blue: 1.0)
@@ -136,6 +137,11 @@ struct SetupLookThumbnail: View {
   var body: some View {
     switch look {
     case .magic: window(dark: colorScheme == .dark, tint: magicTint.opacity(colorScheme == .dark ? 0.3 : 0.26))
+    case .custom:
+      // The Custom theme's own frame (its gradient and grain) round the little app, in its appearance.
+      let theme = palette?.customTheme ?? .default
+      let dark = theme.appearance == .auto ? colorScheme == .dark : theme.appearance == .dark
+      window(dark: dark, tint: nil, fill: AnyView(CustomThemeSwatch(theme: theme).environment(\.colorScheme, dark ? .dark : .light)))
     case .light: window(dark: false, tint: nil)
     case .dark: window(dark: true, tint: nil)
     case .system:
@@ -151,7 +157,7 @@ struct SetupLookThumbnail: View {
     }
   }
 
-  private func window(dark: Bool, tint: Color?) -> some View {
+  private func window(dark: Bool, tint: Color?, fill: AnyView? = nil) -> some View {
     let scale: CGFloat = 0.29 * width / 130
     let shape = RoundedRectangle(cornerRadius: 6 * width / 130, style: .continuous)
     var spec = spec
@@ -168,7 +174,7 @@ struct SetupLookThumbnail: View {
       .clipped()
       .background {
         ZStack {
-          dark ? Color(white: 0.15) : Color(white: 0.965)
+          if let fill { fill } else { dark ? Color(white: 0.15) : Color(white: 0.965) }
           if let tint { tint }
         }
       }
