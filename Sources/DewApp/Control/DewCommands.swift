@@ -571,7 +571,7 @@ extension DewCommands {
     Command(name: "close", usage: "close [<page>…]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try await dew.close(args) },
     Command(name: "commands", usage: "commands [<search>] [--all]",
             summary: "The command bar's commands: id, title, shortcut (--all: shortcut-only ones too).") { dew, args in try dew.listCommands(args) },
-    Command(name: "run", usage: "run <command id or title>", summary: "Runs a command, as picking it in the command bar does.") { dew, args in try await dew.runCommand(args) },
+    Command(name: "run", usage: "run <command id or title>", summary: "Runs a command, as picking it in the command bar does.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },
     Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.asAgentInput { try await dew.press(args) } },
     Command(name: "settings", usage: "settings [<search>] | get <key> | set <key> <value> | open [<section>]",
             summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },

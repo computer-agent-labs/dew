@@ -31,6 +31,30 @@ extension AppDelegate {
     return KeychainDewTokenStore(profileKey: profileKey)
   }
 
+  /// Where the key that seals auto mode's "on" lives (`DewAgentAutoModeSeal`): beside the session token, in the Keychain,
+  /// or a file in the data root for automated runs and other servers.
+  static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore {
+    if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
+      return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-agent-auto-mode.key"))
+    }
+    let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
+    return KeychainDewTokenStore(profileKey: profileKey + ".dew-agent-auto-mode")
+  }
+
+  /// Auto mode's default found "on" without Dew's seal (`defaults write`, another program): the person decides.
+  func confirmAutoModeChangedOutside(app: AppState, backend: DewBackend) {
+    guard backend.dewAgentSettings.autoModeChangedOutside else { return }
+    app.modals.present(.confirmation(ConfirmationRequest(
+      title: "Keep auto mode on?", message: "Something outside Dew turned on Dew Agent's auto mode. With it on, Dew Agent asks only when it can't tell you meant a step.",
+      icon: "checkmark.shield", buttons: [
+        .init(title: "Keep it on", style: .main) { [weak backend] in
+          // Not for input another agent delivers (`dew ui`): only the person turns auto mode on.
+          backend?.dewAgentSettings.confirmAutoModeChangedOutside(keepOn: !AgentInput.isActive)
+        },
+        .init(title: "Turn it off", style: .cancel) { [weak backend] in backend?.dewAgentSettings.confirmAutoModeChangedOutside(keepOn: false) },
+      ])))
+  }
+
   /// This Mac and profile, as the server knows it: a random id kept in the profile's defaults, bound to this Mac's
   /// hardware UUID. A profile copied to another Mac (Migration Assistant, a restored backup, a copied folder) is then
   /// another device there, so the two Macs offer each other's sessions instead of taking them for their own.
@@ -55,12 +79,15 @@ extension AppDelegate {
 
   func installBackend(app: AppState, commands: CommandSystem) {
     guard let backend = Self.makeDewBackend(options: options, defaults: app.machineDefaults, accountDefaults: app.defaults) else {
-      // No server: no account to ask for, and no sign-in, sync or cloud sessions.
+      // No server: no account to ask for, and no sign-in card, sync or cloud sessions.
       app.backend = nil
       app.enforcesAccountGate = false
       return
     }
     app.backend = backend
+    backend.dewAgentSettings.installAutoModeSeal(DewAgentAutoModeSeal(store: Self.autoModeSealStore(options: options)))
+    // Only a build with Dew Agent asks about its auto mode.
+    if AppExtras.isPresent { confirmAutoModeChangedOutside(app: app, backend: backend) }
     if let accountData = app.accountData {
       backend.account.accountData = accountData
       // A session for another account, or Log out: the app opens that account's data (or none) in place.

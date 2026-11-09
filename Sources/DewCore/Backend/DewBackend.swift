@@ -117,20 +117,49 @@ public final class DewAgentSettings {
   public static let defaultModelID = "default"
 
   /// Auto mode for new chats (Settings › AI › Ask Dew › Auto mode): off unless the person turns it on. Per Mac, not
-  /// synced (a trust setting shouldn't switch on from another device), and not in `dew settings`.
-  public var autoMode: Bool { didSet { defaults.set(autoMode, forKey: Keys.autoMode) } }
+  /// synced (a trust setting shouldn't switch on from another device), and not in `dew settings`. "On" is sealed
+  /// (`DewAgentAutoModeSeal`, a key in the Keychain): one written outside Dew (`defaults write …`) reads as off until the
+  /// person confirms it (`autoModeChangedOutside`).
+  public var autoMode: Bool {
+    didSet {
+      defaults.set(autoMode, forKey: Keys.autoMode)
+      defaults.set(autoMode ? autoModeSeal?.seal() : nil, forKey: Keys.autoModeSeal)
+    }
+  }
+  /// "On" was found without Dew's seal: the app asks the person whether to keep it.
+  public private(set) var autoModeChangedOutside = false
+  private var autoModeSeal: DewAgentAutoModeSeal?
+
+  /// Checks the stored "on" against the seal, once the Keychain is at hand (`BackendWiring`). Without a seal, "on" is off.
+  public func installAutoModeSeal(_ seal: DewAgentAutoModeSeal) {
+    autoModeSeal = seal
+    let stored = defaults.bool(forKey: Keys.autoMode)
+    if stored, seal.holds(defaults.string(forKey: Keys.autoModeSeal)) {
+      autoMode = true
+    } else if stored {
+      autoModeChangedOutside = true
+    }
+  }
+
+  /// The person's answer to "turned on outside Dew": on (sealed now) or off.
+  public func confirmAutoModeChangedOutside(keepOn: Bool) {
+    autoModeChangedOutside = false
+    autoMode = keepOn
+  }
   /// Settings › AI: the "AI" switch and each feature's (Page Rename and Magic Previews under their original keys).
   public let ai: AIControls
 
   public init(defaults: UserDefaults) {
     self.defaults = defaults
     modelID = defaults.string(forKey: Keys.model) ?? Self.defaultModelID
-    autoMode = defaults.bool(forKey: Keys.autoMode)
+    // Off until the seal says the stored "on" is Dew's own (`installAutoModeSeal`).
+    autoMode = false
     ai = AIControls(defaults: defaults)
   }
 
   public enum Keys {
     public static let model = "dewAgentModel"
     public static let autoMode = "dewAgentAutoMode"
+    public static let autoModeSeal = "dewAgentAutoModeSeal"
   }
 }
