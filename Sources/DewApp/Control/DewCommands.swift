@@ -41,6 +41,10 @@ final class DewCommands {
     if let refused = AgentInput.refused {
       AgentInput.refused = nil
       output.text += "\n" + refused
+      if var data = output.data as? [String: Any] {
+        data["refused"] = refused
+        output.data = data
+      }
     }
     return output
   }
