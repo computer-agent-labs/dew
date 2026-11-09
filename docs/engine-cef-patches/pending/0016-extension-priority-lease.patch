@@ -142,10 +142,10 @@ index 4e614defdf..b0f689e25e 100644
    }
 diff --git a/extensions/browser/dew_extension_lease.h b/extensions/browser/dew_extension_lease.h
 new file mode 100644
-index 0000000000..874ebfa8fd
+index 0000000000..a0931c1e87
 --- /dev/null
 +++ b/extensions/browser/dew_extension_lease.h
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,133 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
@@ -185,7 +185,8 @@ index 0000000000..874ebfa8fd
 +// stopped worker starts for it), on:
 +// - a content script in a shown page messaging its own extension (opening a
 +//   channel, or on a port it opened) while the page has transient user
-+//   activation, or for the first time in that document (an autofocused field);
++//   activation, or for the first time in the page's main document (an
++//   autofocused field);
 +// - an event the person caused (action click, command, context menu click:
 +//   events dispatched with a user gesture);
 +// - the app's word that the person focused an editable field or types in a
@@ -280,10 +281,10 @@ index 0000000000..874ebfa8fd
 +#endif  // EXTENSIONS_BROWSER_DEW_EXTENSION_LEASE_H_
 diff --git a/extensions/browser/dew_extension_lease.cc b/extensions/browser/dew_extension_lease.cc
 new file mode 100644
-index 0000000000..8862e26398
+index 0000000000..9edd4c8e9e
 --- /dev/null
 +++ b/extensions/browser/dew_extension_lease.cc
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,253 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
@@ -399,11 +400,13 @@ index 0000000000..8862e26398
 +  if (source->HasTransientUserActivation()) {
 +    return true;
 +  }
-+  // Without activation, once per document: a field focused at load asks its
-+  // extension once; heartbeats after that don't renew.
-+  return DewLeaseDiscovered::GetOrCreateForCurrentDocument(source)
-+      ->extensions.insert(extension_id)
-+      .second;
++  // Without activation, once per page's main document: a field focused at load
++  // asks its extension once; heartbeats after that, and subframes loading (ads
++  // reloading, frames as the page scrolls), don't renew.
++  return source->IsInPrimaryMainFrame() &&
++         DewLeaseDiscovered::GetOrCreateForCurrentDocument(source)
++             ->extensions.insert(extension_id)
++             .second;
 +}
 +
 +void DewExtensionLeases::OnContentScriptMessage(

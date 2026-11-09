@@ -102,18 +102,21 @@ extension CommandTrackSuites {
       @MainActor func openMenu(_ field: String, _ label: String) async throws -> JSONValue {
         _ = try await ctx.js(br, "(document.activeElement && document.activeElement.blur(), ['menufocus', 'menuopen', 'menu'].forEach(k => { document.documentElement.removeAttribute('data-dewprobe-' + k); delete window.__result[k]; }), true)")
         let start = Date()
-        if foreground && ctx.canUseRealInput(w) {
+        let person = foreground && ctx.canUseRealInput(w)
+        if person {
           await E2EInput.click(at: try await ctx.pagePoint("#\(field)", in: br), in: w)
         } else {
           try await ctx.focusField(field, in: br, window: w)
         }
         _ = try await ctx.waitForJS(br, "window.__result.menu || null", timeout: 10)
         let ms = Date().timeIntervalSince(start) * 1000
+        let asked = state()  // at once: with the 3 s arm a slow answer's lease ends soon after
         let opened = try await ctx.waitForJS(br, "window.__result.menuopen || null", timeout: 10)
         ctx.metric("inline_menu.\(label)_ms", ms)
-        ctx.log("\(label) worker: menu in \(Int(ms)) ms; leases \(state().leases), boosted workers \(state().boosted)")
-        if leases {
-          ctx.expect(state().boosted >= 1, "\(label) worker: boosted while asked", "\(state())")
+        ctx.log("\(label) worker: menu in \(Int(ms)) ms; leases \(asked.leases), boosted workers \(asked.boosted)")
+        // A focus from script leases once a page (the page's first message already did): only a click is checked.
+        if leases && person {
+          ctx.expect(asked.boosted >= 1, "\(label) worker: boosted while asked", "\(asked)")
         }
         return opened
       }
