@@ -13,6 +13,7 @@
 <div class="row"><a class="btn" id="blank-opener" href="/popup/child.html?via=blank-opener" target="_blank" rel="opener">target=_blank rel=opener</a></div>
 <div class="row"><a class="btn" id="blank-noopener" href="/popup/child.html?via=noopener" target="_blank" rel="noopener">target=_blank rel=noopener</a></div>
 <div class="row"><a class="btn" id="plain" href="/popup/child.html?via=plain">plain link (⌘-click / middle / ⇧ / ⌥)</a></div>
+<div class="row"><a class="btn" id="broken-host" href="#">broken address</a> (the site's name followed by an escaped backslash, as a forum writes "site.test\")</div>
 <div class="row"><a class="btn" id="download-attr" href="/download/attachment?name=linked.txt&size=64" download>download attribute</a></div>
 <div class="row"><button id="wopen">window.open(url)</button> no features</div>
 <div class="row"><button id="wopen-named">window.open(url, "named")</button> named target, no features</div>
@@ -22,6 +23,9 @@
 <script>
 (function () {
   let opened = 0;
+  // http://127.0.0.1:PORT%5C/popup/child.html: an address Chromium can't parse (it would open about:blank#blocked).
+  // Here the junk spoils the port; a forum's (www.site.test%5C) spoils the host name, which the unit tests cover.
+  document.getElementById('broken-host').setAttribute('href', location.origin + '%5C/popup/child.html?via=broken');
   window.addEventListener('message', function (e) {
     if (e.data && e.data.type === 'child-hello') {
       F.report('childHello.' + e.data.via, {hasOpener: e.data.hasOpener, origin: e.origin});

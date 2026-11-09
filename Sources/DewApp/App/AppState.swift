@@ -629,7 +629,7 @@ enum PageScripts {
   nonisolated(unsafe) static var youTubeHardwareVideo = false
 
   static var all: [UserScript] {
-    [WebNotificationFilter.userScript] + (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo) ? [YouTubeVideoCodec.userScript] : [])
+    [WebNotificationFilter.userScript, BrokenLinkRepair.userScript] + (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo) ? [YouTubeVideoCodec.userScript] : [])
   }
 }
 

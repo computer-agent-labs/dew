@@ -355,6 +355,24 @@ final class UISuites: E2ESuiteProvider {
         await ctx.checkPersisted(d, "after ⌘-click")
       }
 
+      // A forum writes a link typed as "site.test\" as http://www.site.test%5C, which Chromium (Chrome too) opens as
+      // about:blank#blocked; Dew's page script repairs it as it's clicked (`BrokenLinkRepair`).
+      s.test("links: a link broken by junk after the site's name (a forum's %5C) opens the site, not about:blank#blocked",
+             requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let t = try await ctx.workspace(d, "Broken link", tree: [("page", [])])
+        let page = t["page"]
+        try await ctx.clickRow(d, w, page)
+        let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+        try await ctx.loadFixture(b, "/popup/links.html")
+        let href = try await ctx.js(b, "document.getElementById('broken-host').getAttribute('href')").string ?? ""
+        ctx.expect(href.hasSuffix("%5C/popup/child.html?via=broken"), "the page wrote the broken address", href)
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#broken-host", handle: b), in: w)
+        try await ctx.waitUntil("the linked page loads", timeout: 8) { b.state.url?.path == "/popup/child.html" && !b.state.isLoading }
+        ctx.expectEqual(b.state.url?.query, "via=broken", "the link's own page")
+        ctx.expectEqual(b.state.url?.host, ctx.fixtures?.baseURL.host, "the site the link named")
+      }
+
       s.test("popup: window.open with features shows the tab-scoped popup modal; window.close dismisses it", requires: shell.union([.foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Popup", tree: [("site", [])])
