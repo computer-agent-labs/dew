@@ -114,8 +114,9 @@ extension CommandTrackSuites {
         let opened = try await ctx.waitForJS(br, "window.__result.menuopen || null", timeout: 10)
         ctx.metric("inline_menu.\(label)_ms", ms)
         ctx.log("\(label) worker: menu in \(Int(ms)) ms; leases \(asked.leases), boosted workers \(asked.boosted)")
-        // A focus from script leases once a page (the page's first message already did): only a click is checked.
-        if leases && person {
+        // A focus from script leases once a page (the page's first message already did): only a click is checked, and
+        // only an answer within the lease (a slower one's lease may have ended by now).
+        if leases && person && ms < seconds * 1000 {
           ctx.expect(asked.boosted >= 1, "\(label) worker: boosted while asked", "\(asked)")
         }
         return opened
