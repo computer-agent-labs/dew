@@ -116,16 +116,21 @@ public final class DewAgentSettings {
   /// The model id of a person who hasn't picked one.
   public static let defaultModelID = "default"
 
+  /// Auto mode for new chats (Settings › AI › Ask Dew › Auto mode): off unless the person turns it on. Per Mac, not
+  /// synced (a trust setting shouldn't switch on from another device), and not in `dew settings`.
+  public var autoMode: Bool { didSet { defaults.set(autoMode, forKey: Keys.autoMode) } }
   /// Settings › AI: the "AI" switch and each feature's (Page Rename and Magic Previews under their original keys).
   public let ai: AIControls
 
   public init(defaults: UserDefaults) {
     self.defaults = defaults
     modelID = defaults.string(forKey: Keys.model) ?? Self.defaultModelID
+    autoMode = defaults.bool(forKey: Keys.autoMode)
     ai = AIControls(defaults: defaults)
   }
 
   public enum Keys {
     public static let model = "dewAgentModel"
+    public static let autoMode = "dewAgentAutoMode"
   }
 }

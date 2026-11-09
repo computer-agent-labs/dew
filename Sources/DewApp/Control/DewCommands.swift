@@ -28,6 +28,23 @@ final class DewCommands {
     init(_ text: String, data: Any? = nil) { self.text = text; self.data = data ?? ["message": text] }
   }
 
+  /// Input `dew ui` / `dew press` deliver, marked as agent input while it's handled (`AgentInput`): auto mode's switches
+  /// refuse to turn on under it, and what they refused is added to the command's answer.
+  func asAgentInput(_ body: () async throws -> Output) async throws -> Output {
+    AgentInput.refused = nil
+    var output = try await AgentInput.during { () async throws -> Output in
+      let output = try await body()
+      // A posted mouse-up is handled on the run loop's next pass: still under the mark.
+      await WindowInput.settle(0.05)
+      return output
+    }
+    if let refused = AgentInput.refused {
+      AgentInput.refused = nil
+      output.text += "\n" + refused
+    }
+    return output
+  }
+
   struct Failure: Error {
     var message: String
     var code: Int32 = 1
@@ -551,7 +568,7 @@ extension DewCommands {
     Command(name: "commands", usage: "commands [<search>] [--all]",
             summary: "The command bar's commands: id, title, shortcut (--all: shortcut-only ones too).") { dew, args in try dew.listCommands(args) },
     Command(name: "run", usage: "run <command id or title>", summary: "Runs a command, as picking it in the command bar does.") { dew, args in try await dew.runCommand(args) },
-    Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.press(args) },
+    Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.asAgentInput { try await dew.press(args) } },
     Command(name: "settings", usage: "settings [<search>] | get <key> | set <key> <value> | open [<section>]",
             summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
@@ -611,7 +628,7 @@ extension DewCommands {
     Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full] [--cursor]",
             summary: "A PNG of the window as it looks (pages included), or of one page (--page, --tab; --full: all of it). Neither shows the agent's pointer over the page; --cursor draws it into a page's (where it last acted).") { dew, args in try await dew.screenshot(args) },
     Command(name: "ui", usage: uiUsage,
-            summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it. With Dew in the background a click on a menu lists its items instead of opening it; pick runs one.") { dew, args in try await dew.ui(args) },
+            summary: "Dew's own UI: its state from the app (windows, sidebar, the command bar's text and rows, the modal, Settings' tab, questions, menus, the focused field), and clicks and scrolling (window points), typing and keys into it. With Dew in the background a click on a menu lists its items instead of opening it; pick runs one.") { dew, args in try await dew.asAgentInput { try await dew.ui(args) } },
     Command(name: "modal", usage: "modal [close]", summary: "What's open over the window (command bar, Settings, an alert), or closes it.") { dew, args in try dew.modal(args) },
     Command(name: "ask-human", usage: "ask-human <message> [--tab <page>] [--reply] [--timeout s]",
             summary: "Asks the person to do a step on a page (sign in, 2FA…): a banner with Done and Can't; waits for the answer (exit 0, 11 can't, 6 timeout).") { dew, args in

@@ -73,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     let root = options.resolvedUserDataDirectory
     Task.detached(priority: .utility) { SessionBackup.removeSnapshotSyncBackups(root: root) }
+    // The private side's files in the Mac's data root (agents' chats with no project, its logs).
+    AppExtras.core?.dataRootReady(options.resolvedUserDataDirectory)
   }
 
   /// Everything the open account's data is shown with: its database and library, the windows, commands, extensions,
