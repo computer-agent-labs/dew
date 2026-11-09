@@ -150,9 +150,101 @@ bool IsOffTheRecord(DewBrowser* b, CefRefPtr<CefBrowser> browser) {
   return context && !context->IsGlobal() && IsOffTheRecordCachePath(context->GetCachePath());
 }
 
-// `s` as the log shows it: "(private)" for an off-the-record browser.
-std::string Loggable(bool offTheRecord, const CefString& s) {
-  return offTheRecord ? std::string("(private)") : s.ToString();
+namespace {
+
+std::string Lowercased(std::string s) {
+  for (char& c : s) {
+    c = (char)tolower((unsigned char)c);
+  }
+  return s;
+}
+
+// Up to the first of `stops`, at most `cap` bytes.
+std::string Prefix(const std::string& s, const char* stops, size_t cap) {
+  return s.substr(0, std::min(s.find_first_of(stops), cap));
+}
+
+}  // namespace
+
+// dew-engine.log stays on disk in every build, so a published build keeps only the site of a page
+// address. A development build keeps the whole address.
+std::string LogAddressForm(const std::string& url, bool offTheRecord, bool fullAddress) {
+  if (offTheRecord) {
+    return "(private)";
+  }
+  if (fullAddress || url.empty()) {
+    return url;
+  }
+  const size_t colon = url.find(':');
+  bool scheme = colon != std::string::npos && colon > 0 && isalpha((unsigned char)url[0]);
+  for (size_t i = 1; scheme && i < colon; i++) {
+    const char c = url[i];
+    scheme = isalnum((unsigned char)c) || c == '+' || c == '-' || c == '.';
+  }
+  if (!scheme) {
+    return "(not a URL)";
+  }
+  const std::string name = Lowercased(url.substr(0, colon));
+  const std::string rest = url.substr(colon + 1);
+  // An address wrapping another (blob:https://site/uuid): the inner one's site.
+  if (name == "blob" || name == "filesystem" || name == "view-source") {
+    return name + ":" + LogAddressForm(rest, false, false);
+  }
+  if (name == "file") {
+    return "file://";  // never a path of the user's files
+  }
+  if (name == "data") {
+    return "data:" + Prefix(rest, ";,", 64);  // the media type, never the payload
+  }
+  if (name == "about") {
+    return "about:" + Prefix(rest, "?#", 64);  // about:blank, about:srcdoc
+  }
+  const bool special = name == "http" || name == "https" || name == "ws" || name == "wss" || name == "ftp";
+  size_t start = 0;
+  if (special) {
+    start = rest.find_first_not_of("/\\");
+  } else if (rest.compare(0, 2, "//") == 0) {
+    start = 2;  // chrome://, chrome-extension://<id>, devtools://
+  } else {
+    return name + ":";  // mailto:, tel:, javascript: … nothing after the scheme
+  }
+  std::string authority =
+      start == std::string::npos ? "" : Prefix(rest.substr(start), special ? "/?#\\" : "/?#", std::string::npos);
+  if (size_t at = authority.rfind('@'); at != std::string::npos) {
+    authority = authority.substr(at + 1);  // no user name or password, however long (before any cut)
+  }
+  authority = authority.substr(0, 300);  // a host is at most 253 bytes, plus a port
+  std::string host = authority, port;
+  const size_t portColon = authority.rfind(':'), bracket = authority.rfind(']');  // [::1]:8080
+  if (portColon != std::string::npos && (bracket == std::string::npos || portColon > bracket)) {
+    host = authority.substr(0, portColon);
+    port = authority.substr(portColon + 1);
+  }
+  const char* defaultPort = name == "http" || name == "ws" ? "80" : name == "https" || name == "wss" ? "443" : name == "ftp" ? "21" : "";
+  if (port == defaultPort) {
+    port.clear();
+  }
+  return name + "://" + Lowercased(host) + (port.empty() ? "" : ":" + port);
+}
+
+std::string LogAddress(bool offTheRecord, const CefString& url) {
+  return LogAddressForm(url.ToString(), offTheRecord, kEngineLogFullAddresses);
+}
+
+std::string LogFileForm(const std::string& path, bool offTheRecord, bool fullPath) {
+  if (offTheRecord) {
+    return "(private)";
+  }
+  if (fullPath) {
+    return path;
+  }
+  const size_t slash = path.rfind('/'), dot = path.rfind('.');
+  const bool extension = dot != std::string::npos && (slash == std::string::npos || dot > slash + 1) && path.size() - dot <= 10;
+  return extension ? "(file)" + path.substr(dot) : "(file)";
+}
+
+std::string LogFile(bool offTheRecord, const std::string& path) {
+  return LogFileForm(path, offTheRecord, kEngineLogFullAddresses);
 }
 
 CefRefPtr<Client> Client::DefaultClient() {
@@ -201,7 +293,7 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
                            CefRefPtr<CefDictionaryValue>& extra_info,
                            bool* no_javascript_access) {
   DewBrowser* b = Resolve(browser);
-  Log("OnBeforePopup url=%s disp=%d gesture=%d popup_id=%d", Loggable(IsOffTheRecord(b, browser), target_url).c_str(),
+  Log("OnBeforePopup url=%s disp=%d gesture=%d popup_id=%d", LogAddress(IsOffTheRecord(b, browser), target_url).c_str(),
       target_disposition, user_gesture, popup_id);
   if (!b) {
     return true;  // Never let Chrome create stray windows for unknown openers.
@@ -283,8 +375,7 @@ std::string LiveBrowserSummary() {
     CefRefPtr<CefBrowserHost> host = it.second->GetHost();
     std::string url = !f ? "?"
                       : !host || !host->GetRequestContext() ? "(unknown)"
-                      : IsOffTheRecord(nil, it.second) ? "(private)"
-                      : f->GetURL().ToString().substr(0, 80);
+                      : LogAddress(IsOffTheRecord(nil, it.second), f->GetURL()).substr(0, 80);
     out += std::to_string(it.first) + ":" + url + " ";
   }
   return out;
@@ -391,7 +482,7 @@ bool Client::OnConsoleMessage(CefRefPtr<CefBrowser> browser,
 #if DEBUG
   // Development builds only: a page's console text stays out of a published build's log (privacy).
   if (!IsOffTheRecord(Resolve(browser), browser)) {
-    Log("console[%d] %s (%s:%d)", browser->GetIdentifier(), message.ToString().c_str(), source.ToString().c_str(), line);
+    Log("console[%d] %s (%s:%d)", browser->GetIdentifier(), message.ToString().c_str(), LogAddress(false, source).c_str(), line);
   }
 #endif
   return false;
@@ -461,7 +552,7 @@ void Client::OnLoadError(CefRefPtr<CefBrowser> browser,
     return;
   }
   Log("OnLoadError %d %s %s", errorCode, errorText.ToString().c_str(),
-      Loggable(IsOffTheRecord(Resolve(browser), browser), failedUrl).c_str());
+      LogAddress(IsOffTheRecord(Resolve(browser), browser), failedUrl).c_str());
   if (errorCode == ERR_ABORTED) {
     // Navigations replaced by another navigation / downloads: no error for the page, only the
     // news that it was cancelled (a crash reload that never loads is forgotten, TabRuntime).
@@ -637,7 +728,7 @@ bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
                               WindowOpenDisposition target_disposition,
                               bool user_gesture) {
   DewBrowser* b = Resolve(browser);
-  Log("OnOpenURLFromTab url=%s disp=%d", Loggable(IsOffTheRecord(b, browser), target_url).c_str(), target_disposition);
+  Log("OnOpenURLFromTab url=%s disp=%d", LogAddress(IsOffTheRecord(b, browser), target_url).c_str(), target_disposition);
   if (target_disposition == CEF_WOD_CURRENT_TAB || target_disposition == CEF_WOD_SAVE_TO_DISK) {
     return false;
   }
@@ -693,7 +784,7 @@ bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
                                             uint32_t requested_permissions,
                                             CefRefPtr<CefMediaAccessCallback> callback) {
   DewBrowser* b = Resolve(browser);
-  Log("OnRequestMediaAccessPermission origin=%s perms=0x%x", Loggable(IsOffTheRecord(b, browser), requesting_origin).c_str(),
+  Log("OnRequestMediaAccessPermission origin=%s perms=0x%x", LogAddress(IsOffTheRecord(b, browser), requesting_origin).c_str(),
       requested_permissions);
   if (!b) {
     callback->Cancel();
@@ -746,7 +837,7 @@ bool Client::OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser,
                                     uint32_t requested_permissions,
                                     CefRefPtr<CefPermissionPromptCallback> callback) {
   DewBrowser* b = Resolve(browser);
-  Log("OnShowPermissionPrompt origin=%s perms=0x%x", Loggable(IsOffTheRecord(b, browser), requesting_origin).c_str(),
+  Log("OnShowPermissionPrompt origin=%s perms=0x%x", LogAddress(IsOffTheRecord(b, browser), requesting_origin).c_str(),
       requested_permissions);
   if (!b) {
     callback->Continue(CEF_PERMISSION_RESULT_DENY);

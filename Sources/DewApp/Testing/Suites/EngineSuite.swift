@@ -798,7 +798,52 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Engine log
-      s.test("engine log: dew-engine.log rotates past its size limit, keeping one previous file; a page's console only in development builds",
+      s.test("engine log: page addresses keep only their site in a published build, the whole address in a development build; private pages stay (private)") { ctx in
+        @MainActor func site(_ address: String) -> String { DewEngineBootstrap.engineLogAddressForTesting(address, full: false) }
+        let cases: [(String, String)] = [
+          ("https://accounts.google.com/o/oauth2/auth?code=4/0Ab&state=xyz#frag", "https://accounts.google.com"),
+          ("HTTPS://User:Secret@Example.COM:443/a", "https://example.com"),
+          ("https://user:\(String(repeating: "a", count: 520))@host.example/x", "https://host.example"),
+          ("http://127.0.0.1:8080/callback?token=1", "http://127.0.0.1:8080"),
+          ("http://example.com:80/", "http://example.com"),
+          ("http://[::1]:3000/x", "http://[::1]:3000"),
+          ("wss://chat.example.com/socket?session=1", "wss://chat.example.com"),
+          ("https://meet.google.com/", "https://meet.google.com"),
+          ("https://example.com", "https://example.com"),
+          ("chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html?tab=3", "chrome-extension://abcdefghijklmnopabcdefghijklmnop"),
+          ("chrome://extensions/?id=abc", "chrome://extensions"),
+          ("file:///Users/someone/Documents/taxes.pdf", "file://"),
+          ("data:text/html;base64,PGgxPmhpPC9oMT4=", "data:text/html"),
+          ("data:,hello", "data:"),
+          ("about:blank#top", "about:blank"),
+          ("blob:https://site.example/1b2c-uuid", "blob:https://site.example"),
+          ("view-source:https://site.example/page?q=1", "view-source:https://site.example"),
+          ("mailto:someone@example.com", "mailto:"),
+          ("javascript:alert(document.cookie)", "javascript:"),
+          ("not a url", "(not a URL)"),
+          ("", ""),
+        ]
+        for (address, expected) in cases {
+          ctx.expectEqual(site(address), expected, "published form of \(address)")
+          ctx.expectEqual(DewEngineBootstrap.engineLogAddressForTesting(address, full: true), address, "development form keeps \(address)")
+        }
+        for full in [false, true] {
+          ctx.expectEqual(DewEngineBootstrap.engineLogAddressForTesting("https://example.com/a", private: true, full: full), "(private)",
+                          "a private page's address (full=\(full))")
+          ctx.expectEqual(DewEngineBootstrap.engineLogFileForTesting("/Users/someone/Downloads/x.pdf", private: true, full: full), "(private)",
+                          "a private page's download (full=\(full))")
+        }
+        ctx.expectEqual(DewEngineBootstrap.engineLogFileForTesting("/Users/someone/Downloads/Bank statement.pdf", full: false), "(file).pdf", "published form of a download's file")
+        ctx.expectEqual(DewEngineBootstrap.engineLogFileForTesting("/Users/someone/Downloads/README", full: false), "(file)", "a file without an extension")
+        ctx.expectEqual(DewEngineBootstrap.engineLogFileForTesting("/Users/someone/Downloads/x.pdf", full: true), "/Users/someone/Downloads/x.pdf", "development form of a download's file")
+        #if DEBUG
+        ctx.expect(DewEngineBootstrap.engineLogKeepsFullAddresses, "a development build logs whole addresses")
+        #else
+        ctx.expect(!DewEngineBootstrap.engineLogKeepsFullAddresses, "a published build logs only sites")
+        #endif
+      }
+
+      s.test("engine log: dew-engine.log rotates past its size limit, keeping one previous file; a page's console and whole failed addresses only in development builds",
              requires: web) { ctx in
         let dir = ctx.runner.options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true)
         let log = dir.appendingPathComponent("dew-engine.log"), previous = dir.appendingPathComponent("dew-engine.previous.log")
@@ -812,6 +857,19 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(text(log).contains(marker), "a development build logs the page's console")
         #else
         ctx.expect(!text(log).contains(marker), "a published build never logs a page's console")
+        #endif
+
+        // A failed load's address (OnLoadError): its query only in a development build.
+        let refused = ctx.fixtures!.refusedOrigin ?? URL(string: "http://127.0.0.1:1/")!
+        let secret = "e2e-secret-\(UUID().uuidString)"
+        br.handle.load(URL(string: "/e2e-log?code=\(secret)#frag", relativeTo: refused)!.absoluteURL)
+        try await ctx.waitUntil("connection refused", timeout: 15) { br.state.lastError?.code == -102 && !br.state.isLoading }
+        let refusedSite = DewEngineBootstrap.engineLogAddressForTesting(refused.absoluteString, full: false)
+        #if DEBUG
+        ctx.expect(text(log).contains("code=\(secret)"), "a development build logs the whole failed address")
+        #else
+        ctx.expect(!text(log).contains(secret), "a published build never logs a failed address's query")
+        ctx.expect(text(log).contains("OnLoadError -102 ") && text(log).contains(" \(refusedSite)\n"), "a published build logs the failed address's site", refusedSite)
         #endif
 
         let limit = 64 << 10

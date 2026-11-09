@@ -132,6 +132,16 @@ public enum DewEngineBootstrap {
   @MainActor public static func setEngineLogSizeLimitForTesting(_ bytes: Int) { DewEngineCore.setLogSizeLimitForTesting(bytes) }
   /// Tests: writes `line` to dew-engine.log.
   @MainActor public static func engineLogForTesting(_ line: String) { DewEngineCore.logLine(forTesting: line) }
+  /// Tests: `address` as dew-engine.log writes it, in a published build's form (site only) or a development build's.
+  @MainActor public static func engineLogAddressForTesting(_ address: String, private isPrivate: Bool = false, full: Bool) -> String {
+    DewEngineCore.logAddress(forTesting: address, offTheRecord: isPrivate, fullAddress: full)
+  }
+  /// Tests: a download's file as dew-engine.log writes it.
+  @MainActor public static func engineLogFileForTesting(_ path: String, private isPrivate: Bool = false, full: Bool) -> String {
+    DewEngineCore.logFile(forTesting: path, offTheRecord: isPrivate, fullPath: full)
+  }
+  /// This build's dew-engine.log keeps whole page addresses (development builds only).
+  @MainActor public static var engineLogKeepsFullAddresses: Bool { DewEngineCore.logKeepsFullAddresses() }
 
   /// Engine diagnostics (browser/ghost window counts, pump, pipe) for tests and perf runs.
   @MainActor public static func diagnostics(_ engine: any BrowserEngine) -> [String: Any] {

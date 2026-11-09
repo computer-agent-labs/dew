@@ -291,7 +291,7 @@ cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue va
                                allowed ? CEF_CONTENT_SETTING_VALUE_ALLOW : CEF_CONTENT_SETTING_VALUE_BLOCK);
   }
   [self noteMediaOrigin:siteURL profile:kind profileID:profileID];
-  Log("media permission %s: camera=%d microphone=%d %s", IsOffTheRecordContext(context) ? "(private)" : siteURL.c_str(),
+  Log("media permission %s: camera=%d microphone=%d %s", LogAddress(IsOffTheRecordContext(context), siteURL).c_str(),
       (kinds & DewMediaCamera) != 0, (kinds & DewMediaMicrophone) != 0, allowed ? "allowed" : "blocked");
 }
 

@@ -73,6 +73,12 @@ NS_SWIFT_UI_ACTOR
 /// Tests: dew-engine.log rotates past `bytes` (0: the default, 10 MB); `line` is written to it.
 + (void)setLogSizeLimitForTesting:(NSInteger)bytes;
 + (void)logLineForTesting:(NSString*)line;
+/// Tests: `address` as dew-engine.log writes it, in a published (`fullAddress` NO) or development build's form.
++ (NSString*)logAddressForTesting:(NSString*)address offTheRecord:(BOOL)offTheRecord fullAddress:(BOOL)fullAddress;
+/// Tests: a download's file `path` as dew-engine.log writes it.
++ (NSString*)logFileForTesting:(NSString*)path offTheRecord:(BOOL)offTheRecord fullPath:(BOOL)fullPath;
+/// This build's log keeps whole page addresses (a development build).
++ (BOOL)logKeepsFullAddresses;
 
 - (instancetype)init NS_UNAVAILABLE;
 

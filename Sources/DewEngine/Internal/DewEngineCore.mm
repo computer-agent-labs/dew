@@ -639,6 +639,18 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   dew::Log("%s", line.UTF8String ?: "");
 }
 
++ (NSString*)logAddressForTesting:(NSString*)address offTheRecord:(BOOL)offTheRecord fullAddress:(BOOL)fullAddress {
+  return dew::ToNS(dew::LogAddressForm(dew::ToStd(address), offTheRecord, fullAddress));
+}
+
++ (NSString*)logFileForTesting:(NSString*)path offTheRecord:(BOOL)offTheRecord fullPath:(BOOL)fullPath {
+  return dew::ToNS(dew::LogFileForm(dew::ToStd(path), offTheRecord, fullPath));
+}
+
++ (BOOL)logKeepsFullAddresses {
+  return dew::kEngineLogFullAddresses;
+}
+
 + (DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode {
   NSAssert(NSThread.isMainThread, @"DewEngineCore must start on the main thread");
   if (g_engine) {
@@ -1483,15 +1495,16 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
       if (cb && cb->GetMainFrame()) {
         url = dew::ToNS(cb->GetMainFrame()->GetURL()) ?: url;
       }
+      const std::string logged = dew::LogAddress(kind == DewProfileKindIncognito, dew::ToStd(url));
       if (syncQuiet) {
-        dew::Log("closing Chrome-created tab (%s) in isolated profile %s during its extension sync", url.UTF8String,
+        dew::Log("closing Chrome-created tab (%s) in isolated profile %s during its extension sync", logged.c_str(),
                 profileID.UTF8String);
         [browser close:YES];
         return;
       }
       if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
           [url hasPrefix:@"chrome-search://"]) {
-        dew::Log("closing Chrome's post-install tab (%s)", url.UTF8String);
+        dew::Log("closing Chrome's post-install tab (%s)", logged.c_str());
         [browser close:YES];
         return;
       }
@@ -2063,7 +2076,7 @@ static NSString* const kWebStoreLabelScript =
   _downloads[[self downloadKeyForBrowser:browser item:item]] = d;
   [d refreshDanger];  // takes the download's GUID while its page is alive
   callback->Continue(dew::ToStd(dest.path), false);
-  dew::Log("download %u -> %s", item->GetId(), dew::Loggable(d.offTheRecord, dew::ToStd(dest.path)).c_str());
+  dew::Log("download %u -> %s", item->GetId(), dew::LogFile(d.offTheRecord, dew::ToStd(dest.path)).c_str());
   [self.delegate engine:self didStartDownload:d];
   [self watchOrphanedDownloads];
   return YES;
@@ -2089,7 +2102,7 @@ static NSString* const kWebStoreLabelScript =
   d.awaitingDestination = NO;
   [d refreshDanger];  // takes the download's GUID while its page is alive
   callback->Continue(dew::ToStd(dest.path), false);
-  dew::Log("download %u -> %s", itemID, dew::Loggable(d.offTheRecord, dew::ToStd(dest.path)).c_str());
+  dew::Log("download %u -> %s", itemID, dew::LogFile(d.offTheRecord, dew::ToStd(dest.path)).c_str());
   [self.delegate engine:self didStartDownload:d];
   [self watchOrphanedDownloads];
 }

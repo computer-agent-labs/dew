@@ -95,8 +95,24 @@ NSString* _Nullable OffTheRecordParentID(NSString* _Nullable profileID);
 // A browser whose request context is off the record (a private page's, or one Chrome created in it): the engine log
 // leaves out its URLs, origins, console text and downloads' files (DewClient.mm).
 bool IsOffTheRecord(DewBrowser* _Nullable b, CefRefPtr<CefBrowser> browser);
-// `s` as the log shows it: "(private)" for an off-the-record browser.
-std::string Loggable(bool offTheRecord, const CefString& s);
+// dew-engine.log stays on disk in every build: a published build writes only the site of a page address, a
+// development build the whole of it (as it writes a page's console only in development builds).
+#if DEBUG
+constexpr bool kEngineLogFullAddresses = true;
+#else
+constexpr bool kEngineLogFullAddresses = false;
+#endif
+// A page address (URL, origin, failed or popup URL) as dew-engine.log writes it, through `LogAddressForm`.
+std::string LogAddress(bool offTheRecord, const CefString& url);
+// "(private)" for an off-the-record browser; else the whole address when `fullAddress`; else its site: scheme, host and
+// a port that isn't the scheme's default ("https://accounts.google.com", "http://127.0.0.1:8080"), no user name, path,
+// query or fragment. Other schemes: "chrome-extension://<id>", "file://" (no path), "data:<media type>" (no payload),
+// "about:blank", "blob:<inner site>", "mailto:" (nothing after the scheme); "(not a URL)" without a scheme.
+std::string LogAddressForm(const std::string& url, bool offTheRecord, bool fullAddress);
+// A download's file as the log shows it: "(private)" off the record; a published build keeps only its extension
+// ("(file).pdf"), its name often being the page's own (a statement, an invoice).
+std::string LogFile(bool offTheRecord, const std::string& path);
+std::string LogFileForm(const std::string& path, bool offTheRecord, bool fullPath);
 // The site Chrome keys camera / microphone permission by ("https://meet.google.com/"): the origin of a page's
 // top-level URL; empty for anything but http(s).
 std::string MediaSiteURL(NSURL* _Nullable url);
