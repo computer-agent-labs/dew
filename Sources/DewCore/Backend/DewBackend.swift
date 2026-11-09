@@ -122,10 +122,18 @@ public final class DewAgentSettings {
   /// person confirms it (`autoModeChangedOutside`).
   public var autoMode: Bool {
     didSet {
+      guard !restoring else { return }
       defaults.set(autoMode, forKey: Keys.autoMode)
-      defaults.set(autoMode ? autoModeSeal?.seal() : nil, forKey: Keys.autoModeSeal)
+      if autoMode {
+        defaults.set(autoModeSeal?.turnOn(), forKey: Keys.autoModeSeal)
+      } else {
+        autoModeSeal?.turnOff()
+        defaults.removeObject(forKey: Keys.autoModeSeal)
+      }
     }
   }
+  /// Set while the stored "on" is read back as it was (`installAutoModeSeal`): nothing is rewritten.
+  private var restoring = false
   /// "On" was found without Dew's seal: the app asks the person whether to keep it.
   public private(set) var autoModeChangedOutside = false
   private var autoModeSeal: DewAgentAutoModeSeal?
@@ -135,7 +143,9 @@ public final class DewAgentSettings {
     autoModeSeal = seal
     let stored = defaults.bool(forKey: Keys.autoMode)
     if stored, seal.holds(defaults.string(forKey: Keys.autoModeSeal)) {
+      restoring = true
       autoMode = true
+      restoring = false
     } else if stored {
       autoModeChangedOutside = true
     }
