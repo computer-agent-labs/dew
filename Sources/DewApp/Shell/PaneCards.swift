@@ -47,7 +47,13 @@ struct PaneCard: View {
         .frame(width: max(0, clip.width), height: max(0, clip.height))
       PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band,
                   peekInset: peekInset,
-                  agentLabelOnEdge: tab.flatMap { AgentEdgeLabel.room(for: $0.id, card: card, band: band) } != nil)
+                  // Only with an agent's mark or Dew Agent's notice on the page: `room` reads the title's gap, which moves
+                  // on every frame the title does (a sidebar slide), and the card would run its body again each frame
+                  // for nothing.
+                  agentLabelOnEdge: tab.flatMap {
+                    AgentPresence.shared.marks[$0.id] == nil && AgentPresence.shared.questions[$0.id]?.isNotice != true
+                      ? nil : AgentEdgeLabel.room(for: $0.id, card: card, band: band)
+                  } != nil)
       if band > 0 {
         // The band: the page's top colour, so the bar and the page are one piece, with a faint divider along its bottom.
         // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window

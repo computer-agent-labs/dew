@@ -153,10 +153,11 @@ struct AgentEdgeLabels: View {
   @ViewBuilder
   private func label(for tab: BrowserTab?, card: CGRect) -> some View {
     let presence = AgentPresence.shared
-    if let tab, let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand), presence.markersHidden == 0 {
+    if let tab, presence.markersHidden == 0 {
       let notice = presence.questions[tab.id].flatMap { $0.isNotice ? $0 : nil }
       let mark = presence.questions[tab.id] == nil || notice != nil ? presence.marks[tab.id] : nil
-      if mark != nil || notice != nil {
+      // The mark or notice first: `room` reads the title's gap, which moves on every frame the title does.
+      if mark != nil || notice != nil, let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand) {
         HStack(spacing: 6) {
           if let mark {
             let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)

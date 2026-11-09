@@ -503,9 +503,15 @@ struct TitleBarPill: View {
   /// The title held down: it presses in.
   @State private var pressingTitle = false
   @State private var showingSitePreferences = false
-  /// The pill's and its title's leading edges (window points), for the empty part of the row (`publishTitleGap`).
-  @State private var pillMinX: CGFloat?
-  @State private var titleMinX: CGFloat?
+  /// The pill's and its title's leading edges (window points), for the empty part of the row (`publishTitleGap`). Not
+  /// `@State`: the body never reads them, and a state write on every frame the pill moves (a sidebar slide, focus mode,
+  /// split screen) made SwiftUI run the pill's body again each frame.
+  @State private var edges = TitleEdges()
+
+  final class TitleEdges {
+    var pillMinX: CGFloat?
+    var titleMinX: CGFloat?
+  }
 
   enum HoverZone { case left, center, right }
   private let iconWidth: CGFloat = 24
@@ -567,7 +573,7 @@ struct TitleBarPill: View {
         // Faded on the band, unless its colour is a mid-tone the faded text doesn't read on (`ToolbarInk.strong`).
         .opacity(ink?.textOpacity(0.8) ?? 0.8)
         // Where the title starts: an agent's marker label may use the row up to there (`AgentEdgeLabel`).
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { titleMinX = $0; publishTitleGap() }
+        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.titleMinX = $0; publishTitleGap() }
         .e2eFrame("\(miniWindow ? "miniWindow" : "topbar").title.\(tab.id.uuidString)")
         Spacer(minLength: CGFloat(rightButtons.count) * iconWidth)
       }
@@ -596,7 +602,7 @@ struct TitleBarPill: View {
       }
       .layoutPriority(-1)
     }
-    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { pillMinX = $0; publishTitleGap() }
+    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.pillMinX = $0; publishTitleGap() }
     .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
     .onHover { hoveringButtons = $0 }
     .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
@@ -644,7 +650,7 @@ struct TitleBarPill: View {
   /// The row between the left-hand controls and the title, for an agent's marker label on the card's edge. Not a
   /// mini-window's (its page has no card).
   private func publishTitleGap() {
-    guard !miniWindow, let pillMinX, let titleMinX else { return }
+    guard !miniWindow, let pillMinX = edges.pillMinX, let titleMinX = edges.titleMinX else { return }
     let leading = pillMinX + leftControlsWidth + 5
     AgentPresence.shared.setTitleGap(titleMinX > leading ? leading...titleMinX : nil, for: tab.id)
   }
