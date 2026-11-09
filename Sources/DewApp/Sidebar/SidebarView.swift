@@ -151,7 +151,11 @@ struct TabColumnView: View {
   /// pages, which are 4 pt apart).
   static let appletsToTitle: CGFloat = 16
   static let titleToFirstPage: CGFloat = 12
-  /// No footer under the column (sync went, as auto-sync does it; ⌘ went to the top bar): what's
+  /// The workspace's actions row (`WorkspaceActionsRow`) sits between them: 2 pt under the title's pill, and its 22 pt
+  /// 8 pt above the first page's pill (Clear's hover pill as far from it as the title's is from the row).
+  static let titleToActions: CGFloat = 2
+  static let actionsToFirstPage: CGFloat = titleToFirstPage - 4
+  /// No footer under the column (sync went, as auto-sync does it; ⌘ went to the top bar, then into Lazy Search): what's
   /// last in it ends level with the last workspace tile (Shared with me). The column ends 8 pt above the sidebar's
   /// bottom (`SidebarView`), the tiles 10 pt above it (7 pt under the workspace column and their 3 pt padding). A pinned
   /// New Page row's pill is 2 pt inside its 40 pt row, so it's level as it is; a card takes the other 2 pt.
@@ -172,7 +176,10 @@ struct TabColumnView: View {
       // pill 2 pt down). Without applets it's centred on the first workspace tile, like the applets (36 pt to its 38).
       WorkspaceTitleView(workspace: workspace)
         .padding(.top, showsApplets ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
-        .padding(.bottom, Self.titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
+        .padding(.bottom, Self.titleToActions)
+      // Arc's hairline with Tidy's broom and Clear at its end (2026-11-07), between the title and the pages.
+      WorkspaceActionsRow(workspace: workspace)
+        .padding(.bottom, Self.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
       // Its pages fade out over their last 5 pt (`TabListContainerView`), above a pinned New Page row too. It reaches
       // into the column's margins (the rows stay on the column's edges), so a selected page's shadow isn't cut off.
       TabListTable(workspace: workspace)

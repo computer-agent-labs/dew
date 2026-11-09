@@ -54,6 +54,8 @@ enum UIScenarios {
   static var pinnedByScenario: [String] = []
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
   static var sidebarWidthBefore: CGFloat?
+  /// The Side pages `toolbarrowplain` / `toolbarrowext` / `toolbarrownarrow` moved to Main (their reset moves them back).
+  static var sideTabsMoved: [BrowserTab] = []
   /// The importer's locator before `importoptions*` pointed it at an empty home, and that home (their reset puts the
   /// locator back and removes the home).
   static var importLocatorBefore: BrowserImportLocator?
@@ -183,6 +185,7 @@ enum UIScenarios {
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
+      toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
@@ -811,6 +814,35 @@ enum UIScenarios {
         }
         app.refreshDisplayedTabs(immediately: true)
         try? await Task.sleep(for: .milliseconds(900))
+      case .toolbarrow, .toolbarrowdark, .toolbarrowplain, .toolbarrowext, .toolbarrowextdark, .toolbarrownarrow:
+        // The top of the sidebar for the toolbar / workspace-row climb (2026-11-06): the top bar's left segment, the
+        // applets, the title row, the actions row under it (Tidy's broom, Clear) and the first pages. `toolbarrow(dark)`
+        // with the demo's Side pages (a split screen: the Main label under the title); `plain` without them (no label);
+        // `ext(dark)` plain with the enabled extensions pinned on the row; `narrow` that at the narrowest sidebar.
+        // The Mac's own appearance either way, so the light states stay light on a Mac set to dark.
+        let dark = self == .toolbarrowdark || self == .toolbarrowextdark
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        if dark {
+          app.preferences.colorScheme = .dark
+        }
+        app.updatePalette()
+        DemoContent.seedApplets(app: app, count: 6)
+        if self != .toolbarrow && self != .toolbarrowdark, let ws {
+          UIScenarios.sideTabsMoved = ws.secondaryTabs
+          for tab in UIScenarios.sideTabsMoved { tab.displayInSideView = false }
+        }
+        if self == .toolbarrowext || self == .toolbarrowextdark || self == .toolbarrownarrow, let ws, let model = app.extensions?.model {
+          for info in model.installed where info.isEnabled && !model.isPinned(info.id, in: ws.id) {
+            model.setPinned(info.id, in: ws.id, pinned: true)
+            UIScenarios.pinnedByScenario.append(info.id)
+          }
+        }
+        if self == .toolbarrownarrow {
+          UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
+          app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(900))
       case .wsextensions:
         // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
         DemoContent.seedApplets(app: app, count: 6)
@@ -1082,6 +1114,22 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
+      case .toolbarrow, .toolbarrowdark, .toolbarrowplain, .toolbarrowext, .toolbarrowextdark, .toolbarrownarrow:
+        DemoContent.clearApplets(app: app)
+        for tab in UIScenarios.sideTabsMoved { tab.displayInSideView = true }
+        UIScenarios.sideTabsMoved = []
+        if let ws = app.currentWorkspace, let model = app.extensions?.model {
+          for id in UIScenarios.pinnedByScenario { model.setPinned(id, in: ws.id, pinned: false) }
+        }
+        UIScenarios.pinnedByScenario = []
+        if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
+        UIScenarios.sidebarWidthBefore = nil
+        app.refreshDisplayedTabs(immediately: true)
+        NSApp.appearance = nil
+        if self == .toolbarrowdark || self == .toolbarrowextdark {
+          app.preferences.colorScheme = .magic
+        }
+        app.updatePalette()
       case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
@@ -1483,6 +1531,34 @@ struct SetupStandInDesktop: View {
       Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).clipped().allowsHitTesting(false)
     } else {
       StandInDesktopView()
+    }
+  }
+}
+
+/// A frame of a UI scenario's clip: a part of our own window, captured off the main thread (animations run on it), and
+/// its time from the recording's start.
+struct UIClipFrame: @unchecked Sendable {
+  let ms: Int
+  let image: CGImage
+
+  /// Captures `rect` (screen points, top-left origin) of `windowNumber` as fast as it can for `seconds`.
+  nonisolated static func record(windowNumber: Int, rect: CGRect, seconds: Double) async -> [UIClipFrame] {
+    await withCheckedContinuation { continuation in
+      Thread.detachNewThread {
+        typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return continuation.resume(returning: []) }
+        let fn = unsafeBitCast(sym, to: CreateImage.self)
+        var frames: [UIClipFrame] = []
+        let start = Date()
+        while Date().timeIntervalSince(start) < seconds {
+          // kCGWindowListOptionIncludingWindow, kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution
+          // At most one frame per 8 ms (125 fps): enough for a 60 fps clip, without a gigabyte of near-duplicates.
+          if let last = frames.last, Int(Date().timeIntervalSince(start) * 1000) - last.ms < 8 { usleep(1000); continue }
+          guard let image = fn(rect, 1 << 3, UInt32(windowNumber), 1 | 1 << 3)?.takeRetainedValue() else { continue }
+          frames.append(UIClipFrame(ms: Int(Date().timeIntervalSince(start) * 1000), image: image))
+        }
+        continuation.resume(returning: frames)
+      }
     }
   }
 }

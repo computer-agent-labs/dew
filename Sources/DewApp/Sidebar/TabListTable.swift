@@ -949,7 +949,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Draws `row`'s `layer` `dy` points from its place, then slides it there (the rows' 0.1 s ease-in-out).
   private func slide(_ row: SidebarRow, _ layer: CALayer, from dy: CGFloat) {
+    // A Tidy glide still under way gives way entirely, its dim and raise too (`animateRowLayers`).
     layer.removeAnimation(forKey: "dew.slide")
+    layer.removeAnimation(forKey: "dew.dim")
+    layer.zPosition = 0
     guard abs(dy) > 0.5 else { return }
     let slide = CABasicAnimation(keyPath: "position")
     slide.isAdditive = true
@@ -1070,13 +1073,22 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let visible = table.rows(in: table.visibleRect)
     guard visible.length > 0 else { return }
     let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+    // Tidy's reorder glides in: each moved page 0.07 s after the one above it, over 0.5 s and
+    // softly, so you can follow where things went.
+    let glide = table === self.table && workspace.map { AppExtras.sidebar?.takeTidyGlide(for: $0.id, app: app) ?? false } ?? false
+    let glideTiming = CAMediaTimingFunction(controlPoints: 0.25, 0.85, 0.3, 1)
+    var glideOrder = 0
+    var raised: [CALayer] = []
     for i in visible.location..<min(visible.location + visible.length, newRows.count) {
       if let only, !only.contains(i) { continue }
       let isNew = inserted.contains(i)
       guard let rowView = table.rowView(atRow: i, makeIfNecessary: isNew), let layer = rowView.layer else { continue }
       if let oldY = origins[newRows[i].id] {
         let dy = oldY - rowView.frame.minY
+        // A glide still under way (an Undo right after Tidy) gives way entirely, its dim and raise too.
         layer.removeAnimation(forKey: "dew.slide")
+        layer.removeAnimation(forKey: "dew.dim")
+        layer.zPosition = 0
         guard abs(dy) > 0.5 else { continue }
         let slide = CABasicAnimation(keyPath: "position")
         slide.isAdditive = true
@@ -1084,6 +1096,27 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         slide.toValue = NSValue(point: .zero)
         slide.duration = 0.1
         slide.timingFunction = timing
+        if glide {
+          slide.duration = Self.glideDuration
+          slide.timingFunction = glideTiming
+          slide.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + Self.glideStagger * Double(glideOrder)
+          slide.fillMode = .backwards
+          // Where rows cross, a page going up passes over the others, and one going down all but fades as it passes
+          // under them, so their texts never read over each other.
+          if dy * (table.isFlipped ? 1 : -1) > 0 {
+            layer.zPosition = 1
+            raised.append(layer)
+          } else {
+            let dim = CAKeyframeAnimation(keyPath: "opacity")
+            dim.values = [1, 0.08, 0.08, 1]
+            dim.keyTimes = [0, 0.2, 0.65, 1]
+            dim.duration = slide.duration
+            dim.beginTime = slide.beginTime
+            dim.fillMode = .backwards
+            layer.add(dim, forKey: "dew.dim")
+          }
+          glideOrder += 1
+        }
         layer.add(slide, forKey: "dew.slide")
         lastSlides[newRows[i].id] = dy
       } else if isNew {
@@ -1096,7 +1129,18 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         layer.add(fade, forKey: "dew.fade")
       }
     }
+    if !raised.isEmpty {
+      let done = Self.glideDuration + Self.glideStagger * Double(glideOrder)
+      Task { @MainActor [raised] in
+        try? await Task.sleep(for: .seconds(done))
+        // A row still sliding is a later glide's: it lowers it when that ends.
+        for layer in raised where layer.animation(forKey: "dew.slide") == nil { layer.zPosition = 0 }
+      }
+    }
   }
+
+  /// Tidy's glide (`animateRowLayers`): each moved row's slide, and the wait before the next row's.
+  private static let glideDuration: CFTimeInterval = 0.5, glideStagger: CFTimeInterval = 0.07
 
   func scrollToActive(animated: Bool = false) {
     guard app.sidebar.tabDrag == nil, let active = workspace?.activeTab, let i = rowIndex(ofTab: active.id) else { return }

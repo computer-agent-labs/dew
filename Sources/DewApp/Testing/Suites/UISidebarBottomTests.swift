@@ -1,8 +1,9 @@
 import AppKit
 import DewCore
 
-/// The sidebar's bottom (2026-11-05): no footer. Sync went (auto-sync does it) and ⌘ went to the top bar, left of
-/// Lazy Search; it opens the Command Line on the cheat sheet and feedback. What's last in the page column ends level with
+/// The sidebar's bottom (2026-11-05): no footer. Sync went (auto-sync does it) and ⌘ went to the top bar, then
+/// into Lazy Search (the top bar over the sidebar is the magnifier only): its "Search all Dew Commands"
+/// row and ⌘K open the Command Line on the cheat sheet and feedback. What's last in the page column ends level with
 /// the last workspace tile (Shared with me): a pinned New Page row, Main's or the split screen's, or the update card,
 /// which pushes the list up. The workspace title, in the footer from 09-29, is back above the first page
 /// (at a page row's size, more space to the applets and the first page than between pages, the pinned
@@ -13,50 +14,56 @@ extension UISuites {
 
     // Clicks, and Esc only with the app in front (else what Esc runs): it runs in background mode too
     // (`E2EVirtualPointer`).
-    s.test("sidebar bottom: no footer; ⌘ left of Lazy Search in the top bar opens the Command Line on the cheat sheet and feedback",
+    s.test("sidebar bottom: no footer; over the sidebar the top bar ends in Lazy Search alone, whose Search all Dew Commands row, like ⌘K, opens the Command Line on the cheat sheet and feedback",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       _ = try await ctx.workspace(d, "Bottom", tree: [("a", [])])
       try await ctx.env.ensureForeground(w)
-      // Wide enough for ⌘ (it steps aside under about 242 pt).
       let before = app.layout.leftPanelWidth
       ctx.onCleanup { app.layout.leftPanelWidth = before }
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
-      try await ctx.waitUntil("⌘ and Lazy Search are on screen over the wider sidebar", timeout: 3) {
-        frame("sidebar").map { abs($0.width - Metrics.sidebarDefaultWidth) < 0.5 } == true
-          && frame("topbar.commandLine").map { $0.maxX > Metrics.sidebarDefaultWidth - 80 } == true && frame("topbar.lazySearch") != nil
+      try await ctx.waitUntil("Lazy Search is on screen over the wider sidebar", timeout: 3) {
+        frame("sidebar").map { abs($0.width - Metrics.sidebarDefaultWidth) < 0.5 } == true && frame("topbar.lazySearch") != nil
       }
-      let command = try ctx.unwrap(frame("topbar.commandLine"), "⌘"), search = try ctx.unwrap(frame("topbar.lazySearch"), "Lazy Search")
+      let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "sidebar toggle"), search = try ctx.unwrap(frame("topbar.lazySearch"), "Lazy Search")
       let sidebar = try ctx.unwrap(frame("sidebar"), "sidebar")
-      ctx.log("⌘ \(command) Lazy Search \(search) sidebar \(sidebar)")
-      ctx.expect(command.maxX <= search.minX + 0.5, "⌘, then Lazy Search from left to right")
-      // Their 35 pt buttons 2 pt apart: the wider ⌘ glyph gets the same ink gap on both sides (21 pt).
-      ctx.expect(abs(search.minX - command.maxX - (5 - TopBarLeftSegment.commandTrailingPull)) < 0.5,
-                 "Lazy Search 3 pt closer to ⌘ than the buttons' spacing", "gap \(search.minX - command.maxX)")
-      ctx.expect(abs(command.midY - search.midY) < 1, "one row")
-      ctx.expect(command.minY > sidebar.maxY - 60, "in the top bar, over the sidebar")
+      ctx.log("toggle \(toggle) Lazy Search \(search) sidebar \(sidebar)")
+      ctx.expect(abs(search.maxX - (sidebar.maxX - Metrics.appMargin)) < 0.5, "Lazy Search at the segment's end", "ends at \(search.maxX)")
+      ctx.expect(abs(toggle.midY - search.midY) < 1, "one row")
+      ctx.expect(search.minY > sidebar.maxY - 60, "in the top bar, over the sidebar")
+      ctx.expect(frame("topbar.commandLine") == nil && frame("topbar.cleanUp") == nil, "no ⌘ and no clean-up in the top bar")
       ctx.expect(frame("sidebarFooter.sync") == nil && frame("sidebarFooter.commandLine") == nil, "no footer buttons")
 
-      await E2EInput.hover(to: NSPoint(x: command.midX, y: command.midY), in: w)
-      await E2EInput.click(at: NSPoint(x: command.midX, y: command.midY), in: w)
-      try await ctx.waitUntil("the Command Line opens", timeout: 3) { c.e2eIsCommandBarOpen && !c.e2eCommandBarResults().isEmpty }
+      @MainActor func close(_ what: String) async throws {
+        if ctx.canUseRealInput(w) {
+          await E2EInput.press(.escape, in: w)
+        } else {
+          system.env.modals.clickOut(keyboardShortcut: true)   // what Esc runs
+        }
+        try await ctx.waitUntil("\(what) closes", timeout: 3) { !c.e2eIsCommandBarOpen }
+      }
+      await E2EInput.hover(to: NSPoint(x: search.midX, y: search.midY), in: w)
+      await E2EInput.click(at: NSPoint(x: search.midX, y: search.midY), in: w)
+      try await ctx.waitUntil("Lazy Search opens", timeout: 3) { c.e2eIsCommandBarOpen && !c.e2eCommandBarResults().isEmpty }
       ctx.onCleanup { E2ECommandDriver.system?.env.modals.dismiss() }
+      ctx.expect(c.e2eCommandBarResults().contains { $0.title == "Search all Dew Commands" }, "Lazy Search offers the Command Line",
+                 "\(c.e2eCommandBarResults().map(\.title))")
+      _ = ctx.capture(w, "topbar-lazy-search")
+      try await close("Lazy Search")
+
+      system.run(.lazySearchCommands)
+      try await ctx.waitUntil("⌘K opens the Command Line", timeout: 3) { c.e2eIsCommandBarOpen && !c.e2eCommandBarResults().isEmpty }
       let first = c.e2eCommandBarResults().prefix(2).map(\.title)
       ctx.expectEqual(first, ["Shortcuts cheat sheet", "Report a problem"], "the Command Line opens on the cheat sheet and feedback")
-      _ = ctx.capture(w, "topbar-command-line")
-      if ctx.canUseRealInput(w) {
-        await E2EInput.press(.escape, in: w)
-      } else {
-        try ctx.unwrap(E2ECommandDriver.system, "command system").env.modals.clickOut(keyboardShortcut: true)   // what Esc runs
-      }
-      try await ctx.waitUntil("the Command Line closes", timeout: 3) { !c.e2eIsCommandBarOpen }
+      try await close("the Command Line")
     }
 
-    // ⌘ steps aside first (2026-11-06): where it doesn't fit at rest, and for the clean-up's hover label.
-    s.test("sidebar bottom: ⌘ shows only where it fits, and gives its room to the clean-up's hover label; the row never spills past the sidebar",
+    // Dragged narrower than the narrowest sidebar the top bar's row never spills onto the page's: Lazy Search hides.
+    s.test("sidebar bottom: the top bar's row over the sidebar keeps its buttons whole and never spills past the sidebar",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -65,54 +72,16 @@ extension UISuites {
       let before = app.layout.leftPanelWidth
       ctx.onCleanup { app.layout.leftPanelWidth = before }
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
-      @MainActor func row() -> String {
-        ["topbar.sidebarToggle", "topbar.cleanUp", "topbar.commandLine", "topbar.lazySearch"]
-          .map { id in frame(id).map { "\($0.minX)–\($0.maxX)" } ?? "nil" }.joined(separator: " ")
-      }
-      let away = NSPoint(x: 700, y: 400)
-      // With the stoplights: the whole row at rest needs about 242 pt, with "clean up" shown about 299 pt.
-      for (width, fits, labelFitsBeside) in [(LayoutState.minLeftPanelWidth, false, false), (240, false, false),
-                                             (281, true, false), (Metrics.sidebarDefaultWidth, true, true)] {
+      for width in [LayoutState.minLeftPanelWidth, 240, Metrics.sidebarDefaultWidth] {
         app.layout.leftPanelWidth = width
-        await E2EInput.hover(to: away, in: w)
         try await ctx.waitUntil("the sidebar is \(Int(width)) pt", timeout: 3) {
           frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true && frame("topbar.lazySearch") != nil
         }
-        try await ctx.waitUntil("\(Int(width)) pt: ⌘ \(fits ? "shows" : "stepped aside")", timeout: 3) {
-          (frame("topbar.commandLine") != nil) == fits
-        }
-        await ctx.sleep(0.35)   // ⌘ slides in or out (0.2 s): the row settled
+        await ctx.sleep(0.2)
         let search = try ctx.unwrap(frame("topbar.lazySearch"), "Lazy Search")
-        ctx.log("\(Int(width)) pt: \(row())")
         ctx.expect(search.maxX <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: the row ends inside the sidebar",
                    "Lazy Search ends at \(search.maxX)")
-        // At 210 pt the row was already 5 pt short before ⌘ (its buttons give a little); from 240 nothing gives.
-        if width >= 240 {
-          ctx.expect(abs(search.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: no button squeezed", row())
-        }
-        guard fits else { continue }
-        // Hovered, the label is whole; ⌘ steps aside for it where they don't fit side by side.
-        let cleanUp = try ctx.unwrap(frame("topbar.cleanUp"), "clean-up")
-        await E2EInput.hover(to: NSPoint(x: cleanUp.maxX - 12, y: cleanUp.midY), in: w)
-        try await ctx.waitUntil("\(Int(width)) pt: the clean-up hovered", timeout: 3) { app.sidebar.hoveringCleanUp }
-        if !labelFitsBeside {
-          // Mid-slide (0.2 s): ⌘ on its way under Lazy Search, for the eye.
-          _ = ctx.capture(w, "left-segment-\(Int(width))-sliding")
-        }
-        try await ctx.waitUntil("\(Int(width)) pt: ⌘ \(labelFitsBeside ? "stays" : "steps aside for the label")", timeout: 3) {
-          (frame("topbar.commandLine") != nil) == labelFitsBeside
-        }
-        await ctx.sleep(0.3)
-        let hovered = try ctx.unwrap(frame("topbar.cleanUp"), "hovered clean-up")
-        ctx.log("  hovered: \(row())")
-        ctx.expect(app.sidebar.hoveringCleanUp, "\(Int(width)) pt: still hovered once the row settled")
-        ctx.expect(hovered.width > 85, "\(Int(width)) pt: \"clean up\" whole, not cut short", "clean-up \(hovered.width) pt wide")
-        ctx.expect((frame("topbar.lazySearch")?.maxX ?? .infinity) <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: hovered, inside the sidebar")
-        _ = ctx.capture(w, "left-segment-\(Int(width))-hover")
-        await E2EInput.hover(to: away, in: w)
-        try await ctx.waitUntil("\(Int(width)) pt: ⌘ back once the pointer leaves", timeout: 3) {
-          !app.sidebar.hoveringCleanUp && frame("topbar.commandLine") != nil
-        }
+        ctx.expect(abs(search.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: Lazy Search not squeezed", "\(search.width) pt")
       }
     }
 
@@ -209,7 +178,7 @@ extension UISuites {
       _ = ctx.capture(w, "bottom-side-page")
     }
 
-    s.test("workspace title: above the first page at a page row's size, below the applets; 16 pt from the applets and 12 pt to the first page (pages are 4 pt apart); at the top in a private workspace, centred on the first workspace tile",
+    s.test("workspace title: above the first page at a page row's size, below the applets; 16 pt from the applets, then the 22 pt actions row 2 pt under it and 8 pt above the first page (pages are 4 pt apart); at the top in a private workspace, centred on the first workspace tile",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -224,22 +193,27 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       @MainActor func title() -> NSRect? { E2EViewFrames.frame("sidebar.workspaceTitle", in: w) }
       @MainActor func applets() -> NSRect? { E2EViewFrames.frame("applets", in: w) }
-      try await ctx.waitUntil("the title and the applets are on screen", timeout: 3) { title() != nil && applets() != nil }
+      @MainActor func actions() -> NSRect? { E2EViewFrames.frame("sidebar.workspaceActions", in: w) }
+      try await ctx.waitUntil("the title, the actions row and the applets are on screen", timeout: 3) {
+        title() != nil && actions() != nil && applets() != nil
+      }
       // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
-      let t = try ctx.unwrap(title(), "title"), ap = try ctx.unwrap(applets(), "applets")
+      let t = try ctx.unwrap(title(), "title"), ap = try ctx.unwrap(applets(), "applets"), row = try ctx.unwrap(actions(), "actions row")
       let pill1 = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: 2)
       let pill2 = try ctx.unwrap(await ctx.rowFrame(d, second), "second row").insetBy(dx: 0, dy: 2)
-      ctx.log("applets \(ap) title \(t) first \(pill1) second \(pill2)")
+      ctx.log("applets \(ap) title \(t) actions \(row) first \(pill1) second \(pill2)")
       ctx.expect(abs(t.width - pill1.width) < 1 && abs(t.height - pill1.height) < 1 && abs(t.minX - pill1.minX) < 1,
                  "the title's pill is a page's pill (36 pt high, as wide)", "title \(t.size) page \(pill1.size)")
-      ctx.expect(ap.minY > t.maxY && t.minY > pill1.maxY, "applets, then the title, then the first page")
+      ctx.expect(ap.minY > t.maxY && t.minY > row.maxY && row.minY > pill1.maxY, "applets, then the title, the actions row, the first page")
       ctx.expect(abs(ap.minY - t.maxY - 16) < 1, "16 pt from the applets to the title", "\(ap.minY - t.maxY)")
-      ctx.expect(abs(t.minY - pill1.maxY - 12) < 1, "12 pt from the title to the first page", "\(t.minY - pill1.maxY)")
+      ctx.expect(abs(t.minY - row.maxY - 2) < 1 && abs(row.height - 22) < 1 && abs(row.minY - pill1.maxY - 8) < 1,
+                 "the 22 pt actions row 2 pt under the title, 8 pt above the first page",
+                 "\(t.minY - row.maxY) / \(row.height) / \(row.minY - pill1.maxY)")
       ctx.expect(abs(pill1.minY - pill2.maxY - 4) < 1, "pages stay 4 pt apart", "\(pill1.minY - pill2.maxY)")
       _ = ctx.capture(w, "workspace-title-applets")
 
-      // A private workspace has no applets: the title is at the top, centred on the first workspace tile like the applets
-      // ("Sidebar alignment"), 12 pt above the first page.
+      // A private workspace has no applets: the title is at the top, centred on the first workspace tile like the
+      // applets, with the actions row between it and the first page.
       app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
       try await ctx.waitUntil("no applets in the private workspace", timeout: 3) { applets() == nil && title() != nil }
       try await ctx.waitUntil("the title moved up", timeout: 3) { (title()?.maxY ?? 0) > t.maxY + 1 }
@@ -251,7 +225,7 @@ extension UISuites {
       ctx.log("workspace column \(column), first tile \(String(describing: app.library.visibleWorkspaces.first { !$0.isSpecial }.flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }))")
       ctx.expect(abs(tp.midY - tileMidY) < 1, "the title's pill is centred on the first workspace tile's place",
                  "title \(tp), tile centre \(tileMidY)")
-      ctx.expect(abs(tp.minY - pillP.maxY - 12) < 1, "still 12 pt to the first page", "\(tp.minY - pillP.maxY)")
+      ctx.expect(abs(tp.minY - pillP.maxY - (2 + 22 + 8)) < 1, "still 32 pt to the first page, the actions row between", "\(tp.minY - pillP.maxY)")
       _ = ctx.capture(w, "workspace-title-private")
     }
 
