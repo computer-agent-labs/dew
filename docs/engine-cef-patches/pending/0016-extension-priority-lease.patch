@@ -59,7 +59,7 @@ index 4bc6dc0271..bc924a172b 100644
      "scripting_utils.cc",
      "scripting_utils.h",
 diff --git a/extensions/browser/api/messaging/message_service.cc b/extensions/browser/api/messaging/message_service.cc
-index 4f58d6e6de..2a5ab46844 100644
+index 4f58d6e6de..abea3a5532 100644
 --- a/extensions/browser/api/messaging/message_service.cc
 +++ b/extensions/browser/api/messaging/message_service.cc
 @@ -55,6 +55,7 @@
@@ -99,13 +99,15 @@ index 4f58d6e6de..2a5ab46844 100644
    std::unique_ptr<MessageChannel> channel = std::move(channel_iter->second);
    // Remove from map to make sure that it is impossible for CloseChannelImpl to
    // run twice for the same channel.
-@@ -1224,6 +1240,11 @@ void MessageService::PostMessage(const PortId& source_port_id,
+@@ -1224,6 +1240,13 @@ void MessageService::PostMessage(const PortId& source_port_id,
    DCHECK_CURRENTLY_ON(BrowserThread::UI);
  
    ChannelId channel_id = source_port_id.GetChannelId();
-+  if (source_port_id.is_opener) {
-+    if (auto* leases = DewExtensionLeases::Get()) {
++  if (auto* leases = DewExtensionLeases::Get()) {
++    if (source_port_id.is_opener) {
 +      leases->OnContentScriptPortMessage(channel_id);
++    } else {
++      leases->OnExtensionPortMessage(channel_id);
 +    }
 +  }
    auto iter = channels_.find(channel_id);
@@ -142,10 +144,10 @@ index 4e614defdf..b0f689e25e 100644
    }
 diff --git a/extensions/browser/dew_extension_lease.h b/extensions/browser/dew_extension_lease.h
 new file mode 100644
-index 0000000000..61019246e7
+index 0000000000..baac1f9f78
 --- /dev/null
 +++ b/extensions/browser/dew_extension_lease.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,135 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
@@ -191,8 +193,11 @@ index 0000000000..61019246e7
 +// - the app's word that the person focused an editable field or types in a
 +//   page (dew_extension_lease_v1: every extension with content scripts in
 +//   it).
-+// It lasts `seconds` (default 10) after the last of these, and while a channel
-+// opened by one of them is still open, up to 30 s from its opening. Alarms,
++// It lasts `seconds` (default 10) after the last of these, and while the
++// request a content script sent with one of them waits for the extension's
++// answer (its next message on that channel, or the channel closing), up to
++// 30 s. The lease is the worker's context's: the original profile's for a
++// spanning extension used from an off-the-record page. Alarms,
 +// heartbeats on ports without activation, the extension's own messages and
 +// passive events never renew it, and no worker is started for it: a worker
 +// that starts during a lease gets it when it starts. The performance manager's
@@ -224,6 +229,8 @@ index 0000000000..61019246e7
 +                              const ExtensionId& extension_id,
 +                              const ChannelId& channel);
 +  void OnContentScriptPortMessage(const ChannelId& channel);
++  // The extension posted on such a channel: its answer.
++  void OnExtensionPortMessage(const ChannelId& channel);
 +  void OnChannelClosed(const ChannelId& channel);
 +  // An event the person caused was dispatched to `extension_id`.
 +  void OnUserGestureEvent(content::BrowserContext* context,
@@ -253,6 +260,8 @@ index 0000000000..61019246e7
 +  DewExtensionLeases();
 +  ~DewExtensionLeases();
 +
++  static Key KeyFor(content::BrowserContext* context,
++                    const ExtensionId& extension_id);
 +  bool MayGrant(content::RenderFrameHost* source,
 +                const ExtensionId& extension_id) const;
 +  void Grant(const Key& key);
@@ -260,7 +269,7 @@ index 0000000000..61019246e7
 +
 +  // The end of each extension's lease from its last trigger.
 +  std::map<Key, base::TimeTicks> granted_until_;
-+  // Channels opened by a trigger, holding their lease until closed (capped).
++  // Requests sent with a trigger, holding their lease until answered (capped).
 +  std::map<ChannelId, Hold> holds_;
 +  // Channels a content script opened to its own extension (granted or not):
 +  // messages it posts on them may renew.
@@ -276,10 +285,10 @@ index 0000000000..61019246e7
 +#endif  // EXTENSIONS_BROWSER_DEW_EXTENSION_LEASE_H_
 diff --git a/extensions/browser/dew_extension_lease.cc b/extensions/browser/dew_extension_lease.cc
 new file mode 100644
-index 0000000000..b4137c49b6
+index 0000000000..8587f32d06
 --- /dev/null
 +++ b/extensions/browser/dew_extension_lease.cc
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,257 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
@@ -298,7 +307,9 @@ index 0000000000..b4137c49b6
 +#include "content/public/browser/visibility.h"
 +#include "content/public/browser/web_contents.h"
 +#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extensions_browser_client.h"
 +#include "extensions/browser/script_injection_tracker.h"
++#include "extensions/common/manifest_handlers/incognito_info.h"
 +
 +namespace extensions {
 +
@@ -369,6 +380,22 @@ index 0000000000..b4137c49b6
 +  return leased_.contains(Key(context, extension_id));
 +}
 +
++// The worker's context: the original profile's for a spanning extension (its
++// one worker serves off-the-record pages too), the page's for a split one.
++// static
++DewExtensionLeases::Key DewExtensionLeases::KeyFor(
++    content::BrowserContext* context,
++    const ExtensionId& extension_id) {
++  const Extension* extension =
++      ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
++          extension_id);
++  if (!extension || !IncognitoInfo::IsSplitMode(extension)) {
++    context =
++        ExtensionsBrowserClient::Get()->GetContextRedirectedToOriginal(context);
++  }
++  return Key(context->UniqueToken(), extension_id);
++}
++
 +bool DewExtensionLeases::MayGrant(content::RenderFrameHost* source,
 +                                      const ExtensionId& extension_id) const {
 +  if (!Shown(source)) {
@@ -391,12 +418,12 @@ index 0000000000..b4137c49b6
 +  if (!source) {
 +    return;
 +  }
-+  const Key key(source->GetBrowserContext()->UniqueToken(), extension_id);
++  const Key key = KeyFor(source->GetBrowserContext(), extension_id);
 +  ports_[channel] = Port{key, source->GetGlobalId()};
 +  if (!MayGrant(source, extension_id)) {
 +    return;
 +  }
-+  // Held while the request is open (a one-time message closes on its answer),
++  // Held until answered (a one-time message's channel closes on its answer),
 +  // so a worker still starting, or a slow answer, keeps it; capped.
 +  holds_[channel] = Hold{key, base::TimeTicks::Now() + kHoldCap};
 +  Grant(key);
@@ -411,7 +438,14 @@ index 0000000000..b4137c49b6
 +  content::RenderFrameHost* source =
 +      content::RenderFrameHost::FromID(it->second.source);
 +  if (MayGrant(source, it->second.key.second)) {
++    holds_[channel] = Hold{it->second.key, base::TimeTicks::Now() + kHoldCap};
 +    Grant(it->second.key);
++  }
++}
++
++void DewExtensionLeases::OnExtensionPortMessage(const ChannelId& channel) {
++  if (holds_.erase(channel)) {
++    Update();
 +  }
 +}
 +
@@ -426,7 +460,7 @@ index 0000000000..b4137c49b6
 +    content::BrowserContext* context,
 +    const ExtensionId& extension_id) {
 +  if (context && !extension_id.empty()) {
-+    Grant(Key(context->UniqueToken(), extension_id));
++    Grant(KeyFor(context, extension_id));
 +  }
 +}
 +
@@ -451,7 +485,7 @@ index 0000000000..b4137c49b6
 +  int count = 0;
 +  for (const ExtensionId& id : ids) {
 +    if (registry && registry->enabled_extensions().Contains(id)) {
-+      Grant(Key(context->UniqueToken(), id));
++      Grant(KeyFor(context, id));
 +      ++count;
 +    }
 +  }

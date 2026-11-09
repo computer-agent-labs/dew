@@ -40,6 +40,7 @@ chrome.contextMenus.onClicked.addListener(function (info, tab) {
 
 // The inline menu's frame connects; like Bitwarden, the service worker answers on the port with the menu's position.
 const menuPorts = {};  // tab id → the menu frame's port
+const workerStarted = Date.now();  // new each time the worker starts (tests tell a stopped worker's restart)
 // Every size Chrome reports for the windows the probe opened (`window-bounds`): what an extension sees of its window.
 const windowBounds = [];
 if (chrome.windows && chrome.windows.onBoundsChanged) {
@@ -190,7 +191,8 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       try { appended = await withTimeout(chrome.tabs.sendMessage(tabId, {type: 'menu-append'}, {frameId: 0}), 3000, TIMEOUT); } catch (e) { appended = 'ERR ' + e.message; }
       if (appended === 'present' && menuPorts[tabId]) positionMenu(menuPorts[tabId]);
       const r = {senderTabId: tabId, currentTabId: current[0] ? current[0].id : null, lastFocusedTabId: lastFocused[0] ? lastFocused[0].id : null,
-                 frame: frame && frame.url ? {parentFrameId: frame.parentFrameId} : frame, appended: appended};
+                 frame: frame && frame.url ? {parentFrameId: frame.parentFrameId} : frame, appended: appended,
+                 worker: workerStarted};
       report('menu', r);
       sendResponse(r);
     })();

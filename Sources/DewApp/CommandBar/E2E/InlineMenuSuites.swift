@@ -98,7 +98,8 @@ extension CommandTrackSuites {
         let diag = DewEngineBootstrap.diagnostics(br)
         return ((diag["extensionLeases"] as? Int) ?? 0, (diag["extensionLeaseBoostedWorkers"] as? Int) ?? 0)
       }
-      @MainActor func openMenu(_ field: String, _ label: String) async throws {
+      /// Clicks (or focuses) `field` and waits for the probe's menu; the worker's answer (with its start time).
+      @MainActor func openMenu(_ field: String, _ label: String) async throws -> JSONValue {
         _ = try await ctx.js(br, "(document.activeElement && document.activeElement.blur(), ['menufocus', 'menuopen', 'menu'].forEach(k => { document.documentElement.removeAttribute('data-dewprobe-' + k); delete window.__result[k]; }), true)")
         let start = Date()
         if foreground && ctx.canUseRealInput(w) {
@@ -108,14 +109,17 @@ extension CommandTrackSuites {
         }
         _ = try await ctx.waitForJS(br, "window.__result.menu || null", timeout: 10)
         let ms = Date().timeIntervalSince(start) * 1000
+        let opened = try await ctx.waitForJS(br, "window.__result.menuopen || null", timeout: 10)
         ctx.metric("inline_menu.\(label)_ms", ms)
         ctx.log("\(label) worker: menu in \(Int(ms)) ms; leases \(state().leases), boosted workers \(state().boosted)")
         if leases {
           ctx.expect(state().boosted >= 1, "\(label) worker: boosted while asked", "\(state())")
         }
+        return opened
       }
 
-      try await ctx.step("worker running") { try await openMenu("u", "warm") }
+      var warm = JSONValue.null
+      try await ctx.step("worker running") { warm = try await openMenu("u", "warm") }
       if leases {
         try await ctx.step("the lease ends after the person stops, though the page pings the worker every 2 s") {
           _ = try await ctx.js(br, "(document.activeElement && document.activeElement.blur(), window.__ping = setInterval(() => window.postMessage({type: 'dewprobe-request', what: 'probe'}, '*'), 2000), true)")
@@ -127,9 +131,12 @@ extension CommandTrackSuites {
         }
       }
       try await ctx.step("worker stopped (35 s without messages)") {
-        _ = try await ctx.js(br, "(clearInterval(window.__ping), document.activeElement && document.activeElement.blur(), true)")
+        // The menu frame goes too: its port would keep the worker busy, and a new one connects to the new worker.
+        _ = try await ctx.js(br, "(clearInterval(window.__ping), document.activeElement && document.activeElement.blur(), document.querySelectorAll('dewprobe-menu').forEach(e => e.remove()), true)")
         await ctx.sleep(35)  // an MV3 worker stops after 30 s idle
-        try await openMenu("p", "cold")
+        let cold = try await openMenu("p", "cold")
+        ctx.expect(cold["worker"].double != nil && cold["worker"].double != warm["worker"].double,
+                   "the worker had stopped and started again for this menu", "warm \(warm["worker"].brief()), cold \(cold["worker"].brief())")
       }
     }
   }

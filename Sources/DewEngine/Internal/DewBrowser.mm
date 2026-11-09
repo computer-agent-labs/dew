@@ -1182,6 +1182,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSInteger _loadFailureCount;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSTimeInterval _extensionLeaseTypedAt;  // `leaseExtensionsTyping:`
+  NSTimeInterval _personInputAt;          // the last click or key into this page (`notePersonInput`)
+  NSUInteger _scriptedFocusLeaseDocument;  // _documentGeneration + 1 once a focus without input leased (once a document)
   BOOL _hasProtectedVideo;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
   // The JS dialog the app is showing for this page, until answered (weak: dropping it unanswered cancels it).
@@ -4671,7 +4673,9 @@ void DewNotePersonInput(NSEvent* event) {
 
 // The person focused an editable field in this page, or types in one: the extensions with content scripts in it hold
 // their priority lease (patch 0016), so a password manager's worker answers its field at once on a busy Mac. While
-// typing, at most once a second (a lease lasts at least as long).
+// typing, at most once a second (a lease lasts at least as long). A focus without a click or key in the last 5 s (as a
+// page's transient activation) leases once a document (a field autofocused at load): a page's script moving focus
+// around doesn't keep extensions boosted.
 - (void)leaseExtensionsTyping:(BOOL)typing {
   const auto lease = dew::ExtensionLease().lease;
   if (!lease || !_cefBrowser || _closed) {
@@ -4680,6 +4684,12 @@ void DewNotePersonInput(NSEvent* event) {
   const NSTimeInterval now = DewUptime();
   if (typing && now - _extensionLeaseTypedAt < 1.0) {
     return;
+  }
+  if (!typing && now - _personInputAt > 5.0) {
+    if (_scriptedFocusLeaseDocument == _documentGeneration + 1) {
+      return;
+    }
+    _scriptedFocusLeaseDocument = _documentGeneration + 1;
   }
   _extensionLeaseTypedAt = now;
   lease(_cefBrowser->GetIdentifier());
@@ -4702,6 +4712,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 // Asked a moment later, so the question queues behind the input: a click whose own handler sticks (`click` runs on
 // mouse-up) is answered only once that handler ends.
 - (void)notePersonInput {
+  _personInputAt = DewUptime();
   if (_closed || !_cefBrowser || _isCrashed || _discarded || !_active || !_ghostVisible || _pendingJSDialog) {
     return;
   }

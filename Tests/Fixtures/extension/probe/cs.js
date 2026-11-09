@@ -22,7 +22,7 @@
   const menuPage = /\/extension\/login\.html$/.test(location.pathname);
   let menuFrame = null;
   function appendMenu() {
-    if (menuFrame) return 'present';
+    if (menuFrame && menuFrame.isConnected) return 'present';  // a test may take it out (a new frame, a new port)
     const host = document.createElement('dewprobe-menu');
     const shadow = host.attachShadow({mode: 'closed'});
     menuFrame = document.createElement('iframe');
