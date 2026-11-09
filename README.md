@@ -40,6 +40,10 @@ ports, and nothing reaches the production backend:
   focus; `--foreground` opens it in front, as when you open the app yourself;
 - `--name N` starts another instance of the same checkout, with its own profile and mock;
 - `--signed-out` starts without a session; `--reset` starts from an empty profile;
+- `--real-profile` opens it on a snapshot of this Mac's real Dew profile instead (`scripts/profile-snapshot.sh`: your
+  workspaces, pages, applets and settings), signed out of Dew so it never syncs. It only opens a build with a dev bundle
+  id (`Config/identity.local.xcconfig`), so the copy gets its own Dock tile and dev icon, and the Dock names it
+  "Dew <Feature> (dev)" after the checkout folder (`--title T` for other words);
 - `scripts/dev-app.sh stop [--all] [--purge]`, `status` and `list` manage them.
 
 Instances go with the checkout, their settings included (`--settings-in-profile` keeps them in the profile folder

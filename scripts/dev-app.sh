@@ -10,7 +10,7 @@
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
 # Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [--sigmaos-offer]
-#                          [-- app args...]
+#                          [--real-profile [--title T]] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
@@ -23,6 +23,19 @@
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 #   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
 #                  would copy this Mac's real SigmaOS workspaces, history and logins into the dev profile.
+#   --real-profile the copy to hand someone who asks for "the app to test": this build on a snapshot of the
+#                  Mac's real Dew profile (scripts/profile-snapshot.sh: their workspaces, pages, applets, settings and
+#                  website data; sites show signed out, a copy can't read the installed app's logins), signed out of
+#                  Dew so it never syncs, past the welcome screen. Instance `real-profile` unless --name; the snapshot
+#                  is taken at its first start and kept, --reset takes a fresh one. Only a build with a dev bundle id
+#                  (Config/identity.local.xcconfig): one with the real app's shares its Dock tile, icon, settings and
+#                  saved windows, and permission prompts come back per id. It starts with --skip-onboarding, which the
+#                  app takes for an automated run: the permission guide's "Open System Settings" does nothing, and it
+#                  doesn't offer to translate pages by itself.
+#                  The Dock shows the copy as "Dew <Feature> (dev)", never "Dew": it opens a copy of the build with
+#                  that name (build/dev-app/<name>/Dew <Feature> (dev).app, remade and signed at each start). <Feature> is the
+#                  checkout folder's name in words (worktree `workspace-row`: "Dew Workspace Row (dev)"), or --title T.
+#                  Their pick of Dew's icon isn't copied either, so the Dock tile keeps the dev icon.
 setopt no_unset pipe_fail
 ROOT="${0:A:h:h}"
 INSTANCES="$ROOT/build/dev-app"
@@ -31,7 +44,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title=""
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -45,6 +58,9 @@ while (( $# )); do
     --release) config=Release ;;
     --app) app_override="${2:?--app needs a path}"; shift ;;
     --sigmaos-offer) sigmaos_offer=1 ;;
+    --real-profile) real=1 ;;
+    --title) title="${2:?--title needs a value}"; shift ;;
+    --title=*) title="${1#*=}" ;;
     --) shift; app_args=("$@"); break ;;
     *) print -u2 "unknown option: $1"; exit 2 ;;
   esac
@@ -55,11 +71,17 @@ done
 
 # <checkout folder>/<instance name>, as messages and `list` show it.
 label() { print -r -- "${1:h:h:h:t}/${1:t}" }
+(( real )) && [[ -z "$name" ]] && name=real-profile
+(( real )) && signed_out=1
 INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
 APP="${app_override:-$ROOT/build/DerivedData/Build/Products/$config/Dew.app}"
-# A profile, its settings included (<profile>/settings.plist).
-delete_profile() { rm -rf "$1" }
+PRODUCTION_ID=com.dewbrowser.macos
+# A profile, its settings included (<profile>/settings.plist; a real-profile snapshot's through profile-snapshot.sh, which
+# also clears macOS's cached copy of them).
+delete_profile() {
+  if [[ -f "$1/.profile-snapshot" ]]; then "$ROOT/scripts/profile-snapshot.sh" drop "$1"; else rm -rf "$1"; fi
+}
 
 # A recorded pid counts only while it is still this instance's process (pids are reused).
 app_pid() {
@@ -122,6 +144,20 @@ esac
 build_cmd="make build"; [[ $config == Release ]] && build_cmd="CONFIG=Release make build"
 [[ -x "$APP/Contents/MacOS/Dew" ]] || { print -u2 "no build at $APP: run \`$build_cmd\` first"; exit 2 }
 command -v node >/dev/null || { print -u2 "the mock backend needs Node.js (brew install node)"; exit 2 }
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null)"
+if [[ "$bundle_id" == "$PRODUCTION_ID" ]]; then
+  fix="give the checkout a dev id (\`print 'DEW_BUNDLE_ID = com.dewbrowser.macos.dev' > Config/identity.local.xcconfig\`), then \`$build_cmd\`"
+  if (( real )); then
+    print -u2 "this build has the real app's bundle id ($PRODUCTION_ID): $fix"
+    exit 2
+  fi
+  print -u2 "note: this build has the real app's bundle id, so the Dock shows it on the installed Dew's tile with its icon; $fix"
+fi
+if (( real )) && [[ -n "$(ls -A "$PROFILE" 2>/dev/null)" && ! -f "$PROFILE/.profile-snapshot" ]] \
+   && { (( ! reset )) || app_pid "$INSTANCE" >/dev/null }; then
+  print -u2 "$(label "$INSTANCE") isn't a real-profile copy (an ordinary instance, or a snapshot that was cut off): stop it and add --reset to replace its data with a snapshot, or pick another --name"
+  exit 2
+fi
 if pid="$(app_pid "$INSTANCE")"; then
   print "$(label "$INSTANCE") is already running (pid $pid); \`scripts/dev-app.sh stop${name:+ --name $name}\` quits it"
   exit 0
@@ -129,6 +165,11 @@ fi
 # A mock left behind by an app that crashed or was killed.
 stop_instance "$INSTANCE" 2>/dev/null || true
 (( reset )) && delete_profile "$PROFILE"
+if (( real )) && [[ ! -f "$PROFILE/.profile-snapshot" ]]; then
+  delete_profile "$PROFILE"
+  print "taking a snapshot of this Mac's real Dew profile…"
+  "$ROOT/scripts/profile-snapshot.sh" make "$PROFILE" --settings-file >/dev/null || exit 1
+fi
 mkdir -p "$PROFILE"
 
 node "$ROOT/scripts/fixture-server.mjs" --port 0 --alt-port 0 --port-file "$INSTANCE/mock.json" \
@@ -162,6 +203,38 @@ typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keyc
   "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads
   "${app_args[@]}")
 (( sigmaos_offer )) && launch_args+=(--sigmaos-offer)
+if (( real )); then
+  # Their pick of Dew's icon (Settings › App icon) stays behind, at every start (a snapshot from before this line has
+  # it too): the app puts a pick on the Dock tile at launch, over the dev icon that tells this copy from the installed Dew.
+  defaults delete "$PROFILE/settings" appIcon >/dev/null 2>&1
+  # Its name in the Dock, the menu bar and System Settings' lists: a copy of the build with that file name and bundle
+  # name, signed again as scripts/permission-trial.sh signs its copy (the app itself; helpers and frameworks keep their
+  # signatures), with a designated requirement on its identifier, so a permission granted to one copy holds for the
+  # next. Letters and digits only (the name goes into a path, and into the quoted commands that find the app's process).
+  feature="" words="${${title:-${ROOT:t}}//\'/}"
+  for word in ${(s: :)${words//[^[:alnum:] ]/ }}; do feature+="${feature:+ }${(U)word[1]}${word[2,-1]}"; done
+  [[ -n "$feature" ]] || feature="Test"
+  named="$INSTANCE/Dew $feature (dev).app"
+  rm -rf "$INSTANCE"/*.app(N)
+  identity="${DEW_SIGN_IDENTITY:-}"
+  [[ -z "$identity" && -f "$ROOT/Config/signing.local" ]] \
+    && identity="$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ROOT/Config/signing.local")"
+  name_copy() {
+    local key plist="$named/Contents/Info.plist"
+    cp -cR "$APP" "$named" || return 1
+    for key in CFBundleName CFBundleDisplayName; do
+      /usr/libexec/PlistBuddy -c "Set :$key ${named:t:r}" "$plist" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Add :$key string ${named:t:r}" "$plist" || return 1
+    done
+    codesign --force --sign "${identity:--}" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" \
+      -r="designated => identifier \"$bundle_id\"" "$named" 2>&1 | grep -v ': replacing existing signature$' >&2
+    return ${pipestatus[1]}
+  }
+  name_copy || { print -u2 "could not make the named copy $named"; stop_instance "$INSTANCE"; exit 1 }
+  APP="$named"
+fi
+# Signed out of Dew (a copy can't use the installed app's login), so past the welcome and sign-in screens.
+(( real )) && launch_args+=(--skip-onboarding)
 # The arguments, one per line, for a copy that reopens itself with them (scripts/permission-trial.sh).
 print -rl -- $launch_args > "$INSTANCE/launch-args"
 open $open_flags "$APP" --args $launch_args
@@ -184,5 +257,9 @@ nohup zsh -c "missing=0; while kill -0 $mock 2>/dev/null && (( missing < 5 )); d
 print "started $(label "$INSTANCE") (pid $pid)"
 print "profile:  $PROFILE"
 print "backend:  $URL/mock-api (mock)"
-print "account:  $( (( signed_out )) && print 'signed out' || print "$DEMO_EMAIL (Pro)")"
+account="$DEMO_EMAIL (Pro)"
+(( signed_out )) && account="signed out"
+(( real )) && account="signed out, on a snapshot of this Mac's real Dew profile"
+print "account:  $account"
+print "app:      ${APP:t:r} (${bundle_id:-unknown})"
 print "stop:     scripts/dev-app.sh stop${name:+ --name $name}"
