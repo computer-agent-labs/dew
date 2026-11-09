@@ -719,7 +719,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       return false
     }
-    services?.windows.showActiveWindow()
+    // Which windows count as open is Dew's call (`BrowserWindows.hasWindowOnScreen`), not `hasVisibleWindows`'s.
+    services?.windows.reopen()
     return true
   }
 

@@ -246,6 +246,23 @@ final class BrowserWindows {
     }
   }
 
+  /// A click on Dew's Dock icon (`applicationShouldHandleReopen`). With a browser window, a mini-window or a page's
+  /// full screen on screen, nothing more: macOS brings Dew forward with the window that was in front, as in any Mac app
+  /// (a mini-window stays in front, not the main window). With none (all closed or minimized), the
+  /// active window comes back, or a new one opens. Hidden (⌘H), Dew shows its windows first: they count as on screen.
+  func reopen() {
+    if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+    guard !Self.hasWindowOnScreen else { return }
+    showActiveWindow()
+  }
+
+  /// A browser window, mini-window or page full screen is shown and not minimized (in any Space). Panels (the quick
+  /// search bar, Picture in Picture, tooltips) and sign-in windows don't count: with only those, a Dock click shows the
+  /// active window as before.
+  static var hasWindowOnScreen: Bool {
+    NSApp.windows.contains { ($0 is MainWindow || $0 is MiniWindow || $0 is HTMLFullscreenWindow) && $0.isVisible && !$0.isMiniaturized }
+  }
+
   /// The library's current workspace or applet changed (a switch, a page opened, an applet left…): the active window
   /// shows it — or, when another window shows that workspace, that window comes forward with it and the active one keeps
   /// its own.
