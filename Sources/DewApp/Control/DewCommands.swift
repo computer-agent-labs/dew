@@ -698,6 +698,9 @@ extension DewCommands {
     let long = (freezes["longTurns"] as? Int) ?? 0
     var line = long == 0 ? "no long pump turns" : "\(long) pump \("turn".pluralize(count: long)) of 2 s or more"
     if let longest = freezes["longestTurnMs"] as? Double, long > 0 { line += String(format: " (longest %.1f s)", longest / 1000) }
+    if let writes = freezes["longPipeWrites"] as? Int, writes > 0 {
+      line += "; \(writes) browser-pipe \("write".pluralize(count: writes)) of 2 s or more"
+    }
     if let last = freezes["lastReport"] as? [String: Any], let at = last["at"] as? Date {
       let time = at.formatted(date: .omitted, time: .standard)
       line += "; freeze report #\((last["number"] as? Int) ?? 0) in \((last["log"] as? String) ?? "dew-engine.log") at \(time)"

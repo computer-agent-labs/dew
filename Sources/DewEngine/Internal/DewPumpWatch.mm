@@ -393,7 +393,8 @@ NSDictionary* PumpWatchStats() {
   if (g_reports.load()) {
     d[@"lastReport"] = @{
       @"number" : @(g_reports.load()),
-      @"turn" : @(g_last_report_turn.load()),
+      @"turn" : @(g_last_report_turn.load() & pumpwatch::kOutsideTurn ? 0 : g_last_report_turn.load()),
+      @"pipeWrite" : @((g_last_report_turn.load() & pumpwatch::kOutsideTurn) != 0),  // a write blocking outside a turn
       @"at" : [NSDate dateWithTimeIntervalSinceReferenceDate:g_last_report_at.load()],
       @"log" : [NSString stringWithUTF8String:LogPath().c_str()] ?: @"",
     };
