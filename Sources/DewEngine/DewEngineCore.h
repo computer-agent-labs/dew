@@ -325,6 +325,9 @@ NS_SWIFT_UI_ACTOR
 /// commit-point observer. Each histogram's `recentMaxMs` covers the time since the previous read (every read resets it),
 /// so it expects a single reader.
 - (NSDictionary<NSString*, id>*)pumpStats;
+/// Freeze heartbeat: `longTurns` (pump turns that ran 2 s or more), `longestTurnMs`, `reports` (freeze reports written
+/// to dew-engine.log), `lastReport` {number, turn, at, log} once there is one, `watchdogTicks`. Any thread; resets nothing.
+- (NSDictionary<NSString*, id>*)pumpFreezes;
 - (NSArray<DewBrowser*>*)allBrowsers;
 @end
 

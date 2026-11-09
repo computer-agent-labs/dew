@@ -107,12 +107,15 @@ void BrowserPipe::Send(const std::string& method,
   }
   const char* p = msg.data();
   size_t left = msg.size();
+  // The freeze heartbeat names a write that blocks (the method and size only, never the parameters).
+  PumpWatchPipeWriteBegin(method, msg.size());
   while (left > 0) {
     ssize_t w = write(write_fd_, p, left);
     if (w <= 0) {
       if (errno == EINTR) {
         continue;
       }
+      PumpWatchPipeWriteEnd(method, msg.size());
       Log("browser pipe: write failed (%d)", errno);
       auto it = pending_.find(id);
       if (it != pending_.end()) {
@@ -125,6 +128,7 @@ void BrowserPipe::Send(const std::string& method,
     p += w;
     left -= (size_t)w;
   }
+  PumpWatchPipeWriteEnd(method, msg.size());
 }
 
 void BrowserPipe::OnMessage(const std::string& json) {

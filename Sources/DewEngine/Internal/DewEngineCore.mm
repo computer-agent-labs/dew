@@ -85,6 +85,13 @@ void Log(const char* fmt, ...) {
   }
 }
 
+std::string LogPath() {
+  os_unfair_lock_lock(&g_logLock);
+  std::string path = g_logPath;
+  os_unfair_lock_unlock(&g_logLock);
+  return path;
+}
+
 void SetLogLimitForTesting(off_t bytes) {
   os_unfair_lock_lock(&g_logLock);
   g_logLimit = bytes > 0 ? bytes : (10 << 20);
@@ -2972,6 +2979,10 @@ static NSInteger DewFileDescriptorLimit() {
 
 - (NSDictionary<NSString*, id>*)pumpStats {
   return dew::PumpStats();
+}
+
+- (NSDictionary<NSString*, id>*)pumpFreezes {
+  return dew::PumpWatchStats();
 }
 
 @end

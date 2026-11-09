@@ -1,0 +1,292 @@
+// Freeze heartbeat: the records the pump writes and the watchdog that reads them (design in DewPumpWatch.h).
+//
+// Main-thread cost: per turn, a few atomic stores (the active-turn record); per run-loop entry and exit, a counter, the
+// current mode and, for nested or non-default loops only, a ring-buffer slot; per browser-pipe write, two clock reads
+// and a slot. The watchdog wakes once a second on its own queue and reads atomics; only past the threshold does it
+// suspend the main thread for a few microseconds per stack sample (registers and the frame chain, read into a fixed
+// buffer: nothing that allocates or locks runs while it is suspended).
+#import "DewInternal.h"
+#import "DewPumpWatch.h"
+
+#include <mach/mach_time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+
+namespace dew {
+namespace {
+
+using pumpwatch::Turn;
+
+pumpwatch::ActiveTurn g_turn;
+pumpwatch::Ring<32> g_ring;
+uint64_t g_turn_seq = 0;  // main thread only
+
+std::atomic<uint64_t> g_loop_wakes{0};
+std::atomic<uint64_t> g_deferred{0};
+std::atomic<int> g_depth{0};
+std::atomic<int> g_modes[pumpwatch::kMaxDepth];
+
+std::atomic<bool> g_pipe_writing{false};
+pumpwatch::Name g_pipe_method;
+std::atomic<uint64_t> g_pipe_bytes{0};
+std::atomic<uint64_t> g_pipe_start_ns{0};
+std::atomic<bool> g_has_last_write{false};
+pumpwatch::Name g_last_write_method;
+std::atomic<uint64_t> g_last_write_bytes{0};
+std::atomic<uint64_t> g_last_write_took_ns{0};
+std::atomic<uint64_t> g_last_write_end_ns{0};
+
+// Turns that ran past the threshold, counted when they end (exact; the watchdog can miss one shorter than its period).
+std::atomic<uint64_t> g_long_turns{0};
+std::atomic<uint64_t> g_longest_ns{0};
+// The watchdog's reports.
+std::atomic<uint32_t> g_reports{0};
+std::atomic<uint64_t> g_last_report_turn{0};
+std::atomic<double> g_last_report_at{0};  // CFAbsoluteTime
+std::atomic<uint64_t> g_ticks{0};
+
+constexpr uint64_t kThresholdNs = 2 * pumpwatch::kNsPerSecond;
+constexpr int kSamples = 3;
+constexpr useconds_t kSampleGapUs = 100000;
+constexpr int kMaxFrames = 48;
+
+CFRunLoopRef g_main_loop = nullptr;
+CFRunLoopObserverRef g_loop_observer = nullptr;
+thread_act_t g_main_thread = MACH_PORT_NULL;
+uintptr_t g_stack_top = 0;
+dispatch_queue_t g_queue = nullptr;
+dispatch_source_t g_timer = nullptr;
+pumpwatch::Watch* g_watch = nullptr;  // used on g_queue only
+
+uint64_t TicksToNs(uint64_t ticks) {
+  static const double scale = [] {
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    return (double)tb.numer / tb.denom;
+  }();
+  return (uint64_t)(ticks * scale);
+}
+
+uint64_t NowNs() {
+  return TicksToNs(mach_absolute_time());
+}
+
+int ModeIndex(CFStringRef mode) {
+  if (!mode) {
+    return 0;
+  }
+  if (CFEqual(mode, kCFRunLoopDefaultMode)) {
+    return 1;
+  }
+  if (CFEqual(mode, (__bridge CFStringRef)NSEventTrackingRunLoopMode)) {
+    return 2;
+  }
+  if (CFEqual(mode, (__bridge CFStringRef)NSModalPanelRunLoopMode)) {
+    return 3;
+  }
+  if (CFEqual(mode, kCFRunLoopCommonModes)) {
+    return 4;
+  }
+  return 0;
+}
+
+void OnLoopActivity(CFRunLoopActivity activity) {
+  if (activity == kCFRunLoopAfterWaiting) {
+    g_loop_wakes.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  if (activity == kCFRunLoopEntry) {
+    CFStringRef current = CFRunLoopCopyCurrentMode(g_main_loop);
+    const int mode = ModeIndex(current);
+    if (current) {
+      CFRelease(current);
+    }
+    const int depth = g_depth.load(std::memory_order_relaxed);
+    if (depth < pumpwatch::kMaxDepth) {
+      g_modes[depth].store(mode, std::memory_order_relaxed);
+    }
+    g_depth.store(depth + 1, std::memory_order_relaxed);
+    if (depth + 1 > 1 || mode != 1) {  // the outer default-mode loop comes and goes with every event: not kept
+      g_ring.Add(pumpwatch::kEventLoopEntry, NowNs(), depth + 1, mode, 0, 0, nullptr, 0);
+    }
+  } else if (activity == kCFRunLoopExit) {
+    const int depth = std::max(0, g_depth.load(std::memory_order_relaxed) - 1);
+    const int mode = depth < pumpwatch::kMaxDepth ? g_modes[depth].load(std::memory_order_relaxed) : 0;
+    g_depth.store(depth, std::memory_order_relaxed);
+    if (depth > 0 || mode != 1) {
+      g_ring.Add(pumpwatch::kEventLoopExit, NowNs(), depth, mode, 0, 0, nullptr, 0);
+    }
+  }
+}
+
+pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
+  pumpwatch::Snapshot s;
+  s.turn = t;
+  s.now_ns = now_ns;
+  s.in_work = PumpInWork();
+  s.nested_pump_waiting = PumpReentered();
+  s.deferred_since_start = g_deferred.load() - t.deferred_at_start;
+  s.loop_wakes_since_start = g_loop_wakes.load() - t.loop_wakes_at_start;
+  s.depth = g_depth.load();
+  for (int i = 0; i < std::min(s.depth, pumpwatch::kMaxDepth); ++i) {
+    s.modes.push_back(g_modes[i].load());
+  }
+  s.pipe_writing = g_pipe_writing.load();
+  if (s.pipe_writing) {
+    s.pipe_method = g_pipe_method.Get();
+    s.pipe_bytes = g_pipe_bytes.load();
+    const uint64_t started = g_pipe_start_ns.load();
+    s.pipe_write_running_ns = now_ns > started ? now_ns - started : 0;
+  }
+  s.has_last_write = g_has_last_write.load();
+  if (s.has_last_write) {
+    s.last_write_method = g_last_write_method.Get();
+    s.last_write_bytes = g_last_write_bytes.load();
+    s.last_write_took_ns = g_last_write_took_ns.load();
+    const uint64_t ended = g_last_write_end_ns.load();
+    s.last_write_ago_ns = now_ns > ended ? now_ns - ended : 0;
+  }
+  s.recent = g_ring.Snapshot();
+  for (int i = 0; i < kSamples; ++i) {
+    if (i > 0) {
+      usleep(kSampleGapUs);
+    }
+    uintptr_t pcs[kMaxFrames];
+    const int n = pumpwatch::SampleThread(g_main_thread, g_stack_top, pcs, kMaxFrames);
+    std::vector<std::string> frames;
+    for (int f = 0; f < n; ++f) {
+      frames.push_back(pumpwatch::Symbolize(pcs[f], f > 0) + (f == 1 ? " (link register)" : ""));
+    }
+    if (!frames.empty()) {
+      s.samples.push_back(std::move(frames));
+    }
+  }
+  return s;
+}
+
+}  // namespace
+
+void PumpWatchInstall(CFRunLoopRef main_loop) {
+  if (g_loop_observer) {
+    return;
+  }
+  g_main_loop = main_loop;
+  g_main_thread = pthread_mach_thread_np(pthread_self());
+  g_stack_top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+  g_loop_observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopEntry | kCFRunLoopExit | kCFRunLoopAfterWaiting, true, LONG_MIN,
+      ^(CFRunLoopObserverRef, CFRunLoopActivity activity) {
+        OnLoopActivity(activity);
+      });
+  CFRunLoopAddObserver(main_loop, g_loop_observer, kCFRunLoopCommonModes);
+}
+
+void PumpWatchStart() {
+  if (g_timer) {
+    return;
+  }
+  g_queue = dispatch_queue_create("DewEngine.PumpWatch",
+                                  dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+  g_watch = new pumpwatch::Watch();
+  g_watch->detector.threshold_ns = kThresholdNs;
+  g_watch->now = [] { return NowNs(); };
+  g_watch->read_turn = [] { return g_turn.Read(); };
+  g_watch->snapshot = [](const Turn& t, uint64_t now_ns) {
+    // Before the samples (they take 0.2 s): a turn that ends meanwhile still says it has this report.
+    g_last_report_turn.store(t.id);
+    g_reports.store(g_watch->detector.reports());
+    g_last_report_at.store(CFAbsoluteTimeGetCurrent());
+    return TakeSnapshot(t, now_ns);
+  };
+  g_watch->write = [](const std::vector<std::string>& lines, uint32_t, const Turn&) {
+    for (const std::string& line : lines) {
+      Log("%s", line.c_str());
+    }
+  };
+  g_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_queue);
+  dispatch_source_set_timer(g_timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
+  dispatch_source_set_event_handler(g_timer, ^{
+    g_ticks.fetch_add(1, std::memory_order_relaxed);
+    g_watch->Tick();
+  });
+  dispatch_resume(g_timer);
+}
+
+void PumpWatchStop() {
+  if (g_timer) {
+    dispatch_source_cancel(g_timer);
+    g_timer = nullptr;  // g_watch stays: a tick already running may still use it
+  }
+}
+
+void PumpWatchTurnBegin(uint64_t start_ticks, const char* wake) {
+  Turn t;
+  t.id = ++g_turn_seq;
+  t.start_ns = TicksToNs(start_ticks);
+  t.wake = wake;
+  t.loop_wakes_at_start = g_loop_wakes.load(std::memory_order_relaxed);
+  t.deferred_at_start = g_deferred.load(std::memory_order_relaxed);
+  g_turn.Begin(t);
+}
+
+void PumpWatchTurnEnd(uint64_t start_ticks, uint64_t end_ticks) {
+  g_turn.End();
+  const uint64_t ns = TicksToNs(end_ticks - start_ticks);
+  if (ns < kThresholdNs) {
+    return;
+  }
+  // Rare (a turn of 2 s or more), so it's fine to write the log line from here.
+  g_long_turns.fetch_add(1);
+  if (ns > g_longest_ns.load()) {
+    g_longest_ns.store(ns);
+  }
+  const bool reported = g_last_report_turn.load() == g_turn_seq;
+  Log("pump: turn %llu took %.1f s (%s)", (unsigned long long)g_turn_seq, pumpwatch::Seconds(ns),
+      reported ? pumpwatch::Format("freeze report #%u above", g_reports.load()).c_str() : "no freeze report");
+}
+
+void PumpWatchNoteDeferred() {
+  g_deferred.fetch_add(1, std::memory_order_relaxed);
+}
+
+void PumpWatchPipeWriteBegin(const std::string& method, size_t bytes) {
+  g_pipe_method.Set(method.data(), method.size());
+  g_pipe_bytes.store(bytes, std::memory_order_relaxed);
+  g_pipe_start_ns.store(NowNs(), std::memory_order_relaxed);
+  g_pipe_writing.store(true);
+}
+
+void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes) {
+  const uint64_t end = NowNs();
+  const uint64_t took = end - g_pipe_start_ns.load(std::memory_order_relaxed);
+  g_pipe_writing.store(false);
+  g_last_write_method.Set(method.data(), method.size());
+  g_last_write_bytes.store(bytes, std::memory_order_relaxed);
+  g_last_write_took_ns.store(took, std::memory_order_relaxed);
+  g_last_write_end_ns.store(end, std::memory_order_relaxed);
+  g_has_last_write.store(true);
+  g_ring.Add(pumpwatch::kEventPipeWrite, end, 0, 0, bytes, took, method.data(), method.size());
+}
+
+NSDictionary* PumpWatchStats() {
+  NSMutableDictionary* d = [@{
+    @"thresholdMs" : @(kThresholdNs / pumpwatch::kNsPerMs),
+    @"longTurns" : @(g_long_turns.load()),
+    @"longestTurnMs" : @(pumpwatch::Millis(g_longest_ns.load())),
+    @"reports" : @(g_reports.load()),
+    @"watchdogTicks" : @(g_ticks.load()),
+  } mutableCopy];
+  if (g_reports.load()) {
+    d[@"lastReport"] = @{
+      @"number" : @(g_reports.load()),
+      @"turn" : @(g_last_report_turn.load()),
+      @"at" : [NSDate dateWithTimeIntervalSinceReferenceDate:g_last_report_at.load()],
+      @"log" : [NSString stringWithUTF8String:LogPath().c_str()] ?: @"",
+    };
+  }
+  return d;
+}
+
+}  // namespace dew

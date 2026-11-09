@@ -14,6 +14,9 @@
 // its whole slice, the wait until the next one. They never change what is scheduled: two clock reads and a few counters
 // per turn. The run-loop observer that measures how long the main thread goes between Core Animation commit points is
 // only installed once the statistics are first read.
+//
+// Freeze heartbeat (DewPumpWatch.mm): each turn also publishes its id and start time, which a background watchdog reads
+// to report a turn stuck for seconds. It doesn't change what is scheduled either.
 #import "DewInternal.h"
 
 #include <mach/mach_time.h>
@@ -30,8 +33,9 @@ CFRunLoopRef g_main_loop = nullptr;
 CFRunLoopSourceRef g_source = nullptr;
 CFRunLoopTimerRef g_timer = nullptr;
 std::atomic<bool> g_running{false};
-bool g_in_work = false;
-bool g_reentered = false;
+// Atomic only so the freeze watchdog can read them off the main thread; the pump itself is main-thread only.
+std::atomic<bool> g_in_work{false};
+std::atomic<bool> g_reentered{false};
 uint64_t g_work_count = 0;
 std::atomic<uint64_t> g_schedule_count{0};
 double g_last_schedule = 0;
@@ -61,6 +65,7 @@ enum Wake : int {
   kWakeCount,
 };
 NSString* const kWakeNames[kWakeCount] = {@"source", @"self", @"chromiumTimer", @"watchdog"};
+const char* const kWakeNamesC[kWakeCount] = {"source", "self", "chromiumTimer", "watchdog"};
 bool g_source_self = false;         // the next source perform is DoWork's own request
 Wake g_timer_wake = kWakeWatchdog;  // who armed the timer last
 std::atomic<uint64_t> g_immediate_schedule_count{0};
@@ -189,17 +194,21 @@ void DoWork(Wake wake) {
   }
   if (g_in_work) {
     g_reentered = true;
+    PumpWatchNoteDeferred();
     return;
   }
   g_in_work = true;
   const uint64_t start = mach_absolute_time();
   RecordStart(wake, start);
+  PumpWatchTurnBegin(start, kWakeNamesC[wake]);
   @autoreleasepool {
     CefDoMessageLoopWork();
   }
   ++g_work_count;
   g_in_work = false;
-  RecordEnd(start, mach_absolute_time());
+  const uint64_t end = mach_absolute_time();
+  PumpWatchTurnEnd(start, end);
+  RecordEnd(start, end);
   if (g_reentered) {
     g_reentered = false;
     g_source_self = true;
@@ -227,6 +236,7 @@ void PumpInstall() {
     return;
   }
   g_main_loop = CFRunLoopGetMain();
+  PumpWatchInstall(g_main_loop);
   CFRunLoopSourceContext ctx = {};
   ctx.perform = [](void*) {
     const Wake wake = g_source_self ? kWakeSelf : kWakeSource;
@@ -246,7 +256,11 @@ void PumpInstall() {
 
 void PumpSetRunning(bool running) {
   g_running.store(running);
+  if (!running) {
+    PumpWatchStop();
+  }
   if (running) {
+    PumpWatchStart();
     g_pending_before_running = false;
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
@@ -286,13 +300,24 @@ void PumpDrain(double seconds) {
   while (CFAbsoluteTimeGetCurrent() < end) {
     if (!g_in_work) {
       g_in_work = true;
+      const uint64_t start = mach_absolute_time();
+      PumpWatchTurnBegin(start, "drain");
       @autoreleasepool {
         CefDoMessageLoopWork();
       }
       g_in_work = false;
+      PumpWatchTurnEnd(start, mach_absolute_time());
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
   }
+}
+
+bool PumpInWork() {
+  return g_in_work.load();
+}
+
+bool PumpReentered() {
+  return g_reentered.load();
 }
 
 uint64_t PumpWorkCount() {

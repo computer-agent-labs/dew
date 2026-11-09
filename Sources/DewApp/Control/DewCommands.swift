@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// JSON null for a missing value.
 func orNull(_ value: Any?) -> Any { value ?? NSNull() }
@@ -675,6 +676,8 @@ extension DewCommands {
     let overlays = overlayDescriptions(app)
     lines.append("open over   " + (overlays.isEmpty ? "nothing" : overlays.joined(separator: ", ")))
     lines.append("in front    " + (NSApp.isActive ? "yes" : "no (Dew is in the background)"))
+    let freezes = DewEngineBootstrap.pumpFreezes(app.engine)
+    lines.append("engine      " + Self.pumpFreezeLine(freezes))
     var data: [String: Any] = ["version": AppVersion.display(), "signedIn": signedIn, "requiresSignIn": app.requiresSignIn]
     data["setupShowing"] = app.onboarding != nil
     data["windows"] = open.count
@@ -686,7 +689,29 @@ extension DewCommands {
     data["focusedArea"] = app.focusedArea.rawValue
     data["focusMode"] = app.chrome.focusMode
     data["sidebarShowing"] = app.chrome.leftPanelShowing
+    data["pumpFreezes"] = Self.pumpFreezeData(freezes)
     return Output(lines.joined(separator: "\n"), data: data)
+  }
+
+  /// The freeze heartbeat's count of long engine turns (pages stop answering while one runs) and its last report.
+  static func pumpFreezeLine(_ freezes: [String: Any]) -> String {
+    let long = (freezes["longTurns"] as? Int) ?? 0
+    var line = long == 0 ? "no long pump turns" : "\(long) pump \("turn".pluralize(count: long)) of 2 s or more"
+    if let longest = freezes["longestTurnMs"] as? Double, long > 0 { line += String(format: " (longest %.1f s)", longest / 1000) }
+    if let last = freezes["lastReport"] as? [String: Any], let at = last["at"] as? Date {
+      let time = at.formatted(date: .omitted, time: .standard)
+      line += "; freeze report #\((last["number"] as? Int) ?? 0) in \((last["log"] as? String) ?? "dew-engine.log") at \(time)"
+    }
+    return line
+  }
+
+  static func pumpFreezeData(_ freezes: [String: Any]) -> [String: Any] {
+    var data = freezes
+    if var last = freezes["lastReport"] as? [String: Any], let at = last["at"] as? Date {
+      last["at"] = ISO8601DateFormatter().string(from: at)
+      data["lastReport"] = last
+    }
+    return data
   }
 
   /// What covers the window: the command system's modal (the command bar with its text and highlighted row, Settings

@@ -176,6 +176,22 @@ void PumpDrain(double seconds);       // run CEF work for up to |seconds| (shutd
 uint64_t PumpWorkCount();
 uint64_t PumpScheduleCount();
 NSDictionary* PumpStats();            // main thread: turn durations, wake reasons, waits after full slices (perf suites)
+bool PumpInWork();                    // any thread: a CefDoMessageLoopWork is running
+bool PumpReentered();                 // any thread: a pump call came during it and was deferred
+
+// Freeze heartbeat (DewPumpWatch.mm): the pump's active-turn record, read by a background watchdog that reports a turn
+// running past 2 s to dew-engine.log. Calls from the pump are main-thread; the pipe's from its sender.
+void PumpWatchInstall(CFRunLoopRef main_loop);  // main thread, before the first turn
+void PumpWatchStart();
+void PumpWatchStop();
+void PumpWatchTurnBegin(uint64_t start_ticks, const char* wake);  // `wake`: a static name
+void PumpWatchTurnEnd(uint64_t start_ticks, uint64_t end_ticks);
+void PumpWatchNoteDeferred();
+void PumpWatchPipeWriteBegin(const std::string& method, size_t bytes);
+void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes);
+NSDictionary* PumpWatchStats();  // any thread
+// dew-engine.log's path (empty before the engine has one).
+std::string LogPath();
 
 class Client;
 class BrowserViewDelegate;

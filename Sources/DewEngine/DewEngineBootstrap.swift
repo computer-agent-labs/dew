@@ -193,6 +193,12 @@ public enum DewEngineBootstrap {
     (engine.underlying as? CEFBrowserEngine)?.core.extensionActionDiagnostics ?? "not the CEF engine"
   }
 
+  /// Freeze heartbeat (see `-[DewEngineCore pumpFreezes]`): long pump turns and the last freeze report in dew-engine.log.
+  /// Safe to read any time; it resets nothing.
+  @MainActor public static func pumpFreezes(_ engine: any BrowserEngine) -> [String: Any] {
+    (engine.underlying as? CEFBrowserEngine)?.core.pumpFreezes() ?? [:]
+  }
+
   /// Extensions installed in an isolated profile (workspace with separate cookies); nil if unavailable (tests).
   @MainActor public static func isolatedProfileExtensions(_ engine: any BrowserEngine, profileID: String) async -> [ExtensionInfo]? {
     guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
