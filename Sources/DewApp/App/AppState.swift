@@ -572,6 +572,8 @@ final class SidebarUIState {
   @ObservationIgnored var peekHovered = false
   /// The peek was typed in or keyed through: it stays until a pick, Esc or a click elsewhere.
   @ObservationIgnored var peekEngaged = false
+  /// The row whose peek was just closed: no new peek there until the pointer has left it.
+  @ObservationIgnored var peekSuppressedID: UUID?
   var hoveringCleanUp = false
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?

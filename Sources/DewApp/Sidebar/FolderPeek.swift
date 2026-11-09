@@ -76,6 +76,10 @@ enum FolderPeek {
   static func hoverChanged(_ app: AppState) {
     let sidebar = app.sidebar
     sidebar.peekTask?.cancel()
+    if let suppressed = sidebar.peekSuppressedID {
+      if sidebar.hoveredFolderItemID == suppressed { return }
+      sidebar.peekSuppressedID = nil
+    }
     if let id = sidebar.hoveredFolderItemID, item(id, in: app) != nil {
       guard sidebar.peekItemID != id else { return }
       let delay = sidebar.peekItemID == nil ? openDelay : switchDelay
@@ -109,11 +113,17 @@ enum FolderPeek {
     }
   }
 
+  /// Closes it. The row's hover is worked out again from where the pointer is now (it may have gone into the peek and
+  /// on from there, unseen by the list), and that row gets no new peek until the pointer has left it.
   static func close(_ app: AppState) {
-    app.sidebar.peekTask?.cancel()
-    app.sidebar.peekItemID = nil
-    app.sidebar.peekHovered = false
-    app.sidebar.peekEngaged = false
+    let sidebar = app.sidebar
+    sidebar.peekTask?.cancel()
+    sidebar.peekSuppressedID = sidebar.peekItemID
+    sidebar.peekItemID = nil
+    sidebar.peekHovered = false
+    sidebar.peekEngaged = false
+    sidebar.hoveredFolderItemID = nil
+    DispatchQueue.main.async { [weak app] in app?.dragController.tabList?.reconcileHover() }
   }
 
   /// Shows the page: it opens under the folder, which stays closed.
@@ -141,8 +151,12 @@ struct FolderPeekView: View {
   @FocusState private var fieldFocused: Bool
 
   static let width: CGFloat = 290
-  static let rowHeight: CGFloat = 40
-  static let maxListHeight: CGFloat = 8 * rowHeight + 16
+  /// The sidebar's 36 pt pills on its 40 pt pitch.
+  static let rowHeight: CGFloat = Metrics.tabPillHeight
+  static let rowGap: CGFloat = 4
+  /// Concentric with the popover's corner, 6 pt in.
+  static let pillRadius: CGFloat = 12
+  static let maxListHeight: CGFloat = 8 * (rowHeight + rowGap) + 12
 
   private var rows: [FolderPeek.Row] {
     let all = item.rows
@@ -164,6 +178,9 @@ struct FolderPeekView: View {
       list
     }
     .frame(width: Self.width)
+    // The theme's colour over the popover's material, arrow included, like Workspace Settings' (a light Dew on a dark
+    // Mac drew the Mac's dark material under light ink).
+    .popoverFill(palette.background)
     .onHover { FolderPeek.pointerInPeek($0, app: app) }
     .onAppear { fieldFocused = true }
     .accessibilityIdentifier("folderPeek")
@@ -204,7 +221,7 @@ struct FolderPeekView: View {
     } else {
       ScrollViewReader { proxy in
         ScrollView {
-          VStack(spacing: 2) {
+          VStack(spacing: Self.rowGap) {
             ForEach(rows) { row in
               if let divider = row.divider { header(divider) } else if let page = row.page { pageRow(page) }
             }
@@ -220,7 +237,7 @@ struct FolderPeekView: View {
   }
 
   private func listHeight(_ rows: [FolderPeek.Row]) -> CGFloat {
-    rows.reduce(12) { sum, row in sum + (row.page == nil ? 26 : Self.rowHeight) + 2 }
+    rows.reduce(12) { sum, row in sum + (row.page == nil ? 26 : Self.rowHeight) + Self.rowGap }
   }
 
   private func header(_ divider: PageDivider) -> some View {
@@ -237,38 +254,48 @@ struct FolderPeekView: View {
     .frame(height: 26)
   }
 
+  /// A page: its favicon, its title (13 pt regular, the sidebar's), and "site · when" under it. Hovered or picked with
+  /// the keys, the sidebar's warm hover fill; the page shown under the closed folder, the sidebar's selected tint with
+  /// a hairline of light along its top (the shown page marked the sidebar's way).
   private func pageRow(_ page: BrowserTab) -> some View {
     let index = pages.firstIndex { $0 === page }
     let isSelected = index != nil && index == selected
     let isHovered = hoveredID == page.id
     let isShown = app.currentWorkspace?.activeTab === page
+    let site = page.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+    let when = page.lastAccessed.map { RelativeTime.full($0) }
+    let shape = RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous)
     return Button { FolderPeek.open(page, app: app) } label: {
       HStack(spacing: 9) {
         TabFaviconView(tab: page, size: 16)
           .padding(.leading, page.parent != nil ? 14 : 0)
         VStack(alignment: .leading, spacing: 1) {
           Text(Self.title(of: page))
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 13))
+            .foregroundColor(.primary)
             .lineLimit(1)
             .truncationMode(.tail)
-          if let when = page.lastAccessed {
-            Text(RelativeTime.full(when))
+          if site != nil || when != nil {
+            subtitle(site: site, when: when)
               .font(.system(size: 11))
-              .foregroundStyle(.secondary)
               .lineLimit(1)
+              .truncationMode(.tail)
           }
         }
-        Spacer(minLength: 4)
-        if isShown {
-          Circle().fill(palette.accent).frame(width: 6, height: 6)
-            .help("The page showing under the folder")
-        }
+        Spacer(minLength: 0)
       }
       .padding(.horizontal, 8)
       .frame(height: Self.rowHeight)
       .background {
-        RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-          .fill(isSelected ? palette.accent.opacity(0.18) : isHovered ? palette.frameHighlight : .clear)
+        if isShown {
+          shape.fill(SidebarTint.selected(app, palette))
+            .overlay {
+              shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.08), .white.opacity(0)],
+                                                startPoint: .top, endPoint: .center), lineWidth: 0.5)
+            }
+        } else if isSelected || isHovered {
+          shape.fill(SidebarTint.hover(app, palette))
+        }
       }
       .contentShape(Rectangle())
     }
@@ -276,6 +303,18 @@ struct FolderPeekView: View {
     .onHover { hoveredID = $0 ? page.id : (hoveredID == page.id ? nil : hoveredID) }
     .id(page.id)
     .accessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")
+  }
+
+  /// "site · when", the dot quieter than the two facts it splits.
+  private func subtitle(site: String?, when: String?) -> Text {
+    switch (site, when) {
+    case let (site?, when?):
+      Text(site).foregroundColor(.secondary) + Text(" · ").foregroundColor(.primary.opacity(0.35))
+        + Text(when).foregroundColor(.secondary)
+    case let (site?, nil): Text(site).foregroundColor(.secondary)
+    case let (nil, when?): Text(when).foregroundColor(.secondary)
+    case (nil, nil): Text("")
+    }
   }
 
   private func move(_ step: Int) {

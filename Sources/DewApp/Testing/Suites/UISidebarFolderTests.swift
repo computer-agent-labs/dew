@@ -293,6 +293,15 @@ extension UISuites {
       ctx.expect(pill.contains(caret), "the caret's box stays inside the divider's pill", "\(caret) in \(pill)")
       ctx.expect(abs(caret.width - Metrics.leftIconWidth) < 0.5 && abs(caret.height - 26) < 0.5,
                  "the caret's box is a page caret's 25 × 26 pt", "\(caret.size)")
+      // Hovered, a divider shows a folder row's ⋯ between its dashes and its caret.
+      let optionsTag = "dividerRow.options.\(reading.id.uuidString)"
+      try await ctx.waitUntil("the divider's ⋯ on hover", timeout: 2) { E2EViewFrames.frame(optionsTag, in: w) != nil }
+      await ctx.sleep(0.3)
+      let options = try ctx.unwrap(E2EViewFrames.frame(optionsTag, in: w), "Reading's ⋯")
+      let caretNow = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "Reading's caret")
+      ctx.expect(pill.contains(options) && options.maxX <= caretNow.minX + 0.5, "the ⋯ sits in the pill, before the caret",
+                 "\(options) and \(caretNow)")
+      ctx.expect(abs(options.width - Metrics.leftIconWidth) < 0.5, "the ⋯ keeps a page action's 25 pt", "\(options.size)")
       ctx.capture(w, "divider-caret-hovered")
       // The folder's caret too: a page caret's 25 × 26 pt, level with the folder's icon, not the pill's full 36 pt.
       let folderCaret = try ctx.unwrap(E2EViewFrames.frame("folderRow.caret.\(folder.id.uuidString)", in: w), "Work's caret")
@@ -304,6 +313,7 @@ extension UISuites {
       ctx.expect(abs(folderCaret.midY - folderIcon.midY) < 0.5, "the folder caret's box is level with its icon",
                  "\(folderCaret) and \(folderIcon)")
       ctx.capture(w, "folder-caret-hovered")
+      ctx.expect(E2EViewFrames.frame(optionsTag, in: w) == nil, "the divider's ⋯ goes with the pointer")
       await E2EInput.hover(to: NSPoint(x: (w.contentView?.bounds.maxX ?? 0) - 40, y: row.midY), in: w)
       await ctx.sleep(0.3)
 
@@ -403,6 +413,12 @@ extension UISuites {
       @MainActor func peekWindow() -> NSWindow? {
         NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
       }
+      /// The pointer onto page a's row, off every folder row (as a hand moves away).
+      @MainActor func hoverAway() async throws {
+        let aRow = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "row a")
+        await E2EInput.hover(to: NSPoint(x: aRow.midX, y: aRow.midY), in: w)
+        await ctx.sleep(0.1)
+      }
       @MainActor func hoverFolder() async throws {
         let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
         await E2EInput.hover(to: NSPoint(x: row.minX + row.width * 0.4, y: row.midY), in: w)
@@ -432,20 +448,23 @@ extension UISuites {
       try await ctx.waitUntil("the page in view under it", timeout: 2) { d.e2eSidebarRowFrame(tabID: target.id.uuidString) != nil }
       ctx.expect(d.e2eSidebarRowFrame(tabID: t["b"]) == nil, "the others stay in")
 
-      // 3. Esc closes it.
+      // 3. Esc closes it, and resting on the row still doesn't bring it back.
       try await ctx.clickRow(d, w, t["a"])
+      try await hoverAway()
       try await hoverFolder()
       try await ctx.waitUntil("the peek again", timeout: 3) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
       await ctx.sleep(0.3)
       await E2EInput.press(.escape, in: try ctx.unwrap(peekWindow(), "the peek"))
       try await ctx.waitUntil("Esc closes it", timeout: 2) { app.sidebar.peekItemID == nil }
+      try await hoverFolder()
+      await ctx.sleep(0.9)
+      ctx.expect(app.sidebar.peekItemID == nil, "not back while the pointer stays on the row")
 
-      // 4. Leaving the row (not into the peek) closes it.
-      try await ctx.clickRow(d, w, t["a"])
+      // 4. Away and back, it peeks again; leaving the row (not into the peek) closes it.
+      try await hoverAway()
       try await hoverFolder()
       try await ctx.waitUntil("the peek once more", timeout: 3) { app.sidebar.peekItemID == folder.id }
-      let aRow = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "row a")
-      await E2EInput.hover(to: NSPoint(x: aRow.midX, y: aRow.midY), in: w)
+      try await hoverAway()
       try await ctx.waitUntil("leaving closes it", timeout: 2) { app.sidebar.peekItemID == nil }
 
       // 5. An open folder never peeks.

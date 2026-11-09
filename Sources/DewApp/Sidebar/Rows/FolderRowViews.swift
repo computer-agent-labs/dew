@@ -76,18 +76,69 @@ struct FolderCardSlice: View {
 struct DividerBoxMark: View {
   let edges: SidebarRow.CardEdges
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let r = Metrics.tabRowCornerRadius
     UnevenRoundedRectangle(topLeadingRadius: edges.dividerStart ? r : 0, bottomLeadingRadius: edges.dividerEnd ? r : 0,
                            bottomTrailingRadius: edges.dividerEnd ? r : 0, topTrailingRadius: edges.dividerStart ? r : 0,
                            style: .continuous)
-      .fill(palette.accent.opacity(0.08))
+      // 5 % in light, 4 % in dark (at 8 % the box read brighter than the folder's card).
+      .fill(palette.accent.opacity(colorScheme == .dark ? 0.04 : 0.05))
       .padding(.leading, FolderMetrics.indent - 1)
       // 1 pt around its pills, wherever they sit on the card.
       .padding(.trailing, FolderMetrics.cardInset - 1)
       .padding(.top, (edges.dividerStart ? 1 : 0) + edges.paddingTop)
       .padding(.bottom, (edges.dividerEnd ? 1 : 0) + edges.paddingBottom)
+  }
+}
+
+/// The sidebar's page tints (`TabRowView.tabColor`), for the parts that borrow them: the accent in Magic mode, else the
+/// main section's colour; Incognito's selection stays neutral.
+@MainActor
+enum SidebarTint {
+  static func base(_ app: AppState, _ palette: Palette) -> Color {
+    app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(.main, palette: palette)
+  }
+
+  /// An open page's pill.
+  static func selected(_ app: AppState, _ palette: Palette) -> Color {
+    palette.neutralSelection?.page ?? base(app, palette).opacity(0.25)
+  }
+
+  /// A hovered page's pill: two thirds of the selected tint.
+  static func hover(_ app: AppState, _ palette: Palette) -> Color {
+    palette.neutralSelection == nil ? base(app, palette).opacity(0.25 * 2 / 3) : palette.frameHighlight
+  }
+
+  /// A hovered folder's or divider's row: half a page's hover, with the same lift (pick, 2026-11-08): the same
+  /// family as the pages, never mistaken for the open page in dark mode.
+  static func headerHover(_ app: AppState, _ palette: Palette) -> Color {
+    palette.neutralSelection == nil ? base(app, palette).opacity(0.25 / 3) : palette.frameHighlight
+  }
+}
+
+/// A closed folder's or divider's page count after its name: "· 3 pages", like the peek's "site · when" (pick,
+/// 2026-11-09: one quiet count for both, where the folder's "(3 pages)" and the divider's bold "(2)" didn't match). On a
+/// divider short of room it drops to "· 2" before the name loses a letter.
+struct FolderCountLabel: View {
+  let count: Int
+  let onDivider: Bool
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let size: CGFloat = onDivider ? 11 : 12
+    let label = { (words: Bool) in
+      (Text("· ").foregroundColor(.primary.opacity(colorScheme == .dark ? 0.45 : 0.35))
+        + Text(words ? "\(count) page\(count == 1 ? "" : "s")" : "\(count)").foregroundColor(.secondary))
+        .font(.system(size: size))
+        .lineLimit(1)
+    }
+    if onDivider {
+      ViewThatFits(in: .horizontal) { label(true); label(false) }
+    } else {
+      label(true)
+    }
   }
 }
 
@@ -242,7 +293,8 @@ struct FolderRowView: View {
   private var label: some View {
     ZStack(alignment: .leading) {
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-        .fill(hovered ? palette.frameHighlight : .clear)
+        .fill(hovered ? SidebarTint.headerHover(app, palette) : .clear)
+        .embossed(hovered, cornerRadius: Metrics.tabRowCornerRadius)
       HStack(spacing: Metrics.tabPadding) {
         Image(systemName: "arrowtriangle.right.fill")
           .scaleEffect(x: 0.5, y: 1)
@@ -288,13 +340,7 @@ struct FolderRowView: View {
         .lineLimit(1)
         .truncationMode(.tail)
         .animatedStrikethrough(hoveringDone && hovered, color: .secondary)
-      if folder.isCollapsed {
-        Text("(\(count) page\(count == 1 ? "" : "s"))")
-          .font(.system(size: 12))
-          .foregroundColor(.secondary)
-          .lineLimit(1)
-          .layoutPriority(1)
-      }
+      if folder.isCollapsed { FolderCountLabel(count: count, onDivider: false).layoutPriority(1) }
     }
     .help(folder.displayName)
   }
@@ -412,36 +458,58 @@ struct DividerRowView: View {
         let count = divider.isCollapsed ? FolderLayout.pages(under: divider).count : 0
         if !divider.name.isEmpty || divider.isCollapsed {
           HStack(spacing: 4) {
-            if !divider.name.isEmpty { Text(divider.name).lineLimit(1).truncationMode(.tail) }
-            if divider.isCollapsed { Text("(\(count))").layoutPriority(1) }
+            // The name first, then its count, then the dashes (the name went "L…" behind a longer count).
+            if !divider.name.isEmpty { Text(divider.name).lineLimit(1).truncationMode(.tail).layoutPriority(1) }
+            if divider.isCollapsed { FolderCountLabel(count: count, onDivider: true) }
           }
           .font(.system(size: 11, weight: .semibold))
           .foregroundColor(.secondary)
           .fixedSize(horizontal: false, vertical: true)
+          .layoutPriority(1)
           .help(divider.name)
         }
       }
       DividerDashes()
         .stroke(dashes, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6]))
         .frame(height: 2)
-        .frame(maxWidth: .infinity)
+        // At least 24 pt of dashes; 16 while the ⋯ is in, so it never squeezes the ⋯ or the name.
+        .frame(minWidth: hovered && !isRenaming ? 16 : 24, maxWidth: .infinity)
         // Up to the caret's box, never under it.
         .padding(.trailing, -Metrics.tabPadding)
-      // A page's collapse caret (`CollapseCaret`): its box inset in the pill like a page's, never past the pill.
-      Image(systemName: "arrowtriangle.right.fill")
-        .scaleEffect(x: 0.5, y: 1)
-        .rotationEffect(.degrees(divider.isCollapsed ? 0 : 90))
-        .tabActionStyle(.icon, hovering: $hoveringCaret)
-        .animationWrapper(.interactiveSpring(), value: divider.isCollapsed)
-        .e2eFrame("dividerRow.caret.\(divider.id.uuidString)")
+      HStack(spacing: 0) {
+        if hovered && !isRenaming {
+          // A folder row's ⋯ (`FolderRowView.actions`), the same menu as a right-click, as far from the caret as a folder's
+          // ⋯ is from its ✓.
+          Menu { DividerMenuContent(divider: divider, folder: folder) } label: { Image(systemName: "ellipsis") }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .rotationEffect(.degrees(-90))
+            .tabActionStyle(.icon)
+            .frame(width: Metrics.leftIconWidth)
+          .accessibilityLabel("Divider options")
+            .accessibilityIdentifier("dividerRow.options")
+            .e2eFrame("dividerRow.options.\(divider.id.uuidString)")
+            .transition(.offset(x: 10).combined(with: .opacity))
+        }
+        // A page's collapse caret (`CollapseCaret`): its box inset in the pill like a page's, never past the pill.
+        Image(systemName: "arrowtriangle.right.fill")
+          .scaleEffect(x: 0.5, y: 1)
+          .rotationEffect(.degrees(divider.isCollapsed ? 0 : 90))
+          .tabActionStyle(.icon, hovering: $hoveringCaret)
+          .animationWrapper(.interactiveSpring(), value: divider.isCollapsed)
+          .e2eFrame("dividerRow.caret.\(divider.id.uuidString)")
+      }
     }
+    // The dashes draw back for the ⋯ instead of jumping.
+    .animation(.easeOut(duration: 0.15), value: hovered)
     .padding(.horizontal, Metrics.tabPadding)
     // A page pill's room around its icons (`TabRowView.label`): the caret's box is a page caret's 25 × 26 pt.
     .padding(.vertical, (FolderMetrics.dividerRowHeight - (Metrics.tabPillHeight - 2 * Metrics.tabPadding)) / 2)
     .frame(maxHeight: .infinity)
     .background {
       RoundedRectangle(cornerRadius: Metrics.tabActionCornerRadius, style: .continuous)
-        .fill(hovered ? palette.frameHighlight : .clear)
+        .fill(hovered ? SidebarTint.headerHover(app, palette) : .clear)
+        .embossed(hovered, cornerRadius: Metrics.tabActionCornerRadius)
         .padding(.vertical, 2)
     }
     .contentShape(Rectangle())
