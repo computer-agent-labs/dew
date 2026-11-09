@@ -972,6 +972,9 @@ bool Client::OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
   }
   if (event.type == KEYEVENT_RAWKEYDOWN) {
     [b notePersonInput];  // the key goes to the page: a page that doesn't take it in time is "not responding"
+    if (b.isEditableFocused) {
+      [b leaseExtensionsTyping:YES];  // before the page has it
+    }
   }
   return false;
 }

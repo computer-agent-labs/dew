@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// Password managers' menus under login fields (Bitwarden's "inline menu"), end to end in the real shell (part of the
 /// `cmd` suite). The probe extension copies Bitwarden's steps on `/extension/login.html`: a focused field asks the
@@ -75,6 +76,60 @@ extension CommandTrackSuites {
         extensions.closePopup(returnToManager: false)
         await ctx.sleep(0.5)
         try await open(a, "u", "tab A after popup")
+      }
+    }
+
+    // Measured for both engines (DEW_ENGINE_EXTENSION_BROAD_VOTER=1 keeps the broad voter): the time
+    // from the click to the menu with the worker running and after it stopped. With patch 0016's lease, also: the
+    // asked worker is boosted, and the boost ends once the person stops, however often the page's script pings it.
+    s.test("inline menu: opens with the worker running and stopped; with the lease (patch 0016) the worker is boosted while asked and not after",
+           timeout: 180, requires: web.union([.foreground])) { ctx in
+      let (d, w, foreground) = try await ctx.commandTrackShell()
+      _ = try await ctx.probeExtension()
+      let tab = await d.e2eCreateTab(url: try ctx.fixture("/extension/login.html", ["tab": "lease"]),
+                                     workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tab) }
+      let br = try ctx.unwrap(d.e2eBrowser(tabID: tab), "browser")
+      try await ctx.waitForJS(br, "window.__ready === true && document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+      let leases = DewEngineBootstrap.diagnostics(br)["extensionLeases"] != nil
+      let seconds = Double(ProcessInfo.processInfo.environment["DEW_ENGINE_EXTENSION_LEASE_SECONDS"] ?? "") ?? 10
+      ctx.log(leases ? "lease of \(Int(seconds)) s (patch 0016)" : "broad voter (no patch 0016, or DEW_ENGINE_EXTENSION_BROAD_VOTER=1)")
+      @MainActor func state() -> (leases: Int, boosted: Int) {
+        let diag = DewEngineBootstrap.diagnostics(br)
+        return ((diag["extensionLeases"] as? Int) ?? 0, (diag["extensionLeaseBoostedWorkers"] as? Int) ?? 0)
+      }
+      @MainActor func openMenu(_ field: String, _ label: String) async throws {
+        _ = try await ctx.js(br, "(document.activeElement && document.activeElement.blur(), ['menufocus', 'menuopen', 'menu'].forEach(k => { document.documentElement.removeAttribute('data-dewprobe-' + k); delete window.__result[k]; }), true)")
+        let start = Date()
+        if foreground && ctx.canUseRealInput(w) {
+          await E2EInput.click(at: try await ctx.pagePoint("#\(field)", in: br), in: w)
+        } else {
+          try await ctx.focusField(field, in: br, window: w)
+        }
+        _ = try await ctx.waitForJS(br, "window.__result.menu || null", timeout: 10)
+        let ms = Date().timeIntervalSince(start) * 1000
+        ctx.metric("inline_menu.\(label)_ms", ms)
+        ctx.log("\(label) worker: menu in \(Int(ms)) ms; leases \(state().leases), boosted workers \(state().boosted)")
+        if leases {
+          ctx.expect(state().boosted >= 1, "\(label) worker: boosted while asked", "\(state())")
+        }
+      }
+
+      try await ctx.step("worker running") { try await openMenu("u", "warm") }
+      if leases {
+        try await ctx.step("the lease ends after the person stops, though the page pings the worker every 2 s") {
+          _ = try await ctx.js(br, "(document.activeElement && document.activeElement.blur(), window.__ping = setInterval(() => window.postMessage({type: 'dewprobe-request', what: 'probe'}, '*'), 2000), true)")
+          // The click's activation lasts 5 s (its pings renew until then), then the lease's own length.
+          let ended = await ctx.poll(timeout: seconds + 10) { state().leases == 0 && state().boosted == 0 }
+          ctx.expect(ended, "the lease ended", "\(state())")
+          await ctx.sleep(6)
+          ctx.expect(state().leases == 0 && state().boosted == 0, "pings without the person's activation don't renew it", "\(state())")
+        }
+      }
+      try await ctx.step("worker stopped (35 s without messages)") {
+        _ = try await ctx.js(br, "(clearInterval(window.__ping), document.activeElement && document.activeElement.blur(), true)")
+        await ctx.sleep(35)  // an MV3 worker stops after 30 s idle
+        try await openMenu("p", "cold")
       }
     }
   }

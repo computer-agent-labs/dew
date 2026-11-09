@@ -120,6 +120,13 @@ void* FrameworkImage();
 void InstallSiteQuestionHandlers();
 // Patch 0018's exports are in the loaded CEF framework.
 bool SiteQuestionsSupported();
+// Chromium patch 0016's exports: extension priority leases instead of ExtensionServiceWorkerVoter (all null without the
+// patch; the engine then keeps that voter). UI thread only.
+struct ExtensionLeaseExports {
+  int (*lease)(int browserID) = nullptr;  // extensions leased; 0 leases off or page not shown; -1 unknown browser
+  bool (*state)(int* leased, int* boostedWorkers) = nullptr;  // false while leases are off
+};
+const ExtensionLeaseExports& ExtensionLease();
 // Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.
@@ -435,6 +442,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onRenderProcessResponsive;
 /// A person clicked the page or pressed a key for it (DewEngineApplication, the keyboard handler).
 - (void)notePersonInput;
+/// The person focused an editable field in the page or types in one: its extensions' priority lease (patch 0016).
+- (void)leaseExtensionsTyping:(BOOL)typing;
 - (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;
 /// Tells `frame` (each frame when nil) whether Dew shows the page, for the renderer's print hold.
 - (void)sendShownStateToFrame:(CefRefPtr<CefFrame>)frame;

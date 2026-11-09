@@ -120,6 +120,23 @@ const PopupsInPageExports& PopupsInPage() {
   return exports;
 }
 
+const ExtensionLeaseExports& ExtensionLease() {
+  static const ExtensionLeaseExports exports = [] {
+    ExtensionLeaseExports e;
+    void* handle = FrameworkHandle();
+    if (!handle) {
+      return e;
+    }
+    e.lease = (int (*)(int))dlsym(handle, "dew_extension_lease_v1");
+    e.state = (bool (*)(int*, int*))dlsym(handle, "dew_extension_lease_state_v1");
+    if (!e.lease || !e.state) {
+      e = ExtensionLeaseExports();
+    }
+    return e;
+  }();
+  return exports;
+}
+
 const PageContentExports& PageContent() {
   static const PageContentExports exports = [] {
     PageContentExports e;

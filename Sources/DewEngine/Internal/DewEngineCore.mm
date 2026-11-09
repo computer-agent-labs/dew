@@ -382,7 +382,21 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // after it regressed performance metrics, crbug.com/493556675). Chrome's narrower
     // ExtensionServiceWorkerPriorityVoter (on by default) boosts only workers holding webRequestBlocking, which MV3
     // grants only to policy-installed extensions, so it never covers a password manager.
+    // With Chromium patch 0016 a lease replaces it: an extension's worker runs at user-blocking priority for 10 s after
+    // someone uses the extension (its content script in a shown page asking it with the person's activation or first
+    // in a document, an action / command / menu click, an editable field focused or typed in: `leaseExtensionsTyping:`),
+    // and while that request is open (up to 30 s); at background priority otherwise, so an idle password manager no
+    // longer competes with the page. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 keeps the voter (a fallback);
+    // DEW_ENGINE_EXTENSION_LEASE_SECONDS sets the lease (1–60; test arms 3, 10, 30).
     std::string enabled = "ExtensionServiceWorkerVoter";
+    NSDictionary<NSString*, NSString*>* env = NSProcessInfo.processInfo.environment;
+    if (ExtensionLease().lease && ![env[@"DEW_ENGINE_EXTENSION_BROAD_VOTER"] isEqualToString:@"1"]) {
+      enabled = "DewExtensionLease";
+      const NSInteger seconds = env[@"DEW_ENGINE_EXTENSION_LEASE_SECONDS"].integerValue;
+      if (seconds >= 1 && seconds <= 60) {
+        enabled += ":seconds/" + std::to_string(seconds);
+      }
+    }
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {

@@ -25,6 +25,7 @@
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
 #                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
 #   DEW_E2E_DEW_API=URL  the Dew server the app signs in to instead of the mock (the `sync-convex` runs)
+#   DEW_E2E_APP_ENV="A=1 B=2"  the app's environment (e.g. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 for an A/B arm)
 # Exit: 0 pass · 1 test failures · 2 usage/build error · 3 only ENV-BLOCKED problems · 4 app crash/timeout
 set -u
 setopt no_nomatch
@@ -92,7 +93,10 @@ run_app() {
   rm -f "$PROFILE/Chromium/dew-engine.log" "$PROFILE/Chromium/chromium.log"
   [[ -f "$LOCK_OWNER" ]] && log "GUI lock: $(cat "$LOCK_OWNER")"
   log "launch: --e2e=$spec"
-  open -n "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
+  local -a app_env=()
+  for kv in ${=DEW_E2E_APP_ENV:-}; do app_env+=(--env "$kv"); done
+  [[ -n "${DEW_E2E_APP_ENV:-}" ]] && log "app environment: $DEW_E2E_APP_ENV"
+  open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done

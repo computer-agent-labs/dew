@@ -1181,6 +1181,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _failedLoadWasPost;
   NSInteger _loadFailureCount;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
+  NSTimeInterval _extensionLeaseTypedAt;  // `leaseExtensionsTyping:`
   BOOL _hasProtectedVideo;
   NSMutableArray<DewPermissionRequest*>* _pendingPermissions;
   // The JS dialog the app is showing for this page, until answered (weak: dropping it unanswered cancels it).
@@ -3885,6 +3886,9 @@ static NSColor* ParseCSSColor(NSString* s) {
       _editableFrames.erase(frameId);
     }
     BOOL now = !_editableFrames.empty();
+    if (editable) {
+      [self leaseExtensionsTyping:NO];
+    }
     if (now != _isEditableFocused) {
       _isEditableFocused = now;
       [self notify:DewStateFieldFocus];
@@ -4663,6 +4667,22 @@ void DewNotePersonInput(NSEvent* event) {
       return;
     }
   }
+}
+
+// The person focused an editable field in this page, or types in one: the extensions with content scripts in it hold
+// their priority lease (patch 0016), so a password manager's worker answers its field at once on a busy Mac. While
+// typing, at most once a second (a lease lasts at least as long).
+- (void)leaseExtensionsTyping:(BOOL)typing {
+  const auto lease = dew::ExtensionLease().lease;
+  if (!lease || !_cefBrowser || _closed) {
+    return;
+  }
+  const NSTimeInterval now = DewUptime();
+  if (typing && now - _extensionLeaseTypedAt < 1.0) {
+    return;
+  }
+  _extensionLeaseTypedAt = now;
+  lease(_cefBrowser->GetIdentifier());
 }
 
 - (NSData*)lastPictureData {
@@ -6091,6 +6111,11 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"unresponsiveReports"] = @(_unresponsiveReports);
   d[@"topEdgeMeasureMicros"] = @(_topEdgeMeasureMicros);
   d[@"pageColorReportCount"] = @(_pageColorReportCount);
+  int leased = 0, boosted = 0;
+  if (dew::ExtensionLease().state && dew::ExtensionLease().state(&leased, &boosted)) {
+    d[@"extensionLeases"] = @(leased);  // engine-wide (patch 0016)
+    d[@"extensionLeaseBoostedWorkers"] = @(boosted);
+  }
   d[@"reparentMs"] = @(_reparentedAtMs > 0 ? _reparentedAtMs - _createdAtMs : -1);
   if (_foreignWindow) {
     // Chrome's own UI must stay out of the host view: the web contents fill it exactly.
