@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<title>Shell perf animated</title>
+<!-- UIShellPerfTests: a page that never stops changing (a large compositor-only transform and a painted counter in its top
+     strip), the "page keeps changing under the shell" case. window.__frames counts rAF frames (liveness check). -->
+<style>
+  html,body{margin:0;height:100%;background:#f4f4f6;font:14px -apple-system,sans-serif;overflow:hidden}
+  #top{height:40px;background:hsl(var(--h,200),60%,55%)}
+  #spin{position:absolute;left:50%;top:50%;width:60vmin;height:60vmin;margin:-30vmin;border-radius:24px;
+        background:linear-gradient(135deg,#4a7,#38c);animation:spin 4s linear infinite;will-change:transform}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #n{position:absolute;left:16px;top:56px;font-variant-numeric:tabular-nums}
+</style>
+<div id="top"></div><div id="spin"></div><div id="n">0</div>
+<script>
+  window.__frames = 0;
+  const n = document.getElementById('n'), top = document.getElementById('top');
+  function tick(t) { window.__frames++; n.textContent = window.__frames; top.style.setProperty('--h', (t / 40) % 360); requestAnimationFrame(tick); }
+  requestAnimationFrame(tick);
+</script>
+<script>F.ready();</script>

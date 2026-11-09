@@ -323,6 +323,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 final class MainWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
 
+  override func invalidateCursorRects(for view: NSView) {
+    if ShellPerfCounters.enabled { ShellPerfCounters.cursorRectInvalidations += 1 }
+    super.invalidateCursorRects(for: view)
+  }
+
   var acceptsResponder: ((NSResponder?) -> Bool)?
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
@@ -383,5 +388,6 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
   }
 }

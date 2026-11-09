@@ -9,11 +9,21 @@ final class E2EFrameTimer: NSObject {
   private var link: CADisplayLink?
   private var last: CFTimeInterval = 0
   private(set) var intervalsMs: [Double] = []
+  /// When each interval ended (`CACurrentMediaTime`, s), parallel to `intervalsMs`: a run slices one long recording into
+  /// action windows (`UIShellPerfTests`).
+  private(set) var endTimes: [CFTimeInterval] = []
   private(set) var refreshMs: Double = 1000.0 / 60.0
+  /// Called on every callback with its time (`UIShellPerfTests` samples where the page's card is, per frame).
+  var onTick: (@MainActor (CFTimeInterval) -> Void)?
 
-  func start(on view: NSView) {
+  func start(on view: NSView, capacity: Int = 0) {
     stop()
     intervalsMs.removeAll()
+    endTimes.removeAll()
+    if capacity > 0 {
+      intervalsMs.reserveCapacity(capacity)
+      endTimes.reserveCapacity(capacity)
+    }
     last = 0
     let link = view.displayLink(target: self, selector: #selector(tick(_:)))
     link.add(to: .main, forMode: .common)
@@ -25,8 +35,12 @@ final class E2EFrameTimer: NSObject {
 
   @objc private func tick(_ link: CADisplayLink) {
     let now = CACurrentMediaTime()
-    if last > 0 { intervalsMs.append((now - last) * 1000) }
+    if last > 0 {
+      intervalsMs.append((now - last) * 1000)
+      endTimes.append(now)
+    }
     last = now
+    onTick?(now)
   }
 
   @discardableResult
@@ -35,6 +49,17 @@ final class E2EFrameTimer: NSObject {
     link = nil
     return intervalsMs
   }
+
+  /// The intervals that ended in `from…to` (`CACurrentMediaTime`, s); an interval crossing `from` counts whole, so a
+  /// stall that began just before the window's start is still seen.
+  func intervals(from: CFTimeInterval, to: CFTimeInterval) -> [Double] {
+    var out: [Double] = []
+    for (i, end) in endTimes.enumerated() where end > from && end <= to { out.append(intervalsMs[i]) }
+    return out
+  }
+
+  /// Frame debt: the time past the refresh budget, summed (`max(0, interval − budget)`).
+  func debt(_ intervals: [Double]) -> Double { intervals.reduce(0) { $0 + max(0, $1 - refreshMs) } }
 
   struct Summary: Sendable {
     var frames: Int

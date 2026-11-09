@@ -53,6 +53,15 @@ final class DewApplication: DewEngineApplication {
       }
     }
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
+    MainActor.assumeIsolated {
+      if ShellPerfCounters.enabled {
+        ShellPerfCounters.events[event.type.rawValue, default: 0] += 1
+        if event.type == .cursorUpdate {
+          let owner = event.trackingArea?.owner.map { String(describing: type(of: $0)) } ?? "cursor rect"
+          ShellPerfCounters.cursorUpdateOwners[owner, default: 0] += 1
+        }
+      }
+    }
     super.sendEvent(event)
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }
     if event.type == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }

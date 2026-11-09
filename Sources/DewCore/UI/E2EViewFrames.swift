@@ -12,7 +12,10 @@ import SwiftUI
 /// accessibility children finds none of the identifiers.
 @MainActor
 public enum E2EViewFrames {
+  /// `--e2e-frames=off` (perf runs: `UIShellPerfTests`) leaves the probes out, so the measured shell has only the views a
+  /// real launch has; tests that click tagged controls can't run then.
   public static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
+    && !ProcessInfo.processInfo.arguments.contains("--e2e-frames=off")
 
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var views: [String: [Weak]] = [:]

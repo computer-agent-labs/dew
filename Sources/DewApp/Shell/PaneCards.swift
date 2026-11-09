@@ -964,6 +964,7 @@ final class BrowserContainerView: NSView {
     if browserView.superview !== self {
       browserView.removeFromSuperview()
       addSubview(browserView)
+      if ShellPerfCounters.enabled { ShellPerfCounters.browserAttaches += 1; ShellPerfCounters.touch() }
       // Its frame is from where it was before (another pane, a mini-window): not a size to keep.
       heldSize = nil
       attachedFresh = true
@@ -1052,6 +1053,11 @@ final class BrowserContainerView: NSView {
     let frame = CGRect(origin: CGPoint(x: pageInsets.left, y: pageInsets.top), size: size)
     if page.frame != frame {
       if page.frame.size != size { lastResize = ProcessInfo.processInfo.systemUptime }
+      if ShellPerfCounters.enabled {
+        ShellPerfCounters.pageFrameWrites += 1
+        if page.frame.size != size { ShellPerfCounters.pageResizes += 1 }
+        ShellPerfCounters.touch()
+      }
       page.frame = frame
     }
   }

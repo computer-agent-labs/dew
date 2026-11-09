@@ -513,6 +513,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     defer {
       if recordTimings { rebuildDurations.append((CACurrentMediaTime() - t0) * 1000) }
       SwitchCost.add("sidebar.rebuild", ms: (CACurrentMediaTime() - t0) * 1000)
+      if ShellPerfCounters.enabled {
+        ShellPerfCounters.tableRebuilds += 1
+        ShellPerfCounters.tableRebuildMs += (CACurrentMediaTime() - t0) * 1000
+        ShellPerfCounters.touch()
+      }
     }
     let gen = generation
     let state = signposter.beginInterval("buildRows")
@@ -796,8 +801,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
-      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
-                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
+      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width)
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -1586,7 +1590,8 @@ struct EmptyAreaCell: View {
   let section: TabListSection
   @Environment(AppState.self) private var app
   var body: some View {
-    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section))
+    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
+                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
   }
 }
 

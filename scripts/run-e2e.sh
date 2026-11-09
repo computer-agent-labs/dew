@@ -70,7 +70,9 @@ run_app() {
   local -a args
   # Pages keep running in a covered window or a hidden app, which no real launch does: the suite about that goes without.
   local -a keep_showing=(--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling)
-  [[ "$spec" == covered-windows* ]] && keep_showing=()
+  # So does the shell perf suite: what the app costs is what it measures, the profile's pages behind it throttled as in
+  # a real launch.
+  [[ "$spec" == covered-windows* || "$spec" == shell-perf/* ]] && keep_showing=()
   args=(--use-mock-keychain "--user-data-dir=$PROFILE" "--e2e=$spec" "--e2e-output=$out" "--fixtures-url=$FX_URL"
         --use-fake-device-for-media-stream
         "${keep_showing[@]}"
