@@ -186,8 +186,16 @@ extern "C" __attribute__((noinline, visibility("default"))) void DewPumpWatchTes
   XCTAssertTrue(Contains(lines, "last write Target.getTargets (40 bytes) took 0.02 ms, 5.0 s ago"));
   XCTAssertTrue(Contains(lines, "-1.000 s pipe write Target.getTargets (40 bytes)"));
   XCTAssertTrue(Contains(lines, "+0.250 s entered modal panel, depth 2"));
-  XCTAssertTrue(Contains(lines, "sample 2 of 3: same as the one before"));
-  XCTAssertTrue(Contains(lines, "sample 3 of 3:"));
+  XCTAssertTrue(Contains(lines, "sample 2: same as the one before"));
+  XCTAssertTrue(Contains(lines, "sample 3:"));
+  XCTAssertFalse(Contains(lines, "turn ended"));
+  s.samples.resize(1);
+  s.turn_ended = true;
+  s.symbols_missing = true;
+  const auto ended = ReportLines(2, s);
+  XCTAssertTrue(Contains(ended, "the turn ended after 1 of the main thread's samples"));
+  XCTAssertTrue(Contains(ended, "no symbol names (dyld didn't answer in time)"));
+  XCTAssertFalse(Contains(ended, "sample 2"));
   XCTAssertFalse(Contains(lines, "origin"), "no parameters");
 }
 
@@ -250,9 +258,11 @@ extern "C" __attribute__((noinline, visibility("default"))) void DewPumpWatchTes
   usleep(50000);  // in the wait by now
   uintptr_t pcs[48];
   const int n = SampleThread(port.load(), top.load(), pcs, 48);
+  Images images;
+  images.LoadFromDyld();
   std::vector<std::string> frames;
   for (int i = 0; i < n; ++i) {
-    frames.push_back(Symbolize(pcs[i], i > 0));
+    frames.push_back(FrameText(pcs[i], images) + " " + SymbolName(pcs[i], i > 0));
   }
   {
     std::lock_guard<std::mutex> lock(m);
@@ -262,12 +272,20 @@ extern "C" __attribute__((noinline, visibility("default"))) void DewPumpWatchTes
   blocked.join();
   XCTAssertGreaterThan(n, 3);
   XCTAssertTrue(Contains(frames, "DewPumpWatchTestBlockedHere"), @"%s", [self joined:frames].UTF8String);
-  XCTAssertTrue(Contains(frames, "libsystem_kernel.dylib"), "the wait itself");
+  XCTAssertTrue(Contains(frames, "libsystem_kernel.dylib +0x"), "the wait itself, named from the image table");
+  XCTAssertGreaterThan(images.count(), 10u);
   for (const auto& f : frames) {
     XCTAssertEqual(f.find('/'), std::string::npos, @"image names only, never folders: %s", f.c_str());
   }
   XCTAssertEqual(SampleThread(pthread_mach_thread_np(pthread_self()), top.load(), pcs, 48), 0, "never its own thread");
   XCTAssertEqual(SampleThread(MACH_PORT_NULL, 0, pcs, 48), 0);
+}
+
+- (void)testFramesAreNamedFromTheImageTable {
+  Images images;
+  images.Add(0x1000, 0x2000, "/Users/someone/Applications/Dew.app/Contents/MacOS/Dew");
+  XCTAssertEqual(FrameText(0x1234, images), "Dew +0x234", "the image's name only");
+  XCTAssertEqual(FrameText(0x2000, images), "0x2000", "outside every image: the address");
 }
 
 - (NSString*)joined:(const std::vector<std::string>&)frames {

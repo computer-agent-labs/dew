@@ -7,12 +7,14 @@
 #include <atomic>
 #include <algorithm>
 #include <vector>
+#include <fcntl.h>
 #include <libproc.h>
 #include <os/lock.h>
 #include <sys/proc.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "include/cef_parser.h"
 #include "include/cef_task.h"
@@ -53,14 +55,8 @@ static void OpenLog() {
   g_logSize = g_logFile && fstat(fileno(g_logFile), &st) == 0 ? st.st_size : 0;
 }
 
-void Log(const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  char buf[4096];
-  vsnprintf(buf, sizeof(buf), fmt, ap);
-  va_end(ap);
-  double t = CFAbsoluteTimeGetCurrent();
-  os_unfair_lock_lock(&g_logLock);
+// With g_logLock held.
+static void WriteLogLine(double t, const char* buf) {
   if (!g_logFile && g_logPath.empty()) {
     if (DewEngineCore* engine = [DewEngineCore current]) {
       g_logPath = ToStd([engine.userDataDirectory.path stringByAppendingPathComponent:@"dew-engine.log"]);
@@ -79,10 +75,49 @@ void Log(const char* fmt, ...) {
       OpenLog();
     }
   }
+}
+
+void Log(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  char buf[4096];
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  double t = CFAbsoluteTimeGetCurrent();
+  os_unfair_lock_lock(&g_logLock);
+  WriteLogLine(t, buf);
   os_unfair_lock_unlock(&g_logLock);
   if (g_verbose) {
     fprintf(stderr, "[dew-engine %.3f] %s\n", t, buf);
   }
+}
+
+void LogLinesBounded(const std::vector<std::string>& lines, const std::string& path) {
+  const double t = CFAbsoluteTimeGetCurrent();
+  bool locked = false;
+  for (int attempt = 0; attempt < 100 && !(locked = os_unfair_lock_trylock(&g_logLock)); ++attempt) {
+    usleep(10000);
+  }
+  if (locked) {
+    for (const std::string& line : lines) {
+      WriteLogLine(t, line.c_str());
+    }
+    os_unfair_lock_unlock(&g_logLock);
+    return;
+  }
+  // The lock's holder is stuck (maybe the very thread being reported): append to the file directly instead.
+  const int fd = path.empty() ? -1 : open(path.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
+  if (fd < 0) {
+    return;
+  }
+  for (const std::string& line : lines) {
+    char buf[4200];
+    const int n = snprintf(buf, sizeof(buf), "[%.3f] %s\n", t, line.c_str());
+    if (n > 0 && write(fd, buf, std::min((size_t)n, sizeof(buf) - 1)) < 0) {
+      break;
+    }
+  }
+  close(fd);
 }
 
 std::string LogPath() {

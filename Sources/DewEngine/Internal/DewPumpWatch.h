@@ -11,6 +11,8 @@
 
 #include <cxxabi.h>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <pthread.h>
 
@@ -233,6 +235,8 @@ struct Snapshot {
   uint64_t last_write_ago_ns = 0;
   std::vector<Event> recent;
   std::vector<std::vector<std::string>> samples;  // main-thread stacks, one frame per string, innermost first
+  bool turn_ended = false;                         // before the samples were all taken (later ones were dropped)
+  bool symbols_missing = false;                    // dladdr didn't answer in time (dyld busy): image offsets only
 };
 
 inline std::string Format(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -299,28 +303,90 @@ inline int SampleThread(thread_act_t thread, uintptr_t stack_top, uintptr_t* pcs
 #endif
 }
 
-// "<image name> +0x<offset in it> <symbol> + <offset>": the image's name only, never its folder.
-inline std::string Symbolize(uintptr_t pc, bool return_address) {
+// The images loaded when the heartbeat was installed (the app, its frameworks, CEF), with their __TEXT ranges, so a
+// frame is named "<image> +0x<offset>" without asking dyld: dladdr can wait for dyld's lock, which a stuck main thread
+// may hold. Filled once before the watchdog starts; read-only after.
+struct Image {
+  uintptr_t start = 0;
+  uintptr_t end = 0;
+  char name[64] = {};  // the image's file name only, never its folder
+};
+
+class Images {
+ public:
+  static constexpr size_t kMax = 2048;
+  void Add(uintptr_t start, uintptr_t end, const char* path) {
+    if (count_ >= kMax || !path) {
+      return;
+    }
+    const char* slash = strrchr(path, '/');
+    Image& image = images_[count_++];
+    image.start = start;
+    image.end = end;
+    snprintf(image.name, sizeof(image.name), "%s", slash ? slash + 1 : path);
+  }
+  const Image* Find(uintptr_t pc) const {
+    for (size_t i = 0; i < count_; ++i) {
+      if (pc >= images_[i].start && pc < images_[i].end) {
+        return &images_[i];
+      }
+    }
+    return nullptr;
+  }
+  size_t count() const { return count_; }
+  // Every image loaded now (call it before the watchdog starts).
+  void LoadFromDyld() {
+    const uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; ++i) {
+      const auto* header = (const struct mach_header_64*)_dyld_get_image_header(i);
+      const char* path = _dyld_get_image_name(i);
+      if (!header || header->magic != MH_MAGIC_64) {
+        continue;
+      }
+      const auto* cmd = (const struct load_command*)(header + 1);
+      for (uint32_t c = 0; c < header->ncmds; ++c) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+          const auto* seg = (const struct segment_command_64*)cmd;
+          if (strcmp(seg->segname, "__TEXT") == 0) {
+            Add((uintptr_t)header, (uintptr_t)header + seg->vmsize, path);
+            break;
+          }
+        }
+        cmd = (const struct load_command*)((const char*)cmd + cmd->cmdsize);
+      }
+    }
+  }
+
+ private:
+  Image images_[kMax];
+  size_t count_ = 0;
+};
+
+// "<image> +0x<offset>", or the bare address in an image loaded later.
+inline std::string FrameText(uintptr_t pc, const Images& images) {
+  if (const Image* image = images.Find(pc)) {
+    return Format("%s +0x%llx", image->name, (unsigned long long)(pc - image->start));
+  }
+  return Format("0x%llx", (unsigned long long)pc);
+}
+
+// "<symbol> + <offset>" from dladdr (demangled), or "" when it has none. dladdr may wait for dyld's lock: call it only
+// where waiting can't hold up the report (DewPumpWatch.mm gives it a bounded time on a thread of its own).
+inline std::string SymbolName(uintptr_t pc, bool return_address) {
   Dl_info info = {};
   // A return address points after the call: look up the call itself.
   const uintptr_t lookup = return_address && pc ? pc - 1 : pc;
-  if (!dladdr((const void*)lookup, &info) || !info.dli_fname) {
-    return "?";
+  if (!dladdr((const void*)lookup, &info) || !info.dli_sname) {
+    return "";
   }
-  const char* slash = strrchr(info.dli_fname, '/');
-  const char* image = slash ? slash + 1 : info.dli_fname;
-  std::string line = Format("%s +0x%llx", image, (unsigned long long)(pc - (uintptr_t)info.dli_fbase));
-  if (info.dli_sname) {
-    int status = 0;
-    char* demangled = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &status);
-    std::string name = status == 0 && demangled ? demangled : info.dli_sname;
-    free(demangled);
-    if (name.size() > 160) {
-      name = name.substr(0, 157) + "...";
-    }
-    line += Format(" %s + %llu", name.c_str(), (unsigned long long)(pc - (uintptr_t)info.dli_saddr));
+  int status = 0;
+  char* demangled = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &status);
+  std::string name = status == 0 && demangled ? demangled : info.dli_sname;
+  free(demangled);
+  if (name.size() > 160) {
+    name = name.substr(0, 157) + "...";
   }
-  return line;
+  return Format("%s + %llu", name.c_str(), (unsigned long long)(pc - (uintptr_t)info.dli_saddr));
 }
 
 // The report's lines, each prefixed "pump freeze #<n>:". Names only what the engine log already may: DevTools method
@@ -359,13 +425,18 @@ inline std::vector<std::string> ReportLines(uint32_t number, const Snapshot& s) 
                              (unsigned long long)e.bytes, Millis(e.took_ns)));
     }
   }
+  if (s.turn_ended) {
+    lines.push_back(Format("%s the turn ended after %zu of the main thread's samples", p.c_str(), s.samples.size()));
+  }
+  if (s.symbols_missing) {
+    lines.push_back(p + " no symbol names (dyld didn't answer in time): image offsets only");
+  }
   for (size_t i = 0; i < s.samples.size(); ++i) {
     if (i > 0 && s.samples[i] == s.samples[i - 1]) {
-      lines.push_back(Format("%s main thread, sample %zu of %zu: same as the one before", p.c_str(), i + 1,
-                             s.samples.size()));
+      lines.push_back(Format("%s main thread, sample %zu: same as the one before", p.c_str(), i + 1));
       continue;
     }
-    lines.push_back(Format("%s main thread, sample %zu of %zu:", p.c_str(), i + 1, s.samples.size()));
+    lines.push_back(Format("%s main thread, sample %zu:", p.c_str(), i + 1));
     for (size_t f = 0; f < s.samples[i].size(); ++f) {
       lines.push_back(Format("%s   %2zu %s", p.c_str(), f, s.samples[i][f].c_str()));
     }

@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
+#include <memory>
 
 namespace dew {
 namespace {
@@ -54,6 +56,8 @@ constexpr int kMaxFrames = 48;
 
 CFRunLoopRef g_main_loop = nullptr;
 CFRunLoopObserverRef g_loop_observer = nullptr;
+pumpwatch::Images g_images;  // filled at install, read-only after
+std::string g_log_path;       // dew-engine.log, read when the watchdog starts
 thread_act_t g_main_thread = MACH_PORT_NULL;
 uintptr_t g_stack_top = 0;
 dispatch_queue_t g_queue = nullptr;
@@ -121,6 +125,44 @@ void OnLoopActivity(CFRunLoopActivity activity) {
   }
 }
 
+// Symbol names for the sampled addresses, from dladdr on a thread of its own, waited for at most a second: dladdr can
+// wait for dyld's lock, which the stuck main thread may hold. Then the report goes out with image offsets only (and a
+// lookup still stuck from an earlier report isn't joined by another).
+std::atomic<bool> g_symbolizing{false};
+
+std::map<uintptr_t, std::string> SymbolNames(const std::vector<std::vector<uintptr_t>>& samples, bool* missing) {
+  struct Lookup {
+    std::vector<std::pair<uintptr_t, bool>> pcs;  // address, is a return address
+    std::map<uintptr_t, std::string> names;
+  };
+  auto lookup = std::make_shared<Lookup>();
+  for (const auto& pcs : samples) {
+    for (size_t f = 0; f < pcs.size(); ++f) {
+      lookup->pcs.emplace_back(pcs[f], f > 0);  // all but the pc are return addresses (the link register too)
+    }
+  }
+  if (lookup->pcs.empty()) {
+    return {};
+  }
+  if (g_symbolizing.exchange(true)) {
+    *missing = true;
+    return {};
+  }
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    for (const auto& [pc, ret] : lookup->pcs) {
+      lookup->names.emplace(pc, pumpwatch::SymbolName(pc, ret));
+    }
+    g_symbolizing.store(false);
+    dispatch_semaphore_signal(done);
+  });
+  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) != 0) {
+    *missing = true;
+    return {};
+  }
+  return lookup->names;
+}
+
 pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
   pumpwatch::Snapshot s;
   s.turn = t;
@@ -149,19 +191,38 @@ pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
     s.last_write_ago_ns = now_ns > ended ? now_ns - ended : 0;
   }
   s.recent = g_ring.Snapshot();
+  // Samples of this turn only: one that started or ended outside it is dropped, and the report says the turn ended.
+  std::vector<std::vector<uintptr_t>> raw;
   for (int i = 0; i < kSamples; ++i) {
     if (i > 0) {
       usleep(kSampleGapUs);
     }
+    if (g_turn.Read().id != t.id) {
+      s.turn_ended = true;
+      break;
+    }
     uintptr_t pcs[kMaxFrames];
     const int n = pumpwatch::SampleThread(g_main_thread, g_stack_top, pcs, kMaxFrames);
+    if (g_turn.Read().id != t.id) {
+      s.turn_ended = true;
+      break;
+    }
+    if (n > 0) {
+      raw.emplace_back(pcs, pcs + n);
+    }
+  }
+  const std::map<uintptr_t, std::string> names = SymbolNames(raw, &s.symbols_missing);
+  for (const auto& pcs : raw) {
     std::vector<std::string> frames;
-    for (int f = 0; f < n; ++f) {
-      frames.push_back(pumpwatch::Symbolize(pcs[f], f > 0) + (f == 1 ? " (link register)" : ""));
+    for (size_t f = 0; f < pcs.size(); ++f) {
+      std::string text = pumpwatch::FrameText(pcs[f], g_images);
+      auto it = names.find(pcs[f]);
+      if (it != names.end() && !it->second.empty()) {
+        text += " " + it->second;
+      }
+      frames.push_back(text + (f == 1 ? " (link register)" : ""));
     }
-    if (!frames.empty()) {
-      s.samples.push_back(std::move(frames));
-    }
+    s.samples.push_back(std::move(frames));
   }
   return s;
 }
@@ -175,6 +236,7 @@ void PumpWatchInstall(CFRunLoopRef main_loop) {
   g_main_loop = main_loop;
   g_main_thread = pthread_mach_thread_np(pthread_self());
   g_stack_top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+  g_images.LoadFromDyld();
   g_loop_observer = CFRunLoopObserverCreateWithHandler(
       kCFAllocatorDefault, kCFRunLoopEntry | kCFRunLoopExit | kCFRunLoopAfterWaiting, true, LONG_MIN,
       ^(CFRunLoopObserverRef, CFRunLoopActivity activity) {
@@ -200,10 +262,9 @@ void PumpWatchStart() {
     g_last_report_at.store(CFAbsoluteTimeGetCurrent());
     return TakeSnapshot(t, now_ns);
   };
+  g_log_path = LogPath();
   g_watch->write = [](const std::vector<std::string>& lines, uint32_t, const Turn&) {
-    for (const std::string& line : lines) {
-      Log("%s", line.c_str());
-    }
+    LogLinesBounded(lines, g_log_path);
   };
   g_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_queue);
   dispatch_source_set_timer(g_timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);

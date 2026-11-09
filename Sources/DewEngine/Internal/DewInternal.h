@@ -192,6 +192,9 @@ void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes);
 NSDictionary* PumpWatchStats();  // any thread
 // dew-engine.log's path (empty before the engine has one).
 std::string LogPath();
+// Off the main thread (the freeze watchdog): `lines` into dew-engine.log, waiting at most a second for its lock; past
+// that, appended to `path` directly (the lock's holder may be the thread that is stuck).
+void LogLinesBounded(const std::vector<std::string>& lines, const std::string& path);
 
 class Client;
 class BrowserViewDelegate;
