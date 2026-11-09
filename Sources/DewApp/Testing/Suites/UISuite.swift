@@ -890,6 +890,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: what its page asks shows there, not in the main window (UIMiniWindowPromptTests.swift)
       addMiniWindowPromptTests(s)
 
+      // MARK: Mini-window: extensions see its page as the active tab (UIMiniWindowExtensionTests.swift)
+      addMiniWindowExtensionTests(s)
+
       // MARK: Mini-window: closed with a header tooltip up, nothing is left behind (UIMiniWindowLeftoverTests.swift)
       addMiniWindowLeftoverTests(s)
 

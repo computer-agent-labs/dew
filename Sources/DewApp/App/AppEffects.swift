@@ -505,7 +505,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// The mini-window in focus: the key one; behind another app (no key window), the one that was key last.
-  private var focusedMiniWindowTabID: UUID? {
+  var focusedMiniWindowTabID: UUID? {
     NSApp.keyWindow == nil ? miniWindows.lastKeyMiniWindowTabID : app.miniWindowTabID
   }
 

@@ -1104,6 +1104,23 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(mock(a).isActive, "exactly one active browser per profile")
   }
 
+  /// A key mini-window's page is activated (Chrome's active tab, for extensions) without being stamped as accessed; the
+  /// main window's page is activated again once its window is key (otherwise Bitwarden offers another site's logins).
+  func testActivationWithoutNotingAccessAndBack() {
+    let main = openTab("https://a.com"), mini = openTab("https://b.com")
+    runtime.setVisibleTabs([main, mini])
+    runtime.activate(main)
+    let stamp = Date(timeIntervalSinceNow: -3600)
+    mini.lastAccessed = stamp
+    runtime.activate(mini, notesAccess: false)
+    XCTAssertTrue(mock(mini).isActive)
+    XCTAssertFalse(mock(main).isActive)
+    XCTAssertEqual(mini.lastAccessed, stamp, "not stamped as accessed")
+    runtime.activate(main)
+    XCTAssertTrue(mock(main).isActive, "activated again, not skipped as the browser activated last")
+    XCTAssertFalse(mock(mini).isActive)
+  }
+
   func testUnparentedBrowserBecomesTab() {
     engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!)
     XCTAssertEqual(ws.tabs.count, 1)

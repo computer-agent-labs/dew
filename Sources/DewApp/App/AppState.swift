@@ -361,8 +361,7 @@ final class AppState {
       focusTask?.cancel()
       return
     }
-    // The active window's focused page is the active tab (Chrome's, for extensions); others only show theirs.
-    if isActiveWindow, let focused = focusedTab, runtime.browser(for: focused) != nil { runtime.activate(focused) }
+    activateFocusedPage()
     if isActiveWindow, currentWorkspace?.id != lastWorkspaceID {
       let first = lastWorkspaceID == nil
       lastWorkspaceID = currentWorkspace?.id
@@ -384,6 +383,22 @@ final class AppState {
       tab.liveState.miniWindowID == nil && !fullscreen.contains { $0 === tab }
         && (tab.workspace.map { library.workspaces.contains($0) } ?? true)
     }
+  }
+
+  /// The active window's focused page is the active tab (Chrome's, for extensions); others only show theirs. While a
+  /// mini-window is in focus its page is (`MiniWindowController.windowDidBecomeKey`), or Bitwarden would offer the main
+  /// window's page's logins in a link's mini-window. Each Dew page is a Chrome window of its own, and Chrome's
+  /// "current window" is the one `activate()` last made its last active one. In focus: the key mini-window; with Dew
+  /// behind another app (no key window), the one that was key last (`AppEffects.focusedMiniWindowTabID`).
+  func activateFocusedPage() {
+    guard isActiveWindow, !requiresSignIn, onboarding == nil, !isClosed else { return }
+    if let mini = effects.focusedMiniWindowTabID {
+      if let tab = effects.miniWindowTabs.first(where: { $0.id == mini }), runtime.browser(for: tab) != nil {
+        runtime.activate(tab, notesAccess: false)
+      }
+      return
+    }
+    if let focused = focusedTab, runtime.browser(for: focused) != nil { runtime.activate(focused) }
   }
 
   /// This window became the active one (`BrowserWindows.activate`): its workspace is where the extensions act now.

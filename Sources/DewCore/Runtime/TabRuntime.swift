@@ -496,14 +496,15 @@ public final class TabRuntime {
   /// may treat as its last active one).
   private weak var lastActivatedHandle: AnyObject?
 
-  /// The active page of the focused pane: `activate()` on every switch (extension active-tab semantics). Asking the
-  /// current browser again (every display refresh — e.g. twice per sidebar drag) re-ran Chromium's widget activation
-  /// (focus, paint-as-active, a burst of UI-thread work) for nothing.
-  public func activate(_ tab: BrowserTab) {
+  /// The active page of the focused pane, or of the key mini-window: `activate()` on every switch (extension active-tab
+  /// semantics). Asking the current browser again (every display refresh — e.g. twice per sidebar drag) re-ran
+  /// Chromium's widget activation (focus, paint-as-active, a burst of UI-thread work) for nothing.
+  /// - Parameter notesAccess: false: the page isn't stamped as accessed (a mini-window's page becoming key).
+  public func activate(_ tab: BrowserTab, notesAccess: Bool = true) {
     guard let handle = ensureBrowser(for: tab) else { return }
     handle.setVisible(true)
     shownAt[tab.id] = Date()
-    actions.noteAccessed(tab, settlesWalk: false)
+    if notesAccess { actions.noteAccessed(tab, settlesWalk: false) }
     guard lastActivatedHandle !== (handle as AnyObject) else { return }
     handle.activate()
     lastActivatedHandle = handle as AnyObject
