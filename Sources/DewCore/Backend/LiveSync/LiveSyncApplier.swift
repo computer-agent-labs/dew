@@ -582,7 +582,7 @@ public struct LiveSyncApplier {
         if let v = f["model"]?.string, v != a.modelID { a.modelID = v }
         // Settings › AI: a field an older build's record lacks leaves the switch as it is.
         if let v = f[AIControls.enabledKey]?.bool, v != a.ai.enabled { a.ai.enabled = v }
-        for feature in AIFeature.allCases {
+        for feature in AIFeature.synced {
           if let v = f[feature.key]?.bool { a.ai.set(feature, on: v) }
         }
         summary.changed += 1

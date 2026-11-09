@@ -781,6 +781,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = AgentGrantStore(file: options.resolvedUserDataDirectory.appendingPathComponent(AgentGrantStore.fileName),
                                 isAlive: { $0.isAlive(in: table) })
     AgentGrantStore.current = store
+    // Dew Agent's and outside agents' files: Use your files' folders and logs, attached and sent copies, kept per
+    // account in its data folder (`options.dataDirectory`, read each time: an account switch moves it).
+    AppExtras.commandLineStart?.commandLineStarting(commands, services: services,
+                                                    dataDirectory: { [weak self] in self?.options.dataDirectory },
+                                                    dataRoot: options.resolvedUserDataDirectory)
     // The real app always asks. Dev copies don't, nor do test runs in a profile of their own (the suites' `dew` runs),
     // unless `--agent-permissions=ask`; a relaunch of the real app with test switches doesn't get out of asking.
     let defaultProfile = LaunchOptions.parse([]).resolvedUserDataDirectory.resolvingSymlinksInPath().standardizedFileURL

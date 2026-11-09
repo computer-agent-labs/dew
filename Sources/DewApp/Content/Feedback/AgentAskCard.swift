@@ -15,6 +15,8 @@ struct AgentAskCard: View {
   var colour: Color
   /// An address to show in full under the text.
   var url: URL?
+  /// A path on the Mac to show in full under the text (a folder Dew Agent asks to read).
+  var path: String?
   /// The reply field, when the agent asked for one.
   var reply: Binding<String>?
   var replyID = "agent.question.reply"
@@ -23,13 +25,19 @@ struct AgentAskCard: View {
   /// As wide as it's given, its two buttons side by side (Dew Agent's card in its chat, 2026-11-06); else the skinny
   /// card with its buttons stacked (the page's banner).
   var fillsWidth = false
+  /// Its buttons one above another even when it fills the width: three answers with long names ("Allow on this site for
+  /// this chat") don't fit side by side in the chat.
+  var stacksButtons = false
+  /// `ContentModalCard.titleFits`: Dew Agent's cards.
+  var titleFits = false
   let buttons: [ContentModalButton]
 
   private var textWidth: CGFloat? { fillsWidth ? nil : 220 }
 
   var body: some View {
     ContentModalCard(title: title, icon: .icon("hand.raised.fill"), iconColor: colour, buttons: buttons, contentSpacing: 0,
-                     width: fillsWidth ? nil : Metrics.modalWidthSkinny, buttonsSideBySide: fillsWidth) {
+                     width: fillsWidth ? nil : Metrics.modalWidthSkinny, buttonsSideBySide: fillsWidth && !stacksButtons,
+                     titleFits: titleFits) {
       VStack(spacing: 12) {
         if let text, !text.isEmpty {
           Text(verbatim: text)
@@ -50,6 +58,19 @@ struct AgentAskCard: View {
             .textSelection(.enabled)
             .frame(width: textWidth)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
+        }
+        if let path {
+          // In full: it's where a title's shortened name is shown whole (a deep folder takes a few lines).
+          Text(verbatim: path)
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(8)
+            .truncationMode(.middle)
+            .multilineTextAlignment(.center)
+            .textSelection(.enabled)
+            .frame(width: textWidth)
+            .frame(maxWidth: fillsWidth ? .infinity : nil)
+            .e2eFrame("agent.ask.path")
         }
         if let reply {
           TextField("Reply (optional)", text: reply)

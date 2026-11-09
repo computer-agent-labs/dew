@@ -158,6 +158,8 @@ public final class DewAgentSettings {
   }
   /// Settings › AI: the "AI" switch and each feature's (Page Rename and Magic Previews under their original keys).
   public let ai: AIControls
+  /// What the private repository keeps with these settings (`DewExtras`): Use your files' folders.
+  @ObservationIgnored public let extras = ExtrasBag()
 
   public init(defaults: UserDefaults) {
     self.defaults = defaults

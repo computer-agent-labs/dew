@@ -162,6 +162,19 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.workspace("Work")?.folder(withID: folder.id)?.dividers.map(\.name), folder.dividers.map(\.name))
   }
 
+  /// Use your files is this Mac's own: a record from another Mac (or an older build that synced every switch) never
+  /// turns it on here, while the record's other switches apply. An older build's Look it up switch is let go.
+  func testUseYourFilesIsNeverTakenFromAnotherMac() async throws {
+    try await a.start()
+    try await Task.sleep(for: .milliseconds(20))
+    try await a.round()
+    server.inject(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID, device: "old-mac", fields: ["dewAgentFiles": true, "dewAgentLookItUp": false, "dewAgentSummaries": false,
+                                                                                                "tone": "pirate", "role": "captain", "instructions": "Answer in French."])
+    try await a.round()
+    XCTAssertFalse(a.backend.ai.isSwitchedOn(.summaries), "the record was applied")
+    XCTAssertFalse(a.backend.ai.isSwitchedOn(.files), "but not Use your files")
+  }
+
   func testPreferencesAndDewAgentSettingsAreRecords() async throws {
     try await a.start()
     try await b.start()

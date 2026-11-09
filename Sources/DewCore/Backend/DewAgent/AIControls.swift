@@ -12,6 +12,11 @@ public enum AIFeature: String, CaseIterable, Sendable {
   case chat
   /// Asking Dew out loud: the recording is sent to be transcribed.
   case voice
+  /// Use your files: Dew Agent reads files in folders the person chose. Its requests are a chat's once the chat has read a
+  /// file (`DewAgentFileAccess.feature`), so turning it off stops such a chat. Off until the person turns it on, this
+  /// Mac's own (not synced: the folders are this Mac's) and not in `dew settings`, so no agent can turn it on for
+  /// Dew Agent.
+  case files
   /// Look it up: a web search and the sources' text, made into a report.
   case lookItUp
   /// Magic Previews: hold ⌘ over a link (the linked page's text).
@@ -35,7 +40,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
 
   public var group: Group {
     switch self {
-    case .chat, .voice, .lookItUp: return .dewAgent
+    case .chat, .voice, .files, .lookItUp: return .dewAgent
     case .previews, .summaries, .rewrite: return .reading
     case .names, .tidyDownloads, .tidyTabs: return .organizing
     }
@@ -46,6 +51,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     switch self {
     case .chat: return "Ask Dew"
     case .voice: return "Ask by voice"
+    case .files: return "Use your files"
     case .lookItUp: return "Look it up"
     case .previews: return "Magic Previews"
     case .summaries: return "Summarize pages"
@@ -61,6 +67,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     switch self {
     case .chat: return "Chat about a page or a selection."
     case .voice: return "Ask out loud from the command bar."
+    case .files: return "Read files in folders you choose."
     case .lookItUp: return "Search the web for a short answer."
     case .previews: return "Hold ⌘ over a link for a summary."
     case .summaries: return "A short report on the page you're on."
@@ -77,6 +84,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     switch self {
     case .chat: return "dewAgentChat"
     case .voice: return "dewAgentVoice"
+    case .files: return "dewAgentFiles"
     case .lookItUp: return "dewAgentLookItUp"
     case .previews: return "magicPreviews"
     case .summaries: return "dewAgentSummaries"
@@ -96,8 +104,19 @@ public enum AIFeature: String, CaseIterable, Sendable {
     }
   }
 
-  /// The feature it works through, which must be on too: voice questions are asked in the chat.
-  public var requires: AIFeature? { self == .voice ? .chat : nil }
+  /// The feature it works through, which must be on too: voice questions are asked in the chat, and so are questions
+  /// about files.
+  public var requires: AIFeature? { self == .voice || self == .files ? .chat : nil }
+
+  /// Its switch before the person sets it: on, as before there were switches; Use your files off.
+  public var defaultOn: Bool { self != .files }
+
+  /// Synced with the account's Dew Agent settings record, and settable with `dew settings`. Use your files is neither: the
+  /// folders are this Mac's, and an agent mustn't be able to give Dew Agent the person's files.
+  public var syncs: Bool { self != .files }
+
+  /// The features whose switches sync and `dew settings` sets.
+  public static var synced: [AIFeature] { allCases.filter(\.syncs) }
 
   /// Its `dew settings` key: "ai-chat", "ai-tidy-tabs".
   public var settingKey: String {
@@ -150,7 +169,7 @@ public final class AIGate: @unchecked Sendable {
 
 /// Settings › AI: the "AI" switch and one switch per feature, in the account's defaults, synced with the Dew Agent settings
 /// record. A feature is on when both are (`isOn`); turning "AI" off keeps each feature's own choice for when it's back.
-/// Every feature defaults on, as before there were switches.
+/// Every feature defaults on, as before there were switches, but Use your files (`AIFeature.defaultOn`).
 @MainActor
 @Observable
 public final class AIControls {
@@ -176,7 +195,7 @@ public final class AIControls {
     enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
     switches = Dictionary(uniqueKeysWithValues: AIFeature.allCases.map { feature in
       let stored = defaults.object(forKey: feature.key) ?? feature.earlierKey.flatMap(defaults.object(forKey:))
-      return (feature, stored as? Bool ?? true)
+      return (feature, stored as? Bool ?? feature.defaultOn)
     })
     publish()
   }
@@ -187,7 +206,7 @@ public final class AIControls {
   }
 
   /// The feature's own switch, whatever "AI" is.
-  public func isSwitchedOn(_ feature: AIFeature) -> Bool { switches[feature] ?? true }
+  public func isSwitchedOn(_ feature: AIFeature) -> Bool { switches[feature] ?? feature.defaultOn }
 
   public func set(_ feature: AIFeature, on: Bool) {
     guard switches[feature] != on else { return }

@@ -157,7 +157,7 @@ public enum DewSettings {
     let master = DewSetting("ai", section: "AI", title: "AI (off: nothing is sent to an AI model)", kind: .bool,
                             get: { String($0.backend?.ai.enabled ?? false) },
                             set: { env, value in env.backend?.ai.enabled = value == "true" })
-    return [master] + AIFeature.allCases.map { feature in
+    return [master] + AIFeature.synced.map { feature in
       DewSetting(feature.settingKey, section: "AI", title: feature.title, kind: .bool,
                  get: { String($0.backend?.ai.isSwitchedOn(feature) ?? false) },
                  set: { env, value in env.backend?.ai.set(feature, on: value == "true") })

@@ -44,6 +44,9 @@
 	<key>SUVerifyUpdateBeforeExtraction</key><true/>
 	<key>SURequireSignedFeed</key><true/>
 	<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+	<key>NSDesktopFolderUsageDescription</key><string>Dew reads folders here that you choose.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Dew reads folders here that you choose.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Dew saves your downloads here.</string>
 	<key>NSAudioCaptureUsageDescription</key><string>Websites you visit in Dew can ask to capture system audio while screen sharing.</string>
 	<key>CFBundleURLTypes</key>
 	<array>

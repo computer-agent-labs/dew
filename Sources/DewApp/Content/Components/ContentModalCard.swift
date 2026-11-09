@@ -46,6 +46,9 @@ struct ContentModalCard<Content: View>: View {
   var width: CGFloat? = Metrics.modalWidthSkinny
   /// Two buttons in one row, the main one on the right (macOS order), at equal widths, each with its key cap.
   var buttonsSideBySide = false
+  /// The title in two lines at most, set smaller before it would be cut (Dew Agent's cards, whose names are shortened to
+  /// fit and shown whole under it). Off: it wraps in full, as a page's prompt naming its site must.
+  var titleFits = false
   @ViewBuilder var content: () -> Content
 
   var body: some View {
@@ -53,7 +56,7 @@ struct ContentModalCard<Content: View>: View {
       VStack(spacing: contentSpacing ?? 20) {
         ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts,
                                 iconFlipped: iconFlipped, textBottomPadding: contentSpacing == nil ? 18 : 0,
-                                width: width == nil ? nil : 220)
+                                width: width == nil ? nil : 220, titleFits: titleFits)
         content()
       }
       if buttonsSideBySide, buttons.count == 2 {
@@ -142,6 +145,8 @@ struct ContentModalPageContent: View {
   var textBottomPadding: CGFloat = 18
   /// nil: as wide as the card.
   var width: CGFloat? = 220
+  /// `ContentModalCard.titleFits`.
+  var titleFits = false
 
   private var keyCapStyle: ContentKeyCapView.Style {
     if keyboardShortcuts == ["command", ";"] { return .plain }
@@ -164,6 +169,10 @@ struct ContentModalPageContent: View {
           Text(title)
             .font(.title.bold())
             .multilineTextAlignment(.center)
+            .lineLimit(titleFits ? 2 : nil)
+            .minimumScaleFactor(titleFits ? 0.6 : 1)
+            .fixedSize(horizontal: false, vertical: titleFits)
+            .e2eFrame("contentModal.title")
         }
         ContentKeyCapRow(keys: keyboardShortcuts, style: keyCapStyle)
       }

@@ -91,6 +91,12 @@ targets:
     sources:
       - path: Sources/DewCore
       - path: Sources/DewShared
+      # private-begin: Private/ is the private repository's own code (docs/public-repo.md); a tree without it skips these.
+      - path: Private/Sources/DewCore
+        optional: true
+      - path: Private/Sources/DewShared
+        optional: true
+      # private-end
     dependencies:
       - package: GRDB
       - package: ConvexMobile
