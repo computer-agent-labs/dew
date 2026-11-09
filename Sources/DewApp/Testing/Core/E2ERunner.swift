@@ -378,9 +378,10 @@ final class E2ERunner {
   /// Set by a test (quit-clean suite): after results are written the app quits through the real ⌘Q path instead of
   /// the runner's exit; scripts/run-e2e.sh times the exit and checks for crash reports of this pid.
   private(set) var realQuitRequested = false
-  /// How the real quit comes: ⌘Q, or a quit Apple event from another process, as macOS sends it as the Mac logs out
-  /// (`kAEQuitReason`) or as the Dock and scripts do (no reason): the quit-logout and quit-event suites.
-  enum RealQuit { case commandQ, appleEvent(reason: OSType?) }
+  /// How the real quit comes: ⌘Q, a quit Apple event from another process, as macOS sends it as the Mac logs out
+  /// (`kAEQuitReason`) or as the Dock and scripts do (no reason): the quit-logout and quit-event suites; or the close
+  /// light of the last browser window, which closes the mini-windows too and AppKit then quits (quit-close-light).
+  enum RealQuit { case commandQ, appleEvent(reason: OSType?), closeLight }
   private var realQuit = RealQuit.commandQ
   func requestRealQuit(_ how: RealQuit = .commandQ) {
     realQuitRequested = true
@@ -392,6 +393,13 @@ final class E2ERunner {
     try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("quit-requested"), atomically: true, encoding: .utf8)
     Thread.detachNewThread { Thread.sleep(forTimeInterval: 60); _exit(98) }   // never hang the caller forever
     if case .appleEvent(let reason) = realQuit { return sendQuitAppleEvent(reason: reason) }
+    if case .closeLight = realQuit {
+      try? "close light\n".write(to: outputDirectory.appendingPathComponent("quit-close-light-sent"), atomically: true, encoding: .utf8)
+      // What the close light calls (`TrafficLightsView`): the last window closes everything, then AppKit quits.
+      guard let windows = appDelegate?.services?.windows, let app = windows.open.first(where: { !$0.isClosed }) else { exit(code) }
+      windows.close(app)
+      return
+    }
     guard let w = appDelegate?.mainWindowController?.window ?? NSApp.keyWindow else { exit(code) }
     try? await environment.ensureForeground(w)
     let monitor = appDelegate?.commandSystem?.monitor

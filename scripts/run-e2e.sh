@@ -169,7 +169,10 @@ run_app() {
     const quitMs = fs.existsSync(quitFile) ? Number(fs.readFileSync(quitFile, "utf8")) : null;
     // A quit Apple event instead of ⌘Q (quit-logout: as macOS logs out; quit-event: none, as the Dock or a script).
     const eventReason = fs.existsSync(out + "/quit-event-sent") ? fs.readFileSync(out + "/quit-event-sent", "utf8").trim() : null;
-    const quitSuite = eventReason === null ? "quit-clean" : eventReason === "none" ? "quit-event" : "quit-logout";
+    // The close light of the last browser window instead (quit-close-light): it closes everything and AppKit quits.
+    const closeLight = fs.existsSync(out + "/quit-close-light-sent");
+    const quitSuite = closeLight ? "quit-close-light" : eventReason === null ? "quit-clean" : eventReason === "none" ? "quit-event" : "quit-logout";
+    const quitWhat = closeLight ? "the close light" : eventReason === null ? "⌘Q" : "the quit Apple event";
     if (eventReason !== null) {
       let reply = null;
       try { reply = JSON.parse(fs.readFileSync(out + "/quit-event-reply.json", "utf8")); } catch {}
@@ -188,11 +191,21 @@ run_app() {
     if (quitMs) {
       const dt = Number(exitMs) - quitMs;
       const ok = dt <= 10000 && Number(crashCount) === 0;
-      tests.push({suite: quitSuite, name: `app exits within 10 s of ${eventReason === null ? "⌘Q" : "the quit Apple event"} with no crash report`, status: ok ? "passed" : "failed",
+      tests.push({suite: quitSuite, name: `app exits within 10 s of ${quitWhat} with no crash report`, status: ok ? "passed" : "failed",
         reason: ok ? null : (Number(crashCount) ? `crash report(s): ${crashNames}` : `exit took ${dt} ms`), startedAt: new Date().toISOString(), durationMs: dt,
         assertions: [{description: "exit within 10 s of the quit request", passed: dt <= 10000, detail: `${dt} ms`, atMs: 0},
                      {description: "no crash report for this pid", passed: Number(crashCount) === 0, detail: crashNames || null, atMs: 0}],
         steps: [], metrics: [{name: "quit.exit_ms", unit: "ms", value: dt}], artifacts: [], log: [], tags: ["external"]});
+      // Once the quit starts every window leaves the screen and the app hides (AppDelegate.leaveScreenForQuit), before
+      // the teardown of the engine, which can hold the main thread for seconds. The app writes what it saw then.
+      let hidden = null;
+      try { hidden = JSON.parse(fs.readFileSync(out + "/quit-hidden.json", "utf8")); } catch {}
+      const gone = hidden !== null && hidden.visibleWindows === 0 && hidden.hidden === true;
+      tests.push({suite: quitSuite, name: `nothing of Dew stays on screen once ${quitWhat} starts the quit`, status: gone ? "passed" : "failed",
+        reason: gone ? null : (hidden ? `${hidden.visibleWindows} window(s) visible, hidden ${hidden.hidden}` : "no quit-hidden.json"),
+        startedAt: new Date().toISOString(), durationMs: hidden ? hidden.ms : 0,
+        assertions: [{description: "no visible window and the app hidden", passed: gone, detail: hidden ? JSON.stringify(hidden) : null, atMs: 0}],
+        steps: [], metrics: hidden ? [{name: "quit.hidden_ms", unit: "ms", value: hidden.ms}] : [], artifacts: [], log: [], tags: ["external"]});
     } else if (Number(crashCount)) {
       tests.push({suite: "process", name: "no crash report for the app process (incl. teardown after the run)", status: "failed",
         reason: `crash report(s): ${crashNames}`, startedAt: new Date().toISOString(), durationMs: 0,

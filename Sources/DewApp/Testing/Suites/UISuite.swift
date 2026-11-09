@@ -1611,6 +1611,14 @@ final class QuitSuites: E2ESuiteProvider {
         try await Self.preparePagesForQuit(ctx, "Quit event")
         ctx.runner.requestRealQuit(.appleEvent(reason: nil))
       }
+    },
+    E2ESuite("quit-close-light", explicitOnly: true) { s in
+      s.summary = "Live pages and a mini-window, then the close light of the only browser window: it closes the mini-window too and the app quits. The script asserts exit ≤ 10 s, CefShutdown, no crash report, and nothing of Dew left on screen once the quit starts."
+      s.test("prepare pages + mini-window, then the last window's close light", requires: [.shellDriver, .fixtures]) { ctx in
+        try await Self.preparePagesForQuit(ctx, "Close light")
+        ctx.expect(ctx.runner.appDelegate?.services?.windows.open.filter { !$0.isClosed }.count == 1, "one browser window: its close light is the last one's")
+        ctx.runner.requestRealQuit(.closeLight)
+      }
     }]
   }
 

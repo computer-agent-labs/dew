@@ -633,18 +633,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitDeadline - 1) { PowerOffQuit.answerHeld() }
     let engine = self.engine
     // Before the watchdog, with time left to quit.
-    let restoreDeadline = CACurrentMediaTime() + Self.quitDeadline - 2
+    let quitStarted = CACurrentMediaTime()
+    let restoreDeadline = quitStarted + Self.quitDeadline - 2
+    let restored = Task { @MainActor in await IntroStage.restoreForQuit(until: restoreDeadline) }
+    // Nothing of Dew stays on screen while the engine shuts down: Chromium's teardown can hold the main thread for
+    // seconds (a frozen window, a beach ball). Once the intro's slid-aside windows are back (at once without an intro).
+    let hiddenMarker = options.e2eOutput?.appendingPathComponent("quit-hidden.json")
+    Task { @MainActor in
+      await restored.value
+      Self.leaveScreenForQuit()
+      Self.quitLog.notice("quit: Dew's windows are off the screen")
+      guard let hiddenMarker else { return }
+      // E2E: what's on screen now, written again once the hide has taken effect (it completes after `hide` returns).
+      let write = {
+        let visible = NSApp.windows.filter(\.isVisible).count
+        let ms = Int((CACurrentMediaTime() - quitStarted) * 1000)
+        try? #"{"visibleWindows": \#(visible), "hidden": \#(NSApp.isHidden), "ms": \#(ms)}"#
+          .write(to: hiddenMarker, atomically: true, encoding: .utf8)
+      }
+      write()
+      if !NSApp.isHidden {
+        Self.quitHideObserver = NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil,
+                                                                       queue: .main) { _ in write() }
+      }
+    }
     Task { @MainActor [weak self] in
-      async let restored: Void = IntroStage.restoreForQuit(until: restoreDeadline)
       await engine.shutdown()
       Self.quitLog.notice("quit: engine shut down")
-      await restored
+      await restored.value
       self?.engineShutDown = true
       NSApp.terminate(nil)
     }
     return .terminateCancel
   }
 
+  /// Quitting: every window leaves the screen, ordered out so a Dock click during the quit (which unhides the app) brings
+  /// back nothing frozen; it reopens Dew once this process has gone (`applicationShouldHandleReopen`). Then the app
+  /// hides, handing the menu bar and the keyboard to the app behind. A full-screen window and Chromium's own windows
+  /// (picture in picture, Chromium's hidden ones) only go with the hide: ordering one out would leave its Space empty,
+  /// or take a window from under Chromium, which closes its own as the engine shuts down.
+  private static func leaveScreenForQuit() {
+    for window in NSApp.windows where window.isVisible && !window.styleMask.contains(.fullScreen)
+      && !NSStringFromClass(type(of: window)).hasPrefix("NativeWidgetMac") {
+      window.orderOut(nil)
+    }
+    NSApp.hide(nil)
+  }
+
+  /// E2E runs: rewrites `quit-hidden.json` once the quit's hide has taken effect.
+  private static var quitHideObserver: (any NSObjectProtocol)?
   static let quitDeadline: TimeInterval = 10
   static let quitLog = Logger(subsystem: "com.dewbrowser.macos", category: "quit")
   private var engineShutDown = false

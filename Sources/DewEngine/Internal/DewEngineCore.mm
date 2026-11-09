@@ -4,9 +4,12 @@
 
 #import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
+#include <atomic>
 #include <libproc.h>
 #include <os/lock.h>
+#include <sys/proc.h>
 #include <sys/resource.h>
+#include <sys/sysctl.h>
 #include <sys/stat.h>
 
 #include "include/cef_parser.h"
@@ -2471,6 +2474,92 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
   return out;
 }
 
+// The network service's process: Chromium's utility process for network.mojom.NetworkService, a child of this one
+// (0: none found).
+static pid_t DewNetworkServiceProcess() {
+  int count = proc_listchildpids(getpid(), nullptr, 0);
+  if (count <= 0) {
+    return 0;
+  }
+  std::vector<pid_t> pids((size_t)count + 16);
+  count = proc_listchildpids(getpid(), pids.data(), (int)(pids.size() * sizeof(pid_t)));
+  static const char kSubType[] = "--utility-sub-type=network.mojom.NetworkService";
+  for (int i = 0; i < count && i < (int)pids.size(); i++) {
+    int mib[3] = {CTL_KERN, KERN_PROCARGS2, pids[i]};
+    size_t size = 0;
+    if (sysctl(mib, 3, nullptr, &size, nullptr, 0) != 0 || size == 0) {
+      continue;
+    }
+    std::vector<char> args(size);
+    if (sysctl(mib, 3, args.data(), &size, nullptr, 0) == 0 &&
+        memmem(args.data(), size, kSubType, sizeof(kSubType) - 1) != nullptr) {
+      return pids[i];
+    }
+  }
+  return 0;
+}
+
+static BOOL DewProcessHasExited(pid_t pid) {
+  struct proc_bsdinfo info;
+  if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info)) {
+    return YES;
+  }
+  return info.pbi_status == SZOMB;
+}
+
+/// Times the network service's exit against CefShutdown, which waits for it on the main thread: when it ends, on a
+/// queue of its own (the main thread is busy in CefShutdown meanwhile). Logged next to CefShutdown's time.
+class DewNetworkServiceExitWatch {
+ public:
+  DewNetworkServiceExitWatch() : pid_(DewNetworkServiceProcess()), exitedMs_(std::make_shared<std::atomic<double>>(0)) {
+    if (!pid_) {
+      return;
+    }
+    if (DewProcessHasExited(pid_)) {
+      exitedBefore_ = YES;
+      return;
+    }
+    source_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid_, DISPATCH_PROC_EXIT,
+                                     dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+    if (!source_) {
+      return;
+    }
+    std::shared_ptr<std::atomic<double>> exited = exitedMs_;
+    dispatch_source_set_event_handler(source_, ^{
+      double expected = 0;
+      exited->compare_exchange_strong(expected, dew::NowMs());
+    });
+    dispatch_resume(source_);
+  }
+  ~DewNetworkServiceExitWatch() {
+    if (source_) {
+      dispatch_source_cancel(source_);
+    }
+  }
+  /// For the log line, `start` being when CefShutdown began.
+  std::string Describe(double start) const {
+    if (!pid_) {
+      return "no network service process";
+    }
+    if (exitedBefore_) {
+      return "the network service had exited before it";
+    }
+    const double exited = exitedMs_->load();
+    if (exited > 0) {
+      char buf[96];
+      snprintf(buf, sizeof(buf), "the network service exited %.0f ms into it", exited - start);
+      return buf;
+    }
+    return DewProcessHasExited(pid_) ? "the network service exited (time not seen)" : "the network service still running";
+  }
+
+ private:
+  pid_t pid_;
+  BOOL exitedBefore_ = NO;
+  dispatch_source_t source_ = nullptr;
+  std::shared_ptr<std::atomic<double>> exitedMs_;
+};
+
 - (void)shutdownFinish {
   if (_shutDown || !g_engine) {
     return;
@@ -2509,8 +2598,11 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows() {
   _incognitoContexts.clear();
   _accountContext = nullptr;
   [_browsers removeAllObjects];
+  DewNetworkServiceExitWatch networkService;
+  const double shutdownStart = dew::NowMs();
   CefShutdown();
-  dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown", t0 - _quitStartedMs, dew::NowMs() - t0);
+  dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown (%s)", t0 - _quitStartedMs, dew::NowMs() - t0,
+          networkService.Describe(shutdownStart).c_str());
 }
 
 /// Synchronous shutdown (applicationWillTerminate safety net): pumps Chromium directly until quiescent (≤ 6 s).
