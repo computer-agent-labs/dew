@@ -505,6 +505,22 @@ extension UISuites {
         }
         ctx.expect(app.currentWorkspace?.liveState.editingAttribute != nil, "the settings stay open")
       }
+      // "+" opens its menu (one in a row once showed nothing).
+      let menus = E2EMenuWatch()
+      defer { menus.stop() }
+      let (aw, add) = try ctx.unwrap(windowShowing("workspaceSettings.addExtension"), "the + tile")
+      let before = menus.opened.count
+      await E2EInput.click(at: NSPoint(x: add.midX, y: add.midY), in: aw)
+      try await ctx.waitUntil("+ opens its menu", timeout: 2) { menus.opened.count > before }
+      let addMenu = try ctx.unwrap(menus.opened.last, "the + menu")
+      let addTitles = addMenu.items.map(\.title)
+      ctx.log("+ menu: \(addTitles)")
+      ctx.expect(addTitles.contains("Find extensions…") && addTitles.contains("Manage extensions"), "its items", "\(addTitles)")
+      let closedBefore = menus.closed
+      addMenu.cancelTracking()
+      try await ctx.waitUntil("the + menu closes", timeout: 2) { menus.closed > closedBefore }
+      try await ctx.waitUntil("the settings are still open", timeout: 2) { app.currentWorkspace?.liveState.editingAttribute != nil }
+
       // A click on the tile opens the extension, from the title (the settings close first).
       let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(probe.id)"), "the probe's tile")
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: tw)

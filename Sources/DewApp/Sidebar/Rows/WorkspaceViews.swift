@@ -196,6 +196,7 @@ struct WorkspaceTitleView: View {
   private var inlineExtensions: Int {
     let pinned = app.extensions?.model.pinnedExtensions(in: workspace.id).count ?? 0
     let used = Metrics.tabContentInset - 1 + titleWidth + 4 + Metrics.tabPadding + Metrics.leftIconWidth
+      + (app.extensions?.titleExtraIconWidth(in: workspace.id) ?? 0)
     let fit = Int(((width - used) / 29).rounded(.down))
     return min(max(fit, 0), pinned, 3)
   }
@@ -272,6 +273,7 @@ struct WorkspaceTitleView: View {
           .frame(width: Metrics.leftIconWidth)
           .padding(.vertical, Metrics.tabPadding)
           .onHover { moreHovered = $0 }
+          .onDisappear { moreHovered = false }
           .topBarToolTip(moreHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
           .accessibilityLabel("Workspace settings")
           .e2eFrame("workspaceTitle.more")

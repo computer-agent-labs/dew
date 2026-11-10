@@ -44,6 +44,7 @@ struct WorkspaceRowTitleView: View {
     let pinned = app.extensions?.model.pinnedExtensions(in: workspace.id).count ?? 0
     let hat: CGFloat = workspace.isPrivate && workspace.icon != Workspace.incognitoIcon ? 17 + Self.nameGap - 3 : 0
     let used = 2 * Metrics.tabPadding + Metrics.leftIconWidth + Self.nameGap + hat + nameWidth + 4 + Self.moreWidth
+      + (app.extensions?.titleExtraIconWidth(in: workspace.id) ?? 0)
     let fit = Int(((width - used) / Self.extensionWidth).rounded(.down))
     return min(max(fit, 0), pinned, 3)
   }
@@ -141,6 +142,8 @@ struct WorkspaceRowTitleView: View {
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { switcherFrame = $0; report() }
     .layoutPriority(1)
     .accessibilityLabel(open ? "Hide workspaces" : "\(workspace.displayTitle), show workspaces")
+    // The ⋯ shows only on hover: VoiceOver and the keyboard reach the settings from here too.
+    .accessibilityAction(named: "Workspace settings") { workspace.liveState.editingAttribute = .settings }
     .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
     .e2eFrame("workspaceRow.toggle")
@@ -186,6 +189,8 @@ struct WorkspaceRowTitleView: View {
     .frame(width: Self.moreWidth)
     .padding(.vertical, Metrics.tabPadding)
     .onHover { settingsHovered = $0 }
+    // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
+    .onDisappear { settingsHovered = false }
     .topBarToolTip(settingsHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
     .accessibilityLabel("Workspace settings")
     .accessibilityIdentifier("workspaceTitle.settings")

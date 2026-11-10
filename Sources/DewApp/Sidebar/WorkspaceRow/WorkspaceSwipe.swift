@@ -603,15 +603,20 @@ private struct PreviewRow: View {
   }
 }
 
-/// The title as `WorkspaceRowTitleView` draws it at rest (its name, its icon and the faint ⌄), without its controls.
+/// The title as `WorkspaceRowTitleView` draws it at rest (the icon in the favicon column, then the name), without its
+/// controls: a swipe slides in the title the commit lands on (it still drew the old name-then-icon).
 private struct WorkspaceTitlePreview: View {
   let workspace: Workspace
 
   var body: some View {
-    HStack(spacing: 1) {
-      if workspace.isPrivate {
+    HStack(spacing: WorkspaceRowTitleView.nameGap) {
+      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                      ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+        .frame(height: Metrics.workspaceTitleIconSize)
+        .frame(width: Metrics.leftIconWidth)
+      if workspace.isPrivate && workspace.icon != Workspace.incognitoIcon {
         DewImage.symbol(.incognito).font(.system(size: 14)).foregroundColor(Color.primary.opacity(0.8))
-          .padding(.leading, Metrics.tabContentInset - 1)
+          .padding(.trailing, -3)
       }
       Text(workspace.displayTitle)
         .font(.system(size: 15, weight: .semibold))
@@ -620,6 +625,7 @@ private struct WorkspaceTitlePreview: View {
         .lineLimit(1)
       Spacer(minLength: 0)
     }
+    .padding(.horizontal, Metrics.tabPadding)
     .frame(height: Metrics.tabPillHeight)
   }
 }

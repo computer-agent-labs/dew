@@ -365,7 +365,7 @@ struct FolderRowView: View {
           .menuIndicator(.hidden)
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)
-          .overlay { RowMenuArea(label: "Folder options") { FolderMenuContent(folder: folder) } }
+          .overlay { RowMenuArea { FolderMenuContent(folder: folder) } }
           .accessibilityLabel("Folder options")
           .accessibilityIdentifier("folderRow.options")
           .e2eFrame("folderRow.options.\(folder.id.uuidString)")

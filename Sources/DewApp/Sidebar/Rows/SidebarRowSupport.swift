@@ -463,7 +463,6 @@ extension WorkspaceIcon {
 /// lets the press through, so the button opens its own menu and `dew ui click` still lists it. The SwiftUI menu content
 /// becomes an `NSMenu` (`NSHostingMenu`) at each press.
 struct RowMenuArea<Content: View>: NSViewRepresentable {
-  let label: String
   @ViewBuilder let content: () -> Content
 
   func makeNSView(context: Context) -> RowMenuAreaView { RowMenuAreaView() }
@@ -472,7 +471,6 @@ struct RowMenuArea<Content: View>: NSViewRepresentable {
     let environment = context.environment
     let content = content
     view.makeMenu = { NSHostingMenu(rootView: content().environment(\.self, environment)) }
-    view.setAccessibilityLabel(label)
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowMenuAreaView, context: Context) -> CGSize? {
@@ -484,13 +482,8 @@ final class RowMenuAreaView: NSView {
   var makeMenu: (() -> NSMenu)?
   override var isFlipped: Bool { true }
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
-    setAccessibilityElement(true)
-    setAccessibilityRole(.menuButton)
-  }
-
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  // Not an accessibility element: the pop-up button under it is the ⋯ VoiceOver and the accessibility tree list.
+  override func isAccessibilityElement() -> Bool { false }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -516,11 +509,6 @@ final class RowMenuAreaView: NSView {
 
   override func mouseDown(with event: NSEvent) { open() }
   override func rightMouseDown(with event: NSEvent) { open() }
-
-  override func accessibilityPerformPress() -> Bool {
-    open()
-    return true
-  }
 
   private func open() {
     guard let menu = makeMenu?() else { return }

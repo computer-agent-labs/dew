@@ -356,7 +356,7 @@ struct TabRowView: View {
           .menuIndicator(.hidden)
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)
-          .overlay { RowMenuArea(label: "Page options") { TabRowMenuContent(tab: tab) } }
+          .overlay { RowMenuArea { TabRowMenuContent(tab: tab) } }
           .zIndex(2)
           .transition(.offset(x: 10).combined(with: .opacity))
           .accessibilityLabel("Page options")

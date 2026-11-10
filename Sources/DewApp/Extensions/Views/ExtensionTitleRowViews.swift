@@ -11,6 +11,15 @@ extension ExtensionsSystem {
                              overflowMenu: overflowMenu, inlineLimit: inlineLimit)
   }
 
+  /// Room the title's cluster takes besides its pinned icons: the open popup's icon of an extension that isn't pinned
+  /// (now what a click on a settings tile shows), or a just-installed one's ghost; 29 pt each. The titles count it
+  /// before the pinned icons, so a pinned icon gives way rather than the name.
+  func titleExtraIconWidth(in workspaceID: UUID) -> CGFloat {
+    let temporary = openExtensionID(in: workspaceID).map { !model.isPinned($0, in: workspaceID) } ?? false
+    let ghost = model.newlyInstalledID.map { workspaceID == currentWorkspaceID && !model.isPinned($0, in: workspaceID) && $0 != openExtensionID(in: workspaceID) } ?? false
+    return CGFloat((temporary ? 1 : 0) + (ghost ? 1 : 0)) * 29
+  }
+
   /// "Extensions" section of the Workspace Settings popover (the workspace's extensions, each pinned or not).
   func pinnedExtensionsSettings(workspaceID: UUID) -> some View {
     PinnedExtensionsSettingsSection(system: self, workspaceID: workspaceID)
