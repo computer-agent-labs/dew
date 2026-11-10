@@ -353,20 +353,30 @@ struct PinnedExtensionsSettingsSection: View {
         Text(system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace.")
           .foregroundColor(.secondary)
       }
-      ScrollView {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tile.width), spacing: 8)], alignment: .leading, spacing: 10) {
-          ForEach(active) { info in
-            ExtensionSettingsTile(system: system, info: info, workspaceID: workspaceID)
-          }
-          AddExtensionTile(system: system, workspaceID: workspaceID)
-        }
-        // Room for the pin badges, which hang past the tiles' corners.
-        .padding(.trailing, 5)
-        .padding(.bottom, 5)
+      // As tall as its tiles (a scroll view's room left the popover half empty); past three rows of
+      // tiles it scrolls, three rows high.
+      if active.count + 1 > Self.perRow * 3 {
+        ScrollView { grid(active) }.frame(height: Self.scrollHeight)
+      } else {
+        grid(active)
       }
-      .frame(maxHeight: 132)
-      .fixedSize(horizontal: false, vertical: true)
     }
+  }
+
+  /// Tiles a row in the popover's 280 pt: 48 pt and 8 apart.
+  static let perRow = 5
+  static let scrollHeight = 3 * tile.height + 2 * 10 + 5
+
+  private func grid(_ active: [ExtensionInfo]) -> some View {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tile.width), spacing: 8)], alignment: .leading, spacing: 10) {
+      ForEach(active) { info in
+        ExtensionSettingsTile(system: system, info: info, workspaceID: workspaceID)
+      }
+      AddExtensionTile(system: system, workspaceID: workspaceID)
+    }
+    // Room for the pin badges, which hang past the tiles' corners.
+    .padding(.trailing, 5)
+    .padding(.bottom, 5)
   }
 }
 

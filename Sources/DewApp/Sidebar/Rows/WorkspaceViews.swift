@@ -345,8 +345,9 @@ struct WorkspaceSettingsPopover: View {
       }
       // The picker is laid over the (hidden) settings section, so the popover keeps its size and the swap is a
       // crossfade. Growing the popover animated its window (AppKit) and its content (SwiftUI) out of step.
+      // As tall as the settings (a fixed 220 pt left the popover's bottom empty once its extensions
+      // became one row of tiles); the icon picker, laid over them, scrolls in that room.
       settingsSection
-        .frame(minHeight: 220, alignment: .top)
         .opacity(showsIconPicker ? 0 : 1)
         .allowsHitTesting(!showsIconPicker)
         .accessibilityHidden(showsIconPicker)
