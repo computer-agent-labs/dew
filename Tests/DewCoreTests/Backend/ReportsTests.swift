@@ -224,5 +224,156 @@ final class ReportsTests: XCTestCase {
     XCTAssertEqual(ReportsStore.noticeTitle(fixed, currentBuild: 41), "Fixed: Pages go blank")
     let looking = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: Self.reportJSON(status: "investigating")))
     XCTAssertEqual(ReportsStore.noticeTitle(looking, currentBuild: 41), "DEW-1: Looking into it")
+    var known = Self.reportJSON(status: "fixed", fixedInBuild: 44)
+    known["fixedInVersion"] = "0.0.41"
+    let fixedIn = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: known))
+    XCTAssertEqual(ReportsStore.noticeTitle(fixedIn, currentBuild: 41), "Fixed in 0.0.41: Pages go blank")
   }
+
+  // MARK: Fixed in an update
+
+  private func report(_ number: Int, kind: String = "problem", status: String = "fixed", build: Int?, version: String? = nil,
+                      note: String? = nil) throws -> DewReport {
+    var json = Self.reportJSON(number: number, kind: kind, status: status, fixedInBuild: build)
+    json["fixedInVersion"] = version ?? NSNull()
+    json["fixedNote"] = note ?? NSNull()
+    return try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: json))
+  }
+
+  func testFixedInAVersionTheAppDoesntHaveYet() throws {
+    let fixed = try report(12, build: 44, version: "0.0.41", note: "Pages stay fast after waking from sleep")
+    XCTAssertEqual(fixed.fixedInVersion, "0.0.41")
+    XCTAssertEqual(fixed.statusTitle(currentBuild: 43), "Fixed in 0.0.41")
+    XCTAssertEqual(fixed.statusDetail(currentBuild: 43), "It arrives with your next update.")
+    XCTAssertEqual(fixed.statusDetail(currentBuild: 44), "You have the fix.")
+    XCTAssertEqual(fixed.statusDetail(currentBuild: nil), "The Dew team fixed it.", "a development build doesn't know")
+    XCTAssertFalse(fixed.fixArrivesLater(currentBuild: nil))
+    XCTAssertEqual(fixed.fixedLine, "Pages stay fast after waking from sleep (DEW-12)")
+    let idea = try report(13, kind: "idea", build: 44, version: "0.0.41")
+    XCTAssertEqual(idea.statusTitle(currentBuild: 44), "Added in 0.0.41")
+    XCTAssertEqual(idea.statusDetail(currentBuild: 44), "You have it.")
+    XCTAssertEqual(idea.fixedLine, "Pages go blank (DEW-13)", "no note: the person's own title")
+    // An older server: no version, no note.
+    let plain = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: Self.reportJSON(status: "fixed", fixedInBuild: 44)))
+    XCTAssertNil(plain.fixedInVersion)
+    XCTAssertEqual(plain.statusTitle(currentBuild: 41), "Fixed")
+    let noBuild = try report(14, build: nil)
+    XCTAssertEqual(noBuild.statusDetail(currentBuild: 41), "The Dew team fixed it.", "no build: whether this app has it isn't known")
+  }
+
+  func testWhatsNewListsWhatWasFixedSinceTheBuildThePersonCameFrom() throws {
+    let reports = [
+      try report(5, build: 40),                                    // the build they came from: they had it
+      try report(6, build: 42, note: "Sidebar keeps its width"),
+      try report(7, kind: "idea", build: 44, note: "Pin a page to every workspace"),
+      try report(8, build: 45),                                    // a later build than this app
+      try report(9, status: "investigating", build: nil),
+      try report(4, build: 41, note: "Downloads resume"),          // a build What's new doesn't show (no notes)
+    ]
+    let shown = DewFixedReports.shown(reports, after: 40, currentBuild: 44)
+    XCTAssertEqual(shown.problems.map(\.number), [4, 6], "the gap's fix (41) too")
+    XCTAssertEqual(shown.ideas.map(\.number), [7])
+    XCTAssertEqual(shown.problems.map(\.fixedLine), ["Downloads resume (DEW-4)", "Sidebar keeps its width (DEW-6)"])
+    XCTAssertTrue(DewFixedReports.shown(reports, after: nil, currentBuild: 44).isEmpty)
+    XCTAssertTrue(DewFixedReports.shown(reports, after: 40, currentBuild: nil).isEmpty, "a development build has no build number")
+  }
+
+  func testAFixListedInWhatsNewRaisesNoToastToo() async throws {
+    let transport = FakeDewTransport()
+    let defaults = UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    var fixedJSON = Self.reportJSON(number: 2, status: "fixed", updatedAt: 3_000, unread: true, fixedInBuild: 44)
+    fixedJSON["fixedInVersion"] = "0.0.41"
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, updatedAt: 1_000)], "unread": 0]))
+    let (store, _) = makeStore(transport, defaults: defaults)
+    await store.refresh()   // the first look takes what's there
+    var notices: [Int] = []
+    store.onNotice = { notices.append($0.number) }
+    transport.set("GET", "/v1/tickets", .json(["tickets": [fixedJSON, Self.reportJSON(number: 3, status: "investigating", updatedAt: 3_000, unread: true)], "unread": 2]))
+    store.quietFixes = 41...44
+    await store.refresh()
+    XCTAssertEqual(notices, [3], "the fix is What's new's to say")
+    XCTAssertNil(store.quietFixes, "spent by that look")
+
+    // A fix marked after What's new: its toast, even in a build What's new covered.
+    var later = Self.reportJSON(number: 4, status: "fixed", updatedAt: 5_000, unread: true, fixedInBuild: 44)
+    later["fixedInVersion"] = "0.0.41"
+    transport.set("GET", "/v1/tickets", .json(["tickets": [later, fixedJSON], "unread": 2]))
+    await store.refresh()
+    XCTAssertEqual(notices, [3, 4], "a fix marked after What's new still toasts")
+  }
+
+  /// The fixes-only What's new (an update whose releases had no notes): what it does in each order of things.
+  private func fixesStore() async throws -> (ReportsStore, FakeDewTransport, [String: Any]) {
+    let transport = FakeDewTransport()
+    let defaults = UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, updatedAt: 1_000)], "unread": 0]))
+    let (store, _) = makeStore(transport, defaults: defaults)
+    await store.refresh()   // the first look takes what's there
+    var fixed = Self.reportJSON(number: 2, status: "fixed", updatedAt: 3_000, unread: true, fixedInBuild: 44)
+    fixed["fixedInVersion"] = "0.0.41"
+    return (store, transport, fixed)
+  }
+
+  func testFixesOnlyWhatsNewOpensWhenTheLookFindsAFix() async throws {
+    let (store, transport, fixed) = try await fixesStore()
+    var notices: [Int] = []
+    store.onNotice = { notices.append($0.number) }
+    transport.set("GET", "/v1/tickets", .json(["tickets": [fixed], "unread": 1]))
+    var shown = 0
+    let opened = await store.presentFixes(since: 43, build: 44, ready: { true }, present: { shown += 1 }, wait: {})
+    XCTAssertTrue(opened)
+    XCTAssertEqual(shown, 1)
+    XCTAssertEqual(notices, [], "What's new says it; no toast too")
+    XCTAssertNil(store.quietFixes)
+  }
+
+  func testAFailedLookLiftsTheQuietSoTheNextLookToasts() async throws {
+    let (store, transport, fixed) = try await fixesStore()
+    var notices: [Int] = []
+    store.onNotice = { notices.append($0.number) }
+    transport.set("GET", "/v1/tickets", .json(["error": ["code": "oops", "message": "down"]], status: 503))
+    var shown = 0
+    let opened = await store.presentFixes(since: 43, build: 44, ready: { true }, present: { shown += 1 }, wait: {})
+    XCTAssertFalse(opened)
+    XCTAssertEqual(shown, 0)
+    XCTAssertNil(store.quietFixes, "lifted: the look didn't answer")
+    transport.set("GET", "/v1/tickets", .json(["tickets": [fixed], "unread": 1]))
+    await store.refresh()
+    XCTAssertEqual(notices, [2], "the next look toasts the fix")
+  }
+
+  func testAModalThatComesUpDuringTheLookIsWaitedFor() async throws {
+    let (store, transport, fixed) = try await fixesStore()
+    transport.set("GET", "/v1/tickets", .json(["tickets": [fixed], "unread": 1]))
+    var checks = 0
+    var waits = 0
+    var shown = 0
+    // Free before the look; a modal up after it for three waits.
+    let opened = await store.presentFixes(since: 43, build: 44, ready: { checks += 1; return checks == 1 || waits >= 3 },
+                                          present: { shown += 1 }, wait: { waits += 1 })
+    XCTAssertTrue(opened)
+    XCTAssertEqual(shown, 1, "opened once the modal closed")
+    XCTAssertEqual(waits, 3)
+  }
+
+  func testNoFixesOpensNothingAndGivingUpLiftsTheQuiet() async throws {
+    let (store, transport, fixed) = try await fixesStore()
+    var shown = 0
+    let nothing = await store.presentFixes(since: 44, build: 45, ready: { true }, present: { shown += 1 }, wait: {})
+    XCTAssertFalse(nothing, "no fixes in 45")
+    XCTAssertNil(store.quietFixes)
+    transport.set("GET", "/v1/tickets", .json(["tickets": [fixed], "unread": 1]))
+    var notices: [Int] = []
+    store.onNotice = { notices.append($0.number) }
+    var checks = 0
+    var waits = 0
+    let gaveUp = await store.presentFixes(since: 43, build: 44, ready: { checks += 1; return checks == 1 }, present: { shown += 1 },
+                                          attempts: 5, wait: { waits += 1 })
+    XCTAssertFalse(gaveUp, "the modal never closed within the attempts")
+    XCTAssertEqual(shown, 0)
+    XCTAssertNil(store.quietFixes)
+    XCTAssertEqual(notices, [2], "found, never shown: its toast after all")
+    XCTAssertEqual(waits, 5, "the wait after the look has its own limit")
+  }
+
 }

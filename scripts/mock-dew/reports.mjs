@@ -3,7 +3,8 @@
 // daily count, no file storage (the crash report's text is kept on the report).
 //
 // Controls (under /mock-api), standing in for the server's developer controls:
-//   POST /__mock/report-status {number, status, closedReason?, fixedInBuild?}  a developer's status change
+//   POST /__mock/report-status {number, status, closedReason?, fixedInBuild?, fixedInVersion?, fixedNote?}
+//                                                                                a status change (fixed, with a version and note)
 //   POST /__mock/report-reply {number, text, internal?}                         the Dew team's message
 //   GET  /__mock/reports                                                        every report, crash text included
 
@@ -24,7 +25,7 @@ export function createReportsRoutes(ctx) {
 
   const view = (t) => ({
     number: t.number, kind: t.kind, title: t.title, text: t.text, status: t.status, closedReason: t.closedReason ?? null,
-    fixedInBuild: t.fixedInBuild ?? null, createdAt: t.createdAt, updatedAt: t.updatedForPersonAt,
+    fixedInBuild: t.fixedInBuild ?? null, fixedInVersion: t.fixedInVersion ?? null, fixedNote: t.fixedNote ?? null, createdAt: t.createdAt, updatedAt: t.updatedForPersonAt,
     unread: t.updatedForPersonAt > t.personSeenAt, app: t.app, mac: t.mac,
     attachments: t.crash ? [{kind: 'crash', name: t.crash.name, bytes: Buffer.byteLength(t.crash.text)}] : [],
   });
@@ -44,7 +45,9 @@ export function createReportsRoutes(ctx) {
       const t = byNumber(b.number);
       if (!t || !STATUSES.includes(b.status)) return sendError(res, 400, 'bad_request', 'mock: unknown report or status');
       Object.assign(t, {status: b.status, closedReason: b.status === 'closed' ? b.closedReason : undefined,
-                        fixedInBuild: b.status === 'fixed' ? b.fixedInBuild : undefined, updatedForPersonAt: now()});
+                        fixedInBuild: b.status === 'fixed' ? b.fixedInBuild : undefined,
+                        fixedInVersion: b.status === 'fixed' ? b.fixedInVersion : undefined,
+                        fixedNote: b.status === 'fixed' ? b.fixedNote : undefined, updatedForPersonAt: now()});
       return sendJSON(res, 200, view(t));
     }
     if (path === '/__mock/report-reply' && m === 'POST') {
@@ -97,7 +100,7 @@ export function createReportsRoutes(ctx) {
       if (text.length > LIMITS.reply) return sendError(res, 413, 'too_large', `Keep it under ${LIMITS.reply} characters.`);
       t.messages.push({author: 'person', visibility: 'person', text, at: now()});
       // An answer to "needs info", or "still broken" on a fixed or closed report, goes back to the team.
-      if (t.status === 'needs_info' || ENDED.has(t.status)) Object.assign(t, {status: 'investigating', closedReason: undefined, fixedInBuild: undefined});
+      if (t.status === 'needs_info' || ENDED.has(t.status)) Object.assign(t, {status: 'investigating', closedReason: undefined, fixedInBuild: undefined, fixedInVersion: undefined, fixedNote: undefined});
       t.personSeenAt = Math.max(t.personSeenAt, t.updatedForPersonAt);
       return sendJSON(res, 200, {ticket: view(t), messages: messages(t)});
     }

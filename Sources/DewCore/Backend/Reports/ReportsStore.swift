@@ -66,6 +66,7 @@ public final class ReportsStore {
     guard let token = token() else { clear(); return }
     guard let list = try? await api.reports(token: token) else { return }
     apply(list.tickets)
+    quietFixes = nil
     lastRefresh = Date()
   }
 
@@ -109,19 +110,64 @@ public final class ReportsStore {
     apply(reports.map { $0.number == report.number ? report : $0 })
   }
 
+  /// Fixes in these builds raise no notice in the next look that answers: What's new lists them (after an update, from
+  /// the build the person came from to this one), so a toast at the same moment would say it twice. Spent by that one
+  /// look (and cleared when What's new closes), so a fix marked later still gets its toast.
+  public var quietFixes: ClosedRange<Int>?
+
   /// The new list; a notice for each unread report that changed since it was last noticed.
   func apply(_ list: [DewReport]) {
     var seen = noticed
     let firstLook = defaults.object(forKey: noticedKey) == nil
     for report in list where report.unread && report.updatedAt > (seen[report.number] ?? 0) {
       // The first look on this Mac (a new install, or a Mac just signed in) takes what's there without a notice each.
-      if !firstLook { onNotice?(report) }
+      let listedInWhatsNew = report.status == .fixed && report.fixedInBuild.map { quietFixes?.contains($0) ?? false } ?? false
+      if !firstLook, !listedInWhatsNew { onNotice?(report) }
       seen[report.number] = report.updatedAt
     }
     for report in list where seen[report.number] == nil { seen[report.number] = report.updatedAt }
     noticed = seen
     reports = list.sorted { $0.updatedAt > $1.updatedAt }
     unread = reports.filter(\.unread).count
+  }
+
+  /// After an update whose releases had no notes (What's new didn't open by itself): once the person is free (`ready`:
+  /// not onboarding, signed in, no modal up), a look at their reports with the fixes in `since+1…build` quiet, then
+  /// What's new with just those (`present`) if there are any. A look that doesn't answer lifts the quiet (the next look
+  /// toasts them instead); fixes found while a modal came up wait for it to close, for `attempts` waits of their own.
+  /// Gives up after `attempts` waits (2 s each: an hour) each time, the quiet lifted; fixes found and not shown then get
+  /// their toasts after all. Whether What's new opened.
+  @discardableResult
+  public func presentFixes(since: Int, build: Int, ready: @MainActor () -> Bool, present: @MainActor () -> Void,
+                           attempts: Int = 1_800, wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }) async -> Bool {
+    var left = attempts
+    func waitUntilReady() async -> Bool {
+      defer { left = attempts }
+      while !ready() {
+        guard left > 0 else { return false }
+        left -= 1
+        await wait()
+      }
+      return true
+    }
+    guard await waitUntilReady() else { return false }
+    let before = lastRefresh
+    quietFixes = (since + 1)...build
+    await refresh()
+    guard lastRefresh != before else {
+      quietFixes = nil
+      return false
+    }
+    // (A look that answered has lifted the quiet already.)
+    let fixed = DewFixedReports.shown(reports, after: since, currentBuild: build)
+    guard !fixed.isEmpty else { return false }
+    guard await waitUntilReady() else {
+      // Quieted by the look, and never shown: the toasts they'd have had.
+      for report in fixed.problems + fixed.ideas { onNotice?(report) }
+      return false
+    }
+    present()
+    return true
   }
 
   /// Where the signed-in account's `noticed` is kept.
@@ -140,7 +186,9 @@ public final class ReportsStore {
   public static func noticeTitle(_ report: DewReport, currentBuild: Int?) -> String {
     switch report.status {
     case .needsInfo: return "The Dew team has a question"
-    case .fixed: return "Fixed: \(report.title)"
+    case .fixed:
+      // "Fixed in 0.0.41: Pages go blank", the person's own words for which report it is.
+      return "\(report.statusTitle(currentBuild: currentBuild)): \(report.title)"
     default: return "\(report.reference): \(report.statusTitle(currentBuild: currentBuild))"
     }
   }

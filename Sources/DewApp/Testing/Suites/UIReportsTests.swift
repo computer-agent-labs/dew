@@ -105,5 +105,47 @@ extension UISuites {
       let state = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the report")
       ctx.expectEqual(state["unread"].bool, false, "the server knows it was seen")
     }
+
+    s.test("reports: a report marked fixed in a later build says Fixed in that version and that it arrives with the next update; What's new for that build opens with Fixed what you reported",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "fixed@example.com", name: "Fixed")
+      let build = WhatsNewModalView.currentBuild
+      ctx.onCleanup {
+        WhatsNewModalView.currentBuild = build
+        env.modals.dismiss()
+        app.modals.dismiss()
+      }
+
+      // Sent from build 43; the Dew team marks it fixed in 44 (0.0.41), with what the fix is.
+      let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: "Pages go blank after my Mac wakes from sleep.",
+                                                                    app: .init(version: "0.0.40 (43)", build: 43), mac: ReportDetails.current().mac))
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-status", body: [
+        "number": sent.number, "status": "fixed", "fixedInBuild": 44, "fixedInVersion": "0.0.41",
+        "fixedNote": "Pages stay put after waking from sleep",
+      ])
+      await backend.reports.refresh()
+      let fixed = try ctx.unwrap(backend.reports.reports.first, "the report")
+      ctx.expectEqual(fixed.statusTitle(currentBuild: 43), "Fixed in 0.0.41", "the version it's fixed in")
+      ctx.expectEqual(fixed.statusDetail(currentBuild: 43), "It arrives with your next update.", "not yet in this app")
+      WhatsNewModalView.currentBuild = { 43 }
+      env.modals.present(.reports(number: sent.number))
+      await ctx.sleep(0.8)
+      ctx.capture(w, "reports-fixed-in-next-update")
+      env.modals.dismiss()
+
+      // The update to 44 (a relaunch: the toast from build 43 isn't there any more): What's new opens with it.
+      for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+      WhatsNewModalView.currentBuild = { 44 }
+      app.modals.present(.whatsNew([WhatsNewHistory.Release(build: 44, version: "0.0.41", notes: ["Split view keeps both pages' zoom"])], since: 43))
+      try await ctx.waitUntil("Fixed what you reported", timeout: 5) { E2EViewFrames.frame("whatsNew.fixed", in: w) != nil }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "whats-new-fixed-what-you-reported")
+      ctx.expect(E2EViewFrames.frame("whatsNew.added", in: w) == nil, "no ideas among them")
+    }
   }
 }

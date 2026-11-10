@@ -42,6 +42,10 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var status: Status
   public var closedReason: ClosedReason?
   public var fixedInBuild: Int?
+  /// The version of `fixedInBuild` ("0.0.41"), when the server knows it.
+  public var fixedInVersion: String?
+  /// What the fix is, in users' words, as the Dew team wrote it (What's new's "Fixed what you reported").
+  public var fixedNote: String?
   /// Milliseconds since 1970, as the server sends them.
   public var createdAt: Double
   /// When something the person should see last changed (a status, the team's reply).
@@ -56,14 +60,14 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var reference: String { "DEW-\(number)" }
 
   enum CodingKeys: String, CodingKey {
-    case number, kind, title, text, status, closedReason, fixedInBuild, createdAt, updatedAt, unread, app, mac, attachments
+    case number, kind, title, text, status, closedReason, fixedInBuild, fixedInVersion, fixedNote, createdAt, updatedAt, unread, app, mac, attachments
   }
 
   public init(number: Int, kind: DewReportKind, title: String, text: String, status: Status, closedReason: ClosedReason? = nil,
-              fixedInBuild: Int? = nil, createdAt: Double, updatedAt: Double, unread: Bool = false, app: App, mac: Mac,
-              attachments: [Attachment] = []) {
+              fixedInBuild: Int? = nil, fixedInVersion: String? = nil, fixedNote: String? = nil, createdAt: Double, updatedAt: Double,
+              unread: Bool = false, app: App, mac: Mac, attachments: [Attachment] = []) {
     self.number = number; self.kind = kind; self.title = title; self.text = text; self.status = status
-    self.closedReason = closedReason; self.fixedInBuild = fixedInBuild; self.createdAt = createdAt; self.updatedAt = updatedAt
+    self.closedReason = closedReason; self.fixedInBuild = fixedInBuild; self.fixedInVersion = fixedInVersion; self.fixedNote = fixedNote; self.createdAt = createdAt; self.updatedAt = updatedAt
     self.unread = unread; self.app = app; self.mac = mac; self.attachments = attachments
   }
 
@@ -76,6 +80,8 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     status = (try? c.decode(Status.self, forKey: .status)) ?? .received
     closedReason = try? c.decodeIfPresent(ClosedReason.self, forKey: .closedReason)
     fixedInBuild = try c.decodeIfPresent(Int.self, forKey: .fixedInBuild)
+    fixedInVersion = try? c.decodeIfPresent(String.self, forKey: .fixedInVersion)
+    fixedNote = try? c.decodeIfPresent(String.self, forKey: .fixedNote)
     createdAt = try c.decode(Double.self, forKey: .createdAt)
     updatedAt = try c.decode(Double.self, forKey: .updatedAt)
     unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
@@ -87,10 +93,11 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var created: Date { Date(timeIntervalSince1970: createdAt / 1000) }
   public var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 
-  /// Fixed in a build this app doesn't have yet.
+  /// Fixed in a build this app doesn't have yet. Unknown for a development build (no build number) and for a fix with
+  /// no build.
   public func fixArrivesLater(currentBuild: Int?) -> Bool {
-    guard status == .fixed, let fixedInBuild else { return false }
-    return (currentBuild ?? 0) < fixedInBuild
+    guard status == .fixed, let fixedInBuild, let currentBuild else { return false }
+    return currentBuild < fixedInBuild
   }
 
   /// The status in the person's words ("Looking into it").
@@ -101,7 +108,9 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     case .needsInfo: return "Needs your help"
     case .planned: return "Planned"
     case .fixing: return "Being fixed"
-    case .fixed: return "Fixed"
+    case .fixed:
+      let word = kind == .idea ? "Added" : "Fixed"
+      return fixedInVersion.map { "\(word) in \($0)" } ?? word
     case .closed: return closedReason == .duplicate ? "Reported already" : "Closed"
     }
   }
@@ -115,7 +124,10 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     case .planned: return "It's on the Dew team's list."
     case .fixing: return "A fix is on its way."
     case .fixed:
-      return fixArrivesLater(currentBuild: currentBuild) ? "It arrives with your next update." : "You have the fix."
+      if fixArrivesLater(currentBuild: currentBuild) { return "It arrives with your next update." }
+      // Whether this app has it is known only with both builds (a development build has none).
+      guard fixedInBuild != nil, currentBuild != nil else { return kind == .idea ? "The Dew team added it." : "The Dew team fixed it." }
+      return kind == .idea ? "You have it." : "You have the fix."
     case .closed:
       switch closedReason {
       case .duplicate: return "Someone reported this too. The team follows it there."
@@ -126,6 +138,30 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
       }
     }
   }
+}
+
+/// What's new's first section: the person's reports fixed (problems) or added (ideas) in the builds it shows.
+public struct DewFixedReports: Equatable, Sendable {
+  public var problems: [DewReport]
+  public var ideas: [DewReport]
+  public var isEmpty: Bool { problems.isEmpty && ideas.isEmpty }
+
+  /// Reports marked fixed in a build after `after` (the build the person updated from) up to `currentBuild` (this app
+  /// has the fix), oldest number first. A build with no What's new notes of its own counts too.
+  public static func shown(_ reports: [DewReport], after: Int?, currentBuild: Int?) -> DewFixedReports {
+    guard let current = currentBuild, let after else { return DewFixedReports(problems: [], ideas: []) }
+    let fixed = reports.filter { report in
+      guard report.status == .fixed, let build = report.fixedInBuild else { return false }
+      return build > after && build <= current
+    }.sorted { $0.number < $1.number }
+    return DewFixedReports(problems: fixed.filter { $0.kind == .problem }, ideas: fixed.filter { $0.kind == .idea })
+  }
+}
+
+extension DewReport {
+  /// A line of What's new's section: "Pages stay fast after waking from sleep (DEW-12)", the person's own title when
+  /// the team wrote no note.
+  public var fixedLine: String { "\(fixedNote ?? title) (\(reference))" }
 }
 
 /// A message in a report's thread: the person's, or the Dew team's.

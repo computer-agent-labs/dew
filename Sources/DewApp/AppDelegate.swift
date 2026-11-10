@@ -506,23 +506,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return
     case .record:
       AppUpdater.log.notice("whatsNew record build=\(build)")
+      // An update whose releases have no notes can still have fixed what the person reported: What's new opens with
+      // just that, once their reports have been looked at.
+      if let lastSeen, lastSeen < build { presentFixesIfAny(app: app, since: lastSeen, build: build) }
     case .show(let releases):
-      guard app.onboarding == nil, !app.requiresSignIn else {
+      guard Self.isFreeForWhatsNew(app) else {
         AppUpdater.log.notice("whatsNew deferred build=\(build)")
         presentWhatsNewOnceReady(app: app)
         return
       }
-      app.modals.present(.whatsNew(releases))
+      if let lastSeen { services?.backend?.reports.quietFixes = (lastSeen + 1)...build }
+      app.modals.present(.whatsNew(releases, since: lastSeen))
       AppUpdater.log.notice("whatsNew show builds=\(releases.map(\.build).map(String.init).joined(separator: ","), privacy: .public)")
     }
     app.machineDefaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
   }
 
-  /// Tries again when onboarding finishes or the person signs in (same rules; re-arms while still deferred).
+  /// What's new with only "Fixed what you reported", when the person's reports have fixes in builds after `since` up to
+  /// this one and no release in between had notes (so What's new didn't open by itself).
+  /// Like What's new itself, it waits while the person is onboarding, signed out or answering another modal (looked at
+  /// every 2 s, for up to an hour).
+  private func presentFixesIfAny(app: AppState, since: Int, build: Int) {
+    guard let reports = services?.backend?.reports else { return }
+    Task { @MainActor [weak app] in
+      await reports.presentFixes(since: since, build: build, ready: { app.map(Self.isFreeForWhatsNew) ?? false }) {
+        guard let app else { return }
+        app.modals.present(.whatsNew([], since: since))
+        AppUpdater.log.notice("whatsNew fixes since=\(since) build=\(build)")
+      }
+    }
+  }
+
+  /// What's new waits while the person is onboarding, signed out, or in another modal: a page's or Dew's question (the
+  /// prompt stack) or one of Dew's own (Help, Settings, Lazy Search, the report sheet).
+  static func isFreeForWhatsNew(_ app: AppState) -> Bool {
+    app.onboarding == nil && !app.requiresSignIn && app.modals.current == nil && app.commandSystem?.env.modals.modal == nil
+  }
+
+  /// Tries again when onboarding finishes, the person signs in or the modal closes (same rules; re-arms while still
+  /// deferred).
   private func presentWhatsNewOnceReady(app: AppState) {
     withObservationTracking {
-      _ = app.onboarding
-      _ = app.requiresSignIn
+      _ = Self.isFreeForWhatsNew(app)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
