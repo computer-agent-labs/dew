@@ -56,6 +56,13 @@ extension AppState: CommandContext {
     return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map(summary(of:))
   }
 
+  func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] {
+    guard let workspace = library.workspace(withID: workspaceID) else { return [] }
+    return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map {
+      TabFlags(id: $0.id, isFreshNewPage: $0.isFreshNewPage, isInSideView: $0.displayInSideView, isLocked: $0.locked)
+    }
+  }
+
   var primaryTabID: UUID? { mainPaneTab?.id }
   var secondaryTabID: UUID? { currentWorkspace?.secondaryTab?.id }
 
@@ -393,7 +400,6 @@ extension AppState: CommandContext {
     case .extensions: type = .extensions
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
-    default: return
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()

@@ -338,3 +338,23 @@ public struct WebsiteDataRecord: Identifiable, Hashable, Sendable {
   public var kinds: [String]
   public init(domain: String, kinds: [String]) { self.domain = domain; self.kinds = kinds }
 }
+
+/// What command rows ask of a tab (`CommandContext.tabFlags(inWorkspace:)`), without its whole summary.
+public struct TabFlags: Sendable, Equatable {
+  public let id: UUID
+  public let isFreshNewPage: Bool
+  public let isInSideView: Bool
+  public let isLocked: Bool
+
+  public init(id: UUID, isFreshNewPage: Bool, isInSideView: Bool, isLocked: Bool) {
+    self.id = id
+    self.isFreshNewPage = isFreshNewPage
+    self.isInSideView = isInSideView
+    self.isLocked = isLocked
+  }
+
+  public init(_ summary: TabSummary) {
+    self.init(id: summary.id, isFreshNewPage: summary.isFreshNewPage, isInSideView: summary.isInSideView,
+              isLocked: summary.isLocked)
+  }
+}

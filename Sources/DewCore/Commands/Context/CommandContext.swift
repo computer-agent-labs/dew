@@ -26,6 +26,10 @@ public protocol CommandContext: AnyObject {
   func tab(_ id: UUID) -> TabSummary?
   /// `tabs.filter { $0.workspaceID == workspaceID }` (default); apps with many tabs should avoid summarising them all.
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary]
+  /// The few facts command rows ask of a workspace's tabs (is there one, a clearable one, a fresh New Page), without
+  /// summarising them: `tabs(inWorkspace:)` builds a summary of every page for a yes/no, several times as the command
+  /// bar or the cheat sheet opens (shell-perf: 9 ms of ⌘T's key handler on a 492-page workspace).
+  func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags]
 
   /// Main-area tab of the current workspace.
   var primaryTabID: UUID? { get }
@@ -469,4 +473,5 @@ public extension CommandContext {
   var miniWindowOrPrimaryTabID: UUID? { miniWindowTabID ?? primaryTabID }
   var isSelectMode: Bool { !selectedTabIDs.isEmpty }
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs.filter { $0.workspaceID == workspaceID } }
+  func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] { tabs(inWorkspace: workspaceID).map(TabFlags.init) }
 }

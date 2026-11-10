@@ -291,7 +291,7 @@ extension Commands {
 
       CommandDefinition(.editMainPageLink, row: { env in
         CommandRow(title: "Search in current page", icon: .symbol("magnifyingglass"),
-                   disabled: env.context.currentWorkspaceID.map { env.context.tabs(inWorkspace: $0).isEmpty } ?? false,
+                   disabled: env.context.currentWorkspaceID.map { env.context.tabFlags(inWorkspace: $0).isEmpty } ?? false,
                    category: .lazySearch, keywords: "edit tab change url link", priority: .medium)
       }) { inv in
         // In a mini-window, its own page (the bar shows there).
@@ -572,7 +572,7 @@ public extension CommandEnvironment {
       modals.dismiss()
       return
     }
-    let workspaceTabs = context.currentWorkspaceID.map { context.tabs(inWorkspace: $0) } ?? []
+    let workspaceTabs = context.currentWorkspaceID.map { context.tabFlags(inWorkspace: $0) } ?? []
     if let fresh = workspaceTabs.first(where: { $0.isFreshNewPage && $0.isInSideView == inSide }) {
       let activeID = inSide ? context.secondaryTabID : context.primaryTabID
       if activeID != fresh.id { context.goToTab(fresh.id) }

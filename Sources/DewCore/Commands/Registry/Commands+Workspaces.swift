@@ -98,7 +98,7 @@ extension Commands {
 
       CommandDefinition(.clearWorkspace, row: { env in
         let workspace = env.context.currentWorkspace
-        let clearable = workspace.map { ws in env.context.tabs(inWorkspace: ws.id).contains { !$0.isLocked } } ?? false
+        let clearable = workspace.map { ws in env.context.tabFlags(inWorkspace: ws.id).contains { !$0.isLocked } } ?? false
         return CommandRow(title: "Clean up workspace", subtitle: workspace?.title, icon: .symbol("tornado"), disabled: !clearable,
                           category: .workspaces, keywords: "clear clean delete remove", priority: .medium)
       }) { inv in
