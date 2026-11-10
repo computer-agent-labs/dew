@@ -357,25 +357,38 @@ final class MainWindow: NSWindow {
   func holdCursorRects(for seconds: TimeInterval) {
     let now = CACurrentMediaTime()
     let until = now + seconds
+    // The shell's motion (`isShellMoving`): pointer input doesn't end it, only its settling does.
+    if until > shellMotionUntil {
+      shellMotionStarted = now
+      shellMotionUntil = until
+    }
     guard until > motionHoldUntil else { return }
-    if motionHoldTimer == nil { motionHoldStarted = now }
+    motionHoldStarted = now   // each new motion starts its own cap (back-to-back toggles kept the first start)
     motionHoldUntil = until
     setCursorRectsHold(.motion, true)
     ShellPerfCounters.motion(seconds)   // perf runs wait for the rebuild too
     scheduleMotionHoldCheck(in: seconds)
   }
 
-  /// The shell is moving while it lays out: a motion on the paced clock (`PacedSpring`) can outlast the hold's first
-  /// guess on a busy Mac, so each root layout during a hold keeps it a little longer (at most `motionHoldCap` in all).
+  /// The shell is moving while it lays out: on a busy Mac slow frames can push a motion past the first guess, so each
+  /// root layout during a motion keeps it, and its cursor-rect hold, a little longer (at most `motionHoldCap` from the
+  /// motion's start).
   func noteShellLayout() {
-    guard motionHoldTimer != nil else { return }
     let now = CACurrentMediaTime()
+    if now < shellMotionUntil {
+      shellMotionUntil = min(max(shellMotionUntil, now + Self.motionHoldTail), shellMotionStarted + Self.motionHoldCap)
+      ShellPerfCounters.motion(Self.motionHoldTail)
+    }
+    guard motionHoldTimer != nil else { return }
     motionHoldUntil = min(max(motionHoldUntil, now + Self.motionHoldTail), motionHoldStarted + Self.motionHoldCap)
-    ShellPerfCounters.motion(Self.motionHoldTail)
   }
 
-  /// The shell is in a motion (a hold is on): `RootHostingView` answers AppKit's questions from what it last knew.
-  var isShellMoving: Bool { motionHoldTimer != nil }
+  /// The shell is in a motion (from `holdCursorRects` until its layouts stop): `RootHostingView` answers AppKit's
+  /// questions from what it last knew. A pointer move or click ends the cursor-rect hold, not this (a pointer
+  /// move can't change who takes the keyboard; a click bumps `focusEpoch`).
+  var isShellMoving: Bool { CACurrentMediaTime() < shellMotionUntil }
+  private var shellMotionUntil: CFTimeInterval = 0
+  private var shellMotionStarted: CFTimeInterval = 0
 
   private static let motionHoldTail: TimeInterval = 0.25
   private static let motionHoldCap: TimeInterval = 3
@@ -424,7 +437,7 @@ final class MainWindow: NSWindow {
     return super.makeFirstResponder(responder)
   }
 
-  /// Bumped by each key press and each first-responder change: what can take the keyboard may differ after one, so the
+  /// Bumped by each key press, click and first-responder change: what can take the keyboard may differ after one, so the
   /// root view asks SwiftUI again rather than answer from its motion cache (`RootHostingView.acceptsFirstResponder`).
   private(set) var focusEpoch = 0
   func noteFocusInput() { focusEpoch &+= 1 }
@@ -489,8 +502,8 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
   /// While the shell moves, the answer SwiftUI last gave: AppKit asks on every frame (rebuilding the window's drag regions,
   /// for each view in the title-bar strip) and SwiftUI answers by walking the whole focus tree, 10-27 ms a sidebar or
   /// focus-mode toggle on a real profile (shell-perf profile, 2026-11-10). The answer is kept only within a motion
-  /// and until the next key press or first-responder change (`MainWindow.focusEpoch`), which can change what takes the
-  /// keyboard; a pointer move or click ends the motion's hold; at rest it asks SwiftUI every time, as before.
+  /// and until the next key press, click or first-responder change (`MainWindow.focusEpoch`), which can change what takes
+  /// the keyboard; at rest it asks SwiftUI every time, as before.
   override var acceptsFirstResponder: Bool {
     let main = window as? MainWindow
     if let main, main.isShellMoving, let last = lastAcceptsFirstResponder, last.epoch == main.focusEpoch {
