@@ -33,6 +33,8 @@ struct WorkspaceRowTitleView: View {
 
   /// The circle the icon lifts on: 6 pt round an 18 pt glyph, 3 pt inside the 36 pt title.
   static let bubble: CGFloat = 30
+  /// From the glyph to the ⌄: the circle's 6 pt, then 5 pt clear.
+  static let chevronGap: CGFloat = 11
 
   private var titleFill: Color {
     if namePressed { return palette.frameHighlight.opacity(0.6) }
@@ -120,12 +122,15 @@ struct WorkspaceRowTitleView: View {
   // MARK: Icon
 
   private var iconButton: some View {
-    let raised = row.bubbleRaised || row.isPinned
+    // Down while the name is pressed and its settings are open (the circle stayed up behind the
+    // popover; the pointer's moves go to the popover then, so the row never hears it leave the title).
+    let raised = (row.bubbleRaised || row.isPinned) && editing == nil && !namePressed
     let open = row.isVisible
     return Button {
       row.iconClicked()
     } label: {
-      HStack(spacing: 3) {
+      // The ⌄ clear of the raised circle (6 pt past the glyph each side), with room to spare (2026-11-10).
+      HStack(spacing: Self.chevronGap) {
         Group {
           if workspace.isPrivate && workspace.icon == Workspace.incognitoIcon {
             // The hat and glasses already lead the title: the row's control still needs a glyph.
@@ -145,10 +150,13 @@ struct WorkspaceRowTitleView: View {
                                reduceMotion: reduceMotion)
             .frame(width: Self.bubble, height: Self.bubble)
         }
-        // Gone while the row is out (2026-11-08); its room stays, so nothing moves.
+        // Gone while the row is out (2026-11-08); its room stays, so nothing moves. The page rows' action size
+        // and ink (done, lock, ⋯: bold 13, primary 60 % at 85 % until hovered; 2026-11-10), fading with the circle.
         Image(systemName: "chevron.down")
-          .font(.system(size: 7, weight: .bold))
-          .foregroundStyle(Color.primary.opacity(open ? 0 : raised ? 0.65 : 0.35))
+          .font(.system(size: 13, weight: .bold))
+          .foregroundStyle(Color.primary.opacity(open ? 0 : raised ? 0.6 : 0.5))
+          .animationWrapper(.easeOut(duration: 0.09), value: open)
+          .animationWrapper(.easeOut(duration: 0.09), value: raised)
       }
       .padding(.leading, 8)
       .padding(.trailing, 4)

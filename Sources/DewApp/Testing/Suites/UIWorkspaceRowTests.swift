@@ -50,9 +50,17 @@ extension UISuites {
           try? await Task.sleep(for: .milliseconds(20))
         }
       }
-      await E2EInput.click(at: NSPoint(x: name.minX + min(14, name.width / 3), y: name.midY), in: w)
+      let onName = NSPoint(x: name.minX + min(14, name.width / 3), y: name.midY)
+      await E2EInput.hover(to: onName, in: w)
+      try await ctx.waitUntil("the pointer on the name raises the icon", timeout: 0.4) { row.bubbleRaised }
+      await E2EInput.click(at: onName, in: w)
       try await ctx.waitUntil("the name opens the workspace's settings", timeout: 2) {
         app.currentWorkspace?.liveState.editingAttribute != nil
+      }
+      // The icon's circle goes down behind the settings (it stayed up; the pointer's moves go to the
+      // popover then). Its native view's moving layer: opacity 0 is down.
+      try await ctx.waitUntil("the icon's circle is down while editing", timeout: 1) {
+        row.glyphAnchor?.subviews.first?.layer?.opacity == 0
       }
       await watch.value
       ctx.expect(!opened && !row.isVisible, "the row never opened on the way to editing, nor while editing")

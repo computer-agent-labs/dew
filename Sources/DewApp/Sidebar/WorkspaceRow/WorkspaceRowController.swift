@@ -18,7 +18,8 @@ enum WorkspaceRowSpace {
 ///
 /// When it opens (`WorkspaceRowState` keeps the reasons; any one keeps it open):
 /// - **Hover**, in two beats so a click on the name to edit it doesn't drop the row first: the pointer on the name or the
-///   icon raises the icon (60 ms; its emboss and ⌄ say "workspaces are here"); the row drops after 120 ms on the icon, or
+///   icon raises the icon (60 ms; its emboss and ⌄ say "workspaces are here"); the row drops 120 ms after the icon is up
+///   with the pointer on it (180 ms when it comes straight onto the icon, from the right: the same beat either way), or
 ///   after 450 ms resting (within 4 pt) anywhere on the name and icon. A press on the name cancels it. It stays while the
 ///   pointer is on the title, the 4 pt gap or the row, and goes 250 ms after it leaves them.
 /// - **The icon clicked**: pinned open until a click elsewhere, Esc, a workspace picked, or the icon again. Pinned, ← →
@@ -542,7 +543,9 @@ final class WorkspaceRowController {
       pointerInIcon = inIcon
       iconDwell?.cancel(); iconDwell = nil
       if inIcon {
-        iconDwell = after(.milliseconds(120)) { [weak self] in
+        // The drop comes 120 ms after the icon is up, from either side (it felt different from the
+        // right, where the pointer meets the icon first and its 60 ms rise ran into the drop, than from over the name).
+        iconDwell = after(.milliseconds(bubbleRaised ? 120 : 180)) { [weak self] in
           self?.iconDwell = nil
           self?.hoverQualified()
         }
