@@ -32,6 +32,7 @@
 //   /hang                        never responds (until the client gives up / server stops)
 //   /status/<code>               responds with that status code and a small HTML body
 //   /redirect?to=URL&code=302    single redirect;  /redirect-loop?n=i  infinite redirect loop
+//   /login/redirect?to=URL       the same, at a site's own log-in address (one that sends on to its sign-in provider)
 //   /download/attachment?name=f&size=n&type=mime   Content-Disposition: attachment
 //   /download/slow?size=n&rate=bytesPerSec&name=f  throttled attachment with Content-Length
 //   /download/pdf?name=f.pdf&title=t   tiny valid PDF as attachment (title: its document Title metadata)
@@ -360,7 +361,7 @@ async function route(req, res, url, isAlt) {
     const code = Number(m[1]);
     return sendHTML(res, code, page(`Status ${code}`, `<h1>HTTP ${code}</h1><script>F.report('status', ${code}); F.ready();</script>`));
   }
-  if (p === '/redirect') {
+  if (p === '/redirect' || p === '/login/redirect') {
     const to = q.get('to') || '/nav/a.html';
     return send(res, clampInt(q.get('code'), 302, 300, 308), '', {Location: to});
   }

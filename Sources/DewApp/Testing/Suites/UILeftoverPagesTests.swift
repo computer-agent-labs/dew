@@ -147,5 +147,145 @@ extension UISuites {
                  "a toast says so, with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
       ctx.capture(w, "leftover-signed-in")
     }
+
+    s.test("leftover pages: a locked page's sign-in: Google-style in the sign-in pop-up, another site's in Peek (gone once signed in, the page goes there), its own site's in the page; an applet's stays put, the signed-in app a page of its own",
+           // In front: its clicks go into pop-ups and Peeks, which don't take them reliably while the app is inactive on
+           // another desktop (background mode failed at a pop-up click, at a different step from run to run, 2026-11-09).
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Sign-in Peek", tree: [("page", [])])
+      let (ws, page) = (t.ws, t["page"])
+      let tab = try ctx.unwrap(UUID(uuidString: page).flatMap { app.library.tab(withID: $0) }, "page")
+      try await ctx.clickRow(d, w, page)
+      var b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+      try await ctx.loadFixture(b, "/popup/leftover.html")
+      tab.locked = true
+      tab.lockedURL = tab.url
+      let lockedOn = app.preferences.peekLockedPageLinks
+      app.preferences.peekLockedPageLinks = true
+      ctx.onCleanup {
+        app.preferences.peekLockedPageLinks = lockedOn
+        tab.locked = false
+        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+      }
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.modals.current else { return nil }
+        return handle
+      }
+
+      // 1. A sign-in on another site that sends it back to the locked page's site.
+      _ = try await ctx.js(b, "document.getElementById('open-sign-in').click(), true", userGesture: true)
+      try await ctx.waitUntil("a pop-up shows over the locked page", timeout: 5) { peek() != nil }
+      let signIn = try ctx.unwrap(peek(), "sign-in pop-up")
+      ctx.expect(!app.runtime.isPeek(signIn), "an identity provider's sign-in: the pop-up, not Peek")
+      ctx.expect(ctx.children(d, ws, of: page).isEmpty, "no page added")
+      try await ctx.waitForJS(signIn, "location.pathname === '/popup/signin/authorize.html' && window.__ready === true", timeout: 10)
+      try await Task.sleep(for: .milliseconds(400))
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#continue", handle: signIn), in: w)
+      try await ctx.waitUntil("signed in, the pop-up closes", timeout: LeftoverPages.signInGrace + 6) { peek() == nil }
+      // Sent back to the locked page's site, signed in: the pop-up's page is the locked page's now.
+      ctx.expect(app.runtime.browser(for: tab) === signIn, "the locked page is the sign-in's page")
+      b = try ctx.unwrap(app.runtime.browser(for: tab), "the locked page's browser")
+      try await ctx.waitForJS(b, "location.pathname === '/popup/leftover.html' && window.__signedIn === true", timeout: 10)
+      ctx.expect(ctx.isDisplayed(d, w, page), "the locked page it started from is shown, signed in")
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Signed in" }, "a toast says so",
+                 app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
+      ctx.capture(w, "sign-in-popup-back")
+
+      // 1b. The site's own address that sends the page on to its provider (WorkOS's and Auth0's "initiate login"): the
+      // sign-in pop-up too, once it's sent there.
+      try await ctx.loadFixture(b, "/popup/leftover.html")
+      _ = try await ctx.js(b, "document.getElementById('open-login-redirect').click(), true", userGesture: true)
+      try await ctx.waitUntil("a pop-up shows over the locked page", timeout: 5) { peek() != nil }
+      let redirected = try ctx.unwrap(peek(), "sign-in pop-up")
+      try await ctx.waitForJS(redirected, "location.pathname === '/popup/signin/authorize.html' && window.__ready === true", timeout: 10)
+      ctx.expect(!app.runtime.isPeek(redirected), "sent on to the provider: the sign-in pop-up, not Peek")
+      ctx.expect(peek() === redirected, "shown")
+      ctx.expect(ctx.children(d, ws, of: page).isEmpty, "no page added")
+      // Drawn as the pop-up's card, with its page in it: no Peek buttons, and no wider than a pop-up.
+      try await ctx.waitUntil("its page is in the pop-up's card", timeout: 4) {
+        redirected.view.window === w && !redirected.view.isHiddenOrHasHiddenAncestor
+          && redirected.view.bounds.width > 100 && redirected.view.bounds.width <= Metrics.popupModalSize.width + 1
+      }
+      ctx.expect(E2EViewFrames.frame("peek.close", in: w) == nil, "no Peek buttons",
+                 "page \(redirected.view.bounds.size) in window: \(redirected.view.window === w)")
+      try await Task.sleep(for: .milliseconds(400))
+      ctx.capture(w, "sign-in-redirect-as-popup")
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#continue", handle: redirected), in: w)
+      try await ctx.waitUntil("signed in, the pop-up closes", timeout: LeftoverPages.signInGrace + 6) { peek() == nil }
+      ctx.expect(app.runtime.browser(for: tab) === redirected, "the locked page is the sign-in's page")
+      b = try ctx.unwrap(app.runtime.browser(for: tab), "the locked page's browser")
+      try await ctx.waitForJS(b, "location.pathname === '/popup/leftover.html' && window.__signedIn === true", timeout: 10)
+      ctx.capture(w, "sign-in-redirect-popup")
+
+      // 2. A bank: the site's "Log in" is its app's, a one-page app on another site, signed in there.
+      try await ctx.loadFixture(b, "/popup/leftover.html")
+      _ = try await ctx.js(b, "document.getElementById('open-app-sign-in').click(), true", userGesture: true)
+      try await ctx.waitUntil("the app's sign-in shows in Peek", timeout: 5) { peek() != nil }
+      let appSignIn = try ctx.unwrap(peek(), "app sign-in Peek")
+      ctx.expect(app.runtime.isPeek(appSignIn), "Peek")
+      try await ctx.waitForJS(appSignIn, "location.pathname === '/popup/signin/app-login.html' && window.__ready === true", timeout: 10)
+      try await Task.sleep(for: .milliseconds(400))
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#log-in", handle: appSignIn), in: w)
+      try await ctx.waitUntil("signed in, the Peek is gone", timeout: LeftoverPages.signInGrace + 6) { peek() == nil }
+      // The Peek's own page is the locked page's now: what the app kept only in that page stays.
+      ctx.expect(app.runtime.browser(for: tab) === appSignIn, "the locked page is the Peek's page")
+      b = try ctx.unwrap(app.runtime.browser(for: tab), "the locked page's browser")
+      try await ctx.waitForJS(b, "location.pathname === '/popup/app-home.html' && window.__signedIn === true", timeout: 10)
+      let tabSession = try await ctx.js(b, "sessionStorage.getItem('e2eTabSession')").string
+      ctx.expectEqual(tabSession, "1", "signed in with what the app kept only in that page (its sessionStorage)")
+      ctx.expect(ctx.children(d, ws, of: page).isEmpty, "no page added: the locked page went to the app, signed in")
+      ctx.expect(ctx.isDisplayed(d, w, page), "and is shown")
+      ctx.capture(w, "sign-in-peek-signed-in")
+
+      // 3. Slack's: the site's own sign-in on its own site loads in the locked page itself.
+      try await ctx.loadFixture(b, "/popup/leftover.html")
+      try await Task.sleep(for: .milliseconds(400))
+      // A real click: the page navigates away while a script's click would still be waiting for its answer.
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#open-own-sign-in", handle: b), in: w)
+      try await ctx.waitForJS(b, "location.pathname === '/popup/signin/app-login.html' && window.__ready === true", timeout: 10)
+      ctx.expect(peek() == nil, "no Peek, no pop-up")
+      ctx.expect(ctx.children(d, ws, of: page).isEmpty, "no page added")
+      ctx.capture(w, "sign-in-in-place")
+
+      // 4. The same "Log in" in an applet (a Grafana login link in Slack): the applet stays on its site, and the
+      // signed-in app opens as a page of its own.
+      try await ctx.loadFixture(b, "/popup/leftover.html")
+      tab.locked = false
+      let appletLinksOn = app.preferences.peekAppletLinks
+      app.preferences.peekAppletLinks = true
+      UISuites.isolatePrivateAppletFixtures(ctx, app)
+      let applets = Set(app.library.allApplets.map(\.id))
+      let home = try ctx.unwrap(tab.workspace, "the page's workspace")
+      ctx.onCleanup {
+        app.preferences.peekAppletLinks = appletLinksOn
+        if tab.isApplet { app.actions.unpinApplet(tab, into: home) }
+        UISuites.removeApplets(app, except: applets)
+      }
+      try ctx.require(app.actions.pinAsApplet(tab), "the page pinned as an applet",
+                      "\(app.actions.appletPlacesLeft) applet places left")
+      app.actions.goToApplet(tab)
+      try await Task.sleep(for: .milliseconds(400))
+      _ = try await ctx.js(b, "document.getElementById('open-app-sign-in').click(), true", userGesture: true)
+      try await ctx.waitUntil("the app's sign-in shows in Peek over the applet", timeout: 5) { peek() != nil }
+      let appletSignIn = try ctx.unwrap(peek(), "applet's sign-in Peek")
+      ctx.expect(app.runtime.isPeek(appletSignIn), "Peek")
+      try await ctx.waitForJS(appletSignIn, "location.pathname === '/popup/signin/app-login.html' && window.__ready === true", timeout: 10)
+      try await Task.sleep(for: .milliseconds(400))
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#log-in", handle: appletSignIn), in: w)
+      try await ctx.waitUntil("signed in, the Peek is gone", timeout: LeftoverPages.signInGrace + 6) { peek() == nil }
+      @MainActor func appPage() -> BrowserTab? {
+        app.library.workspaces.flatMap(\.tabs).first { $0.url?.path == "/popup/app-home.html" && !$0.isApplet }
+      }
+      try await ctx.waitUntil("the signed-in app, a page of its own", timeout: 5) { appPage() != nil }
+      let signedInPage = try ctx.unwrap(appPage(), "signed-in page")
+      ctx.expect(app.runtime.browser(for: signedInPage) === appletSignIn, "with the Peek's browser")
+      try await ctx.waitForJS(appletSignIn, "window.__signedIn === true", timeout: 5)
+      ctx.expect(ctx.isDisplayed(d, w, signedInPage.id.uuidString), "and shown")
+      let appletPath = try await ctx.js(b, "location.pathname").string
+      ctx.expectEqual(appletPath, "/popup/leftover.html", "the applet stays on its site")
+      ctx.capture(w, "sign-in-applet-page")
+    }
   }
 }

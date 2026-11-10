@@ -1,0 +1,31 @@
+<!doctype html>
+<html data-fixture="popup.signin.app-login">
+<head>
+<meta charset="utf-8">
+<title>Log in — E2E App</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body style="background:#f2fff0">
+<h1 id="title">Log in to E2E App</h1>
+<p>A one-page app on its own site (a bank's app): "Log in" signs in and shows the app at once, with no new page.</p>
+<button id="log-in">Log in</button>
+<script>
+(function () {
+  try { localStorage.removeItem('e2eSignedIn'); } catch (e) {}   // signed out until "Log in"
+  document.getElementById('log-in').onclick = function () {
+    setTimeout(function () {
+      try { localStorage.setItem('e2eSignedIn', '1'); } catch (e) {}
+      try { sessionStorage.setItem('e2eTabSession', '1'); } catch (e) {}   // kept only in this page (its tab)
+      history.pushState({}, '', '/popup/app-home.html?account=1');
+      document.getElementById('title').textContent = 'Signed in';
+      document.title = 'E2E App — Home';
+      window.__signedIn = true;
+    }, 300);
+  };
+  F.ready();
+})();
+</script>
+</body>
+</html>

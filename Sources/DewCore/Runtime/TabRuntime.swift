@@ -130,6 +130,20 @@ public final class TabRuntime {
   private var unparentedPopups: Set<BrowserID> = []
   /// The popups that are Peeks (`opensInPeek`): a link shown over its page instead of in a page of its own.
   private var peeks: Set<BrowserID> = []
+  /// Browsers whose last `willOpen` (a new page) was an identity provider's page (`LeftoverPages.isAuthorizationPage`):
+  /// the engine may hand over the child before it has an address.
+  private var authorizationOpens: Set<BrowserID> = []
+  /// The sign-in pop-ups a locked page's or an applet's link opened (an identity provider's page, `/auth/google`):
+  /// followed as a Peek is, signed in, they close and their page is signed in.
+  private var signInLinkPopups: Set<BrowserID> = []
+  /// Peeks a link opened that haven't shown a page yet: one opened to sign in (at a sign-in link, or blank) and sent on
+  /// to an identity provider first (the site's `/login` redirecting to its Okta, a blank page given Google's address)
+  /// turns into the sign-in pop-up (`signInPopupInstead`). Not a Peek a plain click shows (`showInPeek`): a sign-in link
+  /// clicked that way loads in its page, so those Peeks are pages the person opened.
+  private var openingPeeks: Set<BrowserID> = []
+  /// Pages whose browser was a sign-in Peek's or pop-up's (`moveSignInPage`), with the page's address before it: one
+  /// that closes itself late (the sign-in page's own `window.close()`) keeps its page.
+  private var signedInPages: [BrowserID: URL] = [:]
   /// Each Peek's find in page (its page has no tab to hold it).
   private var peekFinds: [BrowserID: PeekFindState] = [:]
   /// The modifier keys of the click that opened a link: the app's last mouse-down's (`LinkClickModifiers`), tests set
@@ -686,16 +700,15 @@ public final class TabRuntime {
           source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks,
           linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
           let from = SiteMatching.host(of: browser.state.url ?? source.url), let to = SiteMatching.host(of: request.url),
-          !SiteMatching.sameSite(from, to) else { return false }
+          !SiteMatching.sameSite(from, to),
+          // An identity provider sending the page back to its site (`/callback?code=…`): the sign-in ends in place.
+          !LeftoverPages.isAuthorizationPage(browser.state.url ?? source.url) else { return false }
     return !Self.isSignInPage(request.url, host: to)
   }
 
   /// Sign-in and authorisation pages: the ones a signed-in page is known by (`LeftoverPages.isSignInPage`: identity
   /// services, "/oauth/authorize", "/login", "/sessions", …) and a site's own sign-in host ("accounts.", "login.", …).
-  static func isSignInPage(_ url: URL, host: String) -> Bool {
-    let first = host.split(separator: ".").first.map(String.init) ?? ""
-    return ["accounts", "login", "signin", "auth", "sso", "id", "appleid", "oauth", "secure"].contains(first) || LeftoverPages.isSignInPage(url)
-  }
+  static func isSignInPage(_ url: URL, host: String) -> Bool { LeftoverPages.isSignInLink(url) }
 
   /// Shows `child` in Peek over `source` (a popup of `source`'s, shown by the host).
   private func presentPeek(_ child: any BrowserHandle, for source: BrowserTab) {
@@ -713,21 +726,28 @@ public final class TabRuntime {
   public func closePeek(_ popup: any BrowserHandle) {
     let source = popupSource(of: popup)
     let url = popup.state.url
+    let signIn = signInTrails[registeredID(of: popup)]
     closePopup(popup)
     guard let source, let url else { return }
+    // Closed at a sign-in's step ("check your email": the mail's magic link signs in in another page): its page shows
+    // whatever it is now. Closed at the sign-in page itself (changed their mind): the page is left as it was.
+    if signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(url) { reload(source) }
     actions.fx.registerUndo(title: "Peek closed", stack: false, undo: { [weak self, weak source] in
       guard let self, let source else { return }
-      self.showInPeek(url, over: source)
+      self.showInPeek(url, over: source, signIn: signIn)
     }, cleanup: nil)
     actions.fx.present(toast: ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true))
   }
 
   /// `url` in a new browser, in Peek over `source` (a link clicked in it; Undo of a closed Peek): where `source` is now, its
   /// mini-window or the main window.
-  private func showInPeek(_ url: URL, over source: BrowserTab) {
+  private func showInPeek(_ url: URL, over source: BrowserTab, signIn: LeftoverPages.SignInTrail? = nil) {
     guard !source.liveState.pendingDeletion, source.workspace != nil || source.isApplet else { return }
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: expectedProfile(for: source)))
     handle.load(url)
+    // A sign-in Peek brought back (Undo) is followed again, where its sign-in was (a code to type).
+    followSignIn(handle, openedBy: source, isPopup: false, followsOwnSite: true)
+    if let signIn { signInTrails[registeredID(of: handle)] = signIn }
     presentPeek(handle, for: source)
   }
 
@@ -736,6 +756,10 @@ public final class TabRuntime {
   @discardableResult
   public func keepPeek(_ popup: any BrowserHandle) -> BrowserTab? {
     let source = popupSource(of: popup)
+    // Kept while its sign-in's grace runs: it's the person's page now, never closed as signed in.
+    let id = registeredID(of: popup)
+    signInCloses.removeValue(forKey: id)?.cancel()
+    signInTrails[id] = nil
     guard let tab = adoptPopup(popup, inSide: false, asChildOf: source?.isApplet == true ? nil : source, inParentsPane: true) else { return nil }
     tab.liveState.opener = source
     actions.goToTab(tab, userInitiated: false)
@@ -1370,7 +1394,12 @@ public final class TabRuntime {
   // MARK: Delegate handling
 
   fileprivate func stateChanged(_ browser: any BrowserHandle, _ changed: BrowserState.Fields) {
-    if changed.contains(.loading), !browser.state.isLoading { signInPageLoaded(browser) }
+    if changed.contains(.url), let url = browser.state.url { signInAddressChanged(browser, url) }
+    if changed.contains(.loading), !browser.state.isLoading {
+      // A Peek that showed a page stays one.
+      if let url = browser.state.url, url.absoluteString != "about:blank" { openingPeeks.remove(registeredID(of: browser)) }
+      signInPageLoaded(browser)
+    }
     if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
     guard let tab = tab(for: browser) else { return }
     apply(browser.state, to: tab, changed: changed)
@@ -1400,6 +1429,30 @@ public final class TabRuntime {
     // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
     // would be cancelled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
+    let id = registeredID(of: browser)
+    authorizationOpens.remove(id)
+    // A link the Peek opens in a new page (target=_blank, `window.open` without a pop-up's size) loads in the Peek
+    // itself: a page opened behind it, under the page it shows over, would go unseen. An identity provider's
+    // page keeps its pop-up (it answers its opener); a ⌘-, ⇧- or middle click still opens a page, on purpose. Only a
+    // click's, to a web address: a script's own window (an ad's) or a blank one it fills in later (a sign-in's) opens as
+    // before. A form sent to a new page is loaded by its address (the engine doesn't tell it from a link).
+    if peeks.contains(id), userGesture, disposition == .newForegroundTab, let url, url.scheme == "http" || url.scheme == "https",
+       !LeftoverPages.isAuthorizationPage(url), linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty {
+      browser.load(url)
+      return .handled
+    }
+    if disposition == .newForegroundTab, let url, let source = tab(for: browser), opensInPeek(disposition, from: browser, source: source) {
+      let sameSite = SiteMatching.host(of: browser.state.url ?? source.url).flatMap { from in
+        SiteMatching.host(of: url).map { SiteMatching.sameSite(from, $0) } } ?? false
+      if sameSite, LeftoverPages.isSignInLink(url), !LeftoverPages.startsProviderSignIn(url) {
+        // A locked page's or an applet's own sign-in on its own site (Slack's, Gmail's "Add another account"): signed in
+        // in place, as a plain click to it is, and the site sends the page back to its app.
+        navigate(source, to: url)
+        return .handled
+      }
+      // An identity provider's page, or the site's link that starts one (`/auth/google`): the sign-in pop-up.
+      if LeftoverPages.isAuthorizationPage(url) || sameSite && LeftoverPages.isSignInLink(url) { authorizationOpens.insert(id) }
+    }
     switch disposition {
     case .currentTab: return .allow
     case .saveToDisk: return .allow
@@ -1432,10 +1485,24 @@ public final class TabRuntime {
     lastActivatedHandle = nil
     let source = tab(for: browser) ?? popupSource(of: browser)
     let url = child.state.url ?? URL(string: "about:blank")!
+    let authorizing = authorizationOpens.remove(registeredID(of: browser)) != nil
+      || disposition == .newForegroundTab && LeftoverPages.isAuthorizationPage(url)
     if let source, opensInPeek(disposition, from: browser, source: source) {
-      // Followed like the page it would have been: one that went signing in closes once back, its page reloaded.
-      followSignIn(child, openedBy: source, isPopup: false)
+      // An identity provider's sign-in (Google's account picker) shows in the sign-in pop-up, as a site's own would,
+      // followed as a Peek is: signed in, it closes and its page is signed in.
+      if authorizing {
+        didOpenChild(browser, child: child, disposition: .newPopup, features: features)
+        guard popups[registeredID(of: child)] != nil else { return }
+        signInLinkPopups.insert(registeredID(of: child))
+        followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
+        return
+      }
+      // Followed like the page it would have been: a sign-in link on another site (a bank's "Log in") shows in
+      // Peek, big enough for any sign-in (a pop-up is too small for some), and closes once signed
+      // in, its page reloaded, or, signed in on another site, its page goes there.
+      followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
       presentPeek(child, for: source)
+      openingPeeks.insert(registeredID(of: child))
       return
     }
     switch disposition {
@@ -1533,6 +1600,16 @@ public final class TabRuntime {
       return
     }
     guard let tab = tab(for: browser) else { browser.close(force: true); return }
+    // The page a sign-in gave its browser to (`moveSignInPage`), closed by the sign-in page's own late `window.close()`:
+    // the page stays (a page that's signed in never closes) and loads again, signed in.
+    if let before = signedInPages[registeredID(of: browser)] {
+      didClose(browser)
+      browser.close(force: true)
+      // Closed at the sign-in's last step (`/auth/callback?code=…`): loading that again would spend its answer twice.
+      if let url = tab.url, LeftoverPages.carriesSignInAnswer(url) || LeftoverPages.isSignInLink(url) { tab.url = before }
+      ensureBrowser(for: tab, startsHidden: !visibleTabIDs.contains(tab.id))
+      return
+    }
     // A subpage closing itself (a sign-in done) goes back to the page that opened it, not to the last page shown.
     removeReturningToOpener(tab, opener: tab.liveState.opener)
   }
@@ -1547,6 +1624,10 @@ public final class TabRuntime {
     leavingPages.remove(registered)
     peeks.remove(registered)
     unparentedPopups.remove(registered)
+    authorizationOpens.remove(registered)
+    signInLinkPopups.remove(registered)
+    openingPeeks.remove(registered)
+    signedInPages[registered] = nil
     peekFinds[registered] = nil
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
@@ -2038,9 +2119,9 @@ public final class TabRuntime {
   }
 
   /// Starts following `child`, opened by `opener`, for a sign-in that ends back on the opener's site.
-  private func followSignIn(_ child: any BrowserHandle, openedBy opener: BrowserTab, isPopup: Bool) {
+  private func followSignIn(_ child: any BrowserHandle, openedBy opener: BrowserTab, isPopup: Bool, followsOwnSite: Bool = false) {
     guard var trail = LeftoverPages.SignInTrail(openerURL: browsers[opener.id]?.state.url ?? opener.url,
-                                                fromSignInPageOnly: !isPopup) else { return }
+                                                fromSignInPageOnly: !isPopup, followsOwnSite: followsOwnSite) else { return }
     // Its first navigation may have been decided before the page was handed over.
     if let url = child.state.url { trail.navigated(to: url, sentByPage: false) }
     signInTrails[registeredID(of: child)] = trail
@@ -2049,31 +2130,146 @@ public final class TabRuntime {
   private func signInPageNavigated(_ browser: any BrowserHandle, _ request: NavigationRequest) {
     let id = registeredID(of: browser)
     guard var trail = signInTrails[id] else { return }
-    trail.navigated(to: request.url, sentByPage: request.isRedirect || !request.userGesture)
+    // A load Dew started (`load`, "typed": a link a Peek opens in itself, an address typed) is the person's, not the page's.
+    let sentByPage = request.isRedirect || !request.userGesture && request.transition != "typed"
+    trail.navigated(to: request.url, sentByPage: sentByPage, formSubmitted: request.transition == "form_submit")
     signInTrails[id] = trail
-    if !trail.returned { signInCloses.removeValue(forKey: id)?.cancel() }
+    // Only a Peek that is signing in (opened at a sign-in link, or blank): a page the person opened that is sent to
+    // sign in first (a Google Doc signed out) stays their Peek, never followed as a sign-in that ends in their page.
+    if openingPeeks.contains(id), trail.signingIn, LeftoverPages.isAuthorizationPage(request.url) { signInPopupInstead(browser) }
+    if !signInEnds(id) { signInCloses.removeValue(forKey: id)?.cancel() }
   }
 
+  /// A one-page app's address changed (no new page): a sign-in form that signed in shows the app at once.
+  private func signInAddressChanged(_ browser: any BrowserHandle, _ url: URL) {
+    let id = registeredID(of: browser)
+    guard var trail = signInTrails[id] else { return }
+    let wasEnded = signInEnds(id)
+    trail.addressChanged(to: url)
+    signInTrails[id] = trail
+    if !signInEnds(id) {
+      signInCloses.removeValue(forKey: id)?.cancel()
+    } else if !wasEnded, !browser.state.isLoading {
+      signInPageLoaded(browser)
+    }
+  }
+
+  /// The sign-in of the page with browser `id` ended where its page is done: back on its opener's site, or on another
+  /// site in a Peek (its page goes there; a site's own pop-up is the site's).
+  private func signInEnds(_ id: BrowserID) -> Bool {
+    guard let trail = signInTrails[id] else { return false }
+    return trail.returned || trail.landedElsewhere && signsInItsPage(id)
+  }
+
+  /// A Peek, or a sign-in pop-up a link opened: signed in, its page is signed in, wherever the sign-in ended.
+  private func signsInItsPage(_ id: BrowserID) -> Bool { peeks.contains(id) || signInLinkPopups.contains(id) }
+
   /// A page that went signing in loaded back on its opener's site: unless it closes itself in
-  /// `LeftoverPages.signInGrace`, it closes and its opener is shown and reloaded, signed in.
+  /// `LeftoverPages.signInGrace`, it closes and its opener is shown and reloaded, signed in. A Peek signed in on
+  /// another site closes and its page goes there.
   private func signInPageLoaded(_ browser: any BrowserHandle) {
     let id = registeredID(of: browser)
-    guard signInTrails[id]?.returned == true else { return }
+    // A page that failed to load (no network, a certificate) isn't signed in: its error stays to retry.
+    guard signInEnds(id), browser.state.lastError == nil else { return }
     signInCloses[id]?.cancel()
     let grace = signInGrace
     signInCloses[id] = Task { @MainActor [weak self, weak browser] in
       try? await Task.sleep(for: .seconds(grace))
       guard !Task.isCancelled, let self, let browser else { return }
       self.signInCloses[id] = nil
-      guard self.signInTrails[id]?.returned == true, !browser.state.isLoading else { return }
+      guard self.signInEnds(id), !browser.state.isLoading, browser.state.lastError == nil else { return }
       self.closeSignedInPage(browser)
     }
   }
 
+  /// A Peek opened to sign in and sent on to an identity provider before it showed a page (the site's `/login`
+  /// redirecting to its Okta, a blank page given Google's address) shows in the sign-in pop-up instead, as one opened at
+  /// the provider's page does, followed on as it was: signed in, it closes and its page is signed in.
+  private func signInPopupInstead(_ browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    openingPeeks.remove(id)
+    guard peeks.contains(id), let source = popupSource(of: browser) else { return }
+    host?.popupDidClose(browser)
+    forgetPeek(id, browser: browser)
+    signInLinkPopups.insert(id)
+    source.liveState.popupBrowserID = id
+    host?.presentPopup(browser, for: source)
+  }
+
+  /// The signed-in Peek's (or link's sign-in pop-up's) own browser becomes `source`'s, whose browser closes: the page is
+  /// the one that signed in, with what the sign-in kept only in that page (a site keeping its session in the tab's
+  /// `sessionStorage`), never its address loaded again in another. Its back list is the sign-in's. False when it can't
+  /// be (another cookie jar, a page gone or in a mini-window): the caller loads the address in `source` instead.
+  private func moveSignInPage(_ browser: any BrowserHandle, into source: BrowserTab) -> Bool {
+    guard !source.liveState.pendingDeletion, source.liveState.miniWindowID == nil,
+          browser.profile.isSameJar(as: expectedProfile(for: source)), let before = browsers[source.id]?.state.url ?? source.url else { return false }
+    // An applet only ever takes a page of its own site (a Twitter applet's Vercel sign-in
+    // never turns it into Vercel; that one becomes a page of its own, `closeSignedInPage`). A safety net here: the
+    // callers send an applet's sign-in that ended on another site elsewhere first.
+    if source.isApplet {
+      guard let from = SiteMatching.host(of: browsers[source.id]?.state.url ?? source.url), let to = SiteMatching.host(of: browser.state.url),
+            SiteMatching.sameSite(from, to) else { return false }
+    }
+    let id = registeredID(of: browser)
+    host?.popupDidClose(browser)
+    forgetPeek(id, browser: browser)
+    unparentedPopups.remove(id)
+    signInLinkPopups.remove(id)
+    authorizationOpens.remove(id)
+    openingPeeks.remove(id)
+    popups[id] = nil
+    popupHandles[id] = nil
+    source.liveState.forgetPopup(id)
+    let wasVisible = visibleTabIDs.contains(source.id)
+    unload(source)
+    attach(browser, to: source)
+    signedInPages[id] = before
+    if wasVisible {
+      browser.setVisible(true)
+      visibleTabIDs.insert(source.id)
+    }
+    return true
+  }
+
   private func closeSignedInPage(_ browser: any BrowserHandle) {
     let id = registeredID(of: browser)
+    if signsInItsPage(id), let source = popupSource(of: browser), let signedIn = browser.state.url,
+       !LeftoverPages.isSignInLink(signedIn), !LeftoverPages.carriesSignInAnswer(signedIn) {
+      // Signed in (a bank's app, on its own domain; `app.site.com/dashboard` from `www.site.com`): the Peek closes
+      // and the page it was opened from goes to the signed-in page, signed in with the profile's cookies. A callback
+      // page (`/auth/callback?code=…`) would spend its answer twice: the page is reloaded instead.
+      signInTrails[id] = nil
+      let toast = ActionToast(title: "Signed in", subtitle: SiteMatching.host(of: signedIn) ?? source.titleForTabRow,
+                              icon: "person.crop.circle.badge.checkmark", sentiment: .positive)
+      // An applet stays on its own site (a Grafana login link in Slack never turns Slack
+      // into Grafana): the signed-in app becomes a page of its own, where the applet's links go, with the Peek's browser.
+      let appletSite = SiteMatching.host(of: browsers[source.id]?.state.url ?? source.url)
+      if source.isApplet, let to = SiteMatching.host(of: signedIn), !(appletSite.map { SiteMatching.sameSite($0, to) } ?? false) {
+        host?.popupDidClose(browser)
+        guard let tab = adoptPopup(browser, inSide: false, asChildOf: nil) else { return }
+        tab.liveState.opener = source
+        actions.goToTab(tab, userInitiated: false)
+        didOpenPage(tab, from: source, foreground: true)
+        actions.fx.present(toast: toast)
+        return
+      }
+      if !moveSignInPage(browser, into: source) {
+        closePopup(browser)
+        host?.popupDidClose(browser)
+        navigate(source, to: signedIn)
+      }
+      actions.fx.present(toast: toast)
+      return
+    }
     if let source = popupSource(of: browser) {
       signInTrails[id] = nil
+      // A Peek sent back to its page's site (`/auth/callback?code=…` taken): its page is that page, signed in. A pop-up
+      // answered its opener, which is reloaded.
+      if peeks.contains(id), moveSignInPage(browser, into: source) {
+        actions.fx.present(toast: ActionToast(title: "Signed in", subtitle: source.titleForTabRow, icon: "person.crop.circle.badge.checkmark",
+                                              sentiment: .positive))
+        return
+      }
       closePopup(browser)
       host?.popupDidClose(browser)
       reload(source)

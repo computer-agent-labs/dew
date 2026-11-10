@@ -90,6 +90,14 @@ extension UISuites {
       ctx.expect(abs(cutBack().width - gutter) < 0.6, "still cut back while the Peek is open", "\(cutBack())")
       ctx.capture(w, "peek-open")
 
+      // 1b. A link the Peek opens in a new page loads in the Peek itself: nothing opens unseen behind it.
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#next", handle: first), in: w)
+      try await ctx.waitUntil("the Peek goes to the link", timeout: 10) {
+        first.state.url?.query()?.contains("via=from-peek") == true && !first.state.isLoading
+      }
+      ctx.expect(peek() === first, "the same Peek")
+      ctx.expect(children().isEmpty && ctx.order(d, ws).count == 1, "no page added")
+
       // 2. Esc closes it; Z (Undo) brings it back.
       await E2EInput.press(.escape, in: w)
       try await closedWithUndo("Esc")

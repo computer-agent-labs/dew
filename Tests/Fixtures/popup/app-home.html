@@ -1,0 +1,23 @@
+<!doctype html>
+<html data-fixture="popup.app-home">
+<head>
+<meta charset="utf-8">
+<title>E2E App — Home</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body style="background:#f2fff0">
+<h1 id="title">Home</h1>
+<p>The app's home (a bank's dashboard): signed in when its sign-in page stored it for this site.</p>
+<script>
+(function () {
+  let signedIn = false;
+  try { signedIn = localStorage.getItem('e2eSignedIn') === '1'; } catch (e) {}
+  window.__signedIn = signedIn;
+  document.getElementById('title').textContent = signedIn ? 'Signed in' : 'Signed out';
+  F.ready();
+})();
+</script>
+</body>
+</html>

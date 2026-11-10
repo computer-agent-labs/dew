@@ -12,6 +12,9 @@
 <p>Each button opens a subpage (window.open without features) that does its job and is left behind.</p>
 <div class="row"><button id="open-app-link">App link</button> the subpage hands a link to another app at once, by itself</div>
 <div class="row"><button id="open-sign-in">Sign in</button> the subpage signs in on another site, which sends it back here</div>
+<div class="row"><button id="open-login-redirect">Log in with SSO</button> the subpage opens at a site's own log-in address, which sends it on to its provider</div>
+<div class="row"><button id="open-app-sign-in">Log in</button> the subpage is a one-page app's sign-in on another site, signed in there</div>
+<div class="row"><button id="open-own-sign-in">Own log in</button> the subpage is this site's own sign-in</div>
 <pre id="state"></pre>
 <script>
 (function () {
@@ -25,6 +28,17 @@
   document.getElementById('open-sign-in').onclick = function () {
     const back = location.origin + '/popup/leftover.html?signedin=1';
     window.open(alt + '/popup/signin/authorize.html?client_id=e2e&redirect_uri=' + encodeURIComponent(back));
+  };
+  document.getElementById('open-login-redirect').onclick = function () {
+    const back = location.origin + '/popup/leftover.html?signedin=1';
+    const provider = alt + '/popup/signin/authorize.html?client_id=e2e&redirect_uri=' + encodeURIComponent(back);
+    window.open(alt + '/login/redirect?to=' + encodeURIComponent(provider));
+  };
+  document.getElementById('open-app-sign-in').onclick = function () {
+    window.open(alt + '/popup/signin/app-login.html');
+  };
+  document.getElementById('open-own-sign-in').onclick = function () {
+    window.open('/popup/signin/app-login.html');
   };
   F.ready();
 })();

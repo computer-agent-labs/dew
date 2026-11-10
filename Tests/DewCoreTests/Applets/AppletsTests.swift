@@ -1038,6 +1038,46 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.tabs.isEmpty)
   }
 
+  /// A login link to another app in an applet never turns the applet into that app.
+  func testAnAppletsSignInPeekSignedInOnAnotherSiteBecomesAPageAndTheAppletStays() async throws {
+    runtime.signInGrace = 0.05
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    mock(applet).simulateWindowOpen(url: URL(string: "https://grafana.example/login")!, disposition: .newForegroundTab)
+    await settle()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    XCTAssertTrue(runtime.isPeek(peek))
+    (peek as! MockBrowserHandle).simulateAddressChange(to: URL(string: "https://grafana.example/d/home")!)
+    try? await Task.sleep(for: .milliseconds(200))
+    XCTAssertNil(runtime.popupHandle(for: applet), "the Peek is gone")
+    let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "grafana.example" }, "the signed-in app: a page of its own")
+    XCTAssertTrue(runtime.browser(for: page) === peek, "the Peek's browser, signed in")
+    XCTAssertNil(page.parent)
+    XCTAssertEqual(mock(applet).loadedURLs.last?.host(), "app.slack.com", "the applet stays on its site")
+    XCTAssertTrue(ws.primaryTab === page)
+    XCTAssertEqual(effects.toasts.last?.title, "Signed in")
+  }
+
+  /// Signed in back on the applet's own site (Slack's sign-in through its identity provider): the applet is the Peek's
+  /// page, signed in; one signed in on another site never is (above).
+  func testAnAppletsSignInPeekSentBackToItsSiteIsTheApplet() async throws {
+    runtime.signInGrace = 0.05
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    let before = mock(applet)
+    before.simulateWindowOpen(url: URL(string: "https://login.idp.example/login")!, disposition: .newForegroundTab)
+    await settle()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    XCTAssertTrue(runtime.isPeek(peek))
+    (peek as! MockBrowserHandle).simulateNavigation(to: URL(string: "https://app.slack.com/client/T1")!)
+    try? await Task.sleep(for: .milliseconds(200))
+    XCTAssertNil(runtime.popupHandle(for: applet), "the Peek is gone")
+    XCTAssertTrue(runtime.browser(for: applet) === peek, "the applet is the Peek's page, signed in")
+    XCTAssertTrue(before.isClosed)
+    XCTAssertTrue(ws.tabs.isEmpty, "no page added")
+    XCTAssertEqual(effects.toasts.last?.title, "Signed in")
+  }
+
   func testAnAppletsCommandClickStillOpensAPage() async throws {
     let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
     runtime.ensureBrowser(for: applet)

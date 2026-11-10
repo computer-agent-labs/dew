@@ -199,8 +199,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   // MARK: Navigation
 
+  /// As the engine reports a load the app starts: "typed", with no user gesture.
   public func load(_ url: URL) {
-    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: true, isRedirect: false, transition: "typed"))
+    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: false, isRedirect: false, transition: "typed"))
   }
 
   /// A navigation the page or its server started (a server redirect by default): decided as such, then loaded.
@@ -566,6 +567,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+  /// A one-page app's route (`history.pushState`): the address changes, no navigation, no new page.
+  public func simulateAddressChange(to url: URL) {
+    if history.indices.contains(index) { history[index].url = url } else { history = [(url, MockPage.title(for: url))]; index = 0 }
+    state.url = url
+    notify(.url)
+  }
   /// The pointer entered (`url`) or left (nil) a link (CEF `OnStatusMessage`).
   public func simulateHoverLink(_ url: URL?) { delegate?.browser(self, didHoverLink: url) }
   /// False: a finished load reports only the page's background, and the top is sampled later (`simulateColors`).
