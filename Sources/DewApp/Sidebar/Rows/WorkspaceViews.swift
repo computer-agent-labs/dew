@@ -31,6 +31,8 @@ struct WorkspaceTileView: View {
   private enum CornerBadge {
     case incognito
 
+    var glows: Bool { false }
+
     @ViewBuilder var image: some View {
       DewImage.symbol(.incognito).font(.system(size: 9))
     }
@@ -79,8 +81,9 @@ struct WorkspaceTileView: View {
                     .padding(2)
                     .foregroundColor(hovered && !isSelected ? palette.accent : .primary.opacity(isSelected ? 1 : 0.5))
                     .shadow(color: palette.background, radius: 1)
-                    .shadow(color: palette.accent.opacity(isSelected ? 0.8 : hovered ? 0.4 : 0), radius: 2)
-                    .shadow(color: palette.accent.opacity(hovered || isSelected ? 0.3 : 0), radius: 5)
+                    // The bolt glows in the accent when picked or hovered; the hat and glasses don't (2026-11-10).
+                    .shadow(color: palette.accent.opacity(cornerBadge.glows ? (isSelected ? 0.8 : hovered ? 0.4 : 0) : 0), radius: 2)
+                    .shadow(color: palette.accent.opacity(cornerBadge.glows && (hovered || isSelected) ? 0.3 : 0), radius: 5)
                     .opacity(isSelected || hovered ? 1 : 0.5)
                     .scaleEffect(hovered ? 1.25 : 1, anchor: .topTrailing)
                 }
