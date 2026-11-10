@@ -281,7 +281,8 @@ extension UISuites {
       await ctx.sleep(0.25)
       let more = try ctx.unwrap(E2EViewFrames.frame("workspaceTitle.more", in: w), "the ⋯")
       ctx.expect(more.maxX <= title.maxX + 0.5, "the ⋯ at the title's end", "⋯ \(more), title \(title)")
-      await E2EInput.click(at: NSPoint(x: more.minX + 3, y: more.minY + 4), in: w)
+      // The tagged frame has the title's 5 pt above and below the box: near the box's own corner.
+      await E2EInput.click(at: NSPoint(x: more.minX + 3, y: more.midY - 9), in: w)
       try await ctx.waitUntil("the ⋯ opens Workspace Settings", timeout: 3) { ws.liveState.editingAttribute == .settings && popover() != nil }
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("and Esc closes it", timeout: 3) { ws.liveState.editingAttribute == nil && popover() == nil }
