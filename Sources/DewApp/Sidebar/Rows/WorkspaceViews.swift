@@ -194,11 +194,10 @@ struct WorkspaceTitleView: View {
   /// The pinned icons that fit beside the whole title, at most three: as the sidebar narrows they go one at a time
   /// (3, 2, 1) before the name shortens (2026-11-10). The ⋯'s room counts though it only shows on hover.
   private var inlineExtensions: Int {
-    let pinned = app.extensions?.model.pinnedExtensions(in: workspace.id).count ?? 0
     let used = Metrics.tabContentInset - 1 + titleWidth + 4 + Metrics.tabPadding + Metrics.leftIconWidth
       + (app.extensions?.titleExtraIconWidth(in: workspace.id) ?? 0)
     let fit = Int(((width - used) / 29).rounded(.down))
-    return min(max(fit, 0), pinned, 3)
+    return app.extensions?.titleInlineLimit(fit: fit, in: workspace.id) ?? 0
   }
 
   private func toggleSettings() {

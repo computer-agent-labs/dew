@@ -41,12 +41,11 @@ struct WorkspaceRowTitleView: View {
   /// one at a time, 3, 2, 1, before the name shortens). The ⋯'s room counts though it only shows on hover, so the
   /// pointer coming on never takes an icon away.
   private var inlineExtensions: Int {
-    let pinned = app.extensions?.model.pinnedExtensions(in: workspace.id).count ?? 0
     let hat: CGFloat = workspace.isPrivate && workspace.icon != Workspace.incognitoIcon ? 17 + Self.nameGap - 3 : 0
     let used = 2 * Metrics.tabPadding + Metrics.leftIconWidth + Self.nameGap + hat + nameWidth + 4 + Self.moreWidth
       + (app.extensions?.titleExtraIconWidth(in: workspace.id) ?? 0)
     let fit = Int(((width - used) / Self.extensionWidth).rounded(.down))
-    return min(max(fit, 0), pinned, 3)
+    return app.extensions?.titleInlineLimit(fit: fit, in: workspace.id) ?? 0
   }
 
   private var titleFill: Color {
