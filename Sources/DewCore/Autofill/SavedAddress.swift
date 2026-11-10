@@ -119,12 +119,13 @@ public struct SavedAddress: Codable, Hashable, Sendable, Identifiable {
 
 /// Settings › Passwords & AutoFill's tabs.
 public enum AutofillSection: String, CaseIterable, Sendable {
-  case passwords, addresses
+  case passwords, addresses, cards
 
   public var title: String {
     switch self {
     case .passwords: return "Passwords"
     case .addresses: return "Addresses"
+    case .cards: return "Cards"
     }
   }
 }

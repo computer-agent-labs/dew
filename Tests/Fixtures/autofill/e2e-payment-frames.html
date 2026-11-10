@@ -1,0 +1,44 @@
+<!doctype html>
+<html data-fixture="autofill.e2e-payment-frames">
+<head>
+<meta charset="utf-8">
+<title>Payment frames — AutoFill fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  label { display: flex; flex-direction: column; gap: 4px; font: 13px system-ui; color: #555; margin: 8px 0; width: 280px; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  iframe { display: block; border: 1px dashed #bbb; border-radius: 8px; width: 300px; height: 150px; margin: 8px 0; }
+  .note { font: 12px system-ui; color: #888; }
+</style>
+</head>
+<body>
+<h1>Payment</h1>
+<p>Card fields split across frames, like a payment provider's: the page has the name and expiry, the provider's frame
+(another origin) the number, and a third origin's frame has card fields too and must get nothing.</p>
+<form id="pay" action="javascript:void(0)">
+  <label>Name on card <input id="holder" name="ccname" autocomplete="cc-name"></label>
+  <label>Expiry <input id="exp" name="exp" autocomplete="cc-exp" placeholder="MM / YY"></label>
+  <div class="note">Payment provider (another origin)</div>
+  <iframe id="provider"></iframe>
+  <div class="note">Someone else (a third origin)</div>
+  <iframe id="third"></iframe>
+</form>
+<script>
+window.__frameValues = {};
+window.addEventListener('message', function (e) {
+  if (e.data && e.data.frame) window.__frameValues[e.data.frame] = e.data.values;
+});
+var loaded = 0;
+function frame(id, origin) {
+  var f = document.getElementById(id);
+  f.onload = function () { if (++loaded === 2) F.ready(); };
+  f.src = origin + '/autofill/e2e-card-frame.html?frame=' + id;
+}
+frame('provider', F.config.altOrigin);
+frame('third', F.config.comebackOrigin);
+window.__ask = function (id, cmd) { document.getElementById(id).contentWindow.postMessage({ cmd: cmd, frame: id }, '*'); return true; };
+</script>
+</body>
+</html>

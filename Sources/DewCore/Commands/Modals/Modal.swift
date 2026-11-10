@@ -251,7 +251,9 @@ public enum Modal: Equatable {
   case savePassword(host: String, username: String, password: String, editing: Bool)
   case viewCardCredentials(action: CredentialsAction)
   case addNewCreditCard
-  case saveCardDetails(cardNumber: String, expMonth: String, expYear: String, editing: Bool)
+  /// "Save card?" / "Update card?" for the card a tab's page submitted (`AutofillController.pendingCardSaves`; the number
+  /// stays there, not in the modal).
+  case saveCardDetails(tabID: UUID)
   /// "Save address?" / "Update address?" for the address a tab's page submitted (`AutofillController.pendingSaves`).
   case saveAddress(tabID: UUID)
   case sensitiveOperation(SensitiveOperation)
@@ -282,7 +284,7 @@ public enum Modal: Equatable {
   /// (`BrowserActions.linkRuleGroups(movableTo:)`).
   case moveLinkRules(workspaceID: UUID)
   /// Organize, Tidy in Quick: Dew Agent's proposals for Quick's pages (done, a folder, a workspace, a new workspace), to tick
-  /// and apply (`TidyTabs.proposals(for:)`).
+  /// and apply.
   case organizeQuick
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
@@ -317,7 +319,7 @@ public enum Modal: Equatable {
     case let (.viewCredentials(a1, a2, a3), .viewCredentials(b1, b2, b3)): return a1 == b1 && a2 == b2 && a3 == b3
     case let (.savePassword(a1, a2, _, a4), .savePassword(b1, b2, _, b4)): return a1 == b1 && a2 == b2 && a4 == b4
     case let (.viewCardCredentials(a), .viewCardCredentials(b)): return a == b
-    case let (.saveCardDetails(a1, _, _, a4), .saveCardDetails(b1, _, _, b4)): return a1 == b1 && a4 == b4
+    case let (.saveCardDetails(a), .saveCardDetails(b)): return a == b
     case let (.saveAddress(a), .saveAddress(b)): return a == b
     case let (.sensitiveOperation(a), .sensitiveOperation(b)): return a == b
     case let (.extensionPopup(a), .extensionPopup(b)): return a == b
@@ -363,9 +365,9 @@ public enum Modal: Equatable {
     case .clearTabs: return "Clear tabs"
     case .viewCredentials: return "View credentials"
     case .savePassword: return "Save password to keychain"
-    case .viewCardCredentials: return "View card credentials"
-    case .addNewCreditCard: return "Add new credit card"
-    case .saveCardDetails: return "Save card to keychain"
+    case .viewCardCredentials: return "View cards"
+    case .addNewCreditCard: return "Add a card"
+    case .saveCardDetails: return "Save card"
     case .saveAddress: return "Save address"
     case .sensitiveOperation: return "Sensitive operation"
     case .extensionPopup: return "Extension popup"

@@ -276,6 +276,10 @@ final class AutofillControllerTests: XCTestCase {
       func addresses() throws -> [SavedAddress] { [] }
       func saveAddress(_ address: SavedAddress) throws { throw AutofillStoreError.noAccount }
       func deleteAddress(id: UUID) throws {}
+      func cards() throws -> [SavedCard] { [] }
+      func cardSecret(id: UUID) throws -> CardSecret? { nil }
+      func saveCard(_ card: SavedCard, secret: CardSecret) throws { throw AutofillStoreError.noAccount }
+      func deleteCard(id: UUID) throws {}
       var canSave: Bool { false }
     }
     let controller = makeController(store: Locked())

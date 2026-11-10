@@ -324,20 +324,24 @@ struct CommandModalContent: View {
         BackendStubModalView(title: "Search credentials", icon: .symbol("key.fill"))
       }
 
-    case .viewCardCredentials:
-      BackendStubModalView(title: "View card credentials", icon: .symbol("creditcard.fill"))
+    case .viewCardCredentials(let action):
+      if let autofill = system.passwords?.autofill {
+        ViewCardsModalView(system: autofill, action: action)
+      } else {
+        BackendStubModalView(title: "View cards", icon: .symbol("creditcard.fill"))
+      }
 
     case let .savePassword(host, username, password, editing):
       SavePasswordModalView(system: system.passwords, host: host, username: username, password: password, editing: editing)
 
-    case .saveCardDetails:
-      BackendStubModalView(title: "Save card details?", icon: .symbol("key.fill"))
+    case .saveCardDetails(let tabID):
+      SaveCardModalView(system: system.passwords?.autofill, tabID: tabID)
 
     case .saveAddress(let tabID):
       SaveAddressModalView(system: system.passwords?.autofill, tabID: tabID)
 
     case .addNewCreditCard:
-      BackendStubModalView(title: "Add new credit card", icon: .symbol("creditcard.fill"))
+      AddCardModalView(system: system.passwords?.autofill)
 
     case .downloadingUpdateModal:
       BackendStubModalView(title: "An update was found!", icon: .symbol("🙌"))

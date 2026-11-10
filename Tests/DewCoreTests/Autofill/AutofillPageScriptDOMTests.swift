@@ -252,4 +252,117 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(ss, "")
   }
 
+  /// A payment form: declared number, guessed name, expiry selects and security code.
+  private static let cardForm = """
+    <form id="pay" action="javascript:void(0)">
+      <input id="num" autocomplete="cc-number" inputmode="numeric" \(style)>
+      <input id="holder" name="cardholderName" placeholder="Name on card" \(style)>
+      <select id="mm" name="expMonth" aria-label="Expiration month" \(style)><option value="">MM</option><option value="01">01</option><option value="04">04</option><option value="12">12</option></select>
+      <select id="yy" name="expYear" aria-label="Expiration year" \(style)><option value="">YYYY</option><option value="2027">2027</option><option value="2028">2028</option></select>
+      <input id="cvc" name="cvc" placeholder="CVC" \(style)>
+      <button id="buy">Pay</button>
+    </form>
+    """
+
+  func testCardFormFocusFillAndSubmit() async throws {
+    try await load(Self.cardForm)
+    let focused = try await focusField("num")
+    XCTAssertEqual(focused["kind"] as? String, "card")
+    XCTAssertEqual(focused["field"] as? String, "cc-number")
+    do { let t = try await fieldType("holder"); XCTAssertEqual(t, "cc-name") }
+    let before = recorder.all("focus").count
+    try await js("document.getElementById('cvc').focus(); 0")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(recorder.all("focus").count, before, "no list on the security code")
+
+    try await js("document.getElementById('num').focus(); 0")
+    let token = try XCTUnwrap(focused["token"] as? String)
+    let card = SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
+                             values: AutofillValues.values(for: card, secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))))
+    let num = try await value("num"), holder = try await value("holder"), mm = try await value("mm"), yy = try await value("yy")
+    let cvc = try await value("cvc")
+    XCTAssertEqual(num, "4242424242424242")
+    XCTAssertEqual(holder, "Jane Appleseed")
+    XCTAssertEqual(mm, "04")
+    XCTAssertEqual(yy, "2028")
+    XCTAssertEqual(cvc, "", "the security code is never filled")
+    let active = try await js("document.activeElement && document.activeElement.id") as? String
+    XCTAssertEqual(active, "cvc", "it gets the focus")
+
+    try await js("document.getElementById('cvc').value = '123'; document.getElementById('pay').requestSubmit(); 0")
+    try await until { self.recorder.all("submit").contains { $0["kind"] as? String == "card" } }
+    let submit = try XCTUnwrap(recorder.all("submit").last { $0["kind"] as? String == "card" })
+    let sent = try XCTUnwrap(submit["card"] as? [String: Any])
+    XCTAssertEqual(sent["number"] as? String, "4242424242424242")
+    XCTAssertEqual(sent["expMonth"] as? Int, 4)
+    XCTAssertEqual(sent["expYear"] as? Int, 2028)
+    XCTAssertNil(sent["csc"])
+    XCTAssertFalse(String(describing: submit).contains("123"), "the security code is never read")
+  }
+
+  func testCardExpiryInOneLongField() async throws {
+    try await load("""
+      <form id="p2" action="javascript:void(0)">
+        <input id="n2" name="cardNumber" \(Self.style)><input id="h2" name="ccname" placeholder="Name on card" \(Self.style)>
+        <input id="e2" name="expiry" placeholder="MM/YYYY" \(Self.style)>
+      </form>
+      """)
+    let focused = try await focusField("n2")
+    let token = try XCTUnwrap(focused["token"] as? String)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
+                             values: AutofillValues.values(for: SavedCard(number: "5555555555554444", expMonth: 12, expYear: 2030),
+                                                           secret: CardSecret(number: "5555555555554444"))))
+    let e2 = try await value("e2")
+    XCTAssertEqual(e2, "12/2030")
+    try await js("document.getElementById('e2').value = '07 / 29'; document.getElementById('p2').requestSubmit(); 0")
+    try await until { self.recorder.last("submit") != nil }
+    let sent = try XCTUnwrap(recorder.last("submit")?["card"] as? [String: Any])
+    XCTAssertEqual(sent["expMonth"] as? Int, 7)
+    XCTAssertEqual(sent["expYear"] as? Int, 2029)
+  }
+
+
+  /// A payment provider's way: each card field in its own frame. The expiry frame alone still reports a card field (the
+  /// app decides whether that frame may be filled).
+  func testCardFieldAloneInASubFrame() async throws {
+    try await load("""
+      <iframe id="fr" style="width:400px;height:120px;border:0"
+        srcdoc="<input id='exp' autocomplete='cc-exp' placeholder='MM / YY' style='width:150px;height:20px'>"></iframe>
+      """)
+    for _ in 0..<100 {
+      if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('exp') ? 1 : 0") as? Int) == 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await js("document.getElementById('fr').contentDocument.getElementById('exp').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    XCTAssertEqual(recorder.last("focus")?["kind"] as? String, "card")
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "cc-exp")
+  }
+
+  /// A payment provider's way: card fields in a frame of their own. The frame says which card fields it has, and takes a
+  /// fill it didn't start (the app decides what it may have), keeping the security code empty.
+  func testCardFrameAnnouncesItsFieldsAndTakesAFill() async throws {
+    try await load("""
+      <input id="holder" autocomplete="cc-name" \(Self.style)>
+      <iframe id="fr" style="width:400px;height:120px;border:0"
+        srcdoc="<input id='num' autocomplete='cc-number' style='width:150px;height:20px'><input id='exp' autocomplete='cc-exp' placeholder='MM / YY' style='width:80px;height:20px'><input id='cvc' autocomplete='cc-csc' style='width:50px;height:20px'>"></iframe>
+      """)
+    try await until { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+    let frame = try XCTUnwrap(recorder.all("cardFrame").first { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] })
+    let token = try XCTUnwrap(frame["token"] as? String)
+    XCTAssertTrue(recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-name"] },
+                  "the page's own card field is announced too (it may get the name and expiry)")
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
+                             values: ["cc-number": ["4242424242424242"], "cc-exp": ["04/28", "04/2028"]]))
+    let fv = { (id: String) async throws -> String? in
+      try await self.js("document.getElementById('fr').contentDocument.getElementById('\(id)').value") as? String
+    }
+    let num = try await fv("num"), exp = try await fv("exp"), cvc = try await fv("cvc"), holder = try await value("holder")
+    XCTAssertEqual(num, "4242424242424242")
+    XCTAssertEqual(exp, "04/28")
+    XCTAssertEqual(cvc, "", "never the security code")
+    XCTAssertEqual(holder, "", "the page's frame got nothing: its token wasn't the one")
+  }
+
 }

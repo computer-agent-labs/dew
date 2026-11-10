@@ -1,0 +1,44 @@
+<!doctype html>
+<html data-fixture="autofill.e2e-payment">
+<head>
+<meta charset="utf-8">
+<title>Payment — AutoFill fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; width: 520px; margin-top: 16px; }
+  label { display: flex; flex-direction: column; gap: 4px; font: 13px system-ui; color: #555; }
+  label.wide { grid-column: span 2; }
+  input, select { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; }
+  button { grid-column: span 2; font: 15px system-ui; padding: 10px; }
+</style>
+</head>
+<body>
+<h1>Payment</h1>
+<p>Card form for Dew's card autofill E2E (save prompt → suggestions → Touch ID → fill; the security code stays empty).</p>
+<form id="pay" action="/autofill/e2e-payment.html?submitted=1" method="get"
+      onsubmit="event.preventDefault(); F.report('submitted', (window.__result.submitted || 0) + 1);">
+  <label class="wide">Card number <input id="num" name="cardnumber" autocomplete="cc-number" inputmode="numeric"></label>
+  <label class="wide">Name on card <input id="holder" name="ccname" autocomplete="cc-name"></label>
+  <label>Expiry month
+    <select id="mm" name="exp-month" autocomplete="cc-exp-month">
+      <option value="">Month</option><option value="1">01</option><option value="4">04</option><option value="9">09</option><option value="12">12</option>
+    </select>
+  </label>
+  <label>Expiry year
+    <select id="yy" name="exp-year" autocomplete="cc-exp-year">
+      <option value="">Year</option><option value="2027">2027</option><option value="2028">2028</option><option value="2031">2031</option>
+    </select>
+  </label>
+  <label>Security code <input id="cvc" name="cvc" autocomplete="cc-csc" inputmode="numeric"></label>
+  <button id="pay-now" type="submit">Pay $42.00</button>
+</form>
+<script>
+['num', 'holder', 'mm', 'yy', 'cvc'].forEach(function (id) {
+  document.getElementById(id).addEventListener('input', function (e) { F.report('input.' + id, e.target.value.length); });
+});
+F.ready();
+</script>
+</body>
+</html>

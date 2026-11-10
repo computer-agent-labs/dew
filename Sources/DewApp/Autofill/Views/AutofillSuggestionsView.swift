@@ -60,17 +60,23 @@ struct AutofillListView: View {
               row(index: index, icon: "house.fill", title: value, subtitle: rest.isEmpty ? address.title : rest)
                 .id(index)
             }
+            // Brand and last four only; the number is read after Touch ID, to fill.
+            ForEach(Array(suggestion.cards.enumerated()), id: \.element.id) { index, card in
+              row(index: index, icon: "creditcard.fill", title: card.displayName, subtitle: card.summary.isEmpty ? "Fill with Touch ID" : card.summary)
+                .id(index)
+            }
           }
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
         }
         .frame(maxHeight: min(scrollHeight, 200))
         .onChange(of: suggestion.selectedIndex) { _, index in
-          guard index >= 0, index < suggestion.addresses.count else { return }
+          guard index >= 0, index < suggestion.entryCount else { return }
           scroller.scrollTo(index)
         }
       }
       Divider()
-      row(index: suggestion.addresses.count, icon: "ellipsis.circle.fill", title: "Manage addresses…", subtitle: "In Settings")
+      row(index: suggestion.entryCount, icon: "ellipsis.circle.fill", title: suggestion.kind == .card ? "Manage cards…" : "Manage addresses…",
+          subtitle: "In Settings")
     }
     .environment(\.colorScheme, inkScheme)
     .padding(8)

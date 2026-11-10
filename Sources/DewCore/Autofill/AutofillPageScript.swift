@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// The address-form content script, a sibling of the login-form one (`PasswordsPageScript`) on the same bridge, built
+/// The address- and card-form content script, a sibling of the login-form one (`PasswordsPageScript`) on the same bridge, built
 /// the same way: injected at document start in every frame, no DOM added, every message carries the frame's random
 /// `token`, and the app answers through `dispatchScript` (evaluated in the main frame), which the top frame handles for
 /// its own token or relays with `postMessage(payload, exactOrigin)` to the frame tree. Posts
@@ -9,17 +9,20 @@ import Foundation
 ///
 /// | type | when | fields |
 /// |---|---|---|
-/// | `focus` | an address or contact field of an address form is focused / emptied / the page scrolled | `kind`, `field`, `rect` (CSS px, frame viewport), `dpr`, `empty` |
+/// | `focus` | an address or contact field of an address form, or a card field of a card form, is focused / emptied / the page scrolled | `kind`, `field`, `rect` (CSS px, frame viewport), `dpr`, `empty` |
 /// | `hide` / `blur` | the field got text / lost focus | |
 /// | `key` | ↑ ↓ ⏎ ⎋ in the field while the suggestions show | `key` |
-/// | `submit` | a form with an address was submitted (submit, or a click on its button) | `kind`, `address` |
+/// | `cardFrame` | the frame's card fields changed (it has some, or no longer has any): one card fill can reach several frames | `types` |
+/// | `submit` | a form with an address or a card was submitted (submit, or a click on its button) | `kind`, `address` or `card` (number, name, expiry: never the security code) |
 /// | `offset` | (top frame) position of a sub-frame's field in the page | `x`, `y` |
 ///
 /// What each field is comes from the shared detector (`FieldDetector`, Chromium's public autofill patterns;
 /// 2026-11-09), prepended to this script: this script has no field rules of its own. It is the one place that turns the
 /// detector's answer into an address form (`analyze`): two or more kinds of address / contact field in the focused
 /// field's form, and no login field (a sign-up form is the password manager's). Fills go to the focused field's section
-/// only (shipping or billing), and set only empty fields (and the focused one).
+/// only (shipping or billing), and set only empty fields (and the focused one). A card form is one with a card-number
+/// field, or, in a sub-frame, any card field (the app still refuses fills into frames of another site); a card fill writes the expiry in the detector's `format` and never touches the security code (it gets the
+/// focus).
 public enum AutofillPageScript {
   public static let messageName = "dew.autofill"
   public static let scriptName = "dew-autofill"
@@ -60,6 +63,7 @@ public enum AutofillPageScript {
   public static func kind(of type: FieldType) -> AutofillKind? {
     switch type.group {
     case .contact, .address: return .address
+    case .card: return type == .ccCsc ? nil : .card
     default: return nil
     }
   }
@@ -94,7 +98,7 @@ public enum AutofillPageScript {
   var setSelectIndex = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex').set;
   var slice = Array.prototype.slice;
   // Which kind of saved entry a detector group takes.
-  var KIND_OF_GROUP = { contact: 'address', address: 'address' };
+  var KIND_OF_GROUP = { contact: 'address', address: 'address', card: 'card' };
   var current = null, listShowing = false, highlighted = false, lastPosted = null;
 
   function visible(el) {
@@ -106,30 +110,38 @@ public enum AutofillPageScript {
   // The detector's fields of `el`'s form, by section: { sections: {name: {type: [elements]}}, address: bool }.
   // Sections stay apart only when they are two addresses (a type in more than one of them): a form whose name says
   // "shipping" and whose street doesn't is one address.
-  function analyze(el) {
-    var list = D.formFields(el), kinds = {}, login = false, fields = [];
+  function analyze(el) { return analyzeList(D.formFields(el)); }
+  // Every classified field of this frame's document (the card fields a fill can reach here, and this frame's report).
+  function analyzeDocument() { return analyzeList(D.classify(document)); }
+  function analyzeList(list) {
+    var kinds = {}, login = false, fields = [], card = false, formats = new Map();
     list.forEach(function (f) {
       if (f.group === 'login') { login = true; return; }
       if (!KIND_OF_GROUP[f.group] || !usable(f.element)) return;
       fields.push(f);
+      if (f.format) formats.set(f.element, f.format);
+      // A card form has a card number; in a sub-frame (a payment provider's field frames) any card field is one.
+      if (f.group === 'card') { if (f.type === 'cc-number' || (!isTop && f.type !== 'cc-csc')) card = true; return; }
       (kinds[f.type] = kinds[f.type] || {})[f.section || ''] = 1;
     });
     var split = Object.keys(kinds).some(function (t) { return Object.keys(kinds[t]).length > 1; });
-    var sections = {}, sectionOf = function (f) { return split ? (f.section || '') : ''; };
+    // Card fields are one section of their own.
+    var sections = {}, sectionOf = function (f) { return f.group === 'card' ? 'card' : split ? (f.section || '') : ''; };
     fields.forEach(function (f) {
       var s = sections[sectionOf(f)] = sections[sectionOf(f)] || {};
       (s[f.type] = s[f.type] || []).push(f.element);
     });
     var sectionByElement = new Map(fields.map(function (f) { return [f.element, sectionOf(f)]; }));
     return { sections: sections, sectionOf: function (e) { return sectionByElement.has(e) ? sectionByElement.get(e) : null; },
-             address: !login && Object.keys(kinds).length >= 2 };
+             formatOf: function (e) { return formats.get(e) || ''; }, address: !login && Object.keys(kinds).length >= 2, card: card,
+             cardTypes: Object.keys(sections.card || {}).filter(function (t) { return t !== 'cc-csc'; }) };
   }
   function classify(el) {
     if (!el || el.tagName === 'SELECT' || !usable(el)) return null;
     var f = D.field(el);
-    if (!f || KIND_OF_GROUP[f.group] !== 'address') return null;
-    var info = analyze(el);
-    return info.address ? { el: el, type: f.type, kind: 'address' } : null;
+    var kind = f && f.type !== 'cc-csc' && KIND_OF_GROUP[f.group];
+    if (!kind) return null;
+    return analyze(el)[kind] ? { el: el, type: f.type, kind: kind } : null;
   }
 
   function isEmpty(el) {
@@ -200,15 +212,48 @@ public enum AutofillPageScript {
               phone: phone.slice(0, 64), email: first(t, 'email') };
     return Object.keys(a).some(function (k) { return a[k]; }) ? a : null;
   }
+  var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  function monthOf(v) {
+    var n = parseInt(String(v).replace(/\D/g, ''), 10);
+    if (n >= 1 && n <= 12) return n;
+    var i = MONTHS.indexOf(String(v).trim().toLowerCase().slice(0, 3));
+    return i >= 0 ? i + 1 : 0;
+  }
+  function yearOf(v) {
+    var d = String(v).replace(/\D/g, '');
+    if (d.length === 2) return 2000 + parseInt(d, 10);
+    return d.length === 4 ? parseInt(d, 10) : 0;
+  }
+  // The card typed in a form: number, name, expiry. Never the security code.
+  var lastPostedCard = null;
+  function captureCard(t) {
+    var number = (t['cc-number'] || []).map(text).join('').replace(/[\s\-]/g, '');
+    if (!/^\d{12,19}$/.test(number)) return;
+    var name = first(t, 'cc-name') || join([first(t, 'cc-given-name'), first(t, 'cc-family-name')], ' ');
+    var month = 0, year = 0, exp = first(t, 'cc-exp');
+    var m0 = (t['cc-exp-month'] || [])[0], y0 = (t['cc-exp-year'] || [])[0];
+    if (m0) month = monthOf(m0.tagName === 'SELECT' ? (m0.value || text(m0)) : text(m0));
+    if (y0) year = yearOf(y0.tagName === 'SELECT' ? (y0.value || text(y0)) : text(y0));
+    if (exp && (!month || !year)) {
+      var e = exp.replace(/\s/g, ''), m = e.match(/^(\d{4})-(\d{1,2})$/);
+      if (m) { year = yearOf(m[1]); month = monthOf(m[2]); }
+      else if ((m = e.match(/^(\d{1,2})[\/\-.]?(\d{2}|\d{4})$/))) { month = monthOf(m[1]); year = yearOf(m[2]); }
+    }
+    var c = { number: number, name: name.slice(0, 128), expMonth: month, expYear: year }, key = JSON.stringify(c);
+    if (key === lastPostedCard) return;
+    lastPostedCard = key;
+    post({ type: 'submit', token: token, kind: 'card', card: c });
+  }
   function capture(el) {
     if (!el || !el.querySelectorAll && el.nodeType !== 1) return;
     // A field of the form: the detector groups by form.
     var probe = el.tagName === 'FORM' ? el.querySelector('input,select,textarea') : el;
     if (!probe) return;
     var info = analyze(probe);
+    if (info.card) captureCard(info.sections.card || {});
     if (!info.address) return;
     // The focused field's section first, then the rest in order: the first with something in it.
-    var names = Object.keys(info.sections), mine = current && info.sectionOf(current.el);
+    var names = Object.keys(info.sections).filter(function (n) { return n !== 'card'; }), mine = current && info.sectionOf(current.el);
     if (mine !== null && mine !== undefined && names.indexOf(mine) > 0) { names.splice(names.indexOf(mine), 1); names.unshift(mine); }
     for (var i = 0; i < names.length; i++) {
       var a = collectAddress(info.sections[names[i]]);
@@ -239,8 +284,15 @@ public enum AutofillPageScript {
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   }
-  // Which candidate a text field takes: a short field (≤ 3 characters) takes the short one ("US", not "United States").
-  function pickText(el, type, candidates) {
+  // Which candidate a text field takes: a card expiry in the detector's format; a short field (≤ 3 characters) the short
+  // one ("US", not "United States").
+  function pickText(el, type, candidates, values, format) {
+    var mm = ((values['cc-exp-month'] || [])[0] || ''), yyyy = ((values['cc-exp-year'] || [])[0] || ''), yy = yyyy.slice(-2);
+    if (type === 'cc-exp' && mm && yyyy) {
+      return { 'MM/YYYY': mm + '/' + yyyy, 'MMYY': mm + yy, 'YYYY-MM': yyyy + '-' + mm }[format] || (mm + '/' + yy);
+    }
+    if (type === 'cc-exp-year' && yyyy) return format === 'YY' ? yy : yyyy;
+    if (type === 'cc-exp-month' && mm) return mm;
     var max = el.maxLength;
     if (max > 0 && max <= 3) { for (var i = 0; i < candidates.length; i++) if (candidates[i].length <= max) return candidates[i]; }
     return candidates[0];
@@ -258,6 +310,7 @@ public enum AutofillPageScript {
   function candidatesFor(type, values, t) {
     if (values[type]) return values[type];
     var name = (values.name || [])[0], street = (values['street-address'] || [])[0], national = (values['tel-national'] || [])[0];
+    if (/^cc-(given|family)-name$/.test(type)) { name = (values['cc-name'] || [])[0]; type = type.slice(3); }
     if (name && /^(given|additional|family)-name$/.test(type)) {
       var parts = name.split(/\s+/).filter(Boolean);
       if (parts.length < 2) return type === 'given-name' ? [name] : null;
@@ -291,21 +344,32 @@ public enum AutofillPageScript {
     }
     return null;
   }
+  // A fill goes to the focused field's form; a card fill also reaches the card fields of frames nobody focused (the
+  // app sends each frame only the values Chromium's cross-frame rule lets it have), which keep what is typed.
   function fill(kind, values) {
-    if (!current || !current.el.isConnected || current.kind !== kind || !values || typeof values !== 'object') return;
-    var info = analyze(current.el), focused = current.el;
-    var t = info.sections[info.sectionOf(focused)] || {};
+    if (!values || typeof values !== 'object') return;
+    var focusedHere = current && current.el.isConnected && current.kind === kind;
+    if (!focusedHere && kind !== 'card') return;
+    // Focused here: the focused field's form and section. Not: every card field of this frame's document.
+    var info = focusedHere ? analyze(current.el) : analyzeDocument(), focused = focusedHere ? current.el : null;
+    var t = (focusedHere ? info.sections[info.sectionOf(focused)] : info.sections.card) || {};
     Object.keys(t).forEach(function (type) {
+      if (type === 'cc-csc') return; // never: the person types it
       var candidates = candidatesFor(type, values, t);
       if (!candidates || !candidates.length) return;
       candidates = candidates.filter(function (v) { return typeof v === 'string' && v; }).slice(0, 4);
       if (!candidates.length) return;
       t[type].forEach(function (el) {
         if (el !== focused && !isEmpty(el)) return;
-        if (el.tagName === 'SELECT') setSelect(el, candidates); else setText(el, pickText(el, type, candidates));
+        if (el.tagName === 'SELECT') setSelect(el, candidates); else setText(el, pickText(el, type, candidates, values, info.formatOf(el)));
       });
     });
     listShowing = false; highlighted = false;
+    // The security code is the person's to type: it gets the focus (in the frame they were typing in).
+    if (focusedHere && kind === 'card') {
+      var csc = D.formFields(focused).filter(function (f) { return f.type === 'cc-csc' && usable(f.element) && f.element.value === ''; })[0];
+      if (csc) { try { csc.element.focus(); } catch (e) {} }
+    }
   }
   function handle(p) {
     if (!p || p.token !== token) return;
@@ -324,6 +388,31 @@ public enum AutofillPageScript {
       }
     })(window, 0);
   }
+
+  // Which card fields this frame has, when that changes (after load, and as the page adds fields).
+  var announcedCard = '', scanTimer = null;
+  function announceCardFields() {
+    var types = analyzeDocument().cardTypes.sort(), key = types.join(',');
+    if (key === announcedCard) return;
+    announcedCard = key;
+    post({ type: 'cardFrame', token: token, types: types });
+  }
+  function scheduleScan() { clearTimeout(scanTimer); scanTimer = setTimeout(announceCardFields, 400); }
+  function watchFields() {
+    announceCardFields();
+    try {
+      new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i++) {
+          var added = mutations[i].addedNodes;
+          for (var j = 0; j < added.length; j++) {
+            var n = added[j];
+            if (n.nodeType === 1 && (/^(INPUT|SELECT)$/.test(n.tagName) || (n.querySelector && n.querySelector('input,select')))) { scheduleScan(); return; }
+          }
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchFields, { once: true }); else watchFields();
 
   document.addEventListener('focusin', function (e) { onFocus(e.target, false); }, true);
   // A click on a field shows the list too: it may already be focused (list dismissed with ⎋).
@@ -384,7 +473,7 @@ public enum AutofillPageScript {
 
 /// What an entry is.
 public enum AutofillKind: String, Codable, Sendable {
-  case address
+  case address, card
 }
 
 /// A validated message from the address script. Bodies come from page main worlds and are untrusted: unknown types,
@@ -397,11 +486,16 @@ public enum AutofillPageMessage: Equatable, Sendable {
   case blur(token: String)
   case key(token: String, key: Key)
   case submitAddress(token: String, address: SavedAddress)
+  /// A card the page submitted: its number and name, and the card as lists show it (no security code, ever).
+  case submitCard(token: String, card: SavedCard, secret: CardSecret)
+  /// The frame's card fields (types, no values); empty: none any more.
+  case cardFrame(token: String, types: [String])
   case offset(token: String, x: Double, y: Double)
 
   public var token: String {
     switch self {
-    case .focus(let t, _, _, _, _, _), .hide(let t), .blur(let t), .key(let t, _), .submitAddress(let t, _), .offset(let t, _, _):
+    case .focus(let t, _, _, _, _, _), .hide(let t), .blur(let t), .key(let t, _), .submitAddress(let t, _), .submitCard(let t, _, _),
+         .cardFrame(let t, _), .offset(let t, _, _):
       return t
     }
   }
@@ -427,6 +521,11 @@ public enum AutofillPageMessage: Equatable, Sendable {
             let dpr = number("dpr", in: 0.25...16) else { return nil }
       return .focus(token: token, kind: kind, field: field, rect: CGRect(x: x, y: y, width: width, height: height), devicePixelRatio: dpr,
                     empty: object["empty"] as? Bool ?? true)
+    case "cardFrame":
+      // Card field types (the detector's), the security code aside.
+      guard let types = object["types"] as? [String], types.count <= 16,
+            types.allSatisfy({ FieldType(rawValue: $0).map { AutofillPageScript.kind(of: $0) == .card } ?? false }) else { return nil }
+      return .cardFrame(token: token, types: types)
     case "hide":
       return .hide(token: token)
     case "blur":
@@ -434,6 +533,16 @@ public enum AutofillPageMessage: Equatable, Sendable {
     case "key":
       guard let key = (object["key"] as? String).flatMap(Key.init(rawValue:)) else { return nil }
       return .key(token: token, key: key)
+    case "submit" where object["kind"] as? String == AutofillKind.card.rawValue:
+      guard let fields = object["card"] as? [String: Any], let number = fields["number"] as? String, number.count <= 19,
+            CardNumber.isValid(number) else { return nil }
+      let name = fields["name"] as? String ?? ""
+      let month = (fields["expMonth"] as? NSNumber)?.intValue ?? 0, year = (fields["expYear"] as? NSNumber)?.intValue ?? 0
+      guard name.count <= 128 else { return nil }
+      let secret = CardSecret(number: number, nameOnCard: name)
+      let card = SavedCard(number: secret.number, expMonth: (1...12).contains(month) ? month : 0,
+                           expYear: (2000...2100).contains(year) ? year : 0)
+      return .submitCard(token: token, card: card, secret: secret)
     case "submit":
       guard object["kind"] as? String == AutofillKind.address.rawValue, let fields = object["address"] as? [String: Any] else { return nil }
       func field(_ key: String, max: Int = 256) -> String? {

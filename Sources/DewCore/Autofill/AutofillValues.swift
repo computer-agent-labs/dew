@@ -31,6 +31,32 @@ public enum AutofillValues {
     return values
   }
 
+  /// A card's fill: number, name, expiry in the spellings forms use (the security code is never sent).
+  public static func values(for card: SavedCard, secret: CardSecret) -> [String: [String]] {
+    var values: [String: [String]] = [:]
+    func put(_ type: String, _ candidates: [String]) {
+      var seen = Set<String>()
+      let list = candidates.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+      if !list.isEmpty { values[type] = list }
+    }
+    put("cc-number", [secret.number])
+    put("cc-name", [secret.nameOnCard])
+    if (1...12).contains(card.expMonth) {
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.locale = Locale(identifier: "en_US_POSIX")
+      let symbols = calendar.monthSymbols, short = calendar.shortMonthSymbols
+      put("cc-exp-month", [String(format: "%02d", card.expMonth), String(card.expMonth), symbols[card.expMonth - 1], short[card.expMonth - 1]])
+    }
+    if card.expYear > 0 {
+      put("cc-exp-year", [String(card.expYear), String(format: "%02d", card.expYear % 100)])
+    }
+    if (1...12).contains(card.expMonth), card.expYear > 0 {
+      put("cc-exp", [String(format: "%02d/%02d", card.expMonth, card.expYear % 100), String(format: "%02d/%04d", card.expMonth, card.expYear)])
+    }
+    if card.brand != .other { put("cc-type", [card.brand.name, card.brand.shortName, card.brand.rawValue]) }
+    return values
+  }
+
   // MARK: Countries
 
   /// ISO 3166 code of a country given by code or by name (English or the Mac's language), case aside.

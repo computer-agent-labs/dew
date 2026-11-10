@@ -2,15 +2,19 @@ import CoreGraphics
 import Foundation
 import Observation
 
-/// Engine-agnostic core of address autofill, built like `PasswordsController`: turns the address script's messages
-/// into per-tab state (the suggestions list under a focused address field, a pending "Save address?") and fills through
-/// `AutofillPageScript.dispatchScript`.
+/// Engine-agnostic core of address and card autofill, built like `PasswordsController`: turns the script's messages
+/// into per-tab state (the suggestions list under a focused address or card field, a pending "Save address?" or
+/// "Save card?") and fills through `AutofillPageScript.dispatchScript`. A card row only asks the app to fill: it
+/// authenticates (Touch ID / password) every time, then calls `fill(tabID:card:)`.
 ///
 /// Rules (bodies are untrusted, `origin` / `isMainFrame` come from the engine), the passwords' own:
 /// - nothing happens unless Dew is the default password manager (`isActive`; an extension password manager brings its
 ///   own autofill);
-/// - suggestions / fills only for http(s) frames of the same site as the tab's main frame; a fill targets the exact
-///   frame origin and token that reported the field and needs a user action (click / ⏎ on a suggestion);
+/// - address suggestions / fills only for http(s) frames of the same site as the tab's main frame; a fill targets the
+///   exact frame origin and token that reported the field and needs a user action (click / ⏎ on a suggestion);
+/// - cards only on a secure page (https), and a card fill follows Chromium's cross-frame rule (`cardFillTypes`): it
+///   starts from a card field the user focused and reaches the card fields of other frames of the page only where
+///   Chromium would fill them — each frame by its exact origin and token, with only the values it may have;
 /// - a save is asked only while the store can save (an account owns the open data), for a postal address that isn't
 ///   saved already, and "Not now" isn't asked again in that tab.
 @MainActor
@@ -30,11 +34,13 @@ public final class AutofillController {
     /// Sub-frame position in the page (CSS px), from the top frame; `.zero` for the main frame.
     public var frameOffset: CGPoint?
     public var addresses: [SavedAddress]
-    /// Highlighted row (entries, then "Manage addresses…"); -1 none.
+    public var cards: [SavedCard] = []
+    /// Highlighted row (entries, then "Manage addresses…" / "Manage cards…"); -1 none.
     public var selectedIndex: Int
     public var visible: Bool
 
-    public var rowCount: Int { addresses.count + 1 }
+    public var entryCount: Int { kind == .card ? cards.count : addresses.count }
+    public var rowCount: Int { entryCount + 1 }
 
     /// Field rect in the page's CSS px (frame offset applied); nil while a sub-frame's offset is unknown.
     public var pageRect: CGRect? {
@@ -53,8 +59,18 @@ public final class AutofillController {
     public var isUpdate: Bool { original != nil }
   }
 
+  /// "Save card?" (new) or "Update card?" (`original`: the saved card with that number; its id and nickname stay).
+  public struct PendingCardSave: Equatable, Sendable {
+    public var card: SavedCard
+    public var secret: CardSecret
+    public var original: SavedCard?
+    public var isUpdate: Bool { original != nil }
+  }
+
   public enum RowAction: Equatable, Sendable {
     case fill(SavedAddress)
+    /// The app authenticates, then calls `fill(tabID:card:)`.
+    case fillCard(SavedCard)
     case manage(AutofillKind)
   }
 
@@ -62,6 +78,7 @@ public final class AutofillController {
 
   public private(set) var suggestions: [UUID: Suggestion] = [:]
   public private(set) var pendingSaves: [UUID: PendingSave] = [:]
+  public private(set) var pendingCardSaves: [UUID: PendingCardSave] = [:]
   /// Bumped whenever saved entries change (views reload lists).
   public private(set) var revision = 0
   public var isActive: Bool
@@ -70,6 +87,9 @@ public final class AutofillController {
   @ObservationIgnored private var offsets: [String: CGPoint] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var cachedAddresses: [SavedAddress]?
+  @ObservationIgnored private var cachedCards: [SavedCard]?
+  /// Card numbers declined in a tab ("Not now").
+  @ObservationIgnored private var declinedCards: [UUID: Set<String>] = [:]
   @ObservationIgnored private var failedReadAt: Date?
   /// Addresses the user declined to save in a tab ("Not now"), by contents: not offered again until the tab closes.
   @ObservationIgnored private var declined: [UUID: Set<[String]>] = [:]
@@ -84,11 +104,25 @@ public final class AutofillController {
   @ObservationIgnored public var onRowAction: (UUID, RowAction) -> Void = { _, _ in }
   /// A save / update prompt is pending for a tab.
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
+  @ObservationIgnored public var onPendingCardSave: (UUID, PendingCardSave) -> Void = { _, _ in }
   /// Whether the password manager's list shows in the tab (an email field can be both): it goes first.
   @ObservationIgnored public var otherListVisible: (UUID) -> Bool = { _ in false }
   @ObservationIgnored public var blurDelay: Duration = .milliseconds(250)
   @ObservationIgnored public var now: () -> Date = Date.init
   @ObservationIgnored public var retryAfterFailedRead: TimeInterval = 60
+  /// E2E runs and dev copies, whose fixture pages are http on a loopback address: those count as secure for cards.
+  @ObservationIgnored public var treatsLoopbackAsSecure = false
+
+  /// A frame of a tab's page with card fields (from its `cardFrame` message).
+  public struct CardFrame: Equatable, Sendable {
+    public var token: String
+    public var origin: String
+    public var isMainFrame: Bool
+    public var types: [String]
+  }
+
+  /// Per tab, the frames with card fields, by token.
+  public private(set) var cardFrames: [UUID: [String: CardFrame]] = [:]
 
   public init(store: any AutofillStore, isActive: Bool = true) {
     self.store = store
@@ -112,7 +146,22 @@ public final class AutofillController {
     }
   }
 
+  /// Every saved card (no numbers), cached until `storeDidChange()`.
+  public func allCards() -> [SavedCard] {
+    if let cachedCards { return cachedCards }
+    if let failedReadAt, now().timeIntervalSince(failedReadAt) < retryAfterFailedRead { return [] }
+    do {
+      let all = try store.cards()
+      cachedCards = all
+      return all
+    } catch {
+      failedReadAt = now()
+      return []
+    }
+  }
+
   public func storeDidChange() {
+    cachedCards = nil
     cachedAddresses = nil
     failedReadAt = nil
     revision += 1
@@ -152,14 +201,22 @@ public final class AutofillController {
     switch message {
     case let .focus(token, kind, field, rect, dpr, empty):
       guard empty, !otherListVisible(tabID) else { hide(tabID: tabID, token: token); return true }
-      guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.sameSite(pageHost, frameHost) else { return true }
+      guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)) else { return true }
+      switch kind {
+      case .address:
+        guard SiteMatching.sameSite(pageHost, frameHost) else { return true }
+      case .card:
+        // Chromium offers cards only on a secure page; the card field may be in a payment provider's frame.
+        guard isSecure(mainFrameURL(tabID)), isSecure(origin) else { return true }
+      }
       cancelHide(tabID)
-      let addresses = allAddresses().filter { !Self.value(of: $0, for: field).isEmpty }
-      guard !addresses.isEmpty else { hide(tabID: tabID, token: token); return true }
+      let addresses = kind == .address ? allAddresses().filter { !Self.value(of: $0, for: field).isEmpty } : []
+      let cards = kind == .card ? allCards() : []
+      guard !addresses.isEmpty || !cards.isEmpty else { hide(tabID: tabID, token: token); return true }
       let previous = suggestions[tabID]
       suggestions[tabID] = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, kind: kind, field: field, rect: rect,
-        devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[token], addresses: addresses,
+        devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[token], addresses: addresses, cards: cards,
         selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0, visible: true)
       sendListState(tabID)
 
@@ -187,6 +244,15 @@ public final class AutofillController {
       suggestions[tabID] = suggestion
       sendListState(tabID)
 
+    case let .cardFrame(token, types):
+      var frames = cardFrames[tabID] ?? [:]
+      if types.isEmpty {
+        frames[token] = nil
+      } else if frames[token] != nil || frames.count < 16 {
+        frames[token] = CardFrame(token: token, origin: frameOrigin, isMainFrame: isMainFrame, types: types)
+      }
+      cardFrames[tabID] = frames.isEmpty ? nil : frames
+
     case let .offset(token, x, y):
       guard isMainFrame else { return true }
       offsets[token] = CGPoint(x: x, y: y)
@@ -213,6 +279,28 @@ public final class AutofillController {
       if pendingSaves[tabID] == pending { return true }
       pendingSaves[tabID] = pending
       onPendingSave(tabID, pending)
+
+    case let .submitCard(_, submitted, secret):
+      guard store.canSave, declinedCards[tabID]?.contains(secret.number) != true else { return true }
+      // The saved card with this number, if any (its number is compared here, never shown).
+      let original = allCards().first { card in
+        card.lastFour == submitted.lastFour && card.brand == submitted.brand && (try? store.cardSecret(id: card.id))?.number == secret.number
+      }
+      var card = submitted
+      if let original {
+        let savedName = (try? store.cardSecret(id: original.id))?.nameOnCard ?? ""
+        let sameExpiry = submitted.expMonth == 0 || (submitted.expMonth == original.expMonth && submitted.expYear == original.expYear)
+        if sameExpiry && (secret.nameOnCard.isEmpty || secret.nameOnCard == savedName) { return true }
+        card.id = original.id
+        card.nickname = original.nickname
+        if submitted.expMonth == 0 { card.expMonth = original.expMonth; card.expYear = original.expYear }
+      }
+      var keptSecret = secret
+      if let original, secret.nameOnCard.isEmpty { keptSecret.nameOnCard = (try? store.cardSecret(id: original.id))?.nameOnCard ?? "" }
+      let pending = PendingCardSave(card: card, secret: keptSecret, original: original)
+      if pendingCardSaves[tabID] == pending { return true }
+      pendingCardSaves[tabID] = pending
+      onPendingCardSave(tabID, pending)
     }
     return true
   }
@@ -223,9 +311,11 @@ public final class AutofillController {
   public func selectRow(tabID: UUID, index: Int) {
     guard let suggestion = suggestions[tabID], suggestion.visible else { return }
     let action: RowAction
-    if let address = suggestion.addresses[safe: index] {
+    if let card = suggestion.cards[safe: index] {
+      action = .fillCard(card)
+    } else if let address = suggestion.addresses[safe: index] {
       action = .fill(address)
-    } else if index == suggestion.addresses.count {
+    } else if index == suggestion.entryCount {
       action = .manage(suggestion.kind)
     } else {
       return
@@ -262,17 +352,79 @@ public final class AutofillController {
 
   // MARK: Fill
 
-  public enum FillError: Error, Equatable, Sendable { case noField, notSameSite }
+  public enum FillError: Error, Equatable, Sendable { case noField, notSameSite, missingCard }
 
   /// Fills `address` into the form of the field the tab last reported.
   public func fill(tabID: UUID, address: SavedAddress) throws {
-    guard let suggestion = suggestions[tabID] else { throw FillError.noField }
+    try dispatchFill(tabID: tabID, kind: .address, values: AutofillValues.values(for: address))
+  }
+
+  /// Fills `card` (its number read from the store now), starting from the card field the tab last reported, into every
+  /// frame of the page Chromium's cross-frame rule allows (`cardFillTypes`): each frame by its exact origin and token,
+  /// sent only the values it may have. Call only after the app authenticated the user.
+  public func fill(tabID: UUID, card: SavedCard) throws {
+    guard let suggestion = suggestions[tabID], suggestion.kind == .card else { throw FillError.noField }
+    guard let pageURL = mainFrameURL(tabID), let mainOrigin = PasswordsController.originString(pageURL), isSecure(pageURL),
+          isSecure(URL(string: suggestion.frameOrigin)) else { throw FillError.notSameSite }
+    guard let secret = try? store.cardSecret(id: card.id) else { throw FillError.missingCard }
+    let values = AutofillValues.values(for: card, secret: secret)
+    var targets = [(token: suggestion.token, origin: suggestion.frameOrigin)]
+    for frame in (cardFrames[tabID] ?? [:]).values.sorted(by: { $0.token < $1.token }) where frame.token != suggestion.token {
+      targets.append((frame.token, frame.origin))
+    }
+    for target in targets where isSecure(URL(string: target.origin)) {
+      let allowed = values.filter {
+        Self.isSafeToFill(type: $0.key, fieldOrigin: target.origin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
+      }
+      guard !allowed.isEmpty else { continue }
+      runScript(tabID, AutofillPageScript.dispatchScript(.fill(origin: target.origin, pageOrigin: mainOrigin, token: target.token,
+                                                               kind: .card, values: allowed)))
+    }
+  }
+
+  /// Card values Chromium lets a fill reach a frame that isn't the triggering one: the card's type, name and expiry
+  /// (`AutofillDriverRouter::IsSafeToFill`'s non-sensitive types); never its number (and the security code, which Dew
+  /// doesn't keep).
+  public static let nonSensitiveCardTypes: Set<String> = ["cc-type", "cc-name", "cc-given-name", "cc-family-name", "cc-exp", "cc-exp-month",
+                                                          "cc-exp-year"]
+
+  /// Chromium 154's iframe security rule for a fill (`components/autofill/core/browser/foundations/
+  /// autofill_driver_router.cc`, `AutofillDriverRouter::IsSafeToFill`), for a value of `type` into a field of a frame
+  /// of `fieldOrigin`, in a fill the user started in a field of `triggeredOrigin`, on a page of `mainOrigin`. Safe when:
+  /// (1) the field's origin is the triggered origin; or (2) it is the main origin, the type is non-sensitive, and the
+  /// policy-controlled feature "autofill" is on in the field's frame; or (3) the triggered origin is the main origin and
+  /// that feature is on in the field's frame. The feature (`ContentAutofillDriver::IsPolicyControlledFeatureAutofillEnabled`)
+  /// is forced on for frames of the main frame's origin and otherwise follows the frame's permissions policy; in
+  /// Chromium 154 the "autofill" policy feature depends on a runtime flag that is test-only, so an iframe can't be given
+  /// it with `allow="autofill"` and it is on exactly in frames of the main origin.
+  public static func isSafeToFill(type: String, fieldOrigin: String, mainOrigin: String, triggeredOrigin: String) -> Bool {
+    let policyEnabled = fieldOrigin == mainOrigin
+    let sensitive = !nonSensitiveCardTypes.contains(type)
+    return fieldOrigin == triggeredOrigin
+      || (fieldOrigin == mainOrigin && !sensitive && policyEnabled)
+      || (triggeredOrigin == mainOrigin && policyEnabled)
+  }
+
+  /// Chromium's test for cards (`ChromeAutofillClient::IsContextSecure`: the page's URL is cryptographic, https), plus
+  /// loopback http while `treatsLoopbackAsSecure` (E2E fixtures, dev copies).
+  func isSecure(_ url: URL?) -> Bool {
+    guard let url, let scheme = url.scheme?.lowercased() else { return false }
+    if scheme == "https" { return true }
+    guard treatsLoopbackAsSecure, scheme == "http", let host = url.host?.lowercased() else { return false }
+    return host == "localhost" || host.hasSuffix(".localhost") || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
+  }
+
+  /// Whether the tab has a card field a card can go into (the cards modal's "Fill").
+  public func canFillCard(tabID: UUID) -> Bool { suggestions[tabID]?.kind == .card }
+
+  private func dispatchFill(tabID: UUID, kind: AutofillKind, values: [String: [String]]) throws {
+    guard let suggestion = suggestions[tabID], suggestion.kind == kind else { throw FillError.noField }
     guard let pageURL = mainFrameURL(tabID), let pageOrigin = PasswordsController.originString(pageURL), let pageHost = SiteMatching.host(of: pageURL),
           let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)), SiteMatching.sameSite(pageHost, frameHost) else {
       throw FillError.notSameSite
     }
     runScript(tabID, AutofillPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, pageOrigin: pageOrigin, token: suggestion.token,
-                                                             kind: .address, values: AutofillValues.values(for: address))))
+                                                             kind: kind, values: values)))
   }
 
   // MARK: Save prompt
@@ -293,17 +445,34 @@ public final class AutofillController {
     pendingSaves[tabID] = nil
   }
 
+  /// "Save card" / "Update card" in the prompt (the nickname may have been typed there).
+  public func confirmCardSave(tabID: UUID, nickname: String? = nil) throws {
+    guard var pending = pendingCardSaves[tabID] else { return }
+    if let nickname { pending.card.nickname = nickname }
+    try store.saveCard(pending.card, secret: pending.secret)
+    pendingCardSaves[tabID] = nil
+    storeDidChange()
+  }
+
+  public func dismissCardSave(tabID: UUID) {
+    if let pending = pendingCardSaves[tabID] { declinedCards[tabID, default: []].insert(pending.secret.number) }
+    pendingCardSaves[tabID] = nil
+  }
+
   // MARK: Tab lifecycle
 
   /// Main-frame navigation committed: fields and suggestions belong to the old document (pending saves stay).
   public func tabDidNavigate(_ tabID: UUID) {
     cancelHide(tabID)
     suggestions[tabID] = nil
+    cardFrames[tabID] = nil
   }
 
   public func tabDidClose(_ tabID: UUID) {
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil
     declined[tabID] = nil
+    pendingCardSaves[tabID] = nil
+    declinedCards[tabID] = nil
   }
 }

@@ -2,8 +2,9 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Settings › Passwords & AutoFill under its password-manager picker: a tab strip (Passwords, Addresses) over the saved
-/// passwords (`PasswordManagerView`, locked until Touch ID) or the saved addresses (`AddressManagerView`, no lock). It
+/// Settings › Passwords & AutoFill under its password-manager picker: a tab strip (Passwords, Addresses, Cards) over the
+/// saved passwords (`PasswordManagerView`, locked until Touch ID), the saved addresses (`AddressManagerView`, no lock) or
+/// the saved cards (`CardManagerView`, locked until Touch ID). It
 /// opens on `env.autofillSection` ("Show saved addresses" and the suggestions' "Manage addresses…" set it).
 struct AutofillManagerTabs: View {
   @Environment(Palette.self) private var palette: Palette?
@@ -43,6 +44,7 @@ struct AutofillManagerTabs: View {
         switch section {
         case .passwords: PasswordManagerView(system: system)
         case .addresses: AddressManagerView(system: autofill)
+        case .cards: CardManagerView(system: autofill)
         }
       } else {
         PasswordManagerView(system: system)
