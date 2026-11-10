@@ -240,6 +240,7 @@ struct DividerDashes: Shape {
 /// move with it; meanwhile this row is the dashed outline of where it lands, on another folder's card when it'd become
 /// a divider there (`card`).
 struct FolderRowView: View {
+  @Environment(\.sidebarPreview) private var preview
   let folder: PageFolder
   var card: SidebarRow.CardEdges? = nil
   @Environment(AppState.self) private var app
@@ -248,7 +249,9 @@ struct FolderRowView: View {
   @State private var hoveringDone = false
   @State private var hoveringCaret = false
 
-  private var isRenaming: Bool { app.sidebar.renamingFolderItemID == folder.id }
+  /// Never in a swipe preview (`WorkspaceColumnPreview`): a second, hidden name field would take the focus from the real
+  /// one, and its resign would end the rename.
+  private var isRenaming: Bool { !preview && app.sidebar.renamingFolderItemID == folder.id }
   private var hovered: Bool { app.sidebar.hoveredFolderItemID == folder.id && !app.sidebar.isDragging }
   /// This row is the dragged folder's: an outline in its place, lit where it lands.
   private var dragged: TabDragSession? { app.sidebar.tabDrag.flatMap { $0.draggedFolder === folder ? $0 : nil } }
@@ -400,6 +403,7 @@ struct FolderRowView: View {
 /// it; meanwhile this row is the dashed outline of where it lands, off the card when it'd become a folder there (`card`
 /// nil).
 struct DividerRowView: View {
+  @Environment(\.sidebarPreview) private var preview
   let divider: PageDivider
   let folder: PageFolder
   var card: SidebarRow.CardEdges? = nil
@@ -408,7 +412,7 @@ struct DividerRowView: View {
   @State private var renameText = ""
   @State private var hoveringCaret = false
 
-  private var isRenaming: Bool { app.sidebar.renamingFolderItemID == divider.id }
+  private var isRenaming: Bool { !preview && app.sidebar.renamingFolderItemID == divider.id }
   private var hovered: Bool { app.sidebar.hoveredFolderItemID == divider.id && !app.sidebar.isDragging }
   /// This row is the dragged divider's: an outline in its place, lit where it lands.
   private var dragged: TabDragSession? { app.sidebar.tabDrag.flatMap { $0.draggedDivider === divider ? $0 : nil } }

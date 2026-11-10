@@ -572,10 +572,11 @@ final class DragController {
     } else if let session = app.sidebar.workspaceDrag {
       if let point = topLeftPoint(event), let (id, _) = app.sidebar.dropFrames.workspace(at: point) {
         if app.workspaceRow.isOn {
-          // The row: only on a regular tile that isn't the dragged one's own place (Shared with me, the "+", the hairline,
-          // the row's padding and the placeholder leave the order as it was).
-          if app.workspaceRow.isInteractive, let target = app.library.workspace(withID: id), !target.isSpecial,
-             target !== session.draggingWorkspace {
+          // The row: only on a regular tile (Shared with me, the "+", the hairline and the row's padding leave the order
+          // as it was). The dragged tile's own placeholder counts: the row draws it at its projected place,
+          // so it is what's under the pointer once the tile has moved, and the session's place is what the drop commits
+          // (its own place until it has moved: no change).
+          if app.workspaceRow.isInteractive, let target = app.library.workspace(withID: id), !target.isSpecial {
             session.drop(actions: app.actions)
           }
         } else {

@@ -546,6 +546,38 @@ extension UISuites {
       ctx.expect(index() == list.count - 1, "a vertical scroll switches nothing")
     }
 
+    // The row draws a dragged tile at its projected place, so that place is what's under the pointer on release
+    // (else a release on the dragged tile's own placeholder is ignored, and the tile goes back).
+    s.test("workspace row: a tile dragged onto its neighbour's far half stays there when it's let go", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      for i in 0..<max(0, 3 - WorkspaceRowSlots.regular(app).count) { _ = try await ctx.workspace(d, "Move \(i)", tree: [("m\(i)", [])]) }
+      let before = WorkspaceRowSlots.regular(app)
+      await d.e2eSelectWorkspace(id: before[0].id.uuidString)
+      try await ctx.waitUntil("on the first workspace", timeout: 3) { app.currentWorkspace === before[0] }
+      ctx.onCleanup { app.actions.moveWorkspace(before[0], relativeTo: before[1], isAbove: true) }
+      await ctx.sleep(0.3)
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
+      await ctx.sleep(0.4)
+      let first = try ctx.unwrap(rowTile(d, before[0].id.uuidString), "the first tile")
+      let second = try ctx.unwrap(rowTile(d, before[1].id.uuidString), "the second tile")
+      let from = NSPoint(x: first.midX, y: first.midY)
+      // Onto the second tile's far half: the order becomes second, first, and the first's placeholder is under the pointer.
+      let to = NSPoint(x: second.minX + second.width * 0.8, y: second.midY)
+      await E2EInput.dragPath([from, NSPoint(x: from.x + 16, y: from.y), to], in: w, duration: 0.7, holdAtEnd: 0.3)
+      try await ctx.waitUntil("the first workspace is now second", timeout: 3) {
+        WorkspaceRowSlots.regular(app).prefix(2).map(\.id) == [before[1].id, before[0].id]
+      }
+      ctx.expect(app.sidebar.workspaceDrag == nil, "the drag ended")
+      if row.isVisible {
+        row.iconClicked()
+        try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
+      }
+    }
+
     // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
     // in front.
     s.test("workspace row grid: many workspaces fill balanced rows, Shared with me and + stand in a column beside them, the current one's row scrolls into view",

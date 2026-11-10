@@ -283,8 +283,10 @@ final class WorkspaceRowView: NSView {
     let plan = plan
     let clip = scroll.contentView.bounds
     let across = max(1, plan.isLine ? plan.flow.count : plan.flowColumns)
-    let first = Int((clip.minY / WorkspaceGridPlan.rowPitch).rounded(.up))
-    let last = Int(((clip.maxY - WorkspaceGridPlan.slotHeight) / WorkspaceGridPlan.rowPitch).rounded(.down))
+    // A row under an edge's fade doesn't count (its cell sits 4 pt inside its slot).
+    let above: CGFloat = clip.minY > 0.5 ? 8 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 12 : 0
+    let first = Int(((clip.minY + above) / WorkspaceGridPlan.rowPitch).rounded(.up))
+    let last = Int(((clip.maxY - below - WorkspaceGridPlan.slotHeight) / WorkspaceGridPlan.rowPitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
     if controller?.fullyVisibleSlots != range { controller?.fullyVisibleSlots = range }
   }
@@ -295,30 +297,35 @@ final class WorkspaceRowView: NSView {
     reveal(current)
   }
 
-  /// `workspace`'s tile wholly in view, without animating (one in the block always is).
+  /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing,
+  /// without animating (one in the block always is).
   func reveal(_ workspace: Workspace) {
     layoutSubtreeIfNeeded()
+    let plan = plan
     guard let cell = plan.flow.first(where: { $0.item == .workspace(workspace.id) }) else { return }
     let clip = scroll.contentView.bounds
     let top = CGFloat(cell.row) * WorkspaceGridPlan.rowPitch, bottom = top + WorkspaceGridPlan.slotHeight
-    if top < clip.minY {
-      scroll(to: top)
-    } else if bottom > clip.maxY {
-      scroll(to: bottom - clip.height)
+    let before: CGFloat = cell.row > 0 ? WorkspaceGridPlan.peek : 0
+    let after: CGFloat = cell.row < plan.flowRows - 1 ? WorkspaceGridPlan.peek : 0
+    if top - before < clip.minY {
+      scroll(to: top - before)
+    } else if bottom + after > clip.maxY {
+      scroll(to: bottom + after - clip.height)
     }
   }
 
   /// A page or a tile dragged near the top or the bottom of the scrolling part: it scrolls under it (up to 180 pt/s).
   func autoscroll(atWindowTopLeft point: CGPoint) {
     guard let window, let content = window.contentView else { return }
-    let local = scroll.convert(NSPoint(x: point.x, y: content.bounds.height - point.y), from: nil)
+    // In the clip view's own coordinates (the tiles': y runs down), measured from what's in view.
+    let clip = scroll.contentView
+    let local = clip.convert(NSPoint(x: point.x, y: content.bounds.height - point.y), from: nil)
+    let fromTop = local.y - clip.bounds.minY, fromBottom = clip.bounds.maxY - local.y
     let zone: CGFloat = 12
     var step: CGFloat = 0
-    if maxScroll > 0, local.x >= 0, local.x <= scroll.bounds.width {
-      if local.y < zone, local.y > -zone { step = -3 * (1 - max(0, local.y) / zone) }
-      if local.y > scroll.bounds.height - zone, local.y < scroll.bounds.height + zone {
-        step = 3 * (1 - max(0, scroll.bounds.height - local.y) / zone)
-      }
+    if maxScroll > 0, local.x >= clip.bounds.minX, local.x <= clip.bounds.maxX {
+      if fromTop < zone, fromTop > -zone { step = -3 * (1 - max(0, fromTop) / zone) }
+      if fromBottom < zone, fromBottom > -zone { step = 3 * (1 - max(0, fromBottom) / zone) }
     }
     edgeScrollStep = step
     if step == 0 {
