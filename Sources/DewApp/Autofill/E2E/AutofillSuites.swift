@@ -200,6 +200,20 @@ final class AutofillSuites: E2ESuiteProvider {
         let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
         try await ctx.waitForJS(browser, "window.__ready === true && !!window.__dewAutofill", timeout: 15)
 
+        try await ctx.step("click the name field → the list → ⎋ → Tab pressed for real into the street field → its list") {
+          try await clickInPage(ctx, browser, w, "document.getElementById('name')")
+          try await ctx.waitUntil("suggestions visible", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
+          await ctx.sleep(0.6)
+          await E2EInput.press(.escape, in: w)
+          try await ctx.waitUntil("⎋ closed the list", timeout: 5) { autofill.controller.suggestions[tab]?.visible != true }
+          await E2EInput.press(.tab, in: w)
+          try await ctx.waitUntil("Tab into the street field opened its list", timeout: 5) {
+            autofill.controller.suggestions[tab]?.visible == true && autofill.controller.suggestions[tab]?.field == "address-line1"
+          }
+          await E2EInput.press(.escape, in: w)
+          try await ctx.waitUntil("closed", timeout: 5) { autofill.controller.suggestions[tab]?.visible != true }
+        }
+
         try await ctx.step("click the name field → the list → ↓ ⏎ pressed for real → filled") {
           _ = try await ctx.js(browser, "(window.__keys = [], document.addEventListener('keydown', function (e) { window.__keys.push(e.key); }, true), true)")
           try await clickInPage(ctx, browser, w, "document.getElementById('name')")

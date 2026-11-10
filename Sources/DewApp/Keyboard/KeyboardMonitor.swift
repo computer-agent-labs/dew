@@ -285,7 +285,8 @@ final class KeyboardMonitor {
   var listKeys: (@MainActor (NSEvent) -> Bool)?
 
   private func keyDown(_ event: NSEvent) -> NSEvent? {
-    if listKeys?(event) == true {
+    // Not while the command bar is up or a key waits on the page to open it: those keys are the bar's.
+    if awaitingPage == nil, pipeline.env.modals.modal?.isLazySearch != true, listKeys?(event) == true {
       noteHandled(event)
       return nil
     }

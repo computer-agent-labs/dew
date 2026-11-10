@@ -84,9 +84,17 @@ final class AutofillSystem {
   /// there takes ↑ ↓ ⏎ ⎋, as `handleKey`.
   func handleWindowKey(_ event: NSEvent) -> Bool {
     guard event.type == .keyDown, let responder = (event.window ?? NSApp.keyWindow)?.firstResponder as? NSView else { return false }
-    for (tabID, suggestion) in controller.suggestions where suggestion.visible {
-      guard let view = passwords?.browserForTab(tabID)?.view, responder === view || responder.isDescendant(of: view) else { continue }
+    func holds(_ tabID: UUID) -> Bool {
+      guard let view = passwords?.browserForTab(tabID)?.view else { return false }
+      return responder === view || responder.isDescendant(of: view)
+    }
+    for (tabID, suggestion) in controller.suggestions where suggestion.visible && holds(tabID) {
       return handleKey(event, tabID: tabID)
+    }
+    // No list there: a Tab still counts, for the field it moves to (here first: the engine may never see it).
+    if event.keyCode == 48, Self.isPersonEvent(event), let context = passwords?.context,
+       let tabID = [context.miniWindowTabID, context.primaryTabID, context.secondaryTabID].compactMap({ $0 }).first(where: holds) {
+      lastPersonTab[tabID] = Date()
     }
     return false
   }
