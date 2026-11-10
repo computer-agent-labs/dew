@@ -8,9 +8,8 @@ import SwiftUI
 /// don't have it. Placed over the page view's frame (`PaneContent`), so it can't reach Dew's own controls; takes no
 /// clicks; keeps off the agent's marker and a question's banner (`AgentPresence.keepClear`, in the card's space).
 ///
-/// Every part says it's the agent's: the session's colour in the marker's style (a dot and the label in a capsule like the
-/// marker, or a card with the colour along its top and the agent's name, like the question's banner). Text is plain, one line for a tag
-/// and up to four for a note (`AgentPointing.text`).
+/// Every part says it's the agent's: the session's colour on brackets round the box, and a dot in it beside the text on the
+/// agent's tinted glass. Text is plain, one line for a tag and up to four for a note (`AgentPointing.text`).
 struct AgentPointOverlay: View {
   let tab: BrowserTab
   /// The page view's top left in the card (`cardSpace`), where Dew's own things over the page are measured.
@@ -42,9 +41,14 @@ struct AgentPointLayer: View {
 
   var body: some View {
     let along = AgentPointOverlay.edgeSigns(entries, viewSize: size)
+    let boxes = entries.compactMap { entry -> (id: String, box: CGRect)? in
+      entry.item.rect.map { (entry.id, AgentPointingLayout.box(AgentCursorGeometry.viewRect($0, facts: entry.item.facts, viewWidth: size.width))) }
+    }
     ZStack(alignment: .topLeading) {
       ForEach(entries, id: \.id) { entry in
-        AgentPointingView(entry: entry.item, key: entry.key, id: entry.id, serial: entry.serial, viewSize: size, avoid: Array(clear.values),
+        // Off Dew's own things and the other boxes: a tag beside one box doesn't cover the next field along.
+        let others = boxes.filter { $0.id != entry.id }.map(\.box)
+        AgentPointingView(entry: entry.item, key: entry.key, id: entry.id, serial: entry.serial, viewSize: size, avoid: Array(clear.values) + others,
                           banner: clear["question"], edgeAlong: along[entry.id], tabID: tabID)
       }
     }
@@ -154,21 +158,21 @@ private struct AgentPointingView: View {
 
   @ViewBuilder private func drawing(_ box: CGRect) -> some View {
     let note = noteFrame(box)
-    let from = entry.fromQuestion ? banner.map { CGRect(x: $0.midX - 1, y: $0.maxY - 2, width: 2, height: 2) } : note
+    let from = entry.fromQuestion ? banner : note
     if let from, entry.style == .arrow || entry.fromQuestion, let arrow = AgentPointingLayout.arrow(from: from, to: box) {
-      AgentPointingArrow(arrow: arrow, colour: colour, outline: palette.background, draws: moves, serial: serial)
+      AgentPointingArrow(arrow: arrow, colour: colour, draws: moves, serial: serial, viewSize: viewSize)
     }
-    AgentPointingBox(box: box, colour: colour, breathes: moves, e2eName: "agent.point.box.\(tabID.uuidString).\(id)")
+    AgentPointingBox(box: box, colour: colour, e2eName: "agent.point.box.\(tabID.uuidString).\(id)")
     if entry.style == .box, let text = entry.text {
       let size = AgentPointingTag.size(text: text)
-      let frame = AgentPointingLayout.tag(size: size, box: box, view: viewSize, avoid: avoid)
+      let frame = AgentPointingLayout.tag(size: size, box: besides(box), view: viewSize, avoid: avoid)
       AgentPointingTag(text: text, colour: colour)
         .frame(width: frame.width, height: frame.height)
         .pointFrame("agent.point.tag.\(tabID.uuidString).\(id)")
         .position(x: frame.midX, y: frame.midY)
     }
     if let note, let text = entry.text {
-      AgentPointingNote(agent: entry.agent, text: text, colour: colour)
+      AgentPointingNote(text: text, colour: colour)
         .frame(width: note.width, height: note.height)
         .pointFrame("agent.point.note.\(tabID.uuidString).\(id)")
         .position(x: note.midX, y: note.midY)
@@ -177,12 +181,22 @@ private struct AgentPointingView: View {
 
   private func noteFrame(_ box: CGRect) -> CGRect? {
     guard entry.style != .box, let text = entry.text else { return nil }
-    let size = AgentPointingNote.size(agent: entry.agent, text: text)
+    let size = AgentPointingNote.size(text: text)
     if let at = entry.noteAt {
       let p = AgentCursorGeometry.viewPoint(at, facts: entry.facts, viewWidth: viewSize.width)
       return AgentPointingLayout.clamp(CGRect(origin: p, size: size), in: viewSize)
     }
-    return AgentPointingLayout.note(size: size, box: box, view: viewSize, avoid: avoid, far: entry.style == .arrow)
+    return AgentPointingLayout.note(size: size, box: besides(box), view: viewSize, avoid: avoid, far: entry.style == .arrow)
+  }
+
+  /// The box and what follows the element on its line (a heading's "[edit]"), which a tag or note beside it keeps clear
+  /// of; the arrow still goes to the box.
+  private func besides(_ box: CGRect) -> CGRect {
+    guard let rect = entry.rect, let end = entry.lineEnd, end > rect.maxX else { return box }
+    let rest = AgentCursorGeometry.viewRect(CGRect(x: rect.maxX, y: rect.minY, width: end - rect.maxX, height: rect.height),
+                                            facts: entry.facts, viewWidth: viewSize.width)
+    let right = rest.maxX + AgentPointingLayout.boxOutset
+    return right > box.maxX ? CGRect(x: box.minX, y: box.minY, width: right - box.minX, height: box.height) : box
   }
 
   private func edgeSpot(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat)) -> CGPoint {
@@ -197,42 +211,67 @@ private struct AgentPointingView: View {
   }
 }
 
-/// The box: a 2.5 pt line in the colour round the element, a faint fill, and a soft glow that breathes slowly (still,
-/// with animations off or Reduce Motion).
+/// The box: corner brackets round the element, like a viewfinder's (pick of six, 2026-11-07): a 2.5 pt line in
+/// the colour at each corner, round on the corner, a soft light of the colour behind them and a faint fill. Still: no
+/// breathing (a glow that pulses for ever was the loudest thing on the page).
 private struct AgentPointingBox: View {
   let box: CGRect
   let colour: Color
-  let breathes: Bool
   let e2eName: String
-  @State private var bright = false
-  @Environment(\.agentPointStill) private var still
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: min(8, box.height / 2), style: .continuous)
-    shape.fill(colour.opacity(0.06))
-      .overlay(shape.strokeBorder(colour, lineWidth: 2.5))
-      .background(shape.stroke(colour.opacity(bright || still ? 0.35 : 0.15), lineWidth: 8).blur(radius: 4))
+    let radius = min(8, box.height / 2)
+    AgentCornerBrackets(radius: radius)
+      .stroke(colour, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+      .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(colour.opacity(0.05)))
+      .shadow(color: colour.opacity(0.35), radius: 4)
       .frame(width: box.width, height: box.height)
       .pointFrame(e2eName)
       .position(x: box.midX, y: box.midY)
-      .onAppear {
-        guard breathes else { bright = true; return }
-        withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { bright = true }
-      }
   }
 }
 
-/// "● Your work email": the marker's capsule, on the box's corner. Without the agent's name: the marker and the glow
-/// name it, and two or three tags would each say it again (2026-11-05); a note card keeps it.
+/// An L at each corner of the rect, round on the corner. Each arm (with its curve) is a quarter of its side, at least
+/// the curve and 4 pt and at most the curve and 12 pt, and never over 32 % of the side: the gap between two arms stays
+/// over a third of the side, so on a small button the brackets don't nearly meet and read as a broken box.
+struct AgentCornerBrackets: Shape {
+  var radius: CGFloat
+  /// Half the line, so the stroke sits inside the rect.
+  var inset: CGFloat = 1.25
+
+  static func arm(side: CGFloat, radius: CGFloat) -> CGFloat {
+    min(max(side * 0.25, radius + 4), radius + 12, side * 0.32)
+  }
+
+  func path(in rect: CGRect) -> Path {
+    let box = rect.insetBy(dx: inset, dy: inset)
+    let r = min(radius, box.width / 4, box.height / 4)
+    let ax = Self.arm(side: box.width, radius: r), ay = Self.arm(side: box.height, radius: r)
+    let (x0, y0, x1, y1) = (box.minX, box.minY, box.maxX, box.maxY)
+    var p = Path()
+    func corner(_ from: CGPoint, _ start: CGPoint, _ tip: CGPoint, _ end: CGPoint, _ to: CGPoint) {
+      p.move(to: from); p.addLine(to: start)
+      p.addQuadCurve(to: end, control: tip); p.addLine(to: to)
+    }
+    corner(CGPoint(x: x0, y: y0 + ay), CGPoint(x: x0, y: y0 + r), CGPoint(x: x0, y: y0), CGPoint(x: x0 + r, y: y0), CGPoint(x: x0 + ax, y: y0))
+    corner(CGPoint(x: x1 - ax, y: y0), CGPoint(x: x1 - r, y: y0), CGPoint(x: x1, y: y0), CGPoint(x: x1, y: y0 + r), CGPoint(x: x1, y: y0 + ay))
+    corner(CGPoint(x: x1, y: y1 - ay), CGPoint(x: x1, y: y1 - r), CGPoint(x: x1, y: y1), CGPoint(x: x1 - r, y: y1), CGPoint(x: x1 - ax, y: y1))
+    corner(CGPoint(x: x0 + ax, y: y1), CGPoint(x: x0 + r, y: y1), CGPoint(x: x0, y: y1), CGPoint(x: x0, y: y1 - r), CGPoint(x: x0, y: y1 - ay))
+    return p
+  }
+}
+
+/// "● Your work email": a dot in the colour and the label on the agent's glass (`AgentPointGlass`), beside the box. Without
+/// the agent's name: the marker and the glow name it, and two or three tags would each say it again (2026-11-05).
 private struct AgentPointingTag: View {
   let text: String
   let colour: Color
-  @Environment(Palette.self) private var palette
 
-  static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+  static let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+  static let height: CGFloat = 24
 
   static func size(text: String) -> CGSize {
-    CGSize(width: ceil(AgentPointingText.width(text, font) + 7 + 7 + 20), height: 23)
+    CGSize(width: ceil(AgentPointingText.width(text, font) + 7 + 7 + 20), height: height)
   }
 
   var body: some View {
@@ -242,69 +281,87 @@ private struct AgentPointingTag: View {
     }
     .padding(.horizontal, 10)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    .background {
-      Capsule().fill(palette.background)
-        .overlay(Capsule().strokeBorder(colour.opacity(0.8), lineWidth: 1))
-        .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
-    }
+    .background { AgentPointGlass(colour: colour) }
   }
 }
 
-/// A note: a small card like the question's banner, the colour along its top, the agent's name, then the note.
+/// A note: a bigger tag, one line where it fits (up to four, `width` wide), so beside a heading it sits in the heading's
+/// row, not over the text under it (pick, 2026-11-09). No name line, like a tag.
 private struct AgentPointingNote: View {
-  let agent: String
   let text: String
   let colour: Color
-  @Environment(Palette.self) private var palette
 
-  static let width: CGFloat = 240
-  static let padding: CGFloat = 12
+  static let width: CGFloat = 320
+  static let padding: CGFloat = 10
   static let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-  static let agentFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
-  static func size(agent: String, text: String) -> CGSize {
-    let inner = width - padding * 2
-    let one = AgentPointingText.width(text, font)
-    let w = min(inner, max(one, AgentPointingText.width(agent, agentFont) + 14))
+  static func size(text: String) -> CGSize {
+    let inner = width - padding * 2 - 7 - 7
+    let w = min(inner, AgentPointingText.width(text, font))
     let h = AgentPointingText.height(text, font, width: w, lines: 4)
-    return CGSize(width: ceil(w + padding * 2), height: ceil(h + 3 + padding + 15 + 5 + padding))
+    return CGSize(width: ceil(w + 7 + 7 + padding * 2), height: ceil(max(h, 16) + 7 + 7))
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      HStack(spacing: 6) {
-        Circle().fill(colour).frame(width: 6, height: 6)
-        Text(verbatim: agent).font(Font(Self.agentFont)).foregroundStyle(.secondary).lineLimit(1)
-      }
-      .frame(height: 15)
+    HStack(alignment: .firstTextBaseline, spacing: 7) {
+      Circle().fill(colour).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
       Text(verbatim: text).font(Font(Self.font)).foregroundStyle(.primary).lineLimit(4)
         .fixedSize(horizontal: false, vertical: true)
     }
     .padding(.horizontal, Self.padding)
-    .padding(.top, Self.padding + 3)
-    .padding(.bottom, Self.padding)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background {
-      let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-      shape.fill(palette.background)
-        .overlay(alignment: .top) { Rectangle().fill(colour).frame(height: 3) }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(colour.opacity(0.5), lineWidth: 1))
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-    }
+    .padding(.vertical, 7)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    .background { AgentPointGlass(colour: colour) }
   }
 }
 
-/// The arrow: a bowed line in the colour with an outline so it reads on any page, and a head at the box. It draws itself
-/// in from the note (shows whole, with animations off or Reduce Motion).
+/// What a tag, a note or a question's banner sits on: the frame's glass, tinted with the agent's colour as much as a
+/// selected page row is with its section's (25%), so it reads as the agent's and not any pop-up, with the page rows'
+/// emboss (a thin light inside its top and right, a soft shadow down and right) and their corner
+/// (`Metrics.tabRowCornerRadius`, 10). Solid in a still drawing (a page's screenshot: `ImageRenderer` draws no glass)
+/// and before macOS 26.
+struct AgentPointGlass: View {
+  let colour: Color
+  @Environment(Palette.self) private var palette
+  @Environment(\.agentPointStill) private var still
+
+  /// A selected page row's tint (`TabRowView.tabColor`).
+  static let tint = 0.25
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+    ZStack {
+      if LiquidGlass.isAvailable && !still {
+        FrameGlass(fill: palette.background, shape: shape)
+      } else {
+        shape.fill(palette.background)
+      }
+      shape.fill(colour.opacity(Self.tint))
+    }
+    .embossed(cornerRadius: Metrics.tabRowCornerRadius)
+  }
+}
+
+/// The arrow (pick "Marker", 2026-11-09): a 4 pt felt-tip line in the colour with an open head, a swoosh that
+/// leaves its note square and lands square on the box's edge, straight for its last `AgentPointingLayout.arrowNeck` so
+/// the head sits on the line (`AgentPointingLayout.arrow`). Line and head are one layer of ink, so where they meet is no
+/// darker. From a question's banner far off, only its end shows, fading in. No outline: a soft shadow is enough on any
+/// page and it doesn't wipe out the letters under it. It draws itself in from the note (shows whole, with animations off
+/// or Reduce Motion).
 private struct AgentPointingArrow: View {
   let arrow: AgentPointingLayout.Arrow
   let colour: Color
-  let outline: Color
   let draws: Bool
   let serial: Int
+  let viewSize: CGSize
   @State private var drawn: CGFloat = 0
   @Environment(\.agentPointStill) private var still
+  @Environment(\.colorScheme) private var colorScheme
+
+  static let width: CGFloat = 4
+  static let headLength: CGFloat = 11
+  /// Each side of the head off the line, radians.
+  static let spread: CGFloat = 0.5
 
   var body: some View {
     let line = Path { p in
@@ -312,21 +369,26 @@ private struct AgentPointingArrow: View {
       p.addCurve(to: arrow.neck, control1: arrow.control1, control2: arrow.control2)
       p.addLine(to: arrow.end)
     }
+    let (end, angle, length) = (arrow.end, arrow.angle, Self.headLength)
     let head = Path { p in
-      let length: CGFloat = 11, spread: CGFloat = 0.45
-      p.move(to: arrow.end)
-      p.addLine(to: CGPoint(x: arrow.end.x - length * cos(arrow.angle - spread), y: arrow.end.y - length * sin(arrow.angle - spread)))
-      p.addLine(to: CGPoint(x: arrow.end.x - length * cos(arrow.angle + spread), y: arrow.end.y - length * sin(arrow.angle + spread)))
-      p.closeSubpath()
+      p.move(to: CGPoint(x: end.x - length * cos(angle - Self.spread), y: end.y - length * sin(angle - Self.spread)))
+      p.addLine(to: end)
+      p.addLine(to: CGPoint(x: end.x - length * cos(angle + Self.spread), y: end.y - length * sin(angle + Self.spread)))
     }
+    let size = CGSize(width: max(1, viewSize.width), height: max(1, viewSize.height))
+    let ink = LinearGradient(stops: [.init(color: colour.opacity(arrow.fades ? 0 : 1), location: 0),
+                                     .init(color: colour, location: arrow.fades ? 0.35 : 0), .init(color: colour, location: 1)],
+                             startPoint: UnitPoint(x: arrow.start.x / size.width, y: arrow.start.y / size.height),
+                             endPoint: UnitPoint(x: end.x / size.width, y: end.y / size.height))
+    let style = StrokeStyle(lineWidth: Self.width, lineCap: .round, lineJoin: .round)
     let amount = still ? 1 : drawn
     ZStack {
-      line.trim(from: 0, to: amount).stroke(outline, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-      line.trim(from: 0, to: amount).stroke(colour, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-      head.stroke(outline, style: StrokeStyle(lineWidth: 3.5, lineJoin: .round)).opacity(amount >= 1 ? 1 : 0)
-      head.fill(colour).opacity(amount >= 1 ? 1 : 0)
+      line.trim(from: 0, to: amount).stroke(ink, style: style)
+      head.stroke(colour, style: style).opacity(amount >= 1 ? 1 : 0)
     }
-    .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+    .compositingGroup()
+    .opacity(0.9)
+    .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.16), radius: 1.5, y: 0.5)
     .task(id: serial) {
       guard draws else { drawn = 1; return }
       drawn = 0
@@ -335,36 +397,46 @@ private struct AgentPointingArrow: View {
   }
 }
 
-/// Where a box scrolled out of view is: a capsule at that edge with an arrow toward it.
+/// Where a box scrolled out of view is: the label at that edge on the agent's glass, with a small copy of the pointer's
+/// dart turned toward it (pick, 2026-11-10).
 private struct AgentPointingEdgeSign: View {
   let edge: AgentPointingLayout.Edge
   let text: String
   let colour: Color
 
-  private var symbol: String {
+  static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+  static let height: CGFloat = 22
+  /// The dart's room.
+  static let mark: CGFloat = 12
+
+  /// Its width: the dart, the text, and the padding.
+  static func width(_ text: String) -> CGFloat { AgentPointingText.width(text, font) + mark + 5 + 18 }
+
+  /// The dart points up and to the left: turned to the edge.
+  private var angle: Double {
     switch edge {
-    case .top: return "arrow.up"
-    case .bottom: return "arrow.down"
-    case .left: return "arrow.left"
-    case .right: return "arrow.right"
+    case .top: return 45
+    case .right: return 135
+    case .bottom: return 225
+    case .left: return -45
     }
   }
 
-  static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-  static let height: CGFloat = 22
-
-  /// Its width: the arrow, the text, and the padding.
-  static func width(_ text: String) -> CGFloat { AgentPointingText.width(text, font) + 10 + 5 + 18 }
-
   var body: some View {
     HStack(spacing: 5) {
-      Image(systemName: symbol).font(.system(size: 10, weight: .bold)).frame(width: 10)
-      Text(verbatim: text).font(Font(Self.font)).lineLimit(1)
+      ZStack {
+        AgentDartShape().fill(colour)
+        AgentDartShape().stroke(Color.white, style: StrokeStyle(lineWidth: AgentDartShape.edge, lineCap: .round, lineJoin: .round))
+      }
+      .frame(width: AgentDartShape.size.width, height: AgentDartShape.size.height)
+      .rotationEffect(.degrees(angle))
+      .scaleEffect(0.62)
+      .frame(width: Self.mark, height: Self.mark)
+      Text(verbatim: text).font(Font(Self.font)).lineLimit(1).foregroundStyle(.primary)
     }
-    .foregroundStyle(.white)
     .padding(.horizontal, 9)
-    .padding(.vertical, 4)
-    .background(Capsule().fill(colour).shadow(color: .black.opacity(0.2), radius: 4, y: 1))
+    .frame(height: Self.height)
+    .background { AgentPointGlass(colour: colour) }
     .fixedSize()
   }
 }

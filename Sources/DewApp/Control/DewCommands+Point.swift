@@ -123,11 +123,18 @@ extension DewCommands {
     item.visualScale = number("vs") ?? 1
     item.visualOffset = CGPoint(x: number("vx") ?? 0, y: number("vy") ?? 0)
     item.rect = rect((answer["rects"] as? [String: Any])?[id])
+    item.lineEnd = lineEnd((answer["rects"] as? [String: Any])?[id])
   }
 
   static func rect(_ value: Any?) -> CGRect? {
-    guard let r = value as? [NSNumber], r.count == 4 else { return nil }
+    guard let r = value as? [NSNumber], r.count == 4 || r.count == 5 else { return nil }
     return CGRect(x: r[0].doubleValue, y: r[1].doubleValue, width: r[2].doubleValue, height: r[3].doubleValue)
+  }
+
+  /// Where what follows the element on its line ends (a fifth number), in the same CSS pixels.
+  static func lineEnd(_ value: Any?) -> Double? {
+    guard let r = value as? [NSNumber], r.count == 5 else { return nil }
+    return r[4].doubleValue
   }
 
   typealias PointingEntry = AgentPresence.PointingBook.Entry
@@ -227,7 +234,27 @@ extension DewCommands {
         if (!shown || r.width < 1 || r.height < 1) return null;
         const o = offset(el);
         if (!o) return null;
-        return [r.left + o.x, r.top + o.y, r.width, r.height];
+        const end = lineEnd(el, r);
+        return end ? [r.left + o.x, r.top + o.y, r.width, r.height, end + o.x] : [r.left + o.x, r.top + o.y, r.width, r.height];
+      };
+      // Where what follows a heading on its line ends (Wikipedia's "[edit]"), when something does: a note or tag beside
+      // it goes past that. Headings only; the pieces after it in its parent, each at most 48 px after the last, while
+      // they stay on its line, 400 px at most.
+      const lineEnd = (el, r) => {
+        const heading = 'h1, h2, h3, h4, h5, h6, [role=heading]';
+        if (!el.matches(heading) && !(el.parentElement && el.parentElement.matches(heading))) return null;
+        const range = el.ownerDocument.createRange();
+        let end = r.right;
+        // Each piece's own boxes (one that wraps has one per line): the ones on the heading's line count.
+        walk: for (let node = el.nextSibling; node; node = node.nextSibling) {
+          range.selectNode(node);
+          for (const q of range.getClientRects()) {
+            if (q.width < 1) continue;
+            if (q.bottom <= r.top + 1 || q.top >= r.bottom - 1 || q.left - end >= 48) break walk;
+            end = Math.max(end, Math.min(q.right, r.right + 400));
+          }
+        }
+        return end > r.right + 1 ? end : null;
       };
       const measure = () => {
         const vv = self.visualViewport, rects = {};
@@ -345,8 +372,10 @@ final class AgentPointWatch {
     // The page's watcher still has some Dew took down (time, clear): it drops them.
     let gone = Set(rects.keys).subtracting(ids)
     if !gone.isEmpty, let browser { Self.drop(gone, on: page, browser: browser) }
-    presence.pointingsMoved(on: page, rects: rects.filter { ids.contains($0.key) }.mapValues(DewCommands.rect), innerWidth: width,
-                            visualScale: number("vs") ?? 1, visualOffset: CGPoint(x: number("vx") ?? 0, y: number("vy") ?? 0))
+    let mine = rects.filter { ids.contains($0.key) }
+    presence.pointingsMoved(on: page, rects: mine.mapValues(DewCommands.rect), lineEnds: mine.mapValues(DewCommands.lineEnd),
+                            innerWidth: width, visualScale: number("vs") ?? 1,
+                            visualOffset: CGPoint(x: number("vx") ?? 0, y: number("vy") ?? 0))
   }
 
   /// Tells the page's watcher to drop these.

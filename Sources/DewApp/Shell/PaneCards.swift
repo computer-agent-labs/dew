@@ -811,7 +811,7 @@ struct PaneContent: View {
         .offset(x: contentFrame.minX, y: contentFrame.minY)
       // An agent acting on the page, or asking the person something on it (`dew`):
       // its label where the card's edge has no room, and its question. (Its glow is over the top bar: `AgentEdgeGlows`.)
-      AgentPageOverlay(tab: tab, topInset: topInset, labelOnEdge: agentLabelOnEdge)
+      AgentPageOverlay(tab: tab, topInset: topInset, labelOnEdge: agentLabelOnEdge, contentFrame: contentFrame)
       if app.preferences.showLinksOnHover, let link = tab.liveState.hoveredLinkURL {
         PageLinkPreview(link: link, page: tab.url, isPrivate: app.runtime.isPrivate(tab))
           .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))

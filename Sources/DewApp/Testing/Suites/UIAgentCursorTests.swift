@@ -75,7 +75,11 @@ extension UISuites {
       let withImage = try ctx.unwrap(Self.loadImage(withPath), "the one with the pointer")
       let box = try ctx.unwrap(presence.pointed[tabID]?.target, "where the box is")
       let scale = Double(plainImage.width) / view.bounds.width
-      let edge = CGPoint(x: (box.minX - 2) * scale, y: (box.midY) * scale)  // on the box's line, left of the button
+      // On the top-left bracket's top arm, above the button.
+      let frame = AgentCursorBox.frame(box), drawn = frame.insetBy(dx: 1.25, dy: 1.25)
+      let curve = min(AgentCursorBox.radius(frame), drawn.width / 4, drawn.height / 4)
+      let along = (curve + AgentCornerBrackets.arm(side: drawn.width, radius: curve)) / 2
+      let edge = CGPoint(x: (drawn.minX + along) * scale, y: drawn.minY * scale)
       let far = CGPoint(x: Double(plainImage.width) - 20, y: Double(plainImage.height) - 20)
       ctx.expect(Self.pixel(plainImage, at: edge) != Self.pixel(withImage, at: edge), "the box is drawn in with --cursor",
                  "\(String(describing: Self.pixel(plainImage, at: edge))) vs \(String(describing: Self.pixel(withImage, at: edge)))")

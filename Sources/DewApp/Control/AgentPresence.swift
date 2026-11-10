@@ -113,6 +113,9 @@ final class AgentPresence {
   /// Where Dew's own things over each page are (its marker, a question's banner): what an agent draws
   /// keeps off them (`AgentPointOverlay`). In the card's space (`AgentPointOverlay.cardSpace`).
   var keepClear: [UUID: [String: CGRect]] = [:]
+  /// Which view last reported each of them: one going away clears only its own, not the one that took its place (a
+  /// question's banner replaced by the next question's appears before the old one goes).
+  @ObservationIgnored var keepClearOwners: [UUID: [String: UUID]] = [:]
 
   /// Whether a page is still open (not closed, not waiting in undo): set by `DewCommands`.
   @ObservationIgnored var pageIsOpen: (@MainActor (UUID) -> Bool)?

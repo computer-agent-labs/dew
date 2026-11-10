@@ -14,8 +14,18 @@ struct AgentPageOverlay: View {
   var topInset: CGFloat = 0
   /// The label is on the card's edge (`AgentEdgeLabels`): only the glow here.
   var labelOnEdge = false
+  /// The page view's frame here, for a question's banner placed by what it points out.
+  var contentFrame: CGRect = .zero
   @Environment(Palette.self) private var palette
+  @State private var bannerSize: CGSize = .zero
+  /// What the person typed, by question: kept when the banner moves between its two places (by the marked spot, or at
+  /// the page's top when that spot is out of view), which makes a new banner.
+  @State private var replies: [UUID: String] = [:]
   private var presence: AgentPresence { AgentPresence.shared }
+
+  private func reply(_ id: UUID) -> Binding<String> {
+    Binding(get: { replies[id] ?? "" }, set: { replies[id] = $0 })
+  }
 
   var body: some View {
     let mark = presence.marks[tab.id]
@@ -36,17 +46,30 @@ struct AgentPageOverlay: View {
       .padding(.horizontal, 10)
       .frame(maxWidth: .infinity, alignment: .leading)
       if let question, notice == nil {
-        AgentQuestionBanner(question: question, pointsOut: presence.pointedQuestions.contains(question.id))
-          .id(question.id)
-          .keepsAgentDrawingClear(tab.id, "question")
-          .padding(.top, topInset + 12)
-          .padding(.horizontal, 16)
-          .transition(.opacity.combined(with: .move(edge: .top)))
+        if let place = AgentQuestionPlace.frame(question, tab: tab.id, banner: bannerSize, contentFrame: contentFrame) {
+          // By the place it marks, off a corner, with the arrow to it.
+          AgentQuestionBanner(question: question, reply: reply(question.id), pointsOut: true, width: AgentQuestionPlace.width)
+            .id(question.id)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { bannerSize = $0 }
+            .keepsAgentDrawingClear(tab.id, "question")
+            .position(x: place.midX, y: place.midY)
+            .transition(.opacity)
+        } else {
+          AgentQuestionBanner(question: question, reply: reply(question.id), pointsOut: presence.pointedQuestions.contains(question.id))
+            .id(question.id)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { bannerSize = $0 }
+            .keepsAgentDrawingClear(tab.id, "question")
+            .padding(.top, topInset + 12)
+            .padding(.horizontal, 16)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .animationWrapper(.easeOut(duration: 0.2), value: mark != nil)
     .animationWrapper(.easeOut(duration: 0.2), value: question?.id)
+    // Answered: what was typed for it goes.
+    .onChange(of: question?.id) { _, id in replies = replies.filter { $0.key == id } }
   }
 }
 
@@ -83,8 +106,8 @@ struct AgentEdgeGlows: View {
   }
 }
 
-/// The glow along a card's edge: a crisp 2 pt line in the colour with a soft light inside it, breathing slowly so it
-/// reads as "something is happening" without pulling the eye.
+/// The glow along a card's edge: a soft light inside it in the colour, no line (the soft light,
+/// a bit stronger), breathing slowly so it reads as "something is happening" without pulling the eye.
 private struct AgentEdgeGlow: View {
   let colour: Color
   let cornerRadius: CGFloat
@@ -94,16 +117,14 @@ private struct AgentEdgeGlow: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-    ZStack {
-      shape.strokeBorder(colour.opacity(breathing ? 0.35 : 0.55), lineWidth: 10).blur(radius: 10)
-      shape.strokeBorder(colour.opacity(0.9), lineWidth: 2)
-    }
-    .clipShape(shape)
-    .allowsHitTesting(false)
-    .onAppear {
-      guard policy.enabled, !reduceMotion else { return }
-      withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { breathing = true }
-    }
+    shape.strokeBorder(colour.opacity(breathing ? 0.36 : 0.54), lineWidth: 18)
+      .blur(radius: 14.5)
+      .clipShape(shape)
+      .allowsHitTesting(false)
+      .onAppear {
+        guard policy.enabled, !reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { breathing = true }
+      }
   }
 }
 
@@ -203,7 +224,6 @@ struct AgentMarkerLabel: View {
   var showsName = true
   var showsPaused = true
   var dense = false
-  @Environment(Palette.self) private var palette
 
   private var paused: Bool { AgentPresence.shared.pauses[tab.id] != nil }
 
@@ -223,6 +243,15 @@ struct AgentMarkerLabel: View {
           .fixedSize()
           .allowsHitTesting(false)
       }
+      // Paused says what the agent is, so it sits with its name.
+      if paused, showsPaused {
+        Text("Paused")
+          .font(.system(size: dense ? 11 : 11.5, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .fixedSize()
+          .allowsHitTesting(false)
+          .accessibilityIdentifier("agent.marker.paused")
+      }
       divider
       Button { AgentPresence.shared.stop(mark.key) } label: {
         Text("Stop")
@@ -235,16 +264,8 @@ struct AgentMarkerLabel: View {
       .help("Stop \(mark.label): its next commands are refused until you resume it")
       .accessibilityIdentifier("agent.marker.stop")
       .e2eFrame("agent.marker.stop.\(tab.id.uuidString)")
-      if paused { divider }
-      if paused, showsPaused {
-        Text("Paused")
-          .font(.system(size: dense ? 11 : 11.5, weight: .semibold))
-          .foregroundStyle(.secondary)
-          .fixedSize()
-          .allowsHitTesting(false)
-          .accessibilityIdentifier("agent.marker.paused")
-      }
       if paused {
+        divider
         Button { AgentPresence.shared.resumePage(tab.id) } label: {
           Text("Resume agent")
             .font(.system(size: dense ? 11 : 11.5, weight: .semibold))
@@ -264,9 +285,8 @@ struct AgentMarkerLabel: View {
     .frame(height: dense ? AgentEdgeLabel.height : nil)
     .fixedSize()
     .background {
-      Capsule().fill(palette.background)
-        .overlay(Capsule().strokeBorder(colour.opacity(0.7), lineWidth: 1))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+      // The agent's tinted glass, as every agent part (pick, 2026-11-10).
+      AgentPointGlass(colour: colour)
         .allowsHitTesting(false)  // only Stop and Resume agent take clicks: the rest lets them through to what's under it
     }
     .accessibilityIdentifier("agent.marker")
@@ -278,22 +298,36 @@ struct AgentMarkerLabel: View {
   }
 }
 
-/// The question, asked as Dew asks (`AgentAskCard`, as Dew Agent's card in its panel): who needs the person, the message, a
-/// reply field if asked for, and Done / Skip (Skip alone for a page's permission question, which has its own buttons).
-/// Skip answers the agent as "Can't" (`dew ask-human`'s exit 11).
+/// The question on the page, on the agent's glass (picks, 2026-11-09/11; Dew Agent's chat keeps `AgentAskCard`): who
+/// needs the person, the message, a reply field if asked for, and Skip / Done (Skip alone for a page's permission
+/// question, which has its own buttons), with ↩ and esc and VoiceOver as Dew's cards. Skip answers the agent as "Can't"
+/// (`dew ask-human`'s exit 11).
 struct AgentQuestionBanner: View {
   let question: AgentPresence.Question
+  /// Questions VoiceOver has read out: once each, though the banner is made again when it moves.
+  @MainActor static var announced = Set<UUID>()
+  /// The text's width as laid out.
+  @State private var textWidth: CGFloat = 0
+  /// The reply field's text (`AgentPageOverlay` keeps it).
+  @Binding var reply: String
   /// It was asked with `--point`: the place is marked on the page (drawn, not something VoiceOver reads).
   var pointsOut = false
-  @State private var reply = ""
+  /// Placed by the place it marks (`AgentQuestionPlace`): its width.
+  var width: CGFloat?
   @Environment(Palette.self) private var palette
 
   /// The agent's colour; Dew Agent's own (its question is Dew Agent's, as its panel card is).
   private var colour: Color { AgentPresence.colour(of: question.key, question.colour, else: palette.accent) }
+  /// Done's label on its colour (`AgentBannerButtonStyle.ink`); white on Dew Agent's.
+  private var ink: Color {
+    if question.key == .agent(DewCaller.processKey(.dewAgent)) { return .white }
+    return question.colour.map(AgentBannerButtonStyle.ink) ?? palette.background
+  }
 
+  /// What its keys and buttons do: Done (not for a page's permission question, which has its own Allow:
+  /// `dew dialog ask`) and Skip, which answers the agent as "Can't".
   private var buttons: [ContentModalButton] {
     var buttons: [ContentModalButton] = []
-    // A page's permission question has its own Allow (`dew dialog ask`).
     if !question.forPrompt {
       buttons.append(ContentModalButton(title: "Done", role: .mainAction, testID: "agent.question.done") {
         answer(.done(question.allowsReply ? reply : nil))
@@ -306,12 +340,102 @@ struct AgentQuestionBanner: View {
   }
 
   var body: some View {
-    AgentAskCard(title: "\(question.label) needs you", text: question.message, colour: colour, reply: question.allowsReply ? $reply : nil,
-                 announcement: "\(question.label) needs you: \(question.message)", buttons: buttons)
-      .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
-      .accessibilityIdentifier("agent.question")
-      .accessibilityHint(pointsOut ? "\(question.label) marked the place on the page" : "")
-      .e2eFrame("agent.question")
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 7) {
+        Image(systemName: "hand.raised.fill")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(colour)
+        Text("\(question.label) needs you")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+      message
+      if question.allowsReply {
+        TextField("Reply (optional)", text: $reply)
+          .textFieldStyle(.roundedBorder)
+          .onSubmit { press(.mainAction) }
+          .onExitCommand { press(.cancelAction) }
+          .accessibilityIdentifier("agent.question.reply")
+          .e2eFrame("agent.question.reply")
+      }
+      HStack(spacing: 8) {
+        Spacer(minLength: 0)
+        // Skip first, Done at the end, as on Dew's cards.
+        ForEach(orderedButtons) { button in
+          bannerButton(button)
+        }
+      }
+    }
+    // Its text's width as laid out (a narrow pane's banner is narrower than 440 pt): the message is measured at it.
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
+    .padding(16)
+    .frame(width: width, alignment: .leading)
+    .frame(maxWidth: 440, alignment: .leading)
+    .fixedSize(horizontal: width != nil, vertical: width != nil)
+    // The agent's glass, like its tags and notes (the white card with a colour bar looked too much
+    // like Chrome's; 2026-11-11: this over the shared white card, keeping its keys, "Skip" and VoiceOver).
+    .background { AgentPointGlass(colour: colour) }
+    // ↩ is Done and esc Skip, as on Dew's cards, unless the person is typing in the page or a field.
+    .background(ContentKeyMonitor(handler: key))
+    .onAppear {
+      guard Self.announced.insert(question.id).inserted else { return }
+      AgentAskCard.announce("\(question.label) needs you: \(question.message)")
+    }
+    .accessibilityIdentifier("agent.question")
+    .accessibilityHint(pointsOut ? "\(question.label) marked the place on the page" : "")
+    .e2eFrame("agent.question")
+  }
+
+  /// The tallest the message gets before it scrolls, so the reply field and buttons stay on the page.
+  static let messageMaxHeight: CGFloat = 240
+
+  /// The whole message; a long one scrolls in the banner.
+  @ViewBuilder private var message: some View {
+    let text = Text(question.message)
+      .font(.system(size: 15, weight: .semibold))
+      .foregroundStyle(.primary)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    let height = AgentPointingText.height(question.message, font, width: textWidth > 0 ? textWidth : (width ?? 440) - 32,
+                                          lines: 1000)
+    if height > Self.messageMaxHeight {
+      ScrollView(.vertical) { text }
+        .frame(height: Self.messageMaxHeight)
+        .e2eFrame("agent.question.message")
+    } else {
+      text.e2eFrame("agent.question.message")
+    }
+  }
+
+  private var orderedButtons: [ContentModalButton] {
+    buttons.filter { $0.role != .mainAction } + buttons.filter { $0.role == .mainAction }
+  }
+
+  private func bannerButton(_ button: ContentModalButton) -> some View {
+    let main = button.role == .mainAction
+    let id = button.testID ?? ""
+    return Button(button.title) { button.action() }
+      .buttonStyle(AgentBannerButtonStyle(main: main, colour: colour, ink: ink))
+      .dewPointerStyle(.link)
+      .help(main ? "Done (↩)" : "Skip (esc)")
+      .accessibilityIdentifier(id)
+      .e2eFrame(id)
+  }
+
+  /// ↩ and esc, unless the person is typing in the page or a field.
+  private func key(_ event: NSEvent) -> Bool {
+    guard let window = event.window, !AgentAskCard.personIsTyping(in: window) else { return false }
+    for button in buttons where !button.triggerShortcuts.isEmpty && event.matches(keyCapTokens: button.triggerShortcuts) {
+      button.action()
+      return true
+    }
+    return false
+  }
+
+  private func press(_ role: ActionButtonStyle.Role) {
+    buttons.first { $0.role == role }?.action()
   }
 
   private func answer(_ answer: AgentPresence.Answer) {
@@ -331,9 +455,98 @@ extension AgentPresence {
 extension View {
   /// Dew's own thing over a page, which what agents draw there keeps off (`AgentPresence.keepClear`, `AgentPointOverlay`).
   func keepsAgentDrawingClear(_ tabID: UUID, _ name: String) -> some View {
-    onGeometryChange(for: CGRect.self) { $0.frame(in: .named(AgentPointOverlay.cardSpace)) } action: { frame in
-      AgentPresence.shared.keepClear[tabID, default: [:]][name] = frame
-    }
-    .onDisappear { AgentPresence.shared.keepClear[tabID]?[name] = nil }
+    modifier(KeepsAgentDrawingClear(tabID: tabID, name: name))
+  }
+}
+
+private struct KeepsAgentDrawingClear: ViewModifier {
+  let tabID: UUID
+  let name: String
+  @State private var token = UUID()
+
+  func body(content: Content) -> some View {
+    content
+      .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(AgentPointOverlay.cardSpace)) } action: { frame in
+        let presence = AgentPresence.shared
+        presence.keepClear[tabID, default: [:]][name] = frame
+        presence.keepClearOwners[tabID, default: [:]][name] = token
+      }
+      .onDisappear {
+        let presence = AgentPresence.shared
+        guard presence.keepClearOwners[tabID]?[name] == token else { return }
+        presence.keepClear[tabID]?[name] = nil
+        presence.keepClearOwners[tabID]?[name] = nil
+      }
+  }
+}
+
+/// Where a question's banner goes when it marks a place on the page (`ask-human --point`; pick, 2026-11-09): off
+/// a corner of the box like an arrow's note (`AgentPointingLayout.note`, `far`), `width` wide, so the question and the
+/// place are one look apart, the arrow between (`AgentPointOverlay`). `nil` (the page's top) while it marks nothing, its
+/// size isn't known yet, or the place is out of view.
+@MainActor
+enum AgentQuestionPlace {
+  static let width: CGFloat = 320
+
+  static func frame(_ question: AgentPresence.Question, tab: UUID, banner: CGSize, contentFrame: CGRect) -> CGRect? {
+    guard banner.width > 0, contentFrame.width > 0,
+          let entry = AgentPresence.shared.pointings(on: tab).first(where: { $0.item.fromQuestion && !$0.item.pending }),
+          let rect = entry.item.rect else { return nil }
+    let view = contentFrame.size
+    let box = AgentPointingLayout.box(AgentCursorGeometry.viewRect(rect, facts: entry.item.facts, viewWidth: view.width))
+    guard AgentPointingLayout.offView(box, view: view) == nil else { return nil }
+    let size = CGSize(width: width, height: banner.height)
+    return AgentPointingLayout.note(size: size, box: box, view: view, far: true)
+      .offsetBy(dx: contentFrame.minX, dy: contentFrame.minY)
+  }
+}
+
+/// The banner's buttons (pick of four, 2026-11-09): compact like the update card's, 28 pt tall with 7 pt corners;
+/// Done solid in the agent's colour, so it's plainly the thing to press on the agent's glass (the app's orange fought
+/// the tint); Can't a quiet chip whose label stays readable (the cancel style's looked switched off on the glass).
+struct AgentBannerButtonStyle: ButtonStyle {
+  let main: Bool
+  let colour: Color
+  /// Done's label.
+  let ink: Color
+
+  func makeBody(configuration: Configuration) -> some View {
+    AgentBannerButton(configuration: configuration, main: main, colour: colour, ink: ink)
+  }
+
+  /// White on a deep colour (blue, purple, red: 3.6–4 : 1, bold), near-black on a light one (green, orange, yellow, where
+  /// white is 1.6–2.4 : 1). The label changes, never the agent's colour.
+  static func ink(_ colour: AgentColour) -> Color {
+    func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    let (r, g, b) = colour.rgb
+    let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    return 1.05 / (luminance + 0.05) >= 3 ? .white : Color.black.opacity(0.85)
+  }
+}
+
+private struct AgentBannerButton: View {
+  let configuration: ButtonStyleConfiguration
+  let main: Bool
+  let colour: Color
+  let ink: Color
+  @State private var hovering = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    configuration.label
+      .font(.system(size: 13, weight: .semibold))
+      .foregroundStyle(main ? ink : Color.primary.opacity(0.8))
+      .padding(.horizontal, 13)
+      .frame(height: 28)
+      .background {
+        if main {
+          shape.fill(colour.opacity(hovering ? 1 : 0.92))
+        } else {
+          shape.fill(Color.primary.opacity(hovering ? 0.12 : 0.08))
+        }
+      }
+      .contentShape(shape)
+      .scaleEffect(configuration.isPressed ? 0.97 : 1)
+      .onHover { hovering = $0 }
   }
 }

@@ -15,6 +15,8 @@ extension AgentPresence {
     var colour: AgentColour?
     /// The element's (or area's) box in the top document's CSS pixels; nil while it isn't on the page (removed, hidden).
     var rect: CGRect?
+    /// Where what follows the element on its line ends (a heading's "[edit]"), CSS pixels like `rect`; nil when nothing does.
+    var lineEnd: Double?
     /// The page's viewport then (`AgentCursorGeometry.PageFacts` without a rect).
     var innerWidth: Double
     var visualScale: Double = 1
@@ -51,11 +53,13 @@ extension AgentPresence {
   }
 
   /// The page moved them (scrolled, zoomed, laid out again): their boxes now, by id.
-  func pointingsMoved(on tabID: UUID, rects: [String: CGRect?], innerWidth: Double, visualScale: Double, visualOffset: CGPoint) {
+  func pointingsMoved(on tabID: UUID, rects: [String: CGRect?], lineEnds: [String: Double?] = [:], innerWidth: Double,
+                      visualScale: Double, visualOffset: CGPoint) {
     changePointings { book in
       for (id, rect) in rects {
         book.update(id, on: tabID) {
-          $0.rect = rect; $0.innerWidth = innerWidth; $0.visualScale = visualScale; $0.visualOffset = visualOffset
+          $0.rect = rect; $0.lineEnd = lineEnds[id] ?? nil
+          $0.innerWidth = innerWidth; $0.visualScale = visualScale; $0.visualOffset = visualOffset
         }
       }
     }

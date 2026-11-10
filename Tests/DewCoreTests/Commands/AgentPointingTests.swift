@@ -137,20 +137,24 @@ final class AgentPointingTests: XCTestCase {
 
   let view = CGSize(width: 1000, height: 700)
 
-  func testTagSitsAboveTheBoxElseBelowAndInView() {
+  func testTagSitsBesideTheBoxElseAboveElseBelowAndInView() {
     let size = CGSize(width: 160, height: 23)
     let box = CGRect(x: 100, y: 200, width: 300, height: 40)
-    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: box, view: view), CGRect(x: 240, y: 173, width: 160, height: 23),
-                   "above its top right")
-    // No room above: below.
-    let top = CGRect(x: 100, y: 5, width: 300, height: 40)
-    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: top, view: view).minY, 49)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: box, view: view), CGRect(x: 408, y: 208.5, width: 160, height: 23),
+                   "beside it on the right, level with it")
+    // No room on the right: above its top right.
+    let right = CGRect(x: 700, y: 200, width: 280, height: 40)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: right, view: view), CGRect(x: 820, y: 173, width: 160, height: 23))
+    // No room on the right or above: below.
+    let corner = CGRect(x: 700, y: 5, width: 280, height: 40)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: corner, view: view).minY, 49)
     // Off the marker.
-    let marker = CGRect(x: 300, y: 160, width: 200, height: 30)
-    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: box, view: view, avoid: [marker]).minY, 244)
-    // A small box at the left edge: pulled in.
+    let marker = CGRect(x: 800, y: 160, width: 200, height: 30)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: right, view: view, avoid: [marker]).minY, 244)
+    // Something beside a small box at the left edge, and nowhere else free: pulled in.
     let left = CGRect(x: 2, y: 200, width: 40, height: 40)
-    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: left, view: view).minX, AgentPointingLayout.margin)
+    let next = CGRect(x: 40, y: 150, width: 200, height: 130)
+    XCTAssertEqual(AgentPointingLayout.tag(size: size, box: left, view: view, avoid: [next]).minX, AgentPointingLayout.margin)
   }
 
   func testNoteGoesBesideTheBox() {
@@ -195,6 +199,21 @@ final class AgentPointingTests: XCTestCase {
     XCTAssertEqual(arrow.control1.y, arrow.start.y, accuracy: 0.01, "leaving square to the note's edge")
     XCTAssertFalse(arrow.fades)
     XCTAssertNil(AgentPointingLayout.arrow(from: note, to: note.insetBy(dx: 10, dy: 10)), "none when they touch")
+  }
+
+  func testLongArrowShowsOnlyItsEndAimedAtWhereItLeaves() throws {
+    let banner = CGRect(x: 600, y: 20, width: 380, height: 60)
+    let box = CGRect(x: 100, y: 560, width: 120, height: 40)
+    let arrow = try XCTUnwrap(AgentPointingLayout.arrow(from: banner, to: box))
+    XCTAssertTrue(arrow.fades)
+    XCTAssertEqual(hypot(arrow.start.x - arrow.end.x, arrow.start.y - arrow.end.y), AgentPointingLayout.arrowStub, accuracy: 0.5)
+    // Its tail aims at the banner: it leaves its start toward the first control, straight away from the banner's middle.
+    let away = CGVector(dx: arrow.control1.x - arrow.start.x, dy: arrow.control1.y - arrow.start.y)
+    let toBanner = CGVector(dx: banner.midX - arrow.start.x, dy: banner.midY - arrow.start.y)
+    XCTAssertEqual((away.dx * toBanner.dy - away.dy * toBanner.dx) / hypot(away.dx, away.dy) / hypot(toBanner.dx, toBanner.dy), 0,
+                   accuracy: 0.001)
+    XCTAssertLessThan(away.dx * toBanner.dx + away.dy * toBanner.dy, 0)
+    XCTAssertEqual(sin(arrow.angle), 1, accuracy: 0.001, "landing square on the box's top, downward (y grows down)")
   }
 
   func testOffViewSign() {

@@ -31,6 +31,15 @@ extension UISuites {
       ctx.expect(answered.status == 0, "the person answered", answered.stderr)
       ctx.expect(presence.pointings(on: tabID).isEmpty, "its box went with the answer")
 
+      // The next question at once, while the last banner is still fading out: the old one going doesn't take the new
+      // one's place off the list of what drawings keep clear of (its arrow starts there).
+      let next = Task { Self.sendable(await dew(["ask-human", "Now press Submit", "--point", "#verify", "--tab", id], env)) }
+      try await ctx.waitUntil("the next question is up", timeout: 10) { presence.question(on: tabID) != nil }
+      try await Task.sleep(for: .milliseconds(700))
+      ctx.expect(presence.keepClear[tabID]?["question"] != nil, "the new banner is kept clear of")
+      if let question = presence.question(on: tabID) { presence.resolve(question.id, .done(nil)) }
+      _ = await next.value
+
       // Two fields, each with a label.
       let email = await dew(["point", "#email", "Your work email", "--tab", id], env)
       ctx.expect(email.status == 0, "dew point #email", email.stderr)
@@ -69,6 +78,21 @@ extension UISuites {
       _ = await dew(["js", "scrollTo(0, 0)", "--tab", id], env)
       let cleared = await dew(["point", "--clear", "--tab", id], env)
       ctx.expect(cleared.status == 0 && presence.pointings(on: tabID).isEmpty, "dew point --clear takes them down", cleared.stderr)
+
+      // A note beside a heading goes past what follows it on its line (Wikipedia's "[edit]"), not over it.
+      let heading = await dew(["point", "#details", "--note", "Fill these in, then press Create account", "--tab", id], env)
+      ctx.expect(heading.status == 0, "dew point #details --note", heading.stderr)
+      try await Task.sleep(for: .milliseconds(700))
+      let edit = try await elementRect(dew, env, id, ".heading .edit")
+      if let noteID = E2EViewFrames.ids(prefix: "agent.point.note.\(id).", in: w).first,
+         let besideHeading = E2EViewFrames.frame(noteID, in: w) {
+        let editEnd = pageFrame.minX + edit.maxX * (Self.lastZoom[id] ?? 1)
+        ctx.expect(besideHeading.minX >= editEnd - 1, "the note goes past the heading's [edit]", "note \(besideHeading) [edit] ends \(editEnd)")
+      } else {
+        ctx.expect(false, "the note beside the heading is drawn")
+      }
+      _ = ctx.capture(w, "agent-point-heading.png")
+      _ = await dew(["point", "--clear", "--tab", id], env)
 
       // A note with an arrow.
       let note = await dew(["point", "#promo", "--note", "Paste the code from your email here, then press Apply", "--arrow", "--tab", id], env)
@@ -147,7 +171,11 @@ extension UISuites {
       let withImage = try ctx.unwrap(Self.loadImage(withPath), "the one with them")
       let topNow = try await elementRect(dew, env, id, "#top")
       let scale = Double(plainImage.width) / page.view.bounds.width
-      let line = CGPoint(x: (topNow.minX - 3) * scale, y: topNow.midY * scale)  // on the box's line, left of the button
+      // On the box's top-left bracket, along its top arm (past the corner's curve, short of the arm's end).
+      let drawn = AgentPointingLayout.box(topNow).insetBy(dx: 1.25, dy: 1.25)
+      let curve = min(8, (drawn.height + 2.5) / 2, drawn.width / 4, drawn.height / 4)
+      let along = (curve + AgentCornerBrackets.arm(side: drawn.width, radius: curve)) / 2
+      let line = CGPoint(x: (drawn.minX + along) * scale, y: drawn.minY * scale)
       let corner = CGPoint(x: Double(plainImage.width) - 20, y: 20)
       ctx.expect(Self.pixel(plainImage, at: line) != Self.pixel(withImage, at: line), "the box is drawn in with --cursor",
                  "\(String(describing: Self.pixel(plainImage, at: line))) vs \(String(describing: Self.pixel(withImage, at: line)))")
