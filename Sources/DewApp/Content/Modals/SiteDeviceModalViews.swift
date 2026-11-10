@@ -48,41 +48,46 @@ struct DeviceChooserModalView: View {
     return nil
   }
 
+  /// What the chooser says when it has no list to show (Bluetooth off, nothing found yet): the card's own text, centred
+  /// under the title as every Dew prompt's one-line message is (`ContentModalCard`'s `text`).
+  private var message: String? {
+    if let note { return note }
+    guard state.options.isEmpty else { return nil }
+    return state.isScanning ? state.scanningLabel : state.noOptionsText
+  }
+
   var body: some View {
-    ContentModalCard(title: title, icon: .icon("cable.connector"), buttons: buttons, contentSpacing: 12) {
-      VStack(alignment: .leading, spacing: 8) {
-        if let note {
-          Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        } else if state.options.isEmpty {
-          HStack(spacing: 8) {
-            if state.isScanning { ProgressView().controlSize(.small) }
-            Text(state.isScanning ? state.scanningLabel : state.noOptionsText)
-              .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          }
-          .accessibilityIdentifier("modal.deviceChooser.empty")
-        } else {
-          ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-              ForEach(Array(state.options.enumerated()), id: \.offset) { index, option in
-                row(index, option)
+    ContentModalCard(title: title, icon: .icon("cable.connector"), text: message, buttons: buttons,
+                     contentSpacing: message == nil ? 12 : nil) {
+      // Nothing under a lone message (no gap below it), as in the other prompts.
+      if message == nil || state.isScanning || state.canRescan {
+        VStack(alignment: message == nil ? .leading : .center, spacing: 8) {
+          if message != nil {
+            if state.isScanning && note == nil { ProgressView().controlSize(.small) }
+          } else {
+            ScrollView {
+              VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(state.options.enumerated()), id: \.offset) { index, option in
+                  row(index, option)
+                }
+              }
+            }
+            .frame(maxHeight: 180)
+            if state.isScanning {
+              HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(state.scanningLabel).font(.callout).foregroundStyle(.tertiary)
               }
             }
           }
-          .frame(maxHeight: 180)
-          if state.isScanning {
-            HStack(spacing: 6) {
-              ProgressView().controlSize(.small)
-              Text(state.scanningLabel).font(.callout).foregroundStyle(.tertiary)
-            }
+          if state.canRescan && !state.isScanning {
+            Button("Look again") { request.rescan() }
+              .buttonStyle(.link)
+              .accessibilityIdentifier("modal.deviceChooser.rescan")
           }
         }
-        if state.canRescan && !state.isScanning {
-          Button("Look again") { request.rescan() }
-            .buttonStyle(.link)
-            .accessibilityIdentifier("modal.deviceChooser.rescan")
-        }
+        .frame(maxWidth: .infinity, alignment: message == nil ? .leading : .center)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .modalKeyHandling(buttons)
     .background(ContentKeyMonitor { event in moveSelection(event) })
