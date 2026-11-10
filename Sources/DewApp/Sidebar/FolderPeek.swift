@@ -85,7 +85,9 @@ enum FolderPeek {
       let delay = sidebar.peekItemID == nil ? openDelay : switchDelay
       sidebar.peekTask = Task { @MainActor [weak app] in
         try? await Task.sleep(for: delay)
-        guard !Task.isCancelled, let app, app.sidebar.hoveredFolderItemID == id, !app.sidebar.isDragging,
+        // Only while Dew is the app in front: the list tracks the pointer in the background too, and the peek takes the
+        // keyboard for its search field.
+        guard !Task.isCancelled, NSApp.isActive, let app, app.sidebar.hoveredFolderItemID == id, !app.sidebar.isDragging,
               app.sidebar.renamingFolderItemID != id, app.sidebar.iconPickerItemID == nil, item(id, in: app) != nil else { return }
         app.sidebar.peekEngaged = false
         app.sidebar.peekItemID = id
@@ -132,11 +134,8 @@ enum FolderPeek {
     app.actions.goToTab(page)
   }
 
-  /// The popover binding a folder's or divider's row presents its peek with.
-  static func binding(for id: UUID, app: AppState) -> Binding<Bool> {
-    Binding(get: { app.sidebar.peekItemID == id && item(id, in: app) != nil },
-            set: { if !$0, app.sidebar.peekItemID == id { close(app) } })
-  }
+  /// Whether a folder's or divider's row shows its peek.
+  static func isShown(_ id: UUID, app: AppState) -> Bool { app.sidebar.peekItemID == id && item(id, in: app) != nil }
 }
 
 /// A peek's popover: a search field, then the pages (a folder's under its dividers' names), the shown one marked.
@@ -154,8 +153,10 @@ struct FolderPeekView: View {
   /// The sidebar's 36 pt pills on its 40 pt pitch.
   static let rowHeight: CGFloat = Metrics.tabPillHeight
   static let rowGap: CGFloat = 4
-  /// Concentric with the popover's corner, 6 pt in.
-  static let pillRadius: CGFloat = 12
+  /// The sidebar's pills' corners.
+  static let pillRadius: CGFloat = Metrics.tabRowCornerRadius
+  /// The bubble's: concentric with the pills, 6 pt in.
+  static let cornerRadius: CGFloat = pillRadius + 6
   static let maxListHeight: CGFloat = 8 * (rowHeight + rowGap) + 12
 
   private var rows: [FolderPeek.Row] {
@@ -178,11 +179,9 @@ struct FolderPeekView: View {
       list
     }
     .frame(width: Self.width)
-    // The theme's colour over the popover's material, arrow included, like Workspace Settings' (a light Dew on a dark
-    // Mac drew the Mac's dark material under light ink).
-    .popoverFill(palette.background)
     .onHover { FolderPeek.pointerInPeek($0, app: app) }
-    .onAppear { fieldFocused = true }
+    // On the next turn: the bubble's window takes the keyboard as it's shown.
+    .onAppear { DispatchQueue.main.async { fieldFocused = true } }
     .accessibilityIdentifier("folderPeek")
   }
 
@@ -329,5 +328,216 @@ struct FolderPeekView: View {
     if let custom = page.overriddenTitle, !custom.isEmpty { return custom }
     if let title = page.title, !title.isEmpty { return title }
     return page.url?.host() ?? "New Page"
+  }
+}
+
+/// Where a row's peek comes out: its own glass bubble beside the row, not a system popover. The toasts' card on the
+/// glass frame (the frame's glass, the selected pages' emboss) in the tooltips' bubble, its soft tip at the row; the
+/// floating glass panels' faint shadow around it. Without the glass frame, the frame colour with the tooltips'
+/// hairline.
+struct FolderPeekAnchor: NSViewRepresentable {
+  let id: UUID
+  let item: FolderPeek.Item
+  let isPresented: Bool
+  let app: AppState
+  let palette: Palette
+
+  func makeNSView(context: Context) -> TopBarPassthroughView { TopBarPassthroughView() }
+
+  func updateNSView(_ view: TopBarPassthroughView, context: Context) {
+    context.coordinator.update(anchor: view, id: id, item: item, isPresented: isPresented, app: app, palette: palette)
+  }
+
+  static func dismantleNSView(_ view: TopBarPassthroughView, coordinator: Coordinator) {
+    coordinator.close(animated: false)
+    coordinator.forget()
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  @MainActor
+  final class Coordinator {
+    private var window: FolderPeekWindow?
+    private var hosting: NSHostingView<FolderPeekBubble>?
+    private var state = FolderPeekBubble.Spot()
+    private weak var anchor: NSView?
+    private var observers: [NSObjectProtocol] = []
+    /// The row whose peek is shown.
+    private var shown: (id: UUID, app: AppState)?
+
+    func update(anchor: NSView, id: UUID, item: FolderPeek.Item, isPresented: Bool, app: AppState, palette: Palette) {
+      guard isPresented, let parent = anchor.window else {
+        close(animated: app.preferences.enableAnimations)
+        forget()
+        return
+      }
+      self.anchor = anchor
+      if let hosting, let window, window.parent === parent, shown?.id == id {
+        hosting.rootView = FolderPeekBubble(item: item, state: state, app: app, palette: palette) { [weak self] _ in self?.place() }
+        place()
+        return
+      }
+      close(animated: false)
+      // Another row's peek before (a reused cell): that one's over. The same row's, opened again: still on.
+      if shown?.id != id { forget() }
+      shown = (id, app)
+      state = FolderPeekBubble.Spot()
+      let bubble = FolderPeekBubble(item: item, state: state, app: app, palette: palette) { [weak self] _ in self?.place() }
+      let window = FolderPeekWindow()
+      let hosting = NSHostingView(rootView: bubble)
+      hosting.sizingOptions = []
+      window.contentView = hosting
+      window.appearance = NSAppearance(named: palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+      window.level = parent.level
+      self.window = window
+      self.hosting = hosting
+      // Room to lay the bubble out in, hidden until it has its size and is placed.
+      let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+      window.setFrame(CGRect(x: row.maxX, y: row.midY - 300, width: FolderPeekView.width + 2 * FolderPeekBubble.margin + 20,
+                             height: 600), display: false)
+      place()
+      let animates = app.preferences.enableAnimations
+      window.alphaValue = animates ? 0 : 1
+      parent.addChildWindow(window, ordered: .above)
+      window.makeKey()
+      if animates {
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0.12
+          window.animator().alphaValue = 1
+        }
+      }
+      // A click anywhere else closes it, as the popover did (not when the next row's peek has taken over).
+      observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window,
+                                                              queue: .main) { [weak app] _ in
+        MainActor.assumeIsolated {
+          guard let app, app.sidebar.peekItemID == id else { return }
+          FolderPeek.close(app)
+        }
+      })
+      observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
+                                                              queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated { self?.close(animated: false) }
+      })
+    }
+
+    /// Beside the row, its tip at the row's middle (the tooltips' layout, on the row's trailing side).
+    private func place() {
+      guard let window, let anchor, let parent = anchor.window, let screen = parent.screen ?? NSScreen.main,
+            let size = state.bodySize else { return }
+      let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil)).insetBy(dx: -FolderPeekBubble.gap, dy: 0)
+      let layout = TopBarToolTipLayout.place(body: size, anchor: row, screen: screen.visibleFrame, placement: .trailing,
+                                             cornerRadius: FolderPeekView.cornerRadius)
+      if state.layout != layout { state.layout = layout }
+      let frame = layout.frame.insetBy(dx: -FolderPeekBubble.margin, dy: -FolderPeekBubble.margin)
+      if window.frame != frame { window.setFrame(frame, display: true) }
+      if !window.isVisible, window.parent != nil { window.orderFront(nil) }
+    }
+
+    /// The peek went without a click or Esc (its row went: another workspace, the folder opened, its pages gone): if the
+    /// app still has it open, close it there too, so it doesn't come back with the row.
+    func forget() {
+      guard let (id, app) = shown else { return }
+      shown = nil
+      DispatchQueue.main.async { [weak app] in
+        if let app, app.sidebar.peekItemID == id { FolderPeek.close(app) }
+      }
+    }
+
+    func close(animated: Bool) {
+      for observer in observers { NotificationCenter.default.removeObserver(observer) }
+      observers = []
+      hosting = nil
+      guard let window else { return }
+      self.window = nil
+      let parent = window.parent
+      parent?.removeChildWindow(window)
+      if window.isKeyWindow { parent?.makeKey() }
+      guard animated else {
+        window.orderOut(nil)
+        return
+      }
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.1
+        window.animator().alphaValue = 0
+      }
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(120))
+        window.orderOut(nil)
+      }
+    }
+  }
+}
+
+/// The peek's window: borderless, clear (the bubble draws its own glass and shadow), and it takes the keyboard for the
+/// search field without making Dew's window lose its place as the main one.
+final class FolderPeekWindow: NSPanel {
+  init() {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = false
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
+  }
+
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+}
+
+/// The peek in its bubble, at its own size whatever the window's (which then takes it, `FolderPeekAnchor`).
+struct FolderPeekBubble: View {
+  @MainActor @Observable
+  final class Spot {
+    /// The list's size, tip and shadow room left out: what the bubble is placed from.
+    var bodySize: CGSize?
+    var layout: TopBarToolTipLayout?
+  }
+
+  /// Between the row's edge and the tip's point.
+  static let gap: CGFloat = 2
+  /// Room around the bubble for its shadow (`GlassPanelShadow.reach`).
+  static var margin: CGFloat { GlassPanelShadow<Rectangle>.reach }
+
+  let item: FolderPeek.Item
+  let state: Spot
+  let app: AppState
+  let palette: Palette
+  let resized: @MainActor (CGSize) -> Void
+
+  var body: some View {
+    let side = state.layout?.side ?? .leading
+    let tip = state.layout?.tip ?? .centered(20)
+    let radius = FolderPeekView.cornerRadius
+    let shape = TopBarToolTipShape(side: side, tip: tip, cornerRadius: radius)
+    let tipRoom = TopBarToolTipMetrics.tipLength
+    FolderPeekView(item: item)
+      .fixedSize()
+      .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+        state.bodySize = size
+        resized(size)
+      }
+      .padding(Edge.Set(side), tipRoom)
+      .background {
+        ZStack {
+          GlassPanelShadow(shape: shape)
+          if palette.glassFrame {
+            FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+            // The emboss on the bubble's body, the tip left out.
+            Color.clear.embossed(cornerRadius: radius).padding(Edge.Set(side), tipRoom)
+          } else {
+            shape.fill(palette.background)
+            shape.stroke(Color.primary.opacity(0.12), lineWidth: 1)
+          }
+        }
+      }
+      .opacity(state.layout == nil ? 0 : 1)
+      .padding(TopBarToolTipMetrics.outline)
+      .padding(Self.margin)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .environment(app)
+      .environment(palette)
+      .environment(\.colorScheme, palette.resolvedColorScheme)
   }
 }

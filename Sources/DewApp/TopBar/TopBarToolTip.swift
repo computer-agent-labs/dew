@@ -308,12 +308,16 @@ struct TopBarToolTipLayout: Equatable {
   var side: Edge
   var tip: TopBarToolTipTip
 
-  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, placement: TopBarToolTipPlacement) -> Self {
+  /// `cornerRadius`: the bubble's (the folder peek's is rounder than a tooltip's).
+  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, placement: TopBarToolTipPlacement,
+                    cornerRadius: CGFloat = TopBarToolTipMetrics.cornerRadius) -> Self {
     let m = TopBarToolTipMetrics.self
     let margin = m.screenMargin, length = m.tipLength
-    // A soft tip needs the flat part of the edge on both sides of its point; off it, the nearer corner is the tip.
+    // A soft tip needs the flat part of the edge on both sides of its point (a continuous corner is flat from 0.8 radii
+    // in); off it, the nearer corner is the tip.
+    let cornerFlat = cornerRadius * 0.8
     func tipAt(_ offset: CGFloat, along edge: CGFloat) -> TopBarToolTipTip {
-      let fits = offset >= m.cornerFlat + m.tipHalfWidth && offset <= edge - m.cornerFlat - m.tipHalfWidth
+      let fits = offset >= cornerFlat + m.tipHalfWidth && offset <= edge - cornerFlat - m.tipHalfWidth
       return fits ? .centered(offset) : .corner(atEnd: offset > edge / 2)
     }
     let bubble: CGRect, side: Edge, tip: TopBarToolTipTip
@@ -343,6 +347,7 @@ struct TopBarToolTipLayout: Equatable {
 struct TopBarToolTipShape: Shape {
   let side: Edge
   let tip: TopBarToolTipTip
+  var cornerRadius: CGFloat = TopBarToolTipMetrics.cornerRadius
 
   func path(in rect: CGRect) -> Path {
     let m = TopBarToolTipMetrics.self
@@ -363,7 +368,7 @@ struct TopBarToolTipShape: Shape {
     case .leading: CGRect(x: rect.minX + t, y: rect.minY, width: rect.width - t, height: rect.height)
     case .trailing: CGRect(x: rect.minX, y: rect.minY, width: rect.width - t, height: rect.height)
     }
-    let path = Path(roundedRect: body, cornerRadius: m.cornerRadius, style: .continuous)
+    let path = Path(roundedRect: body, cornerRadius: cornerRadius, style: .continuous)
     // The tip reaches 2 pt into the body so the two merge without a seam.
     var extra = Path()
     switch tip {
@@ -377,7 +382,7 @@ struct TopBarToolTipShape: Shape {
     case .corner(let atEnd):
       // Squares the corner off (past where it starts to bend) and runs the side edge straight up to the point.
       let u = { (x: CGFloat) in atEnd ? along - x : x }
-      let tail = m.tailLength, square = m.cornerRadius * 2
+      let tail = max(m.tailLength, cornerRadius * 2.2), square = cornerRadius * 2
       extra.move(to: p(u(tail), t))
       extra.addCurve(to: p(u(0), 0), control1: p(u(tail * 0.45), t), control2: p(u(1.5), t * 0.4))
       extra.addLine(to: p(u(0), t + square))

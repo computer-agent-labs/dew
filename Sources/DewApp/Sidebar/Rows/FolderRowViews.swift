@@ -281,9 +281,8 @@ struct FolderRowView: View {
         FolderIconPicker(selected: folder.icon) { app.actions.setIcon($0, for: folder) }
       }
       .background {
-        Color.clear.popover(isPresented: FolderPeek.binding(for: folder.id, app: app), arrowEdge: .trailing) {
-          FolderPeekView(item: .folder(folder))
-        }
+        FolderPeekAnchor(id: folder.id, item: .folder(folder), isPresented: FolderPeek.isShown(folder.id, app: app), app: app,
+                         palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = folder.name } }
       .accessibilityIdentifier("folderRow.\(folder.id.uuidString)")
@@ -442,9 +441,8 @@ struct DividerRowView: View {
         FolderIconPicker(selected: divider.icon) { app.actions.setIcon($0, for: divider) }
       }
       .background {
-        Color.clear.popover(isPresented: FolderPeek.binding(for: divider.id, app: app), arrowEdge: .trailing) {
-          FolderPeekView(item: .divider(divider))
-        }
+        FolderPeekAnchor(id: divider.id, item: .divider(divider), isPresented: FolderPeek.isShown(divider.id, app: app), app: app,
+                         palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = divider.name } }
       .accessibilityIdentifier("dividerRow.\(divider.id.uuidString)")

@@ -520,7 +520,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, t["a"])
       try await ctx.waitUntil("the closed folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
       @MainActor func peekWindow() -> NSWindow? {
-        NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        NSApp.windows.first { $0 !== w && $0.isVisible && $0 is FolderPeekWindow }
       }
       /// The pointer onto page a's row, off every folder row (as a hand moves away).
       @MainActor func hoverAway() async throws {
@@ -539,13 +539,17 @@ extension UISuites {
       ctx.expect(app.sidebar.peekItemID == nil, "not at once")
       try await ctx.waitUntil("the peek", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
       let peek = try ctx.unwrap(peekWindow(), "the peek's window")
-      ctx.expect(peek.frame.minX >= w.frame.minX + (E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w)?.maxX ?? 0) - 4,
+      // The bubble, in its window's room for its shadow.
+      ctx.expect(peek.frame.minX + FolderPeekBubble.margin >= w.frame.minX + (E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w)?.maxX ?? 0) - 4,
                  "beside the row", "peek \(peek.frame), window \(w.frame)")
       await ctx.sleep(0.3)
       ctx.capture(peek, "folder-peek")
 
       // 2. Typing the last page's name: the first match picked; Return shows it, the folder stays closed with it in view.
       let target = pages[3]
+      // A name of its own: the fixture pages are all "Tab 0" once loaded and the server's address before, so typing one
+      // matched the others too, and Return showed the first.
+      target.overriddenTitle = "Lighthouse notes"
       let name = FolderPeekView.title(of: target)
       try await ctx.waitUntil("its field has the keys", timeout: 3) { peek.firstResponder is NSTextView }
       await E2EInput.type(name, in: peek)
