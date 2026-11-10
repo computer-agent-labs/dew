@@ -45,6 +45,11 @@ Also waiting: `0021-cef-framework-lto-optimize.patch`: CEF's framework is
 linked with ThinLTO's link-step optimization, as Chrome's own framework is; CEF's default left it at `--lto-O0`. A build
 setting only. On a test Mac, Speedometer 3.1, 5 interleaved rounds: Dew 156 38.7 → 43.0, cefsimple 42.4 → 47.0.
 
+Also waiting: `0021-cef-framework-lto-optimize.patch`: in official, non-debug,
+ThinLTO-enabled builds, the native code linked into CEF's framework gets the optimized ThinLTO backend (including
+cross-module optimization), as Chrome's own framework does; CEF's default left it at `--lto-O0`. ANGLE, SwiftShader and
+the sandbox library are separate links and stay at `--lto-O0`, as in Chrome on the Mac. A build setting only. On a test Mac, Speedometer 3.1, 5 interleaved rounds: Dew 156 38.7 → 43.0, cefsimple 42.4 → 47.0.
+
 Before that, none waited: `0009-page-discard-in-place.patch` waited here from 2026-10-30 (so the new first run could
 publish on the dev engine) until the release engine switched to the official build, which holds it. Until the shared
 dev dist is rebuilt with 0009 (on hold), dev E2E runs that include the discard suites report them ENV-BLOCKED (exit 3).
