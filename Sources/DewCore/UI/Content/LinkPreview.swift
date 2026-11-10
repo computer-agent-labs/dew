@@ -35,7 +35,9 @@ public enum LinkPreview {
     if link.scheme == "mailto", let address = link.absoluteString.split(separator: ":", maxSplits: 1).dropFirst().first {
       return [Segment("Send email to ", .secondary), Segment(String(address), .strong)]
     }
-    if let page, link.absoluteString.hasPrefix(page.absoluteString), let fragment = link.fragment?.removingPercentEncoding {
+    // Same page: the two URLs match once their fragments (from the first "#") are dropped.
+    if let page, let fragment = link.fragment?.removingPercentEncoding,
+       link.absoluteString.prefix(while: { $0 != "#" }) == page.absoluteString.prefix(while: { $0 != "#" }) {
       return [Segment("Go to ", .secondary), Segment("#\(fragment)", .emphasis), Segment(" on this page", .secondary)]
         + (suffix.isEmpty ? [] : [Segment(suffix, .emphasis)])
     }

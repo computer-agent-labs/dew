@@ -28,6 +28,12 @@ final class LinkPreviewTests: XCTestCase {
     XCTAssertEqual(texts("mailto:hello@dewbrowser.com"), ["Send email to ", "hello@dewbrowser.com"])
     XCTAssertEqual(texts("https://example.com/docs#install"), ["Go to ", "#install", " on this page"])
     XCTAssertEqual(texts("https://example.com/docs#install", .command), ["Go to ", "#install", " on this page", " as a subpage"])
+    XCTAssertEqual(texts("https://example.com/docs#install", page: "https://example.com/docs#top"), ["Go to ", "#install", " on this page"],
+                   "the page's own fragment doesn't count")
+    XCTAssertEqual(texts("https://example.com/docs2#install"), ["https://example.com", "/docs2", "#install"],
+                   "another page whose URL starts with this one's")
+    XCTAssertEqual(texts("https://example.com/docs?a=1#install"), ["https://example.com", "/docs", "?a=1", "#install"], "another query")
+    XCTAssertEqual(texts("https://example.com/docs"), ["https://example.com", "/docs"], "same page, no fragment")
   }
 
   func testModifiersNameWhereTheLinkOpens() {
