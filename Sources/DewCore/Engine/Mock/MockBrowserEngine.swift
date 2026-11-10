@@ -1075,6 +1075,13 @@ public final class MockExtensionsController: ExtensionsController {
     installed[i].isEnabled = true
     onChange?()
   }
+  /// An extension's own icon (snapshots: a real one rather than the coloured placeholder).
+  public func setIconPNG(_ id: String, _ png: Data) {
+    guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
+    installed[i].iconPNG = png
+    onChange?()
+  }
+
   /// An extension asks for something Chrome confirms (tests, snapshots); returns the request the app got.
   @discardableResult
   public func simulateExtensionPrompt(_ kind: ExtensionPromptKind, extensionID: String, lines: [String]) -> MockExtensionPrompt {

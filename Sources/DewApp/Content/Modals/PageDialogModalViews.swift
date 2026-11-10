@@ -142,7 +142,7 @@ struct MediaCaptureModalView: View {
 }
 
 /// Shared row list + "Remember for this site" toggle (nil: none) for the two permission-shaped prompts.
-private struct PermissionRowsView: View {
+struct PermissionRowsView: View {
   let rows: [PromptCopy.Row]
   let remember: Binding<Bool>?
   /// A caption under the list (what macOS keeps from Dew): in the rows' text column and their details' style, no icon.

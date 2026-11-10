@@ -438,6 +438,34 @@ struct ExtensionInstallPromptView: View {
   }
 }
 
+/// The site permission prompts' layout (`ContentModalCard` with its list right under the sentence, `PermissionRowsView`),
+/// for an extension's: its own icon as the header, and a row per permission in Chrome's words.
+enum ExtensionPromptLayout {
+  /// The extension's icon (the engine's, saved, or the install prompt's); the puzzle piece without one.
+  @MainActor static func icon(_ system: ExtensionsSystem, _ id: String?) -> ContentModalIcon {
+    id.flatMap { system.icon($0) }.map { .image($0) } ?? .icon("puzzlepiece.extension.fill")
+  }
+
+  /// A row per permission, with a symbol for what it reaches (Chrome's English messages; others get the puzzle piece).
+  static func rows(_ permissions: [String]) -> [PromptCopy.Row] {
+    permissions.map { PromptCopy.Row(icon: symbol(for: $0), label: $0) }
+  }
+
+  static func symbol(for permission: String) -> String {
+    let p = permission.lowercased()
+    if p.contains("website") || p.contains("site") { return "globe" }
+    if p.contains("history") { return "clock.arrow.circlepath" }
+    if p.contains("bookmark") { return "bookmark" }
+    if p.contains("download") { return "arrow.down.circle" }
+    if p.contains("clipboard") { return "doc.on.clipboard" }
+    if p.contains("tab") { return "rectangle.on.rectangle" }
+    if p.contains("notification") { return "bell" }
+    if p.contains("location") { return "location" }
+    if p.contains("communicate") || p.contains("native") { return "app.connected.to.app.below.fill" }
+    return "puzzlepiece.extension"
+  }
+}
+
 /// An extension Chrome turned off until the new permissions its update asks for are accepted (Chrome's "permissions
 /// increase"; its bubble and re-enable dialog never show in Dew). "Allow and turn on" grants them through Chrome's own
 /// re-enable path, its confirmation answered by the engine.
@@ -449,74 +477,54 @@ struct ExtensionPermissionsPromptView: View {
     let info = system.model.info(extensionID)
     let name = info?.name ?? "This extension"
     let permissions = info?.newPermissions ?? []
-    let icon: IconSpec = system.iconFileURL(extensionID).map { .image($0, fallback: "puzzlepiece.extension.fill") }
-      ?? .symbol("puzzlepiece.extension.fill")
-    ModalDialogView(
-      title: "\(name) is off", icon: icon,
-      text: permissions.isEmpty ? "Its update asks for new permissions." : "Its update asks to:",
-      buttons: [
-        ModalButton(title: "Allow and turn on", style: .mainAction) { [system] in
-          system.answerNewPermissions(extensionID, allow: true)
-        },
-        ModalButton(title: "Remove \(name)", style: .secondaryAction) { [system] in
-          system.answerNewPermissions(extensionID, allow: false, remove: true)
-        },
-        ModalButton(title: "Not now", style: .cancelAction) { [system] in system.answerNewPermissions(extensionID, allow: false) },
-      ]
-    ) {
+    let buttons = [
+      ContentModalButton(title: "Allow and turn on", role: .mainAction) { [system] in system.answerNewPermissions(extensionID, allow: true) },
+      ContentModalButton(title: "Remove \(name)", role: .secondaryAction) { [system] in
+        system.answerNewPermissions(extensionID, allow: false, remove: true)
+      },
+      ContentModalButton(title: "Not now", role: .cancelAction) { [system] in system.answerNewPermissions(extensionID, allow: false) },
+    ]
+    ContentModalCard(title: "\(name) is off", icon: ExtensionPromptLayout.icon(system, extensionID),
+                     text: permissions.isEmpty ? "Its update asks for new permissions." : "Its update asks to:", buttons: buttons,
+                     contentSpacing: permissions.isEmpty ? nil : 12) {
       if !permissions.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          ForEach(permissions, id: \.self) { permission in
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange).font(.caption)
-              Text(permission).fixedSize(horizontal: false, vertical: true)
-            }
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .e2eFrame("extension.permissionsPrompt.list")
+        PermissionRowsView(rows: ExtensionPromptLayout.rows(permissions), remember: nil)
+          .e2eFrame("extension.permissionsPrompt.list")
       }
     }
+    .modalKeyHandling(buttons)
     .e2eFrame("extension.permissionsPrompt.\(extensionID)")
   }
 }
 
 /// An extension asked for something Chrome confirms with its own dialog (kept off screen, answered from here):
-/// `chrome.permissions.request` ("<name> asks for more" — Allow / Deny) or removing itself ("Remove <name>?" — Remove /
-/// Keep it).
+/// `chrome.permissions.request` ("<name> asks for more" — Allow / Deny) or removing itself ("Remove <name>?" — Keep it /
+/// Remove).
 struct ExtensionRequestPromptView: View {
   let system: ExtensionsSystem
   let request: any ExtensionPromptRequest
 
   var body: some View {
     let name = request.extensionID.flatMap { system.model.info($0)?.name } ?? request.extensionName
-    let icon: IconSpec = request.extensionID.flatMap { system.iconFileURL($0) }.map { .image($0, fallback: "puzzlepiece.extension.fill") }
-      ?? .symbol("puzzlepiece.extension.fill")
     let permissions = request.kind == .permissions
-    ModalDialogView(
-      title: permissions ? "\(name) asks for more" : "Remove \(name)?", icon: icon,
-      text: permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:") : "It's removed from every workspace.",
-      buttons: permissions ? [
-        ModalButton(title: "Allow", style: .mainAction) { [system] in system.answerExtensionPrompt(allow: true) },
-        ModalButton(title: "Deny", style: .cancelAction) { [system] in system.answerExtensionPrompt(allow: false) },
-      ] : [
-        // Keeping it is the default (⏎ / Esc); removing takes a click.
-        ModalButton(title: "Keep it", style: .mainAction) { [system] in system.answerExtensionPrompt(allow: false) },
-        ModalButton(title: "Remove", style: .mildDanger, shortcutEnabled: false) { [system] in system.answerExtensionPrompt(allow: true) },
-      ]
-    ) {
+    let buttons = permissions ? [
+      ContentModalButton(title: "Allow", role: .mainAction) { [system] in system.answerExtensionPrompt(allow: true) },
+      ContentModalButton(title: "Deny", role: .cancelAction) { [system] in system.answerExtensionPrompt(allow: false) },
+    ] : [
+      // Keeping it is the default (⏎ / Esc); removing takes a click.
+      ContentModalButton(title: "Keep it", role: .mainAction) { [system] in system.answerExtensionPrompt(allow: false) },
+      ContentModalButton(title: "Remove", role: .mildDanger, shortcutEnabled: false) { [system] in system.answerExtensionPrompt(allow: true) },
+    ]
+    ContentModalCard(title: permissions ? "\(name) asks for more" : "Remove \(name)?", icon: ExtensionPromptLayout.icon(system, request.extensionID),
+                     text: permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:") : "It's removed from every workspace.",
+                     buttons: buttons, contentSpacing: request.lines.isEmpty ? nil : 12) {
       if !request.lines.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          ForEach(request.lines, id: \.self) { line in
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange).font(.caption)
-              Text(line).fixedSize(horizontal: false, vertical: true)
-            }
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        PermissionRowsView(rows: permissions ? ExtensionPromptLayout.rows(request.lines)
+                                             : request.lines.map { PromptCopy.Row(icon: "puzzlepiece.extension", label: $0) },
+                           remember: nil)
       }
     }
+    .modalKeyHandling(buttons)
     .e2eFrame("extension.requestPrompt")
   }
 }

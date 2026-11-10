@@ -141,6 +141,18 @@ enum UIScenarios {
     }
   }
 
+  /// The mock engine's extensions Dew knows (1Password, uBlock Origin Lite…) get their real icons from the app's assets
+  /// instead of the mock's coloured circles.
+  @MainActor
+  static func giveKnownExtensionsTheirIcons(_ app: AppState) {
+    guard let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions else { return }
+    for known in ExtensionDefaults.passwordManagers + ExtensionDefaults.adBlockers {
+      guard let name = known.assetName, let image = NSImage(named: name), let tiff = image.tiffRepresentation,
+            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
+      mock.setIconPNG(known.id, png)
+    }
+  }
+
   /// Scrolls every Settings page under `view` (a scroll view the page's height, or `height`) to its end.
   @MainActor
   static func scrollToBottom(in view: NSView?, height: CGFloat = SettingsMetrics.pageHeight) {
@@ -201,6 +213,7 @@ enum UIScenarios {
         // An extension's own request (its permissions.request / uninstallSelf), asked in Dew's prompt (light).
         app.preferences.colorScheme = .light
         app.updatePalette()
+        UIScenarios.giveKnownExtensionsTheirIcons(app)
         (app.engine.underlying as? MockBrowserEngine)?.mockExtensions.simulateExtensionPrompt(
           self == .extasksformore ? .permissions : .removal, extensionID: "aeblfdkhhhdcdjpifhhbdiojplfjncoa",
           lines: self == .extasksformore ? ["Read and change your bookmarks", "Read your browsing history"] : [])
@@ -210,6 +223,7 @@ enum UIScenarios {
         // greyed "!" icon pinned in the title row and in the manager, and Dew's prompt with what it asks for.
         app.preferences.colorScheme = .light
         app.updatePalette()
+        UIScenarios.giveKnownExtensionsTheirIcons(app)
         let ubol = ExtensionDefaults.recommendedAdBlockerID
         (app.engine.underlying as? MockBrowserEngine)?.mockExtensions
           .simulatePermissionsIncrease(ubol, newPermissions: ["Read and change all your data on all websites"])
