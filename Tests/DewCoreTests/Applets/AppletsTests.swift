@@ -982,11 +982,13 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.browser(for: page)?.profile, .shared, "Chrome's child, signed in")
     XCTAssertTrue(library.currentWorkspace === ws, "switched to")
     XCTAssertEqual(priv.tabs.count, 1)
-    // No: nothing opens.
+    // No: nothing opens. (A ⌘-click: a plain new page of a mini-window's applet Peeks there, without asking.)
     actions.goToWorkspace(priv)
     applet.liveState.miniWindowID = UUID()
-    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newForegroundTab)
+    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
     await settle()
+    XCTAssertEqual(host.subpageAsks.count, 2, "Open subpage?")
+    guard host.subpageAsks.count == 2 else { return }
     host.subpageAsks[1](false)
     XCTAssertFalse(library.workspaces.flatMap(\.tabs).contains { $0.url?.host() == "c.com" })
   }
