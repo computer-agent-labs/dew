@@ -12,6 +12,9 @@ final class LinkClickModifiers {
   private var last: (flags: NSEvent.ModifierFlags, time: TimeInterval)?
   /// Where the last mouse-down landed (Tidy Downloads: a download the person started from a page).
   private var lastDown: (window: NSWindow?, location: NSPoint, time: TimeInterval)?
+  /// The last mouse-down of the person's (or the tests' posted one): not one `dew ui` sends (`WindowInput.isSending` /
+  /// `isOwn`). Address and card suggestions open only after it.
+  private var personDown: (window: NSWindow?, location: NSPoint, time: TimeInterval)?
   private var monitor: Any?
 
   private init() {
@@ -20,6 +23,7 @@ final class LinkClickModifiers {
       MainActor.assumeIsolated {
         self?.last = (e.modifierFlags, e.timestamp)
         if e.type == .leftMouseDown { self?.lastDown = (e.window, e.locationInWindow, e.timestamp) }
+        if e.type == .leftMouseDown, !WindowInput.isSending, !WindowInput.isOwn(e) { self?.personDown = (e.window, e.locationInWindow, e.timestamp) }
       }
       return event
     }
@@ -29,8 +33,18 @@ final class LinkClickModifiers {
   /// `seconds`: the view is shown, and it (or a view inside it) is what's under that point, not another page's view in
   /// the same place or Dew's own overlays over it (a toast, the sidebar).
   func clicked(in view: NSView, within seconds: TimeInterval) -> Bool {
-    guard let down = lastDown, let window = down.window, window === view.window, !view.isHiddenOrHasHiddenAncestor,
-          ProcessInfo.processInfo.systemUptime - down.time <= seconds,
+    guard let down = lastDown, ProcessInfo.processInfo.systemUptime - down.time <= seconds else { return false }
+    return Self.landed(down, on: view)
+  }
+
+  /// When the person's last mouse-down (not `dew ui`'s) landed on `view`, as `systemUptime`; nil when it landed elsewhere.
+  func personClickTime(in view: NSView) -> TimeInterval? {
+    guard let down = personDown, Self.landed(down, on: view) else { return nil }
+    return down.time
+  }
+
+  private static func landed(_ down: (window: NSWindow?, location: NSPoint, time: TimeInterval), on view: NSView) -> Bool {
+    guard let window = down.window, window === view.window, !view.isHiddenOrHasHiddenAncestor,
           view.bounds.contains(view.convert(down.location, from: nil)), let content = window.contentView else { return false }
     let point = content.superview.map { $0.convert(down.location, from: nil) } ?? down.location
     guard let hit = content.hitTest(point) else { return false }

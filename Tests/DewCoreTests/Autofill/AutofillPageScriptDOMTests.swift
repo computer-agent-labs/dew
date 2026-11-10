@@ -377,6 +377,27 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(holder, "", "the page's frame got nothing: its token wasn't the one")
   }
 
+  /// A page replacing JSON.stringify or adding toJSON to Object.prototype never sees a message (nor the frame's
+  /// token): the script took JSON.stringify at document start and sends objects without a prototype.
+  func testPageGlobalsNeverSeeAMessage() async throws {
+    try await load(Self.declaredForm)
+    try await js("""
+      window.seen = [];
+      var real = JSON.stringify;
+      JSON.stringify = function (v) { window.seen.push(real(v)); return real.apply(JSON, arguments); };
+      Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, value: function () {
+        if (!window.inHook) { window.inHook = true; try { window.seen.push('toJSON:' + real(this)); } finally { window.inHook = false; } }
+        return this;
+      } });
+      0
+      """)
+    let focus = try await focusField("zip")
+    XCTAssertEqual(focus["field"] as? String, "postal-code", "messages still go out")
+    let token = try XCTUnwrap(focus["token"] as? String)
+    let seen = try await js("delete Object.prototype.toJSON, window.seen.join(' ')") as? String ?? ""
+    XCTAssertFalse(seen.contains(token), seen)
+  }
+
   /// A fill for a payment provider's frame goes to that frame alone, never relayed through the shop's page, where the
   /// shop's script could read it: the page sees nothing, even with the fill run in it.
   func testTheShopPageNeverSeesAPaymentFramesFill() async throws {

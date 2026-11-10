@@ -280,7 +280,15 @@ final class KeyboardMonitor {
     _ = keyUp(event)
   }
 
+  /// Keys a list open over the page takes before anything else (address and card suggestions' ↑ ↓ ⏎ ⎋, the person's
+  /// own presses): true = taken.
+  var listKeys: (@MainActor (NSEvent) -> Bool)?
+
   private func keyDown(_ event: NSEvent) -> NSEvent? {
+    if listKeys?(event) == true {
+      noteHandled(event)
+      return nil
+    }
     if holdsForCommandBar(event) { return nil }
     let started = ProcessInfo.processInfo.systemUptime, modalBefore = pipeline.env.modals.modalID
     observedKeyDowns += 1

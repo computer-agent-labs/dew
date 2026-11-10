@@ -27,8 +27,16 @@
 </form>
 <script>
 window.__frameValues = {};
+window.__framePoints = {};
 window.addEventListener('message', function (e) {
-  if (e.data && e.data.frame) window.__frameValues[e.data.frame] = e.data.values;
+  if (!e.data || !e.data.frame) return;
+  // A field's center in a frame, as a point of the page.
+  if (e.data.rect) {
+    var f = document.getElementById(e.data.frame), b = f.getBoundingClientRect();
+    window.__framePoints[e.data.frame] = { x: b.left + f.clientLeft + e.data.rect.x, y: b.top + f.clientTop + e.data.rect.y };
+    return;
+  }
+  window.__frameValues[e.data.frame] = e.data.values;
 });
 var loaded = 0;
 function frame(id, origin) {

@@ -14,7 +14,9 @@ import Observation
 ///   exact frame origin and token that reported the field and needs the person's own action: a click on a row, or ↓ then
 ///   ⏎ from their keyboard (`handleKey`, called by the app for real key presses only; the page's messages can't pick a
 ///   row). Nothing is highlighted when the list shows, and a row isn't taken in its first half second (`acceptDelay`,
-///   Chromium's `kIgnoreEarlyClicksOnSuggestionsDuration`);
+///   Chromium's `kIgnoreEarlyClicksOnSuggestionsDuration`). The list opens only for a field the person just clicked or
+///   tabbed to (`lastPersonFocusInput`, the app's own events), or again for the field they opened it for until they click
+///   or tab elsewhere: a page focusing a field itself, or posting a focus, opens nothing;
 /// - a fill is sent only the values the focused form section has fields for, to that frame's origin alone (`deliver`:
 ///   the engine runs it in those frames, never through another frame);
 /// - cards only on a secure page (https), and a card fill follows Chromium's cross-frame rule (`isSafeToFill`): it
@@ -130,6 +132,14 @@ public final class AutofillController {
   @ObservationIgnored public var retryAfterFailedRead: TimeInterval = 60
   /// A row isn't taken until the list has shown this long (Chromium: 500 ms, `kIgnoreEarlyClicksOnSuggestionsDuration`).
   @ObservationIgnored public var acceptDelay: TimeInterval = 0.5
+  /// When the person last clicked the tab's page or pressed Tab in it: the app's own events (a page, `dew key` or `dew ui`
+  /// can't make one); nil when they haven't.
+  @ObservationIgnored public var lastPersonFocusInput: (UUID) -> Date? = { _ in nil }
+  /// How soon after that click or Tab a field's focus may open the list (the input that focused it).
+  @ObservationIgnored public var focusInputWindow: TimeInterval = 1
+  /// Per tab, the field whose list the person opened, and when: it may show again (after typing, a scroll) until the
+  /// person clicks or tabs anywhere again.
+  @ObservationIgnored private var opened: [UUID: (token: String, field: String, at: Date)] = [:]
   /// E2E runs and dev copies, whose fixture pages are http on a loopback address: those count as secure for cards.
   @ObservationIgnored public var treatsLoopbackAsSecure = false
 
@@ -229,6 +239,9 @@ public final class AutofillController {
         // Chromium offers cards only on a secure page; the card field may be in a payment provider's frame.
         guard isSecure(mainFrameURL(tabID)), isSecure(origin) else { return true }
       }
+      // A list only for a field the person just clicked or tabbed to (Chrome: a click or typing in it), or the field they
+      // opened it for, again. A page focusing a field by itself, or posting a focus, opens nothing.
+      guard personOpens(tabID: tabID, token: token, field: field) else { return true }
       cancelHide(tabID)
       let addresses = kind == .address ? allAddresses().filter { !Self.value(of: $0, for: field).isEmpty } : []
       let cards = kind == .card ? allCards() : []
@@ -244,10 +257,12 @@ public final class AutofillController {
       sendListState(tabID)
 
     case let .hide(token):
+      // Only the frame the list is for (a parent page learns a sub-frame's token from its offset messages).
+      guard suggestions[tabID]?.frameOrigin == frameOrigin else { return true }
       hide(tabID: tabID, token: token)
 
     case let .blur(token):
-      guard suggestions[tabID]?.token == token else { return true }
+      guard suggestions[tabID]?.token == token, suggestions[tabID]?.frameOrigin == frameOrigin else { return true }
       cancelHide(tabID)
       let delay = blurDelay
       hideTasks[tabID] = Task { @MainActor [weak self] in
@@ -319,6 +334,17 @@ public final class AutofillController {
 
   // MARK: Suggestions
 
+  private func personOpens(tabID: UUID, token: String, field: String) -> Bool {
+    let now = now(), last = lastPersonFocusInput(tabID)
+    if let last, now.timeIntervalSince(last) <= focusInputWindow {
+      opened[tabID] = (token, field, now)
+      return true
+    }
+    guard let open = opened[tabID], open.token == token, open.field == field else { return false }
+    // Any click or Tab since: the person moved on.
+    return last.map { $0 <= open.at } ?? true
+  }
+
   /// A key the person pressed while the tab's page has the keyboard; true when the list took it (the page doesn't get
   /// it). The app calls this for real key presses only: never for keys a page script or an agent sends.
   @discardableResult
@@ -327,7 +353,10 @@ public final class AutofillController {
     switch key {
     case .up: suggestion.selectedIndex = max(-1, suggestion.selectedIndex - 1)
     case .down: suggestion.selectedIndex = (suggestion.selectedIndex + 1) % suggestion.rowCount
-    case .escape: hide(tabID: tabID); return true
+    case .escape:
+      hide(tabID: tabID)
+      opened[tabID] = nil
+      return true
     case .enter:
       // Nothing highlighted: the page's own Enter (a form submit).
       guard suggestion.selectedIndex >= 0 else { return false }
@@ -531,6 +560,7 @@ public final class AutofillController {
     cancelHide(tabID)
     suggestions[tabID] = nil
     cardFrames[tabID] = nil
+    opened[tabID] = nil
   }
 
   public func tabDidClose(_ tabID: UUID) {

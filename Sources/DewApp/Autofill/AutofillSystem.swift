@@ -16,6 +16,14 @@ import SwiftUI
 final class AutofillSystem {
   @ObservationIgnored weak var passwords: PasswordsSystem?
   let controller: AutofillController
+  /// When the person last pressed Tab in a tab's page (a field reached by keyboard may open the list).
+  @ObservationIgnored private var lastPersonTab: [UUID: Date] = [:]
+
+  /// An event of the person's (or the tests' posted one), not one `dew ui` sends (`WindowInput.isSending` / `isOwn`).
+  static func isPersonEvent(_ event: NSEvent?) -> Bool {
+    guard let event else { return !WindowInput.isSending }
+    return !WindowInput.isSending && !WindowInput.isOwn(event)
+  }
 
   var env: CommandEnvironment? { passwords?.env }
 
@@ -33,6 +41,13 @@ final class AutofillSystem {
       browser.runScript(script, inFramesWhere: { AutofillController.frame($0, isOf: origin) })
     }
     controller.mainFrameURL = { [weak passwords] tabID in passwords?.controller.mainFrameURL(tabID) }
+    // The list opens only after the person's own click on the page or Tab in it.
+    controller.lastPersonFocusInput = { [weak passwords, weak self] tabID in
+      let uptime = ProcessInfo.processInfo.systemUptime
+      let click = passwords?.browserForTab(tabID).flatMap { LinkClickModifiers.shared.personClickTime(in: $0.view) }
+        .map { Date(timeIntervalSinceNow: $0 - uptime) }
+      return [click, self?.lastPersonTab[tabID]].compactMap { $0 }.max()
+    }
     controller.otherListVisible = { [weak passwords] tabID in passwords?.controller.suggestions[tabID]?.visible == true }
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
     controller.onPendingSave = { [weak self] tabID, _ in self?.presentPrompt(.saveAddress(tabID: tabID), tabID: tabID) }
@@ -50,7 +65,9 @@ final class AutofillSystem {
   /// A key the person pressed in a tab's page (the engine's key events: real presses only, never page script or `dew key`):
   /// ↑ ↓ ⏎ ⎋ drive the list while it shows. True when the list took it.
   func handleKey(_ event: NSEvent, tabID: UUID) -> Bool {
-    guard event.type == .keyDown, controller.suggestions[tabID]?.visible == true,
+    guard event.type == .keyDown, Self.isPersonEvent(event) else { return false }
+    if event.keyCode == 48 { lastPersonTab[tabID] = Date() }
+    guard controller.suggestions[tabID]?.visible == true,
           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
     let key: AutofillController.Key
     switch event.keyCode {
@@ -61,6 +78,17 @@ final class AutofillSystem {
     default: return false
     }
     return controller.handleKey(tabID: tabID, key: key)
+  }
+
+  /// A key down in a window (the app's key monitor, before Dew's shortcuts): the list of the page holding the keyboard
+  /// there takes ↑ ↓ ⏎ ⎋, as `handleKey`.
+  func handleWindowKey(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, let responder = (event.window ?? NSApp.keyWindow)?.firstResponder as? NSView else { return false }
+    for (tabID, suggestion) in controller.suggestions where suggestion.visible {
+      guard let view = passwords?.browserForTab(tabID)?.view, responder === view || responder.isDescendant(of: view) else { continue }
+      return handleKey(event, tabID: tabID)
+    }
+    return false
   }
 
   /// The default password manager changed: an extension's brings its own autofill.

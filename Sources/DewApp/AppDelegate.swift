@@ -337,6 +337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func installPasswords(app: AppState, commands: CommandSystem) {
     let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.dataDirectory, account: accountData?.passwordScope)
     passwords.autofill = AutofillSystem(passwords: passwords, account: accountData?.passwordScope)
+    // Address and card suggestions take their keys first, before Dew's shortcuts (bare ↓ is "Next page").
+    commands.monitor.listKeys = { [weak passwords] event in passwords?.autofill?.handleWindowKey(event) ?? false }
     // An account taking the open folder in this launch has its own saved passwords: the list read for no one goes.
     accountData?.ownerDidChange = { [weak passwords] in
       passwords?.controller.storeDidChange()

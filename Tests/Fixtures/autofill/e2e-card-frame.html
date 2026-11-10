@@ -19,6 +19,10 @@ window.addEventListener('message', function (e) {
   if (e.source !== window.parent || !e.data || typeof e.data !== 'object') return;
   var n = document.getElementById('num'), c = document.getElementById('cvc');
   if (e.data.cmd === 'focus') { n.focus(); n.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); }
+  if (e.data.cmd === 'rect') {
+    var r = n.getBoundingClientRect();
+    window.parent.postMessage({ frame: e.data.frame, rect: { x: r.left + r.width / 2, y: r.top + r.height / 2 } }, '*');
+  }
   if (e.data.cmd === 'values') {
     window.parent.postMessage({ frame: e.data.frame, values: { num: n.value, cvc: c.value, active: document.activeElement && document.activeElement.id } }, '*');
   }

@@ -173,6 +173,7 @@ final class AutofillControllerTests: XCTestCase {
     controller.onPendingSave = { [unowned self] _, save in pending.append(save) }
     controller.blurDelay = .milliseconds(10)
     controller.acceptDelay = 0
+    controller.lastPersonFocusInput = { _ in Date() }
     return controller
   }
 
@@ -293,11 +294,18 @@ final class AutofillControllerTests: XCTestCase {
     controller.now = { clock }
     controller.onRowAction = { [unowned controller] tab, action in if case .fill(let a) = action { try? controller.fill(tabID: tab, address: a) } }
     pageURL = URL(string: "http://evil.example/")!
+    controller.lastPersonFocusInput = { _ in nil }
+    let forgedFocus = #"{"type":"focus","token":"forged0000","kind":"address","field":"postal-code","types":["postal-code"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true}"#
+    send(controller, forgedFocus, origin: "http://evil.example")
+    XCTAssertNil(controller.suggestions[tab], "no list without the person's click or Tab")
+    // The person clicks the page: a focus right after opens the list.
+    let personInput: Date? = clock
+    controller.lastPersonFocusInput = { _ in personInput }
     for body in [#"{"type":"focus","token":"forged0000","kind":"address","field":"postal-code","types":["postal-code"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true}"#,
                  #"{"type":"key","token":"forged0000","key":"down"}"#, #"{"type":"key","token":"forged0000","key":"enter"}"#] {
       send(controller, body, origin: "http://evil.example")
     }
-    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "the list shows (the page focused a field)")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "the list shows (a focus right after the person's click)")
     XCTAssertFalse(scripts.contains { $0.contains(#""action":"fill""#) }, "but nothing picked a row")
     // The person's keys: a row isn't taken in its first half second, then is.
     controller.handleKey(tabID: tab, key: .down)
@@ -308,6 +316,39 @@ final class AutofillControllerTests: XCTestCase {
     let fill = try XCTUnwrap(scripts.last { $0.contains(#""action":"fill""#) })
     XCTAssertTrue(fill.contains("62704"))
     XCTAssertFalse(fill.contains("jane@example.com"), "only the types the form reported")
+  }
+
+  /// The list opens for the field the person clicked or tabbed to; it may show again for that field (typing, a scroll),
+  /// until the person clicks or tabs elsewhere; a page can't open it later for another field, or that one.
+  func testTheListOpensOnlyAfterThePersonsClickOrTab() {
+    let controller = makeController()
+    var clock = Date(timeIntervalSince1970: 1000), personInput: Date? = nil
+    controller.now = { clock }
+    controller.lastPersonFocusInput = { _ in personInput }
+    focus(controller, field: "name")
+    XCTAssertNil(controller.suggestions[tab], "no click yet")
+    personInput = clock
+    clock += 0.2
+    focus(controller, field: "name")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "right after the click")
+    controller.hide(tabID: tab)
+    clock += 30
+    focus(controller, field: "name")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "the same field again (after typing, a scroll)")
+    controller.hide(tabID: tab)
+    focus(controller, field: "email", token: "othertoken01")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false, "another field, no new click")
+    personInput = clock + 1   // the person clicks elsewhere
+    clock += 5
+    focus(controller, field: "name")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false, "the person moved on: not that field either")
+    personInput = clock
+    focus(controller, field: "name")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "clicked again")
+    controller.handleKey(tabID: tab, key: .escape)
+    clock += 2
+    focus(controller, field: "name")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false, "dismissed with ⎋: not again without a click")
   }
 
   func testNoPromptWhileTheStoreCantSave() {

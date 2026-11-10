@@ -95,6 +95,7 @@ final class CardAutofillControllerTests: XCTestCase {
     let controller = AutofillController(store: store)
     controller.deliver = { [unowned self] _, _, script in scripts.append(script) }
     controller.acceptDelay = 0
+    controller.lastPersonFocusInput = { _ in Date() }
     controller.mainFrameURL = { _ in URL(string: "https://shop.example.com/pay") }
     controller.onRowAction = { [unowned self] _, action in actions.append(action) }
     controller.onPendingCardSave = { [unowned self] _, save in pending.append(save) }
@@ -171,6 +172,7 @@ final class CardCrossFrameFillTests: XCTestCase {
     controller.deliver = { [unowned self] _, origin, script in scripts.append(script); origins.append(origin) }
     controller.mainFrameURL = { [unowned self] _ in pageURL }
     controller.acceptDelay = 0
+    controller.lastPersonFocusInput = { _ in Date() }
     return controller
   }
 
@@ -285,6 +287,7 @@ final class CardFillTargetTests: XCTestCase {
   func testAFocusDuringTouchIDDoesntMoveTheFill() throws {
     let c = AutofillController(store: InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242"))]))
     c.acceptDelay = 0
+    c.lastPersonFocusInput = { _ in Date() }
     var scripts: [String] = [], actions: [AutofillController.RowAction] = []
     c.deliver = { _, _, s in scripts.append(s) }
     c.onRowAction = { _, a in actions.append(a) }

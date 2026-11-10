@@ -97,6 +97,8 @@ struct AutofillListView: View {
   private func row(index: Int, icon: String, title: String, subtitle: String) -> some View {
     let selected = suggestion.selectedIndex == index
     return Button {
+      // The person's click: not `dew ui click` (an agent mustn't fill what it can then read).
+      guard AutofillSystem.isPersonEvent(NSApp.currentEvent) else { return }
       system.controller.selectRow(tabID: tabID, index: index)
     } label: {
       HStack(alignment: .center, spacing: 7) {

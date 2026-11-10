@@ -87,7 +87,17 @@ public enum AutofillPageScript {
     }
     return otherWorld;
   }
-  var post = function (body) { if (inOtherWorld()) return; try { bridge.postMessage(NAME, JSON.stringify(body)); } catch (e) {} };
+  // Taken before any page script runs, and each body copied to an object without a prototype: a page replacing
+  // JSON.stringify, or adding toJSON to Object.prototype, never sees a message (or this frame's token).
+  var stringify = JSON.stringify, createObject = Object.create, ownKeys = Object.keys;
+  var post = function (body) {
+    if (inOtherWorld()) return;
+    try {
+      var out = createObject(null), keys = ownKeys(body);
+      for (var i = 0; i < keys.length; i++) out[keys[i]] = body[keys[i]];
+      bridge.postMessage(NAME, stringify(out));
+    } catch (e) {}
+  };
   var token = (function () {
     var bytes = new Uint8Array(12); crypto.getRandomValues(bytes);
     return Array.prototype.map.call(bytes, function (b) { return (b % 36).toString(36); }).join('');

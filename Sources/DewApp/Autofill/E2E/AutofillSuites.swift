@@ -4,10 +4,12 @@ import DewCore
 /// Address and card autofill end to end in the real app with the real engine (`scripts/run-e2e.sh "autofill*"`): fixture
 /// checkout and payment pages, the "Save address?" / "Save card?" prompts, the suggestions under a field, the fills
 /// (a card's after an authentication), "Update address?", the cards modal, Settings › Passwords & AutoFill ›
-/// Addresses and Cards, and the gating on the default password manager. Runs in background mode: the field is focused
-/// from the page, and the list's keys are key-down events handed to the page's engine delegate (the path a real press
-/// takes after the engine; a key the page posts itself picks nothing); card rows are chosen through the call a click
-/// makes. Screens are attached as PNGs.
+/// Addresses and Cards, and the gating on the default password manager. Runs in background mode: fields are clicked
+/// with posted mouse events (the list opens only after the person's click; a field the page focuses by itself opens
+/// nothing), keys an agent sends through DevTools (`dew key`) pick nothing, the list's keys are key-down events handed
+/// to the page's engine delegate (the path a real press takes after the engine), and card rows are chosen through the
+/// call a click makes. One test needs the app in front: real ↓ ⏎ presses, taken by the list in the app's key monitor
+/// before the page. Screens are attached as PNGs.
 final class AutofillSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("autofill") { s in
@@ -62,7 +64,11 @@ final class AutofillSuites: E2ESuiteProvider {
           _ = try await ctx.js(browser, "(window.__beforeReload = true)")
           browser.reload(ignoringCache: false)
           try await ctx.waitForJS(browser, "!window.__beforeReload && window.__ready === true && document.getElementById('name').value === ''", timeout: 15)
+          // The page focusing the field by itself opens nothing; the person's click does.
           _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('name'); n.focus(); n.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          await ctx.sleep(1.5)
+          ctx.expect(autofill.controller.suggestions[tab]?.visible != true, "no list for a field the page focused itself")
+          try await clickInPage(ctx, browser, w, "document.getElementById('name')")
           try await ctx.waitUntil("suggestions visible", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.field, "name", "the focused field")
@@ -80,6 +86,25 @@ final class AutofillSuites: E2ESuiteProvider {
           let untouched = try await ctx.js(browser, "document.getElementById('name').value === ''")
           ctx.expect(untouched.truthy, "the page's own key messages fill nothing")
           ctx.expectEqual(autofill.controller.suggestions[tab]?.selectedIndex, -1, "nothing highlighted at first")
+          // An agent's keys (`dew key down enter`: DevTools Input.dispatchKeyEvent, as `DewCommands.sendKey` sends them).
+          for (key, code, keyCode, text) in [("ArrowDown", "ArrowDown", 40, nil as String?), ("Enter", "Enter", 13, "\r")] {
+            var down: [String: any Sendable] = ["type": text == nil ? "rawKeyDown" : "keyDown", "modifiers": 0, "key": key, "code": code,
+                                                "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode]
+            if let text { down["text"] = text; down["unmodifiedText"] = text }
+            _ = try await browser.devToolsMethod("Input.dispatchKeyEvent", params: down)
+            _ = try await browser.devToolsMethod("Input.dispatchKeyEvent", params: ["type": "keyUp", "modifiers": 0, "key": key, "code": code,
+                                                                                     "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode])
+          }
+          await ctx.sleep(0.6)
+          let stillEmpty = try await ctx.js(browser, "document.getElementById('name').value === '' && document.getElementById('email').value === ''")
+          ctx.expect(stillEmpty.truthy, "an agent's ↓ ⏎ (DevTools keys) fill nothing")
+          ctx.expect(autofill.controller.suggestions[tab]?.selectedIndex ?? -1 < 0, "and highlight nothing")
+          if autofill.controller.suggestions[tab]?.visible != true {
+            // The page's own Enter may have submitted the form and taken the focus: the person clicks the field again.
+            try await clickInPage(ctx, browser, w, "document.getElementById('name')")
+            try await ctx.waitUntil("suggestions visible again", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
+            await ctx.sleep(0.6)
+          }
           // A key press after the engine: the page's delegate, as the engine calls it for the person's presses.
           @MainActor func press(_ keyCode: UInt16, _ characters: String) -> Bool {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -140,13 +165,57 @@ final class AutofillSuites: E2ESuiteProvider {
           extensions.model.setDefaultPasswordManager(ExtensionDefaults.off)
           try await ctx.waitUntil("address autofill off", timeout: 5) { !autofill.controller.isActive }
           ctx.expect(!passwords.userScripts.contains { $0.name == AutofillPageScript.scriptName }, "the address script isn't registered")
-          _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('name'); n.value = ''; n.blur(); n.focus(); n.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('name'); n.value = ''; n.blur(); return true; })()")
+          try await clickInPage(ctx, browser, w, "document.getElementById('name')")
           await ctx.sleep(0.8)
           ctx.expect(autofill.controller.suggestions[tab]?.visible != true, "no suggestions")
           extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
           try await ctx.waitUntil("back on", timeout: 5) { autofill.controller.isActive }
         }
         for address in autofill.controller.allAddresses() { autofill.delete(address) }
+      }
+
+      s.test("addresses: real ↓ ⏎ presses pick the address (app in front)", timeout: 60, requires: web.union([.foreground])) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        let autofill = try ctx.unwrap(passwords.autofill, "AutofillSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore && autofill.controller.store is InMemoryAutofillStore,
+                        "E2E uses the in-memory store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { autofill.controller.isActive }
+        for address in autofill.controller.allAddresses() { autofill.delete(address) }
+        let home = SavedAddress(label: "Home", fullName: "Jane Appleseed", street: "12 Main St\nApt 4", city: "Springfield", region: "IL",
+                                postcode: "62704", country: "US", phone: "+1 217 555 0100", email: "jane@example.com")
+        try ctx.require(autofill.save(home) == nil, "a saved address")
+        ctx.onCleanup { for address in autofill.controller.allAddresses() { autofill.delete(address) } }
+
+        let url = try ctx.fixture("/autofill/e2e-checkout.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("checkout page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!window.__dewAutofill", timeout: 15)
+
+        try await ctx.step("click the name field → the list → ↓ ⏎ pressed for real → filled") {
+          _ = try await ctx.js(browser, "(window.__keys = [], document.addEventListener('keydown', function (e) { window.__keys.push(e.key); }, true), true)")
+          try await clickInPage(ctx, browser, w, "document.getElementById('name')")
+          try await ctx.waitUntil("suggestions visible", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
+          await ctx.sleep(0.6)
+          await E2EInput.press(.downArrow, in: w)
+          try await ctx.waitUntil("↓ reached the list", timeout: 5) { autofill.controller.suggestions[tab]?.selectedIndex == 0 }
+          await E2EInput.press(.returnKey, in: w)
+          let filled = try await ctx.waitForJS(browser, """
+            (function () { var v = function (id) { return document.getElementById(id).value; };
+              return v('name') === 'Jane Appleseed' && v('zip') === '62704' && v('email') === 'jane@example.com'; })()
+            """, timeout: 10)
+          ctx.expect(filled.truthy, "the person's ↓ ⏎ filled the form")
+          let pageKeys = try await ctx.js(browser, "window.__keys.join(',')")
+          ctx.expectEqual(pageKeys.string, "", "the list took them: the page saw neither")
+        }
       }
 
       s.test("cards: submit → Save card → suggestion → authenticated fill, no security code → cards modal → Settings", timeout: 120, requires: web) { ctx in
@@ -204,7 +273,7 @@ final class AutofillSuites: E2ESuiteProvider {
           _ = try await ctx.js(browser, "(window.__beforeReload = true)")
           browser.reload(ignoringCache: false)
           try await ctx.waitForJS(browser, "!window.__beforeReload && window.__ready === true && document.getElementById('num').value === ''", timeout: 15)
-          _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('num'); n.focus(); n.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          try await clickInPage(ctx, browser, w, "document.getElementById('num')")
           try await ctx.waitUntil("card suggestions visible", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.kind, .card, "a card list")
@@ -292,7 +361,10 @@ final class AutofillSuites: E2ESuiteProvider {
         ctx.expectEqual(origins.count, 3, "three origins: the page, the provider, a third")
 
         try await ctx.step("focus the number in the provider's frame → the card → Touch ID → filled where Chromium allows") {
-          _ = try await ctx.js(browser, "window.__ask('provider', 'focus')")
+          // A click on the number field inside the provider's frame (its position asked from the frame).
+          _ = try await ctx.js(browser, "(window.__framePoints = {}, window.__ask('provider', 'rect'))")
+          try await ctx.waitForJS(browser, "!!window.__framePoints.provider", timeout: 5)
+          try await clickInPage(ctx, browser, w, point: "window.__framePoints.provider")
           try await ctx.waitUntil("card suggestions in the provider's frame", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expect(!suggestion.isMainFrame, "the list is for the provider's frame")
@@ -313,6 +385,19 @@ final class AutofillSuites: E2ESuiteProvider {
       }
     }]
   }
+}
+
+/// A posted click (as the person's) at the center of the page element `element` (a JS expression), or at the page point
+/// `point` gives (`{x, y}`, CSS px).
+@MainActor
+func clickInPage(_ ctx: E2EContext, _ browser: any BrowserHandle, _ window: NSWindow, _ element: String? = nil, point: String? = nil) async throws {
+  let expression = point ?? "(function(){ var r = (\(element ?? "null")).getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()"
+  let at = try await ctx.js(browser, expression)
+  guard let x = at["x"].double, let y = at["y"].double else { throw E2EFailure(description: "no point in the page for \(element ?? point ?? "")") }
+  let zoom = pow(1.2, browser.state.zoomLevel)
+  let view = browser.view
+  let p = view.convert(NSPoint(x: x * zoom, y: view.isFlipped ? y * zoom : view.bounds.height - y * zoom), to: nil)
+  await E2EInput.click(at: p, in: window)
 }
 
 /// Allows, and counts the prompts (the cards test checks every card fill asks).
