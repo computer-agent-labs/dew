@@ -216,6 +216,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     DewEngineCore.setPictureInPictureCornerRadius(radius, continuous: continuous)
   }
 
+  func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {
+    DewBrowser.setGhostMovesHeld(held, for: window)
+  }
+
   func deleteProfileData(_ profile: ProfileKind) async {
     let (kind, id) = Self.coreProfile(profile)
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in

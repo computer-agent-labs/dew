@@ -1065,6 +1065,9 @@ public enum BrowserColorScheme: Sendable {
   /// Corners of the engine's own video Picture-in-Picture window (the app matches its pages' corners). Applies to PiP
   /// windows opened afterwards.
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool)
+  /// While `window`'s shell slides, its pages' hidden engine windows don't follow every frame of the slide; released,
+  /// they move once (`DewBrowser.setGhostMovesHeld`). An engine without such windows does nothing.
+  func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow)
   /// Another account's data in this process, first half: every page closes, the
   /// engine's internal ones too, and the profiles in use flush their cookies and are let go. Nothing is made until
   /// `openProfiles(ofAccount:)`. An engine without profiles of each account's own only closes its pages.

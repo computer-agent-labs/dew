@@ -59,6 +59,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       return app.webArea(containing: responder) == nil
     }
 
+    // While the shell slides, the pages' hidden engine windows stay put and move once after (`setPageWindowMovesHeld`).
+    window.shellMotionChanged = { [weak app, weak window] moving in
+      guard let app, let window else { return }
+      app.engine.setPageWindowMovesHeld(moving, in: window)
+    }
+
     let root = RootView()
       .environment(app)
       .environment(app.palette)
@@ -359,8 +365,11 @@ final class MainWindow: NSWindow {
     let until = now + seconds
     // The shell's motion (`isShellMoving`): pointer input doesn't end it, only its settling does.
     if until > shellMotionUntil {
+      let starting = now >= shellMotionUntil
       shellMotionStarted = now
       shellMotionUntil = until
+      scheduleShellMotionCheck(in: seconds)
+      if starting { shellMotionChanged?(true) }
     }
     guard until > motionHoldUntil else { return }
     motionHoldStarted = now   // each new motion starts its own cap (back-to-back toggles kept the first start)
@@ -389,6 +398,32 @@ final class MainWindow: NSWindow {
   var isShellMoving: Bool { CACurrentMediaTime() < shellMotionUntil }
   private var shellMotionUntil: CFTimeInterval = 0
   private var shellMotionStarted: CFTimeInterval = 0
+  private var shellMotionTimer: Timer?
+
+  /// The shell started (true) or stopped (false) moving: the controller holds the pages' engine windows still for it
+  /// (`BrowserEngine.setPageWindowMovesHeld`).
+  var shellMotionChanged: ((Bool) -> Void)?
+
+  private func scheduleShellMotionCheck(in seconds: TimeInterval) {
+    shellMotionTimer?.invalidate()
+    let timer = Timer(timeInterval: max(0.01, seconds), repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let left = self.shellMotionUntil - CACurrentMediaTime()
+        if left > 0.01 { self.scheduleShellMotionCheck(in: left) } else { self.endShellMotion() }
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    shellMotionTimer = timer
+  }
+
+  private func endShellMotion() {
+    guard shellMotionTimer != nil else { return }
+    shellMotionTimer?.invalidate()
+    shellMotionTimer = nil
+    shellMotionUntil = 0
+    shellMotionChanged?(false)
+  }
 
   private static let motionHoldTail: TimeInterval = 0.25
   private static let motionHoldCap: TimeInterval = 3
@@ -421,6 +456,7 @@ final class MainWindow: NSWindow {
 
   override func close() {
     endMotionCursorHold()
+    endShellMotion()
     super.close()
   }
 

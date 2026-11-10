@@ -412,6 +412,12 @@ static NSHashTable<DewBrowser*>* LiveBrowsers() {
   return live;
 }
 
+// Windows whose shell is sliding (`+setGhostMovesHeld:forWindow:`).
+static NSHashTable<NSWindow*>* GhostMovesHeldWindows() {
+  static NSHashTable* t = [NSHashTable weakObjectsHashTable];
+  return t;
+}
+
 static NSHashTable<DewBrowser*>* PendingForeignAdoptions() {
   static NSHashTable* t = [NSHashTable weakObjectsHashTable];
   return t;
@@ -1190,6 +1196,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSEdgeInsets _firstInsets;  // as first measured (all 0 with patch 0019)
   CGFloat _maxInsetTop;       // the largest top inset seen (0 with patch 0019)
   BOOL _settingGhostFrame;  // syncGeometry is moving the ghost: not Chrome resizing its window
+  BOOL _ghostMoveHeld;  // syncGeometry kept the ghost's place while its window's shell slides (`setGhostMovesHeld`)
   // A Chrome-created window as Chrome laid it out, before Dew sized it (`syncGeometry`): its content area when it was
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
   NSSize _chromeContentSize;
@@ -2111,6 +2118,23 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   }
 }
 
++ (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {
+  NSHashTable<NSWindow*>* windows = GhostMovesHeldWindows();
+  if (held) {
+    [windows addObject:window];
+    return;
+  }
+  if (![windows containsObject:window]) {
+    return;
+  }
+  [windows removeObject:window];
+  for (DewBrowser* browser in LiveBrowsers().allObjects) {
+    if (browser->_ghostMoveHeld && browser->_hostView.window == window) {
+      [browser syncGeometry];
+    }
+  }
+}
+
 - (void)syncGeometry {
   if (!_ghostNSWindow || _closed) {
     return;
@@ -2156,6 +2180,18 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     [self scheduleForeignLayoutRecheck];
     return;
   }
+  // The window's shell is sliding and only the position changed: the ghost stays until the slide ends. Input methods
+  // still get fresh coordinates (their caret rect comes from the view, not the ghost). Not while VoiceOver or Switch
+  // Control runs: the page's bounds macOS accessibility reads follow the ghost (below), and they read them mid-slide.
+  if (host && [GhostMovesHeldWindows() containsObject:host] && NSEqualSizes(frameInScreen.size, _lastGhostFrame.size) &&
+      NSEqualRects(_ghostNSWindow.frame, [_ghostNSWindow frameRectForContentRect:_lastGhostFrame]) &&
+      !NSWorkspace.sharedWorkspace.voiceOverEnabled && !NSWorkspace.sharedWorkspace.switchControlEnabled) {
+    _ghostMoveHeld = YES;
+    [[self renderWidgetView].inputContext invalidateCharacterCoordinates];
+    [self scheduleContentFill];
+    return;
+  }
+  _ghostMoveHeld = NO;
   _lastGhostFrame = frameInScreen;
   NSRect windowFrame = [_ghostNSWindow frameRectForContentRect:frameInScreen];
   _settingGhostFrame = YES;

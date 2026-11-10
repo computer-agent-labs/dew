@@ -173,6 +173,13 @@ NS_SWIFT_UI_ACTOR
 - (void)retryFailedLoad;
 - (void)stopLoading;
 
+/// While `window`'s shell slides (sidebar, focus mode, split screen, side panel), its pages' hidden ghost windows keep
+/// their place when only their position changed, and move once when it's released: moving a child window on every
+/// frame cost the slide's main thread a WindowServer round trip and a fenced commit. A size
+/// change still moves at once, so the page renders at its new size; what waits is the screen position Chromium reports
+/// for accessibility and pop-up anchors, for the slide's length. Never while VoiceOver or Switch Control runs.
++ (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window;
+
 /// Visible pages render at full rate; hidden ones report document.hidden and are throttled.
 - (void)setVisible:(BOOL)visible;
 /// Makes this the profile's current browser (Chrome last-active browser; extension active tab).

@@ -58,6 +58,7 @@ public extension BrowserEngine {
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
+  func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
   var canDiscardPages: Bool { false }
   var canKeepPopupsInPage: Bool { false }
   var canReadPageContent: Bool { false }

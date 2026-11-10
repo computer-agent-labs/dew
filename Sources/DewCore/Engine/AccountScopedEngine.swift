@@ -128,6 +128,10 @@ public final class AccountScopedEngine: BrowserEngine {
     wrapped.setPictureInPictureCorners(radius: radius, continuous: continuous)
   }
 
+  public func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {
+    wrapped.setPageWindowMovesHeld(held, in: window)
+  }
+
   // The app's own (`AppDelegate`): never refused.
   public func closeAccountProfiles() async { await wrapped.closeAccountProfiles() }
   public func openProfiles(ofAccount account: String) { wrapped.openProfiles(ofAccount: account) }
