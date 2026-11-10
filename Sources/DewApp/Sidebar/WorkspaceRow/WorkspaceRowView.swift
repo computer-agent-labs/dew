@@ -216,6 +216,7 @@ final class WorkspaceRowView: NSView {
   }
 
   func layoutMovedWhileOpen() {
+    controller?.tilesMoved()
     needsLayout = true
     refreshDropGeometry()
   }
@@ -229,6 +230,7 @@ final class WorkspaceRowView: NSView {
   // MARK: Scrolling (past three rows, up and down)
 
   @objc private func clipScrolled() {
+    controller?.tilesMoved()
     updateVisibleSlots()
     if controller?.isInteractive == true { registerDropFrames() }
   }
@@ -362,10 +364,6 @@ final class WorkspaceRowView: NSView {
       let w = view.convert(r, to: nil)
       return CGRect(x: w.minX, y: height - w.maxY, width: w.width, height: w.height)
     }
-    /// A slot's 28 pt cell.
-    func cell(_ slot: CGRect) -> CGRect {
-      CGRect(x: slot.midX - WorkspaceRowSlots.cell / 2, y: slot.minY + WorkspaceRowSlots.insetY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
-    }
     let plan = plan
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
@@ -395,6 +393,31 @@ final class WorkspaceRowView: NSView {
   }
 
   private var lastFramesSnapshot = ""
+
+  /// A slot's 28 pt cell.
+  private func cell(_ slot: CGRect) -> CGRect {
+    CGRect(x: slot.midX - WorkspaceRowSlots.cell / 2, y: slot.minY + WorkspaceRowSlots.insetY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+  }
+
+  /// The tile whose cell is at `point` (the row's coordinates) as the row is on screen now ("+" is `createFocusID`): a
+  /// scrolling one only where it's in view (`WorkspaceRowController.hoveredTile`).
+  func tile(at point: CGPoint) -> UUID? {
+    guard bounds.contains(point) else { return nil }
+    let plan = plan
+    func id(_ item: WorkspaceGridPlan.Item) -> UUID {
+      switch item {
+      case .workspace(let id): id
+      case .create: WorkspaceRowController.createFocusID
+      }
+    }
+    if let block = plan.blockFrame(width: bounds.width), block.contains(point) {
+      let local = CGPoint(x: point.x - block.minX, y: point.y - block.minY)
+      return plan.block.first { cell(plan.blockSlot($0, width: bounds.width)).contains(local) }.map { id($0.item) }
+    }
+    guard scroll.frame.contains(point) else { return nil }
+    let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
+    return plan.flow.first { cell(plan.flowSlot($0, width: bounds.width)).contains(local) }.map { id($0.item) }
+  }
 
   // MARK: Hit testing
 

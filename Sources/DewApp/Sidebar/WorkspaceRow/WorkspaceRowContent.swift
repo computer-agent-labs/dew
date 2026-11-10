@@ -127,6 +127,7 @@ struct WorkspaceRowTile: View {
     } label: {
       WorkspaceRowIcon(workspace: workspace,
                        isSelected: workspace === app.currentWorkspace,
+                       isHovered: controller.hoveredTile == workspace.id,
                        isDropTarget: workspace.liveState.isTabDropTarget,
                        isDragPlaceholder: drag?.draggingWorkspace === workspace)
         .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
@@ -152,7 +153,8 @@ struct WorkspaceRowTile: View {
     }
     .buttonStyle(WorkspaceRowPressStyle())
     .dewPointerStyle(.link)
-    .topBarToolTip(controller.isSettledIdle ? [tooltip] : [], placement: .below)
+    // The row says which tile the pointer is on (`hoveredTile`), not SwiftUI's hover.
+    .topBarToolTip(controller.isSettledIdle ? [tooltip] : [], externalHover: controller.hoveredTile == workspace.id, placement: .below)
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .frame(width: WorkspaceRowSlots.pitch, height: WorkspaceRowSlots.height)
     .accessibilityElement(children: .ignore)
@@ -186,7 +188,7 @@ struct WorkspaceRowCreateTile: View {
       controller.dismiss()
       app.actions.createWorkspace(title: "", icon: "", editTitle: true)
     } label: {
-      WorkspaceRowCreateIcon(isHighlighted: highlighted)
+      WorkspaceRowCreateIcon(isHighlighted: highlighted, isHovered: controller.hoveredTile == WorkspaceRowController.createFocusID)
         .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
         .overlay {
           if controller.keyboardFocus == WorkspaceRowController.createFocusID {
@@ -200,7 +202,7 @@ struct WorkspaceRowCreateTile: View {
     .buttonStyle(WorkspaceRowPressStyle())
     .dewPointerStyle(.link)
     .topBarToolTip(controller.isSettledIdle ? [TopBarToolTip("New workspace", shortcut: app.keycaps(.createWorkspace))] : [],
-                   placement: .below)
+                   externalHover: controller.hoveredTile == WorkspaceRowController.createFocusID, placement: .below)
     .frame(width: WorkspaceRowSlots.pitch, height: WorkspaceRowSlots.height)
     .accessibilityLabel("New workspace")
     .accessibilityIdentifier("workspaceRow.create")
@@ -213,12 +215,13 @@ struct WorkspaceRowCreateTile: View {
 struct WorkspaceRowIcon: View {
   let workspace: Workspace
   let isSelected: Bool
+  /// The pointer is on it (`WorkspaceRowController.hoveredTile`).
+  var isHovered = false
   let isDropTarget: Bool
   let isDragPlaceholder: Bool
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @Environment(\.workspaceRowPressed) private var workspaceRowPressed
-  @State private var hovered = false
 
   private var shownElsewhere: Bool { !isSelected && app.isShownInAnotherWindow(workspace) }
   private var icon: WorkspaceIcon { workspace.workspaceIcon }
@@ -230,7 +233,7 @@ struct WorkspaceRowIcon: View {
     ZStack {
       shape
         .fill(lit ? (palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)) : palette.frameHighlight)
-        .opacity(lit || hovered && !app.sidebar.isDragging ? 1 : 0)
+        .opacity(lit || isHovered && !app.sidebar.isDragging ? 1 : 0)
         // A press sinks it half a point, as a page row's key (no emboss on the selected one: 2026-11-08).
         .offset(x: pressed ? 0.5 : 0, y: pressed ? 1 : 0)
       if shownElsewhere { PressedInGlass(cornerRadius: WorkspaceRowSlots.cellRadius).allowsHitTesting(false) }
@@ -240,9 +243,9 @@ struct WorkspaceRowIcon: View {
                       maxGlyphWidth: 20)
         .frame(width: 20, height: 20)
         // A workspace that's always there (Quick), while it's empty: grayed out (2026-11-16), a little less while
-        // it's the one shown.
+        // it's the one shown or under the pointer.
         .saturation(workspace.isGrayedOut ? 0 : 1)
-        .opacity(workspace.isGrayedOut ? (isSelected ? 0.7 : 0.45) : 1)
+        .opacity(workspace.isGrayedOut ? (isSelected || isHovered ? 0.7 : 0.45) : 1)
         .scaleEffect(shownElsewhere ? 0.92 : 1)
     }
     .overlay(alignment: .topTrailing) {
@@ -253,27 +256,26 @@ struct WorkspaceRowIcon: View {
       }
     }
     .opacity(isDragPlaceholder ? 0.4 : 1)
-    .onHover { hovered = $0 }
-    .animationWrapper(.easeOut(duration: 0.12), value: hovered)
+    .animationWrapper(.easeOut(duration: 0.12), value: isHovered)
   }
 }
 
 /// The row's "+": a new workspace (or, dragged onto, one with that page).
 struct WorkspaceRowCreateIcon: View {
   let isHighlighted: Bool
+  /// The pointer is on it (`WorkspaceRowController.hoveredTile`).
+  var isHovered = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  @State private var hovered = false
 
   var body: some View {
-    let on = isHighlighted || hovered && !app.sidebar.isDragging
+    let on = isHighlighted || isHovered && !app.sidebar.isDragging
     ZStack {
       RoundedRectangle(cornerRadius: WorkspaceRowSlots.cellRadius, style: .continuous)
         .fill(palette.frameHighlight).opacity(on ? 1 : 0)
       Image(systemName: "plus").font(.system(size: 13, weight: on ? .semibold : .medium))
         .foregroundStyle(on ? palette.accentComplement : Color.secondary)
     }
-    .onHover { hovered = $0 }
     .animationWrapper(.easeOut(duration: 0.12), value: on)
   }
 }

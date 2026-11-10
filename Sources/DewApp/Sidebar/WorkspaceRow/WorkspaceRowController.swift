@@ -60,6 +60,16 @@ final class WorkspaceRowController {
   /// The scrolling part's tiles wholly in view, by their place in its order (`WorkspaceRowView`): only they show ⌘
   /// numbers.
   var fullyVisibleSlots: Range<Int> = 0..<0
+  /// The tile under the pointer ("+" is `createFocusID`), worked out from where the pointer really is and where the
+  /// tiles are on screen now: it lights the tile and shows its tooltip. Not SwiftUI's hover (tooltips
+  /// of tiles the pointer wasn't on, some scrolled out of view, came up and stayed): a tile that scrolled away under a
+  /// still pointer, or was hidden as the row closed, never heard the pointer leave, so its tooltip stayed up, or came
+  /// back with the row.
+  private(set) var hoveredTile: UUID?
+  /// The tiles moved (a scroll, a new plan, the row's frame): no tile is hovered until they have been still this long,
+  /// so a tooltip closes and its wait starts again, at the tile's new place.
+  @ObservationIgnored private var tilesMovedAt: CFTimeInterval = 0
+  private static let hoverSettle: CFTimeInterval = 0.1
 
   /// The setting is on.
   var isOn: Bool { app.preferences.enableWorkspaceRow }
@@ -255,6 +265,7 @@ final class WorkspaceRowController {
     pointerPoll = nil
     pendingOpen = nil
     keyboardFocus = nil
+    if hoveredTile != nil { hoveredTile = nil }
     let wasVisible = state.isVisible
     state.reset()
     sampleSuppressions()
@@ -363,8 +374,30 @@ final class WorkspaceRowController {
   /// The tiles' places changed (a workspace added or gone, a dragged tile's projected place): the row's height and the
   /// view's slots follow.
   func planChanged() {
+    tilesMoved()
     refreshRowFrame()
     view?.planChanged()
+  }
+
+  /// The tiles are somewhere else on screen (`WorkspaceRowView`: a scroll, a new layout): whichever was hovered isn't
+  /// until they're still again.
+  func tilesMoved() {
+    tilesMovedAt = CACurrentMediaTime()
+    if hoveredTile != nil { hoveredTile = nil }
+  }
+
+  /// `hoveredTile` for a pointer at `p` (the sidebar's coordinates; nil: none). Only in Dew while it's the active app
+  /// (no tooltips over another app's work), with this window the one under the pointer (not one lying over the row),
+  /// key or not.
+  private func updateHoveredTile(at p: CGPoint?) {
+    var tile: UUID?
+    if let p, isSettledIdle, !swipe.isActive, swipeSession == nil, CACurrentMediaTime() - tilesMovedAt >= Self.hoverSettle,
+       NSApp.isActive, let view, let window = view.window,
+       let under = view.tile(at: CGPoint(x: p.x - rowFrame.minX, y: p.y - rowFrame.minY)),
+       NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber {
+      tile = under
+    }
+    if hoveredTile != tile { hoveredTile = tile }
   }
 
   /// The title, and the gap under it and the row while it's out: where the pointer keeps the hover.
@@ -454,6 +487,7 @@ final class WorkspaceRowController {
   }
 
   private func pointerMoved(to p: CGPoint) {
+    updateHoveredTile(at: p)
     // No hover from titles passing under a still pointer during a swipe.
     guard !swipe.isActive, swipeSession == nil else { return }
     let inIdentity = identityFrame.contains(p)
@@ -1236,7 +1270,12 @@ final class WorkspaceRowController {
     if want, pointerPoll == nil {
       let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated {
-          guard let self, !self.app.sidebar.isDragging, self.view?.window?.isKeyWindow == true else { return }
+          guard let self else { return }
+          guard !self.app.sidebar.isDragging, self.view?.window?.isKeyWindow == true else {
+            // The tile under the pointer in a window that isn't the key one (the moves only come to the key one).
+            self.updateHoveredTile(at: self.app.sidebar.isDragging ? nil : self.livePointer())
+            return
+          }
           // A ⌘ hold whose key-up never arrived (another app took it): it ends now. (Not for E2E's posted keys: the
           // keyboard's real state never has their ⌘.)
           if !Self.postedInput, self.state.has(.command), !NSEvent.modifierFlags.contains(.command) { self.app.commandHold.endHolds() }
@@ -1262,6 +1301,7 @@ final class WorkspaceRowController {
     if isInteractive != state.isInteractive { isInteractive = state.isInteractive }
     let idle = state.isInteractive && !app.sidebar.isDragging && openMenus == 0
     if isSettledIdle != idle { isSettledIdle = idle }
+    if !idle, hoveredTile != nil { hoveredTile = nil }
     let pinned = state.has(.pinned)
     if isPinned != pinned { isPinned = pinned }
     if !pinned {

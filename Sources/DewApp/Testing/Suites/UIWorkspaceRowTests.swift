@@ -645,6 +645,84 @@ extension UISuites {
       row.iconClicked()
       try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
     }
+
+    // Tooltips of tiles the pointer isn't on (some scrolled out of view) mustn't come up and stay. The row
+    // says which tile the pointer is on (`hoveredTile`), from where the pointer and the tiles really are (with Dew in
+    // front: an app in the background shows no tooltips).
+    s.test("workspace row grid: only the tile under the pointer shows its tooltip; it goes when the tile scrolls away, and none comes back with the row",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
+      for i in 0..<max(0, 17 - WorkspaceRowSlots.regular(app).count) { _ = try await ctx.workspace(d, "Tip \(i)", tree: [("t\(i)", [])]) }
+      let regular = WorkspaceRowSlots.regular(app)
+      let first = try ctx.unwrap(regular.first, "a first workspace")
+      let last = try ctx.unwrap(regular.last, "a last workspace")
+      await d.e2eSelectWorkspace(id: first.id.uuidString)
+      try await ctx.waitUntil("on the first workspace", timeout: 3) { app.currentWorkspace === first }
+      ctx.onCleanup {
+        if row.isVisible { row.dismiss() }
+        app.actions.goToWorkspace(start)
+      }
+      try await ctx.env.ensureForeground(w)
+      let away = try awayFromSidebar(ctx, w)
+      await E2EInput.hover(to: away, in: w)
+      await ctx.sleep(0.4)
+
+      /// Every tooltip on screen now, by its title.
+      @MainActor func tips() -> [String] {
+        NSApp.windows.compactMap { $0 as? TopBarToolTipWindow }.filter { $0.isVisible && $0.alphaValue > 0.5 }.flatMap { $0.tooltips.map(\.title) }
+      }
+      /// The tooltip the tile under the pointer shows (none: the pointer is on no tile).
+      @MainActor func expected() -> [String] {
+        guard let id = row.hoveredTile else { return [] }
+        if id == WorkspaceRowController.createFocusID { return ["New workspace"] }
+        return WorkspaceRowSlots.byID(app)[id].map { [$0.displayTitle] } ?? []
+      }
+
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
+      ctx.expect(tips().isEmpty && row.hoveredTile == nil, "no tile is hovered with the pointer away", "\(tips())")
+      // A tile of the first row (not the current one).
+      let second = regular[1]
+      let tile = try ctx.unwrap(rowTile(d, second.id.uuidString), "the second tile")
+      await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
+      try await ctx.waitUntil("the hovered tile's tooltip shows", timeout: 3) { tips() == [second.displayTitle] }
+      ctx.expectEqual(row.hoveredTile, second.id, "the row knows the tile the pointer is on")
+
+      // The rows scroll under the still pointer (two fingers, or a switch to a workspace further down): the tile leaves
+      // the rows in view, and its tooltip goes with it.
+      row.view?.reveal(last)
+      await ctx.sleep(0.3)
+      ctx.expect((app.sidebar.dropFrames.visibleWorkspaceFrame(second.id)?.height ?? 0) < 1, "the tile scrolled out of view")
+      ctx.expect(!tips().contains(second.displayTitle), "its tooltip went with it", "\(tips())")
+      await ctx.sleep(0.9)
+      ctx.expect(row.hoveredTile != second.id, "a tile out of view is not hovered")
+      ctx.expectEqual(tips(), expected(), "only the tile now under the pointer shows a tooltip")
+
+      // Closed and opened again under the still pointer: nothing comes back from before.
+      row.iconClicked()
+      try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
+      await ctx.sleep(0.2)
+      ctx.expect(tips().isEmpty && row.hoveredTile == nil, "no tooltip with the row closed", "\(tips())")
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens again", timeout: 4) { row.isInteractive }
+      ctx.expect(tips().isEmpty, "no tooltip the moment it opens (each waits its 0.3 s)", "\(tips())")
+      await ctx.sleep(0.9)
+      ctx.expectEqual(tips(), expected(), "open again: only the tile under the pointer shows a tooltip")
+
+      // On to the block's "+": its tooltip alone.
+      let plus = try ctx.unwrap(d.e2eNewWorkspaceButtonFrame(), "the row's +")
+      await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
+      try await ctx.waitUntil("only +'s tooltip shows", timeout: 3) { tips() == ["New workspace"] }
+      ctx.expectEqual(row.hoveredTile, WorkspaceRowController.createFocusID, "the pointer is on +")
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("no tooltip with the pointer away", timeout: 3) { tips().isEmpty && row.hoveredTile == nil }
+      row.iconClicked()
+      try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
+    }
   }
 }
 
