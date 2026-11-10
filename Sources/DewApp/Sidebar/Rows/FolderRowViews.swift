@@ -125,6 +125,8 @@ struct FolderCountLabel: View {
   let count: Int
   let onDivider: Bool
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.animationPolicy) private var policy
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let size: CGFloat = onDivider ? 11 : 12
@@ -133,6 +135,9 @@ struct FolderCountLabel: View {
         + Text(words ? "\(count) page\(count == 1 ? "" : "s")" : "\(count)").foregroundColor(.secondary))
         .font(.system(size: size))
         .lineLimit(1)
+        // One page in, the number rolls up a step (the drop-in, `FolderDropIn`).
+        .contentTransition(.numericText(value: Double(count)))
+        .animation(reduceMotion ? nil : policy(.snappy(duration: 0.25)), value: count)
     }
     if onDivider {
       ViewThatFits(in: .horizontal) { label(true); label(false) }
@@ -295,6 +300,7 @@ struct FolderRowView: View {
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
         .fill(hovered ? SidebarTint.headerHover(app, palette) : .clear)
         .embossed(hovered, cornerRadius: Metrics.tabRowCornerRadius)
+        .dropInGlow(FolderDropIn.landings(of: folder.id, app), item: folder.id, color: palette.accent, cornerRadius: Metrics.tabRowCornerRadius)
       HStack(spacing: Metrics.tabPadding) {
         Image(systemName: "arrowtriangle.right.fill")
           .scaleEffect(x: 0.5, y: 1)
@@ -305,6 +311,8 @@ struct FolderRowView: View {
           .e2eFrame("folderRow.caret.\(folder.id.uuidString)")
         FolderItemIcon(icon: folder.icon, fallback: PageFolder.defaultSymbol, size: Metrics.faviconSize + 2,
                        tint: palette.accent, open: !folder.isCollapsed)
+          .dropInBounce(FolderDropIn.landings(of: folder.id, app), item: folder.id)
+          .folderIconAnchor(folder.id)
           .e2eFrame("folderRow.icon.\(folder.id.uuidString)")
           .frame(width: Metrics.leftIconWidth)
         if isRenaming {
@@ -331,7 +339,7 @@ struct FolderRowView: View {
   }
 
   private var title: some View {
-    let count = folder.isCollapsed ? FolderLayout.pages(in: folder).count : 0
+    let count = folder.isCollapsed ? FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app) : 0
     return HStack(spacing: 5) {
       Text(folder.displayName)
         .font(.body.weight(.semibold))
@@ -452,6 +460,8 @@ struct DividerRowView: View {
     let dashes = palette.accent.opacity(0.5)
     return HStack(spacing: Metrics.tabPadding) {
       FolderItemIcon(icon: divider.icon, fallback: PageDivider.defaultSymbol, size: Metrics.faviconSize)
+        .dropInBounce(FolderDropIn.landings(of: divider.id, app), item: divider.id)
+        .folderIconAnchor(divider.id)
         // Faded in select mode, where its dashed square passed for one more checkbox in their column (hidden, it left a
         // hole in the column).
         .opacity(folder.workspace?.isSelectMode == true ? 0.35 : 1)
@@ -462,7 +472,7 @@ struct DividerRowView: View {
                          onResign: resignRename, endsOnClickAway: true)
           .frame(width: 120, height: 16)
       } else {
-        let count = divider.isCollapsed ? FolderLayout.pages(under: divider).count : 0
+        let count = divider.isCollapsed ? FolderDropIn.shownCount(FolderLayout.pages(under: divider).count, of: divider.id, app) : 0
         if !divider.name.isEmpty || divider.isCollapsed {
           HStack(spacing: 4) {
             // The name first, then its count, then the dashes (the name went "L…" behind a longer count).
@@ -517,6 +527,7 @@ struct DividerRowView: View {
       RoundedRectangle(cornerRadius: Metrics.tabActionCornerRadius, style: .continuous)
         .fill(hovered ? SidebarTint.headerHover(app, palette) : .clear)
         .embossed(hovered, cornerRadius: Metrics.tabActionCornerRadius)
+        .dropInGlow(FolderDropIn.landings(of: divider.id, app), item: divider.id, color: palette.accent, cornerRadius: Metrics.tabActionCornerRadius)
         .padding(.vertical, 2)
     }
     .contentShape(Rectangle())

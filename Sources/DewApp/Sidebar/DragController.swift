@@ -22,6 +22,8 @@ final class DragController {
   private var reusablePanel: DragPreviewPanel?
   private var panel: DragPreviewPanel?
   private var lastMouseUpNumber: Int?
+  /// The closed folder or divider this drop goes into: the preview goes into its icon (`beginDropIn`).
+  private var gulpTarget: UUID?
   private var cursorPushed = false
   private let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "drag")
   /// Per-event processing durations (ms) for perf reports.
@@ -507,6 +509,7 @@ final class DragController {
   // MARK: Drop
 
   func handleMouseUp(_ event: NSEvent) {
+    FolderDropIn.mark("mouse up")
     if event.window != nil { handleDragged(event) }
     let state = signposter.beginInterval("dropCommit")
     defer { signposter.endInterval("dropCommit", state) }
@@ -526,6 +529,9 @@ final class DragController {
         // A folder or divider doesn't become mini-windows.
         if !session.movesGroup { TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects) }
       } else {
+        // A slot in a closed folder or divider: its row takes the pages in (the drop-in, once they've gone in).
+        let closedRow = session.hoveredTarget == nil ? session.closedRowID.flatMap { closedRowCount($0, in: session) } : nil
+        defer { if let closedRow { beginDropIn(closedRow, session: session) } }
         // What the drag shows is what happens (`trackTabDrag`): the lit target, else the slot in the list, else nothing.
         switch session.hoveredTarget {
         case .emptyArea(let section): TabDropResolver.dropOnSection(section, session: session, actions: actions)
@@ -552,6 +558,32 @@ final class DragController {
       }
     }
     finish()
+    FolderDropIn.mark("drop done")
+  }
+
+  /// A closed folder's or divider's row and how many pages it has (`TabDragSession.closedRowID`).
+  private func closedRowCount(_ id: UUID, in session: TabDragSession) -> (id: UUID, count: Int)? {
+    guard let ws = session.draggingTab.workspace else { return nil }
+    if let folder = ws.folder(withID: id) { return (id, FolderLayout.pages(in: folder).count) }
+    for folder in ws.folders { if let d = folder.divider(withID: id) { return (id, FolderLayout.pages(under: d).count) } }
+    return nil
+  }
+
+  /// Pages went into a closed folder or divider (its count grew): the preview is swallowed by its icon, which bounces
+  /// as the row glows and its count ticks up (`FolderDropIn`). Nothing moves with animations off or Reduce Motion.
+  private func beginDropIn(_ row: (id: UUID, count: Int), session: TabDragSession) {
+    guard FolderDropIn.plays(app), let window, let now = closedRowCount(row.id, in: session), now.count > row.count,
+          FolderIconAnchors.screenCenter(of: row.id, in: window) != nil else { return }
+    gulpTarget = row.id
+    app.sidebar.dropIn = FolderDropIn(itemID: row.id, countBefore: row.count)
+  }
+
+  /// The page is in: the row's bounce and glow, and its count up (`FolderDropIn`).
+  private func landDropIn(_ id: UUID) {
+    guard app.sidebar.dropIn?.itemID == id else { return }
+    FolderDropIn.mark("landed")
+    app.sidebar.dropIn = nil
+    app.sidebar.dropInLandings[id, default: 0] += 1
   }
 
   /// Ends the drag (drop or cancel): restores the split panel, cursor, hover.
@@ -568,8 +600,17 @@ final class DragController {
       window?.enableCursorRects()
       window?.resetCursorRects()
     }
-    panel?.orderOut(nil)
-    panel?.clear()
+    if let id = gulpTarget, let panel, let window {
+      // Into the closed folder's icon (`beginDropIn`), then hidden. Read again at each frame: the row moves up as the
+      // drag's section labels go.
+      FolderDropIn.mark("gulp")
+      panel.gulp(into: { [weak window] in window.flatMap { FolderIconAnchors.screenCenter(of: id, in: $0) } },
+                 duration: FolderDropIn.gulpDuration, landsAt: FolderDropIn.landsAt) { [weak self] in self?.landDropIn(id) }
+    } else {
+      panel?.orderOut(nil)
+      panel?.clear()
+    }
+    gulpTarget = nil
     panel = nil
     // Observation notifies on every set, even of an unchanged value: only write what changes (a `workspaceDrag = nil`
     // after a page drag re-rendered every workspace tile and the root view).
@@ -713,6 +754,11 @@ private final class EdgeScrollTicker: NSObject {
 /// Borderless, non-activating floating panel that follows the cursor.
 final class DragPreviewPanel: NSPanel {
   private let hosting = NSHostingView(rootView: AnyView(EmptyView()))
+  /// The preview's size while it's swallowed by a closed folder (`gulp`).
+  private let scale = GulpScale()
+  /// Bumped by each `show` and `gulp`: a gulp's end hides only the preview it was for.
+  private var generation = 0
+  private var gulpTask: Task<Void, Never>?
 
   init() {
     super.init(contentRect: NSRect(origin: .zero, size: NSSize(width: 190, height: 175)),
@@ -735,9 +781,62 @@ final class DragPreviewPanel: NSPanel {
   private var cursorOffsetFromTop: CGFloat = 18
 
   func show(_ content: AnyView, size: NSSize, cursorOffsetFromTop: CGFloat) {
+    generation += 1
+    gulpTask?.cancel()
+    gulpTask = nil
+    scale.value = 1
+    alphaValue = 1
     self.cursorOffsetFromTop = cursorOffsetFromTop
     if frame.size != size { setContentSize(size) }
-    hosting.rootView = AnyView(content.frame(width: size.width, height: size.height, alignment: .top))
+    let anchor = UnitPoint(x: 0.5, y: size.height > 0 ? cursorOffsetFromTop / size.height : 0.5)
+    hosting.rootView = AnyView(GulpScaled(scale: scale, anchor: anchor) {
+      content.frame(width: size.width, height: size.height, alignment: .top)
+    })
+  }
+
+  /// Swallowed by a closed folder (the drop-in, `FolderDropIn`): the preview shrinks into the folder's icon (`target`,
+  /// on screen, read at each frame), faster as it goes; whole until the last stretch, where it fades. Then hidden.
+  func gulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
+            landed: @escaping @MainActor @Sendable () -> Void) {
+    generation += 1
+    let current = generation
+    let origin = frame.origin
+    let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
+    gulpTask?.cancel()
+    gulpTask = Task { @MainActor [weak self] in
+      var end = target() ?? cursor
+      // Its own clock, a frame at most per step: the drop's own work (the list rebuilt) can hold the main thread for a few
+      // frames, and the gulp waits instead of jumping ahead.
+      var elapsed = 0.0
+      var last: Double?
+      var hasLanded = false
+      defer { if !hasLanded { landed() } }
+      while !Task.isCancelled {
+        guard let panel = self, panel.generation == current else { return }
+        let now = CACurrentMediaTime()
+        elapsed += min(now - (last ?? now), 1.0 / 60)
+        last = now
+        let t = min(1, elapsed / duration)
+        if let point = target() { end = point }
+        // Drawn in: slow at first, quickening into the icon.
+        let e = t * t
+        panel.setFrameOrigin(NSPoint(x: origin.x + (end.x - cursor.x) * e, y: origin.y + (end.y - cursor.y) * e))
+        panel.scale.value = 1 - 0.88 * e
+        panel.alphaValue = t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)
+        if t >= landsAt && !hasLanded {
+          hasLanded = true
+          landed()
+        }
+        if t >= 1 {
+          panel.orderOut(nil)
+          panel.clear()
+          panel.alphaValue = 1
+          panel.scale.value = 1
+          return
+        }
+        try? await Task.sleep(for: .milliseconds(8))
+      }
+    }
   }
 
   /// Drops the preview (and the drag session it references) once hidden.
@@ -750,6 +849,18 @@ final class DragPreviewPanel: NSPanel {
   func follow(_ screenPoint: CGPoint) {
     setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + cursorOffsetFromTop))
   }
+}
+
+/// The drag preview's size, shrunk as a closed folder swallows it (`DragPreviewPanel.gulp`).
+@MainActor
+@Observable
+private final class GulpScale { var value: CGFloat = 1 }
+
+private struct GulpScaled<Content: View>: View {
+  let scale: GulpScale
+  let anchor: UnitPoint
+  @ViewBuilder let content: Content
+  var body: some View { content.scaleEffect(scale.value, anchor: anchor) }
 }
 
 /// Starts a tab drag from a row (apply to the row's button LABEL, like the old `.drag(item:)`).

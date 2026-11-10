@@ -441,6 +441,71 @@ extension UISuites {
       }
     }
 
+    // The drop-in, with a bit of glow.
+    s.test("folders: a page dropped on a closed folder is swallowed by its icon: the count waits for it, then the icon bounces and the row glows; with animations off it just goes in",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try ctx.require(FolderDropIn.plays(app), "animations on, Reduce Motion off")
+      let t = try await ctx.workspace(d, "Drop-in", tree: [("a", []), ("b", []), ("c", []), ("e", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      guard case .folder(let folder)? = app.actions.group([pages[0], pages[1]]) else { try ctx.fail("a folder") }
+      folder.name = "Reading"
+      app.actions.goToTab(pages[3])
+      app.actions.toggleCollapse(folder)
+      try await ctx.waitUntil("the closed folder's row", timeout: 3) {
+        folder.isCollapsed && E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil
+      }
+      @MainActor func previewShown() -> Bool { NSApp.windows.contains { $0 is DragPreviewPanel && $0.isVisible } }
+
+      // 1. Dropped on it: in at its end, the folder still closed; the count says 2 until the page has gone in.
+      let landings = FolderDropIn.landings(of: folder.id, app)
+      var heldCount: Int?
+      // A foreground run with private captures keeps the drop-in's frames (the sidebar's column, for a review clip).
+      var burst: E2EFrameBurst?
+      let r = try await ctx.dragOnto(d, w, t.order[2], onto: { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) },
+                                     label: "the closed folder's row", lighting: nil, midDrag: {
+        guard let row = E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) else { return }
+        // The folder's part of the sidebar, its column's width: the workspace's title down to New Page.
+        let around = NSRect(x: 0, y: row.minY - 170, width: row.maxX + 24, height: 290)
+        FolderDropIn.trace = []
+        burst = E2EFrameBurst.start(rect: w.convertToScreen(around), seconds: 1.2)
+      })
+      if app.sidebar.dropIn?.itemID == folder.id { heldCount = FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app) }
+      ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id), [pages[0].id, pages[1].id, pages[2].id], "c at its end")
+      ctx.expect(folder.isCollapsed, "it stays closed")
+      if let heldCount { ctx.expectEqual(heldCount, 2, "the count waits for the page") }
+      try await ctx.waitUntil("the page landed: the bounce and glow", timeout: 1) {
+        FolderDropIn.landings(of: folder.id, app) == landings + 1 && app.sidebar.dropIn == nil
+      }
+      ctx.expectEqual(FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app), 3, "then 3")
+      try await ctx.waitUntil("the preview swallowed and gone", timeout: 1) { !previewShown() }
+      await burst?.finish(ctx, name: "folders-drop-in-frame")
+      // Once it's all over: a capture holds the main thread for a few hundred ms.
+      ctx.capture(w, "folders-drop-in")
+      await ctx.afterDrop(d, r, "onto a closed folder", persisted: true)
+
+      // 2. Animations off: it goes in, nothing plays, the preview goes at once.
+      let animations = app.preferences.enableAnimations
+      ctx.onCleanup { app.preferences.enableAnimations = animations }
+      app.preferences.enableAnimations = false
+      var stillBurst: E2EFrameBurst?
+      let still = try await ctx.dragOnto(d, w, t.order[3], onto: { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) },
+                                         label: "the closed folder's row", lighting: nil, midDrag: {
+        guard let row = E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) else { return }
+        FolderDropIn.trace = []
+        stillBurst = E2EFrameBurst.start(rect: w.convertToScreen(NSRect(x: 0, y: row.minY - 170, width: row.maxX + 24, height: 290)), seconds: 1.2)
+      })
+      try await ctx.waitUntil("e in the folder", timeout: 3) { FolderLayout.folder(of: pages[3]) === folder }
+      ctx.expect(app.sidebar.dropIn == nil, "no drop-in held")
+      ctx.expect(!previewShown(), "the preview gone at once")
+      await ctx.sleep(0.4)
+      ctx.expectEqual(FolderDropIn.landings(of: folder.id, app), landings + 1, "no bounce")
+      await stillBurst?.finish(ctx, name: "folders-drop-in-still-frame")
+      await ctx.afterDrop(d, still, "onto a closed folder, animations off", persisted: true)
+    }
+
     // Folder peek: rest on a closed folder for half a second.
     s.test("folders: resting on a closed folder peeks into it; typing picks the first match, Return shows it under the still-closed folder; Esc and leaving close it",
            requires: shell.union([.foreground])) { ctx in
@@ -727,5 +792,58 @@ extension E2EContext {
     await E2EInput.settle(0.05)
     log("drag of \(tag): \(matched ? "shown where it lands" : "never shown where it should land")")
     try require(matched, "the drag of \(tag) shows where it lands")
+  }
+}
+
+/// E2E only: frames of a screen region, captured off the main thread at up to 60 a second for `seconds` (the drop-in's
+/// clip). Nothing in background mode (the user's desktop is on screen there) or a private run without captures.
+final class E2EFrameBurst: @unchecked Sendable {
+  private let lock = NSLock()
+  private var frames: [(at: Double, image: CGImage)] = []
+  private var task: Task<Void, Never>?
+
+  /// When the first frame was asked for (`CACurrentMediaTime`).
+  private(set) var startedAt = 0.0
+
+  @MainActor
+  static func start(rect: NSRect, seconds: Double) -> E2EFrameBurst? {
+    guard !E2EBackground.enabled, !E2EPrivacy.enabled || E2EPrivacy.keepsCaptures, let fn = E2ECapture.createImage,
+          let primary = NSScreen.screens.first else { return nil }
+    // Window-server coordinates: top-left origin on the primary screen.
+    let flipped = CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+    let burst = E2EFrameBurst()
+    nonisolated(unsafe) let capture = fn
+    let start = CACurrentMediaTime()
+    burst.startedAt = start
+    burst.task = Task.detached(priority: .userInitiated) {
+      while CACurrentMediaTime() - start < seconds {
+        let t0 = CACurrentMediaTime()
+        if let image = capture(flipped, 1 << 0, 0, 1 << 3)?.takeRetainedValue() { burst.add(t0 - start, image) }
+        let spent = CACurrentMediaTime() - t0
+        if spent < 1.0 / 60 { try? await Task.sleep(for: .seconds(1.0 / 60 - spent)) }
+      }
+    }
+    return burst
+  }
+
+  private func add(_ at: Double, _ image: CGImage) {
+    lock.withLock { frames.append((at, image)) }
+  }
+
+  /// Waits for the last frame, then keeps them as `<name>-NNN.png` with their times in `<name>-times.txt`.
+  @MainActor
+  func finish(_ ctx: E2EContext, name: String) async {
+    await task?.value
+    let all = lock.withLock { frames }
+    for (i, frame) in all.enumerated() {
+      if let png = E2ECapture.pngData(frame.image) {
+        _ = ctx.attach(png, name: String(format: "%@-%03d.png", name, i), allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+    }
+    let times = all.map { String(format: "%.4f", $0.at) }.joined(separator: "\n")
+    _ = ctx.attach(Data(times.utf8), name: "\(name)-times.txt", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+    ctx.log("\(name): \(all.count) frames in \(String(format: "%.2f", all.last?.at ?? 0)) s")
+    let steps = FolderDropIn.trace.map { "\($0.step) \(String(format: "%.3f", $0.at - startedAt))" }
+    ctx.log("\(name) steps: \(steps.joined(separator: ", "))")
   }
 }

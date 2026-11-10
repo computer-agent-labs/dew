@@ -574,6 +574,10 @@ final class SidebarUIState {
   @ObservationIgnored var peekEngaged = false
   /// The row whose peek was just closed: no new peek there until the pointer has left it.
   @ObservationIgnored var peekSuppressedID: UUID?
+  /// Pages just dropped into a closed folder or divider (`FolderDropIn`): its row plays the drop-in.
+  var dropIn: FolderDropIn?
+  /// How many times a page has landed in each closed folder or divider row: the trigger of its bounce and glow.
+  var dropInLandings: [UUID: Int] = [:]
   var hoveringCleanUp = false
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?

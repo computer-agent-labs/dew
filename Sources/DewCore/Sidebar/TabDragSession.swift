@@ -315,6 +315,14 @@ public final class TabDragSession {
     return folder.isCollapsed || m.dividerID.flatMap(folder.divider(withID:))?.isCollapsed == true
   }
 
+  /// The row standing for the closed folder or divider the slot is in: the folder's when it's closed (its dividers don't
+  /// show then), else the divider's. Nil for a slot anywhere else. What a drop there goes into (`DragController`'s drop-in).
+  public var closedRowID: UUID? {
+    guard inClosedSection, let m = draggedPosition?.membership,
+          let folder = draggedPosition?.tab.workspace?.folder(withID: m.folderID) else { return nil }
+    return folder.isCollapsed ? folder.id : m.dividerID
+  }
+
   /// The slot for `gap` (above the page under it, or below the last page).
   private func update(to gap: FolderLayout.Gap) -> Bool {
     slot(for: gap).map(move(to:)) ?? false
