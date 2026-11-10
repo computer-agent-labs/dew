@@ -402,6 +402,9 @@ void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   if (kind_ == Kind::kDevTools) {
     return;
   }
+  // Extension action changes (setIcon, setBadgeText, …) of this page's profile reach the app (patch 0013; once per
+  // profile).
+  WatchExtensionActions(browser->GetIdentifier());
   if (kind_ == Kind::kDefault) {
     if (![[DewEngineCore current] browserForCefIdentifier:browser->GetIdentifier()]) {
       [[DewEngineCore current] adoptUnparentedBrowser:browser];

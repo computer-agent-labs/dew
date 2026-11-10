@@ -64,6 +64,10 @@ final class ExtensionsSystem {
   @ObservationIgnored var holdSidebarOpen: (Bool) -> Void = { _ in }
   /// Relaunch into the "Workspace Settings" popover of a workspace (overflow menu item).
   @ObservationIgnored var openWorkspaceSettings: (UUID) -> Void = { _ in }
+  /// The page a workspace's title row is about: the page that workspace shows in the main window (its focused pane's).
+  /// Its extension buttons show that page's action state (icon, badge). Until the app sets it: the active page, in the
+  /// current workspace's row.
+  @ObservationIgnored var rowBrowser: ((UUID) -> (any BrowserHandle)?)?
   /// The workspaces on a profile (its isolated Chromium profile gets their extensions). Until the app sets it: the
   /// workspace with the profile's id (Separate Profiles).
   @ObservationIgnored var workspacesOnProfile: (UUID) -> [UUID] = { [$0] }
@@ -98,6 +102,7 @@ final class ExtensionsSystem {
     commands.env.extensions = self
     controller.onChange = { [weak self] in self?.installedDidChange() }
     controller.onInstallRequest = { [weak self] request in self?.presentInstallPrompt(request) }
+    controller.onActionChange = { [weak self] id, browser in self?.actionDidChange(id, browser: browser) }
     // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
     // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
     controller.isolatedProfileExtensions = { [weak self] profileID in
@@ -114,6 +119,71 @@ final class ExtensionsSystem {
   func activateDefaultsEverywhere() {
     guard !model.activateDefaultsEverywhere().isEmpty else { return }
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+  }
+
+  // MARK: Action state (chrome.action setIcon / setBadgeText / setBadgeBackgroundColor / setBadgeTextColor / setTitle)
+
+  /// What an extension's button shows on a page: its live action state, with the icon decoded.
+  struct ActionAppearance: Equatable {
+    var title: String
+    /// The icon the extension set for the page (setIcon); nil: its own icon (`icon(_:)`).
+    var icon: NSImage?
+    var badgeText: String
+    var badgeBackground: RGBA?
+    var badgeTextColor: RGBA?
+  }
+
+  /// Bumped each time the engine reports a change to an extension's action state: for one page (`browser`), or for its
+  /// default (`browser` nil), which every page without values of its own shows. A button reads it, so it draws again;
+  /// the cache below re-reads only the pages whose state changed (Chrome reports every extension at each main-frame
+  /// navigation of any page).
+  private(set) var actionRevisions: [ActionRevisionKey: Int] = [:]
+  /// Bumped when the installed list changes (an extension enabled, disabled, reloaded, updated: Chrome starts it from its
+  /// manifest again without reporting a change, Dew's workspace switches included).
+  private(set) var actionEpoch = 0
+  @ObservationIgnored private var actionCache: [ActionCacheKey: ActionAppearance?] = [:]
+  struct ActionRevisionKey: Hashable {
+    var id: String
+    var browser: BrowserID?
+  }
+  private struct ActionCacheKey: Hashable {
+    var id: String
+    var browser: BrowserID
+    var pageRevision: Int
+    var defaultRevision: Int
+    var epoch: Int
+  }
+
+  private func actionDidChange(_ id: String, browser: BrowserID?) {
+    actionRevisions[ActionRevisionKey(id: id, browser: browser), default: 0] += 1
+  }
+
+  private func actionStateMayHaveReset() {
+    actionEpoch += 1
+    actionCache.removeAll()
+  }
+
+  /// The action state `id`'s button shows in `workspaceID`'s title row (that workspace's shown page); nil without a page,
+  /// or with an engine that doesn't read it (then the button shows the extension's icon, with no badge, as before).
+  func actionAppearance(_ id: String, in workspaceID: UUID?) -> ActionAppearance? {
+    // Read before anything can return: a button that found no page yet (its browser not made yet after a tab switch)
+    // must still draw again at the next change (the new page's first navigation reports every extension).
+    let epoch = actionEpoch
+    let revisions = actionRevisions
+    guard controller.reportsActionChanges, let workspaceID,
+          let browser = rowBrowser.map({ $0(workspaceID) }) ?? (workspaceID == currentWorkspaceID ? activeBrowser() : nil)
+    else { return nil }
+    let key = ActionCacheKey(id: id, browser: browser.id,
+                             pageRevision: revisions[ActionRevisionKey(id: id, browser: browser.id)] ?? 0,
+                             defaultRevision: revisions[ActionRevisionKey(id: id, browser: nil)] ?? 0, epoch: epoch)
+    if let cached = actionCache[key] { return cached }
+    let appearance = controller.actionState(id, for: browser).map { state in
+      ActionAppearance(title: state.title, icon: state.iconIsDynamic ? state.iconPNG.flatMap(NSImage.init(data:)) : nil,
+                       badgeText: state.badgeText, badgeBackground: state.badgeBackground, badgeTextColor: state.badgeTextColor)
+    }
+    if actionCache.count > 256 { actionCache.removeAll() }  // pages that closed, states replaced
+    actionCache[key] = appearance
+    return appearance
   }
 
   // MARK: Icons
@@ -156,6 +226,7 @@ final class ExtensionsSystem {
 
   private func installedDidChange() {
     let previousNew = model.newlyInstalledID
+    actionStateMayHaveReset()
     model.reloadInstalled()
     controller.isolatedProfileExtensionsDidChange()
     writeIcons()

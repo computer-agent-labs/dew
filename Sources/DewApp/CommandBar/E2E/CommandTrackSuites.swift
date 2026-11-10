@@ -365,6 +365,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      Self.addExtensionActionTests(s, requires: web)
+
       s.test("import: fixture Chrome profile → history, Favorites workspace, extension offer", timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")

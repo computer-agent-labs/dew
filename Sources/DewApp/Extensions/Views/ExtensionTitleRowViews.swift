@@ -74,14 +74,26 @@ struct ExtensionIconButton: View {
 
   var body: some View {
     let isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
+    // The row's page's action state: the icon the extension set for it and its badge (Chrome's toolbar button).
+    let action = interactive ? system.actionAppearance(info.id, in: workspaceID) : nil
     let button = Button { if interactive { system.togglePopup(info.id) } else { onTap?() } } label: {
-      ExtensionIconImage(system: system, id: info.id, size: 17).padding(6)
+      ExtensionIconImage(system: system, id: info.id, size: 17, image: action?.icon)
+        .overlay(alignment: .bottomTrailing) {
+          if let action, !action.badgeText.isEmpty {
+            ExtensionActionBadge(text: action.badgeText, background: action.badgeBackground, foreground: action.badgeTextColor)
+              .alignmentGuide(.trailing) { $0[.trailing] - 5 }
+              .alignmentGuide(.bottom) { $0[.bottom] - 4 }
+              .e2eFrame("extension.badge.\(workspaceID?.uuidString ?? "global").\(info.id)")
+          }
+        }
+        .padding(6)
     }
     .buttonStyle(.tabText)
     .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
     .frame(width: 29)
     .accessibilityLabel(info.name)
-    .topBarToolTip([TopBarToolTip(info.name, shortcut: app.keycaps(.favoriteExtensionsLauncher))])
+    .accessibilityValue(action?.badgeText ?? "")
+    .topBarToolTip([TopBarToolTip(Self.toolTip(name: info.name, title: action?.title), shortcut: app.keycaps(.favoriteExtensionsLauncher))])
     // The active window's icons only (more windows: the popup hangs from the window it opened in).
     .modifier(IconFrameReporter(system: system, id: info.id,
                                 enabled: interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID))
@@ -103,6 +115,53 @@ struct ExtensionIconButton: View {
     } else {
       button
     }
+  }
+}
+
+extension ExtensionIconButton {
+  /// The extension's name, or the title it set for the page (setTitle) when that says more, as Chrome's tooltip does.
+  static func toolTip(name: String, title: String?) -> String {
+    guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty, title != name else { return name }
+    return title
+  }
+}
+
+/// An extension's badge (chrome.action.setBadgeText), drawn like Chrome's: a rounded label over the icon's bottom-right
+/// corner, at most four characters, in the extension's colours, else a neutral one with the most contrasting text.
+struct ExtensionActionBadge: View {
+  let text: String
+  let background: RGBA?
+  let foreground: RGBA?
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// Chrome's default (`kColorExtensionIconBadgeBackgroundDefault`, the neutral container colour).
+  private var fill: RGBA {
+    if let background { return RGBA(r: background.r, g: background.g, b: background.b) }  // drawn opaque, as Chrome does
+    return colorScheme == .dark ? RGBA(r: 0x47 / 255, g: 0x47 / 255, b: 0x47 / 255) : RGBA(r: 0xE3 / 255, g: 0xE3 / 255, b: 0xE3 / 255)
+  }
+
+  /// The set text colour, else black or white, whichever contrasts more with the badge (`GetColorWithMaxContrast`).
+  private var ink: RGBA {
+    if let foreground { return foreground }
+    return Self.relativeLuminance(fill) > 0.18 ? RGBA(r: 0, g: 0, b: 0) : RGBA(r: 1, g: 1, b: 1)
+  }
+
+  static func relativeLuminance(_ c: RGBA) -> Double {
+    func channel(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+    return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+  }
+
+  var body: some View {
+    Text(String(text.prefix(4)))
+      .font(.system(size: 8.5, weight: .semibold))
+      .monospacedDigit()
+      .lineLimit(1)
+      .fixedSize()
+      .foregroundStyle(Color(nsColor: ink.nsColor))
+      .padding(.horizontal, 2.5)
+      .frame(minWidth: 12, minHeight: 11)
+      .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color(nsColor: fill.nsColor)))
+      .allowsHitTesting(false)
   }
 }
 
@@ -128,9 +187,11 @@ struct ExtensionIconImage: View {
   let system: ExtensionsSystem
   let id: String
   let size: CGFloat
+  /// The icon the extension set for the page (setIcon), shown instead of its own.
+  var image: NSImage?
 
   var body: some View {
-    if let icon = system.icon(id) {
+    if let icon = image ?? system.icon(id) {
       Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: size, height: size)
     } else {
       Image(systemName: "puzzlepiece.extension.fill").font(.system(size: size * 0.85, weight: .semibold)).frame(width: size, height: size)
@@ -147,7 +208,11 @@ struct ExtensionOverflowMenu: View {
 
   private var menuItems: [DewMenuItem] {
     var items: [DewMenuItem] = extensions.map { info in
-      .button(info.name, image: system.icon(info.id)?.resized(to: 17)) { system.togglePopup(info.id) }
+      // The page's action state, as on the pinned buttons: the icon the extension set, its badge text after the name.
+      let action = system.actionAppearance(info.id, in: workspaceID)
+      let badge = action?.badgeText.trimmingCharacters(in: .whitespaces) ?? ""
+      return .button(badge.isEmpty ? info.name : "\(info.name) (\(badge))",
+                     image: (action?.icon ?? system.icon(info.id))?.resized(to: 17)) { system.togglePopup(info.id) }
     }
     if !extensions.isEmpty { items.append(.divider) }
     items.append(.button("Workspace Settings", systemImage: "gearshape.fill") { system.openWorkspaceSettings(workspaceID) })

@@ -667,11 +667,18 @@ public struct ExtensionActionState: Hashable, Sendable {
   public var title: String
   public var iconPNG: Data?
   public var badgeText: String
+  /// Nil: not set by the extension (the default badge colour).
   public var badgeBackground: RGBA?
+  /// Nil: not set by the extension (the colour that contrasts most with the background).
+  public var badgeTextColor: RGBA?
+  /// `iconPNG` is one the extension set (setIcon), not its manifest's.
+  public var iconIsDynamic: Bool
   public var hasPopup: Bool
   public var isEnabled: Bool
-  public init(title: String, iconPNG: Data?, badgeText: String, badgeBackground: RGBA?, hasPopup: Bool, isEnabled: Bool) {
-    self.title = title; self.iconPNG = iconPNG; self.badgeText = badgeText; self.badgeBackground = badgeBackground; self.hasPopup = hasPopup; self.isEnabled = isEnabled
+  public init(title: String, iconPNG: Data?, badgeText: String, badgeBackground: RGBA?, badgeTextColor: RGBA? = nil,
+              iconIsDynamic: Bool = false, hasPopup: Bool, isEnabled: Bool) {
+    self.title = title; self.iconPNG = iconPNG; self.badgeText = badgeText; self.badgeBackground = badgeBackground
+    self.badgeTextColor = badgeTextColor; self.iconIsDynamic = iconIsDynamic; self.hasPopup = hasPopup; self.isEnabled = isEnabled
   }
 }
 
@@ -706,6 +713,12 @@ public enum ExtensionPopupPresentation: Sendable {
   func loadUnpacked(at url: URL) async throws -> String
   /// Current action state of an extension for a tab (nil if the extension has no action).
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState?
+  /// Whether `actionState` is the extension's live state (setIcon, setBadgeText, …) and `onActionChange` reports its
+  /// changes. False: the manifest's title and icon, no badge.
+  var reportsActionChanges: Bool { get }
+  /// Called on main when an extension's action state changed: for one page (a navigation clears a page's own values),
+  /// or for every page without values of their own (`nil`).
+  var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)? { get set }
   /// Called when an extension asks to be installed (Web Store). Unset → engine default behaviour.
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? { get set }
   /// Opens the extension's action for `tab`. `.hosted` returns a handle to embed (popup page), `.native` returns nil.

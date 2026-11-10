@@ -553,6 +553,78 @@ NSString* DewLoadUnpackedScript(NSString* path) {
 
 // MARK: Action state / hosted popups
 
+// Action changes reported by patch 0013, coalesced per run loop turn ("<id>\t<browser>").
+static NSMutableOrderedSet<NSString*>* g_actionChanges = nil;
+
+// Counters for `extensionActionDiagnostics` (tests).
+static int g_actionWatchCalls = 0, g_actionWatchOK = 0, g_actionCallbacks = 0, g_actionDelivered = 0;
+
+static void ExtensionActionChanged(const char* extensionID, int browserID) {
+  g_actionCallbacks++;
+  if (!extensionID) {
+    return;
+  }
+  if (!g_actionChanges) {
+    g_actionChanges = [NSMutableOrderedSet orderedSet];
+  }
+  BOOL scheduled = g_actionChanges.count > 0;
+  [g_actionChanges addObject:[NSString stringWithFormat:@"%s\t%d", extensionID, browserID]];
+  if (scheduled) {
+    return;
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSArray<NSString*>* changes = [g_actionChanges.array copy];  // `array` is a live view: copy before emptying the set
+    [g_actionChanges removeAllObjects];
+    DewEngineCore* engine = [DewEngineCore current];
+    id<DewEngineDelegate> delegate = engine.delegate;
+    if (!engine || engine.isShuttingDown || ![delegate respondsToSelector:@selector(engine:extensionActionDidChange:browser:)]) {
+      return;
+    }
+    for (NSString* change in changes) {
+      g_actionDelivered++;
+      NSArray<NSString*>* parts = [change componentsSeparatedByString:@"\t"];
+      [delegate engine:engine extensionActionDidChange:parts[0] browser:parts[1].integerValue];
+    }
+  });
+}
+
+namespace dew {
+void WatchExtensionActions(int browserID) {
+  const ExtensionActionExports& exports = ExtensionAction();
+  if (!exports.watch) {
+    return;
+  }
+  static bool registered = false;
+  if (!registered) {
+    registered = true;
+    exports.setCallback(&ExtensionActionChanged);
+  }
+  g_actionWatchCalls++;
+  bool ok = exports.watch(browserID);
+  g_actionWatchOK += ok ? 1 : 0;
+}
+}  // namespace dew
+
+// An ARGB colour from Chrome; nil when it's transparent, which is how Chrome says "not set".
+static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
+  if ((argb >> 24) == 0) {
+    return nil;
+  }
+  return [NSColor colorWithSRGBRed:((argb >> 16) & 0xFF) / 255.0
+                             green:((argb >> 8) & 0xFF) / 255.0
+                              blue:(argb & 0xFF) / 255.0
+                             alpha:(argb >> 24) / 255.0];
+}
+
+- (NSString*)extensionActionDiagnostics {
+  return [NSString stringWithFormat:@"watch %d (ok %d), callbacks %d, delivered %d", g_actionWatchCalls, g_actionWatchOK,
+                                    g_actionCallbacks, g_actionDelivered];
+}
+
+- (BOOL)extensionActionChangesSupported {
+  return ExtensionAction().state != nullptr;
+}
+
 - (DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab {
   DewExtensionInfo* info = [self extensionWithIdentifier:identifier];
   NSDictionary* manifest = g_manifests[identifier];
@@ -568,12 +640,28 @@ NSString* DewLoadUnpackedScript(NSString* path) {
   state.hasPopup = info.hasPopup;
   state.popupURL = info.popupPath;
   state.enabled = info.enabled;
-  NSDictionary* overrides = [tab extensionActionOverrides][identifier];
-  if ([overrides[@"title"] isKindOfClass:NSString.class]) {
-    state.title = overrides[@"title"];
-  }
-  if ([overrides[@"badge"] isKindOfClass:NSString.class]) {
-    state.badgeText = overrides[@"badge"];
+  // Chrome's live state for this page (patch 0013): what setTitle / setIcon / setBadge* left for it, else the
+  // extension's default. Read in the page's own profile (a separate-cookies workspace's copy of the extension).
+  const ExtensionActionExports& exports = ExtensionAction();
+  if (exports.state && tab.cefIdentifier > 0 && !tab.isClosed) {
+    exports.state((int)tab.cefIdentifier, identifier.UTF8String,
+                  [](void* context, const char* title, const char* badgeText, uint32_t badgeBackground,
+                     uint32_t badgeTextColor, bool visible, const uint8_t* iconPNG, size_t iconPNGSize) {
+                    DewExtensionActionState* s = (__bridge DewExtensionActionState*)context;
+                    NSString* t = title ? @(title) : nil;
+                    if (t.length) {
+                      s.title = t;
+                    }
+                    s.badgeText = (badgeText ? @(badgeText) : nil) ?: @"";
+                    s.badgeBackground = ColorFromARGB(badgeBackground);
+                    s.badgeTextColor = ColorFromARGB(badgeTextColor);
+                    if (iconPNG && iconPNGSize > 0) {
+                      s.iconPNG = [NSData dataWithBytes:iconPNG length:iconPNGSize];
+                      s.iconIsDynamic = YES;
+                    }
+                    (void)visible;  // Dew shows pinned buttons whatever the page; Chrome greys a hidden one
+                  },
+                  (__bridge void*)state);
   }
   return state;
 }

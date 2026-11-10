@@ -388,7 +388,12 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, copy) NSString* title;
 @property(nonatomic, copy, nullable) NSData* iconPNG;
 @property(nonatomic, copy) NSString* badgeText;
+/// Nil: the extension didn't set one (drawn with the default badge colour).
 @property(nonatomic, strong, nullable) NSColor* badgeBackground;
+/// Nil: the extension didn't set one (drawn in the colour that contrasts most with the background).
+@property(nonatomic, strong, nullable) NSColor* badgeTextColor;
+/// The icon is one the extension set (setIcon), not its manifest's.
+@property(nonatomic) BOOL iconIsDynamic;
 @property(nonatomic) BOOL hasPopup;
 @property(nonatomic, copy, nullable) NSString* popupURL;
 @property(nonatomic) BOOL enabled;

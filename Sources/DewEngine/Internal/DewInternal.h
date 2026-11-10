@@ -80,6 +80,21 @@ struct PageContentExports {
              void* context) = nullptr;  // 1 started, -1 unknown browser
 };
 const PageContentExports& PageContent();
+// Chromium patch 0013's exports: extension action state (setIcon / setBadgeText / setBadgeBackgroundColor /
+// setBadgeTextColor / setTitle) as Chrome's toolbar would draw it, and a callback on each change (null without the
+// patch: the action state is the manifest's). UI thread only.
+struct ExtensionActionExports {
+  // The change callback: the extension and the CEF browser id of the page whose state changed (0 = its default).
+  void (*setCallback)(void (*callback)(const char* extensionID, int browserID)) = nullptr;
+  bool (*watch)(int browserID) = nullptr;  // forward the changes of that page's profile (once per profile)
+  bool (*state)(int browserID, const char* extensionID,
+                void (*done)(void* context, const char* title, const char* badgeText, uint32_t badgeBackground,
+                             uint32_t badgeTextColor, bool visible, const uint8_t* iconPNG, size_t iconPNGSize),
+                void* context) = nullptr;
+};
+const ExtensionActionExports& ExtensionAction();
+// Starts forwarding extension action changes of that page's profile to the engine delegate (with patch 0013).
+void WatchExtensionActions(int browserID);
 // Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.
@@ -420,8 +435,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
 /// Internal pages: the next file chooser is answered with `path` instead of prompting.
 - (void)setPendingFileChooserPath:(nullable NSString*)path;
-/// Per-extension action overrides reported for this tab (title/badge), keyed by extension id.
-- (NSDictionary<NSString*, NSDictionary*>*)extensionActionOverrides;
 /// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.
 - (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu;
 @end

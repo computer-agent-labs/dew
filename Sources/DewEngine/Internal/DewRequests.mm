@@ -126,6 +126,24 @@ const PageContentExports& PageContent() {
   }();
   return exports;
 }
+
+const ExtensionActionExports& ExtensionAction() {
+  static const ExtensionActionExports exports = [] {
+    ExtensionActionExports e;
+    void* handle = FrameworkHandle();
+    if (!handle) {
+      return e;
+    }
+    e.setCallback = (decltype(e.setCallback))dlsym(handle, "dew_extension_action_set_callback");
+    e.watch = (decltype(e.watch))dlsym(handle, "dew_extension_action_watch");
+    e.state = (decltype(e.state))dlsym(handle, "dew_extension_action_state");
+    if (!e.setCallback || !e.watch || !e.state) {
+      e = ExtensionActionExports();
+    }
+    return e;
+  }();
+  return exports;
+}
 }  // namespace dew
 
 @implementation DewPopupFeatures

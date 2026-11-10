@@ -9,6 +9,8 @@ final class CEFExtensionsController: ExtensionsController {
   private(set) var isInstalledListCurrent = false
   var onChange: (@MainActor () -> Void)?
   var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
+  var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)?
+  var reportsActionChanges: Bool { engine?.core.extensionActionChangesSupported ?? false }
 
   init(engine: CEFBrowserEngine) {
     self.engine = engine
@@ -183,7 +185,14 @@ final class CEFExtensionsController: ExtensionsController {
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? {
     guard let core = engine?.core, let h = tab as? CEFBrowserHandle, let s = core.actionState(forExtension: id, tab: h.core) else { return nil }
     return ExtensionActionState(title: s.title, iconPNG: s.iconPNG, badgeText: s.badgeText,
-                                badgeBackground: s.badgeBackground.flatMap(CEFBrowserHandle.rgba), hasPopup: s.hasPopup, isEnabled: s.enabled)
+                                badgeBackground: s.badgeBackground.flatMap(CEFBrowserHandle.rgba),
+                                badgeTextColor: s.badgeTextColor.flatMap(CEFBrowserHandle.rgba), iconIsDynamic: s.iconIsDynamic,
+                                hasPopup: s.hasPopup, isEnabled: s.enabled)
+  }
+
+  /// Patch 0013: an extension's action state changed on a page (its CEF browser id) or for every page (0).
+  func actionDidChange(_ id: String, browser: Int) {
+    onActionChange?(id, browser == 0 ? nil : BrowserID(browser))
   }
 
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {

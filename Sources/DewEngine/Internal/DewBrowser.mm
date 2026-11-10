@@ -4689,10 +4689,6 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   }];
 }
 
-- (NSDictionary<NSString*, NSDictionary*>*)extensionActionOverrides {
-  return @{};
-}
-
 - (void)evaluateJavaScript:(NSString*)script
                userGesture:(BOOL)userGesture
                 completion:(void (^)(NSString*, NSString*))completion {

@@ -375,6 +375,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
       return app.runtime.browser(for: tab)
     }
+    // A workspace title row's buttons show the action state (setIcon, badges) of the page that workspace shows: in the
+    // window that shows it (each has its own open applet and right panel), its focused pane's page; never a
+    // mini-window's. A workspace no window shows: its focused pane's page.
+    extensions.rowBrowser = { [weak self] workspaceID in
+      guard let services = self?.services, let workspace = services.library.workspace(withID: workspaceID) else { return nil }
+      let tab = services.windows.window(showing: workspace)?.focusedTab ?? workspace.activeTab
+      return tab.flatMap { services.runtime.browser(for: $0) }
+    }
     extensions.isRightPanelShowingSplitPage = { [weak self] in self?.appState?.splitScreenShowsSideTab ?? false }
     extensions.isKeyWindowMiniWindow = { [weak self] in self?.appState?.miniWindowTabID != nil }
     extensions.setSidePopupVisible = { [weak self, weak extensions] visible in

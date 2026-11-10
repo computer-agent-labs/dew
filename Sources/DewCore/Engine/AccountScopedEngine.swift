@@ -159,6 +159,7 @@ final class AccountScopedExtensions: ExtensionsController {
     wrapped.onChange = nil
     wrapped.onInstallRequest = nil
     wrapped.isolatedProfileExtensions = nil
+    wrapped.onActionChange = nil
   }
 
   private func open() throws {
@@ -182,6 +183,11 @@ final class AccountScopedExtensions: ExtensionsController {
   var isolatedProfileExtensions: (@MainActor (String) -> Set<String>)? {
     get { isOpen ? wrapped.isolatedProfileExtensions : nil }
     set { if isOpen { wrapped.isolatedProfileExtensions = newValue } }
+  }
+  var reportsActionChanges: Bool { wrapped.reportsActionChanges }
+  var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)? {
+    get { isOpen ? wrapped.onActionChange : nil }
+    set { if isOpen { wrapped.onActionChange = newValue } }
   }
 
   func refresh() async {

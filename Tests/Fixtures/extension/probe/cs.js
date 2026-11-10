@@ -66,6 +66,20 @@
       chrome.runtime.sendMessage({type: 'open-tab', url: e.data.url}, function (resp) { publish('opentab', resp || null); });
       return;
     }
+    if (e.data.what === 'action') {
+      // chrome.action setIcon / setBadgeText / setBadgeBackgroundColor / setBadgeTextColor, for this tab or globally.
+      try {
+        chrome.runtime.sendMessage({type: 'set-action', scope: e.data.scope, icon: e.data.icon, badge: e.data.badge,
+                                    color: e.data.color, textColor: e.data.textColor},
+                                   function (resp) {
+                                     const err = chrome.runtime.lastError;
+                                     publish('action', resp || {error: err ? err.message : 'no response'});
+                                   });
+      } catch (err) {
+        publish('action', {error: 'sendMessage threw: ' + err.message});  // e.g. the extension reloaded under this page
+      }
+      return;
+    }
     if (e.data.what === 'open-window' || e.data.what === 'close-window' || e.data.what === 'resize-window' ||
         e.data.what === 'window-bounds') {
       chrome.runtime.sendMessage({type: e.data.what, url: e.data.url, width: e.data.width, height: e.data.height},

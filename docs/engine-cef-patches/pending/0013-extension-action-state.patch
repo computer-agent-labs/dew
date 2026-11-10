@@ -1,0 +1,209 @@
+diff --git a/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc b/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc
+index ae13b22..a45af58 100644
+--- a/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc
++++ b/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc
+@@ -4,11 +4,28 @@
+ 
+ #include "cef/libcef/browser/chrome/extensions/chrome_extension_util.h"
+ 
++#include <map>
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "base/no_destructor.h"
+ #include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/extensions/extension_action_dispatcher.h"
++#include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/sessions/content/session_tab_helper.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
++#include "extensions/browser/extension_action.h"
++#include "extensions/browser/extension_action_manager.h"
++#include "extensions/browser/extension_registry.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/codec/png_codec.h"
++#include "ui/gfx/image/image.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/gfx/image/image_skia_rep.h"
+ 
+ namespace cef {
+ 
+@@ -72,3 +89,175 @@ bool IsAlloyContents(content::WebContents* contents, bool primary_only) {
+ }
+ 
+ }  // namespace cef
++
++// Dew: extension action state (chrome.action / browserAction setIcon,
++// setBadgeText, setBadgeBackgroundColor, setBadgeTextColor, setTitle) for the
++// embedder's own extension buttons. Chrome keeps that state in
++// extensions::ExtensionAction, per profile and per tab, and announces each
++// change through ExtensionActionDispatcher, but only its toolbar reads them;
++// Dew draws its own buttons. The app looks these up with dlsym (UI thread
++// only) and falls back to the manifest's icon and title without them.
++namespace {
++
++using DewActionCallback = void (*)(const char* extension_id,
++                                       int browser_id);
++
++DewActionCallback g_dew_action_callback = nullptr;
++
++// Forwards one profile's action changes to the app: the CEF browser id of the
++// page whose state changed, or 0 for a change to the extension's default (every
++// page without its own value). One per watched dispatcher (an off-the-record
++// profile shares its parent's: the dispatcher is redirected in incognito).
++class DewActionObserver
++    : public extensions::ExtensionActionDispatcher::Observer {
++ public:
++  static void Watch(content::BrowserContext* context) {
++    auto* dispatcher = extensions::ExtensionActionDispatcher::Get(context);
++    if (dispatcher && !Watched().contains(dispatcher)) {
++      Watched()[dispatcher] = new DewActionObserver(dispatcher);
++    }
++  }
++
++  void OnExtensionActionUpdated(
++      extensions::ExtensionAction* extension_action,
++      content::WebContents* web_contents,
++      content::BrowserContext* browser_context) override {
++    if (!g_dew_action_callback) {
++      return;
++    }
++    int browser_id = 0;
++    if (web_contents) {
++      auto browser = CefBrowserHostBase::GetBrowserForContents(web_contents);
++      if (!browser) {
++        return;  // not a page the app shows
++      }
++      browser_id = browser->GetIdentifier();
++    }
++    g_dew_action_callback(extension_action->extension_id().c_str(),
++                              browser_id);
++  }
++
++  void OnShuttingDown() override {
++    dispatcher_->RemoveObserver(this);
++    Watched().erase(dispatcher_);
++    delete this;
++  }
++
++ private:
++  explicit DewActionObserver(
++      extensions::ExtensionActionDispatcher* dispatcher)
++      : dispatcher_(dispatcher) {
++    dispatcher_->AddObserver(this);
++  }
++  ~DewActionObserver() override = default;
++
++  static std::map<extensions::ExtensionActionDispatcher*,
++                  DewActionObserver*>&
++  Watched() {
++    static base::NoDestructor<std::map<extensions::ExtensionActionDispatcher*,
++                                       DewActionObserver*>>
++        watched;
++    return *watched;
++  }
++
++  raw_ptr<extensions::ExtensionActionDispatcher> dispatcher_;
++};
++
++content::WebContents* DewActionContents(int browser_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return nullptr;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  return browser ? browser->GetWebContents() : nullptr;
++}
++
++}  // namespace
++
++// Registers the app's change callback (nullptr stops it).
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_action_set_callback(DewActionCallback callback) {
++  g_dew_action_callback = callback;
++}
++
++// Starts forwarding the action changes of the profile of |browser_id| (once
++// per profile; the app calls it for each new page). False = unknown browser.
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_action_watch(int browser_id) {
++  content::WebContents* contents = DewActionContents(browser_id);
++  if (!contents) {
++    return false;
++  }
++  DewActionObserver::Watch(contents->GetBrowserContext());
++  return true;
++}
++
++// What |extension_id|'s button shows on the page |browser_id|, as Chrome's
++// toolbar computes it (ExtensionActionViewModel::GetIcon): passed to
++// |callback| (its pointers are valid during the call only). Colors are ARGB;
++// a badge color the extension didn't set is 0 (transparent), which Chrome draws
++// with its theme's default background and the most contrasting text. |icon| is
++// the icon the extension set (setIcon, else a declarative one) as PNG at the
++// largest scale it has, or empty when it shows its manifest icon. False =
++// unknown browser, or no such enabled extension with an action.
++using DewActionStateCallback = void (*)(void* context,
++                                            const char* title,
++                                            const char* badge_text,
++                                            uint32_t badge_background,
++                                            uint32_t badge_text_color,
++                                            bool visible,
++                                            const uint8_t* icon_png,
++                                            size_t icon_png_size);
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_action_state(int browser_id,
++                               const char* extension_id,
++                               DewActionStateCallback callback,
++                               void* context) {
++  content::WebContents* contents = DewActionContents(browser_id);
++  if (!contents || !extension_id || !callback) {
++    return false;
++  }
++  content::BrowserContext* browser_context = contents->GetBrowserContext();
++  const extensions::Extension* extension =
++      extensions::ExtensionRegistry::Get(browser_context)
++          ->enabled_extensions()
++          .GetByID(extension_id);
++  if (!extension) {
++    return false;
++  }
++  extensions::ExtensionAction* action =
++      extensions::ExtensionActionManager::Get(browser_context)
++          ->GetExtensionAction(*extension);
++  if (!action) {
++    return false;
++  }
++  const int tab_id = extensions::ExtensionTabUtil::GetTabId(contents);
++  gfx::Image icon = action->GetExplicitlySetIcon(tab_id);
++  if (icon.IsEmpty()) {
++    icon = action->GetDeclarativeIcon(tab_id);
++  }
++  std::vector<uint8_t> png;
++  if (!icon.IsEmpty()) {
++    const gfx::ImageSkia skia = icon.AsImageSkia();
++    float best_scale = 0;
++    SkBitmap best;
++    for (const gfx::ImageSkiaRep& rep : skia.image_reps()) {
++      if (!rep.is_null() && rep.scale() > best_scale) {
++        best_scale = rep.scale();
++        best = rep.GetBitmap();
++      }
++    }
++    if (!best.drawsNothing()) {
++      png = gfx::PNGCodec::EncodeBGRASkBitmap(best,
++                                              /*discard_transparency=*/false)
++                .value_or(std::vector<uint8_t>());
++    }
++  }
++  const std::string title = action->GetTitle(tab_id);
++  const std::string badge = action->GetDisplayBadgeText(tab_id);
++  callback(context, title.c_str(), badge.c_str(),
++           action->GetBadgeBackgroundColor(tab_id),
++           action->GetBadgeTextColor(tab_id), action->GetIsVisible(tab_id),
++           png.empty() ? nullptr : png.data(), png.size());
++  return true;
++}

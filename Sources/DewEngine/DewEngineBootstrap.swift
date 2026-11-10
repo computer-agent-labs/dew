@@ -157,6 +157,11 @@ public enum DewEngineBootstrap {
     (engine.underlying as? CEFBrowserEngine)?.core.pumpStats() ?? [:]
   }
 
+  /// Pages whose profiles the engine watches for extension action changes, and the changes reported (tests).
+  @MainActor public static func extensionActionDiagnostics(_ engine: any BrowserEngine) -> String {
+    (engine.underlying as? CEFBrowserEngine)?.core.extensionActionDiagnostics ?? "not the CEF engine"
+  }
+
   /// Extensions installed in an isolated profile (workspace with separate cookies); nil if unavailable (tests).
   @MainActor public static func isolatedProfileExtensions(_ engine: any BrowserEngine, profileID: String) async -> [ExtensionInfo]? {
     guard let e = engine.underlying as? CEFBrowserEngine else { return nil }

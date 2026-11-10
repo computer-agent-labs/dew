@@ -28,6 +28,10 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)engine:(DewEngineCore*)engine refusesDownloadFromBrowser:(NSInteger)browserIdentifier;
 /// An isolated profile (workspace with separate cookies) finished loading: its extensions can be synced.
 - (void)engine:(DewEngineCore*)engine isolatedProfileDidLoad:(NSString*)profileID;
+/// An extension's action state changed (setIcon, setBadgeText, …; a page's own values are cleared when it navigates):
+/// on the page `browserIdentifier`, or 0 for its default (every page without a value of its own). Coalesced per run
+/// loop turn. Only with Chromium patch 0013 (`extensionActionChangesSupported`).
+- (void)engine:(DewEngineCore*)engine extensionActionDidChange:(NSString*)extensionID browser:(NSInteger)browserIdentifier;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -207,6 +211,11 @@ NS_SWIFT_UI_ACTOR
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString* _Nullable error))completion;
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
 - (nullable DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
+/// The engine reads extensions' live action state and reports its changes (Chromium patch 0013). NO: the action state is
+/// the manifest's title and icon, with no badge.
+@property(nonatomic, readonly) BOOL extensionActionChangesSupported;
+/// Pages watched and changes reported so far (tests).
+@property(nonatomic, readonly, copy) NSString* extensionActionDiagnostics;
 /// Opens the extension's popup page in a new browser handle whose chrome.tabs/windows APIs resolve to `tab`.
 - (void)openHostedExtensionPopup:(NSString*)identifier
                           forTab:(DewBrowser*)tab

@@ -13,6 +13,8 @@ Also waiting: `0012-page-content.patch`: one export,
 ones too, secret values left out by Blink). `dew snapshot` reads another site's frames from it. Without it those frames
 stay `frame "<origin>", not seen into: cross-origin`.
 
+Also waiting: `0013-extension-action-state.patch`: extensions' live action state for Dew's own buttons — `setIcon`, badges (`setBadgeText` / `setBadgeBackgroundColor` / `setBadgeTextColor`), `setTitle`, per page and by default, and a callback on each change. Without it the pinned buttons show the manifest's icon and no badge, as before (Bitwarden's count and locked icon, Video Speed Controller's off icon don't show).
+
 Before that, none waited: `0009-page-discard-in-place.patch` waited here from 2026-10-30 (so the new first run could
 publish on the dev engine) until the release engine switched to the official build, which holds it. Until the shared
 dev dist is rebuilt with 0009 (on hold), dev E2E runs that include the discard suites report them ENV-BLOCKED (exit 3).

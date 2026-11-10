@@ -68,6 +68,11 @@ public extension ExtensionsController {
     set {}
   }
   func isolatedProfileExtensionsDidChange() {}
+  var reportsActionChanges: Bool { false }
+  var onActionChange: (@MainActor (_ extensionID: String, _ browser: BrowserID?) -> Void)? {
+    get { nil }
+    set {}
+  }
 }
 
 /// An engine without Annotated Page Content (`BrowserHandle.pageContent`).

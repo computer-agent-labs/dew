@@ -207,6 +207,43 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     }).catch(function (e) { sendResponse({error: e.message}); });
     return true;
   }
+  if (msg.type === 'set-action') {
+    // What a toolbar button shows (Bitwarden's locked icon and login count, Video Speed Controller's off icon): an icon
+    // drawn in one colour (imageData at 16 and 32 px), badge text and colours, for the asking tab (scope 'tab') or as
+    // the default for every tab ('global'). A missing field is left as it is; icon 'manifest' goes back to the
+    // manifest's icon (setIcon with its paths). Each call is bounded: a hang answers with the call that hung.
+    (async function () {
+      const details = msg.scope === 'tab' ? {tabId: sender.tab && sender.tab.id} : {};
+      async function call(name, promise) {
+        const r = await withTimeout(promise, 3000, TIMEOUT);
+        if (r === TIMEOUT) throw new Error(name + ' did not answer');
+        return r;
+      }
+      try {
+        if (msg.icon === 'manifest') {
+          await call('setIcon', chrome.action.setIcon(Object.assign({path: {16: 'icon16.png', 32: 'icon32.png'}}, details)));
+        } else if (typeof msg.icon === 'string') {
+          const imageData = {};
+          for (const size of [16, 32]) {
+            const canvas = new OffscreenCanvas(size, size);
+            const g = canvas.getContext('2d');
+            g.fillStyle = msg.icon;
+            g.fillRect(0, 0, size, size);
+            imageData[size] = g.getImageData(0, 0, size, size);
+          }
+          await call('setIcon', chrome.action.setIcon(Object.assign({imageData: imageData}, details)));
+        }
+        if (typeof msg.badge === 'string') await call('setBadgeText', chrome.action.setBadgeText(Object.assign({text: msg.badge}, details)));
+        if (msg.color) await call('setBadgeBackgroundColor', chrome.action.setBadgeBackgroundColor(Object.assign({color: msg.color}, details)));
+        if (msg.textColor) await call('setBadgeTextColor', chrome.action.setBadgeTextColor(Object.assign({color: msg.textColor}, details)));
+        const read = msg.scope === 'tab' ? {tabId: details.tabId} : {};
+        sendResponse({tabId: details.tabId || null, badge: await call('getBadgeText', chrome.action.getBadgeText(read))});
+      } catch (e) {
+        sendResponse({error: e.message});
+      }
+    })();
+    return true;
+  }
   if (msg.type === 'probe-request') {
     (async function () {
       const p = await probe();

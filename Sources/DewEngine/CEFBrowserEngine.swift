@@ -308,6 +308,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     extensionsController.isolatedProfileDidLoad(profileID)
   }
 
+  func engine(_ engine: DewEngineCore, extensionActionDidChange extensionID: String, browser browserIdentifier: Int) {
+    extensionsController.actionDidChange(extensionID, browser: browserIdentifier)
+  }
+
   func engine(_ engine: DewEngineCore, extensionInstallRequest request: DewExtensionInstallRequest) {
     extensionsController.deliverInstallRequest(request)
   }
