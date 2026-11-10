@@ -272,6 +272,20 @@ extension UISuites {
       }
       ctx.expect(ws.title != original, "renamed")
 
+      // The ⋯ (row on or off): no ⋯ off the title; on it the ⋯ comes in, and its whole box opens the
+      // settings (a click near its corner, not on the dots).
+      await E2EInput.hover(to: NSPoint(x: title.midX, y: title.maxY + 200), in: w)
+      try await ctx.waitUntil("no ⋯ off the title", timeout: 2) { E2EViewFrames.frame("workspaceTitle.more", in: w) == nil }
+      await E2EInput.hover(to: center(title), in: w)
+      try await ctx.waitUntil("the ⋯ on the hovered title", timeout: 2) { E2EViewFrames.frame("workspaceTitle.more", in: w) != nil }
+      await ctx.sleep(0.25)
+      let more = try ctx.unwrap(E2EViewFrames.frame("workspaceTitle.more", in: w), "the ⋯")
+      ctx.expect(more.maxX <= title.maxX + 0.5, "the ⋯ at the title's end", "⋯ \(more), title \(title)")
+      await E2EInput.click(at: NSPoint(x: more.minX + 3, y: more.minY + 4), in: w)
+      try await ctx.waitUntil("the ⋯ opens Workspace Settings", timeout: 3) { ws.liveState.editingAttribute == .settings && popover() != nil }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("and Esc closes it", timeout: 3) { ws.liveState.editingAttribute == nil && popover() == nil }
+
       // ⌥W opens the popover with the name focused; Esc reverts and closes.
       await E2EInput.press("w", modifiers: .option, in: w)
       try await ctx.waitUntil("⌥W opens the popover on the name", timeout: 3) { ws.liveState.editingAttribute == .title && typingInPopover() }
