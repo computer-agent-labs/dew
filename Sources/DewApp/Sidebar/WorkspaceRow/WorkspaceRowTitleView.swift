@@ -23,6 +23,8 @@ struct WorkspaceRowTitleView: View {
   @State private var closedAt: Date?
   @State private var titleFrame: CGRect = .zero
   @State private var switcherFrame: CGRect = .zero
+  /// The name's whole width, unshortened: the pinned icons give way to it.
+  @State private var nameWidth: CGFloat = 0
 
   private var row: WorkspaceRowController { app.workspaceRow }
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
@@ -31,6 +33,20 @@ struct WorkspaceRowTitleView: View {
   static let bubble: CGFloat = 30
   /// From the icon's column (a page row's favicon column) to the name: the circle's overhang, then 5 pt clear.
   static let nameGap: CGFloat = 8
+  /// A pinned extension's button (`ExtensionIconButton`), and the ⋯ (a page row's action).
+  static let extensionWidth: CGFloat = 29
+  static let moreWidth: CGFloat = Metrics.leftIconWidth
+
+  /// The pinned icons that fit beside the whole name, at most three (as the sidebar narrows they go
+  /// one at a time, 3, 2, 1, before the name shortens). The ⋯'s room counts though it only shows on hover, so the
+  /// pointer coming on never takes an icon away.
+  private var inlineExtensions: Int {
+    let pinned = app.extensions?.model.pinnedExtensions(in: workspace.id).count ?? 0
+    let hat: CGFloat = workspace.isPrivate && workspace.icon != Workspace.incognitoIcon ? 17 + Self.nameGap - 3 : 0
+    let used = 2 * Metrics.tabPadding + Metrics.leftIconWidth + Self.nameGap + hat + nameWidth + 4 + Self.moreWidth
+    let fit = Int(((width - used) / Self.extensionWidth).rounded(.down))
+    return min(max(fit, 0), pinned, 3)
+  }
 
   private var titleFill: Color {
     editing != nil || titleHovered && !app.sidebar.isDragging ? palette.frameHighlight : .clear
@@ -41,13 +57,21 @@ struct WorkspaceRowTitleView: View {
     app.library.visibleWorkspaces.contains { $0 !== workspace && $0.showBadge }
   }
 
+  /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
+  /// (not an empty place kept for it).
+  private var settingsShown: Bool { titleHovered || editing != nil }
+
   var body: some View {
     HStack(spacing: 0) {
       switcherButton
-      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width - Metrics.leftIconWidth, rowHovered: titleHovered || editing != nil,
-                                overflowMenu: false)
-      settingsButton
+      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: titleHovered || editing != nil,
+                                overflowMenu: false, inlineLimit: inlineExtensions)
+      if settingsShown {
+        settingsButton
+          .transition(.opacity.combined(with: .offset(x: 6)))
+      }
     }
+    .animationWrapper(.easeInOut(duration: 0.12), value: settingsShown)
     .padding(.horizontal, Metrics.tabPadding)
     .frame(height: Metrics.tabPillHeight)
     // One hover for the whole title (two hovers, name and icon, didn't look polished).
@@ -98,6 +122,10 @@ struct WorkspaceRowTitleView: View {
           .foregroundColor(Color.primary.opacity(0.9))
           .lineLimit(1)
           .truncationMode(.tail)
+          .background {
+            Text(workspace.displayTitle).font(.system(size: 15, weight: .semibold)).kerning(0.1).fixedSize().hidden()
+              .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { nameWidth = $0 }
+          }
         Spacer(minLength: 0)
       }
       .frame(height: Metrics.tabPillHeight)
@@ -140,8 +168,7 @@ struct WorkspaceRowTitleView: View {
   // MARK: ⋯: the workspace's settings
 
   private var settingsButton: some View {
-    let shown = titleHovered || editing != nil
-    return Button {
+    Button {
       if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
       workspace.liveState.editingAttribute = editing == nil ? .settings : nil
     } label: {
@@ -149,9 +176,8 @@ struct WorkspaceRowTitleView: View {
       Image(systemName: "ellipsis").rotationEffect(.degrees(-90))
     }
     .tabActionStyle(.icon)
+    .frame(width: Self.moreWidth)
     .padding(.vertical, Metrics.tabPadding)
-    .opacity(shown ? 1 : 0)
-    .animationWrapper(.easeInOut(duration: 0.1), value: shown)
     .onHover { settingsHovered = $0 }
     .topBarToolTip(settingsHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
     .accessibilityLabel("Workspace settings")

@@ -73,6 +73,10 @@ final class WorkspaceRowController {
 
   /// The setting is on.
   var isOn: Bool { app.preferences.enableWorkspaceRow }
+  /// The row is out over the title's Tidy and Clear: they take no hover or tooltip from a pointer on its tiles
+  /// (otherwise hovering a tile would light Clear under it). Their hover asks this, as it doesn't know the row lies
+  /// over them; the page list's own hover asks the window what's on top (`isFrontmost`).
+  var coversActionsRow: Bool { isOn && isVisible }
 
   /// The column's place while two fingers move it between workspaces (`WorkspaceSwipe`).
   @ObservationIgnored let swipe = WorkspaceSwipeState()

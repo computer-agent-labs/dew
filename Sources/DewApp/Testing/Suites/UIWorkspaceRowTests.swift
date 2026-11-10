@@ -52,9 +52,15 @@ extension UISuites {
       try await ctx.waitUntil("leaving closes it", timeout: 2) { !row.isVisible }
       await ctx.sleep(0.3)
 
-      // The ⋯ (shown while the title is hovered) edits; the row never opens on the way.
+      // The ⋯ shows while the title is hovered (its end, past the workspaces button) and edits; the row never opens on
+      // the way.
+      let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the title")
+      ctx.expect(E2EViewFrames.frame("workspaceRow.settings", in: w) == nil, "no ⋯ (nor room kept for it) off the title")
+      await E2EInput.hover(to: NSPoint(x: title.maxX - 2, y: title.midY), in: w)
+      try await ctx.waitUntil("the ⋯ shows on the hovered title", timeout: 1) { E2EViewFrames.frame("workspaceRow.settings", in: w) != nil }
+      await ctx.sleep(0.2)
       let more = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the title's ⋯")
-      ctx.expect(more.minX >= button.maxX - 1, "the ⋯ is after the workspaces button, at the title's end")
+      ctx.expect(more.maxX <= title.maxX + 0.5 && more.minX > title.midX, "the ⋯ at the title's end")
       var opened = false
       let watch = Task { @MainActor in
         for _ in 0..<60 {
@@ -79,6 +85,29 @@ extension UISuites {
       await ctx.sleep(0.2)
       if app.currentWorkspace?.liveState.editingAttribute != nil { await E2EInput.click(at: away, in: w) }
       try await ctx.waitUntil("the settings close", timeout: 2) { app.currentWorkspace?.liveState.editingAttribute == nil }
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("nothing out", timeout: 2) { !row.isVisible }
+      await ctx.sleep(0.4)
+
+      // The way a hand goes there (the settings didn't open): over the name, so the row drops, then on
+      // to the ⋯ and a click. The settings open, and stay.
+      await E2EInput.hover(to: onName, in: w)
+      try await ctx.waitUntil("over the name the row drops", timeout: 2) { row.isInteractive }
+      let more2 = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the ⋯ with the row out")
+      await E2EInput.hover(to: NSPoint(x: more2.midX, y: more2.midY), in: w)
+      await ctx.sleep(0.15)
+      await E2EInput.click(at: NSPoint(x: more2.midX, y: more2.midY), in: w)
+      try await ctx.waitUntil("the ⋯ opens the settings with the row out", timeout: 2) {
+        app.currentWorkspace?.liveState.editingAttribute != nil && windowShowing("workspaceSettings.icon") != nil
+      }
+      await ctx.sleep(0.6)
+      ctx.expect(app.currentWorkspace?.liveState.editingAttribute != nil && windowShowing("workspaceSettings.icon") != nil,
+                 "the settings stay open")
+      ctx.expect(!row.isVisible, "the row went")
+      await E2EInput.press(.escape, in: w)
+      await ctx.sleep(0.2)
+      if app.currentWorkspace?.liveState.editingAttribute != nil { await E2EInput.click(at: away, in: w) }
+      try await ctx.waitUntil("the settings close again", timeout: 2) { app.currentWorkspace?.liveState.editingAttribute == nil }
 
       // The icon pins it: it stays with the pointer away, Esc closes it.
       await E2EInput.hover(to: away, in: w)
@@ -443,28 +472,26 @@ extension UISuites {
         model.setPinned(probe.id, in: wsID, pinned: false)
         model.move(probe.id, to: scopeBefore, from: wsID)
       }
-      @MainActor func inAnyWindow(_ id: String) -> (NSWindow, NSRect)? {
-        for window in NSApp.windows where window.isVisible {
-          if let frame = E2EViewFrames.frame(id, in: window) { return (window, frame) }
-        }
-        return nil
-      }
       @MainActor func openSettings() async throws {
+        let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the title")
+        await E2EInput.hover(to: NSPoint(x: title.maxX - 2, y: title.midY), in: w)
+        try await ctx.waitUntil("the ⋯ shows", timeout: 1) { E2EViewFrames.frame("workspaceRow.settings", in: w) != nil }
+        await ctx.sleep(0.15)
         let more = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the title's ⋯")
         await E2EInput.hover(to: NSPoint(x: more.midX, y: more.midY), in: w)
         await ctx.sleep(0.2)
         await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
         try await ctx.waitUntil("the ⋯ opens the settings with the probe's tile and +", timeout: 3) {
-          inAnyWindow("workspaceSettings.extension.\(probe.id)") != nil && inAnyWindow("workspaceSettings.addExtension") != nil
+          windowShowing("workspaceSettings.extension.\(probe.id)") != nil && windowShowing("workspaceSettings.addExtension") != nil
         }
         await ctx.sleep(0.3)
       }
 
       try await openSettings()
-      if let found = inAnyWindow("workspaceSettings.addExtension") { _ = ctx.capture(found.0, "workspace-settings-extensions") }
+      if let found = windowShowing("workspaceSettings.addExtension") { _ = ctx.capture(found.0, "workspace-settings-extensions") }
       // The badge pins it to the title, and again unpins it; the settings stay open.
       for pinned in [true, false] {
-        let (pw, badge) = try ctx.unwrap(inAnyWindow("workspaceSettings.extensionPin.\(probe.id)"), "the pin badge")
+        let (pw, badge) = try ctx.unwrap(windowShowing("workspaceSettings.extensionPin.\(probe.id)"), "the pin badge")
         await E2EInput.click(at: NSPoint(x: badge.midX, y: badge.midY), in: pw)
         try await ctx.waitUntil(pinned ? "the badge pins it" : "the badge unpins it", timeout: 2) {
           model.isPinned(probe.id, in: wsID) == pinned
@@ -475,7 +502,7 @@ extension UISuites {
         ctx.expect(app.currentWorkspace?.liveState.editingAttribute != nil, "the settings stay open")
       }
       // A click on the tile opens the extension, from the title (the settings close first).
-      let (tw, tile) = try ctx.unwrap(inAnyWindow("workspaceSettings.extension.\(probe.id)"), "the probe's tile")
+      let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(probe.id)"), "the probe's tile")
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: tw)
       try await ctx.waitUntil("the tile opens the extension and the settings close", timeout: 5) {
         system.openExtensionID(in: wsID) == probe.id && app.currentWorkspace?.liveState.editingAttribute == nil
@@ -806,6 +833,14 @@ extension UISuites {
       try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
     }
   }
+}
+
+/// A tagged view in whichever visible window holds it (popovers are windows of their own), and that window.
+@MainActor func windowShowing(_ id: String) -> (NSWindow, NSRect)? {
+  for window in NSApp.windows where window.isVisible {
+    if let frame = E2EViewFrames.frame(id, in: window) { return (window, frame) }
+  }
+  return nil
 }
 
 /// The setting on, the sidebar docked and shown (restored after).

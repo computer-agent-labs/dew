@@ -10,11 +10,13 @@ struct ExtensionsTitleRowCluster: View {
   let rowWidth: CGFloat
   let rowHovered: Bool
   var overflowMenu = true
+  var inlineLimit: Int?
   @Environment(AppState.self) private var app
 
   var body: some View {
     if let extensions = app.extensions {
-      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered, overflowMenu: overflowMenu)
+      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered, overflowMenu: overflowMenu,
+                                 inlineLimit: inlineLimit)
     }
   }
 }

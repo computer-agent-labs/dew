@@ -131,6 +131,7 @@ struct TidyBroomButton: View {
 
   /// The glyph's box: its 24 pt drawing at 15 pt.
   private static let glyph: CGFloat = 15
+  private var underRow: Bool { app.workspaceRow.coversActionsRow }
 
   var body: some View {
     // Quick's broom is Organize (2026-11-16); Shared with me has none.
@@ -160,8 +161,9 @@ struct TidyBroomButton: View {
       .disabled(!enabled)
       .allowsHitTesting(!busy)
       .opacity(enabled ? 1 : 0.45)
-      .topBarToolTip([TopBarToolTip(busy ? "Tidying…" : "Tidy: put related pages together")], placement: .trailing)
-      .onHover { hovering = $0 && enabled && !app.sidebar.isDragging }
+      .topBarToolTip(underRow ? [] : [TopBarToolTip(busy ? "Tidying…" : "Tidy: put related pages together")], placement: .trailing)
+      .onHover { hovering = $0 && enabled && !app.sidebar.isDragging && !underRow }
+      .onChange(of: underRow) { _, covered in if covered { hovering = false } }
       // Pressed, it takes no more pointer events while Tidy runs: the exit may never come.
       .onChange(of: busy) { _, _ in hovering = false }
       .animationWrapper(.easeInOut(duration: 0.15), value: hovering)
@@ -224,8 +226,9 @@ struct ClearWorkspaceButton: View {
     .buttonStyle(.plain)
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.45)
-    .topBarToolTip([TopBarToolTip("Close the unlocked pages in this workspace")], placement: .trailing)
-    .onHover { inside in setHovering(inside && enabled && !app.sidebar.isDragging) }
+    .topBarToolTip(underRow ? [] : [TopBarToolTip("Close the unlocked pages in this workspace")], placement: .trailing)
+    .onHover { inside in setHovering(inside && enabled && !app.sidebar.isDragging && !underRow) }
+    .onChange(of: underRow) { _, covered in if covered { setHovering(false) } }
     .animationWrapper(.easeInOut(duration: 0.15), value: hovering)
     // No exit comes when the button goes from under a still pointer (the last unlocked page closed, the panel hidden) or
     // a drag starts: the preview would strike through every new page, and the hover greet the next reveal.
@@ -238,6 +241,8 @@ struct ClearWorkspaceButton: View {
     .accessibilityIdentifier("sidebar.cleanUp")
     .e2eFrame("sidebar.cleanUp")
   }
+
+  private var underRow: Bool { app.workspaceRow.coversActionsRow }
 
   private func setHovering(_ on: Bool) {
     hovering = on

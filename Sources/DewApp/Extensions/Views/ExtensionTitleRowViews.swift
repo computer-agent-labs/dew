@@ -5,9 +5,10 @@ import SwiftUI
 extension ExtensionsSystem {
   /// Pinned extensions of a workspace title row (above the first page): `[⋮ menu] [pinned[2]] [pinned[1]] [pinned[0]]
   /// [new-extension ghost]`. The ⋮ menu shows when the row is narrow or more than three extensions are pinned.
-  func titleRowCluster(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool, overflowMenu: Bool = true) -> some View {
+  func titleRowCluster(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool, overflowMenu: Bool = true,
+                       inlineLimit: Int? = nil) -> some View {
     ExtensionTitleRowCluster(system: self, workspaceID: workspaceID, rowWidth: rowWidth, rowHovered: rowHovered,
-                             overflowMenu: overflowMenu)
+                             overflowMenu: overflowMenu, inlineLimit: inlineLimit)
   }
 
   /// "Extensions" section of the Workspace Settings popover (the workspace's extensions, each pinned or not).
@@ -25,12 +26,15 @@ struct ExtensionTitleRowCluster: View {
   /// The ⋮ menu for the pinned icons that don't fit. Off on the workspace row's title, whose ⋯ opens the workspace's
   /// settings, where every extension of the workspace is (2026-11-10).
   var overflowMenu = true
+  /// How many pinned icons fit, worked out by the title (the workspace row's title gives them up one by one before its
+  /// name shortens); nil: `ExtensionTitleRowLayout`'s rule.
+  var inlineLimit: Int?
 
   var body: some View {
     let model = system.model
     let pinned = model.pinnedExtensions(in: workspaceID)
     let layout = ExtensionTitleRowLayout.make(rowWidth: Double(rowWidth), pinnedCount: pinned.count)
-    let inline = Array(pinned.prefix(layout.inlineCount))
+    let inline = Array(pinned.prefix(inlineLimit.map { min(max($0, 0), pinned.count) } ?? layout.inlineCount))
     // The open popup hangs from its icon: an extension that isn't pinned (or is in the ⋮ menu) shows here while open,
     // left of the pinned ones so they don't move. It isn't saved as pinned.
     let openID = system.openExtensionID(in: workspaceID)
