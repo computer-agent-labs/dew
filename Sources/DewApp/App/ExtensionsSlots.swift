@@ -21,13 +21,16 @@ struct ExtensionsTitleRowCluster: View {
   }
 }
 
-/// Workspace settings popover: its "Extensions" section (the workspace's extensions, pinned or not).
+/// Workspace settings popover: its extensions section (the pinned grid; with the workspace row on, all the workspace's
+/// extensions as tiles).
 struct ExtensionsSettingsSlot: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
 
   var body: some View {
-    if let extensions = app.extensions { extensions.pinnedExtensionsSettings(workspaceID: workspace.id) }
+    if let extensions = app.extensions {
+      extensions.pinnedExtensionsSettings(workspaceID: workspace.id, tiles: app.preferences.enableWorkspaceRow)
+    }
   }
 }
 

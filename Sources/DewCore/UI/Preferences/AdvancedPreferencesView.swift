@@ -33,7 +33,7 @@ struct AdvancedPreferencesView: View {
                        disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
       }
       SettingsGroup("Experimental") {
-        SettingsToggle("Workspace row", subtitle: "Workspaces sit in a row under the title: hover it, or hold ⌘.",
+        SettingsToggle("Workspace row", subtitle: "Workspaces sit in a row under the title: hover or click it, or hold ⌘.",
                        isOn: pref(.enableWorkspaceRow))
       }
     }
