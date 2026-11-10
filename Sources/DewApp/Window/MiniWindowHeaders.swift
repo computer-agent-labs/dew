@@ -29,7 +29,7 @@ struct MiniWindowHeaderView: View {
         MiniWindowTrafficLights(tab: tab, isKey: window.looksKey)
       }
       TitleBarPill(tab: tab, side: false, showsWorkspace: !window.external, miniWindow: true,
-                   strikethrough: hoveringDone && !tab.locked)
+                   strikethrough: hoveringDone && !tab.locked && !tab.isApplet)
         .frame(minWidth: 0, maxWidth: .infinity)
       MiniWindowActions(tab: tab, window: window, workspaceList: workspaceList, hoveringDone: $hoveringDone)
     }
@@ -60,17 +60,16 @@ private struct MiniWindowActions: View {
   var body: some View {
     HStack(spacing: 0) {
       if tab.locked {
-        // The lock icon is "mark as done": the page's "It's locked!" (Unlock / mark its subpages done)
-        // is asked in the main window, so the page goes back there first.
+        // A lock icon in Done's place: a locked page isn't marked as done from a mini-window, it goes back to the main
+        // window, as D takes it.
         Button {
           app.effects.returnFromMiniWindow(tab)
-          app.actions.removeTab(tab)
         } label: {
           Image(systemName: "lock.fill")
         }
         .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringLock))
         .frame(width: Metrics.leftIconWidth)
-        .topBarToolTip([TopBarToolTip("Unlock page")])
+        .topBarToolTip([TopBarToolTip("Locked: back to the main window", shortcut: app.keycaps(.doneMainPage))])
         .accessibilityIdentifier("miniWindow.done")
         .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
       } else {
@@ -133,7 +132,8 @@ private struct MiniWindowActions: View {
   }
 }
 
-/// Old `DonePageIcon`: marks the page done, which closes the mini-window.
+/// Old `DonePageIcon`: marks the page done, which closes the mini-window. An applet isn't marked as done: it goes back to
+/// the main window, as D takes it (2026-11-10).
 private struct MiniWindowDoneButton: View {
   let tab: BrowserTab
   @Binding var hovering: Bool
@@ -141,7 +141,7 @@ private struct MiniWindowDoneButton: View {
 
   var body: some View {
     Button {
-      app.actions.removeTab(tab)
+      if tab.isApplet { app.effects.returnFromMiniWindow(tab) } else { app.actions.removeTab(tab) }
       hovering = false
     } label: {
       Image(systemName: "checkmark")
@@ -149,7 +149,7 @@ private struct MiniWindowDoneButton: View {
     .buttonStyle(MiniWindowActionButtonStyle(hovering: $hovering))
     // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
     .frame(width: Metrics.leftIconWidth)
-    .topBarToolTip([TopBarToolTip("Mark as done", shortcut: app.keycaps(.doneMainPage))])
+    .topBarToolTip([TopBarToolTip(tab.isApplet ? "Done: back to the main window" : "Mark as done", shortcut: app.keycaps(.doneMainPage))])
     .accessibilityIdentifier("miniWindow.done")
     .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
     // Gone under the pointer (the page locked): no "exited" may come.

@@ -245,6 +245,31 @@ final class LazySearchModelTests: XCTestCase {
     context.workspaces[0].isPrivate = false
   }
 
+  /// ⌥⌘N's bar offers the current workspace's applets by name or site; picked, the applet itself shows in a mini-window,
+  /// as an open page does (not a copy of its site). The main window's bar doesn't list them: their tiles are right there.
+  func testQuickSearchOffersApplets() {
+    let mail = TabSummary(title: "Inbox – Gmail", url: URL(string: "https://mail.google.com/mail/u/0/"))
+    let calendar = TabSummary(title: "Calendar", url: URL(string: "https://calendar.google.com/"))
+    context.applets = [mail, calendar]
+    context.appletIDs = [mail.id, calendar.id]
+
+    var model = makeModel(LazySearchRequest(opensInMiniWindow: true))
+    XCTAssertFalse(titles(model).contains("Applets"), "nothing typed: no applets")
+    model.searchText = "gmail"
+    XCTAssertEqual(rows(model, "Applets").map(\.title), ["Inbox – Gmail"])
+    XCTAssertEqual(rows(model, "Applets").first?.subtitle, "– Applet")
+    model.searchText = "google"
+    XCTAssertEqual(rows(model, "Applets").map(\.title), ["Inbox – Gmail", "Calendar"], "by site too")
+    model.searchText = "calendar"
+    model.choose(at: model.flatOptions.firstIndex { $0.action == .applet(calendar.id) }!)
+    XCTAssertEqual(lastAction, "openInMiniWindow(tab: \(calendar.id))")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab") || $0.hasPrefix("openInMiniWindow(http") }, "\(context.log)")
+
+    model = makeModel()
+    model.searchText = "gmail"
+    XCTAssertFalse(titles(model).contains("Applets"), "the main window's bar: \(titles(model))")
+  }
+
   func testHeldModifiersAndSecondaryAction() {
     let model = makeModel()
     env.keyboard.currentModifiers = [.command]

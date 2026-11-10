@@ -6,6 +6,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case historyItem(url: URL, openTabID: UUID?, pendingDeletion: Bool)
   case tab(id: UUID, pendingDeletion: Bool)
   case workspace(UUID)
+  /// An applet of the current workspace's set, offered in ⌥⌘N's bar: shown in a mini-window, as an open page is.
+  case applet(UUID)
   case goTo(String)
   case search(query: String)
   case command(CommandID)
@@ -23,6 +25,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .historyItem(_, let tabID, let pending): return tabID == nil ? "Go" : pending ? "Open" : "Jump"
     case .tab: return "Jump"
     case .workspace: return "Jump"
+    case .applet: return "Jump"
     case .goTo: return "Go"
     case .search: return "Search"
     case .command, .reword: return "Run"
@@ -38,6 +41,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .historyItem: return "historyItem"
     case .tab: return "tab"
     case .workspace: return "workspace"
+    case .applet: return "applet"
     case .goTo: return "goTo"
     case .search: return "search"
     case .command: return "command"
@@ -106,7 +110,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
-    case .workspace: return []
+    case .workspace, .applet: return []
     case .command, .reword: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }

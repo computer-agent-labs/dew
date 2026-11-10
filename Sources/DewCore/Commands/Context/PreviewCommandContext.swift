@@ -38,6 +38,8 @@ public final class PreviewCommandContext: CommandContext {
   public var websiteData: [WebsiteDataRecord] = []
   public var images: [URL: NSImage] = [:]
   public var appletIDs: [UUID] = []
+  /// Summaries of applets (`tab(_:)` finds them; they're not among `tabs`, as in the app).
+  public var applets: [TabSummary] = []
   public private(set) var activeAppletID: UUID?
 
   /// Every action, e.g. `"closeTab(<id>)"`, `"toast:Link copied"`.
@@ -88,7 +90,7 @@ public final class PreviewCommandContext: CommandContext {
   // MARK: State
 
   public func tab(_ id: UUID) -> TabSummary? {
-    tabs.first { $0.id == id } ?? recentlyClosedTabs.first { $0.id == id }
+    tabs.first { $0.id == id } ?? recentlyClosedTabs.first { $0.id == id } ?? applets.first { $0.id == id }
   }
 
   public func historyEntries() -> [HistoryEntry] { sortedHistory }
@@ -222,6 +224,7 @@ public final class PreviewCommandContext: CommandContext {
   public var tweakLibrary: BrowserLibrary?
   public var shelfLibrary: BrowserLibrary?
   public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
+  public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } }
   public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }
   public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }

@@ -57,6 +57,8 @@ public struct LazySearchSnapshot: Sendable {
   public var searchEngine: SearchEngine
   /// Settings › AI has Look it up on: Dew's own research engine may be offered.
   public var lookItUpOn = true
+  /// The current workspace's applets, in the tiles' order: ⌥⌘N's bar offers them (`LazySearchAction.applet`).
+  public var applets: [TabSummary] = []
   public var walkthroughOnPagesStep: Bool
   /// Keycaps of the Command Line's own shortcut (the "Search all Dew Commands" row), `[]` when it has none.
   public var commandLineKeycaps: [String] = ["command", "k"]
@@ -188,6 +190,7 @@ public struct LazySearchSnapshot: Sendable {
       now: now, historyTokens: cache.table, domains: cache.rankedDomains(history, now: now), precomputed: precomputed)
     cache.tabTokens = snapshot.tabTokens
     snapshot.lookItUpOn = env.backend?.ai.isOn(.lookItUp) ?? true
+    snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
     snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
     return snapshot
   }

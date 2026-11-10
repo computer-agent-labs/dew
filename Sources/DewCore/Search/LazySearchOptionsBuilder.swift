@@ -38,6 +38,10 @@ struct LazySearchOptionsBuilder {
       sections.append(searchSection())
     }
 
+    // ⌥⌘N's bar: the applets whose name or site matches, above the pages (picked, the applet itself pops out, not a copy).
+    let applets = matchingApplets()
+    if !applets.isEmpty { sections.append(section("Applets", applets.map(appletOption))) }
+
     let topHits = self.topHits(isBlank: isBlank)
     if !topHits.hits.isEmpty, !walkthroughPages {
       sections.append(section(topHits.title, topHits.hits.map { topHitOption($0, section: topHits.title) }))
@@ -267,6 +271,22 @@ struct LazySearchOptionsBuilder {
     return LazySearchOption(
       id: "\(section)|ws:\(workspace.id.uuidString)", action: .workspace(workspace.id), title: workspace.title,
       subtitle: "– \(count > 0 ? "\(count) open" : "Zero") page".pluralize(count: count), icon: workspace.iconSpec)
+  }
+
+  /// ⌥⌘N's bar only (the main window shows the applets' tiles): up to 3 of the current workspace's applets matching
+  /// what's typed, by name or site.
+  private func matchingApplets() -> [TabSummary] {
+    let query = text.lowercased().trimmingCharacters(in: .whitespaces)
+    guard model.opensInMiniWindow, !query.isEmpty else { return [] }
+    return Array(snapshot.applets.filter { applet in
+      applet.rowTitle.lowercased().contains(query) || (applet.url?.host()?.lowercased().contains(query) ?? false)
+    }.prefix(3))
+  }
+
+  private func appletOption(_ applet: TabSummary) -> LazySearchOption {
+    LazySearchOption(
+      id: "Applets|applet:\(applet.id.uuidString)", action: .applet(applet.id), title: applet.rowTitle, subtitle: "– Applet",
+      icon: Self.pageIcon(favicon: applet.faviconURL, page: applet.url, isPrivate: applet.isPrivate), url: applet.url)
   }
 
   private func activeMediaSection() -> LazySearchSection? {

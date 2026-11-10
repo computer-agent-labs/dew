@@ -146,6 +146,39 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }
 
+  /// In a mini-window, Done on a locked page or an applet sends it back to the main window: nothing is closed and
+  /// "It's locked!" isn't asked. In the main window a locked page still asks.
+  func testDoneInAMiniWindowSendsALockedPageOrAnAppletBack() {
+    let locked = context.tabs[0].id
+    context.tabs[0].isLocked = true
+    context.tabs[0].isPoppedOut = true
+    env.markDone(.tab(locked), source: .app)
+    XCTAssertEqual(context.log.last, "setPoppedOut(\(locked),false)")
+    XCTAssertNil(env.modals.modal, "no It's locked!")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
+
+    let applet = TabSummary(title: "Gmail", url: URL(string: "https://mail.google.com/"), isPoppedOut: true)
+    context.applets = [applet]
+    env.markDone(.tab(applet.id), source: .app)
+    XCTAssertEqual(context.log.last, "setPoppedOut(\(applet.id),false)")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
+
+    // In a selection, a popped-out locked page is spared where it is, as before.
+    context.tabs[0].isPoppedOut = true
+    let before = context.log.count
+    context.selectedTabIDs = [locked]
+    env.markDone(.selection([locked]), source: .app)
+    let after = context.log.dropFirst(before)
+    XCTAssertFalse(after.contains { $0.hasPrefix("setPoppedOut") || $0.hasPrefix("closeTab") }, "\(after)")
+
+    // A normal page in a mini-window is still marked as done.
+    let page = context.tabs[1].id
+    context.tabs[1].isLocked = false
+    context.tabs[1].isPoppedOut = true
+    env.markDone(.tab(page), source: .app)
+    XCTAssertTrue(context.log.contains("closeTab(\(page))"), "\(context.log)")
+  }
+
   func testSelectionTargetSemantics() {
     let ids = [context.tabs[0].id, context.tabs[1].id]
     context.selectedTabIDs = ids

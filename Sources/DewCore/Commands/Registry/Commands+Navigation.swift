@@ -527,7 +527,8 @@ extension Commands {
                    keywords: "mini window mini-window close", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .doneMainPage))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
-        inv.context.closeTab(tabID, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: true)
+        // As D there: an applet or a locked page goes back to the main window instead.
+        inv.env.markDone(.tab(tabID), source: .commandLine)
       },
 
       CommandDefinition(.reloadMiniWindow, persistedID: false, row: { env in

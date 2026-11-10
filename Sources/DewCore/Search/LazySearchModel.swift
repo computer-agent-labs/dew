@@ -389,6 +389,11 @@ public final class LazySearchModel {
       ctx.goToWorkspace(id)
       finish()
 
+    case .applet(let id):
+      // Popped out, as any open page picked there: ⌥O brings it back to the main window.
+      ctx.openInMiniWindow(tabID: id)
+      finish()
+
     case .goTo(let string):
       open(string, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
       finish()
@@ -878,7 +883,7 @@ private extension LazySearchAction {
   /// Opens or shows a page: what ⌥⌘N's bar lists (`LazySearchModel.opensInMiniWindow`).
   var opensPage: Bool {
     switch self {
-    case .historyVisit, .historyItem, .tab, .goTo, .search: return true
+    case .historyVisit, .historyItem, .tab, .applet, .goTo, .search: return true
     default: return false
     }
   }

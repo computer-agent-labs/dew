@@ -176,6 +176,13 @@ public extension CommandEnvironment {
       }
       context.selectedTabIDs = []
     case .tab(let id):
+      // Done on a mini-window's applet or locked page isn't marked as done, nor asked about: it goes back to the main
+      // window, as its close light and ⌥O take it. Not for a
+      // selection: a locked page in it is spared, where it is.
+      if let tab = context.tab(id), tab.isPoppedOut, tab.isLocked || context.isApplet(id) {
+        context.setPoppedOut(id, false)
+        return
+      }
       markDone(tabID: id, source: source, stackUndo: false, showLockWarning: true)
     }
   }
