@@ -204,6 +204,15 @@ void InstallOneTimeCodeAnchorFix() {
     }
     IMP original = method_getImplementation(m);
     IMP replacement = imp_implementationWithBlock(^(id controller, id context, NSView* view, NSRect selectedTextRect) {
+      // Dew's command bar field (Lazy Search, ⌘T): no code is ever typed there, and the check built a window inside ⌘T's
+      // first frame (4 ms).
+      NSView* field = view;
+      if ([view isKindOfClass:NSTextView.class] && [((NSTextView*)view).delegate isKindOfClass:NSView.class]) {
+        field = (NSView*)((NSTextView*)view).delegate;
+      }
+      if ([NSStringFromClass(field.class) hasSuffix:@"NavigableNSTextField"]) {
+        return;
+      }
       NSView* anchor = view;
       if ([view isKindOfClass:NSView.class] && [NSStringFromClass(view.class) isEqualToString:@"RenderWidgetHostViewCocoa"]) {
         NSView* root = view.window.contentView.superview ?: view.window.contentView;
