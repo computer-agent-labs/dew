@@ -391,8 +391,8 @@ struct TabRowView: View {
           } label: {
             Image(systemName: tab.liveState.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
           }
-          .buttonStyle(.plain)
-          .tabActionStyle(.icon)
+          // In the label, so its whole box takes the click.
+          .buttonStyle(.tabIcon)
           .accessibilityLabel(tab.liveState.isMuted ? "Unmute page" : "Mute page")
           .transition(.scale)
         }

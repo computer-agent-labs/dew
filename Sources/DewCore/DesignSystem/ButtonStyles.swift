@@ -493,6 +493,9 @@ private struct TabActionModifier: ViewModifier {
       .background(Color.primary.opacity(hovering ? 0.08 : 0))
       .animationWrapper(.easeInOut(duration: 0.1), value: hovering)
       .smoothCornerRadius(Metrics.tabActionCornerRadius)
+      // The whole box takes the click, not the glyph's pixels; its fill is clear at rest, which takes no clicks. Inside
+      // a Button's label (`.tabIcon`, `TabBindingButtonStyle`) that makes the box the button; outside one it can't.
+      .contentShape(Rectangle())
       .onHover { hovering = $0 }
       .dewPointerStyle(.link)
   }

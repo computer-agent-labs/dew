@@ -90,6 +90,9 @@ struct WorkspaceRowTitleView: View {
         .onAppear { app.layout.showingLeftPanelPopover = true; workspaceRowLog.info("settings popover shown") }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
     }
+    // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
+    // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
+    .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
     .e2eFrame("sidebar.workspaceTitle")
     .onChange(of: workspace.id) { old, _ in
       app.library.workspace(withID: old)?.liveState.editingAttribute = nil
@@ -175,10 +178,11 @@ struct WorkspaceRowTitleView: View {
       if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
       workspace.liveState.editingAttribute = editing == nil ? .settings : nil
     } label: {
-      // A page row's ⋯ (bold 13, upright dots).
+      // A page row's ⋯ (bold 13, upright dots), its whole box the button (only the dots took the
+      // click).
       Image(systemName: "ellipsis").rotationEffect(.degrees(-90))
     }
-    .tabActionStyle(.icon)
+    .buttonStyle(.tabIcon)
     .frame(width: Self.moreWidth)
     .padding(.vertical, Metrics.tabPadding)
     .onHover { settingsHovered = $0 }

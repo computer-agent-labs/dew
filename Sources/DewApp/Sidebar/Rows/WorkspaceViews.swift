@@ -254,6 +254,9 @@ struct WorkspaceTitleView: View {
         .onAppear { app.layout.showingLeftPanelPopover = true }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
     }
+    // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
+    // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
+    .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
     .e2eFrame("sidebar.workspaceTitle")
     // The column shows another workspace in this view (a switch): the popover closes without its
     // binding being told, so the workspace it was open for is cleared, and a click that closed it doesn't swallow the
