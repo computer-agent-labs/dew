@@ -307,8 +307,10 @@ extension UISuites {
         ws.liveState.editingAttribute == .icon && E2EViewFrames.frame("workspaceSettings.iconPicker", in: p3) != nil
       }
       await ctx.sleep(0.4)
-      ctx.expect(abs(p3.frame.width - settingsSize.width) < 1 && abs(p3.frame.height - settingsSize.height) < 1,
-                 "the picker takes the settings section's place (the popover keeps its size)", "\(settingsSize) → \(p3.frame.size)")
+      // The picker takes the settings section's place, the popover as wide and taller for it (the settings alone end
+      // under their extension tiles).
+      ctx.expect(abs(p3.frame.width - settingsSize.width) < 1 && p3.frame.height >= settingsSize.height - 1,
+                 "the picker takes the settings section's place (as wide, never shorter)", "\(settingsSize) → \(p3.frame.size)")
       let cell = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.iconCell.🚀", in: p3), "🚀 cell")
       await E2EInput.click(at: center(cell), in: p3)
       try await ctx.waitUntil("the pick applied", timeout: 3) { ws.icon == "🚀" }
