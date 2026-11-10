@@ -575,11 +575,11 @@ struct TitleBarPill: View {
           .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoveringTitle = $0 ? .left : nil }
         if showFocusIndicator {
-          Image(systemName: tab.liveState.isEditableFocused ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
+          Image(systemName: showsTyping ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
             .foregroundColor(ink?.accent(side ? palette.accentAlt : palette.accent) ?? (side ? palette.accentAlt : palette.accent))
             .font(.system(size: 15, weight: .semibold))
             .frame(width: iconWidth, height: 30)
-            .topBarToolTip([TopBarToolTip(tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")])
+            .topBarToolTip([TopBarToolTip(showsTyping ? "Currently typing" : "Currently focused")])
         }
         if showsIncognitoTag {
           IncognitoTag()
@@ -656,8 +656,12 @@ struct TitleBarPill: View {
   /// On the focused page's pill only (split screen has one per pane).
   private var showFocusIndicator: Bool {
     guard !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return false }
-    return app.splitScreenShowsSideTab || tab.liveState.isEditableFocused
+    return app.splitScreenShowsSideTab || showsTyping
   }
+
+  /// "Currently typing": the page's field is being typed in, unless Traditional with single keys off hides it
+  /// (`CommandSettings.showsTypingIndicator`). Split screen then keeps its pane icon.
+  private var showsTyping: Bool { tab.liveState.isEditableFocused && app.showsTypingIndicator }
 
   /// The title: a click edits the address. The pointing hand, and the title presses in while held (
   /// both windows); a mini-window's pill, its address bar, also fills while hovered (the main window's stays bare,

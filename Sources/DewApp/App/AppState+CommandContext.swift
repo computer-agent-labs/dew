@@ -75,6 +75,8 @@ extension AppState: CommandContext {
   }
 
   var isEditableFocused: Bool { focusedTab?.liveState.isEditableFocused ?? false }
+  /// The typing ring and "Currently typing" icon show for a page field being typed in (`CommandSettings.showsTypingIndicator`).
+  var showsTypingIndicator: Bool { commandSystem?.env.settings.settings.showsTypingIndicator ?? true }
   var focusedPageHost: String? { focusedTab?.url?.host() }
 
   var chrome: ChromeState {

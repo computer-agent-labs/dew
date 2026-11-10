@@ -254,6 +254,47 @@ extension CommandTrackSuites {
       }
     }
 
+    // The typing ring (page card) and "Currently typing" icon (top bar) say single keys type rather than run shortcuts:
+    // shown in Modern and in Traditional with single keys on, not in Traditional with single keys off
+    // (2026-11-09). Switched while the field stays focused, each way; the focus tracking itself is unchanged.
+    s.test("typing ring: shown in Modern and Traditional with single keys, hidden in Traditional without, switched live",
+           timeout: 60, requires: web) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let saved = (mode: system.env.settings.settings.shortcutMappingMode, singleKeys: system.env.settings.settings.enableSingleKeyShortcuts,
+                   autoHide: app.preferences.enableAutoHideTopBar)
+      defer {
+        system.env.setMappingMode(saved.mode)
+        system.env.settings.settings.enableSingleKeyShortcuts = saved.singleKeys
+        app.preferences.enableAutoHideTopBar = saved.autoHide
+      }
+      app.preferences.enableAutoHideTopBar = false  // the top bar's icon in the captures
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      try await ctx.focusField("plain", in: b, window: w)
+      try await ctx.waitUntil("the engine reports the field focused", timeout: 4) { b.state.isEditableFocused }
+
+      let states: [(name: String, mode: ShortcutMappingMode, singleKeys: Bool, shows: Bool)] = [
+        ("modern", .modern, true, true),
+        ("traditional-single-keys", .traditional, true, true),
+        ("traditional-no-single-keys", .traditional, false, false),
+        ("modern-again", .modern, true, true),
+        ("traditional-no-single-keys-again", .traditional, false, false),
+        ("traditional-single-keys-on-again", .traditional, true, true),
+      ]
+      for state in states {
+        if system.env.settings.settings.shortcutMappingMode != state.mode { system.env.setMappingMode(state.mode) }
+        system.env.settings.settings.enableSingleKeyShortcuts = state.singleKeys
+        await ctx.sleep(0.6)  // the outline's spring
+        ctx.expectEqual(app.showsTypingIndicator, state.shows, "\(state.name): ring and typing icon \(state.shows ? "shown" : "hidden")")
+        ctx.expect(b.state.isEditableFocused, "\(state.name): the field is still focused (tracking unchanged)")
+        ctx.capture(w, "typing-ring-\(state.name)")
+      }
+    }
+
     // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
     // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too since 2026-10-24), and its handler
     // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.

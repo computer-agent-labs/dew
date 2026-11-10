@@ -32,7 +32,8 @@ struct PaneCard: View {
                                width: content.width - 2 * inset, height: content.height - 2 * inset)
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
     let contentRadius = max(0, cornerRadius - inset)
-    let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab)
+    // Not in Traditional with single keys off (`CommandSettings.showsTypingIndicator`).
+    let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab) && app.showsTypingIndicator
     // Behind a Peek its edges close in on the Peek's spring, each part run by Core Animation (the same
     // look and motion, "AppKit for the animation, so it is more optimized"): SwiftUI animating one clip over the whole
     // card, the page's view in it, cost about 300 ms of dropped frames per Peek on a real profile. The page's own

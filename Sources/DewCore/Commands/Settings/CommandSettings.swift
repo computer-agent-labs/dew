@@ -25,6 +25,12 @@ public struct CommandSettings: Codable, Equatable, Sendable {
 
   public init() {}
 
+  /// Whether typing in a page's field is shown: the accent ring on the page's card and the top bar's "Currently typing"
+  /// icon. There it tells single keys type rather than run shortcuts. Not in Traditional with single-key shortcuts off
+  /// (2026-11-09): its shortcuts are then ⌘ ones, as in other browsers, plus ⌥ combos. The focus tracking itself
+  /// still routes keys in every mode.
+  public var showsTypingIndicator: Bool { shortcutMappingMode == .modern || enableSingleKeyShortcuts }
+
   enum CodingKeys: String, CodingKey {
     case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode

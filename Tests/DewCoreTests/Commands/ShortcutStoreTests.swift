@@ -10,6 +10,20 @@ final class ShortcutStoreTests: XCTestCase {
     return (store, persistence)
   }
 
+  // MARK: Typing indicator
+
+  /// The typing ring and "Currently typing" icon: Modern always, Traditional only with single-key shortcuts on.
+  func testTypingIndicatorHiddenOnlyInTraditionalWithoutSingleKeys() {
+    var settings = CommandSettings()
+    XCTAssertTrue(settings.showsTypingIndicator, "Modern")
+    settings.enableSingleKeyShortcuts = false
+    XCTAssertTrue(settings.showsTypingIndicator, "Modern, single keys off (only through `dew settings`)")
+    settings.shortcutMappingMode = .traditional
+    XCTAssertFalse(settings.showsTypingIndicator, "Traditional, single keys off")
+    settings.enableSingleKeyShortcuts = true
+    XCTAssertTrue(settings.showsTypingIndicator, "Traditional, single keys on (its default)")
+  }
+
   // MARK: Defaults
 
   func testModernDefaultsTableSpotChecks() {
