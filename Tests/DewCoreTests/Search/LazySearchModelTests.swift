@@ -698,6 +698,34 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(snapshot.linkedTab(of: entry)?.id, tabID)
   }
 
+  /// The cache keeps every entry's candidate across presentations and only leaves out the open tabs' entries for the
+  /// pending set it's asked with: the same candidates, in the same order, as a fresh build.
+  @MainActor func testCachedHistoryCandidatesMatchAFreshBuildAsPendingTabsChange() {
+    let open = UUID(), closing = UUID()
+    let history = [
+      HistoryEntry(url: URL(string: "https://a.example")!, lastVisitTitle: "A", linkedTabIDs: [open]),
+      HistoryEntry(url: URL(string: "https://b.example")!, lastVisitTitle: "B"),
+      HistoryEntry(url: URL(string: "https://c.example")!, lastVisitTitle: "C", linkedTabIDs: [closing]),
+      HistoryEntry(url: URL(string: "https://d.example")!, lastVisitTitle: "D", linkedTabIDs: [open, closing]),
+      HistoryEntry(url: URL(string: "https://e.example")!, lastVisitTitle: "E"),
+    ]
+    let cache = LazySearchIndexCache()
+    for pending in [Set<UUID>(), [closing], [open, closing], [], [open]] {
+      let cached = cache.historyCandidates(history, pendingTabIDs: pending)
+      let fresh = LazySearchSnapshot.HistoryCandidates(history: history, pendingTabIDs: pending, historyTokens: [:])
+      XCTAssertEqual(cached.pages.map(\.key), fresh.pages.map(\.key), "pending \(pending.count)")
+    }
+    XCTAssertEqual(cache.historyCandidates(history, pendingTabIDs: [closing]).pages.map(\.title), ["B", "C", "E"])
+    // The rule itself, spelled out: an entry is left out when one of its tabs isn't pending deletion.
+    let expected: [(Set<UUID>, [String])] = [
+      ([], ["h1", "h4"]), ([closing], ["h1", "h2", "h4"]), ([open], ["h0", "h1", "h4"]),
+      ([open, closing], ["h0", "h1", "h2", "h3", "h4"]),
+    ]
+    for (pending, keys) in expected {
+      XCTAssertEqual(cache.historyCandidates(history, pendingTabIDs: pending).pages.map(\.key), keys, "pending \(pending.count)")
+    }
+  }
+
   func testTabsWithoutHistoryFallBackToTheirURLAndNewPagesAreSkipped() {
     let ws = WorkspaceSummary(title: "W", icon: "w")
     let tab = TabSummary(workspaceID: ws.id, title: "Docs", url: URL(string: "https://docs.example.com")!)

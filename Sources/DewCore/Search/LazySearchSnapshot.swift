@@ -244,18 +244,38 @@ public struct LazySearchSnapshot: Sendable {
   /// History items that aren't open, as ranking candidates (`h<i>` keys).
   public struct HistoryCandidates: Sendable {
     public var pages: [LazySearchRanking.SearchCandidate] = []
+    /// The entries here that are linked to tabs: their places in `pages` and the tabs.
+    private var linked: [(index: Int, tabs: [UUID])] = []
 
+    /// History entries that aren't an open tab's (one linked to a tab that isn't pending deletion is left out).
     public init(history: [HistoryEntry], pendingTabIDs: Set<UUID>, historyTokens: [UUID: LazySearchIndexCache.Cached]) {
+      self = HistoryCandidates(allOf: history, historyTokens: historyTokens).excludingOpenTabs(pendingTabIDs: pendingTabIDs)
+    }
+
+    /// Every history entry, open tabs' too: what's cached across presentations (`LazySearchIndexCache`), since the
+    /// pending-deletion tabs change at every ⌘T (Esc closes its fresh New Page) and the build is the costly part.
+    public init(allOf history: [HistoryEntry], historyTokens: [UUID: LazySearchIndexCache.Cached]) {
       pages.reserveCapacity(history.count)
-      for (index, entry) in history.enumerated() where !entry.linkedTabIDs.contains(where: { !pendingTabIDs.contains($0) }) {
+      for (index, entry) in history.enumerated() {
         let title = entry.displayTitle
         let cached = historyTokens[entry.id].flatMap { $0.title == title ? $0.tokens : nil }
         let candidate = LazySearchRanking.SearchCandidate(
           url: entry.url, title: title, visitCountScore: entry.visitScore,
           hasOverriddenTitle: entry.overriddenTitle != nil, isInCurrentWorkspace: false, isOpenTab: false, key: "h\(index)", tokens: cached)
+        if !entry.linkedTabIDs.isEmpty { linked.append((pages.count, entry.linkedTabIDs)) }
         pages.append(candidate)
       }
     }
+
+    /// Without the entries linked to a tab that isn't pending deletion (an open tab is offered as itself).
+    public func excludingOpenTabs(pendingTabIDs: Set<UUID>) -> HistoryCandidates {
+      let drop = Set(linked.lazy.filter { $0.tabs.contains { !pendingTabIDs.contains($0) } }.map(\.index))
+      var result = HistoryCandidates()
+      result.pages = drop.isEmpty ? pages : pages.enumerated().compactMap { drop.contains($0.offset) ? nil : $0.element }
+      return result
+    }
+
+    private init() {}
   }
 
   /// Positions in the history list: of each id (last occurrence) and of each URL (first occurrence).

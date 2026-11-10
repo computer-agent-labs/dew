@@ -72,21 +72,22 @@ public final class LazySearchIndexCache {
   /// is the list `LazySearchSnapshot.capture` will read (`history(_:merging:)`, sorted).
   public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date) async {
     await prewarm(history)
-    if positions != nil, positionsHistory.matches(history), candidates != nil, candidatesKey.history.matches(history),
-       candidatesKey.pending == pendingTabIDs, domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
+    if positions != nil, positionsHistory.matches(history), allCandidates != nil, allCandidatesHistory.matches(history),
+       domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
       return   // already built for this history
     }
     let tokens = table
     let built = await Task.detached(priority: .utility) {
       (fingerprint: Self.domainFingerprint(history, now: now), domains: Self.rankDomains(history, now: now),
        positions: LazySearchSnapshot.HistoryPositions(history: history),
-       candidates: LazySearchSnapshot.HistoryCandidates(history: history, pendingTabIDs: pendingTabIDs, historyTokens: tokens))
+       candidates: LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: tokens))
     }.value
     domainCache = (built.fingerprint, built.domains)
     positions = built.positions
     positionsHistory = ArrayIdentity(history)
-    candidates = built.candidates
-    candidatesKey = (ArrayIdentity(history), pendingTabIDs)
+    allCandidates = built.candidates
+    allCandidatesHistory = ArrayIdentity(history)
+    candidates = nil
   }
 
   // MARK: - Merged history (app history + E2E synthetic rows)
@@ -116,16 +117,28 @@ public final class LazySearchIndexCache {
 
   // MARK: - History-derived lists
 
-  private var candidatesKey = (history: ArrayIdentity<HistoryEntry>(), pending: Set<UUID>())
+  private var allCandidatesHistory = ArrayIdentity<HistoryEntry>()
+  private var allCandidates: LazySearchSnapshot.HistoryCandidates?
+  private var candidatesPending: Set<UUID> = []
   private var candidates: LazySearchSnapshot.HistoryCandidates?
 
-  /// The snapshot's history candidates (pages that aren't open), cached while the history array and the
-  /// pending-deletion tabs are unchanged. Uses the tokens in `table` (run `update(_:)` for `history` first).
+  /// The snapshot's history candidates (pages that aren't open). Every entry's candidate is cached while the history
+  /// array is unchanged; only leaving out the open tabs' entries depends on the pending-deletion tabs, which change at
+  /// every ⌘T (its fresh New Page closes on Esc): rebuilding all of them each time was 12-16 ms of ⌘T's key handler
+  /// (shell-perf). Uses the tokens in `table` (run `update(_:)` for `history` first).
   public func historyCandidates(_ history: [HistoryEntry], pendingTabIDs: Set<UUID>) -> LazySearchSnapshot.HistoryCandidates {
-    if let candidates, candidatesKey.history.matches(history), candidatesKey.pending == pendingTabIDs { return candidates }
-    let built = LazySearchSnapshot.HistoryCandidates(history: history, pendingTabIDs: pendingTabIDs, historyTokens: table)
+    let all: LazySearchSnapshot.HistoryCandidates
+    if let allCandidates, allCandidatesHistory.matches(history) {
+      if let candidates, candidatesPending == pendingTabIDs { return candidates }
+      all = allCandidates
+    } else {
+      all = LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: table)
+      allCandidates = all
+      allCandidatesHistory = ArrayIdentity(history)
+    }
+    let built = all.excludingOpenTabs(pendingTabIDs: pendingTabIDs)
     candidates = built
-    candidatesKey = (ArrayIdentity(history), pendingTabIDs)
+    candidatesPending = pendingTabIDs
     return built
   }
 
