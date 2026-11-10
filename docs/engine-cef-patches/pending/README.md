@@ -4,8 +4,9 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-The patches here are for CEF 156 (the release engine); `../8037/pending/` keeps the 154 copies of
-0011 and 0012.
+The patches here are for CEF 156, the release engine; `../8037/pending/` keeps the 154 copies of
+0011 and 0012. `0013-extension-action-state.patch` came to main during the switch: the same file applies to both trees
+(checked with `git apply` on 156; not yet compiled there).
 
 Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passkey sheet gets the window that holds
 the page. It is here for the 156 copy; it was ported and compiled with the switch.
