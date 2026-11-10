@@ -45,6 +45,11 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   /// Joining an epoch another Mac reset (since then, ms): nothing of this Mac's goes up while the account is empty, and
   /// it asks once the account has a session (or after `LiveSyncService.resetWait`, or "Sync now").
   public var afterReset: Double?
+  /// This Mac's keyboard settings have met the account's (`LiveCommandSettings.swift`): the account's
+  /// `commandsettings` row came, this Mac's own or another's, applied. Until then this Mac's remaps wait, and when the
+  /// account's come from another Mac, this Mac's remaps the account doesn't have go (the first Mac's keyboard wins whole).
+  /// Kept across a "Reset account" (that rule is the first sync's only); a new account's state starts without it.
+  public var commandsJoined = false
   /// The last sequence number pulled.
   public var cursor = 0
   public var base: [String: Base] = [:]
@@ -140,7 +145,17 @@ public enum LiveSyncEngine {
         pending.create = true
         // Over a tombstone: later than the delete, or the server keeps it deleted.
         let after = base.map { ($0.deletedAt ?? 0) + 1 } ?? 0
-        for (field, value) in fields { note(field, value, in: &pending, now: max(now, after)) }
+        // The keyboard settings before they met the account's: the remaps wait, and the settings go up older than
+        // anything the server has, so the account's values (another Mac's, not pulled yet) win, as in a join
+        // (`LiveSyncRecords.firstTime(now:)`); never before what this Mac already sent, so an edit made while its first
+        // push is on its way stays the newer one.
+        let first = base == nil && LiveSyncRecords.isFirstSync(key, state)
+        if first, key.collection == LiveSyncRecords.remap {
+          if state.pending[k] != nil { state.pending[k] = nil; changed.insert(k) }
+          continue
+        }
+        let time = first ? max(LiveSyncRecords.firstTime(now: now), (pending.fields.values.map(\.time).max() ?? 0) + 1) : max(now, after)
+        for (field, value) in fields { note(field, value, in: &pending, now: time) }
         pending.fields = pending.fields.filter { fields[$0.key] != nil }
       } else {
         pending.create = false
@@ -173,6 +188,8 @@ public enum LiveSyncEngine {
     var local: [LiveRecordKey: LiveFields?] = all.mapValues { .some($0) }
     for (k, base) in state.base where !base.isDeleted {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
+      // Always there; none here is a profile still untouched (`CommandSettings.untouched`): it waits for the account's.
+      if key.collection == LiveSyncRecords.commandSettings { continue }
       local[key] = .some(nil)
     }
     for k in state.pending.keys where !state.unapplied.contains(k) {

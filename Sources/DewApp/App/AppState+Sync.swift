@@ -6,17 +6,17 @@ import DewCore
 /// history index.
 extension AppState {
   /// Builds sync for this profile and follows the account (called by `installBackend` before the account starts).
-  func installCloudSync(backend: DewBackend, modals: ModalCenter, userDataDirectory: URL) {
+  func installCloudSync(backend: DewBackend, modals: ModalCenter, shortcuts: ShortcutStore, userDataDirectory: URL) {
     let sync = SyncService(backend: backend, defaults: defaults, modals: modals)
     backend.sync = sync
-    installLiveSync(backend: backend, sync: sync)
+    installLiveSync(backend: backend, sync: sync, shortcuts: shortcuts)
     sync.start()
   }
 
   /// Live sync: the session store hands it each batch's changes, it unloads pages
   /// before the other Mac's changes take them away, and tidies up after.
-  private func installLiveSync(backend: DewBackend, sync: SyncService) {
-    let sources = LiveSyncSources(library: library, preferences: preferences, dewAgent: backend.dewAgentSettings)
+  private func installLiveSync(backend: DewBackend, sync: SyncService, shortcuts: ShortcutStore) {
+    let sources = LiveSyncSources(library: library, preferences: preferences, dewAgent: backend.dewAgentSettings, shortcuts: shortcuts)
     let live = LiveSyncService(backend: backend, sources: sources, session: session, history: history)
     live.sync = sync
     live.cookies = LiveCookies(store: EngineCookieStore(engine: engine))

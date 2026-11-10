@@ -53,8 +53,8 @@ public enum DewSettingError: Error, Equatable, CustomStringConvertible {
 
 @MainActor
 public enum DewSettings {
-  /// The "If shortcuts conflict…" choices, by the name `dew` shows.
-  static let conflictNames: [(String, ShortcutModePreference)] = [
+  /// The "If shortcuts conflict…" choices, by the name `dew` shows (and live sync's `commandsettings` record).
+  nonisolated static let conflictNames: [(String, ShortcutModePreference)] = [
     ("dew", .preferDew), ("dew-except-focus", .preferWebsiteInFocusMode), ("website", .preferWebsite),
   ]
 

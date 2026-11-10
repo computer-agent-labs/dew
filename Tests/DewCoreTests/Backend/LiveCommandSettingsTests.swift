@@ -1,0 +1,399 @@
+import XCTest
+@testable import DewCore
+
+/// The keyboard and search settings as live sync records (`LiveCommandSettings.swift`).
+@MainActor
+final class LiveCommandSettingsRecordsTests: XCTestCase {
+  func testTheRecordHoldsWhatGoesWithTheAccountAndNotThisMacsOwn() {
+    var s = CommandSettings()
+    s.shortcutMappingMode = .traditional
+    s.enableSingleKeyShortcuts = false
+    s.shortcutPreference = .preferWebsite
+    s.overrideModifier = .control
+    s.blockAccidentalQuitProtection = true
+    s.preferredSearchEngine = .custom("https://search.example/?q=%s")
+    s.allowBlurBehindModals = true
+    s.searchFromAnyApp = false
+    s.expertMode = true
+    s.shortcutsDisabledToastDay = "2026-11-10"
+    let record = LiveSyncRecords.commandSettingsRecord(s)
+    XCTAssertEqual(record, [
+      "style": .string("traditional"), "singleKeys": .bool(false), "focusToggle": .bool(true),
+      "clash": .object(["choice": .string("website"), "byHand": .bool(false)]), "searchFromAnyApp": .bool(false), "blur": .bool(true),
+      "quitProtection": .bool(false), "searchEngine": .string("https://search.example/?q=%s"), "expertMode": .bool(true),
+    ])
+    // Field names the server takes (letters and digits), at most 40 of them.
+    XCTAssertTrue(record.keys.allSatisfy { $0.range(of: "^[a-zA-Z][a-zA-Z0-9]{0,39}$", options: .regularExpression) != nil })
+  }
+
+  func testRemapsReadBackAsTheyWere() {
+    let shortcuts = [Shortcut("k", [.command, .shift]), Shortcut(.space, .option), Shortcut(.leftArrow, [.control, .command]),
+                     Shortcut("/"), Shortcut(.escape), Shortcut("1", .command)]
+    let record = LiveSyncRecords.remapRecord(shortcuts)
+    XCTAssertEqual(LiveSyncRecords.remapShortcuts(record), shortcuts)
+    XCTAssertEqual(LiveSyncRecords.remapShortcuts(LiveSyncRecords.remapRecord([])), [], "every shortcut removed")
+    XCTAssertNil(LiveSyncRecords.remapShortcuts(["keys": .array([.array([.string("command"), .string("notAKey!")])])]))
+  }
+
+  /// A newer Dew's keys in the clash object stay in this build's record.
+  func testTheClashObjectKeepsKeysANewerBuildAdded() {
+    let mine: LiveFields = ["clash": .object(["choice": .string("dew"), "byHand": .bool(true)]), "blur": .bool(true)]
+    let theirs: LiveFields = ["clash": .object(["choice": .string("website"), "byHand": .bool(false), "later": .number(1)])]
+    XCTAssertEqual(LiveSyncRecords.keepingUnknown(mine, base: theirs),
+                   ["clash": .object(["choice": .string("dew"), "byHand": .bool(true), "later": .number(1)]), "blur": .bool(true)])
+    XCTAssertEqual(LiveSyncRecords.keepingUnknown(mine, base: nil), mine)
+  }
+
+  /// An edit made after the first push reached the server, before its row came back, stays the newer one: the first
+  /// sync's date never goes before what this Mac already sent.
+  func testAnEditDuringTheFirstPushStays() {
+    var state = LiveSyncState()
+    let key = LiveSyncRecords.commandSettingsKey
+    let t0 = 1_800_000_000_000.0
+    LiveSyncEngine.diff([key: ["searchEngine": .string("bing")]], state: &state, now: t0)
+    let sent = try! XCTUnwrap(state.pending[key.string]?.fields["searchEngine"]?.time)
+    LiveSyncEngine.diff([key: ["searchEngine": .string("ecosia")]], state: &state, now: t0 + 2000)
+    XCTAssertGreaterThan(try! XCTUnwrap(state.pending[key.string]?.fields["searchEngine"]?.time), sent)
+    let echo = LiveRow(collection: key.collection, id: key.id, seq: 1, device: "mac-a", fields: ["searchEngine": .string("bing")],
+                       times: ["searchEngine": sent])
+    let plan = LiveSyncEngine.receive([echo], state: &state)
+    XCTAssertNil(plan.upserts[key]?["searchEngine"], "the push's own echo doesn't put the old engine back")
+    XCTAssertEqual(state.pending[key.string]?.fields["searchEngine"]?.value, .string("ecosia"))
+  }
+
+  /// Before this Mac's keyboard met the account's, its remaps wait; the settings go up as a first sync's.
+  func testRemapsWaitUntilTheKeyboardMetTheAccount() {
+    var state = LiveSyncState()
+    let remap = LiveRecordKey(LiveSyncRecords.remap, "createWorkspace")
+    let now = 1_800_000_000_000.0
+    LiveSyncEngine.diff([LiveSyncRecords.commandSettingsKey: ["blur": .bool(true)], remap: ["keys": .array([])]], state: &state, now: now)
+    XCTAssertNil(state.pending[remap.string])
+    XCTAssertEqual(state.pending[LiveSyncRecords.commandSettingsKey.string]?.fields["blur"]?.time, LiveSyncRecords.firstTime(now: now))
+    state.commandsJoined = true
+    LiveSyncEngine.diff([remap: ["keys": .array([])]], state: &state, now: now)
+    XCTAssertEqual(state.pending[remap.string]?.fields["keys"]?.time, now)
+  }
+
+  func testAnUntouchedProfileHasNoRecords() {
+    let store = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence()),
+                              remappableOrder: CommandRegistry.standard.remappableOrder)
+    let sources = LiveSyncSources(library: BrowserLibrary(), shortcuts: store)
+    XCTAssertTrue(store.settings.settings.untouched)
+    XCTAssertTrue(LiveSyncRecords.commandRecords(sources).isEmpty)
+    // A tip shown is this Mac's: still untouched.
+    store.settings.settings.shortcutsDisabledToastDay = "2026-11-10"
+    store.settings.settings.overrideModifier = .control
+    XCTAssertTrue(store.settings.settings.untouched)
+    store.setShortcuts([Shortcut("j", .command)], for: .createWorkspace)
+    XCTAssertFalse(store.settings.settings.untouched)
+    let records = LiveSyncRecords.commandRecords(sources)
+    XCTAssertEqual(Set(records.keys), [LiveRecordKey(LiveSyncRecords.commandSettings, "all"), LiveRecordKey(LiveSyncRecords.remap, "createWorkspace")])
+  }
+
+  func testAFileFromBeforeTheMarkIsUntouchedOnlyWithANewProfilesSettings() throws {
+    func decoded(_ json: String) throws -> CommandSettings { try JSONDecoder().decode(CommandSettings.self, from: Data(json.utf8)) }
+    XCTAssertTrue(try decoded(#"{"shortcutsDisabledToastDay": "2026-11-01", "overrideModifier": "control"}"#).untouched)
+    XCTAssertFalse(try decoded(#"{"shortcutMappingMode": "traditional"}"#).untouched)
+    XCTAssertFalse(try decoded(#"{"preferredSearchEngine": "bing"}"#).untouched)
+    XCTAssertFalse(try decoded(#"{"untouched": false}"#).untouched)
+    // A file saved while Dew had a research engine (Look it up): the rest of it as saved.
+    let older = try decoded(#"{"preferredResearchEngine": "perplexity", "preferredSearchEngine": "bing", "expertMode": true, "untouched": false}"#)
+    XCTAssertEqual(older.preferredSearchEngine, .bing)
+    XCTAssertTrue(older.expertMode)
+    XCTAssertFalse(older.untouched)
+    var saved = CommandSettings()
+    saved.expertMode = true
+    let round = try JSONDecoder().decode(CommandSettings.self, from: JSONEncoder().encode(saved))
+    XCTAssertEqual(round, saved)
+  }
+
+  /// A value a newer Dew wrote that this build can't read stays this Mac's, held (not sent over the newer one). An older
+  /// Dew's `researchEngine` (Look it up's, gone) is let go, not declined.
+  func testAValueThisBuildCantReadIsDeclined() {
+    let store = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence()),
+                              remappableOrder: CommandRegistry.standard.remappableOrder)
+    let applier = LiveSyncApplier(sources: LiveSyncSources(library: BrowserLibrary(), shortcuts: store))
+    let all = LiveRecordKey(LiveSyncRecords.commandSettings, "all")
+    let remap = LiveRecordKey(LiveSyncRecords.remap, "createWorkspace")
+    let plan = LiveApplyPlan(upserts: [
+      all: ["clash": .object(["choice": .string("someday")]), "searchEngine": .string("kagi"), "researchEngine": .string("perplexity"),
+            "style": .string("traditional")],
+      remap: ["keys": .array([.array([.string("command"), .string("hyperKey")])])],
+    ])
+    let (result, _) = applier.apply(plan)
+    XCTAssertEqual(result.declined[all], ["clash", "searchEngine"])
+    XCTAssertEqual(result.failed, [remap], "an unreadable remap waits, unapplied")
+    XCTAssertEqual(store.settings.settings.shortcutPreference, CommandSettings().shortcutPreference)
+    XCTAssertEqual(store.settings.settings.preferredSearchEngine, .google)
+    XCTAssertEqual(store.settings.settings.shortcutMappingMode, .traditional, "what it reads is applied")
+    XCTAssertEqual(store.mappingMode, .traditional)
+    XCTAssertNil(store.settings.settings.remappedCommands["createWorkspace"])
+  }
+}
+
+/// Two Macs of one account and their keyboard settings.
+@MainActor
+final class LiveCommandSettingsTwoMacsTests: XCTestCase {
+  private var server: FakeLiveServer!
+  private var a: LiveMac!
+  private var b: LiveMac!
+  private let all = LiveRecordKey(LiveSyncRecords.commandSettings, "all")
+
+  override func setUp() async throws {
+    server = FakeLiveServer()
+    a = await LiveMac("mac-a", server: server)
+    b = await LiveMac("mac-b", server: server)
+  }
+
+  /// Live sync notes a settings change a moment later (it watches the store), as with Preferences.
+  private func noted() async throws { try await Task.sleep(for: .milliseconds(20)) }
+
+  /// A's settings as the person might have them.
+  private func customize(_ mac: LiveMac, style: ShortcutMappingMode = .traditional, engine: SearchEngine = .duckDuckGo) {
+    var s = mac.shortcuts.settings.settings
+    s.shortcutMappingMode = style
+    s.enableSingleKeyShortcuts = true
+    s.shortcutPreference = .preferDew
+    s.mergeEnterAndExitFocusMode = false
+    s.searchFromAnyApp = false
+    s.allowBlurBehindModals = true
+    s.blockAccidentalQuitProtection = true
+    s.preferredSearchEngine = engine
+    s.expertMode = true
+    mac.shortcuts.settings.settings = s
+    mac.shortcuts.rebuild()
+  }
+
+  func testANewMacTakesTheAccountsSettingsAsTheyAreAndKeepsItsOwn() async throws {
+    customize(a)
+    a.shortcuts.settings.settings.overrideModifier = .control
+    a.shortcuts.setShortcuts([Shortcut("j", [.command, .shift])], for: .createWorkspace)
+    try await a.start()
+    XCTAssertNotNil(server.row(LiveSyncRecords.commandSettings, "all"))
+    XCTAssertNotNil(server.row(LiveSyncRecords.remap, "createWorkspace"))
+
+    try await b.start()
+    try await b.round()
+    let mine = b.shortcuts.settings.settings
+    XCTAssertTrue(mine.sameForAccount(as: a.shortcuts.settings.settings))
+    // As they are: Traditional with single keys on and "Always Dew", not what switching style here would pick.
+    XCTAssertEqual(mine.shortcutMappingMode, .traditional)
+    XCTAssertTrue(mine.enableSingleKeyShortcuts)
+    XCTAssertEqual(mine.shortcutPreference, .preferDew)
+    XCTAssertEqual(mine.overrideModifier, .function, "the override key is this Mac's")
+    XCTAssertFalse(mine.untouched)
+    XCTAssertEqual(b.shortcuts.mappingMode, .traditional)
+    XCTAssertEqual(b.shortcuts.shortcuts(for: .createWorkspace), [Shortcut("j", [.command, .shift])], "the shortcuts were rebuilt")
+    XCTAssertFalse(b.live.state.hasPending, "what came down isn't sent back")
+  }
+
+  func testAnEditGoesToTheOtherMacAndARevertedRemapGoes() async throws {
+    customize(a)
+    try await a.start()
+    try await b.start()
+    b.shortcuts.settings.settings.preferredSearchEngine = .custom("https://find.example/?q=%s")
+    b.shortcuts.setShortcuts([Shortcut("y", .command)], for: .tidyWorkspace)
+    try await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(a.shortcuts.settings.settings.preferredSearchEngine, .custom("https://find.example/?q=%s"))
+    XCTAssertEqual(a.shortcuts.shortcuts(for: .tidyWorkspace), [Shortcut("y", .command)])
+
+    a.shortcuts.resetToDefault(.tidyWorkspace)
+    try await noted()
+    try await a.round()
+    try await b.round()
+    XCTAssertNil(b.shortcuts.settings.settings.remappedCommands[CommandID.tidyWorkspace.rawValue])
+    XCTAssertNotNil(server.row(LiveSyncRecords.remap, CommandID.tidyWorkspace.rawValue)?.deletedAt)
+  }
+
+  func testRemapsMergeCommandByCommand() async throws {
+    customize(a)
+    try await a.start()
+    try await b.start()
+    a.shortcuts.setShortcuts([Shortcut("1", [.command, .option])], for: .createWorkspace)
+    b.shortcuts.setShortcuts([Shortcut("2", [.command, .option])], for: .tidyWorkspace)
+    // The same command on both: the later edit wins.
+    a.shortcuts.setShortcuts([Shortcut("3", [.command, .option])], for: .archiveWorkspace)
+    b.clock += 5
+    b.shortcuts.setShortcuts([], for: .archiveWorkspace)
+    try await noted()
+    try await a.round()
+    try await b.round()
+    try await a.round()
+    for mac in [a!, b!] {
+      let remaps = mac.shortcuts.settings.settings.remappedCommands
+      XCTAssertEqual(remaps[CommandID.createWorkspace.rawValue], [Shortcut("1", [.command, .option])])
+      XCTAssertEqual(remaps[CommandID.tidyWorkspace.rawValue], [Shortcut("2", [.command, .option])])
+      XCTAssertEqual(remaps[CommandID.archiveWorkspace.rawValue], [], "B removed its shortcuts later")
+    }
+  }
+
+  /// A new profile's defaults never go up, so they never replace what the person set up on another Mac.
+  func testAnUntouchedMacSendsNothingAndTakesTheAccountsLater() async throws {
+    try await b.start()
+    XCTAssertNil(server.row(LiveSyncRecords.commandSettings, "all"))
+    XCTAssertTrue(server.rows(LiveSyncRecords.remap).isEmpty)
+    customize(a, style: .modern, engine: .ecosia)
+    try await a.start()
+    try await b.round()
+    XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .ecosia)
+    XCTAssertTrue(b.shortcuts.settings.settings.sameForAccount(as: a.shortcuts.settings.settings))
+  }
+
+  /// Both Macs had their own settings before they synced: the first whose values reached the account keeps them, even
+  /// when the second never saw them before it sent its own. (A Mac joining the account takes the account's anyway.)
+  func testTheFirstMacToSyncKeepsItsSettings() async throws {
+    try await a.start()
+    try await b.start()
+    customize(a, style: .traditional, engine: .bing)
+    customize(b, style: .modern, engine: .ecosia)
+    b.shortcuts.setShortcuts([Shortcut("k", .option)], for: .createWorkspace)
+    // A command A left at its default: B's remap of it goes too (the first Mac's keyboard wins whole).
+    b.shortcuts.setShortcuts([Shortcut("j", .option)], for: .tidyWorkspace)
+    a.shortcuts.setShortcuts([Shortcut("l", .option)], for: .createWorkspace)
+    try await noted()
+    try await a.round()
+    // B sends its own before it has seen A's, a minute later ("mac-b" is the larger device id: equal times would be B's).
+    b.clock += 60
+    try await b.round()
+    try await a.round()
+    for mac in [a!, b!] {
+      XCTAssertEqual(mac.shortcuts.settings.settings.preferredSearchEngine, .bing)
+      XCTAssertEqual(mac.shortcuts.settings.settings.shortcutMappingMode, .traditional)
+      XCTAssertEqual(mac.shortcuts.settings.settings.remappedCommands[CommandID.createWorkspace.rawValue], [Shortcut("l", .option)])
+      XCTAssertNil(mac.shortcuts.settings.settings.remappedCommands[CommandID.tidyWorkspace.rawValue], "B's extra remap went")
+      XCTAssertEqual(mac.shortcuts.shortcuts(for: .tidyWorkspace), mac.shortcuts.defaultStandardMapping[.tidyWorkspace] ?? [])
+    }
+    XCTAssertNil(server.row(LiveSyncRecords.remap, CommandID.tidyWorkspace.rawValue), "never sent")
+    XCTAssertEqual(server.row(LiveSyncRecords.commandSettings, "all")?.fields["searchEngine"] as? String, "bing")
+    // From then on, the later edit wins as usual.
+    b.clock += 10
+    b.shortcuts.settings.settings.preferredSearchEngine = .ecosia
+    try await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(a.shortcuts.settings.settings.preferredSearchEngine, .ecosia)
+  }
+
+  /// The first sync's rule is behind a Mac once its keyboard met the account's: after another Mac's "Reset account", a
+  /// remap of its own that never went up merges in like any other record, instead of going.
+  func testAfterAResetAMacsRemapThatNeverWentUpStays() async throws {
+    customize(a)
+    try await a.start()
+    try await b.start()
+    XCTAssertTrue(b.live.state.commandsJoined)
+    b.shortcuts.setShortcuts([Shortcut("j", .option)], for: .tidyWorkspace)
+    a.live.resettingAccount()
+    server.reset()
+    try await a.round()
+    try await b.round()
+    try await b.round()
+    try await a.round()
+    let id = CommandID.tidyWorkspace.rawValue
+    XCTAssertEqual(b.shortcuts.settings.settings.remappedCommands[id], [Shortcut("j", .option)])
+    XCTAssertNotNil(server.row(LiveSyncRecords.remap, id))
+    XCTAssertEqual(a.shortcuts.settings.settings.remappedCommands[id], [Shortcut("j", .option)])
+    XCTAssertEqual(a.shortcuts.settings.settings.preferredSearchEngine, .duckDuckGo, "A's settings")
+  }
+
+  /// The first Mac's push went in but its answer was lost, and another Mac wrote the row since: the row still holds the
+  /// first Mac's values, so it keeps its remaps.
+  func testALostPushAnswerDoesntCostTheFirstMacItsRemaps() async throws {
+    try await a.start()
+    try await b.start()
+    customize(b, style: .modern, engine: .ecosia)
+    b.shortcuts.setShortcuts([Shortcut("j", .option)], for: .tidyWorkspace)
+    try await noted()
+    server.losesNextPushAnswer = true
+    try await b.round()
+    XCTAssertNotNil(server.row(LiveSyncRecords.commandSettings, "all"), "B's push went in")
+    XCTAssertFalse(b.live.state.commandsJoined, "B never heard back")
+    customize(a, style: .traditional, engine: .bing)
+    a.shortcuts.setShortcuts([Shortcut("l", .option)], for: .createWorkspace)
+    a.clock += 60
+    try await noted()
+    try await a.round()
+    XCTAssertEqual(a.shortcuts.settings.settings.preferredSearchEngine, .ecosia, "B was first")
+    XCTAssertNil(a.shortcuts.settings.settings.remappedCommands[CommandID.createWorkspace.rawValue], "A's extra remap went")
+    // A changes one setting by hand: the row is A's now.
+    a.clock += 10
+    a.shortcuts.settings.settings.expertMode.toggle()
+    try await noted()
+    try await a.round()
+    XCTAssertEqual(server.row(LiveSyncRecords.commandSettings, "all")?.device, "mac-a")
+    try await b.round()
+    try await b.round()
+    try await a.round()
+    let id = CommandID.tidyWorkspace.rawValue
+    XCTAssertEqual(b.shortcuts.settings.settings.remappedCommands[id], [Shortcut("j", .option)], "B keeps its own remap")
+    XCTAssertTrue(b.live.state.commandsJoined)
+    XCTAssertNotNil(server.row(LiveSyncRecords.remap, id))
+    XCTAssertEqual(a.shortcuts.settings.settings.remappedCommands[id], [Shortcut("j", .option)])
+    XCTAssertEqual(b.shortcuts.settings.settings.expertMode, a.shortcuts.settings.settings.expertMode, "A's later edit")
+    XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .ecosia)
+  }
+
+  /// A Mac on an older build takes the rows in and leaves them, marked applied. When it updates, `v9-command-settings`
+  /// marks them unapplied: it takes the account's settings instead of sending its own over them.
+  func testAMacThatUpdatesTakesTheAccountsSettings() async throws {
+    customize(b, style: .modern, engine: .ecosia)
+    b.shortcuts.setShortcuts([Shortcut("j", .option)], for: .tidyWorkspace)
+    b.olderBuild = true
+    try await b.relaunch()
+    customize(a, style: .traditional, engine: .bing)
+    a.shortcuts.setShortcuts([Shortcut("l", .option)], for: .createWorkspace)
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .ecosia, "an older build leaves them")
+    let seen = try await b.database.writer.read { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM liveRecord WHERE (\(AppDatabase.commandRecordKeys)) AND unapplied = 0 AND base IS NOT NULL")
+    }
+    XCTAssertEqual(seen, 2)
+
+    b.olderBuild = false
+    try await b.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: AppDatabase.commandRecordKeys) }
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .bing)
+    XCTAssertEqual(b.shortcuts.settings.settings.shortcutMappingMode, .traditional)
+    XCTAssertEqual(b.shortcuts.settings.settings.remappedCommands[CommandID.createWorkspace.rawValue], [Shortcut("l", .option)])
+    XCTAssertNil(b.shortcuts.settings.settings.remappedCommands[CommandID.tidyWorkspace.rawValue], "B's own extra remap went")
+    XCTAssertNil(server.row(LiveSyncRecords.remap, CommandID.tidyWorkspace.rawValue))
+    XCTAssertNil(a.shortcuts.settings.settings.remappedCommands[CommandID.tidyWorkspace.rawValue])
+    XCTAssertEqual(a.shortcuts.settings.settings.preferredSearchEngine, .bing)
+    XCTAssertEqual(server.row(LiveSyncRecords.commandSettings, "all")?.fields["searchEngine"] as? String, "bing")
+  }
+
+  /// A newer Dew's value this build can't read: kept here, and not sent over the newer one.
+  func testANewerBuildsValueIsLeftAlone() async throws {
+    customize(a)
+    try await a.start()
+    try await b.start()
+    server.inject(LiveSyncRecords.commandSettings, "all", device: "mac-new",
+                  fields: ["clash": ["choice": "someday", "byHand": true, "later": 1], "expertMode": false], at: (b.clock + 100) * 1000)
+    // A remap of a command not remapped here, with a key this build doesn't know.
+    let id = CommandID.tidyWorkspace.rawValue
+    server.inject(LiveSyncRecords.remap, id, device: "mac-new", create: true, fields: ["keys": [["command", "hyperKey"]]],
+                  at: (b.clock + 100) * 1000)
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.shortcuts.settings.settings.shortcutPreference, .preferDew)
+    XCTAssertFalse(b.shortcuts.settings.settings.expertMode, "the rest of the record is applied")
+    XCTAssertNil(b.shortcuts.settings.settings.remappedCommands[id])
+    // Later edits here (and a relaunch, which compares everything) leave the newer build's values alone.
+    b.shortcuts.settings.settings.blockAccidentalQuitProtection.toggle()
+    try await noted()
+    try await b.round()
+    try await b.relaunch()
+    try await b.round()
+    let clash = server.row(LiveSyncRecords.commandSettings, "all")?.fields["clash"] as? [String: Any]
+    XCTAssertEqual(clash?["choice"] as? String, "someday")
+    XCTAssertEqual(clash?["later"] as? Int, 1, "a key a newer build added stays")
+    XCTAssertNotNil(server.row(LiveSyncRecords.remap, id))
+    XCTAssertNil(server.row(LiveSyncRecords.remap, id)?.deletedAt, "the newer build's remap isn't deleted")
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+}

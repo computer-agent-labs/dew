@@ -144,7 +144,7 @@ extension AppDelegate {
       app?.offerSigmaOSDataIfNeeded()
     }
     app.reconcileAccountOnboarding()
-    app.installCloudSync(backend: backend, modals: env.modals, userDataDirectory: options.dataDirectory)
+    app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: options.dataDirectory)
     backend.start()
   }
 

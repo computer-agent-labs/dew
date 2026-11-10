@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       services.windows.attach(controller, to: app)
       if firstLaunch, QuickSearchHotKey.isEnabled {
         // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
-        quickSearchHotKey = QuickSearchHotKey(shortcut: { [weak self] in self?.commandSystem?.env.shortcuts.searchFromAnyAppShortcut }) { [weak self] in
+        quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts }) { [weak self] in
           self?.showQuickSearch()
         }
       }

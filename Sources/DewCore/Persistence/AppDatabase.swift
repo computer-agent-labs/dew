@@ -203,6 +203,11 @@ public struct AppDatabase: Sendable {
       }
       try applyLearnedRecords(db, keys: tweakRecordKeys)
     }
+    // The keyboard and search settings sync (`LiveCommandSettings.swift`): rows an earlier build took in are the
+    // account's, applied with the next sync (the first Mac to update keeps its keyboard).
+    m.registerMigration("v9-command-settings") { db in
+      try applyLearnedRecords(db, keys: commandRecordKeys)
+    }
     return m
   }
 
@@ -211,6 +216,8 @@ public struct AppDatabase: Sendable {
   /// Mac and deleted everywhere. `keys` is the SQL condition on `liveRecord.key`.
   /// The live-sync records `v8-tweaks` learned (`applyLearnedRecords`): the tweaks, and "Turn off all tweaks".
   static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
+  /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
+  static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
     try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")

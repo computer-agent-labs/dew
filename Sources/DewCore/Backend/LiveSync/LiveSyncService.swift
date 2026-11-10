@@ -222,10 +222,12 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger else { return nil }
     if drained.library {
       let all = everything()
-      ledger.mutate { LiveSyncEngine.diffAll(all, collections: LiveSyncRecords.structure, state: &$0, now: nowMS) }
+      ledger.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
     } else {
       let records = withChildren(LiveSyncRecords.records(for: drained, in: sources))
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
+      // The keyboard settings as a whole: a remap reverted here is a record that goes.
+      if drained.settings.contains(LiveSyncRecords.commandsSetting) { noteCommands() }
     }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     return ledger.takeWrites()
@@ -234,14 +236,14 @@ public final class LiveSyncService: LiveSyncTap {
   /// Every record against the server's (live sync turned on, a join).
   private func noteEverything() {
     let all = everything()
-    ledger?.mutate { LiveSyncEngine.diffAll(all, collections: LiveSyncRecords.structure, state: &$0, now: nowMS) }
+    ledger?.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
     if let ledger, ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     writeState()
   }
 
   /// Every record, with the stub of a workspace the server has that's incognito here now (`incognitoStub`).
   private func everything() -> [LiveRecordKey: LiveFields] {
-    var out = LiveSyncRecords.all(sources)
+    var out = keepingUnknown(LiveSyncRecords.all(sources))
     for (k, base) in ledger?.state.base ?? [:] where !base.isDeleted && k.hasPrefix(LiveSyncRecords.workspace + "/") {
       guard let key = LiveRecordKey(string: k), out[key] == nil, let stub = LiveSyncRecords.incognitoStub(key, in: library) else { continue }
       out[key] = stub
@@ -322,7 +324,34 @@ public final class LiveSyncService: LiveSyncTap {
   private func observeSettings() {
     if let p = sources.preferences { observe({ _ = LiveSyncRecords.preferencesRecord(p) }, as: LiveSyncRecords.preferencesSetting) }
     if let a = sources.dewAgent { observe({ _ = LiveSyncRecords.dewAgentRecord(a) }, as: LiveSyncRecords.dewAgentSetting) }
+    // Weakly: the store is the open data's, let go with it on an account switch.
+    if let s = sources.shortcuts { observe({ [weak s] in _ = s?.settings.settings }, as: LiveSyncRecords.commandsSetting) }
   }
+
+  /// The keyboard settings against the server's (a remap reverted here is a record that goes).
+  private func noteCommands() {
+    guard let ledger, syncsCommands else { return }
+    let commands = keepingUnknown(LiveSyncRecords.commandRecords(sources))
+    ledger.mutate { LiveSyncEngine.diffAll(commands, collections: LiveSyncRecords.commandCollections, state: &$0, now: nowMS) }
+    if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
+  }
+
+  /// The command settings' record with what the server's row holds that this build doesn't write
+  /// (`LiveSyncRecords.keepingUnknown`).
+  private func keepingUnknown(_ records: [LiveRecordKey: LiveFields]) -> [LiveRecordKey: LiveFields] {
+    let key = LiveSyncRecords.commandSettingsKey
+    guard let fields = records[key], let base = ledger?.state.base[key.string], !base.isDeleted else { return records }
+    var out = records
+    out[key] = LiveSyncRecords.keepingUnknown(fields, base: base.fields)
+    return out
+  }
+
+  /// The collections a whole library's records cover here.
+  private var structure: Set<String> { LiveSyncRecords.structure(withCommands: syncsCommands) }
+
+  /// The keyboard settings are compared with the server's: they're here, and no longer what the profile started with
+  /// (untouched, they wait for the account's, and the server's rows are never taken for ones deleted here).
+  private var syncsCommands: Bool { sources.shortcuts?.settings.settings.untouched == false }
 
   private func observe(_ read: @escaping @MainActor () -> Void, as setting: String) {
     guard isActive else { return }
@@ -368,6 +397,9 @@ public final class LiveSyncService: LiveSyncTap {
         joinAsked = false
         var fresh = LiveSyncState()
         fresh.detached = ledger.state.detached
+        // The keyboard met this account's before: the first sync's rule (the first Mac's keyboard whole) is behind it, so
+        // after a reset its remaps merge like any other record.
+        fresh.commandsJoined = ledger.state.commandsJoined
         // Another Mac's reset: this Mac's session doesn't go up into the emptied account; it waits for that Mac's and
         // then asks. Its own reset: it goes up again at once.
         if !ledger.state.resetHere { fresh.afterReset = nowMS }
@@ -406,6 +438,8 @@ public final class LiveSyncService: LiveSyncTap {
       state.joinedFresh = fresh
       state.detached = ledger.state.detached
       state.afterReset = ledger.state.afterReset
+      // Rejoining after a reset: the keyboard met this account's before (a new account's state starts without it).
+      state.commandsJoined = ledger.state.commandsJoined
       guard same() else { return }
       ledger.replace(with: state)
       writeState()
@@ -792,12 +826,20 @@ public final class LiveSyncService: LiveSyncTap {
       }
       if inserted > 0 || !clears.isEmpty { historyTaken = true }
     }
+    // This Mac's own keyboard settings came back as the account's: they met (its remaps, waiting, go up now). Its own
+    // also when another Mac wrote the row last but it holds a value this Mac sent (a push whose answer was lost).
+    let ownCommands = sources.shortcuts != nil && !ledger.state.commandsJoined && kept.contains {
+      $0.key == LiveSyncRecords.commandSettingsKey && !$0.deleted
+        && LiveSyncRecords.isOwn($0, device: config.deviceID, pending: ledger.state.pending[LiveSyncRecords.commandSettingsKey.string])
+    }
     ledger.mutate { state -> (keys: Set<String>, result: Void) in
       _ = LiveSyncEngine.receive(kept, state: &state)
       for row in kept where row.collection == LiveSyncRecords.historyClear { state.unapplied.remove(row.key.string) }
       if let cursor { state.cursor = max(state.cursor, cursor) }
+      if ownCommands { state.commandsJoined = true }
       return (Set(kept.map { $0.key.string }), ())
     }
+    if ownCommands { noteCommands() }
     return Set(rows.map { $0.key.string })
   }
 
@@ -826,7 +868,16 @@ public final class LiveSyncService: LiveSyncTap {
     let cookiePlan = plan.only(LiveSyncRecords.cookies)
     plan.drop([LiveSyncRecords.cookies, LiveSyncRecords.historyClear])
     let detached = ledger.state.detached
+    let joiningCommands = joinsCommands(&plan)
     apply(plan, summary: &summary)
+    if joiningCommands {
+      ledger.mutate { state -> Set<String> in
+        state.commandsJoined = true
+        return []
+      }
+      noteCommands()
+      writeState()
+    }
     // A workspace made normal again on another Mac: the synced one wins over the copy kept here, so pages, folders
     // and dividers closed there meanwhile go here too, instead of going up again.
     let reattached = detached.subtracting(ledger.state.detached)
@@ -851,6 +902,21 @@ public final class LiveSyncService: LiveSyncTap {
       }
     }
     if !summary.isEmpty || summary.historyChanged { didApply?(summary) }
+  }
+
+  /// Another Mac's keyboard settings are the account's, and this Mac's haven't met them yet (`commandsJoined`): the
+  /// first Mac's keyboard wins whole, so this Mac's remaps the account
+  /// doesn't have go with the account's settings coming in, instead of going up. Returns whether `plan` joins them.
+  private func joinsCommands(_ plan: inout LiveApplyPlan) -> Bool {
+    guard let ledger, let shortcuts = sources.shortcuts, !ledger.state.commandsJoined,
+          plan.upserts[LiveSyncRecords.commandSettingsKey] != nil else { return false }
+    // This Mac's own first values still to go up (newer than the row's): its own returning row decides.
+    if ledger.state.pending[LiveSyncRecords.commandSettingsKey.string]?.fields.isEmpty == false { return false }
+    for id in shortcuts.settings.settings.remappedCommands.keys {
+      let key = LiveRecordKey(LiveSyncRecords.remap, id)
+      if plan.upserts[key] == nil, ledger.state.base[key.string].map(\.isDeleted) ?? true { plan.deletes.insert(key) }
+    }
+    return true
   }
 
   /// The items here of `workspaces` whose records the server has deleted.
@@ -882,6 +948,7 @@ public final class LiveSyncService: LiveSyncTap {
     let touched = Set(result.declined.keys).union(result.failed)
     var local: [LiveRecordKey: LiveFields] = [:]
     for key in touched { local[key] = LiveSyncRecords.record(for: key, in: sources) }
+    local = keepingUnknown(local)
     let planned = Set(plan.upserts.keys).union(plan.deletes)
     ledger.mutate { state -> Set<String> in
       LiveSyncEngine.applied(result, planned: planned, local: local, state: &state)

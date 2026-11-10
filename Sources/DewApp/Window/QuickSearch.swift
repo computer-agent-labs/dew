@@ -1,19 +1,23 @@
 import AppKit
 import Carbon.HIToolbox
 import DewCore
+import Observation
 import SwiftUI
 
 /// ⌥⌘N from any other app: Lazy Search alone, floating over that app
 /// (`QuickSearchPanel`). A system hot key, registered only while Dew isn't the active app: inside Dew
 /// ⌥⌘N stays New Window, the command system's. Its keys are the "Search from any app" command's (remappable), and
 /// Preferences › Shortcuts turns it off (`ShortcutStore.searchFromAnyAppShortcut`), read each time
-/// Dew leaves the front. Not in test runs: the test app would take the key from the Dew running next to it.
+/// Dew leaves the front, and again when they change meanwhile (live sync). Not in test runs: the test app would take the
+/// key from the Dew running next to it.
 @MainActor
 final class QuickSearchHotKey {
   nonisolated static let signature: OSType = 0x4477_5153  // "DwQS"
   static var isEnabled: Bool { !ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") } }
 
-  private let shortcut: @MainActor () -> Shortcut?
+  /// The open data's shortcuts (another after an account switch); its "Search from any app" keys, nil when off.
+  private let store: @MainActor () -> ShortcutStore?
+  private func shortcut() -> Shortcut? { store()?.searchFromAnyAppShortcut }
   private let action: @MainActor () -> Void
   private var hotKey: EventHotKeyRef?
   private var handler: EventHandlerRef?
@@ -22,9 +26,9 @@ final class QuickSearchHotKey {
   private let translator = SystemKeyTranslator()
   private var layoutObserver: ImmediateDistributedObserver?
 
-  /// - Parameter shortcut: the keys now (nil: turned off or no keys).
-  init(shortcut: @escaping @MainActor () -> Shortcut?, action: @escaping @MainActor () -> Void) {
-    self.shortcut = shortcut
+  /// - Parameter store: the open data's shortcuts, whose "Search from any app" keys the hot key is.
+  init(store: @escaping @MainActor () -> ShortcutStore?, action: @escaping @MainActor () -> Void) {
+    self.store = store
     self.action = action
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
     InstallEventHandler(GetApplicationEventTarget(), quickSearchHotKeyHandler, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
@@ -49,10 +53,34 @@ final class QuickSearchHotKey {
   /// Registered (Dew isn't the active app).
   var isRegistered: Bool { hotKey != nil }
 
+  /// A key another app holds already isn't Dew's: macOS refuses it, and nothing says so. It's tried again each time Dew
+  /// leaves the front, and when its keys change.
   private func register() {
+    follow()
     guard hotKey == nil, let shortcut = shortcut(), let keys = Self.carbonKeys(shortcut, keyCode: translator.keyCode(for:)) else { return }
     let id = EventHotKeyID(signature: Self.signature, id: 1)
     RegisterEventHotKey(keys.code, keys.modifiers, id, GetApplicationEventTarget(), 0, &hotKey)
+  }
+
+  /// The store being followed (one observation at a time).
+  private weak var following: ShortcutStore?
+
+  /// The switch or its keys changed while Dew is in the background (they came from another of the account's Macs, by
+  /// live sync): registered again with them now, not the next time Dew leaves the front. Armed once per store, again
+  /// after each change; `register` arms the open data's store after an account switch.
+  private func follow() {
+    guard let current = store(), following !== current else { return }
+    following = current
+    withObservationTracking({ _ = current.searchFromAnyAppShortcut }) { [weak self, weak current] in
+      Task { @MainActor [weak self, weak current] in
+        guard let self, let current, self.following === current else { return }
+        self.following = nil
+        self.follow()
+        guard !NSApp.isActive else { return }
+        self.unregister()
+        self.register()
+      }
+    }
   }
 
   /// The key code of the key printing the shortcut's character on the active layout (`keyCode`, as the shortcut system

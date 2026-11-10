@@ -25,8 +25,27 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var shortcutsDisabledToastDay: String?
   /// Preferences › Shortcuts "Search from any app": its system-wide hot key (⌥⌘N by default) is registered.
   public var searchFromAnyApp = true
+  /// Still what this profile started with: nothing was changed by hand here, and nothing came from the account's other
+  /// Macs. Live sync sends none of it (a new profile's defaults never replace the keyboard the person set up on another
+  /// Mac), and the account's values replace it when they arrive. Any change to what syncs (`accountSettings`) clears it.
+  public var untouched = true
 
   public init() {}
+
+  /// What goes with the account (live sync): everything but this Mac's own, which
+  /// `accountSettings` puts back to the defaults: the override key (it depends on the keyboard plugged in), and the day
+  /// of the "Shortcuts disabled" toast (a notice about a key pressed here). Keyboard layouts aren't kept here.
+  public var accountSettings: CommandSettings {
+    var out = self
+    let d = CommandSettings()
+    out.overrideModifier = d.overrideModifier
+    out.shortcutsDisabledToastDay = d.shortcutsDisabledToastDay
+    out.untouched = d.untouched
+    return out
+  }
+
+  /// The same settings for the account (this Mac's own aside).
+  public func sameForAccount(as other: CommandSettings) -> Bool { accountSettings == other.accountSettings }
 
   /// Whether typing in a page's field is shown: the accent ring on the page's card and the top bar's "Currently typing"
   /// icon. There it tells single keys type rather than run shortcuts. Not in Traditional with single-key shortcuts off
@@ -44,7 +63,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, shortcutPreferenceSetByHand
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
-    case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp
+    case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched
   }
 
   public init(from decoder: any Decoder) throws {
@@ -66,6 +85,9 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     remappedCommands = (try? c.decodeIfPresent([String: [Shortcut]].self, forKey: .remappedCommands)) ?? d.remappedCommands
     shortcutsDisabledToastDay = try? c.decodeIfPresent(String.self, forKey: .shortcutsDisabledToastDay)
     searchFromAnyApp = (try? c.decodeIfPresent(Bool.self, forKey: .searchFromAnyApp)) ?? d.searchFromAnyApp
+    // Saved before the mark existed: the file is written once anything changes (a tip shown included), so it's
+    // untouched while what syncs is still a new profile's.
+    untouched = (try? c.decodeIfPresent(Bool.self, forKey: .untouched)) ?? sameForAccount(as: d)
   }
 }
 
@@ -107,17 +129,33 @@ public final class InMemorySettingsPersistence: CommandSettingsPersistence, @unc
   public func save(_ settings: CommandSettings) { lock.lock(); defer { lock.unlock() }; stored = settings; saveCount += 1 }
 }
 
-/// Observable owner of `CommandSettings`; every mutation is persisted.
+/// Observable owner of `CommandSettings`; every mutation is persisted. A change to what syncs clears `untouched`.
 @MainActor
 @Observable
 public final class CommandSettingsStore {
   public var settings: CommandSettings {
-    didSet { if settings != oldValue { persistence.save(settings) } }
+    get { stored }
+    set {
+      guard newValue != stored else { return }
+      var next = newValue
+      if next.untouched, !next.sameForAccount(as: stored) { next.untouched = false }
+      stored = next
+      persistence.save(next)
+    }
+  }
+  private var stored: CommandSettings
+
+  /// Puts settings back exactly as they were, `untouched` included (a test's cleanup): the setter would take it for a
+  /// change.
+  public func restore(_ settings: CommandSettings) {
+    guard settings != stored else { return }
+    stored = settings
+    persistence.save(settings)
   }
   @ObservationIgnored public let persistence: any CommandSettingsPersistence
 
   public init(persistence: any CommandSettingsPersistence) {
     self.persistence = persistence
-    self.settings = persistence.load() ?? CommandSettings()
+    self.stored = persistence.load() ?? CommandSettings()
   }
 }

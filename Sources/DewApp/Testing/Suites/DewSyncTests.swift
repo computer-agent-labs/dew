@@ -217,6 +217,31 @@ final class DewSyncSuites: E2ESuiteProvider {
           return !visits.isEmpty
         }
 
+        // The keyboard and search settings: the other Mac's come down as they are (the shortcuts rebuilt with them), and
+        // an edit here goes up.
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let savedCommands = env.settings.settings
+        ctx.onCleanup {
+          env.settings.restore(savedCommands)
+          env.shortcuts.rebuild()
+        }
+        let otherStyle: ShortcutMappingMode = savedCommands.shortcutMappingMode == .modern ? .traditional : .modern
+        let theirKeys = [Shortcut("y", [.command, .option])]
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "commandsettings", "id": "all", "create": true, "set": set(["style": otherStyle.rawValue, "searchEngine": "duckDuckGo"])],
+          ["collection": "remap", "id": CommandID.tidyWorkspace.rawValue, "create": true, "set": set(["keys": [["command", "option", "y"]]])],
+        ]])
+        try await ctx.waitUntil("their keyboard settings are here", timeout: 10) {
+          env.shortcuts.mappingMode == otherStyle && env.settings.settings.preferredSearchEngine == .duckDuckGo
+            && env.shortcuts.shortcuts(for: .tidyWorkspace) == theirKeys
+        }
+        let expert = !env.settings.settings.expertMode
+        env.settings.settings.expertMode = expert
+        try await ctx.waitUntil("this Mac's edit is on the server", timeout: 10) {
+          records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return records.contains { $0["collection"].string == "commandsettings" && $0["fields"]["expertMode"].bool == expert }
+        }
+
         // No whole session went either way, and nothing was offered.
         let counters = try await E2EDew.mock(ctx, "GET", "/__mock/state")["counters"].object ?? [:]
         ctx.expect((counters["/v1/sync/records"]?.int ?? 0) > 0, "it went through the records API")

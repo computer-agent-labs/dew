@@ -6,11 +6,14 @@ public struct LiveSyncSources {
   public var library: BrowserLibrary
   public var preferences: Preferences?
   public var dewAgent: DewAgentSettings?
+  /// The keyboard and search settings (`commandsettings`, `remap`), and the shortcuts built from them.
+  public var shortcuts: ShortcutStore?
 
-  public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil) {
+  public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil, shortcuts: ShortcutStore? = nil) {
     self.library = library
     self.preferences = preferences
     self.dewAgent = dewAgent
+    self.shortcuts = shortcuts
   }
 }
 
@@ -41,10 +44,10 @@ public enum LiveSyncRecords {
 
   /// In the order they're applied: what a record points at comes first.
   public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                               settings, visit, historyClear, cookies]
+                                               settings, commandSettings, remap, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                                          settings]
+                                                          settings, commandSettings, remap]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
@@ -137,6 +140,7 @@ public enum LiveSyncRecords {
     out[LiveRecordKey(tweakSettings, tweakSettingsID)] = tweaksRecord(library)
     if let p = sources.preferences { out[LiveRecordKey(settings, preferencesID)] = preferencesRecord(p) }
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
+    out.merge(commandRecords(sources)) { $1 }
     return out
   }
 
@@ -167,6 +171,7 @@ public enum LiveSyncRecords {
       case dewAgentID: return sources.dewAgent.map(dewAgentRecord)
       default: return nil
       }
+    case commandSettings, remap: return commandRecord(for: key, in: sources)
     default: return nil
     }
   }

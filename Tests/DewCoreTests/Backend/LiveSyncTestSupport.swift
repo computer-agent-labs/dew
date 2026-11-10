@@ -77,6 +77,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   }
   private var _pullsBeforeFailing: Int?
 
+  /// The next push is taken in, but its answer is lost on the way back (the Mac sees a dropped connection).
+  var losesNextPushAnswer: Bool {
+    get { lock.withLock { _losesNextPushAnswer } }
+    set { lock.withLock { _losesNextPushAnswer = newValue } }
+  }
+  private var _losesNextPushAnswer = false
+
   /// The paths asked for, in order.
   var requests: [String] { lock.withLock { _requests } }
   private var _requests: [String] = []
@@ -119,7 +126,11 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       let limit = Int(q.first { $0.name == "limit" }?.value ?? "500") ?? 500
       return json(lock.withLock { page(after: after, limit: limit) })
     case ("POST", "/v1/sync/records"):
-      return lock.withLock {
+      let lost = lock.withLock { () -> Bool in
+        defer { _losesNextPushAnswer = false }
+        return _losesNextPushAnswer
+      }
+      let answer = lock.withLock {
         if let e = body["epoch"] as? Int, e != _epoch {
           return json(["error": ["code": "epoch_changed", "message": "reset", "epoch": _epoch]], 409)
         }
@@ -133,6 +144,8 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         answer["rejected"] = rejected
         return json(answer)
       }
+      if lost { throw URLError(.networkConnectionLost) }
+      return answer
     default:
       return json(["error": ["code": "not_found", "message": "no route"]], 404)
     }
@@ -246,6 +259,11 @@ final class LiveMac {
   let backend: DewBackend
   let sync: SyncService
   let preferences: Preferences
+  /// Its `commands.json` (kept across relaunches), and the shortcuts built from it.
+  let commandsFile = InMemorySettingsPersistence()
+  private(set) var shortcuts: ShortcutStore!
+  /// A build from before the command settings synced: live sync has no store for them (`relaunch` to switch).
+  var olderBuild = false
   let cookieStore = FakeCookieStore()
   private(set) var live: LiveSyncService
   let server: FakeLiveServer
@@ -276,8 +294,9 @@ final class LiveMac {
   }
 
   private func makeLive() -> LiveSyncService {
+    shortcuts = ShortcutStore(settings: CommandSettingsStore(persistence: commandsFile), remappableOrder: CommandRegistry.standard.remappableOrder)
     let live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: library, preferences: preferences,
-                                                                           dewAgent: backend.dewAgentSettings),
+                                                                           dewAgent: backend.dewAgentSettings, shortcuts: olderBuild ? nil : shortcuts),
                                session: session, history: history)
     live.sync = sync
     sync.live = live

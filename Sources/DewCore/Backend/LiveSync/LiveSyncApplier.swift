@@ -560,6 +560,10 @@ public struct LiveSyncApplier {
         }
         summary.changed += 1
       }
+      let commands = applier.applyCommands(plan)
+      summary.changed += commands.changed
+      for (key, fields) in commands.declined { for field in fields { decline(key, field) } }
+      for key in commands.failed { fail(key) }
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)], let a = applier.sources.dewAgent {
         // Kept as it came, even an id this build doesn't know: never rewritten to `default` here.
         if let v = f["model"]?.string, v != a.modelID { a.modelID = v }

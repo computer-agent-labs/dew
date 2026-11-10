@@ -116,7 +116,7 @@ struct CommandTrackState {
 
     // Settings, saved logins, synthetic history.
     if system.env.settings.settings != commandSettings {
-      system.env.settings.settings = commandSettings
+      system.env.settings.restore(commandSettings)
       restored.append("command settings")
     }
     if let store = system.passwords?.controller.store, let now = try? store.credentials() {
