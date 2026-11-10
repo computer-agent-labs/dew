@@ -264,6 +264,9 @@ final class LiveMac {
   private(set) var shortcuts: ShortcutStore!
   /// A build from before the command settings synced: live sync has no store for them (`relaunch` to switch).
   var olderBuild = false
+  /// The account's settings on this Mac (preferences, tips).
+  let defaults: UserDefaults
+  private(set) var tips: Tips
   let cookieStore = FakeCookieStore()
   private(set) var live: LiveSyncService
   let server: FakeLiveServer
@@ -272,7 +275,9 @@ final class LiveMac {
   /// Set on every live sync this Mac makes (now and after a relaunch), before it runs.
   var configureLive: ((LiveSyncService) -> Void)? { didSet { configureLive?(live) } }
 
-  init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary()) async {
+  /// `newHere`: the account hasn't been used on this Mac before (its tips note when it arrived: `Tips`).
+  init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary(),
+       newHere: Bool = false) async {
     self.deviceID = deviceID
     self.server = server
     self.library = library
@@ -282,7 +287,10 @@ final class LiveMac {
     history = HistoryStore(database: database)
     let config = DewBackendConfig.custom(api: URL(string: "https://api.test")!, deviceID: deviceID, deviceName: "Mac \(deviceID)")
     let defaults = SyncFixtures.defaults()
-    preferences = Preferences(defaults: defaults)
+    self.defaults = defaults
+    let preferences = Preferences(defaults: defaults)
+    self.preferences = preferences
+    tips = Tips(defaults: defaults, isOn: { preferences.enableNudges }, newHere: newHere, now: Date(timeIntervalSince1970: clock))
     backend = DewBackend(config: config, transport: server, tokenStore: MemoryDewTokenStore(), defaults: defaults)
     await backend.account.signIn(email: "tester@example.com")
     await backend.account.submitCode("123456")
@@ -296,7 +304,8 @@ final class LiveMac {
   private func makeLive() -> LiveSyncService {
     shortcuts = ShortcutStore(settings: CommandSettingsStore(persistence: commandsFile), remappableOrder: CommandRegistry.standard.remappableOrder)
     let live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: library, preferences: preferences,
-                                                                           dewAgent: backend.dewAgentSettings, shortcuts: olderBuild ? nil : shortcuts),
+                                                                           dewAgent: backend.dewAgentSettings, shortcuts: olderBuild ? nil : shortcuts,
+                                                                           tips: tips),
                                session: session, history: history)
     live.sync = sync
     sync.live = live
@@ -321,6 +330,12 @@ final class LiveMac {
     await live.syncNow()
     try await settle()
     await session.waitForWrites()
+  }
+
+  /// Tips read again from the account's settings (the next launch's), before `relaunch`.
+  func reloadTips(newHere: Bool = false) {
+    tips = Tips(defaults: defaults, isOn: { [preferences] in preferences.enableNudges }, newHere: newHere,
+                now: Date(timeIntervalSince1970: clock))
   }
 
   /// Quits and launches again: the library and live sync's state come back from the database.

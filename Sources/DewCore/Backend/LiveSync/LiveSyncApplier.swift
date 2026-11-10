@@ -51,6 +51,7 @@ public struct LiveSyncApplier {
     run.rules()
     run.tweaks()
     run.settings()
+    run.tips()
     return (run.result, run.summary)
   }
 
@@ -533,6 +534,18 @@ public struct LiveSyncApplier {
         library.tweaksOff = off
         summary.changed += 1
       }
+    }
+
+    /// The tips seen (`Tips.applySynced`: every time takes the larger). A delete of the record (Reset account) is let go:
+    /// this Mac's stays, and goes up again.
+    mutating func tips() {
+      let key = LiveRecordKey(LiveSyncRecords.tips, LiveSyncRecords.tipsID)
+      if deletes(LiveSyncRecords.tips).contains(key) { library.changeLog.touchSetting(LiveSyncRecords.tipsSetting) }
+      guard let f = plan.upserts[key], let tips = applier.sources.tips else { return }
+      var seen: [String: Double] = [:]
+      for tip in Tip.allCases { if let t = f[tip.rawValue]?.number { seen[tip.rawValue] = t } }
+      tips.applySynced(seen: seen, resetAll: f["resetAll"]?.number, active: f["active"]?.number)
+      summary.changed += 1
     }
 
     mutating func settings() {

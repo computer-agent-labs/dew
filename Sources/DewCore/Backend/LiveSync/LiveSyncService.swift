@@ -320,12 +320,13 @@ public final class LiveSyncService: LiveSyncTap {
 
   // MARK: Settings kept outside the library
 
-  /// Preferences and Dew Agent settings are watched (they're observable): a change is recorded like a library setting's.
+  /// Preferences, Dew Agent settings and tips are watched (they're observable): a change is recorded like a library setting's.
   private func observeSettings() {
     if let p = sources.preferences { observe({ _ = LiveSyncRecords.preferencesRecord(p) }, as: LiveSyncRecords.preferencesSetting) }
     if let a = sources.dewAgent { observe({ _ = LiveSyncRecords.dewAgentRecord(a) }, as: LiveSyncRecords.dewAgentSetting) }
     // Weakly: the store is the open data's, let go with it on an account switch.
     if let s = sources.shortcuts { observe({ [weak s] in _ = s?.settings.settings }, as: LiveSyncRecords.commandsSetting) }
+    if let t = sources.tips { observe({ [weak t] in _ = t.map(LiveSyncRecords.tipsRecord) }, as: LiveSyncRecords.tipsSetting) }
   }
 
   /// The keyboard settings against the server's (a remap reverted here is a record that goes).

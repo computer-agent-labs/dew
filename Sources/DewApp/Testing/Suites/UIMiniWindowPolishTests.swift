@@ -298,14 +298,19 @@ extension UISuites {
       ctx.expect(side.liveState.isFinding && !mainTab.liveState.isFinding, "Find… stays on the side page")
     }
 
-    s.test("mini-window: the first link from another app shows the tip once; × dismisses it",
+    s.test("mini-window: after Reset tips, the first link from another app shows the tip once; × dismisses it",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let key = MiniWindowRegistry.externalTipShownKey
-      let before = app.defaults.bool(forKey: key)
-      app.defaults.set(false, forKey: key)
-      ctx.onCleanup { app.defaults.set(before, forKey: key) }
+      let tipsOn = app.preferences.enableNudges
+      ctx.onCleanup {
+        app.preferences.enableNudges = tipsOn
+        app.tips.markSeen(.miniWindowLinks)
+      }
+      app.preferences.enableNudges = true
+      app.performBackendAction(.resetNudges)
+      ctx.expect(app.toasts.toasts.contains { $0.title == "Tips will show again" }, "Reset tips says so")
+      ctx.expect(app.tips.shouldShow(.miniWindowLinks), "the tip shows again")
 
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
       let id = tab.id.uuidString
@@ -315,11 +320,52 @@ extension UISuites {
       let dismiss = try await ctx.visibleControl("miniWindow.tip.dismiss", in: mini, "×")
       await E2EInput.click(at: NSPoint(x: dismiss.midX, y: dismiss.midY), in: mini)
       try await ctx.waitUntil("× dismisses it", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) == nil }
-      ctx.expect(app.defaults.bool(forKey: key), "remembered as shown")
+      ctx.expect(app.tips.isSeen(.miniWindowLinks), "remembered as shown")
 
       let (_, second, secondMini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
       await ctx.sleep(0.5)
       ctx.expect(E2EViewFrames.frame("miniWindow.tip.\(second.id.uuidString)", in: secondMini) == nil, "not again")
+    }
+
+    s.test("tips: Reset tips turns Tips on, says so and shows the mini-window tip again; with Tips off no tip shows, and none is marked seen; a click notes the active day",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tipsOn = app.preferences.enableNudges
+      ctx.onCleanup {
+        app.preferences.enableNudges = tipsOn
+        app.tips.markSeen(.miniWindowLinks)
+      }
+      app.tips.markSeen(.miniWindowLinks)
+      app.preferences.enableNudges = false
+      app.performBackendAction(.resetNudges)
+      ctx.expect(app.preferences.enableNudges, "Reset tips turns Tips back on")
+      try await ctx.waitUntil("“Tips will show again”", timeout: 3) { app.toasts.visibleToasts.contains { $0.title == "Tips will show again" } }
+      await ctx.sleep(0.6)   // slide-in settles
+      ctx.capture(w, "reset-tips-toast")
+      ctx.expect(app.tips.shouldShow(.miniWindowLinks), "every tip shows again")
+
+      // The person's own input notes the account's active day (a launch doesn't); `dew ui`'s doesn't either.
+      app.tips.forgetActiveDayForTesting()
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let middle = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
+      WindowInput.asDew {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          if let e = E2EInput.mouseEvent(type, at: middle, in: w) { E2EInput.dispatch(e) }
+        }
+      }
+      await ctx.sleep(0.2)
+      ctx.expect(app.tips.stored.active == nil, "dew ui's click isn't the person's use")
+      await E2EInput.click(at: middle, in: w)
+      await ctx.sleep(0.2)
+      let active = app.tips.stored.active.map { Date(timeIntervalSince1970: $0) }
+      ctx.expect(active.map { Calendar.current.isDateInToday($0) } == true, "a click notes today")
+
+      app.preferences.enableNudges = false
+      let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html", makeKey: false)
+      await ctx.sleep(0.5)
+      ctx.expect(E2EViewFrames.frame("miniWindow.tip.\(tab.id.uuidString)", in: mini) == nil, "Tips off: no tip")
+      ctx.expect(!app.tips.isSeen(.miniWindowLinks), "and it isn't marked seen")
     }
 
     s.test("mini-window: the first-link tip steps aside while a card is over the page; it's back when the card goes",
@@ -327,10 +373,13 @@ extension UISuites {
       let (d, _) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
-      let key = MiniWindowRegistry.externalTipShownKey
-      let before = app.defaults.bool(forKey: key)
-      app.defaults.set(false, forKey: key)
-      ctx.onCleanup { app.defaults.set(before, forKey: key) }
+      let tipsOn = app.preferences.enableNudges
+      ctx.onCleanup {
+        app.preferences.enableNudges = tipsOn
+        app.tips.markSeen(.miniWindowLinks)
+      }
+      app.preferences.enableNudges = true
+      app.tips.resetAll()
 
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/opener.html", makeKey: false)
       let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")

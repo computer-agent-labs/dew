@@ -208,6 +208,10 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v9-command-settings") { db in
       try applyLearnedRecords(db, keys: commandRecordKeys)
     }
+    // The tips seen (`Tips`): synced since this build; an earlier one took the record in and left it.
+    m.registerMigration("v9-tips") { db in
+      try applyLearnedRecords(db, keys: "key = 'tips/all'")
+    }
     return m
   }
 

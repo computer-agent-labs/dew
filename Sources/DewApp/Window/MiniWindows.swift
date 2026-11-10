@@ -31,9 +31,6 @@ final class MiniWindowRegistry {
 
   var tabs: [BrowserTab] { controllers.values.compactMap(\.tab) }
 
-  /// The first link from another app shows `MiniWindowExternalTip` (once).
-  static let externalTipShownKey = "miniWindowExternalTipShown"
-
   /// - Parameters:
   ///   - external: a link from another app (or an address picked in ⌥⌘N's bar): it opens on the first free spot of the
   ///     cascade (`freeOrigin`), as each link has a mini-window of its own. Else centred, cascaded
@@ -77,8 +74,9 @@ final class MiniWindowRegistry {
     // What the page was asking in the main window comes along (a page returned with an unanswered question, then
     // popped out again).
     for modal in app.modals.take(for: tab.id) { controller.modals.present(modal, for: tab.id) }
-    if external, !app.defaults.bool(forKey: Self.externalTipShownKey) {
-      app.defaults.set(true, forKey: Self.externalTipShownKey)
+    // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`).
+    if external, app.tips.shouldShow(.miniWindowLinks) {
+      app.tips.markSeen(.miniWindowLinks)
       controller.state.showsTip = true
     }
     controller.showWindow(nil)

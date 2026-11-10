@@ -25,6 +25,7 @@ final class AppState {
   var dataDirectory: URL { services.dataDirectory }
   var library: BrowserLibrary { services.library }
   var preferences: Preferences { services.preferences }
+  var tips: Tips { services.tips }
   /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.
   var enginePreferences: EnginePreferences { services.enginePreferences }
   /// Which pages drop the notifications they create ("Notifications — From webpages").

@@ -8,12 +8,16 @@ public struct LiveSyncSources {
   public var dewAgent: DewAgentSettings?
   /// The keyboard and search settings (`commandsettings`, `remap`), and the shortcuts built from them.
   public var shortcuts: ShortcutStore?
+  /// The tips seen (`Tips`).
+  public var tips: Tips?
 
-  public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil, shortcuts: ShortcutStore? = nil) {
+  public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil, shortcuts: ShortcutStore? = nil,
+              tips: Tips? = nil) {
     self.library = library
     self.preferences = preferences
     self.dewAgent = dewAgent
     self.shortcuts = shortcuts
+    self.tips = tips
   }
 }
 
@@ -37,6 +41,10 @@ public enum LiveSyncRecords {
   /// doesn't make (`LiveSyncEngine.diffAll`), at every start. A collection it doesn't know it leaves alone.
   public nonisolated static let tweakSettings = "tweaksettings"
   public nonisolated static let settings = "settings"
+  /// The tips seen, one record (`tipsID`; `Tips`). A collection of its own, as `tweakSettings`: a build from before it
+  /// would delete a `settings` record it doesn't make. Never deleted: a delete of it (Reset account) is let go, and this
+  /// Mac's goes up again. Not in `structure` either, so nothing here takes its absence for a delete.
+  public nonisolated static let tips = "tips"
   public nonisolated static let visit = "visit"
   /// A range of history cleared on a Mac (`LiveHistory`).
   public nonisolated static let historyClear = "historyclear"
@@ -44,7 +52,7 @@ public enum LiveSyncRecords {
 
   /// In the order they're applied: what a record points at comes first.
   public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                               settings, commandSettings, remap, visit, historyClear, cookies]
+                                               settings, commandSettings, remap, tips, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                           settings, commandSettings, remap]
@@ -56,9 +64,12 @@ public enum LiveSyncRecords {
   public nonisolated static let dewAgentID = "dewAgent"
   /// The one `tweakSettings` record's id.
   public nonisolated static let tweakSettingsID = "all"
+  /// The one `tips` record's id.
+  public nonisolated static let tipsID = "all"
   /// The change log's setting keys for the settings kept outside the library (`ModelChangeLog.touchSetting`).
   public nonisolated static let preferencesSetting = "live.preferences"
   public nonisolated static let dewAgentSetting = "live.dewAgent"
+  public nonisolated static let tipsSetting = "live.tips"
 
   /// Fields that change as pages load (navigations, titles, icons): sent lazily, and never applied to a page that's
   /// loaded here.
@@ -71,6 +82,8 @@ public enum LiveSyncRecords {
     // rides along with the next push.
     case folder, divider: field == "before" || field == "after"
     case cookies, visit: true
+    // The account's last active day: once a day per Mac, with the next push.
+    case tips: field == "active"
     default: false
     }
   }
@@ -115,6 +128,7 @@ public enum LiveSyncRecords {
       out[LiveRecordKey(settings, preferencesID)] = .some(preferencesRecord(p))
     }
     if drained.settings.contains(dewAgentSetting), let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = .some(dewAgentRecord(a)) }
+    if drained.settings.contains(tipsSetting), let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = .some(tipsRecord(t)) }
     return out
   }
 
@@ -141,6 +155,7 @@ public enum LiveSyncRecords {
     if let p = sources.preferences { out[LiveRecordKey(settings, preferencesID)] = preferencesRecord(p) }
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
     out.merge(commandRecords(sources)) { $1 }
+    if let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = tipsRecord(t) }
     return out
   }
 
@@ -164,6 +179,7 @@ public enum LiveSyncRecords {
     case rule: return library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) }
     case tweak: return id.flatMap(library.tweak(withID:)).flatMap { tweakRecord($0, in: library) }
     case tweakSettings: return key.id == tweakSettingsID ? tweaksRecord(library) : nil
+    case tips: return key.id == tipsID ? sources.tips.map(tipsRecord) : nil
     case settings:
       switch key.id {
       case libraryID: return libraryRecord(library)
@@ -369,6 +385,14 @@ public enum LiveSyncRecords {
                                                                 .glassBackground, .enableAnimations]
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
+
+  /// A field per tip (when it was seen, seconds), `resetAll` (the last "Reset tips") and `active` (the account's last
+  /// active day). This Mac's own part (`Tips.Stored.arrived`, `resetAway`) never goes.
+  static func tipsRecord(_ t: Tips) -> LiveFields {
+    var out: LiveFields = ["resetAll": t.stored.resetAll.map(LiveValue.number) ?? .null, "active": t.stored.active.map(LiveValue.number) ?? .null]
+    for tip in Tip.allCases { out[tip.rawValue] = t.stored.seen[tip.rawValue].map(LiveValue.number) ?? .null }
+    return out
+  }
 
   static func dewAgentRecord(_ a: DewAgentSettings) -> LiveFields {
     var out: LiveFields = ["model": .string(a.modelID), AIControls.enabledKey: .bool(a.ai.enabled)]

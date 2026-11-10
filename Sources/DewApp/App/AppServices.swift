@@ -26,6 +26,8 @@ final class AppServices {
   @ObservationIgnored let dataDirectory: URL
   let library: BrowserLibrary
   let preferences: Preferences
+  /// The tips seen (`Tips`), the account's.
+  let tips: Tips
   /// Third-party cookies, default site permissions and "Never" notifications, given to the engine.
   let enginePreferences: EnginePreferences
   /// Which pages drop the notifications they create ("Notifications — From webpages").
@@ -123,6 +125,8 @@ final class AppServices {
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
     preferences = Preferences(defaults: defaults)
+    tips = Tips(defaults: defaults, isOn: { [preferences] in preferences.enableNudges },
+                newHere: !OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed)
     AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     enginePreferences = EnginePreferences(engine: engine, preferences: preferences) { [library] in library.defaultPagePreference }
     actions = BrowserActions(library: library, preferences: preferences)
@@ -170,6 +174,14 @@ final class AppServices {
     connectivity.onChange = { [weak runtime = self.runtime] online in runtime?.errorRetry.setOnline(online) }
     connectivity.start()
     runtime.isOnScreen = { [weak windows = self.windows] tab in windows?.isOnScreen(tab) ?? false }
+    // The account's last active day (its other Macs read it: `Tips`): a key pressed, a click or a scroll in Dew by the
+    // person, not a launch (macOS reopens Dew after a restart, an update relaunches it), coming to the front, or `dew ui`
+    // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison.
+    activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
+      [weak tips] event in
+      MainActor.assumeIsolated { if AutofillSystem.isPersonEvent(event) { tips?.noteActive() } }
+      return event
+    }
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
                  NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
       onScreenObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak runtime = self.runtime] _ in
@@ -186,6 +198,7 @@ final class AppServices {
   @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
   @ObservationIgnored private let connectivity = ConnectivityMonitor()
   @ObservationIgnored private var onScreenObservers: [any NSObjectProtocol] = []
+  @ObservationIgnored private var activityMonitor: Any?
   @ObservationIgnored private var memoryBudgetTimer: Task<Void, Never>?
   @ObservationIgnored private var suspensionTimer: Task<Void, Never>?
 
@@ -200,6 +213,8 @@ final class AppServices {
     connectivity.stop()
     onScreenObservers.forEach(NotificationCenter.default.removeObserver)
     onScreenObservers = []
+    if let activityMonitor { NSEvent.removeMonitor(activityMonitor) }
+    activityMonitor = nil
     commandLine?.stop()
     liveSync?.stop()
     hindsight?.stop()

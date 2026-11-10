@@ -16,7 +16,8 @@ extension AppState {
   /// Live sync: the session store hands it each batch's changes, it unloads pages
   /// before the other Mac's changes take them away, and tidies up after.
   private func installLiveSync(backend: DewBackend, sync: SyncService, shortcuts: ShortcutStore) {
-    let sources = LiveSyncSources(library: library, preferences: preferences, dewAgent: backend.dewAgentSettings, shortcuts: shortcuts)
+    let sources = LiveSyncSources(library: library, preferences: preferences, dewAgent: backend.dewAgentSettings, shortcuts: shortcuts,
+                                  tips: tips)
     let live = LiveSyncService(backend: backend, sources: sources, session: session, history: history)
     live.sync = sync
     live.cookies = LiveCookies(store: EngineCookieStore(engine: engine))

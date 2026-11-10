@@ -34,7 +34,8 @@ public struct CommandSettings: Codable, Equatable, Sendable {
 
   /// What goes with the account (live sync): everything but this Mac's own, which
   /// `accountSettings` puts back to the defaults: the override key (it depends on the keyboard plugged in), and the day
-  /// of the "Shortcuts disabled" toast (a notice about a key pressed here). Keyboard layouts aren't kept here.
+  /// of the "Shortcuts disabled" toast (a notice about a key pressed here). Keyboard layouts aren't kept here; tips seen
+  /// are `Tips`', synced on their own.
   public var accountSettings: CommandSettings {
     var out = self
     let d = CommandSettings()
@@ -85,8 +86,8 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     remappedCommands = (try? c.decodeIfPresent([String: [Shortcut]].self, forKey: .remappedCommands)) ?? d.remappedCommands
     shortcutsDisabledToastDay = try? c.decodeIfPresent(String.self, forKey: .shortcutsDisabledToastDay)
     searchFromAnyApp = (try? c.decodeIfPresent(Bool.self, forKey: .searchFromAnyApp)) ?? d.searchFromAnyApp
-    // Saved before the mark existed: the file is written once anything changes (a tip shown included), so it's
-    // untouched while what syncs is still a new profile's.
+    // Saved before the mark existed: the file is written once anything changes (the "Shortcuts disabled" toast's day
+    // included), so it's untouched while what syncs is still a new profile's.
     untouched = (try? c.decodeIfPresent(Bool.self, forKey: .untouched)) ?? sameForAccount(as: d)
   }
 }

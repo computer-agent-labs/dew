@@ -20,9 +20,12 @@ extension AppState {
     case .logOut: logOutOfDew()
     case .resetAccount: resetDewAccount()
     case .checkForUpdates: checkForUpdates()
+    // Every tip shows again, on every Mac (`Tips`), with Tips turned back on: a reset while they're off
+    // would otherwise show nothing.
     case .resetNudges:
-      showToast(ToastRequest(title: "Not available yet", subtitle: "This feature isn't in this build yet.", icon: "icloud.slash",
-                             sentiment: .negative))
+      preferences.enableNudges = true
+      tips.resetAll()
+      showToast(ToastRequest(title: "Tips will show again", icon: "lightbulb", sentiment: .positive))
     }
   }
 
