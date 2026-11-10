@@ -427,6 +427,24 @@ class App : public CefApp, public CefBrowserProcessHandler {
         enabled += std::string(enabled.empty() ? "" : ",") + "WebContentsDiscard";
       }
     }
+    {
+      // Which way extension workers get priority, for diagnostics and A/B runs (a test's control arm passes
+      // --disable-features=DewExtensionLease: Chromium applies disabled features over enabled ones).
+      auto listed = [](const std::string& list, const std::string& name) {
+        for (NSString* item in [ToNS(list) componentsSeparatedByString:@","]) {
+          NSString* feature = [[item componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@":<"]]
+                                  .firstObject stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+          if ([feature isEqualToString:ToNS(name)]) {
+            return true;
+          }
+        }
+        return false;
+      };
+      auto on = [&](const std::string& name) { return listed(enabled, name) && !listed(disabled, name); };
+      NSString* mode = on("DewExtensionLease") ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
+      SetExtensionPriorityMode(mode);
+      Log("engine: extension priority %s", mode.UTF8String);
+    }
     command_line->AppendSwitchWithValue("disable-features", disabled);
     command_line->AppendSwitchWithValue("disable-blink-features", blinkDisabled);
     if (!enabled.empty()) {

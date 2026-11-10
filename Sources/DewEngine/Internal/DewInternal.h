@@ -127,6 +127,10 @@ struct ExtensionLeaseExports {
   bool (*state)(int* leased, int* boostedWorkers) = nullptr;  // false while leases are off
 };
 const ExtensionLeaseExports& ExtensionLease();
+// How extension workers get priority in this engine, from the features it started with (a disabled feature wins over an
+// enabled one): "lease" (patch 0016), "broad" (ExtensionServiceWorkerVoter) or "none". Set once at engine start.
+NSString* ExtensionPriorityMode();
+void SetExtensionPriorityMode(NSString* mode);
 // Chromium patch 0010 is in the loaded CEF framework: a context whose cache_path is inside a profile's folder
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.

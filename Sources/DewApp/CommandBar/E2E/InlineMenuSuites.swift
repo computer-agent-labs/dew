@@ -93,7 +93,8 @@ extension CommandTrackSuites {
       try await ctx.waitForJS(br, "window.__ready === true && document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
       let leases = DewEngineBootstrap.diagnostics(br)["extensionLeases"] != nil
       let seconds = Double(ProcessInfo.processInfo.environment["DEW_ENGINE_EXTENSION_LEASE_SECONDS"] ?? "") ?? 10
-      ctx.log(leases ? "lease of \(Int(seconds)) s (patch 0016)" : "broad voter (no patch 0016, or DEW_ENGINE_EXTENSION_BROAD_VOTER=1)")
+      let mode = DewEngineBootstrap.diagnostics(br)["extensionPriority"] as? String ?? "?"
+      ctx.log("extension priority: \(mode)" + (leases ? ", lease of \(Int(seconds)) s (patch 0016)" : ", no lease"))
       @MainActor func state() -> (leases: Int, boosted: Int) {
         let diag = DewEngineBootstrap.diagnostics(br)
         return ((diag["extensionLeases"] as? Int) ?? 0, (diag["extensionLeaseBoostedWorkers"] as? Int) ?? 0)

@@ -6122,6 +6122,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"unresponsiveReports"] = @(_unresponsiveReports);
   d[@"topEdgeMeasureMicros"] = @(_topEdgeMeasureMicros);
   d[@"pageColorReportCount"] = @(_pageColorReportCount);
+  d[@"extensionPriority"] = dew::ExtensionPriorityMode();  // engine-wide: lease, broad or none
   int leased = 0, boosted = 0;
   if (dew::ExtensionLease().state && dew::ExtensionLease().state(&leased, &boosted)) {
     d[@"extensionLeases"] = @(leased);  // engine-wide (patch 0016)

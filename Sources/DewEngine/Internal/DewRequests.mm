@@ -120,6 +120,14 @@ const PopupsInPageExports& PopupsInPage() {
   return exports;
 }
 
+static NSString* g_extensionPriorityMode = @"";
+NSString* ExtensionPriorityMode() {
+  return g_extensionPriorityMode;
+}
+void SetExtensionPriorityMode(NSString* mode) {
+  g_extensionPriorityMode = [mode copy];
+}
+
 const ExtensionLeaseExports& ExtensionLease() {
   static const ExtensionLeaseExports exports = [] {
     ExtensionLeaseExports e;
