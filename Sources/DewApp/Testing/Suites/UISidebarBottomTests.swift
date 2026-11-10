@@ -284,8 +284,8 @@ extension UISuites {
       // The tagged frame has the title's 5 pt above and below the box: near the box's own corner.
       await E2EInput.click(at: NSPoint(x: more.minX + 3, y: more.midY - 9), in: w)
       try await ctx.waitUntil("the ⋯ opens Workspace Settings", timeout: 3) { ws.liveState.editingAttribute == .settings && popover() != nil }
-      await E2EInput.press(.escape, in: w)
-      try await ctx.waitUntil("and Esc closes it", timeout: 3) { ws.liveState.editingAttribute == nil && popover() == nil }
+      await E2EInput.click(at: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+      try await ctx.waitUntil("and a click away closes it", timeout: 3) { ws.liveState.editingAttribute == nil && popover() == nil }
 
       // ⌥W opens the popover with the name focused; Esc reverts and closes.
       await E2EInput.press("w", modifiers: .option, in: w)
