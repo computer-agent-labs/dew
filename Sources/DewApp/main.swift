@@ -58,6 +58,8 @@ final class DewApplication: DewEngineApplication {
     MainActor.assumeIsolated {
       // The person moving the pointer or clicking: a shell motion's cursor-rect hold ends, so its shape is right at once.
       if Self.pointerInput.contains(event.type) { (event.window as? MainWindow)?.endMotionCursorHold() }
+      // A key press can move the keyboard focus (Tab, ⌘L): the root view's motion cache of who takes it is asked again.
+      if event.type == .keyDown { (event.window as? MainWindow)?.noteFocusInput() }
       if ShellPerfCounters.enabled {
         ShellPerfCounters.events[event.type.rawValue, default: 0] += 1
         if event.type == .cursorUpdate {

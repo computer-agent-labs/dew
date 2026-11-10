@@ -227,6 +227,63 @@ extension UISuites {
       }
     }
 
+    // While the shell moves, the root view answers AppKit's first-responder question from its last answer
+    // (`RootHostingView.acceptsFirstResponder`); a key press or click asks again. Keys
+    // pressed during a slide go where they go after the same toggle at rest: ⌘L opens Lazy Search (in the root view),
+    // every letter typed at once lands in it, and after Esc the keyboard is with the page or the window, as at rest —
+    // never left in a view of the shell. (Which of the two is a race that predates this: the page is focused 50 ms after
+    // the modal closes unless Lazy Search's field still has the keyboard then, `AppState.focusDisplayedPage`.)
+    s.test("lag: keys pressed while the sidebar slides go where they would at rest (⌘L, typing, Esc)", timeout: 120,
+           requires: shell.union([.realEngine])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let main = try ctx.unwrap(w as? MainWindow, "main window")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let restore = LagLayout.dock(app)
+      defer { restore() }
+      let page: NSView? = try await LagPage.red(ctx, d, w, "Keys")
+      await ctx.sleep(0.8)
+
+      /// ⌘← (the sidebar hides or shows), then ⌘L, letters, Esc: mid-slide, or once the slide has ended. Returns who has
+      /// the keyboard after.
+      @MainActor @discardableResult func round(_ label: String, sliding: Bool) async throws -> String {
+        let shown = app.layout.showLeftPanel
+        w.makeFirstResponder(nil)
+        await ctx.sleep(0.2)
+        E2EInput.pressNow(.leftArrow, modifiers: .command, in: w)
+        try await ctx.waitUntil("\(label): the shell moves", timeout: 0.5) { main.isShellMoving }
+        if !sliding {
+          try await ctx.waitUntil("\(label): the slide ends", timeout: 5) { !main.isShellMoving }
+          await ctx.sleep(0.3)
+        }
+        let text = "dew\(Int.random(in: 100...999))"
+        await E2EInput.press("l", modifiers: .command, in: w)
+        await E2EInput.type(text, in: w)
+        try await ctx.waitUntil("\(label): Lazy Search has every letter", timeout: 3) {
+          system.currentLazySearchModel?.searchText == text
+        }
+        ctx.expectEqual(system.currentLazySearchModel?.searchText ?? "", text, "\(label): every letter typed in Lazy Search")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("\(label): Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+        try await ctx.waitUntil("\(label): the slide ends", timeout: 5) { !main.isShellMoving }
+        ctx.expect(app.layout.showLeftPanel != shown, "\(label): the sidebar toggled")
+        await ctx.sleep(0.3)   // the page's refocus after a modal (50 ms)
+        let responder = w.firstResponder
+        let name = responder.map { String(describing: type(of: $0)) } ?? "nil"
+        let onPage = (responder as? NSView).map { view in page.map { view.isDescendant(of: $0) } ?? false } ?? false
+          || name.hasPrefix("RenderWidgetHostView")   // Chromium's view for the page
+        ctx.log("\(label): after Esc the keyboard is with \(name)\(onPage ? " (the page)" : "")")
+        ctx.expect(onPage || responder === w, "\(label): after Esc the keyboard is with the page or the window", name)
+        return name
+      }
+
+      for (label, sliding) in [("hide, at rest", false), ("show, at rest", false), ("hide, mid-slide", true), ("show, mid-slide", true)] {
+        try await round(label, sliding: sliding)
+      }
+      ctx.expect(app.layout.showLeftPanel, "the sidebar shows again")
+    }
+
     // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
     // strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame there. On a
     // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
