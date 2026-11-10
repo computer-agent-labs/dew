@@ -97,6 +97,19 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
+    // 4b. Dew Agent's shortcut card: the keys go back to it, unwritten.
+    if let capture = keyboard.capture {
+      keyboard.capture = nil
+      keyboard.capturing = false
+      if event.keyCode == KeyCode.escape {
+        capture(nil)
+      } else {
+        let digit = flags == .command ? keys.numberRowDigit ?? keys.digit : keys.digit
+        capture(Shortcut(ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_"), flags.subtracting(env.overrideFlag)))
+      }
+      return consumed(event)
+    }
+
     // 5. A key press ends a modifier long-press.
     longPressTimer.cancel()
 

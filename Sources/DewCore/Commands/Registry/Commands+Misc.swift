@@ -125,6 +125,11 @@ extension Commands {
                    category: .help, keywords: "feedback send bug broken crash issue fix support customer", priority: .low)
       }) { inv in inv.modals.present(.report(ReportRequest(kind: .problem)), keyboardShortcut: inv.keyboardShortcut) },
 
+      CommandDefinition(.askHowTo, row: { _ in
+        CommandRow(title: "How do I…", subtitle: "ask Dew how to do anything in Dew", icon: .symbol("questionmark.bubble.fill"),
+                   category: .help, keywords: "help how to where find setting shortcut ask dew question support", priority: .low)
+      }) { inv in inv.context.performAIAction(.askHelp, tabID: inv.context.activeTabID) },
+
       CommandDefinition(.suggestIdea, row: { _ in
         CommandRow(title: "Suggest an idea", subtitle: "tell the Dew team what you'd like", icon: .symbol("lightbulb.fill"),
                    category: .help, keywords: "feedback feature request wish idea", priority: .low)

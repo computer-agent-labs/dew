@@ -19,6 +19,10 @@ public struct DewSetting {
   public let get: @MainActor (CommandEnvironment) -> String
   /// Takes a value already checked against `kind` (`DewSettings.set`).
   public let set: @MainActor (CommandEnvironment, String) throws -> Void
+  /// The switch behind it, for a preference switch (whether live sync carries it: `DewSettings.syncs`).
+  public var preference: AppPreference?
+  /// Kept in `CommandSettings` (the keyboard and search settings), which live sync carries but for the override key.
+  public var inCommandSettings = false
 
   init(_ key: String, section: String, title: String, kind: Kind,
        get: @escaping @MainActor (CommandEnvironment) -> String, set: @escaping @MainActor (CommandEnvironment, String) throws -> Void) {
@@ -26,16 +30,20 @@ public struct DewSetting {
   }
 
   static func bool(_ key: String, section: String, title: String, _ preference: AppPreference, inverted: Bool = false) -> DewSetting {
-    DewSetting(key, section: section, title: title, kind: .bool,
-               get: { String($0.context.boolPreference(preference) != inverted) },
-               set: { env, value in env.context.setBoolPreference(preference, (value == "true") != inverted) })
+    var setting = DewSetting(key, section: section, title: title, kind: .bool,
+                             get: { String($0.context.boolPreference(preference) != inverted) },
+                             set: { env, value in env.context.setBoolPreference(preference, (value == "true") != inverted) })
+    setting.preference = preference
+    return setting
   }
 
   static func command(_ key: String, section: String, title: String, _ path: WritableKeyPath<CommandSettings, Bool>,
                       inverted: Bool = false) -> DewSetting {
-    DewSetting(key, section: section, title: title, kind: .bool,
-               get: { String($0.settings.settings[keyPath: path] != inverted) },
-               set: { env, value in env.settings.settings[keyPath: path] = (value == "true") != inverted })
+    var setting = DewSetting(key, section: section, title: title, kind: .bool,
+                             get: { String($0.settings.settings[keyPath: path] != inverted) },
+                             set: { env, value in env.settings.settings[keyPath: path] = (value == "true") != inverted })
+    setting.inCommandSettings = true
+    return setting
   }
 }
 
@@ -176,6 +184,78 @@ public enum DewSettings {
     return .custom(template)
   }
 
+  /// What Dew Agent's Help may do with a setting. Enforced by Dew Agent's own code, never left to the model.
+  public enum HelpAccess: String, Sendable {
+    /// Dew Agent proposes the change on a card; it's made only when the person presses Change, and can be undone.
+    case card
+    /// Dew Agent explains it and opens Settings there; only the person changes it. Every setting not listed in
+    /// `helpCardKeys` is this, a new one included, until someone decides otherwise.
+    case showOnly = "show-only"
+  }
+
+  /// The settings Dew Agent may change with a card: General's look and behaviour, Websites' previews and peeks, the search
+  /// engine, the translation language, Shortcuts' mapping, conflicts and modifiers, and Advanced's
+  /// performance switches. Never cookies, notifications from pages, AI's switches, agents' access (`command-line`),
+  /// sync or anything else a page's injected text would want changed.
+  public static let helpCardKeys: Set<String> = [
+    "theme", "animations", "always-show-top-bar", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
+    "locked-pages-first", "downloads-folder",
+    "preview-links", "peek-applet-links", "peek-locked-page-links",
+    "search-engine", "translation-language",
+    "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier",
+    "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
+  ]
+
+  public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
+
+  /// Whether a card may set `key` to `value` (already checked: `check`). Two take only safe values from a card: the
+  /// search engine only a built-in one (a custom address template, which a page's text could plant, is the person's),
+  /// and the downloads folder only "ask", Downloads or Desktop (another folder could be one macOS runs files from,
+  /// such as LaunchAgents).
+  public static func helpCardAllows(_ key: String, _ value: String, home: String = NSHomeDirectory()) -> Bool {
+    helpCardValue(key, value, home: home) != nil
+  }
+
+  /// The value a card sets for `key` (`value` already checked: `check`), or nil when a card may not set it to that.
+  /// Besides the search engine and the downloads folder (above): the top bar and the address in the title bar only
+  /// turn on from a card, since turning both off keeps a page's address out of sight, as a phishing page would want.
+  /// The downloads folder is set as the canonical folder (the home folder's Downloads or Desktop), whatever spelling or
+  /// link named it.
+  public static func helpCardValue(_ key: String, _ value: String, home: String = NSHomeDirectory()) -> String? {
+    guard helpAccess(key) == .card else { return nil }
+    switch key {
+    case "search-engine":
+      guard let engine = try? searchEngine(from: value) else { return nil }
+      if case .custom = engine { return nil }
+      return value
+    case "downloads-folder":
+      if value == "ask" { return value }
+      let given = URL(fileURLWithPath: (value as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath().path
+      for folder in ["Downloads", "Desktop"] {
+        let canonical = home + "/" + folder
+        if given == canonical || given == URL(fileURLWithPath: canonical).resolvingSymlinksInPath().path { return canonical }
+      }
+      return nil
+    case "always-show-top-bar", "url-in-title-bar":
+      return value == "true" ? value : nil
+    default:
+      return value
+    }
+  }
+
+  /// Whether live sync carries the setting to the person's other Macs: the theme, notifications from pages, the
+  /// translation language and the preference switches that aren't the Mac's own (`LiveSyncRecords.preferencesRecord`),
+  /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
+  public static func syncs(_ key: String) -> Bool {
+    if ["theme", "notifications", "translation-language"].contains(key) { return true }
+    if key == "override-modifier" { return false }
+    if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
+    guard let setting = setting(key) else { return false }
+    if setting.inCommandSettings { return true }
+    guard let preference = setting.preference else { return false }
+    return !LiveSyncRecords.perMacSwitches.contains(preference)
+  }
+
   public static func setting(_ key: String) -> DewSetting? {
     let wanted = key.lowercased().replacingOccurrences(of: "_", with: "-")
     return all.first { $0.key == wanted }
@@ -184,6 +264,15 @@ public enum DewSettings {
   /// Checks `value` against the setting's kind (yes/no/on/off/1/0 for switches) and applies it; returns the new value.
   @discardableResult
   public static func set(_ key: String, to value: String, env: CommandEnvironment) throws -> String {
+    let (setting, normalized) = try check(key, value)
+    try setting.set(env, normalized)
+    return setting.get(env)
+  }
+
+  /// The setting and `value` as it would be set (yes/no/on/off/1/0 become true/false, a choice its own spelling),
+  /// without setting it (Help's card shows this first). A value only applying can refuse (a folder that's gone) still
+  /// throws then.
+  public static func check(_ key: String, _ value: String) throws -> (DewSetting, String) {
     guard let setting = setting(key) else { throw DewSettingError.unknownKey(key) }
     let normalized: String
     switch setting.kind {
@@ -199,8 +288,7 @@ public enum DewSettings {
       guard !value.isEmpty else { throw DewSettingError.invalidValue(key: setting.key, value: value, expected: "a value") }
       normalized = value
     }
-    try setting.set(env, normalized)
-    return setting.get(env)
+    return (setting, normalized)
   }
 
   public static func parseBool(_ value: String) -> Bool? {

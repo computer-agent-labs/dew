@@ -10,11 +10,25 @@ public struct WhatsNewHistory: Codable, Equatable, Sendable {
     /// `CFBundleShortVersionString`, e.g. "0.0.4".
     public var version: String
     public var notes: [String]
+    /// The release's "Help:" lines (what the person should know about a change, for Dew Agent's Help; not shown in What's
+    /// new). Absent in files from before them.
+    public var help: [String]
 
-    public init(build: Int, version: String, notes: [String]) {
+    public init(build: Int, version: String, notes: [String], help: [String] = []) {
       self.build = build
       self.version = version
       self.notes = notes
+      self.help = help
+    }
+
+    enum CodingKeys: String, CodingKey { case build, version, notes, help }
+
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      build = try c.decode(Int.self, forKey: .build)
+      version = try c.decode(String.self, forKey: .version)
+      notes = try c.decodeIfPresent([String].self, forKey: .notes) ?? []
+      help = try c.decodeIfPresent([String].self, forKey: .help) ?? []
     }
   }
 

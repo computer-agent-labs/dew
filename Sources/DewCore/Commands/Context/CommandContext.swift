@@ -323,6 +323,8 @@ public enum ZoomAction: Sendable { case zoomIn, zoomOut, textIn, textOut, reset 
 
 public enum AIAction: String, Sendable {
   case summarize, reword, translate, toggleAssistant, toggleVoiceRecording
+  /// Dew Agent in Help mode (Help's "Ask how to do anything", the command bar's "How do I…").
+  case askHelp
 }
 
 /// Who opens links from other apps.

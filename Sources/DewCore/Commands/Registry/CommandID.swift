@@ -212,6 +212,7 @@ public extension CommandID {
   // MARK: Help
   static let openFeedbackForm: CommandID = "openFeedbackForm"
   static let suggestIdea: CommandID = "suggestIdea"
+  static let askHowTo: CommandID = "askHowTo"
   static let showReports: CommandID = "showReports"
   static let toggleCheatSheet: CommandID = "toggleCheatSheet"
   static let restartWalkthrough: CommandID = "restartWalkthrough"

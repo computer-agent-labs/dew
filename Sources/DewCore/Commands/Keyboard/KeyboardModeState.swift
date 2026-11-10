@@ -28,6 +28,11 @@ public final class KeyboardModeState {
 
   /// Shortcut being recorded in the remap UI (`nil` shortcut = add a new one).
   public var recording: (id: CommandID, shortcut: Shortcut?)? = nil
+  /// Dew Agent's shortcut card ("Press the shortcut you want"): the next key combination goes here instead of to a command,
+  /// nil for Esc, and nothing is written (the card checks it and the person confirms).
+  @ObservationIgnored public var capture: (@MainActor (Shortcut?) -> Void)?
+  /// Whether a capture is waiting (the card's field shows it).
+  public var capturing = false
 
   public init() {}
 
