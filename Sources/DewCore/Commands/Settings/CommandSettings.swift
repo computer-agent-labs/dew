@@ -23,6 +23,10 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var remappedCommands: [String: [Shortcut]] = [:]
   /// Day (yyyy-MM-dd) the "Shortcuts disabled" toast was last shown (at most once per day).
   public var shortcutsDisabledToastDay: String?
+  /// "<Site> is using ⌘K": the day (yyyy-MM-dd) and the site + shortcut pairs it was shown for that day (at most once a
+  /// day each), as hashes, so no address is kept.
+  public var pageKeptShortcutToastDay: String?
+  public var pageKeptShortcutToastKeys: [String] = []
   /// Preferences › Shortcuts "Search from any app": its system-wide hot key (⌥⌘N by default) is registered.
   public var searchFromAnyApp = true
   /// Still what this profile started with: nothing was changed by hand here, and nothing came from the account's other
@@ -33,14 +37,16 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public init() {}
 
   /// What goes with the account (live sync): everything but this Mac's own, which
-  /// `accountSettings` puts back to the defaults: the override key (it depends on the keyboard plugged in), and the day
-  /// of the "Shortcuts disabled" toast (a notice about a key pressed here). Keyboard layouts aren't kept here; tips seen
-  /// are `Tips`', synced on their own.
+  /// `accountSettings` puts back to the defaults: the override key (it depends on the keyboard plugged in), the day of
+  /// the "Shortcuts disabled" toast and the day and site + shortcut pairs of "<Site> is using ⌘K" (notices about keys
+  /// pressed here). Keyboard layouts aren't kept here; tips seen are `Tips`', synced on their own.
   public var accountSettings: CommandSettings {
     var out = self
     let d = CommandSettings()
     out.overrideModifier = d.overrideModifier
     out.shortcutsDisabledToastDay = d.shortcutsDisabledToastDay
+    out.pageKeptShortcutToastDay = d.pageKeptShortcutToastDay
+    out.pageKeptShortcutToastKeys = d.pageKeptShortcutToastKeys
     out.untouched = d.untouched
     return out
   }
@@ -65,6 +71,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
     case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched
+    case pageKeptShortcutToastDay, pageKeptShortcutToastKeys
   }
 
   public init(from decoder: any Decoder) throws {
@@ -85,6 +92,8 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     expertMode = (try? c.decodeIfPresent(Bool.self, forKey: .expertMode)) ?? d.expertMode
     remappedCommands = (try? c.decodeIfPresent([String: [Shortcut]].self, forKey: .remappedCommands)) ?? d.remappedCommands
     shortcutsDisabledToastDay = try? c.decodeIfPresent(String.self, forKey: .shortcutsDisabledToastDay)
+    pageKeptShortcutToastDay = try? c.decodeIfPresent(String.self, forKey: .pageKeptShortcutToastDay)
+    pageKeptShortcutToastKeys = (try? c.decodeIfPresent([String].self, forKey: .pageKeptShortcutToastKeys)) ?? []
     searchFromAnyApp = (try? c.decodeIfPresent(Bool.self, forKey: .searchFromAnyApp)) ?? d.searchFromAnyApp
     // Saved before the mark existed: the file is written once anything changes (the "Shortcuts disabled" toast's day
     // included), so it's untouched while what syncs is still a new profile's.

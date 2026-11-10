@@ -789,10 +789,9 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.focusedArea, .secondary)
   }
 
-  /// A ⌘ shortcut the page passed on ran (its key-up is consumed): no "Shortcuts disabled" after a quick second press,
-  /// whether the page answers after or before the key-up; nor after one without ⌘. One the page kept twice quickly:
-  /// "Always the website" says shortcuts are the website's (once a day).
-  func testShortcutsDisabledOnlyForAKeyThePageKept() {
+  /// A ⌘ shortcut the page passed on ran: no toast after a quick second press, whether the page answers after or before
+  /// the key-up; nor after one without ⌘. One the page kept twice quickly: "<Site> is using ⌘D".
+  func testAToastOnlyForAKeyThePageKept() {
     traditionalAlwaysTheWebsite()
     for _ in 0..<2 {
       context.primaryTabID = context.tabs[0].id
@@ -821,7 +820,297 @@ final class KeyEventPipelineTests: XCTestCase {
     context.primaryTabID = context.tabs[0].id
     _ = press("d", .command, page)
     _ = press("d", .command, page)
+    XCTAssertEqual(context.toasts.map(\.title), ["\(site(0)) is using ⌘D"])
+  }
+
+  // MARK: "<Site> is using ⌘K": a Dew shortcut Dew would run after the page, kept by the page
+
+  private func site(_ index: Int) -> String {
+    KeyEventPipeline.siteName(renamed: context.tabs[index].overriddenTitle, url: context.tabs[index].url)
+  }
+
+  /// Pressed twice quickly, the page keeping it both times (no second pass).
+  private func pressKeptTwice(_ character: Character, _ flags: NSEvent.ModifierFlags, _ snapshot: KeyboardFocusSnapshot) {
+    _ = press(character, flags, snapshot)
+    _ = press(character, flags, snapshot)
+  }
+
+  func testAKeptShortcutNamesTheSite() throws {
+    traditionalAlwaysTheWebsite()
+    context.tabs[0].overriddenTitle = nil
+    pressKeptTwice("d", .command, page)
+    let toast = try XCTUnwrap(context.toasts.last)
+    XCTAssertEqual(toast.title, "\(site(0)) is using ⌘D")
+    XCTAssertFalse(site(0).hasPrefix("www."))
+    XCTAssertNil(toast.subtitle)
+    XCTAssertEqual(toast.shortcutText, "Hold", "the override key's chip")
+    XCTAssertFalse(toast.decaying)
+  }
+
+  func testAKeptShortcutOnARenamedPageUsesTheSidebarName() {
+    traditionalAlwaysTheWebsite()
+    context.tabs[0].overriddenTitle = "Figma"
+    pressKeptTwice("d", .command, page)
+    XCTAssertEqual(context.toasts.last?.title, "Figma is using ⌘D")
+    XCTAssertEqual(KeyEventPipeline.siteName(renamed: nil, url: URL(string: "https://www.github.com/x")), "github.com")
+  }
+
+  func testAKeptShortcutShowsOnlyOnAQuickSecondPressAndOnceADay() {
+    traditionalAlwaysTheWebsite()
+    var day = "2026-11-10"
+    pipeline.today = { day }
+    _ = press("d", .command, page)
+    XCTAssertTrue(context.toasts.isEmpty, "one press: nothing")
+    _ = press("d", .command, page)
+    XCTAssertEqual(context.toasts.count, 1)
+    pressKeptTwice("d", .command, page)
+    XCTAssertEqual(context.toasts.count, 1, "the same site and shortcut that day")
+    XCTAssertEqual(env.settings.settings.pageKeptShortcutToastDay, day, "remembered across launches")
+    XCTAssertFalse(env.settings.settings.pageKeptShortcutToastKeys.contains { $0.contains(".") }, "no address kept")
+    day = "2026-11-11"
+    pressKeptTwice("d", .command, page)
+    XCTAssertEqual(context.toasts.count, 2, "the next day")
+    XCTAssertEqual(env.settings.settings.pageKeptShortcutToastKeys.count, 1, "only that day's")
+  }
+
+  /// ⌘ + an arrow (⇧ too) moves the caret in a field and scrolls a page: the page's default action, not the site using
+  /// a Dew shortcut. No toast, neither kind.
+  func testCommandArrowsNeverToast() {
+    let left: UInt16 = 123, down: UInt16 = 125
+    func arrowUp(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> KeyEvent {
+      event(.keyUp, keyCode: keyCode, characters: USKeyLayout.eventCharacters(forKeyCode: keyCode)!, flags: flags.union([.function, .numericPad]))
+    }
+    func pressArrowTwice(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags, _ snapshot: KeyboardFocusSnapshot) {
+      for _ in 0..<2 {
+        _ = pipeline.handleKeyDown(arrowDown(keyCode, flags), snapshot: snapshot)
+        _ = pipeline.handleKeyUp(arrowUp(keyCode, flags), snapshot: snapshot)
+      }
+    }
+    pressArrowTwice(left, .command, typingInPage)
+    pressArrowTwice(left, [.command, .shift], typingInPage)
+    XCTAssertTrue(context.toasts.isEmpty, "in a field: \(context.toasts.map(\.title))")
+    traditionalAlwaysTheWebsite()
+    pressArrowTwice(down, .command, page)
+    pressArrowTwice(down, [.command, .shift], page)
+    XCTAssertTrue(context.toasts.isEmpty, "outside a field: \(context.toasts.map(\.title))")
+  }
+
+  /// A Peek or sign-in popup reports as the main page: the toast names the popup's site.
+  func testInAPopupTheToastNamesThePopupsSite() throws {
+    traditionalAlwaysTheWebsite()
+    context.popupModalTabID = UUID()
+    context.popupModalIsPeek = true
+    context.popupModalURL = URL(string: "https://docs.google.com/document/d/1")
+    XCTAssertEqual(env.shortcuts.mapping(for: .popup)[.sendPopupToMiniWindow], [Shortcut("o", .option)])
+    pressKeptTwice("o", .option, page)
+    XCTAssertEqual(context.toasts.last?.title, "docs.google.com is using ⌥O")
+  }
+
+  // MARK: "Hold fn": only where holding the override key makes Dew run the shortcut before the page
+
+  /// Holding the override key (fn), `character` + `flags` on `snapshot`: whether Dew ran `id` before the page.
+  private func holdingOverrideRuns(_ character: Character, _ flags: NSEvent.ModifierFlags, _ snapshot: KeyboardFocusSnapshot,
+                                   _ id: CommandID) -> Bool {
+    env.run(.copyLinkMainPage)
+    self.flags(.function)
+    defer { self.flags([]) }
+    let dispatch = pipeline.handleKeyDown(down(character, flags.union(.function)), snapshot: snapshot)
+    _ = pipeline.handleKeyUp(up(character, flags.union(.function)), snapshot: snapshot)
+    return dispatch == .consume && env.lastExecutedCommandID == id
+  }
+
+  /// The toast after `character` + `flags` twice, the page keeping it.
+  private func toastAfterKeptTwice(_ character: Character, _ flags: NSEvent.ModifierFlags,
+                                   _ snapshot: KeyboardFocusSnapshot) -> ToastRequest? {
+    let before = context.toasts.count
+    pipeline.today = { UUID().uuidString }
+    env.settings.settings.shortcutsDisabledToastDay = nil
+    pressKeptTwice(character, flags, snapshot)
+    return context.toasts.count > before ? context.toasts.last : nil
+  }
+
+  /// "Always the website": ⌘, ⌥ and ⌃ shortcuts. Holding fn puts Dew first, so the toast shows "Hold fn".
+  func testHoldChipUnderAlwaysTheWebsite() throws {
+    traditionalAlwaysTheWebsite()
+    let control = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first {
+      $0.shortcut.modifiers == .control && $0.shortcut.key.character.isLetter && !$0.shortcut.reserved
+        && !env.isLayerBehind($0.id) && !$0.shortcut.layerBehind
+    }, "a ⌃-letter shortcut")
+    let cases: [(Character, NSEvent.ModifierFlags, CommandID)] = [
+      ("d", .command, .doneMainPage), ("o", .option, .toggleMainPagePopOut),
+      (control.shortcut.key.character, .control, control.id),
+    ]
+    for (character, flags, id) in cases {
+      context.primaryTabID = context.tabs[0].id
+      let toast = toastAfterKeptTwice(character, flags, page)
+      XCTAssertTrue(toast?.title.hasSuffix(" is using \(Shortcut(character, ShortcutModifiers(rawValue: flags.rawValue)).glyphDescription)") == true,
+                    "\(id): \(toast?.title ?? "none")")
+      XCTAssertEqual(toast?.shortcutText, "Hold", "\(id)")
+      context.primaryTabID = context.tabs[0].id
+      XCTAssertTrue(holdingOverrideRuns(character, flags, page, id), "\(id): holding fn runs it")
+    }
+  }
+
+  /// ⌃ as the override key: ⌃ held with ⌘K is ⌃⌘K, step 10's focus key (⌃H / J / K / L), so Dew doesn't run ⌘K first;
+  /// no chip for those keys. Other keys keep it ("Hold ⌃").
+  func testNoHoldChipForFocusKeysWithControlAsTheOverrideKey() {
+    traditionalAlwaysTheWebsite()
+    env.settings.settings.overrideModifier = .control
+    let commandK = env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", .command) }
+    XCTAssertNotNil(commandK, "⌘K is one of Dew's shortcuts")
+    let toast = toastAfterKeptTwice("k", .command, page)
+    XCTAssertEqual(toast?.title, "\(site(0)) is using ⌘K")
+    XCTAssertNil(toast?.shortcutText, "no \"Hold ⌃\"")
+    env.run(.copyLinkMainPage)
+    flags(.control)
+    XCTAssertEqual(pipeline.handleKeyDown(down("k", [.command, .control]), snapshot: page), .passThrough)
+    flags([])
+    XCTAssertEqual(env.lastExecutedCommandID, .copyLinkMainPage, "⌃ held: Dew didn't run ⌘K")
+    context.primaryTabID = context.tabs[0].id
+    XCTAssertEqual(toastAfterKeptTwice("d", .command, page)?.shortcutText, "Hold", "⌘D keeps it")
+    // "Shortcuts disabled" for a single J (next page): ⌃J is a focus key too.
+    env.settings.settings.enableSingleKeyShortcuts = true
+    env.shortcuts.rebuild()
+    let disabled = toastAfterKeptTwice("j", [], page)
+    XCTAssertEqual(disabled?.title, "Shortcuts disabled")
+    XCTAssertNil(disabled?.shortcutText)
+    context.primaryTabID = context.tabs[0].id
+    XCTAssertEqual(toastAfterKeptTwice("d", [], page)?.shortcutText, "Hold", "a single D keeps it")
+  }
+
+  func testHoldChipInFocusModeUnderDewNotInFocus() {
+    context.chrome.focusMode = true
+    context.chrome.leftPanelShowing = false
+    context.chrome.topBarShowing = false
+    XCTAssertEqual(toastAfterKeptTwice("d", .command, page)?.shortcutText, "Hold")
+    context.primaryTabID = context.tabs[0].id
+    XCTAssertTrue(holdingOverrideRuns("d", .command, page, .doneMainPage))
+  }
+
+  func testHoldChipTypingInAPagesField() {
+    XCTAssertEqual(toastAfterKeptTwice("d", .command, typingInPage)?.shortcutText, "Hold")
+    context.primaryTabID = context.tabs[0].id
+    XCTAssertTrue(holdingOverrideRuns("d", .command, typingInPage, .doneMainPage), "fn: Dew's ⌘D before the page, in a field too")
+  }
+
+  /// A layer-behind shortcut (⌘R; ⌘F, Traditional's Chrome page-first keys) goes to the page first even with fn held:
+  /// title only.
+  func testNoHoldChipForLayerBehindShortcuts() {
+    XCTAssertTrue(env.isLayerBehind(.reloadPage))
+    let toast = toastAfterKeptTwice("r", .command, page)
+    XCTAssertEqual(toast?.title, "\(site(0)) is using ⌘R")
+    XCTAssertNil(toast?.shortcutText)
+    XCTAssertNil(toast?.shortcut)
+    XCTAssertFalse(holdingOverrideRuns("r", .command, page, .reloadPage), "fn: still the page's first")
+  }
+
+  /// A Peek: ⌥O (to a mini-window) is Dew's first with fn held; ⌘F (find, layer-behind) stays the page's first.
+  func testHoldChipInAPeekOnlyWhereItWorks() {
+    traditionalAlwaysTheWebsite()
+    context.popupModalTabID = UUID()
+    context.popupModalIsPeek = true
+    context.popupModalURL = URL(string: "https://docs.google.com/document/d/1")
+    XCTAssertEqual(toastAfterKeptTwice("o", .option, page)?.shortcutText, "Hold")
+    XCTAssertTrue(holdingOverrideRuns("o", .option, page, .sendPopupToMiniWindow))
+    let find = toastAfterKeptTwice("f", .command, page)
+    XCTAssertEqual(find?.title, "docs.google.com is using ⌘F")
+    XCTAssertNil(find?.shortcutText)
+    XCTAssertFalse(holdingOverrideRuns("f", .command, page, .findInPeek))
+  }
+
+  /// "Shortcuts disabled" keeps "Hold fn": holding it runs each of its shortcuts. ⌘Z and a mini-window asking something
+  /// show no toast at all.
+  func testShortcutsDisabledHoldChipWorksEverywhereItShows() throws {
+    traditionalAlwaysTheWebsite()
+    env.settings.settings.enableSingleKeyShortcuts = true
+    env.shortcuts.rebuild()
+    XCTAssertEqual(toastAfterKeptTwice("d", [], page)?.title, "Shortcuts disabled")
+    XCTAssertEqual(context.toasts.last?.shortcutText, "Hold")
+    context.primaryTabID = context.tabs[0].id
+    XCTAssertTrue(holdingOverrideRuns("d", [], page, .doneMainPage), "a single key")
+    // ⌘Z is a classic (layer-behind) key: the page's first, fn or not, and the second pass leaves it to the page under
+    // "Always the website". No toast of either kind.
+    let undoPair = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("z", .command) })
+    let undo = undoPair.id
+    XCTAssertTrue(env.isLayerBehind(undo) || undoPair.shortcut.layerBehind, "\(undo), \(env.isLayerBehind(undo)), \(undoPair.shortcut.layerBehind)")
+    XCTAssertNil(toastAfterKeptTwice("z", .command, page), "⌘Z outside a field")
+    XCTAssertFalse(holdingOverrideRuns("z", .command, page, undo))
+
+    env.setMappingMode(.modern)
+    env.settings.settings.shortcutPreference = .preferWebsiteInFocusMode
+    context.chrome.focusMode = true
+    context.chrome.leftPanelShowing = false
+    context.chrome.topBarShowing = false
+    context.primaryTabID = context.tabs[0].id
+    XCTAssertEqual(toastAfterKeptTwice("o", .option, page)?.title, "Shortcuts disabled")
+    XCTAssertEqual(context.toasts.last?.shortcutText, "Hold")
+    context.primaryTabID = context.tabs[0].id
+    XCTAssertTrue(holdingOverrideRuns("o", .option, page, .toggleMainPagePopOut), "⌥O in Focus mode")
+
+    context.chrome.focusMode = false
+    let mini = context.tabs[1].id
+    context.promptingMiniWindowTabID = mini
+    let asking = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary), editableFocused: false)
+    XCTAssertNil(toastAfterKeptTwice("d", .command, asking), "a mini-window asking something: no toast")
+    XCTAssertFalse(holdingOverrideRuns("d", .command, asking, .doneMainPage))
+  }
+
+  /// A slow page: its answer to the first press (passing it on) comes after the second press's key-up. The toast shown
+  /// then is taken back when Dew runs the command.
+  func testASlowPagePassingTheKeyOnTakesTheToastBack() {
+    traditionalAlwaysTheWebsite()
+    pressKeptTwice("d", .command, page)
+    XCTAssertEqual(context.toasts.count, 1)
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("d", .command), snapshot: page))
+    XCTAssertTrue(context.toasts.isEmpty, "\(context.toasts.map(\.title))")
+    XCTAssertEqual(env.lastExecutedCommandID, .doneMainPage)
+    // It wasn't shown after all: the page really keeping it later that day still gets it.
+    context.primaryTabID = context.tabs[0].id
+    _ = press("d", .command, page)  // its key-up is the one the late second pass swallows
+    pressKeptTwice("d", .command, page)
+    XCTAssertEqual(context.toasts.count, 1)
+  }
+
+  /// Focus mode under "Dew (not in Focus)": a ⌘ shortcut Dew runs after the page gets the new toast; ⌥O and single keys
+  /// aren't checked after the page there, so their shortcuts really are off: "Shortcuts disabled", as before.
+  func testFocusModeNamesTheSiteOnlyForShortcutsDewChecksAfterThePage() {
+    context.chrome.focusMode = true
+    context.chrome.leftPanelShowing = false
+    context.chrome.topBarShowing = false
+    pressKeptTwice("d", .command, page)
+    XCTAssertEqual(context.toasts.map(\.title), ["\(site(0)) is using ⌘D"])
+    pressKeptTwice("o", .option, page)
+    XCTAssertEqual(context.toasts.last?.title, "Shortcuts disabled")
+  }
+
+  /// "Always the website" with single keys on: D isn't run after the page, so "Shortcuts disabled".
+  func testSingleKeysUnderAlwaysTheWebsiteKeepShortcutsDisabled() {
+    traditionalAlwaysTheWebsite()
+    env.settings.settings.enableSingleKeyShortcuts = true
+    env.shortcuts.rebuild()
+    pressKeptTwice("d", [], page)
     XCTAssertEqual(context.toasts.map(\.title), ["Shortcuts disabled"])
+  }
+
+  /// Typing in a page's field: Dew runs ⌘ shortcuts after the page, so one it keeps gets the new toast (before, nothing);
+  /// ⌥ ones aren't run there, and nothing shows for them, as before.
+  func testTypingInAFieldNamesTheSiteForCommandShortcutsOnly() {
+    pressKeptTwice("d", .command, typingInPage)
+    XCTAssertEqual(context.toasts.map(\.title), ["\(site(0)) is using ⌘D"])
+    pressKeptTwice("o", .option, typingInPage)
+    XCTAssertEqual(context.toasts.count, 1)
+  }
+
+  func testAlwaysDewNamesNothing() {
+    env.settings.settings.shortcutPreference = .preferDew
+    pressKeptTwice("d", .command, typingInPage)
+    XCTAssertTrue(context.toasts.isEmpty)
+  }
+
+  /// ⌘Z in a field is the Edit menu's: never named.
+  func testEditMenuKeysAreNeverNamed() {
+    pressKeptTwice("z", .command, typingInPage)
+    XCTAssertTrue(context.toasts.isEmpty)
   }
 
   /// Neither the "If shortcuts conflict…" preference, Focus mode nor the override key changes a reserved shortcut.

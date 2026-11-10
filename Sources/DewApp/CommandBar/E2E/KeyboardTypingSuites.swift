@@ -190,6 +190,130 @@ extension CommandTrackSuites {
     // Traditional ("classic") shortcuts follow Chrome's order against the page: Chrome's reserved ones (new page, done,
     // next / previous page…) run before the page, which never gets them, also while one of its fields is typed in; the
     // others (⌘L, zoom…) go to the page first. The page here keeps every one of them for itself (preventDefault).
+    // A page keeping a Dew shortcut that Dew would run after it: a quick second press says so and offers the command
+    // (replaces "Shortcuts disabled" there).
+    s.test("page kept shortcut: ⌘K twice on a page that cancels it names the site, with \"Hold fn\" where fn puts Dew first",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let saved = system.env.settings.settings
+      let savedScheme = app.colorScheme
+      let savedToday = system.pipeline.today
+      defer {
+        system.env.settings.settings = saved; system.env.shortcuts.rebuild(); app.colorScheme = savedScheme; system.pipeline.today = savedToday
+      }
+      // Once a day for the same site and shortcut: each step is a new day.
+      var day = 0
+      @MainActor func nextDay() { day += 1; let today = "e2e-day-\(day)"; system.pipeline.today = { today } }
+      system.env.setShortcutPreference(.preferWebsite)
+      let workspace = d.e2eCurrentWorkspaceID()
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keys/", ["consume": "meta+k"]), workspaceID: workspace, parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+      @MainActor func toast() -> Toast? { app.toasts.visibleToasts.first { $0.title.hasSuffix(" is using ⌘K") } }
+      // "Hold fn" only where holding it runs the shortcut before the page: not a layer-behind key (unit tests check each kind).
+      let commandK = try ctx.unwrap(system.env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", .command) }, "⌘K")
+      let expectsHold = !(system.env.isLayerBehind(commandK.id) || commandK.shortcut.layerBehind)
+
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        try await ctx.step("⌘K twice quickly (\(scheme.rawValue)): the page keeps it; \"<site> is using ⌘K\"") {
+          app.colorScheme = scheme
+          nextDay()
+          app.toasts.dismiss(id: "pageKeptShortcut")
+          await ctx.sleep(0.3)
+          await E2EInput.press("k", modifiers: .command, in: w)
+          await E2EInput.press("k", modifiers: .command, in: w)
+          try await ctx.waitUntil("the toast", timeout: 3) { toast() != nil }
+          let shown = try ctx.unwrap(toast(), "toast")
+          ctx.expectEqual(shown.title, "127.0.0.1 is using ⌘K", "the site and the key")
+          ctx.expect(shown.action == nil, "no button")
+          ctx.expectEqual(shown.keysLabel, expectsHold ? "Hold" : nil, "the override key's chip only where holding it puts Dew first")
+          ctx.expect(system.env.modals.modal == nil, "the page kept it: no command bar")
+          let keys = try await ctx.js(b, "(window.__result.keyLog || []).filter(function (e) { return e.type === 'keydown' && e.combo === 'meta+k' }).length")
+          ctx.expect((keys.int ?? 0) >= 2, "the page got both ⌘K", "\(keys)")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "page-kept-shortcut-\(scheme.rawValue)")
+        }
+      }
+
+      try await ctx.step("typing in the page's field, under Dew (not in Focus): ⌘K twice, the page keeps it; the toast too") {
+        system.env.settings.settings.shortcutPreference = .preferWebsiteInFocusMode
+        nextDay()
+        app.toasts.dismiss(id: "pageKeptShortcut")
+        try await ctx.focusField("field", in: b, window: w)
+        await E2EInput.press("k", modifiers: .command, in: w)
+        await E2EInput.press("k", modifiers: .command, in: w)
+        try await ctx.waitUntil("the toast", timeout: 3) { toast() != nil }
+        ctx.expectEqual(toast()?.title, "127.0.0.1 is using ⌘K", "the site and the key")
+        ctx.expectEqual(toast()?.keysLabel, expectsHold ? "Hold" : nil, "the override key's chip, in a field too")
+        ctx.expect(system.env.modals.modal == nil, "the page kept it: no command bar")
+        await ctx.sleep(0.4)
+        ctx.capture(w, "page-kept-shortcut-field")
+        _ = try await ctx.js(b, "(document.activeElement.blur(), true)")
+        system.env.setShortcutPreference(.preferWebsite)
+      }
+
+      await d.e2eCloseTab(id: tabID)
+    }
+
+    // Save page: ⌘S goes to the page first, so a site that saves on ⌘S keeps it
+    // and one that doesn't gets Save page; `b` typed in a page's field is text, not Save page.
+    s.test("Save page: ⌘S stays with a page that keeps it, saves one that doesn't; b in a page's field is text",
+           timeout: 90, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let library = app.library
+      let saved = system.env.settings.settings
+      defer { system.env.settings.settings = saved; system.env.shortcuts.rebuild() }
+      system.env.setShortcutPreference(.preferDew)
+      let workspace = d.e2eCurrentWorkspaceID()
+
+      let keeperURL = try ctx.fixture("/keys/", ["consume": "meta+s", "n": "keeper"])
+      let keeper = await d.e2eCreateTab(url: keeperURL, workspaceID: workspace, parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, keeper) }
+      let kb = try ctx.unwrap(d.e2eBrowser(tabID: keeper), "browser")
+      try await ctx.waitForJS(kb, "window.__ready === true", timeout: 15)
+      library.removeFromShelves(url: keeperURL)
+      try await ctx.step("⌘S on a page that keeps ⌘S: the page has it, nothing is saved") {
+        _ = try await ctx.js(kb, "(document.activeElement && document.activeElement.blur(), true)")
+        await E2EInput.press("s", modifiers: .command, in: w)
+        try await ctx.waitForJS(kb, "(window.__result.keyLog || []).some(function (e) { return e.type === 'keydown' && e.combo === 'meta+s' && e.consumed })",
+                                timeout: 3)
+        await ctx.sleep(0.5)
+        ctx.expect(!library.isShelved(keeperURL), "not saved: the page kept ⌘S")
+        ctx.expect(system.env.modals.modal == nil, "no picker either")
+      }
+      await d.e2eCloseTab(id: keeper)
+
+      let plainURL = try ctx.fixture("/keys/", ["consume": "meta+shift+p", "n": "plain"])
+      let plain = await d.e2eCreateTab(url: plainURL, workspaceID: workspace, parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, plain) }
+      let pb = try ctx.unwrap(d.e2eBrowser(tabID: plain), "browser")
+      try await ctx.waitForJS(pb, "window.__ready === true", timeout: 15)
+      library.removeFromShelves(url: plainURL)
+      try await ctx.step("⌘S on a page that doesn't keep it: Save page puts it in Unsorted") {
+        _ = try await ctx.js(pb, "(document.activeElement && document.activeElement.blur(), true)")
+        await E2EInput.press("s", modifiers: .command, in: w)
+        try await ctx.waitUntil("saved to Unsorted", timeout: 3) { library.unsortedPages.contains { $0.url.map(ShelfItem.addressKey) == ShelfItem.addressKey(plainURL) } }
+        ctx.capture(w, "save-page-command-s")
+      }
+      try await ctx.step("b typed in the page's field is text: no Save page, no picker") {
+        let before = library.shelfItems.count
+        try await ctx.focusField("field", in: pb, window: w)
+        await E2EInput.press("b", in: w)
+        try await ctx.waitForJS(pb, "document.getElementById('field').value === 'b'", timeout: 3)
+        ctx.expect(system.env.modals.modal == nil, "no shelf picker")
+        ctx.expectEqual(library.shelfItems.count, before, "nothing saved")
+        _ = try await ctx.js(pb, "(document.activeElement.blur(), true)")
+      }
+      library.removeFromShelves(url: plainURL)
+      await d.e2eCloseTab(id: plain)
+    }
+
     s.test("classic shortcuts: Chrome's reserved ones run before the page, also while typing; the others go to the page first",
            timeout: 90, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()

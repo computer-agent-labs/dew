@@ -752,6 +752,11 @@ extension AppState: CommandContext {
   /// The popup on top (`popupModalTabID`) is a Peek.
   var popupModalIsPeek: Bool { shownPeek != nil }
 
+  var popupModalURL: URL? {
+    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current else { return nil }
+    return handle.state.url
+  }
+
   /// The Peek on top in the key window, if one is.
   var shownPeek: (any BrowserHandle)? {
     guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current, runtime.isPeek(handle) else { return nil }

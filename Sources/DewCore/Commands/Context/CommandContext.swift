@@ -296,6 +296,8 @@ public protocol CommandContext: AnyObject {
   var popupModalTabID: UUID? { get }
   /// That popup is a Peek (a link shown over its page): Esc closes it too, and it can be kept as a page.
   var popupModalIsPeek: Bool { get }
+  /// The address that popup shows ("<Site> is using ⌘K" over a Peek names the Peek's site, not the page under it).
+  var popupModalURL: URL? { get }
   /// ⌘F over a Peek: its find bar.
   func startFindInPeek()
   /// The Peek's find bar is open (Esc in its field closes the bar, not the Peek).
@@ -439,6 +441,7 @@ public extension CommandContext {
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool { false }
   var popupModalTabID: UUID? { nil }
   var popupModalIsPeek: Bool { false }
+  var popupModalURL: URL? { nil }
   func startFindInPeek() {}
   var peekIsFinding: Bool { false }
 }

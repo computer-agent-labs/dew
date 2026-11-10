@@ -368,6 +368,8 @@ public final class PreviewCommandContext: CommandContext {
   public func isMiniWindowPrompting(_ tabID: UUID) -> Bool { promptingMiniWindowTabID == tabID }
   public var popupModalTabID: UUID?
   public var popupModalIsPeek = false
+  public var popupModalURL: URL?
+  public func dismissToast(id: String) { toasts.removeAll { $0.id == id }; record("dismissToast(\(id))") }
   public var peekIsFinding = false
   public func startFindInPeek() { record("startFindInPeek"); peekIsFinding = true }
 

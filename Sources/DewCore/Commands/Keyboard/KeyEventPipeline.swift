@@ -30,8 +30,27 @@ public final class KeyEventPipeline {
 
   private var lastKeyDownTimestamp: TimeInterval?
   private var clearEventOnKeyUp: (keyCode: UInt16, modifiers: ShortcutModifiers)?
-  private var processShortcutOnKeyUp: (keyCode: UInt16, modifiers: ShortcutModifiers)?
+  /// A key handed to the page that matched a Dew shortcut; on its key-up, a quick second press shows a toast. `kept` is
+  /// set when Dew would still run it after the page (the second pass): the page kept it, so "<Site> is using ⌘K".
+  /// `nil`: Dew doesn't check after the page for it, so its shortcuts really are off there: "Shortcuts disabled".
+  private var processShortcutOnKeyUp: (keyCode: UInt16, modifiers: ShortcutModifiers, kept: KeptShortcut?)?
   private var storedBlockedPress: (keyCode: UInt16, modifiers: ShortcutModifiers, timestamp: TimeInterval)?
+  /// The last "<Site> is using …": which command, and when (a slow page passing on the first press after all takes it
+  /// back, `secondPass`).
+  private var lastPageKeptToast: (id: CommandID, key: String, at: Date)?
+
+  /// A Dew shortcut handed to the page first that the second pass would run if the page passed on it.
+  struct KeptShortcut {
+    let id: CommandID
+    let shortcut: Shortcut
+    /// The page that has the key (in a Peek or sign-in popup, the popup's).
+    let site: String
+    /// Holding the override key makes Dew run it before the page, so the toast offers it ("Hold fn"). Not for a
+    /// layer-behind one (⌘F, ⌘R, Traditional's Chrome page-first keys): the page gets those first even then. Nor, with
+    /// ⌃ as the override key, for H / J / K / L: ⌃ held makes it step 10's focus key, which never reaches Dew's
+    /// shortcut.
+    let overrideRunsIt: Bool
+  }
   /// The key ⌘Q is held on (its key-up ends the hold; ⌘ may be up by then, and the key types something else without it
   /// on Dvorak – QWERTY ⌘).
   private var holdingQuitKeyCode: UInt16?
@@ -218,6 +237,11 @@ public final class KeyEventPipeline {
     if env.currentShortcutMode == .preferWebsite, keyboard.overrideMode, let replacement = overridePassThrough(event), replacement != event {
       return .replace(replacement)
     }
+    // A key going to the page that Dew runs only if the page passes on it (layer-behind ones, ⌘ ones in a page's
+    // field): if the page keeps it, a quick second press says so.
+    if !matchesBlockedPress(event), let kept = keptShortcut(event, snapshot: snapshot) {
+      processShortcutOnKeyUp = (event.keyCode, event.modifiers, kept)
+    }
     return .passThrough
   }
 
@@ -235,10 +259,22 @@ public final class KeyEventPipeline {
     // "Always the website": ⌘; the page passed on (step 11 gave it the page first).
     if env.settings.settings.shortcutPreference == .preferWebsite, env.strictMappingState(snapshot, overPageTyping: true) == .app,
        isToggleFocusKey(event, keyCharacter: shortcutCharacters(event).label) {
+      if matchesBlockedPress(event) { processShortcutOnKeyUp = nil }
+      storedBlockedPress = nil
       env.run(.toggleFocus, keyboardShortcut: true)
       return consumed(event)
     }
     guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
+    // The page passed on it and Dew runs it: no toast for a quick second press. A slow page answering the first press
+    // after the second one's key-up: the toast just shown for it is taken back.
+    if matchesBlockedPress(event) { processShortcutOnKeyUp = nil }
+    storedBlockedPress = nil
+    if let shown = lastPageKeptToast, shown.id == match.id, env.now().timeIntervalSince(shown.at) < 1.5 {
+      context.dismissToast(id: "pageKeptShortcut")
+      // Not shown after all: a page that really keeps it later today still gets it.
+      env.settings.settings.pageKeptShortcutToastKeys.removeAll { $0 == shown.key }
+      lastPageKeptToast = nil
+    }
     env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters)
     env.classicShortcutNudgeIfNeeded(for: match.shortcut)
     return consumed(event)
@@ -335,8 +371,8 @@ public final class KeyEventPipeline {
           continue
         }
         if shortcutsBlocked && !env.isGlobal(pair.id) {
-          // Blocked: the key goes to the page; a quick second press shows "Shortcuts disabled" (on keyUp).
-          if !override { processShortcutOnKeyUp = (event.keyCode, event.modifiers) }
+          // Blocked: the key goes to the page; a quick second press shows a toast (on keyUp, `processShortcutOnKeyUp`).
+          if !override { processShortcutOnKeyUp = (event.keyCode, event.modifiers, keptShortcut(event, snapshot: snapshot)) }
           return nil
         }
         env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
@@ -386,11 +422,14 @@ public final class KeyEventPipeline {
       if previous.keyCode == event.keyCode && previous.modifiers == event.modifiers { return .consume }
     }
 
-    let isArrowKey = KeyCode.arrows.contains(event.keyCode) && event.modifiers.isDisjoint(with: ShortcutModifiers.flagsThatMatter.subtracting(.function))
+    // Arrows, also with ⌘ (and ⇧): the page's default action uses them (moving the caret, scrolling), so never a toast.
+    let arrowModifiers = event.modifiers.intersection(ShortcutModifiers.flagsThatMatter.subtracting(.function))
+    let isArrowKey = KeyCode.arrows.contains(event.keyCode)
+      && (arrowModifiers.isEmpty || (arrowModifiers.contains(.command) && arrowModifiers.isSubset(of: [.command, .shift])))
     if let blocked = processShortcutOnKeyUp, blocked.keyCode == event.keyCode, blocked.modifiers == event.modifiers, !isArrowKey {
       if let stored = storedBlockedPress, stored.keyCode == event.keyCode, stored.modifiers == event.modifiers,
          event.timestamp - stored.timestamp <= env.timing.blockedShortcutDoublePress {
-        showShortcutsDisabledToast()
+        if let kept = blocked.kept { showPageKeptShortcutToast(kept) } else { showShortcutsDisabledToast(for: event) }
         storedBlockedPress = nil
       } else {
         storedBlockedPress = (event.keyCode, event.modifiers, event.timestamp)
@@ -402,7 +441,78 @@ public final class KeyEventPipeline {
     return .passThrough
   }
 
-  private func showShortcutsDisabledToast() {
+  private func matchesBlockedPress(_ event: KeyEvent) -> Bool {
+    processShortcutOnKeyUp.map { $0.keyCode == event.keyCode && $0.modifiers == event.modifiers } ?? false
+  }
+
+  /// The Dew shortcut `event` would run after the page (`secondPassMatch`), when a page has the key and a toast may name
+  /// it: never with the override key held, under "Always Dew", for single keys (they're the page's) or Edit-menu keys.
+  private func keptShortcut(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeptShortcut? {
+    guard !keyboard.overrideMode, env.settings.settings.shortcutPreference != .preferDew,
+          case .webContent(let area) = snapshot.responder, !event.relevantModifiers.subtracting(.shift).isEmpty else { return nil }
+    if case .other = snapshot.window { return nil }
+    guard let match = secondPassMatch(event, snapshot: snapshot), !match.shortcut.isSingleKey,
+          !Self.editMenuShortcuts.contains(match.shortcut) else { return nil }
+    let overrideRunsIt = !(env.isLayerBehind(match.id) || match.shortcut.layerBehind || overrideMakesFocusKey(event))
+    // A Peek or sign-in popup reports as the main page: it's the popup's page that has the key.
+    if context.popupModalTabID != nil {
+      return KeptShortcut(id: match.id, shortcut: match.shortcut, site: Self.siteName(renamed: nil, url: context.popupModalURL),
+                          overrideRunsIt: overrideRunsIt)
+    }
+    let tabID = snapshot.miniWindowTabID ?? (area == .secondary ? context.secondaryTabID : context.primaryTabID)
+    let tab = tabID.flatMap(context.tab)
+    return KeptShortcut(id: match.id, shortcut: match.shortcut, site: Self.siteName(renamed: tab?.overriddenTitle, url: tab?.url),
+                        overrideRunsIt: overrideRunsIt)
+  }
+
+  private static let editMenuShortcuts: Set<Shortcut> = [
+    Shortcut("c", .command), Shortcut("v", .command), Shortcut("x", .command), Shortcut("a", .command),
+    Shortcut("z", .command), Shortcut("z", [.command, .shift]),
+  ]
+
+  /// The page kept a Dew shortcut Dew would have run after it: "<Site> is using ⌘K", and "Hold fn" when holding the
+  /// override key would make Dew run it (`KeptShortcut.overrideRunsIt`). Once a day at most for the same site and shortcut, like "Shortcuts disabled" (a key used on purpose,
+  /// ⌘D for another cursor in a code editor, doesn't keep asking).
+  private func showPageKeptShortcutToast(_ kept: KeptShortcut) {
+    let site = kept.site
+    let key = Self.stableHash("\(site)|\(kept.id.rawValue)")
+    let day = today()
+    var settings = env.settings.settings
+    if settings.pageKeptShortcutToastDay != day { settings.pageKeptShortcutToastDay = day; settings.pageKeptShortcutToastKeys = [] }
+    guard !settings.pageKeptShortcutToastKeys.contains(key) else { return }
+    settings.pageKeptShortcutToastKeys.append(key)
+    env.settings.settings = settings
+    lastPageKeptToast = (kept.id, key, env.now())
+    context.showToast(ToastRequest(
+      id: "pageKeptShortcut", title: "\(site) is using \(env.shortcuts.glyphs(for: kept.shortcut))", icon: "keyboard.fill",
+      importance: .critical, shortcut: kept.overrideRunsIt ? Shortcut(fake: "", env.overrideFlag) : nil,
+      shortcutText: kept.overrideRunsIt ? "Hold" : nil))
+  }
+
+  /// The name the sidebar shows when the page was renamed, else the host without "www.".
+  static func siteName(renamed: String?, url: URL?) -> String {
+    if let renamed = renamed?.trimmingCharacters(in: .whitespacesAndNewlines), !renamed.isEmpty { return renamed }
+    if var host = url?.host, !host.isEmpty {
+      if host.hasPrefix("www.") { host.removeFirst(4) }
+      return host
+    }
+    return "This page"
+  }
+
+  /// FNV-1a, stable across launches (Swift's `Hasher` isn't).
+  static func stableHash(_ text: String) -> String {
+    var hash: UInt64 = 0xcbf29ce484222325
+    for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+    return String(hash, radix: 16)
+  }
+
+  /// With ⌃ as the override key, ⌃ held turns H / J / K / L into step 10's focus keys: holding it doesn't run Dew's
+  /// shortcut on them, so no "Hold ⌃".
+  private func overrideMakesFocusKey(_ event: KeyEvent) -> Bool {
+    env.overrideFlag.contains(.control) && shortcutCharacters(event).label.map { "jhkl".contains($0) } == true
+  }
+
+  private func showShortcutsDisabledToast(for event: KeyEvent) {
     let day = today()
     guard env.settings.settings.shortcutsDisabledToastDay != day else { return }
     env.settings.settings.shortcutsDisabledToastDay = day
@@ -410,7 +520,8 @@ public final class KeyEventPipeline {
       id: "shortcutsDisabled-\(day)", title: "Shortcuts disabled",
       subtitle: "Currently, \(env.currentShortcutMode == .preferDew ? "Dew" : "website") shortcuts are preferred.",
       icon: "keyboard.fill", importance: .critical, sentiment: .negative, decaying: true,
-      shortcut: Shortcut(fake: "", env.overrideFlag), shortcutText: "Hold"))
+      shortcut: overrideMakesFocusKey(event) ? nil : Shortcut(fake: "", env.overrideFlag),
+      shortcutText: overrideMakesFocusKey(event) ? nil : "Hold"))
   }
 
   // MARK: - Modifier flags

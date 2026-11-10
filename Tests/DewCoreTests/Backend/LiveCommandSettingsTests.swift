@@ -16,7 +16,11 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     s.searchFromAnyApp = false
     s.expertMode = true
     s.shortcutsDisabledToastDay = "2026-11-10"
+    let without = LiveSyncRecords.commandSettingsRecord(s)
+    s.pageKeptShortcutToastDay = "2026-11-10"
+    s.pageKeptShortcutToastKeys = ["a1b2c3"]
     let record = LiveSyncRecords.commandSettingsRecord(s)
+    XCTAssertEqual(record, without, "\"<Site> is using ⌘K\"'s memory is this Mac's")
     XCTAssertEqual(record, [
       "style": .string("traditional"), "singleKeys": .bool(false), "focusToggle": .bool(true),
       "clash": .object(["choice": .string("website"), "byHand": .bool(false)]), "searchFromAnyApp": .bool(false), "blur": .bool(true),
@@ -82,8 +86,11 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     XCTAssertTrue(LiveSyncRecords.commandRecords(sources).isEmpty)
     // A tip shown is this Mac's: still untouched.
     store.settings.settings.shortcutsDisabledToastDay = "2026-11-10"
+    store.settings.settings.pageKeptShortcutToastDay = "2026-11-10"
+    store.settings.settings.pageKeptShortcutToastKeys = ["a1b2c3"]
     store.settings.settings.overrideModifier = .control
     XCTAssertTrue(store.settings.settings.untouched)
+    XCTAssertTrue(LiveSyncRecords.commandRecords(sources).isEmpty)
     store.setShortcuts([Shortcut("j", .command)], for: .createWorkspace)
     XCTAssertFalse(store.settings.settings.untouched)
     let records = LiveSyncRecords.commandRecords(sources)
@@ -93,6 +100,7 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
   func testAFileFromBeforeTheMarkIsUntouchedOnlyWithANewProfilesSettings() throws {
     func decoded(_ json: String) throws -> CommandSettings { try JSONDecoder().decode(CommandSettings.self, from: Data(json.utf8)) }
     XCTAssertTrue(try decoded(#"{"shortcutsDisabledToastDay": "2026-11-01", "overrideModifier": "control"}"#).untouched)
+    XCTAssertTrue(try decoded(#"{"pageKeptShortcutToastDay": "2026-11-01", "pageKeptShortcutToastKeys": ["a1b2c3"]}"#).untouched)
     XCTAssertFalse(try decoded(#"{"shortcutMappingMode": "traditional"}"#).untouched)
     XCTAssertFalse(try decoded(#"{"preferredSearchEngine": "bing"}"#).untouched)
     XCTAssertFalse(try decoded(#"{"untouched": false}"#).untouched)
