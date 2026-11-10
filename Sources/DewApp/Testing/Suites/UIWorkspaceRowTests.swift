@@ -458,7 +458,8 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       let system = try ctx.unwrap(app.extensions, "extensions")
       let model = system.model
-      let home = try await ctx.workspace(d, "Extensions home", tree: [("e1", [])])
+      // A short name: the pinned icons give way to a long one before it shortens.
+      let home = try await ctx.workspace(d, "Ext", tree: [("e1", [])])
       await d.e2eSelectWorkspace(id: home.ws)
       try await ctx.waitUntil("home current", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
       let wsID = try ctx.unwrap(UUID(uuidString: home.ws), "workspace id")
@@ -469,6 +470,9 @@ extension UISuites {
       model.setPinned(probe.id, in: wsID, pinned: false)
       ctx.onCleanup {
         if system.openExtensionID(in: wsID) != nil { system.togglePopup(probe.id) }
+        app.library.workspace(withID: wsID)?.liveState.editingAttribute = nil
+        // The popup took the keys: the next tests' swipes and keys go to the main window only while it's key.
+        w.makeKeyAndOrderFront(nil)
         model.setPinned(probe.id, in: wsID, pinned: false)
         model.move(probe.id, to: scopeBefore, from: wsID)
       }

@@ -81,12 +81,13 @@ struct WorkspaceRowTitleView: View {
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { titleFrame = $0; report() }
     .popover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
       guard !shown, editing != nil else { return }
+      workspaceRowLog.info("settings popover closed by AppKit")
       closedAt = Date()
       workspace.liveState.editingAttribute = nil
     }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
         .popoverFill(palette.background)
-        .onAppear { app.layout.showingLeftPanelPopover = true }
+        .onAppear { app.layout.showingLeftPanelPopover = true; workspaceRowLog.info("settings popover shown") }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
     }
     .e2eFrame("sidebar.workspaceTitle")
@@ -169,6 +170,8 @@ struct WorkspaceRowTitleView: View {
 
   private var settingsButton: some View {
     Button {
+      // Logged (a click on the ⋯ opened nothing on their Mac; the E2E's clicks open it).
+      workspaceRowLog.info("⋯ clicked: editing=\(String(describing: editing), privacy: .public) closedAt=\(closedAt.map { Date().timeIntervalSince($0) } ?? -1, privacy: .public) sidebarShown=\(sidebarShown, privacy: .public) rowVisible=\(row.isVisible, privacy: .public)")
       if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
       workspace.liveState.editingAttribute = editing == nil ? .settings : nil
     } label: {
