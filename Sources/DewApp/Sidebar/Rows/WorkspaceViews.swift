@@ -585,6 +585,8 @@ struct IconCell: View {
       }
       .frame(width: 35, height: 35)
       .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? palette.accent.opacity(0.5) : hovering ? palette.accent.opacity(0.2) : .clear))
+      // The whole cell takes the click, not only the glyph.
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }

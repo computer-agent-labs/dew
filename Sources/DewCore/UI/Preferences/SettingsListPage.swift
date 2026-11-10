@@ -129,6 +129,8 @@ struct SettingsMenuButton<Cells: View>: View {
       .padding(.horizontal, 10)
       .frame(height: 32)
       .background(theme.accent.opacity(hovered ? 0.1 : 0))
+      // The whole box takes the click, not only the words (its hover fill is clear at rest).
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .cmdHover { hovered = $0 }

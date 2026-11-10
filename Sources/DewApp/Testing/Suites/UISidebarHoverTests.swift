@@ -60,13 +60,14 @@ extension UISuites {
       let menus = E2EMenuWatch()
       defer { menus.stop() }
       @MainActor func options() -> NSRect? { E2EViewFrames.frame("tabRow.options.\(id)", in: w) }
-      @MainActor func openMenu() async throws -> NSMenu {
+      @MainActor func openMenu(nearCorner: Bool = false) async throws -> NSMenu {
         let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame")
         await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
         try await ctx.waitUntil("⋯ shows on the hovered row", timeout: 2) { options() != nil }
         await ctx.sleep(0.4)   // the hover animations
         let b = try ctx.unwrap(options(), "⋯ frame")
-        let point = NSPoint(x: b.midX, y: b.midY)
+        // Its whole box takes the click, not only the dots.
+        let point = nearCorner ? NSPoint(x: b.minX + 3, y: b.maxY - 4) : NSPoint(x: b.midX, y: b.midY)
         await E2EInput.hover(to: point, in: w)
         await ctx.sleep(0.2)
         ctx.capture(w, "row-options-hovered")
@@ -99,6 +100,10 @@ extension UISuites {
       again.performActionForItem(at: rename)
       try await ctx.waitUntil("Rename from ⋯ starts renaming the page", timeout: 2) { app.sidebar.renamingTabID?.uuidString == id }
       app.sidebar.renamingTabID = nil
+
+      // Near the corner of its box, not on the dots: the menu still opens (the whole highlighted box takes the click).
+      let corner = try await openMenu(nearCorner: true)
+      corner.cancelTracking()
     }
 
     // Found: a page's title stayed struck through, or its ✓ showed, with the pointer elsewhere. Rows kept their own

@@ -354,6 +354,8 @@ struct NewWorkspaceButton: View {
     } label: {
       WorkspaceCreateButtonView(isHighlighted: highlighted, hasWorkspaces: hasWorkspaces)
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
+        // The whole tile takes the click (its chip is clear at rest), as a workspace's tile does.
+        .contentShape(Rectangle())
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)

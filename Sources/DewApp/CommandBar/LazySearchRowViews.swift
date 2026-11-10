@@ -198,6 +198,8 @@ struct ModifierChip: View {
         .padding(2)
         .background(color.opacity(backgroundOpacity))
         .smoothCornerRadius(6)
+        // The whole chip takes the click, also at rest when its fill is clear.
+        .contentShape(Rectangle())
     }
     .buttonStyle(.modifier)
     .cmdHover { hovered = $0 }

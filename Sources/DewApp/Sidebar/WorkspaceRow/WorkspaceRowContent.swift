@@ -190,6 +190,8 @@ struct WorkspaceRowCreateTile: View {
     } label: {
       WorkspaceRowCreateIcon(isHighlighted: highlighted, isHovered: controller.hoveredTile == WorkspaceRowController.createFocusID)
         .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+        // Its whole chip, clear at rest, takes the click (not only the "+").
+        .contentShape(Rectangle())
         .overlay {
           if controller.keyboardFocus == WorkspaceRowController.createFocusID {
             RoundedRectangle(cornerRadius: WorkspaceRowSlots.cellRadius + 2, style: .continuous)
