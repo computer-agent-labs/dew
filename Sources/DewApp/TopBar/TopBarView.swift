@@ -297,8 +297,12 @@ struct TopBarRightButtons: View {
           let toast = withAppAnimation(.slowSmooth) { app.focus.toggleFocusMode() }
           app.toasts.post(toast)
         } label: {
-          Image(systemName: app.focus.focusMode ? "target" : "circle.circle")
+          // Its ink changes with the band it's on as split screen opens and its symbol as focus mode turns on, inside
+          // the shell's slide: drawn by Core Animation (`LayerSymbol`), not redrawn on every frame of it.
+          LayerSymbol(name: app.focus.focusMode ? "target" : "circle.circle", color: ink?.icon ?? Color.secondary,
+                      font: .system(size: Metrics.topBarSymbolSize))
         }
+        .accessibilityLabel(app.focus.focusMode ? "Leave focus mode" : "Enter focus mode")
         .buttonStyle(TopBarButtonStyle())
         .dewToolTip([DewToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))])
         .accessibilityIdentifier("topbar.focusMode")

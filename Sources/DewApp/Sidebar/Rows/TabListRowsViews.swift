@@ -6,6 +6,7 @@ import SwiftUI
 /// titles (sidebar polish, 2026-10-30; it was 14 pt medium, louder than the title above it), section colour when that
 /// area has focus (else primary@0.6, via white × colorMultiply), icon only when focused.
 struct TabListDividerView: View {
+  static let font = Font.system(size: 12, weight: .semibold)
   let section: TabListSection
   /// Under the workspace title: the list's first row, or stuck on the top edge of Main's part.
   var atTop = false
@@ -50,16 +51,18 @@ struct TabListDividerView: View {
     HStack(spacing: 10) {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Text(title).lineLimit(1)
+          .foregroundColor(.white)
+          .colorMultiply(color)
         if isFocused, let icon {
-          Image(systemName: icon)
+          // Its symbol changes as split screen opens or closes, inside the shell's slide: drawn by Core Animation
+          // (`LayerSymbol`), not redrawn on every frame of it.
+          LayerSymbol(name: icon, color: color, font: Self.font)
             .aspectRatio(1, contentMode: .fill)
             .transition(.opacity.combined(with: .scale(scale: 0.8)))
         }
         Spacer()
       }
-      .font(.system(size: 12, weight: .semibold))
-      .foregroundColor(.white)
-      .colorMultiply(color)
+      .font(Self.font)
       .animationWrapper(.interactiveSpring(), value: isFocused)
     }
     // The first letter under the workspace title's: the title's text sits 1 pt short of `tabContentInset` for its side
@@ -129,7 +132,7 @@ struct EmptyTabsDropAreaView: View {
           Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
             .font(.system(size: 22, weight: .regular))
         }
-        Text(EmptyAreaCopy.text(for: section))
+        Text(EmptyAreaCopy.text(for: section, quick: quick))
           .font(.system(.body).weight(.medium))
           .multilineTextAlignment(.center)
       }

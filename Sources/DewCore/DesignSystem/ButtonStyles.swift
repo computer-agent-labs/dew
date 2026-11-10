@@ -81,6 +81,7 @@ public struct TopBarButtonStyle: ButtonStyle {
       // A hover that began before the button was disabled ends with it.
       let grown = hovering && !disabled && isEnabled
       content
+        .environment(\.hoverScale, grown ? 1.2 : 1)
         .scaleEffect(grown ? 1.2 : 1)
         .animationWrapper(.interactiveSpring(), value: grown)
         .onHover { hovering in
@@ -542,4 +543,17 @@ public extension ButtonStyle where Self == TabActionButtonStyle {
   static var tabIcon: TabActionButtonStyle { TabActionButtonStyle(.icon) }
   static var tabText: TabActionButtonStyle { TabActionButtonStyle(.text) }
   static var tabAction: TabActionButtonStyle { TabActionButtonStyle(.icon, verticalPadding: 5) }
+}
+
+private struct HoverScaleKey: EnvironmentKey {
+  static let defaultValue: CGFloat = 1
+}
+
+public extension EnvironmentValues {
+  /// How much a hovered top-bar button has grown its label (`TopBarButtonStyle`): content drawn as a bitmap draws that
+  /// much finer, so it stays sharp at the larger size (`LayerSymbol`).
+  var hoverScale: CGFloat {
+    get { self[HoverScaleKey.self] }
+    set { self[HoverScaleKey.self] = newValue }
+  }
 }
