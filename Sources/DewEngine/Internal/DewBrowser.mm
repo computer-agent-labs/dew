@@ -315,7 +315,15 @@ static DewChromeUIPlacement ChromeUIPlacement(NSWindow* child, NSWindow* parent)
   }
   const NSRect web = [GhostOwner(parent) webContentsRectInScreen];
   const NSRect f = child.frame;
-  if (NSIsEmptyRect(web) || NSMaxY(f) <= NSMaxY(web) + 1) {
+  if (NSIsEmptyRect(web)) {
+    // No Chrome UI above the web contents (Chromium patch 0019 gives Chrome's own windows none; or nothing measured
+    // yet): no band. A window centred over the page is the page's: a tab-modal dialog, which fades in click-through (and
+    // may first show short: Chrome's security key dialog at 56 pt, then 300), or Chrome's "Press Esc to exit full screen"
+    // bubble, which Dew's own pages show too. Kept, so F29's overlay rule doesn't take them.
+    const NSRect content = [parent contentRectForFrameRect:parent.frame];
+    return fabs(NSMidX(f) - NSMidX(content)) <= 2 ? DewChromeUIKept : DewChromeUIOutside;
+  }
+  if (NSMaxY(f) <= NSMaxY(web) + 1) {
     return DewChromeUIOutside;
   }
   if (fabs(NSMidX(f) - NSMidX(web)) <= 2) {
@@ -1179,6 +1187,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSString* _pendingFileChooserPath;
   BOOL _autoResize;
   NSEdgeInsets _insets;  // web contents inset within the ghost window (Chrome-UI windows adopted from Chrome)
+  NSEdgeInsets _firstInsets;  // as first measured (all 0 with patch 0019)
+  CGFloat _maxInsetTop;       // the largest top inset seen (0 with patch 0019)
   BOOL _settingGhostFrame;  // syncGeometry is moving the ghost: not Chrome resizing its window
   // A Chrome-created window as Chrome laid it out, before Dew sized it (`syncGeometry`): its content area when it was
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
@@ -1710,6 +1720,10 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSRect web = [wcv convertRect:wcv.bounds toView:nil];
   _insets = NSEdgeInsetsMake(MAX(0, NSMaxY(content) - NSMaxY(web)), MAX(0, NSMinX(web) - NSMinX(content)),
                              MAX(0, NSMinY(web) - NSMinY(content)), MAX(0, NSMaxX(content) - NSMaxX(web)));
+  if (!_foreignInsetsMeasured) {
+    _firstInsets = _insets;
+  }
+  _maxInsetTop = MAX(_maxInsetTop, _insets.top);
   _foreignInsetsMeasured = YES;
   Log("adoptForeignBrowser: web contents insets t=%.0f l=%.0f b=%.0f r=%.0f", _insets.top, _insets.left, _insets.bottom,
       _insets.right);
@@ -1776,7 +1790,11 @@ std::string TopLevelSessionID(const char* message, size_t size) {
         (long)_handleIdentifier, in.top, in.left, in.bottom, in.right, _insets.top, _insets.left, _insets.bottom,
         _insets.right, (long)_foreignInsetUpdates);
   }
+  if (!_foreignInsetsMeasured) {
+    _firstInsets = in;
+  }
   _insets = in;
+  _maxInsetTop = MAX(_maxInsetTop, in.top);
   _foreignInsetsMeasured = YES;
   _followingForeignLayout = YES;  // our own frame changes below (and Chromium's layout inside them) are in step already
   _webContentsView.frame = NSMakeRect(in.left, in.bottom, host.width, host.height);
@@ -5991,6 +6009,14 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   if (_foreignWindow) {
     // Chrome's own UI must stay out of the host view: the web contents fill it exactly.
     d[@"foreignInsetTop"] = @(_insets.top);
+    d[@"foreignInsets"] = [NSString stringWithFormat:@"t=%.0f l=%.0f b=%.0f r=%.0f", _insets.top, _insets.left,
+                                                     _insets.bottom, _insets.right];
+    d[@"foreignInsetsMeasured"] = @(_foreignInsetsMeasured);
+    d[@"foreignInsetsFirst"] = [NSString stringWithFormat:@"t=%.0f l=%.0f b=%.0f r=%.0f", _firstInsets.top,
+                                                          _firstInsets.left, _firstInsets.bottom, _firstInsets.right];
+    d[@"foreignInsetsFirstZero"] = @(_foreignInsetsMeasured && _firstInsets.top < 0.5 && _firstInsets.left < 0.5 &&
+                                     _firstInsets.bottom < 0.5 && _firstInsets.right < 0.5);
+    d[@"foreignInsetMaxTop"] = @(_maxInsetTop);
     d[@"foreignInsetUpdates"] = @(_foreignInsetUpdates);
     d[@"foreignLayoutRateLimited"] = @(_foreignLayoutRateLimited);
     for (NSString* verdict in @[ @"kept", @"bubble", @"overlay" ]) {

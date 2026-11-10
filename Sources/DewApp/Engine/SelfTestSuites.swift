@@ -2800,6 +2800,16 @@ extension SelfTestRunner {
     if !filled {
       problems.append("Chrome's UI in the page: web contents \(d["webContentsInHost"] ?? "?") in the view \(NSStringFromRect(u.view.bounds)), inset top \(d["foreignInsetTop"] ?? "?")")
     }
+    // With patch 0019 Chrome's window has no UI around the web contents at all: the insets are 0 from the first
+    // layout on and never change.
+    if noChromeTopUIPatchApplied {
+      let firstZero = d["foreignInsetsFirstZero"] as? Bool ?? false
+      let maxTop = d["foreignInsetMaxTop"] as? Double ?? -1
+      let updates = d["foreignInsetUpdates"] as? Int ?? -1
+      if !firstZero || maxTop != 0 || updates != 0 {
+        problems.append("Chrome's window has UI around the web contents (patch 0019): first insets \(d["foreignInsetsFirst"] ?? "?"), now \(d["foreignInsets"] ?? "?"), largest top \(maxTop), updates \(updates)")
+      }
+    }
     if u.state.url?.lastPathComponent == "basic2.html" {
       let top = await waitPixel(u, x: max(10, u.view.bounds.width - 40), y: 3, timeout: 3) { self.isGreen($0) }
       if top == nil {
@@ -2807,7 +2817,7 @@ extension SelfTestRunner {
         problems.append("top of the page isn't the page: \(c.map { String(describing: $0) } ?? "no capture")")
       }
     }
-    return (problems.isEmpty, problems.isEmpty ? "Chrome UI hidden (inset top \(d["foreignInsetTop"] ?? "?"), updates \(d["foreignInsetUpdates"] ?? "?"))" : problems.joined(separator: "; "))
+    return (problems.isEmpty, problems.isEmpty ? "Chrome UI hidden (insets \(d["foreignInsets"] ?? "?"), first \(d["foreignInsetsFirst"] ?? "?"), updates \(d["foreignInsetUpdates"] ?? "?"))" : problems.joined(separator: "; "))
   }
 
   /// Moves the mouse onto `selector` (CDP input, no real pointer) for 1.5 s and back off: no Chromium window may become
@@ -2849,6 +2859,31 @@ extension SelfTestRunner {
   func chromeUIWindowCounts(_ h: any BrowserHandle) -> String {
     let d = DewEngineBootstrap.diagnostics(h)
     return "kept=\(d["chromeUIWindows.kept"] ?? "?") bubble=\(d["chromeUIWindows.bubble"] ?? "?") overlay=\(d["chromeUIWindows.overlay"] ?? "?")"
+  }
+
+  /// With patch 0019, a page in a window Chrome built itself (a popup or tab opened from a Chrome-created tab too) has
+  /// no Chrome UI around it: insets 0 from the first layout, never changed. True without the patch, or for a Dew browser.
+  func noChromeTopUI(_ h: any BrowserHandle) -> (ok: Bool, detail: String) {
+    let d = DewEngineBootstrap.diagnostics(h)
+    guard noChromeTopUIPatchApplied, d["foreignInsetsMeasured"] as? Bool == true else { return (true, "") }
+    let ok = d["foreignInsetsFirstZero"] as? Bool == true && d["foreignInsetMaxTop"] as? Double == 0 && d["foreignInsetUpdates"] as? Int == 0
+    return (ok, " insets first \(d["foreignInsetsFirst"] ?? "?") now \(d["foreignInsets"] ?? "?") updates \(d["foreignInsetUpdates"] ?? "?")")
+  }
+
+  /// chrome.windows / chrome.tabs on a Chrome-created tab's window: windows.get (type, one tab), tabs.query by window,
+  /// tabs.update (a navigation the page follows), windows.update focused (resolves; no Chrome window shows or takes the
+  /// keyboard).
+  func extensionWindowAPIsCheck(_ u: any BrowserHandle, tabID: Int, control: HarnessTab, expectType: String) async -> (ok: Bool, detail: String) {
+    let sampler = ForeignWindowSampler(exclude: [harness.window])
+    sampler.start()
+    let info = await eval(control.handle, "windowAPIs(\(tabID)).then(r => JSON.stringify(r))") ?? "nil"
+    let moved = await waitUntil(5) { (u.state.url?.absoluteString ?? "").contains("#api-update") }
+    await sleepSeconds(0.3)
+    sampler.stop()
+    let r = (try? JSONSerialization.jsonObject(with: Data(info.utf8), options: .fragmentsAllowed) as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+    let ok = r["type"] as? String == expectType && r["tabs"] as? Int == 1 && r["queried"] as? Int == 1 && r["updated"] as? Bool == true &&
+      r["focused"] as? Bool == true && moved && sampler.problems.isEmpty
+    return (ok, "\(info.prefix(300)) followed=\(moved) chromeWindow=\(sampler.problems.prefix(3))")
   }
 
   func closeChromeTab(_ r: ChromeTabResult, control: HarnessTab) async -> Bool {
@@ -2925,22 +2960,29 @@ extension SelfTestRunner {
     if let bu = br.handle, let id = br.tabID {
       harness.selectTab(harness.tab(for: bu) ?? control)
       await sleepSeconds(0.3)
+      // Extension APIs on a Chrome-created tab's window (a normal window without Chrome's UI is still one to them).
+      let apis = await extensionWindowAPIsCheck(bu, tabID: id, control: control, expectType: "normal")
+      check("chrometab-extension-apis", apis.ok, apis.detail)
       let bubbleSampler = ForeignWindowSampler(exclude: [harness.window])
       bubbleSampler.start()
       let childrenBefore = chromeWidgetChildCount()
       let res = await eval(control.handle, "zoomTab(\(id), 1.5)", gesture: true)
-      let shown = await waitUntil(3) { self.chromeWidgetChildCount() > childrenBefore }
+      let noTopUI = noChromeTopUIPatchApplied
+      let shown = await waitUntil(noTopUI ? 1.5 : 3) { self.chromeWidgetChildCount() > childrenBefore }
       await sleepSeconds(1.0)
       bubbleSampler.stop()
       let keyOK = harness.window.isKeyWindow || !NSApp.isActive
       // Hidden as a bubble of the hidden toolbar (placed there), not only as a click-through overlay.
+      // With patch 0019 the window has no location bar and Chrome shows no zoom bubble at all.
       let hiddenAsBubble = (DewEngineBootstrap.diagnostics(bu)["chromeUIWindows.bubble"] as? Int ?? 0) >= 1
-      check("chrometab-toolbar-bubble-hidden", res == "\"1.5\"" && shown && hiddenAsBubble && bubbleSampler.problems.isEmpty && keyOK,
-            "setZoom=\(res ?? "nil") bubble=\(shown) \(chromeUIWindowCounts(bu)) hostKey=\(harness.window.isKeyWindow) samples=\(bubbleSampler.samples) chromeWindow=\(bubbleSampler.problems.prefix(4))")
+      let bubbleOK = noTopUI ? !shown : shown && hiddenAsBubble
+      check("chrometab-toolbar-bubble-hidden", res == "\"1.5\"" && bubbleOK && bubbleSampler.problems.isEmpty && keyOK,
+            "setZoom=\(res ?? "nil") \(noTopUI ? "no top UI (0019): " : "")bubble=\(shown) \(chromeUIWindowCounts(bu)) hostKey=\(harness.window.isKeyWindow) samples=\(bubbleSampler.samples) chromeWindow=\(bubbleSampler.problems.prefix(4))")
       _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
 
       // While an acceptor looks for Chrome's install dialog (after an approved store install), a toolbar bubble of a
       // Chrome-created tab is not taken for it: never pressed, never "shown to the user" when the time is up.
+      // (with patch 0019 Chrome makes no zoom bubble there, so there is nothing to skip; the check still holds.)
       await sleepSeconds(2.5)  // the zoom bubble above has closed
       let pickSampler = ForeignWindowSampler(exclude: [harness.window])
       DewEngineBootstrap.testAcceptChromeDialog(control.handle, within: 2.5)
@@ -2967,7 +3009,9 @@ extension SelfTestRunner {
       let outOfFullscreen = await chromeUIHiddenCheck(bu)
       let topBefore = d0["foreignInsetTop"] as? Double ?? -1
       let topOut = DewEngineBootstrap.diagnostics(bu)["foreignInsetTop"] as? Double ?? -1
-      check("chrometab-chrome-ui-fullscreen", inFullscreen.ok && outOfFullscreen.ok && topIn < topBefore - 20 && abs(topOut - topBefore) < 2,
+      // With patch 0019 there is no UI to hide or show again: the top inset stays 0.
+      let insetsMoved = noTopUI ? topBefore == 0 && topIn == 0 && topOut == 0 : topIn < topBefore - 20 && abs(topOut - topBefore) < 2
+      check("chrometab-chrome-ui-fullscreen", inFullscreen.ok && outOfFullscreen.ok && insetsMoved,
             "enter=\(entered ?? "nil") exit=\(exited ?? "nil") inset top \(topBefore) → \(topIn) → \(topOut); in: \(inFullscreen.detail); out: \(outOfFullscreen.detail)")
 
       // Rapid changes: full screen in and out 10 times, each step waited for (a toggle while the previous one is still on
@@ -2991,7 +3035,7 @@ extension SelfTestRunner {
       let dT = DewEngineBootstrap.diagnostics(bu)
       let topAfterToggles = dT["foreignInsetTop"] as? Double ?? -1
       let limited = (dT["foreignLayoutRateLimited"] as? Int ?? 0) - limitedBefore
-      check("chrometab-chrome-ui-settles", afterToggles.ok && abs(topAfterToggles - topBefore) < 2 && limited >= 1,
+      check("chrometab-chrome-ui-settles", afterToggles.ok && abs(topAfterToggles - topBefore) < 2 && (noTopUI || limited >= 1),
             "steps ok \(toggles)/20 (others: \(Set(toggleResults.filter { $0 != "\"ok\"" }))) inset top \(topBefore) → \(topAfterToggles), updates \(dT["foreignInsetUpdates"] ?? "?"), seconds past the limit \(limited); \(afterToggles.detail)")
 
       // A tab-modal dialog of a Chrome-created tab is the page's: it reaches into the hidden toolbar (Chrome puts its top
@@ -3020,7 +3064,7 @@ extension SelfTestRunner {
       }
       _ = await closeChromeTab(br, control: control)
     } else {
-      for name in ["chrometab-toolbar-bubble-hidden", "chrometab-acceptor-skips-toolbar-bubble", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-tab-modal-dialog-shown"] {
+      for name in ["chrometab-extension-apis", "chrometab-toolbar-bubble-hidden", "chrometab-acceptor-skips-toolbar-bubble", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-tab-modal-dialog-shown"] {
         check(name, false, "no Chrome-created tab: " + br.detail.joined(separator: " | "))
       }
     }
@@ -3070,9 +3114,10 @@ extension SelfTestRunner {
     let bReparented = await waitUntil(3) { brec.map { (DewEngineBootstrap.diagnostics($0.child)["reparented"] as? Bool) == true } ?? false }
     await sleepSeconds(0.3)
     sampler.stop()
-    check("chrometab-target-blank", blank && brec?.parent == u.id && brec?.disposition == .newForegroundTab && brec?.child.state.url?.lastPathComponent == "basic2.html"
+    let bTopUI = brec.map { noChromeTopUI($0.child) } ?? (ok: true, detail: "")
+    check("chrometab-target-blank", bTopUI.ok && blank && brec?.parent == u.id && brec?.disposition == .newForegroundTab && brec?.child.state.url?.lastPathComponent == "basic2.html"
             && bReparented && sampler.problems.isEmpty,
-          "child=\(blank) disp=\(String(describing: brec?.disposition)) url=\(brec?.child.state.url?.absoluteString ?? "nil") reparented=\(bReparented) chromeWindow=\(sampler.problems.prefix(3))")
+          "child=\(blank) disp=\(String(describing: brec?.disposition)) url=\(brec?.child.state.url?.absoluteString ?? "nil") reparented=\(bReparented) chromeWindow=\(sampler.problems.prefix(3))\(bTopUI.detail)")
     brec?.child.close(force: true)
     // Unsized window.open → new tab child.
     harness.selectTab(harness.tab(for: u) ?? control)
@@ -3086,8 +3131,9 @@ extension SelfTestRunner {
     let uReparented = await waitUntil(3) { urec.map { (DewEngineBootstrap.diagnostics($0.child)["reparented"] as? Bool) == true } ?? false }
     await sleepSeconds(0.3)
     sampler.stop()
-    check("chrometab-window-open-unsized", unsized && urec?.parent == u.id && (urec?.child.state.url?.absoluteString ?? "").contains("unsized") && uReparented && sampler.problems.isEmpty,
-          "child=\(unsized) disp=\(String(describing: urec?.disposition)) url=\(urec?.child.state.url?.absoluteString ?? "nil") reparented=\(uReparented) chromeWindow=\(sampler.problems.prefix(3))")
+    let uTopUI = urec.map { noChromeTopUI($0.child) } ?? (ok: true, detail: "")
+    check("chrometab-window-open-unsized", uTopUI.ok && unsized && urec?.parent == u.id && (urec?.child.state.url?.absoluteString ?? "").contains("unsized") && uReparented && sampler.problems.isEmpty,
+          "child=\(unsized) disp=\(String(describing: urec?.disposition)) url=\(urec?.child.state.url?.absoluteString ?? "nil") reparented=\(uReparented) chromeWindow=\(sampler.problems.prefix(3))\(uTopUI.detail)")
     urec?.child.close(force: true)
     _ = await closeChromeTab(lr, control: control)
     control.handle.close(force: true)
@@ -3544,6 +3590,12 @@ extension SelfTestRunner {
   var noDownloadUIPatchApplied: Bool {
     let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
     return patches.contains { $0.contains("no-download-ui-without-toolbar") }
+  }
+
+  /// Chrome's own windows have no tab strip, toolbar, location bar, bookmark bar or infobars (patch 0019).
+  var noChromeTopUIPatchApplied: Bool {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    return patches.contains { $0.contains("chrome-windows-without-top-ui") }
   }
 
   var permissionReentrancyPatchApplied: Bool {

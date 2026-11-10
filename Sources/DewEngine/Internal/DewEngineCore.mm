@@ -319,6 +319,12 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Needs the Chromium patch docs/engine-cef-patches/0001-single-tab-browser-windows.patch (ignored by a stock
     // framework): every tab Chrome creates itself gets its own Browser, never a second tab in an existing one.
     command_line->AppendSwitch("single-tab-browser-windows");
+    // F67: the windows Chrome makes itself (extension tabs.create / windows.create, the Web Store's post-install tab,
+    // popups of those) get no tab strip, toolbar, location bar, bookmark bar or infobars, so the adopted page fills its
+    // window and Chrome shows no toolbar bubbles for it (needs the Chromium patch
+    // docs/engine-cef-patches/pending/0019-chrome-windows-without-top-ui.patch; ignored by a framework without it,
+    // where F66's insets keep Chrome's UI out of the page instead).
+    command_line->AppendSwitch("chrome-windows-without-top-ui");
     // Dew owns tab persistence: Chrome must never record or restore a session of its own (needs the Chromium patch
     // docs/engine-cef-patches/0002-no-session-restore.patch; ignored by a framework without it — the session files are
     // then removed before CefInitialize instead, see DropChromiumSessions).
@@ -811,6 +817,9 @@ void DewActivateApp(void) {
                                                                       : "none (stock CEF: a second Chrome-created tab can crash)");
   if (!dew::DownloadDangerSupported()) {
     dew::Log("download warnings: no patch 0007 exports; Chrome's download bubble shows them unless patch 0008 hides it");
+  }
+  if (![patches containsObject:@"0019-chrome-windows-without-top-ui"]) {
+    dew::Log("Chrome's own windows: no patch 0019; their tab strip and toolbar are kept out of adopted pages by insets");
   }
   if (!dew::PageDiscard().discard) {
     dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");

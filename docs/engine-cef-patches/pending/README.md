@@ -24,6 +24,12 @@ Also waiting: `0018-device-choosers-and-file-access-prompts.patch`: device choos
 Web Serial, Web Bluetooth) and File System Access questions in Dew's own prompts. Without it Chromium shows its own, in
 a hidden window.
 
+Also waiting: `0019-chrome-windows-without-top-ui.patch`: the windows Chrome makes itself (extension
+`tabs.create` / `windows.create`, the Web Store's post-install tab, popups of those) have no tab strip, toolbar,
+location bar, bookmark bar or infobars, no status bubble, and Chrome shows no zoom or global error bubble for them, so
+an adopted page fills its window. Without it Dew's insets keep Chrome's UI out of the page (measured and followed) and
+its toolbar bubbles are hidden by where they are placed.
+
 Before that, none waited: `0009-page-discard-in-place.patch` waited here from 2026-10-30 (so the new first run could
 publish on the dev engine) until the release engine switched to the official build, which holds it. Until the shared
 dev dist is rebuilt with 0009 (on hold), dev E2E runs that include the discard suites report them ENV-BLOCKED (exit 3).
