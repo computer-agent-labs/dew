@@ -170,6 +170,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     return json
   }
 
+  @discardableResult
+  func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int {
+    core.executeJavaScript(script, inFramesMatching: { match($0) })
+  }
+
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
     let paramsJSON = params.isEmpty ? nil
       : (try? JSONSerialization.data(withJSONObject: params)).flatMap { String(data: $0, encoding: .utf8) }

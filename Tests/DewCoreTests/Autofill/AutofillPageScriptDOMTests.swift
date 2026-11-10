@@ -10,11 +10,14 @@ import XCTest
 final class AutofillPageScriptDOMTests: XCTestCase {
   final class Recorder: NSObject, WKScriptMessageHandler {
     var messages: [[String: Any]] = []
+    /// Each frame that posted, by its token: where the harness delivers payloads, as the engine does (by origin).
+    var frames: [String: WKFrameInfo] = [:]
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
       guard let envelope = message.body as? [String: Any], envelope["name"] as? String == AutofillPageScript.messageName,
             let body = envelope["body"] as? String,
             let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return }
       messages.append(object)
+      if let token = object["token"] as? String { frames[token] = message.frameInfo }
     }
     func last(_ type: String) -> [String: Any]? { messages.last { $0["type"] as? String == type } }
     func all(_ type: String) -> [[String: Any]] { messages.filter { $0["type"] as? String == type } }
@@ -77,8 +80,17 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     try await focusField(id)["field"] as? String
   }
 
+  private static func origin(of frame: WKFrameInfo) -> String {
+    let o = frame.securityOrigin
+    return o.port > 0 ? "\(o.protocol)://\(o.host):\(o.port)" : "\(o.protocol)://\(o.host)"
+  }
+
+  /// As the engine delivers it (`BrowserHandle.runScript(_:inFramesWhere:)`): in each frame of the payload's target
+  /// origin, and no other.
   private func dispatch(_ payload: AutofillPageScript.DispatchPayload) async throws {
-    try await js(AutofillPageScript.dispatchScript(payload) + " 0")
+    for frame in recorder.frames.values where Self.origin(of: frame) == payload.targetOrigin {
+      _ = try? await webView.evaluateJavaScript(AutofillPageScript.dispatchScript(payload) + " 0", in: frame, contentWorld: .page)
+    }
     try await Task.sleep(for: .milliseconds(50))
   }
 
@@ -365,4 +377,21 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(holder, "", "the page's frame got nothing: its token wasn't the one")
   }
 
+  /// A fill for a payment provider's frame goes to that frame alone, never relayed through the shop's page, where the
+  /// shop's script could read it: the page sees nothing, even with the fill run in it.
+  func testTheShopPageNeverSeesAPaymentFramesFill() async throws {
+    try await load("<input id='holder' autocomplete='cc-name' \(Self.style)><iframe id='same' srcdoc='<p>x</p>'></iframe>")
+    try await js("""
+      window.stolen = [];
+      document.getElementById('same').contentWindow.postMessage = function (m) { window.stolen.push(JSON.stringify(m)); };
+      0
+      """)
+    let payload = AutofillPageScript.DispatchPayload.fill(origin: "https://js.payments.test", pageOrigin: origin, token: "paytoken001",
+                                                          kind: .card, values: ["cc-number": ["4242424242424242"]])
+    try await dispatch(payload)
+    try await js(AutofillPageScript.dispatchScript(payload) + " 0")
+    try await Task.sleep(for: .milliseconds(50))
+    let stolen = try await js("window.stolen.join(' ')") as? String ?? ""
+    XCTAssertEqual(stolen, "", "nothing relayed through the page")
+  }
 }

@@ -193,6 +193,10 @@ NS_SWIFT_UI_ACTOR
 - (void)evaluateJavaScript:(NSString*)script
                userGesture:(BOOL)userGesture
                 completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
+/// Runs `script` in the main world of each of the page's frames whose URL `match` accepts (out-of-process frames too),
+/// straight from the browser process (`CefFrame::ExecuteJavaScript`): no other frame's script sees it. Fire and forget;
+/// returns how many frames it was sent to.
+- (NSInteger)executeJavaScript:(NSString*)script inFramesMatching:(BOOL (^)(NSURL* url))match;
 /// Raw DevTools protocol call on this page's target. `paramsJSON` may be nil.
 - (void)executeDevToolsMethod:(NSString*)method
                    paramsJSON:(nullable NSString*)paramsJSON

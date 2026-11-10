@@ -26,9 +26,11 @@ final class AutofillSystem {
     controller = AutofillController(store: store, isActive: passwords.isBuiltInDefault)
     // E2E fixtures and dev copies serve http on a loopback address; the shipped app asks for https.
     controller.treatsLoopbackAsSecure = PasswordsSystem.usesTestStore
-    controller.runScript = { [weak passwords] tabID, script in
+    // Each payload goes to the frames of its origin alone, from the browser process: a card number for a payment
+    // provider's frame never runs in the shop's page.
+    controller.deliver = { [weak passwords] tabID, origin, script in
       guard let browser = passwords?.browserForTab(tabID) else { return }
-      Task { @MainActor in _ = try? await browser.evaluateJavaScript(script) }
+      browser.runScript(script, inFramesWhere: { AutofillController.frame($0, isOf: origin) })
     }
     controller.mainFrameURL = { [weak passwords] tabID in passwords?.controller.mainFrameURL(tabID) }
     controller.otherListVisible = { [weak passwords] tabID in passwords?.controller.suggestions[tabID]?.visible == true }
@@ -43,6 +45,22 @@ final class AutofillSystem {
     guard name == AutofillPageScript.messageName else { return false }
     controller.isActive = passwords?.isBuiltInDefault ?? false
     return controller.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
+  }
+
+  /// A key the person pressed in a tab's page (the engine's key events: real presses only, never page script or `dew key`):
+  /// ↑ ↓ ⏎ ⎋ drive the list while it shows. True when the list took it.
+  func handleKey(_ event: NSEvent, tabID: UUID) -> Bool {
+    guard event.type == .keyDown, controller.suggestions[tabID]?.visible == true,
+          event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+    let key: AutofillController.Key
+    switch event.keyCode {
+    case 126: key = .up
+    case 125: key = .down
+    case 36, 76: key = .enter
+    case 53: key = .escape
+    default: return false
+    }
+    return controller.handleKey(tabID: tabID, key: key)
   }
 
   /// The default password manager changed: an extension's brings its own autofill.
@@ -62,19 +80,22 @@ final class AutofillSystem {
         passwords?.context.showToast(ToastRequest(title: "No address form found", subtitle: "Click in the page's address field, then try again.",
                                                   icon: "house.fill", sentiment: .negative))
       }
-    case .fillCard(let card):
-      fill(card, tabID: tabID)
+    case .fillCard(let card, let target):
+      fill(card, tabID: tabID, target: target)
     case .manage(let kind):
       openSettings(kind)
     }
   }
 
-  /// Touch ID / password, every time, then the card into the page's card form.
-  func fill(_ card: SavedCard, tabID: UUID) {
+  /// Touch ID / password, every time, then the card into the page's card form: the card field it was picked in
+  /// (`target`, fixed before Touch ID; the tab's card field now when nil, for the cards modal's "Fill").
+  func fill(_ card: SavedCard, tabID: UUID, target: AutofillController.FillTarget? = nil) {
+    let target = target ?? controller.cardFillTarget(tabID: tabID)
     Task { @MainActor in
       guard let passwords, await passwords.authenticate(reason: "fill your \(card.displayName) on this page") else { return }
       do {
-        try controller.fill(tabID: tabID, card: card)
+        guard let target else { throw AutofillController.FillError.noField }
+        try controller.fill(tabID: tabID, card: card, target: target)
       } catch AutofillController.FillError.missingCard {
         passwords.context.showToast(ToastRequest(title: "Card not found", icon: "creditcard.fill", sentiment: .negative))
       } catch {
@@ -89,9 +110,19 @@ final class AutofillSystem {
     Task { @MainActor in
       guard let passwords, await passwords.authenticate(reason: "copy your \(card.displayName) number to your clipboard"),
             let secret = try? controller.store.cardSecret(id: card.id) else { return }
-      passwords.context.copyToPasteboard(secret.number)
+      Self.copyConcealed(secret.number)
       passwords.context.showToast(ToastRequest(title: "Card number copied", icon: "clipboard.fill", importance: .critical))
     }
+  }
+
+  /// A card's number (or detail) on the clipboard for this Mac only: marked concealed and transient, so clipboard managers
+  /// that follow nspasteboard.org don't keep it and Universal Clipboard doesn't send it to other devices.
+  static func copyConcealed(_ string: String) {
+    let pasteboard = NSPasteboard.general
+    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)
+    pasteboard.setString(string, forType: .string)
+    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
   }
 
   func openSettings(_ kind: AutofillKind) {

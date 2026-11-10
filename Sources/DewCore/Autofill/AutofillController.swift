@@ -11,8 +11,13 @@ import Observation
 /// - nothing happens unless Dew is the default password manager (`isActive`; an extension password manager brings its
 ///   own autofill);
 /// - address suggestions / fills only for http(s) frames of the same site as the tab's main frame; a fill targets the
-///   exact frame origin and token that reported the field and needs a user action (click / ⏎ on a suggestion);
-/// - cards only on a secure page (https), and a card fill follows Chromium's cross-frame rule (`cardFillTypes`): it
+///   exact frame origin and token that reported the field and needs the person's own action: a click on a row, or ↓ then
+///   ⏎ from their keyboard (`handleKey`, called by the app for real key presses only; the page's messages can't pick a
+///   row). Nothing is highlighted when the list shows, and a row isn't taken in its first half second (`acceptDelay`,
+///   Chromium's `kIgnoreEarlyClicksOnSuggestionsDuration`);
+/// - a fill is sent only the values the focused form section has fields for, to that frame's origin alone (`deliver`:
+///   the engine runs it in those frames, never through another frame);
+/// - cards only on a secure page (https), and a card fill follows Chromium's cross-frame rule (`isSafeToFill`): it
 ///   starts from a card field the user focused and reaches the card fields of other frames of the page only where
 ///   Chromium would fill them — each frame by its exact origin and token, with only the values it may have;
 /// - a save is asked only while the store can save (an account owns the open data), for a postal address that isn't
@@ -38,6 +43,10 @@ public final class AutofillController {
     /// Highlighted row (entries, then "Manage addresses…" / "Manage cards…"); -1 none.
     public var selectedIndex: Int
     public var visible: Bool
+    /// The field types of the focused field's form section (a fill is sent values for these only).
+    public var formTypes: [String] = []
+    /// When the list last appeared (rows aren't taken for `acceptDelay` after).
+    public var shownAt: Date = .distantPast
 
     public var entryCount: Int { kind == .card ? cards.count : addresses.count }
     public var rowCount: Int { entryCount + 1 }
@@ -67,12 +76,21 @@ public final class AutofillController {
     public var isUpdate: Bool { original != nil }
   }
 
+  /// The card field a card fill starts from, fixed when the card is picked (before Touch ID).
+  public struct FillTarget: Equatable, Sendable {
+    public var token: String
+    public var frameOrigin: String
+  }
+
   public enum RowAction: Equatable, Sendable {
     case fill(SavedAddress)
-    /// The app authenticates, then calls `fill(tabID:card:)`.
-    case fillCard(SavedCard)
+    /// The app authenticates, then calls `fill(tabID:card:target:)` with this target.
+    case fillCard(SavedCard, FillTarget)
     case manage(AutofillKind)
   }
+
+  /// The list keys, from the person's own key presses (the app calls `handleKey`).
+  public enum Key: Sendable { case up, down, enter, escape }
 
   // MARK: State
 
@@ -96,8 +114,8 @@ public final class AutofillController {
 
   // MARK: Hooks (app)
 
-  /// Evaluate JS in a tab's main frame.
-  @ObservationIgnored public var runScript: (UUID, String) -> Void = { _, _ in }
+  /// Run JS in the frames of a tab whose origin is the given one, and in no other frame (`BrowserHandle.runScript(_:inFramesWhere:)`).
+  @ObservationIgnored public var deliver: (_ tabID: UUID, _ origin: String, _ script: String) -> Void = { _, _, _ in }
   /// Current main-frame URL of a tab.
   @ObservationIgnored public var mainFrameURL: (UUID) -> URL? = { _ in nil }
   /// A row was chosen (click / ⏎): the app fills (`fill(tabID:address:)`) or opens Settings.
@@ -110,6 +128,8 @@ public final class AutofillController {
   @ObservationIgnored public var blurDelay: Duration = .milliseconds(250)
   @ObservationIgnored public var now: () -> Date = Date.init
   @ObservationIgnored public var retryAfterFailedRead: TimeInterval = 60
+  /// A row isn't taken until the list has shown this long (Chromium: 500 ms, `kIgnoreEarlyClicksOnSuggestionsDuration`).
+  @ObservationIgnored public var acceptDelay: TimeInterval = 0.5
   /// E2E runs and dev copies, whose fixture pages are http on a loopback address: those count as secure for cards.
   @ObservationIgnored public var treatsLoopbackAsSecure = false
 
@@ -199,7 +219,7 @@ public final class AutofillController {
     guard isActive, let message = AutofillPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
           let frameOrigin = PasswordsController.originString(origin) else { return true }
     switch message {
-    case let .focus(token, kind, field, rect, dpr, empty):
+    case let .focus(token, kind, field, types, rect, dpr, empty):
       guard empty, !otherListVisible(tabID) else { hide(tabID: tabID, token: token); return true }
       guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)) else { return true }
       switch kind {
@@ -214,10 +234,13 @@ public final class AutofillController {
       let cards = kind == .card ? allCards() : []
       guard !addresses.isEmpty || !cards.isEmpty else { hide(tabID: tabID, token: token); return true }
       let previous = suggestions[tabID]
+      let same = previous?.token == token && previous?.visible == true
+      // Nothing highlighted at first (⏎ alone takes no row); the same field again keeps the person's highlight.
       suggestions[tabID] = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, kind: kind, field: field, rect: rect,
         devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[token], addresses: addresses, cards: cards,
-        selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0, visible: true)
+        selectedIndex: same ? previous!.selectedIndex : -1, visible: true, formTypes: types,
+        shownAt: same ? previous!.shownAt : now())
       sendListState(tabID)
 
     case let .hide(token):
@@ -232,17 +255,6 @@ public final class AutofillController {
         guard !Task.isCancelled else { return }
         self?.hide(tabID: tabID, token: token)
       }
-
-    case let .key(token, key):
-      guard var suggestion = suggestions[tabID], suggestion.token == token, suggestion.visible else { return true }
-      switch key {
-      case .up: suggestion.selectedIndex = max(-1, suggestion.selectedIndex - 1)
-      case .down: suggestion.selectedIndex = (suggestion.selectedIndex + 1) % suggestion.rowCount
-      case .escape: hide(tabID: tabID, token: token); return true
-      case .enter: selectRow(tabID: tabID, index: suggestion.selectedIndex); return true
-      }
-      suggestions[tabID] = suggestion
-      sendListState(tabID)
 
     case let .cardFrame(token, types):
       var frames = cardFrames[tabID] ?? [:]
@@ -307,12 +319,33 @@ public final class AutofillController {
 
   // MARK: Suggestions
 
-  /// Click on a row, or ⏎ on the highlighted one.
+  /// A key the person pressed while the tab's page has the keyboard; true when the list took it (the page doesn't get
+  /// it). The app calls this for real key presses only: never for keys a page script or an agent sends.
+  @discardableResult
+  public func handleKey(tabID: UUID, key: Key) -> Bool {
+    guard var suggestion = suggestions[tabID], suggestion.visible else { return false }
+    switch key {
+    case .up: suggestion.selectedIndex = max(-1, suggestion.selectedIndex - 1)
+    case .down: suggestion.selectedIndex = (suggestion.selectedIndex + 1) % suggestion.rowCount
+    case .escape: hide(tabID: tabID); return true
+    case .enter:
+      // Nothing highlighted: the page's own Enter (a form submit).
+      guard suggestion.selectedIndex >= 0 else { return false }
+      selectRow(tabID: tabID, index: suggestion.selectedIndex)
+      return true
+    }
+    suggestions[tabID] = suggestion
+    sendListState(tabID)
+    return true
+  }
+
+  /// Click on a row, or ⏎ on the highlighted one (the person's own: `handleKey`). Ignored in the list's first
+  /// `acceptDelay`.
   public func selectRow(tabID: UUID, index: Int) {
-    guard let suggestion = suggestions[tabID], suggestion.visible else { return }
+    guard let suggestion = suggestions[tabID], suggestion.visible, now().timeIntervalSince(suggestion.shownAt) >= acceptDelay else { return }
     let action: RowAction
     if let card = suggestion.cards[safe: index] {
-      action = .fillCard(card)
+      action = .fillCard(card, FillTarget(token: suggestion.token, frameOrigin: suggestion.frameOrigin))
     } else if let address = suggestion.addresses[safe: index] {
       action = .fill(address)
     } else if index == suggestion.entryCount {
@@ -345,41 +378,69 @@ public final class AutofillController {
 
   private func sendListState(_ tabID: UUID) {
     guard let suggestion = suggestions[tabID] else { return }
-    let payload = AutofillPageScript.DispatchPayload.list(origin: suggestion.frameOrigin, token: suggestion.token, showing: suggestion.visible,
-                                                          highlighted: suggestion.visible && suggestion.selectedIndex >= 0)
-    runScript(tabID, AutofillPageScript.dispatchScript(payload))
+    let payload = AutofillPageScript.DispatchPayload.list(origin: suggestion.frameOrigin, token: suggestion.token, showing: suggestion.visible)
+    deliver(tabID, suggestion.frameOrigin, AutofillPageScript.dispatchScript(payload))
   }
 
   // MARK: Fill
 
   public enum FillError: Error, Equatable, Sendable { case noField, notSameSite, missingCard }
 
-  /// Fills `address` into the form of the field the tab last reported.
+  /// Fills `address` into the form of the field the tab last reported: only the values its form section has fields for.
   public func fill(tabID: UUID, address: SavedAddress) throws {
-    try dispatchFill(tabID: tabID, kind: .address, values: AutofillValues.values(for: address))
+    guard let suggestion = suggestions[tabID], suggestion.kind == .address else { throw FillError.noField }
+    try dispatchFill(tabID: tabID, kind: .address, values: Self.values(AutofillValues.values(for: address), for: suggestion.formTypes))
   }
 
-  /// Fills `card` (its number read from the store now), starting from the card field the tab last reported, into every
-  /// frame of the page Chromium's cross-frame rule allows (`cardFillTypes`): each frame by its exact origin and token,
-  /// sent only the values it may have. Call only after the app authenticated the user.
-  public func fill(tabID: UUID, card: SavedCard) throws {
-    guard let suggestion = suggestions[tabID], suggestion.kind == .card else { throw FillError.noField }
+  /// The card field a card fill would start from now (the cards modal's "Fill"), to fix before authenticating.
+  public func cardFillTarget(tabID: UUID) -> FillTarget? {
+    guard let suggestion = suggestions[tabID], suggestion.kind == .card else { return nil }
+    return FillTarget(token: suggestion.token, frameOrigin: suggestion.frameOrigin)
+  }
+
+  /// Fills `card` (its number read from the store now), starting from `target` — the card field the person picked it
+  /// in, before Touch ID — into every frame of the page Chromium's cross-frame rule allows (`isSafeToFill`): each frame
+  /// by its exact origin and token, sent only the values it may have and has fields for. Refused when the tab's card
+  /// field is no longer `target` (another frame took the focus meanwhile, or the page changed). Call only after the app
+  /// authenticated the user.
+  public func fill(tabID: UUID, card: SavedCard, target: FillTarget) throws {
+    guard let suggestion = suggestions[tabID], suggestion.kind == .card, suggestion.token == target.token,
+          suggestion.frameOrigin == target.frameOrigin else { throw FillError.noField }
     guard let pageURL = mainFrameURL(tabID), let mainOrigin = PasswordsController.originString(pageURL), isSecure(pageURL),
           isSecure(URL(string: suggestion.frameOrigin)) else { throw FillError.notSameSite }
     guard let secret = try? store.cardSecret(id: card.id) else { throw FillError.missingCard }
     let values = AutofillValues.values(for: card, secret: secret)
-    var targets = [(token: suggestion.token, origin: suggestion.frameOrigin)]
+    var targets = [(token: suggestion.token, origin: suggestion.frameOrigin, types: suggestion.formTypes)]
     for frame in (cardFrames[tabID] ?? [:]).values.sorted(by: { $0.token < $1.token }) where frame.token != suggestion.token {
-      targets.append((frame.token, frame.origin))
+      targets.append((frame.token, frame.origin, frame.types))
     }
     for target in targets where isSecure(URL(string: target.origin)) {
-      let allowed = values.filter {
+      let allowed = Self.values(values, for: target.types).filter {
         Self.isSafeToFill(type: $0.key, fieldOrigin: target.origin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
       }
       guard !allowed.isEmpty else { continue }
-      runScript(tabID, AutofillPageScript.dispatchScript(.fill(origin: target.origin, pageOrigin: mainOrigin, token: target.token,
-                                                               kind: .card, values: allowed)))
+      deliver(tabID, target.origin, AutofillPageScript.dispatchScript(.fill(origin: target.origin, pageOrigin: mainOrigin, token: target.token,
+                                                                            kind: .card, values: allowed)))
     }
+  }
+
+  /// The values a form with fields of `types` takes: those types', and what the script derives them from (names from
+  /// `name` / `cc-name`, street lines from `street-address`, phone parts from `tel-national`, an expiry from its month and
+  /// year). Nothing for a type the form doesn't have.
+  public static func values(_ values: [String: [String]], for types: [String]) -> [String: [String]] {
+    var keys = Set<String>()
+    for type in types {
+      keys.insert(type)
+      switch type {
+      case "given-name", "additional-name", "family-name": keys.insert("name")
+      case "address-line1", "address-line2", "address-line3", "apartment", "house-number", "street-name": keys.insert("street-address")
+      case "tel-area-code", "tel-local", "tel-local-prefix", "tel-local-suffix": keys.insert("tel-national")
+      case "cc-given-name", "cc-family-name": keys.insert("cc-name")
+      case "cc-exp": keys.formUnion(["cc-exp-month", "cc-exp-year"])
+      default: break
+      }
+    }
+    return values.filter { keys.contains($0.key) }
   }
 
   /// Card values Chromium lets a fill reach a frame that isn't the triggering one: the card's type, name and expiry
@@ -417,14 +478,18 @@ public final class AutofillController {
   /// Whether the tab has a card field a card can go into (the cards modal's "Fill").
   public func canFillCard(tabID: UUID) -> Bool { suggestions[tabID]?.kind == .card }
 
+  /// Whether a frame URL is of `origin` (the frames `deliver` runs a script in).
+  public static func frame(_ url: URL, isOf origin: String) -> Bool { PasswordsController.originString(url) == origin }
+
   private func dispatchFill(tabID: UUID, kind: AutofillKind, values: [String: [String]]) throws {
     guard let suggestion = suggestions[tabID], suggestion.kind == kind else { throw FillError.noField }
     guard let pageURL = mainFrameURL(tabID), let pageOrigin = PasswordsController.originString(pageURL), let pageHost = SiteMatching.host(of: pageURL),
           let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)), SiteMatching.sameSite(pageHost, frameHost) else {
       throw FillError.notSameSite
     }
-    runScript(tabID, AutofillPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, pageOrigin: pageOrigin, token: suggestion.token,
-                                                             kind: kind, values: values)))
+    guard !values.isEmpty else { throw FillError.noField }
+    deliver(tabID, suggestion.frameOrigin, AutofillPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, pageOrigin: pageOrigin,
+                                                                                    token: suggestion.token, kind: kind, values: values)))
   }
 
   // MARK: Save prompt

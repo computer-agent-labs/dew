@@ -659,6 +659,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool {
     if app.handleHTMLFullscreenKey(event, from: tab) { return true }
+    // Address and card suggestions take ↑ ↓ ⏎ ⎋ from the person's own key presses, before the page sees them.
+    if isPreDispatch, let tab, app.passwords?.autofill?.handleKey(event, tabID: tab.id) == true { return true }
     return app.keyEventHandler?(event, isPreDispatch) ?? false
   }
 

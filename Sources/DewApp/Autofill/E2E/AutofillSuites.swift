@@ -4,9 +4,10 @@ import DewCore
 /// Address and card autofill end to end in the real app with the real engine (`scripts/run-e2e.sh "autofill*"`): fixture
 /// checkout and payment pages, the "Save address?" / "Save card?" prompts, the suggestions under a field, the fills
 /// (a card's after an authentication), "Update address?", the cards modal, Settings › Passwords & AutoFill ›
-/// Addresses and Cards, and the gating on the default password manager. Runs in background mode: the
-/// field is focused and the rows chosen through the same calls a click makes (no real key presses). Screens are attached
-/// as PNGs.
+/// Addresses and Cards, and the gating on the default password manager. Runs in background mode: the field is focused
+/// from the page, and the list's keys are key-down events handed to the page's engine delegate (the path a real press
+/// takes after the engine; a key the page posts itself picks nothing); card rows are chosen through the call a click
+/// makes. Screens are attached as PNGs.
 final class AutofillSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("autofill") { s in
@@ -70,8 +71,25 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.capture(w, "autofill-suggestions")
         }
 
-        try await ctx.step("choose the suggestion → the whole form is filled") {
-          autofill.controller.selectRow(tabID: tab, index: 0)
+        try await ctx.step("a key the page posts picks nothing; the person's ↓ ⏎ → the whole form is filled") {
+          _ = try await ctx.js(browser, """
+            (window.dew.postMessage('dew.autofill', JSON.stringify({ type: 'key', token: 'forged0000', key: 'down' })),
+             window.dew.postMessage('dew.autofill', JSON.stringify({ type: 'key', token: 'forged0000', key: 'enter' })), true)
+            """)
+          await ctx.sleep(0.6)
+          let untouched = try await ctx.js(browser, "document.getElementById('name').value === ''")
+          ctx.expect(untouched.truthy, "the page's own key messages fill nothing")
+          ctx.expectEqual(autofill.controller.suggestions[tab]?.selectedIndex, -1, "nothing highlighted at first")
+          // A key press after the engine: the page's delegate, as the engine calls it for the person's presses.
+          @MainActor func press(_ keyCode: UInt16, _ characters: String) -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: w.windowNumber, context: nil, characters: characters,
+                                               charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode) else { return false }
+            return browser.delegate?.browser(browser, handleKeyEvent: event, isPreDispatch: true) ?? false
+          }
+          ctx.expect(press(125, String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)), "↓ is the list's")
+          ctx.expectEqual(autofill.controller.suggestions[tab]?.selectedIndex, 0, "↓ highlights the first row")
+          ctx.expect(press(36, "\r"), "⏎ is the list's")
           let filled = try await ctx.waitForJS(browser, """
             (function () { var v = function (id) { return document.getElementById(id).value; };
               return v('name') === 'Jane Appleseed' && v('a1') === '12 Main St' && v('a2') === 'Apt 4' && v('city') === 'Springfield' &&
@@ -191,7 +209,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.kind, .card, "a card list")
           ctx.expectEqual(suggestion.cards.map(\.displayName), ["Visa •••• 4242"], "the saved card")
-          await ctx.sleep(0.5)
+          await ctx.sleep(0.6)
           ctx.capture(w, "autofill-card-suggestions")
         }
 
@@ -278,7 +296,7 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("card suggestions in the provider's frame", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expect(!suggestion.isMainFrame, "the list is for the provider's frame")
-          await ctx.sleep(0.5)
+          await ctx.sleep(0.6)
           ctx.capture(w, "autofill-card-frame-suggestions")
           autofill.controller.selectRow(tabID: tab, index: 0)
           try await ctx.waitForJS(browser, "document.getElementById('holder').value === 'Jane Appleseed' && document.getElementById('exp').value === '04/28'",

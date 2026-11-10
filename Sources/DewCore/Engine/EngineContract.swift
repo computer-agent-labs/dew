@@ -627,6 +627,12 @@ public enum ActivationReason: Sendable, Equatable {
   /// Same, optionally with transient user activation (required by e.g. requestPictureInPicture, fullscreen, clipboard).
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String?
 
+  /// Runs `script` in the page's main world of each frame whose URL `match` accepts (cross-site frames too), sent to
+  /// each such frame alone: the main frame's scripts never see what goes to another frame. Fire and forget; how many
+  /// frames it went to (0 for engines without frames).
+  @discardableResult
+  func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int
+
   func showDevTools()
   func printPage()
   func viewSource()

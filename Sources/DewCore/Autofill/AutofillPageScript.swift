@@ -1,17 +1,18 @@
 import CoreGraphics
 import Foundation
 
-/// The address- and card-form content script, a sibling of the login-form one (`PasswordsPageScript`) on the same bridge, built
-/// the same way: injected at document start in every frame, no DOM added, every message carries the frame's random
-/// `token`, and the app answers through `dispatchScript` (evaluated in the main frame), which the top frame handles for
-/// its own token or relays with `postMessage(payload, exactOrigin)` to the frame tree. Posts
-/// `window.dew.postMessage("dew.autofill", json)`:
+/// The address- and card-form content script, a sibling of the login-form one (`PasswordsPageScript`) on the same bridge:
+/// injected at document start in every frame, no DOM added, every message carries the frame's random `token`. The app
+/// answers with `dispatchScript`, which the engine runs in the frames of the target origin alone
+/// (`BrowserHandle.runScript(_:inFramesWhere:)`, straight from the browser process): each frame takes a payload for its
+/// own origin and token only, and nothing is relayed through another frame (a card number for a payment provider's frame
+/// never passes through the shop's page). The list's keys (↑ ↓ ⏎ ⎋) are the app's, from the person's own key presses:
+/// page script can't choose a row. Posts `window.dew.postMessage("dew.autofill", json)`:
 ///
 /// | type | when | fields |
 /// |---|---|---|
-/// | `focus` | an address or contact field of an address form, or a card field of a card form, is focused / emptied / the page scrolled | `kind`, `field`, `rect` (CSS px, frame viewport), `dpr`, `empty` |
+/// | `focus` | an address or contact field of an address form, or a card field of a card form, is focused / emptied / the page scrolled | `kind`, `field`, `types` (the field types of its form section), `rect` (CSS px, frame viewport), `dpr`, `empty` |
 /// | `hide` / `blur` | the field got text / lost focus | |
-/// | `key` | ↑ ↓ ⏎ ⎋ in the field while the suggestions show | `key` |
 /// | `cardFrame` | the frame's card fields changed (it has some, or no longer has any): one card fill can reach several frames | `types` |
 /// | `submit` | a form with an address or a card was submitted (submit, or a click on its button) | `kind`, `address` or `card` (number, name, expiry: never the security code) |
 /// | `offset` | (top frame) position of a sub-frame's field in the page | `x`, `y` |
@@ -31,7 +32,7 @@ public enum AutofillPageScript {
     UserScript(name: scriptName, source: source, injectionTime: .documentStart, allFrames: true)
   }
 
-  /// JS evaluated in the main frame to deliver `payload` to the frame `targetOrigin` / `token`.
+  /// JS the engine runs in the frames of `payload.targetOrigin` (only those) for the frame with `token`.
   public static func dispatchScript(_ payload: DispatchPayload) -> String {
     let json = (try? String(data: JSONEncoder().encode(payload), encoding: .utf8)) ?? "{}"
     return "window.__dewAutofill && window.__dewAutofill.dispatch(\(json));"
@@ -48,14 +49,13 @@ public enum AutofillPageScript {
     /// Fills only: per field type, the values to try (`AutofillValues`).
     public var values: [String: [String]]?
     public var showing: Bool?
-    public var highlighted: Bool?
 
     public static func fill(origin: String, pageOrigin: String, token: String, kind: AutofillKind, values: [String: [String]]) -> Self {
       Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, kind: kind, values: values)
     }
 
-    public static func list(origin: String, token: String, showing: Bool, highlighted: Bool) -> Self {
-      Self(action: .list, targetOrigin: origin, token: token, showing: showing, highlighted: highlighted)
+    public static func list(origin: String, token: String, showing: Bool) -> Self {
+      Self(action: .list, targetOrigin: origin, token: token, showing: showing)
     }
   }
 
@@ -93,13 +93,22 @@ public enum AutofillPageScript {
     return Array.prototype.map.call(bytes, function (b) { return (b % 36).toString(36); }).join('');
   })();
   var isTop = window.top === window;
+  // This frame's origin as the app knows it (its URL's), taken before any page script runs; a frame without one
+  // (about:srcdoc) has its document's.
+  var ORIGIN = location.origin !== 'null' ? location.origin : String(window.origin);
+  var ancestors = location.ancestorOrigins;
+  // The top document's origin, as this frame sees it now (a fill is refused once it has changed).
+  function topOrigin() {
+    if (isTop) return location.origin;
+    return ancestors && ancestors.length ? ancestors[ancestors.length - 1] : null;
+  }
   var setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   var setTextarea = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
   var setSelectIndex = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex').set;
   var slice = Array.prototype.slice;
   // Which kind of saved entry a detector group takes.
   var KIND_OF_GROUP = { contact: 'address', address: 'address', card: 'card' };
-  var current = null, listShowing = false, highlighted = false, lastPosted = null;
+  var current = null, listShowing = false, lastPosted = null;
 
   function visible(el) {
     return !!el && el.isConnected !== false && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
@@ -152,8 +161,14 @@ public enum AutofillPageScript {
     var r = el.getBoundingClientRect();
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   }
+  // The field types of the focused field's form section: a fill is sent the values those take, no others.
+  function sectionTypes(el, kind) {
+    var info = analyze(el), t = kind === 'card' ? info.sections.card : info.sections[info.sectionOf(el)];
+    return Object.keys(t || {}).filter(function (k) { return k !== 'cc-csc'; }).slice(0, 40);
+  }
   function postFocus(c) {
-    post({ type: 'focus', token: token, kind: c.kind, field: c.type, rect: rectOf(c.el), dpr: window.devicePixelRatio || 1, empty: isEmpty(c.el) });
+    post({ type: 'focus', token: token, kind: c.kind, field: c.type, types: sectionTypes(c.el, c.kind), rect: rectOf(c.el),
+           dpr: window.devicePixelRatio || 1, empty: isEmpty(c.el) });
     if (!isTop) { try { window.parent.postMessage({ __dewAfOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
   }
   function watch(el) {
@@ -164,15 +179,6 @@ public enum AutofillPageScript {
       if (el.value === '') postFocus(current); else post({ type: 'hide', token: token });
     });
     el.addEventListener('focusout', function () { post({ type: 'blur', token: token }); });
-    el.addEventListener('keydown', function (e) {
-      // The user's own keys only: page script must not drive the list (a synthetic Enter would ask for a fill).
-      if (!e.isTrusted) return;
-      var key = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'escape' }[e.key];
-      if (key && listShowing && (key !== 'enter' || highlighted)) {
-        e.preventDefault(); e.stopPropagation();
-        post({ type: 'key', token: token, key: key });
-      }
-    }, true);
   }
   function onFocus(el, later) {
     if (!el || el.nodeType !== 1 || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
@@ -364,7 +370,7 @@ public enum AutofillPageScript {
         if (el.tagName === 'SELECT') setSelect(el, candidates); else setText(el, pickText(el, type, candidates, values, info.formatOf(el)));
       });
     });
-    listShowing = false; highlighted = false;
+    listShowing = false;
     // The security code is the person's to type: it gets the focus (in the frame they were typing in).
     if (focusedHere && kind === 'card') {
       var csc = D.formFields(focused).filter(function (f) { return f.type === 'cc-csc' && usable(f.element) && f.element.value === ''; })[0];
@@ -372,21 +378,8 @@ public enum AutofillPageScript {
     }
   }
   function handle(p) {
-    if (!p || p.token !== token) return;
     if (p.action === 'fill') fill(p.kind, p.values);
-    else if (p.action === 'list') { listShowing = !!p.showing; highlighted = !!p.highlighted; }
-  }
-  function relay(p) {
-    var count = 0;
-    (function walk(w, depth) {
-      if (depth > 6) return;
-      for (var i = 0; i < w.length && count < 64; i++) {
-        var f = w[i];
-        count++;
-        try { f.postMessage({ __dewAfDispatch: p }, p.targetOrigin); } catch (e) {}
-        try { walk(f, depth + 1); } catch (e) {}
-      }
-    })(window, 0);
+    else if (p.action === 'list') listShowing = !!p.showing;
   }
 
   // Which card fields this frame has, when that changes (after load, and as the page adds fields).
@@ -438,11 +431,6 @@ public enum AutofillPageScript {
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || typeof d !== 'object') return;
-    if (d.__dewAfDispatch && !isTop && e.source === window.top) {
-      var q = d.__dewAfDispatch;
-      if (q.action !== 'fill' || q.pageOrigin === e.origin) handle(q);
-      return;
-    }
     var o = d.__dewAfOffset;
     if (!o || typeof o.token !== 'string' || !/^[a-z0-9]{8,32}$/.test(o.token) || !isFinite(o.x) || !isFinite(o.y)) return;
     var frames = document.querySelectorAll('iframe,frame');
@@ -458,10 +446,11 @@ public enum AutofillPageScript {
 
   Object.defineProperty(window, '__dewAutofill', {
     value: Object.freeze({
+      // Run by the engine in this frame alone; this frame's own origin and token only, never passed on.
       dispatch: function (p) {
-        if (!isTop || !p || typeof p.targetOrigin !== 'string') return;
-        if (p.action === 'fill' && p.pageOrigin !== location.origin) return;
-        if (p.targetOrigin === location.origin && p.token === token) handle(p); else relay(p);
+        if (!p || p.token !== token || p.targetOrigin !== ORIGIN) return;
+        if (p.action === 'fill' && (typeof p.pageOrigin !== 'string' || p.pageOrigin !== topOrigin())) return;
+        handle(p);
       }
     }),
     writable: false, enumerable: false, configurable: false
@@ -479,12 +468,10 @@ public enum AutofillKind: String, Codable, Sendable {
 /// A validated message from the address script. Bodies come from page main worlds and are untrusted: unknown types,
 /// malformed tokens, oversized strings and non-finite numbers are rejected.
 public enum AutofillPageMessage: Equatable, Sendable {
-  public enum Key: String, Sendable { case up, down, enter, escape }
-
-  case focus(token: String, kind: AutofillKind, field: String, rect: CGRect, devicePixelRatio: Double, empty: Bool)
+  /// `types`: the field types of the focused field's form section (what a fill there is sent values for).
+  case focus(token: String, kind: AutofillKind, field: String, types: [String], rect: CGRect, devicePixelRatio: Double, empty: Bool)
   case hide(token: String)
   case blur(token: String)
-  case key(token: String, key: Key)
   case submitAddress(token: String, address: SavedAddress)
   /// A card the page submitted: its number and name, and the card as lists show it (no security code, ever).
   case submitCard(token: String, card: SavedCard, secret: CardSecret)
@@ -494,7 +481,7 @@ public enum AutofillPageMessage: Equatable, Sendable {
 
   public var token: String {
     switch self {
-    case .focus(let t, _, _, _, _, _), .hide(let t), .blur(let t), .key(let t, _), .submitAddress(let t, _), .submitCard(let t, _, _),
+    case .focus(let t, _, _, _, _, _, _), .hide(let t), .blur(let t), .submitAddress(let t, _), .submitCard(let t, _, _),
          .cardFrame(let t, _), .offset(let t, _, _):
       return t
     }
@@ -519,8 +506,12 @@ public enum AutofillPageMessage: Equatable, Sendable {
             let width = (rect["width"] as? NSNumber)?.doubleValue, let height = (rect["height"] as? NSNumber)?.doubleValue,
             [x, y, width, height].allSatisfy({ $0.isFinite && abs($0) <= 100_000 }), width >= 0, height >= 0,
             let dpr = number("dpr", in: 0.25...16) else { return nil }
-      return .focus(token: token, kind: kind, field: field, rect: CGRect(x: x, y: y, width: width, height: height), devicePixelRatio: dpr,
-                    empty: object["empty"] as? Bool ?? true)
+      // The section's field types, of the focused field's kind; the focused field's own type at least.
+      let listed = (object["types"] as? [String] ?? []).prefix(40).filter { FieldType(rawValue: $0).flatMap(AutofillPageScript.kind(of:)) == kind }
+      var types: [String] = []
+      for t in [field] + listed where !types.contains(t) { types.append(t) }
+      return .focus(token: token, kind: kind, field: field, types: types, rect: CGRect(x: x, y: y, width: width, height: height),
+                    devicePixelRatio: dpr, empty: object["empty"] as? Bool ?? true)
     case "cardFrame":
       // Card field types (the detector's), the security code aside.
       guard let types = object["types"] as? [String], types.count <= 16,
@@ -530,9 +521,6 @@ public enum AutofillPageMessage: Equatable, Sendable {
       return .hide(token: token)
     case "blur":
       return .blur(token: token)
-    case "key":
-      guard let key = (object["key"] as? String).flatMap(Key.init(rawValue:)) else { return nil }
-      return .key(token: token, key: key)
     case "submit" where object["kind"] as? String == AutofillKind.card.rawValue:
       guard let fields = object["card"] as? [String: Any], let number = fields["number"] as? String, number.count <= 19,
             CardNumber.isValid(number) else { return nil }

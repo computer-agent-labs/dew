@@ -67,9 +67,11 @@ final class AutofillValuesTests: XCTestCase {
 
 final class AutofillPageMessageTests: XCTestCase {
   func testDecodesAndRejects() {
-    let focus = AutofillPageMessage.decode(#"{"type":"focus","token":"abcdefgh12","kind":"address","field":"postal-code","rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2,"empty":true}"#)
-    XCTAssertEqual(focus, .focus(token: "abcdefgh12", kind: .address, field: "postal-code", rect: CGRect(x: 1, y: 2, width: 3, height: 4),
-                                 devicePixelRatio: 2, empty: true))
+    let focus = AutofillPageMessage.decode(#"{"type":"focus","token":"abcdefgh12","kind":"address","field":"postal-code","types":["address-level2","cc-number","nonsense","postal-code"],"rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2,"empty":true}"#)
+    XCTAssertEqual(focus, .focus(token: "abcdefgh12", kind: .address, field: "postal-code", types: ["postal-code", "address-level2"],
+                                 rect: CGRect(x: 1, y: 2, width: 3, height: 4), devicePixelRatio: 2, empty: true),
+                   "the section's types of the field's kind, the field's own first")
+    XCTAssertNil(AutofillPageMessage.decode(#"{"type":"key","token":"abcdefgh12","key":"enter"}"#), "keys are the app's, not the page's")
     XCTAssertNil(AutofillPageMessage.decode(#"{"type":"focus","token":"abcdefgh12","kind":"address","field":"cc-number","rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2}"#),
                  "only address field types")
     XCTAssertNil(AutofillPageMessage.decode(#"{"type":"hide","token":"BAD"}"#))
@@ -155,6 +157,7 @@ final class AutofillControllerTests: XCTestCase {
   private let tab = UUID()
   private let token = "tok0123456789"
   private var scripts: [String] = []
+  private var origins: [String] = []
   private var actions: [AutofillController.RowAction] = []
   private var pending: [AutofillController.PendingSave] = []
   private var pageURL = URL(string: "https://shop.example.com/checkout")!
@@ -164,11 +167,12 @@ final class AutofillControllerTests: XCTestCase {
 
   private func makeController(_ seed: [SavedAddress]? = nil, store: (any AutofillStore)? = nil) -> AutofillController {
     let controller = AutofillController(store: store ?? InMemoryAutofillStore(addresses: seed ?? [home, office]))
-    controller.runScript = { [unowned self] _, script in scripts.append(script) }
+    controller.deliver = { [unowned self] _, origin, script in scripts.append(script); origins.append(origin) }
     controller.mainFrameURL = { [unowned self] _ in pageURL }
     controller.onRowAction = { [unowned self] _, action in actions.append(action) }
     controller.onPendingSave = { [unowned self] _, save in pending.append(save) }
     controller.blurDelay = .milliseconds(10)
+    controller.acceptDelay = 0
     return controller
   }
 
@@ -176,8 +180,10 @@ final class AutofillControllerTests: XCTestCase {
     controller.handle(name: AutofillPageScript.messageName, body: json, origin: URL(string: origin), isMainFrame: main, tabID: tab)
   }
 
-  private func focus(_ controller: AutofillController, field: String = "name", origin: String = "https://shop.example.com", empty: Bool = true) {
-    send(controller, #"{"type":"focus","token":"\#(token)","kind":"address","field":"\#(field)","rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":\#(empty)}"#,
+  private func focus(_ controller: AutofillController, field: String = "name", types: [String] = [], origin: String = "https://shop.example.com",
+                     empty: Bool = true, token: String? = nil) {
+    let list = types.map { "\"\($0)\"" }.joined(separator: ",")
+    send(controller, #"{"type":"focus","token":"\#(token ?? self.token)","kind":"address","field":"\#(field)","types":[\#(list)],"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":\#(empty)}"#,
          origin: origin)
   }
 
@@ -198,8 +204,12 @@ final class AutofillControllerTests: XCTestCase {
     XCTAssertEqual(AutofillController.value(of: home, for: "family-name"), "Appleseed")
     XCTAssertEqual(AutofillController.value(of: home, for: "given-name"), "Jane")
 
-    send(controller, #"{"type":"key","token":"\#(token)","key":"down"}"#)
-    send(controller, #"{"type":"key","token":"\#(token)","key":"enter"}"#)
+    XCTAssertEqual(suggestion.selectedIndex, -1, "nothing highlighted: ⏎ alone takes no row")
+    XCTAssertFalse(controller.handleKey(tabID: tab, key: .enter), "the page's own Enter")
+    XCTAssertTrue(actions.isEmpty)
+    XCTAssertTrue(controller.handleKey(tabID: tab, key: .down))
+    XCTAssertTrue(controller.handleKey(tabID: tab, key: .down))
+    XCTAssertTrue(controller.handleKey(tabID: tab, key: .enter))
     XCTAssertEqual(actions, [.fill(office)])
     XCTAssertEqual(controller.suggestions[tab]?.visible, false)
     focus(controller, field: "address-line1")
@@ -229,13 +239,16 @@ final class AutofillControllerTests: XCTestCase {
   func testFillTargetsTheReportingFrame() throws {
     let controller = makeController()
     XCTAssertThrowsError(try controller.fill(tabID: tab, address: home)) { XCTAssertEqual($0 as? AutofillController.FillError, .noField) }
-    focus(controller, field: "postal-code")
+    focus(controller, field: "postal-code", types: ["postal-code", "address-level2", "given-name"])
     try controller.fill(tabID: tab, address: home)
     let script = try XCTUnwrap(scripts.last)
+    XCTAssertEqual(origins.last, "https://shop.example.com", "sent to the reporting frame's origin alone")
     XCTAssertTrue(script.contains(#""action":"fill""#))
     XCTAssertTrue(script.contains(#""token":"\#(token)""#))
     XCTAssertTrue(script.contains(#""pageOrigin":"https:\/\/shop.example.com""#))
     XCTAssertTrue(script.contains(#""postal-code":["62704"]"#))
+    XCTAssertTrue(script.contains(#""name":["Jane Appleseed"]"#), "a given-name field takes its part of the name")
+    XCTAssertFalse(script.contains("jane@example.com") || script.contains("12 Main St"), "no values for fields the form doesn't have")
     pageURL = URL(string: "https://evil.test/")!
     XCTAssertThrowsError(try controller.fill(tabID: tab, address: home)) { XCTAssertEqual($0 as? AutofillController.FillError, .notSameSite) }
   }
@@ -269,6 +282,32 @@ final class AutofillControllerTests: XCTestCase {
     controller.tabDidClose(tab)
     submit(controller, #""name":"Bob","street":"5 Elm St","city":"Shelbyville""#)
     XCTAssertEqual(pending.count, count + 1)
+  }
+
+  /// A page can post any message through `window.dew.postMessage`. A made-up focus and a made-up key fill nothing:
+  /// keys come only from the app (the person's own presses), and a row isn't taken in the list's first half second.
+  func testPageMessagesCantPickARow() throws {
+    let controller = makeController()
+    controller.acceptDelay = 0.5
+    var clock = Date(timeIntervalSince1970: 1000)
+    controller.now = { clock }
+    controller.onRowAction = { [unowned controller] tab, action in if case .fill(let a) = action { try? controller.fill(tabID: tab, address: a) } }
+    pageURL = URL(string: "http://evil.example/")!
+    for body in [#"{"type":"focus","token":"forged0000","kind":"address","field":"postal-code","types":["postal-code"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true}"#,
+                 #"{"type":"key","token":"forged0000","key":"down"}"#, #"{"type":"key","token":"forged0000","key":"enter"}"#] {
+      send(controller, body, origin: "http://evil.example")
+    }
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "the list shows (the page focused a field)")
+    XCTAssertFalse(scripts.contains { $0.contains(#""action":"fill""#) }, "but nothing picked a row")
+    // The person's keys: a row isn't taken in its first half second, then is.
+    controller.handleKey(tabID: tab, key: .down)
+    controller.handleKey(tabID: tab, key: .enter)
+    XCTAssertFalse(scripts.contains { $0.contains(#""action":"fill""#) }, "too early")
+    clock += 0.6
+    controller.handleKey(tabID: tab, key: .enter)
+    let fill = try XCTUnwrap(scripts.last { $0.contains(#""action":"fill""#) })
+    XCTAssertTrue(fill.contains("62704"))
+    XCTAssertFalse(fill.contains("jane@example.com"), "only the types the form reported")
   }
 
   func testNoPromptWhileTheStoreCantSave() {

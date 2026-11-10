@@ -93,7 +93,8 @@ final class CardAutofillControllerTests: XCTestCase {
   private func makeController() -> AutofillController {
     let store = InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))])
     let controller = AutofillController(store: store)
-    controller.runScript = { [unowned self] _, script in scripts.append(script) }
+    controller.deliver = { [unowned self] _, _, script in scripts.append(script) }
+    controller.acceptDelay = 0
     controller.mainFrameURL = { _ in URL(string: "https://shop.example.com/pay") }
     controller.onRowAction = { [unowned self] _, action in actions.append(action) }
     controller.onPendingCardSave = { [unowned self] _, save in pending.append(save) }
@@ -110,21 +111,22 @@ final class CardAutofillControllerTests: XCTestCase {
 
   func testSuggestionsAndFill() throws {
     let controller = makeController()
-    send(controller, #"{"type":"focus","token":"\#(token)","kind":"card","field":"cc-number","rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true}"#)
+    send(controller, #"{"type":"focus","token":"\#(token)","kind":"card","field":"cc-number","types":["cc-number","cc-exp","cc-name"],"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true}"#)
     let suggestion = try XCTUnwrap(controller.suggestions[tab])
     XCTAssertEqual(suggestion.cards.map(\.displayName), ["Visa •••• 4242"])
     XCTAssertEqual(suggestion.addresses, [])
     XCTAssertEqual(suggestion.rowCount, 2, "cards + Manage cards…")
     XCTAssertFalse(scripts.joined().contains("4242424242424242"), "no number until a fill")
     controller.selectRow(tabID: tab, index: 0)
-    XCTAssertEqual(actions, [.fillCard(visa)], "the app authenticates before the fill")
-    try controller.fill(tabID: tab, card: visa)
+    let target = AutofillController.FillTarget(token: token, frameOrigin: "https://shop.example.com")
+    XCTAssertEqual(actions, [.fillCard(visa, target)], "the app authenticates before the fill, the card field fixed")
+    try controller.fill(tabID: tab, card: visa, target: target)
     let script = try XCTUnwrap(scripts.last)
     XCTAssertTrue(script.contains(#""kind":"card""#))
     XCTAssertTrue(script.contains(#""cc-number":["4242424242424242"]"#))
     XCTAssertTrue(script.contains(#""cc-exp":["04\/28","04\/2028"]"#))
     XCTAssertFalse(script.contains("cc-csc"))
-    XCTAssertThrowsError(try controller.fill(tabID: UUID(), card: visa))
+    XCTAssertThrowsError(try controller.fill(tabID: UUID(), card: visa, target: target))
   }
 
   func testCardPrompts() throws {
@@ -159,14 +161,16 @@ final class CardCrossFrameFillTests: XCTestCase {
   private let tab = UUID()
   private let shop = "https://shop.example.com", pay = "https://js.payments.test", ads = "https://ads.tracker.test"
   private var scripts: [String] = []
+  private var origins: [String] = []
   private let visa = SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028)
   private var pageURL = URL(string: "https://shop.example.com/pay")!
 
   private func makeController() -> AutofillController {
     let store = InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))])
     let controller = AutofillController(store: store)
-    controller.runScript = { [unowned self] _, script in scripts.append(script) }
+    controller.deliver = { [unowned self] _, origin, script in scripts.append(script); origins.append(origin) }
     controller.mainFrameURL = { [unowned self] _ in pageURL }
+    controller.acceptDelay = 0
     return controller
   }
 
@@ -180,9 +184,15 @@ final class CardCrossFrameFillTests: XCTestCase {
     send(c, #"{"type":"cardFrame","token":"adstoken001","types":["cc-number"]}"#, origin: ads, main: false)
   }
 
-  private func focus(_ c: AutofillController, token: String, field: String, origin: String, main: Bool) {
-    send(c, #"{"type":"focus","token":"\#(token)","kind":"card","field":"\#(field)","rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2,"empty":true}"#,
+  private func focus(_ c: AutofillController, token: String, field: String, types: [String] = [], origin: String, main: Bool) {
+    let list = types.map { "\"\($0)\"" }.joined(separator: ",")
+    send(c, #"{"type":"focus","token":"\#(token)","kind":"card","field":"\#(field)","types":[\#(list)],"rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2,"empty":true}"#,
          origin: origin, main: main)
+  }
+
+  /// The person picks the card in the list: the card field it fills from, fixed then.
+  private func pick(_ c: AutofillController) throws -> AutofillController.FillTarget {
+    try XCTUnwrap(c.cardFillTarget(tabID: tab))
   }
 
   /// The values sent to each frame, by token.
@@ -215,9 +225,9 @@ final class CardCrossFrameFillTests: XCTestCase {
     let c = makeController()
     frames(c)
     XCTAssertEqual(c.cardFrames[tab]?.count, 3)
-    focus(c, token: "paytoken001", field: "cc-number", origin: pay, main: false)
+    focus(c, token: "paytoken001", field: "cc-number", types: ["cc-number", "cc-exp"], origin: pay, main: false)
     XCTAssertEqual(c.suggestions[tab]?.cards.count, 1, "cards are offered in the payment provider's frame")
-    try c.fill(tabID: tab, card: visa)
+    try c.fill(tabID: tab, card: visa, target: try pick(c))
     let sent = try fills()
     XCTAssertEqual(sent["paytoken001"]?["cc-number"], ["4242424242424242"], "the triggering frame gets the number")
     XCTAssertNil(sent["shoptoken01"]?["cc-number"], "never the number into another origin")
@@ -227,13 +237,17 @@ final class CardCrossFrameFillTests: XCTestCase {
     XCTAssertTrue(scripts.filter { $0.contains(#""action":"fill""#) }.allSatisfy { !$0.contains("cc-csc") })
     XCTAssertTrue(scripts.contains { $0.contains(#""targetOrigin":"https:\/\/js.payments.test""#) && $0.contains(#""token":"paytoken001""#) },
                   "each frame by its exact origin and token")
+    // Each payload goes to its own origin's frames: the number's never to the shop's.
+    for (script, origin) in zip(scripts, origins) where script.contains("4242424242424242") {
+      XCTAssertEqual(origin, pay, "the number runs only in the payment provider's frames")
+    }
   }
 
   func testFillStartedInThePageKeepsTheNumberOutOfOtherFrames() throws {
     let c = makeController()
     frames(c)
-    focus(c, token: "shoptoken01", field: "cc-name", origin: shop, main: true)
-    try c.fill(tabID: tab, card: visa)
+    focus(c, token: "shoptoken01", field: "cc-name", types: ["cc-name", "cc-number", "cc-exp"], origin: shop, main: true)
+    try c.fill(tabID: tab, card: visa, target: try pick(c))
     let sent = try fills()
     XCTAssertEqual(sent["shoptoken01"]?["cc-number"], ["4242424242424242"], "the page's own frame: everything")
     XCTAssertNil(sent["paytoken001"], "a cross-origin frame doesn't have the autofill policy: nothing")
@@ -251,12 +265,43 @@ final class CardCrossFrameFillTests: XCTestCase {
     XCTAssertNil(c.suggestions[tab]?.visible == true ? c.suggestions[tab] : nil, "nor in an http frame")
     focus(c, token: "paytoken001", field: "cc-number", origin: pay, main: false)
     send(c, #"{"type":"cardFrame","token":"httptoken01","types":["cc-name"]}"#, origin: "http://shop.example.com", main: false)
-    try c.fill(tabID: tab, card: visa)
+    try c.fill(tabID: tab, card: visa, target: try pick(c))
     XCTAssertNil(try fills()["httptoken01"], "an http frame is never filled")
     c.treatsLoopbackAsSecure = true
     XCTAssertTrue(c.isSecure(URL(string: "http://127.0.0.1:5000/")))
     XCTAssertFalse(c.isSecure(URL(string: "http://example.com/")))
     c.tabDidNavigate(tab)
     XCTAssertNil(c.cardFrames[tab], "a new document forgets the frames")
+  }
+}
+
+/// A card fill starts from the card field the person picked the card in, fixed before Touch ID: a frame that posts a
+/// focus while the Touch ID sheet is up gets nothing.
+@MainActor
+final class CardFillTargetTests: XCTestCase {
+  private let tab = UUID()
+  private let visa = SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028)
+
+  func testAFocusDuringTouchIDDoesntMoveTheFill() throws {
+    let c = AutofillController(store: InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242"))]))
+    c.acceptDelay = 0
+    var scripts: [String] = [], actions: [AutofillController.RowAction] = []
+    c.deliver = { _, _, s in scripts.append(s) }
+    c.onRowAction = { _, a in actions.append(a) }
+    c.mainFrameURL = { _ in URL(string: "https://shop.example.com/") }
+    func focus(_ token: String, _ origin: String) {
+      c.handle(name: AutofillPageScript.messageName,
+               body: #"{"type":"focus","token":"\#(token)","kind":"card","field":"cc-number","types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true}"#,
+               origin: URL(string: origin), isMainFrame: false, tabID: tab)
+    }
+    focus("paytoken001", "https://js.payments.test")
+    c.selectRow(tabID: tab, index: 0)          // the person picks the card; Touch ID asks
+    guard case let .fillCard(card, target)? = actions.last else { return XCTFail("a card fill") }
+    XCTAssertEqual(target, .init(token: "paytoken001", frameOrigin: "https://js.payments.test"))
+    focus("adstoken001", "https://ads.tracker.test") // meanwhile another https frame posts a focus
+    XCTAssertThrowsError(try c.fill(tabID: tab, card: card, target: target)) {
+      XCTAssertEqual($0 as? AutofillController.FillError, .noField)
+    }
+    XCTAssertFalse(scripts.contains { $0.contains("4242424242424242") }, "the number went nowhere")
   }
 }

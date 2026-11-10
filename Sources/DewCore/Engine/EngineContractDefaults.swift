@@ -103,6 +103,8 @@ public extension BrowserHandle {
     return BrowserAddresses(url: state.url, document: state.documentURL, pending: state.pendingNavigationURL)
   }
   func rendererProcessIDs() async -> [Int32] { [] }
+  @discardableResult
+  func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int { 0 }
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String { throw DevToolsUnavailable() }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
   func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }

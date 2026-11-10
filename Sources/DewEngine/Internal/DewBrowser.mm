@@ -2719,6 +2719,29 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
                    }];
 }
 
+- (NSInteger)executeJavaScript:(NSString*)script inFramesMatching:(BOOL (^)(NSURL*))match {
+  if (!_cefBrowser || _discarded || !match) {
+    return 0;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  NSInteger sent = 0;
+  const CefString code = ToStd(script ?: @"");
+  for (const auto& fid : ids) {
+    CefRefPtr<CefFrame> f = _cefBrowser->GetFrameByIdentifier(fid);
+    if (!f || !f->IsValid()) {
+      continue;
+    }
+    NSURL* url = ToURL(f->GetURL());
+    if (!url || !match(url)) {
+      continue;
+    }
+    f->ExecuteJavaScript(code, "", 0);
+    ++sent;
+  }
+  return sent;
+}
+
 - (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>*))completion {
   std::vector<CefString> ids;
   if (_cefBrowser && !_discarded) {
