@@ -63,6 +63,10 @@ final class DewApplication: DewEngineApplication {
       if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
         (event.window as? MainWindow)?.noteFocusInput()
       }
+      // A click or a window drag meets the drag regions of what's on screen now (`MainWindow.releaseDragRegionHold`).
+      if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
+        (event.window as? MainWindow)?.releaseDragRegionHold()
+      }
       if ShellPerfCounters.enabled {
         ShellPerfCounters.events[event.type.rawValue, default: 0] += 1
         if event.type == .cursorUpdate {

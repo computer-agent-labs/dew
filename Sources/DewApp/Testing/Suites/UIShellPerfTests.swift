@@ -792,6 +792,13 @@ enum ShellPerf {
       ctx.log(String(format: "profile %@: %.0f ms a toggle waiting for a drawn layer's surface", action.name, waitPerToggle))
       ctx.expect(waitPerToggle <= 20, "\(action.name): no drawn layer waits for a surface on every frame (≤ 20 ms a toggle)",
                  String(format: "%.0f ms", waitPerToggle))
+      // And for commits fenced with WindowServer: the drag regions rebuilt, or a child window moved, on
+      // every frame of a slide (`MainWindow.installDragRegionHold`, `DewBrowser.setGhostMovesHeld`).
+      let fencePerToggle = Double(sampler.samples(withFrameNamed: "_CASCreateFencePort")) / 8
+      ctx.metric("profile.\(action.name).fence_wait_ms", fencePerToggle)
+      ctx.log(String(format: "profile %@: %.0f ms a toggle in fenced commits", action.name, fencePerToggle))
+      ctx.expect(fencePerToggle <= 15, "\(action.name): frames don't wait on WindowServer fences (≤ 15 ms a toggle)",
+                 String(format: "%.0f ms", fencePerToggle))
       await rig.home()
     }
   }

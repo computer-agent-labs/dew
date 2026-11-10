@@ -36,6 +36,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   ///   (`frameKey`), else the main screen.
   init(app: AppState, frame: NSRect? = nil) {
     self.app = app
+    MainWindow.installDragRegionHold()
     let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -369,6 +370,8 @@ final class MainWindow: NSWindow {
       shellMotionStarted = now
       shellMotionUntil = until
       scheduleShellMotionCheck(in: seconds)
+      // A new motion holds the drag regions again, also one that extends a motion a click released them in.
+      dragRegionHoldReleased = false
       if starting { shellMotionChanged?(true) }
     }
     guard until > motionHoldUntil else { return }
@@ -422,7 +425,56 @@ final class MainWindow: NSWindow {
     shellMotionTimer?.invalidate()
     shellMotionTimer = nil
     shellMotionUntil = 0
+    flushDragRegions()
     shellMotionChanged?(false)
+  }
+
+  // MARK: Drag regions held through a motion
+
+  /// AppKit rebuilds the window's drag regions (`-[NSWindow _resetDragMargins]`: which parts of the title-bar strip move
+  /// the window) whenever the views there change, so on every frame of a shell motion, and each rebuild left the frame's
+  /// commit waiting on WindowServer: 116 / 107 ms a side-panel toggle, 46 / 37 a split one (shell-perf).
+  /// While the shell moves they're rebuilt once, when it settles, as the cursor rects are; a mouse-down rebuilds them at
+  /// once first (`DewApplication.sendEvent`), so a click or a window drag meets the current shape. Installed for
+  /// `MainWindow` only, and only if AppKit's method is there and takes nothing; else nothing changes.
+  static func installDragRegionHold() {
+    _ = dragRegionHook
+  }
+
+  private static let dragRegionHook: Void = {
+    let selector = NSSelectorFromString("_resetDragMargins")
+    guard let method = class_getInstanceMethod(NSWindow.self, selector), method_getNumberOfArguments(method) == 2,
+          let types = method_getTypeEncoding(method), types.pointee == CChar(UInt8(ascii: "v")) else { return }
+    typealias Reset = @convention(c) (NSWindow, Selector) -> Void
+    let original = unsafeBitCast(method_getImplementation(method), to: Reset.self)
+    let block: @convention(block) (NSWindow) -> Void = { window in
+      let held = MainActor.assumeIsolated { () -> Bool in
+        guard let main = window as? MainWindow, main.holdsDragRegions else { return false }
+        main.dragRegionsStale = true
+        return true
+      }
+      if !held { original(window, selector) }
+    }
+    class_addMethod(MainWindow.self, selector, imp_implementationWithBlock(block), types)
+    resetDragRegions = { original($0, selector) }
+  }()
+
+  private static var resetDragRegions: ((NSWindow) -> Void)?
+  private var dragRegionsStale = false
+  private var dragRegionHoldReleased = false
+  private var holdsDragRegions: Bool { isShellMoving && !dragRegionHoldReleased }
+
+  /// A mouse-down: the drag regions are rebuilt now if a motion held them, and not held again until the next motion.
+  func releaseDragRegionHold() {
+    guard isShellMoving else { return }
+    dragRegionHoldReleased = true
+    flushDragRegions()
+  }
+
+  private func flushDragRegions() {
+    guard dragRegionsStale else { return }
+    dragRegionsStale = false
+    Self.resetDragRegions?(self)
   }
 
   private static let motionHoldTail: TimeInterval = 0.25
