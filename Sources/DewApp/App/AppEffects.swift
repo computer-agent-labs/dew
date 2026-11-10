@@ -342,8 +342,17 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func didActivate(_ tab: BrowserTab) { app.refreshDisplayedTabs(nextTurn: true) }
 
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {
+    SwitchCost.count("switch")
+    SwitchCost.untilEndOfTurn("switch.turn")
+    SwitchCost.measure("switch.effects") { didSwitchWorkspaceEffects(from: from, to: to) }
+  }
+
+  private func didSwitchWorkspaceEffects(from: Workspace?, to: Workspace) {
     if to.secondaryTab == nil, app.rightPanel.sideViewType == .sideWebView { app.rightPanel.showing = false }
-    if !app.layout.showLeftPanel {
+    if app.workspaceRow.isOn {
+      // The real sidebar and its row show the switch (not the switcher HUD), unless they're out already.
+      if !app.layout.showLeftPanel || app.workspaceRow.isVisible { app.workspaceRow.requestSwitchFeedback() }
+    } else if !app.layout.showLeftPanel {
       app.sidebar.flashTask?.cancel()
       app.sidebar.flashWorkspaceSwitcher = true
       app.sidebar.flashTask = Task { @MainActor [weak app] in

@@ -108,6 +108,8 @@ final class AppState {
   @ObservationIgnored private(set) var dragController: DragController!
   @ObservationIgnored private(set) var edgeReveal: EdgeRevealController!
   @ObservationIgnored private(set) var commandHold: CommandHoldMonitor!
+  /// Settings › Advanced › Experimental › "Workspace row": the row of workspaces under the title.
+  @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -177,6 +179,7 @@ final class AppState {
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
     commandHold = CommandHoldMonitor(app: self)
+    workspaceRow = WorkspaceRowController(app: self)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -231,7 +234,18 @@ final class AppState {
     displayedPrimaryTab = nil
     displayedSecondaryTab = nil
     commandHold.uninstall()
+    workspaceRow.uninstall()
     edgeReveal.uninstall()
+  }
+
+  /// "Workspace row" switched: the row closes and its drop frames go (the row is the switcher; the column's frames come
+  /// back with it).
+  func workspaceRowSettingChanged() {
+    // A hold timing now, or a drag laid out for the other sidebar, ends first.
+    commandHold.endHolds()
+    if sidebar.isDragging { dragController.finish() }
+    workspaceRow.resetAll()
+    sidebar.dropFrames = SidebarDropFrames()
   }
 
   /// The Window menu, the Dock and Mission Control name the window after its workspace (more windows tell apart).
@@ -263,6 +277,74 @@ final class AppState {
     rightPanel.showing && !rightPanel.showHover && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
   }
 
+  // MARK: Swipe chain: the panes wait
+
+  /// A quick chain of workspace swipes is under way: the sidebar
+  /// switches at each landing, but the panes keep what they had, under a cover in the landed page's own colour,
+  /// until the chain settles; then only the last workspace's pages are shown, created and focused. A single swipe never
+  /// holds (`WorkspaceRowController` holds only when a new gesture lands a swipe still settling).
+  struct PresentationHold: Equatable {
+    var generation: Int
+    /// The landed workspace's page colour (its last sampled top, its theme or background; plain on a private page).
+    var cover: RGBA?
+    /// The side the panes' colour is read from, as it was when the hold began (the panes still show that workspace).
+    var focusedSecondary: Bool
+    /// The pages of every workspace landed on meanwhile (their questions go once the chain moves on).
+    var landed: Set<UUID> = []
+  }
+
+  /// A swipe landing's own refresh requests (the switch's, its page's, the root view's a moment later) stay held;
+  /// any other request for the pages now — a command, a menu, the CLI — ends the hold first.
+  @ObservationIgnored private var swipeLandingUntil: CFTimeInterval = 0
+  func swipeLanding() { swipeLandingUntil = CACurrentMediaTime() + 0.15 }
+
+  private(set) var presentationHold: PresentationHold?
+  /// How the last hold ended: a fade (the chain settled) or at once (a click or key needs the real page now).
+  private(set) var presentationRevealFades = true
+  @ObservationIgnored private var holdGeneration = 0
+  /// Holds started (tests: a single swipe never holds).
+  @ObservationIgnored private(set) var presentationHolds = 0
+
+  func holdPresentation() {
+    guard presentationHold == nil, !isClosed, !requiresSignIn, onboarding == nil else { return }
+    holdGeneration += 1
+    presentationHolds += 1
+    displayDebounce?.cancel()
+    nextTurnRefreshPending = false
+    focusTask?.cancel()
+    presentationHold = PresentationHold(generation: holdGeneration, cover: holdCover(),
+                                        focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
+  }
+
+  /// A landing during the hold: the cover takes that workspace's colour, and the questions of the pages left (the ones
+  /// shown, and those of the workspaces passed through) go, as a shown switch would dismiss them.
+  func holdLanded() {
+    guard var hold = presentationHold, let ws = currentWorkspace else { return }
+    let here = Set([ws.primaryTab, ws.secondaryTab].compactMap { $0?.id })
+    let left = hold.landed.union([displayedPrimaryTab, displayedSecondaryTab].compactMap { $0?.id }).subtracting(here)
+    if !left.isEmpty { modals.dismissQuestions(of: left) }
+    hold.landed.formUnion(here)
+    hold.cover = holdCover()
+    if hold != presentationHold { presentationHold = hold }
+  }
+
+  /// The chain settled (`fade`), or something needs the real page now (a click, a key: no fade). The final pages are
+  /// shown once, from the model as it is now.
+  func releasePresentation(fade: Bool) {
+    guard presentationHold != nil else { return }
+    presentationRevealFades = fade
+    presentationHold = nil
+    refreshDisplayedTabs(immediately: true)
+  }
+
+  private func holdCover() -> RGBA? {
+    guard let ws = currentWorkspace, !ws.isPrivate else { return nil }
+    let tab = ws.liveState.focusedOn == .secondary ? (ws.secondaryTab ?? ws.primaryTab) : ws.primaryTab
+    guard let tab, !tab.isNewPage else { return nil }
+    let live = tab.liveState
+    return live.pageTopColor ?? live.themeColor ?? live.pageBackgroundColor
+  }
+
   // MARK: Displayed tabs (debounced) + engine visibility
 
   /// `refreshDisplayedTabs(engineAfterCommit:)` defers as asked (false: in place; perf comparison).
@@ -275,6 +357,16 @@ final class AppState {
   /// aren't shown, so they aren't loaded either.
   func refreshDisplayedTabs(immediately: Bool = false, nextTurn: Bool = false, engineAfterCommit: Bool = false) {
     noteActiveTabChange()
+    // A swipe chain holds the panes: nothing is shown, created or focused until it settles (`releasePresentation`).
+    // A request that isn't the landings' own and wants the pages now ends the hold (it shows the pages at once).
+    if presentationHold != nil, !isClosed {
+      if (immediately || nextTurn) && CACurrentMediaTime() > swipeLandingUntil {
+        releasePresentation(fade: false)
+      } else {
+        SwitchCost.count("refresh.held")
+      }
+      return
+    }
     var nextTurn = nextTurn
     if nextTurn {
       let now = ProcessInfo.processInfo.systemUptime
@@ -286,8 +378,11 @@ final class AppState {
     if !immediately, !nextTurn, nextTurnRefreshPending { return }
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
+    SwitchCost.count(immediately ? "refresh.ask.immediate" : nextTurn ? "refresh.ask.nextTurn" : "refresh.ask.debounced")
     let apply: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
+      let timing = SwitchCost.start("refresh.apply")
+      defer { timing.finish() }
       guard !self.isClosed else {
         self.services.windows.syncVisibility()
         return
@@ -298,6 +393,7 @@ final class AppState {
       let primary = self.mainPaneTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
       let left = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { $0?.id })
         .subtracting([primary, secondary].compactMap { $0?.id })
+      if self.displayedPrimaryTab !== primary || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
       if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar.
@@ -358,19 +454,22 @@ final class AppState {
   }
 
   func syncEngineVisibility() {
+    // Held by a swipe chain: an engine sync already on its way (after a commit, a fullscreen change) waits for the
+    // release, which syncs again (no page activated, notified or focused meanwhile).
+    guard presentationHold == nil else { return }
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
-    services.windows.syncVisibility()
+    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility() }
     guard !requiresSignIn, onboarding == nil, !isClosed else {
       focusTask?.cancel()
       return
     }
-    activateFocusedPage()
+    SwitchCost.measure("engine.activate") { activateFocusedPage() }
     if isActiveWindow, currentWorkspace?.id != lastWorkspaceID {
       let first = lastWorkspaceID == nil
       lastWorkspaceID = currentWorkspace?.id
-      if !first { extensions?.workspaceDidChange() }
+      if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
     }
-    updatePalette()
+    SwitchCost.measure("palette.update") { updatePalette() }
     updateMouseShield()
     focusDisplayedPage()
   }
@@ -438,7 +537,7 @@ final class AppState {
       let switched = self.focusPassTabID != tab.id
       self.focusPassTabID = tab.id
       if !switched, let responder = window.firstResponder, self.extensions?.popupBrowser(containing: responder) != nil { return }
-      self.runtime.browser(for: tab)?.focusContent()
+      SwitchCost.measure("focus.content") { self.runtime.browser(for: tab)?.focusContent() }
     }
   }
 
@@ -446,7 +545,8 @@ final class AppState {
   /// changes: the page-top colour is sampled after the page shows, so it usually arrives after the tab switch.
   var displayedPageColors: PageColors? {
     // The focused pane's page (old: `focusedOn == .secondary ? secondaryTab : primaryTab`).
-    let focusedSide = currentWorkspace?.liveState.focusedOn == .secondary ? displayedSecondaryTab : nil
+    let secondary = presentationHold?.focusedSecondary ?? (currentWorkspace?.liveState.focusedOn == .secondary)
+    let focusedSide = secondary ? displayedSecondaryTab : nil
     guard let tab = focusedSide ?? displayedPrimaryTab ?? focusedTab, !tab.isNewPage else { return nil }
     let live = tab.liveState
     return PageColors(sampledTop: live.pageTopColor, themeColor: live.themeColor, background: live.pageBackgroundColor,
@@ -497,6 +597,8 @@ final class AppState {
       // YouTube pages loaded from now on get the script (or no longer do).
       PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+    case .enableWorkspaceRow:
+      for app in allWindows { app.workspaceRowSettingChanged() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks:
@@ -610,6 +712,8 @@ struct SidebarDropFrames {
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
+  /// The "+" is pinned past the scrolling tiles (the workspace row), not one of them (the column).
+  var newWorkspaceButtonPinned = false
   var splitScreen: CGRect?
   /// The applets section (current workspace's column).
   var applets: CGRect?
@@ -622,11 +726,12 @@ struct SidebarDropFrames {
     return visible.isNull || visible.isEmpty ? nil : visible
   }
 
-  /// The part of the "+" button that is on screen: it scrolls with the tiles, and scrolled out of the column it keeps a
-  /// frame under the pinned special tiles (a page dropped on one of those created a new workspace instead).
+  /// The part of the "+" button that is on screen: in the column it scrolls with the tiles, and scrolled out of the
+  /// column it keeps a frame under the pinned special tiles (a page dropped on one of those created a new workspace
+  /// instead); in the workspace row it's pinned, always whole.
   var visibleNewWorkspaceButton: CGRect? {
     guard let frame = newWorkspaceButton else { return nil }
-    guard let viewport = workspaceListViewport else { return frame }
+    guard !newWorkspaceButtonPinned, let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
   }

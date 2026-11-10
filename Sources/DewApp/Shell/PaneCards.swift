@@ -728,6 +728,11 @@ struct PaneContent: View {
 
   var body: some View {
     page
+    .overlay {
+      // A swipe chain under way: the page waits under the landed page's colour (`AppState.presentationHold`).
+      PresentationCover(hold: app.presentationHold, fades: app.presentationRevealFades, fallback: palette.background)
+        .padding(.top, topInset)
+    }
   }
 
   @ViewBuilder
@@ -869,7 +874,8 @@ struct BrowserHostView: NSViewRepresentable {
       return
     }
     if let browser = runtime.browser(for: tab) {
-      view.show(browser.view, frame: contentFrame, containerSize: containerSize, animated: animated)
+      if browser.view.superview !== view { SwitchCost.count("pane.attach") }
+      SwitchCost.measure("pane.show") { view.show(browser.view, frame: contentFrame, containerSize: containerSize, animated: animated) }
     } else {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)
@@ -880,8 +886,8 @@ struct BrowserHostView: NSViewRepresentable {
           // A later update (or dismantle) owns the container now. Check before creating or attaching any browser.
           guard let view, coordinator.updateGeneration == generation,
                 !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow),
-                let b = runtime.ensureBrowser(for: tab) else { return }
-          view.show(b.view, frame: frame, containerSize: containerSize)
+                let b = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
+          SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize) }
         }
       }
     }
@@ -1075,5 +1081,86 @@ struct PageLinkPreview: View {
     guard let window = app.mainWindow, let content = window.contentView else { return nil }
     let location = window.mouseLocationOutsideOfEventStream
     return CGPoint(x: location.x - frame.minX, y: content.bounds.height - location.y - frame.minY)
+  }
+}
+
+
+/// The pane's cover while a swipe chain holds it: opaque, in the landed page's own colour, taking the clicks meant for
+/// the page under it; it goes with a 0.12 s Core Animation fade when the chain settles (at once for a click or a key,
+/// or with Reduce Motion). Never a picture of a page.
+struct PresentationCover: NSViewRepresentable {
+  let hold: AppState.PresentationHold?
+  let fades: Bool
+  let fallback: Color
+
+  func makeNSView(context: Context) -> PresentationCoverView { PresentationCoverView() }
+
+  func updateNSView(_ view: PresentationCoverView, context: Context) {
+    let color = hold.map { $0.cover?.nsColor ?? NSColor(fallback) }
+    view.update(color: color, fade: fades && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+  }
+}
+
+final class PresentationCoverView: NSView {
+  private var shown = false
+  /// Still taking clicks: shown, or fading (a click mid-fade must not reach a page half out of sight).
+  private var blocking = false
+  private var fadeGeneration = 0
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.opacity = 0
+    isHidden = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// Takes the clicks over the page only while it covers it.
+  override func hitTest(_ point: NSPoint) -> NSView? { blocking ? super.hitTest(point) : nil }
+
+  func update(color: NSColor?, fade: Bool) {
+    guard let layer else { return }
+    if let color {
+      effectiveAppearance.performAsCurrentDrawingAppearance { layer.backgroundColor = color.cgColor }
+      guard !shown else { return }
+      shown = true
+      blocking = true
+      fadeGeneration += 1
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.removeAllAnimations()
+      isHidden = false
+      layer.opacity = 1
+      CATransaction.commit()
+    } else {
+      guard shown else { return }
+      shown = false
+      fadeGeneration += 1
+      let generation = fadeGeneration
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      let from = layer.presentation()?.opacity ?? layer.opacity
+      layer.opacity = 0
+      if fade {
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = from
+        animation.toValue = 0
+        animation.duration = 0.12
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.setCompletionBlock { [weak self] in
+          guard let self, self.fadeGeneration == generation else { return }
+          self.blocking = false
+          self.isHidden = true
+        }
+        layer.add(animation, forKey: "reveal")
+      } else {
+        layer.removeAllAnimations()
+        blocking = false
+        isHidden = true
+      }
+      CATransaction.commit()
+    }
   }
 }

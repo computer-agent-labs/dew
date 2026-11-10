@@ -36,6 +36,10 @@ public final class Preferences {
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
+  /// Settings › Advanced › Experimental › "Workspace row" (2026-11-07): the sidebar's workspace column gives way to
+  /// a row of workspaces that drops under the workspace's title on hover or while ⌘ is held (`WorkspaceRowController`).
+  /// Off by default while it's tried out.
+  public var enableWorkspaceRow: Bool { didSet { defaults.set(enableWorkspaceRow, forKey: Keys.enableWorkspaceRow) } }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
   /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS` (default: prefer 60 FPS).
@@ -85,6 +89,7 @@ public final class Preferences {
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     downloadsFolder = Self.storedDownloadsFolder(defaults)
+    enableWorkspaceRow = defaults.object(forKey: Keys.enableWorkspaceRow) as? Bool ?? false
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
@@ -118,6 +123,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: return allowThirdPartyCookies
     case .showLinksOnHover: return showLinksOnHover
+    case .enableWorkspaceRow: return enableWorkspaceRow
     case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
     case .enableAutoHideTopbar: return enableAutoHideTopBar
     case .enableAnimations: return enableAnimations
@@ -139,6 +145,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: allowThirdPartyCookies = value
     case .showLinksOnHover: showLinksOnHover = value
+    case .enableWorkspaceRow: enableWorkspaceRow = value
     case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
     case .enableAnimations: enableAnimations = value
@@ -190,6 +197,7 @@ public final class Preferences {
     public static let reduceHints = "reduceHints"
     public static let showLinksOnHover = "showLinksOnHover"
     public static let downloadsFolder = "downloadsFolder"
+    public static let enableWorkspaceRow = "enableWorkspaceRow"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"
     /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
     public static let highRefreshRate = "highRefreshRate"

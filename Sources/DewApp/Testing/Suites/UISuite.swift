@@ -1004,6 +1004,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The floating sidebar comes out as a panel over the page (UIFloatingSidebarPanelTests.swift)
       addFloatingSidebarPanelTests(s)
 
+      // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
+      addWorkspaceRowTests(s)
+
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
 

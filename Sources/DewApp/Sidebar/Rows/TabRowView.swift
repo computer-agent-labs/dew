@@ -19,6 +19,7 @@ struct TabRowView: View {
   @Environment(AppState.self) private var app
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
+  @Environment(\.sidebarPreview) private var preview
 
   /// The row has been hovered for 0.3 s: ⋯ and the lock show.
   @State private var isLongHovered = false
@@ -50,10 +51,16 @@ struct TabRowView: View {
   private var workspace: Workspace? { tab.workspace }
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
   private var isSelectMode: Bool { workspace?.isSelectMode ?? false }
-  private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && app.splitScreenShowsSideTab) }
+  private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && sideShown) }
   /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
   /// and clicking it goes back to it.
-  private var appletOpen: Bool { app.activeApplet != nil && workspace === app.currentWorkspace }
+  private var appletOpen: Bool { !preview && app.activeApplet != nil && workspace === app.currentWorkspace }
+
+  /// A swipe's preview shows its workspace as it will look once current (no applet open, its side page shown if it
+  /// has one) without reading the window's switch state: otherwise every switch redrew all the neighbours' rows
+  /// (a trace, 2026-11-08: about a third of the main thread's work after a switch).
+  private var shownCurrentWorkspace: Workspace? { preview ? workspace : app.currentWorkspace }
+  private var sideShown: Bool { preview ? workspace?.secondaryTab != nil : app.splitScreenShowsSideTab }
   /// The page is the active one in this window's list (its own open applet: more windows).
   private var isActiveRow: Bool { tab.isActiveInTabList(appletOpen: appletOpen) }
   /// The list hands the hover to the row under the real pointer (`TabListController.reconcileHover`): a row holds no
@@ -84,8 +91,8 @@ struct TabRowView: View {
 
   /// The pill's fill and emboss (`TabRowPill`): the selected page is embossed like an applet tile (2026-10-02).
   private var pill: TabRowPill {
-    TabRowPill(tab: tab, currentWorkspace: app.currentWorkspace, appletOpen: app.activeApplet != nil,
-               sideShown: app.splitScreenShowsSideTab, hovered: hovered, isDragPlaceholder: isDragPlaceholder)
+    TabRowPill(tab: tab, currentWorkspace: shownCurrentWorkspace, appletOpen: !preview && app.activeApplet != nil,
+               sideShown: sideShown, hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 
   private var showCaretIcon: Bool {
@@ -103,6 +110,25 @@ struct TabRowView: View {
   // MARK: Body
 
   var body: some View {
+    if preview { previewBody } else { interactiveBody }
+  }
+
+  /// A swipe preview's row: the very same drawing (`label`: pill, icon, title, lock), with nothing to interact with —
+  /// no button, gestures, menu, middle-click view, drag source, hover or rename handling (a preview of full interactive
+  /// rows took ~45 ms to build in a Release build, once per switch).
+  private var previewBody: some View {
+    HStack(spacing: 0) {
+      if isSubTab {
+        SubTabIndicator(highlighted: isActiveRow, isHovered: false, color: tabColor(opaqueAccent: true))
+          .frame(width: leftIconWidth)
+          .padding(.leading, tabPadding)
+      }
+      label
+    }
+    .frame(height: Metrics.tabRowPitch, alignment: .leading)
+  }
+
+  private var interactiveBody: some View {
     ZStack(alignment: .leading) {
       HStack(spacing: 0) {
         if isSubTab {
@@ -229,12 +255,14 @@ struct TabRowView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         // The nudge also needs the row's hover (`showRenameNudge`), whose end cancels this.
-        .onHover { inside in
-          titleHoverTask?.cancel()
-          guard inside, !app.sidebar.isDragging else { longHoverTitle = false; return }
-          titleHoverTask = Task { @MainActor in
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            longHoverTitle = true
+        .applyingIf(!preview) {
+          $0.onHover { inside in
+            titleHoverTask?.cancel()
+            guard inside, !app.sidebar.isDragging else { longHoverTitle = false; return }
+            titleHoverTask = Task { @MainActor in
+              do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+              longHoverTitle = true
+            }
           }
         }
         .animationWrapper(.interactiveSpring(), value: showGoBackToLockedURL && showCaretIcon && !isSelectMode && !isRenaming)

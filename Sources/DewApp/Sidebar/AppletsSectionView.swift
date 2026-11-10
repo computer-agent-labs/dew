@@ -19,6 +19,8 @@ import SwiftUI
 struct AppletsSectionView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
+  /// A swipe's preview of another workspace's column: no drop frame (it would replace the real section's).
+  @Environment(\.sidebarPreview) private var preview
   /// `AppletGrid.shownColumns` for the section's width, set only when it changes (not on every resize frame); the grid's
   /// places follow it too, so which tiles show and where change together.
   @State private var shownColumns: Int?
@@ -85,10 +87,10 @@ struct AppletsSectionView: View {
     .onGeometryChange(for: Bool.self) { AppletGrid.fitsFourInARow(width: $0.size.width) } action: { fitsFour = $0 }
     .background(GeometryReader { g in
       Color.clear
-        .onAppear { app.sidebar.dropFrames.applets = g.frame(in: .global) }
-        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.applets = f }
+        .onAppear { if !preview { app.sidebar.dropFrames.applets = g.frame(in: .global) } }
+        .onChange(of: g.frame(in: .global)) { _, f in if !preview { app.sidebar.dropFrames.applets = f } }
     })
-    .onDisappear { app.sidebar.dropFrames.applets = nil }
+    .onDisappear { if !preview { app.sidebar.dropFrames.applets = nil } }
     .e2eFrame("applets")
   }
 

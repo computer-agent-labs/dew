@@ -235,6 +235,7 @@ final class BrowserWindows {
     if let env = services.commandSystem?.env, env.modals.modal != nil, !env.modals.showingInMiniWindow { env.modals.dismiss() }
     services.extensions?.closePopup()
     app.commandHold.endHolds()
+    app.workspaceRow.resetAll()
     // A held override key is the next window's now: this one's sidebar peek ends.
     app.focus.overrideMode = false
   }
@@ -456,8 +457,11 @@ final class BrowserWindows {
     var visible: [BrowserTab] = []
     for entry in entries { visible += entry.app.windowVisibleTabs }
     visible += services.miniWindows.tabs
+    for tab in visible where runtime.browser(for: tab) == nil {
+      SwitchCost.measure("browser.create") { _ = runtime.ensureBrowser(for: tab) }
+    }
     for tab in visible { runtime.ensureBrowser(for: tab) }
-    runtime.setVisibleTabs(visible)
+    SwitchCost.measure("engine.setVisible") { runtime.setVisibleTabs(visible) }
   }
 
   // MARK: Saved windows

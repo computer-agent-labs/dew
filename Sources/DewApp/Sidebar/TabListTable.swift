@@ -509,8 +509,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   private func rebuild(animated: Bool) {
     guard let workspace else { return }
-    let t0 = recordTimings ? CACurrentMediaTime() : 0
-    defer { if recordTimings { rebuildDurations.append((CACurrentMediaTime() - t0) * 1000) } }
+    let t0 = CACurrentMediaTime()
+    defer {
+      if recordTimings { rebuildDurations.append((CACurrentMediaTime() - t0) * 1000) }
+      SwitchCost.add("sidebar.rebuild", ms: (CACurrentMediaTime() - t0) * 1000)
+    }
     let gen = generation
     let state = signposter.beginInterval("buildRows")
     // Model mutations happen on the main actor, so the change handlers fire synchronously there; mark dirty now and
@@ -1637,6 +1640,7 @@ private final class RowHostingView: NSHostingView<AnyView> {
     let t0 = CACurrentMediaTime()
     super.layout()
     SidebarCellCounters.layoutMs += (CACurrentMediaTime() - t0) * 1000
+    SwitchCost.add("layout.rows", ms: (CACurrentMediaTime() - t0) * 1000)
   }
 }
 
@@ -1705,5 +1709,38 @@ final class HostingCellView: NSTableCellView {
   override func layout() {
     super.layout()
     hosting.frame = bounds
+  }
+}
+
+// MARK: - The workspace row's swipe
+
+@MainActor
+extension TabListController {
+  /// Two fingers sideways switched workspace (`WorkspaceRowController`): the new pages come in 24 pt from the side the
+  /// next workspace is on (+1 the right), crossfading from the old ones, 180 ms (the list's own layer
+  /// gets a CA fade and a small translation, nothing is laid out again; the title, applets and row stay still). Reduce
+  /// Motion: the fade only. Animations off: nothing.
+  func slideIn(from step: Int) {
+    guard AnimationPolicy.app.enabled, let layer = container?.layer else { return }
+    let fade = CATransition()
+    fade.type = .fade
+    fade.duration = 0.18
+    layer.add(fade, forKey: "workspaceRow.swipeFade")
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    let slide = CABasicAnimation(keyPath: "transform.translation.x")
+    slide.fromValue = CGFloat(step) * 24
+    slide.toValue = 0
+    slide.duration = 0.18
+    slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+    layer.add(slide, forKey: "workspaceRow.swipeSlide")
+  }
+
+  /// The workspace whose pages the list holds now (a swipe's hand-over waits for the new one).
+  var listedWorkspaceID: UUID? { workspace?.id }
+
+  /// The slide ends at once: a click or a drag goes where the rows really are.
+  func finishSlide() {
+    container?.layer?.removeAnimation(forKey: "workspaceRow.swipeFade")
+    container?.layer?.removeAnimation(forKey: "workspaceRow.swipeSlide")
   }
 }

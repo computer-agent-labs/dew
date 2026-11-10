@@ -10,6 +10,10 @@ import SwiftUI
 /// shown number through from a page's text field). Badges stay through key presses while their modifier is still held
 /// alone (⌘1, ⌘2… or ⌥1, ⌥2… with the numbers on screen), and go when the app stops being active (a release it
 /// can't see).
+///
+/// With the workspace row on (Settings › Advanced › Experimental), the ⌘ hold opens the row instead (sliding a hidden
+/// sidebar in, not the HUD: `WorkspaceRowController.commandHoldBegan`), and a click or drag with ⌘ down is a ⌘-click,
+/// not a hold: it cancels the hold, and the row's numbers, until ⌘ is let go.
 @MainActor
 final class CommandHoldMonitor {
   unowned let app: AppState
@@ -20,6 +24,11 @@ final class CommandHoldMonitor {
   /// current hold shows badges or clears `holdTask`).
   private var holdFlags: NSEvent.ModifierFlags = []
   private var holdGeneration = 0
+  /// The modifiers of the last key or mouse event seen (posted E2E keys never reach the hardware's state).
+  private(set) var lastFlags: NSEvent.ModifierFlags = []
+  /// Workspace row: a ⌘-click or ⌘-drag happened during this ⌘ press; no hold until it's let go.
+  private var commandBlockedUntilRelease = false
+  private var rowMode: Bool { app.workspaceRow.isOn }
 
   init(app: AppState) { self.app = app }
 
@@ -29,7 +38,7 @@ final class CommandHoldMonitor {
   }
 
   func install() {
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated { self?.handle(e) }
       return event
@@ -54,15 +63,58 @@ final class CommandHoldMonitor {
     holdTask?.cancel()
     holdTask = nil
     holdGeneration += 1
-    if app.sidebar.showWorkspaceNumbers { app.sidebar.showWorkspaceNumbers = false }
+    commandBlockedUntilRelease = false
+    // Not a key-up (the window or the setting changed): no hand-over to the pointer.
+    hideWorkspaceNumbers(released: false)
     appletBadges = []
+  }
+
+  /// Workspace row: a modal or the editor came up: the ⌘ down now (pending or shown) holds nothing until it's let go.
+  func blockCommandUntilRelease() {
+    guard rowMode, NSEvent.modifierFlags.contains(.command) || lastFlags.contains(.command) else { return }
+    disarmCommand()
+  }
+
+  private func hideWorkspaceNumbers(released: Bool = true) {
+    if app.sidebar.showWorkspaceNumbers { app.sidebar.showWorkspaceNumbers = false }
+    if rowMode { app.workspaceRow.commandHoldEnded(released: released) }
+  }
+
+  /// Workspace row: ⌘ is being used for something else (another ⌘ key, a ⌘-click): no hold, nor numbers, until it's let
+  /// go.
+  private func disarmCommand() {
+    commandBlockedUntilRelease = true
+    holdTask?.cancel()
+    holdTask = nil
+    holdGeneration += 1
+    if app.sidebar.showWorkspaceNumbers { hideWorkspaceNumbers(released: false) } else { app.workspaceRow.commandHoldEnded(released: false) }
+  }
+
+  /// ⌘1…⌘9 (by the key's character: the row's numbers stay for them).
+  private static func isWorkspaceNumber(_ event: NSEvent) -> Bool {
+    guard let c = event.charactersIgnoringModifiers, c.count == 1, let d = Int(c) else { return false }
+    return (1...9).contains(d)
   }
 
   private func handle(_ event: NSEvent) {
     // More windows: the active one shows the badges (the applet badges are the command system's, shared).
     guard app.isActiveWindow else { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
-    if app.sidebar.showWorkspaceNumbers && flags != .command { app.sidebar.showWorkspaceNumbers = false }
+    lastFlags = flags
+    let isMouse = event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown
+    if isMouse {
+      // Only the workspace row cares (the column's badges never did): a ⌘-click is no hold.
+      guard rowMode, flags.contains(.command) else { return }
+      disarmCommand()
+      return
+    }
+    // Workspace row: a ⌘ key that isn't a workspace's number (⌘L, ⌘F…) ends the hold too.
+    if rowMode, event.type == .keyDown, flags == .command, !Self.isWorkspaceNumber(event) {
+      disarmCommand()
+      return
+    }
+    if !flags.contains(.command) { commandBlockedUntilRelease = false }
+    if app.sidebar.showWorkspaceNumbers && flags != .command { hideWorkspaceNumbers(released: !flags.contains(.command)) }
     if flags != .option { appletBadges = [] }
     if event.type == .keyDown || (flags != .command && flags != .option) || (holdTask != nil && holdFlags != flags) {
       holdTask?.cancel()
@@ -71,7 +123,9 @@ final class CommandHoldMonitor {
       if event.type == .keyDown || (flags != .command && flags != .option) { return }
     }
     let shown = flags == .command ? app.sidebar.showWorkspaceNumbers : !appletBadges.isEmpty
-    guard holdTask == nil, !shown else { return }
+    guard holdTask == nil, !shown, !(flags == .command && commandBlockedUntilRelease) else { return }
+    // Workspace row: not with a mouse button down (a drag, a click being made).
+    if rowMode, flags == .command, NSEvent.pressedMouseButtons != 0 || app.sidebar.isDragging { return }
     holdFlags = flags
     holdGeneration += 1
     let generation = holdGeneration
@@ -81,6 +135,7 @@ final class CommandHoldMonitor {
       self.holdTask = nil
       if flags == .command {
         self.app.sidebar.showWorkspaceNumbers = true
+        if self.rowMode { self.app.workspaceRow.commandHoldBegan() }
       } else {
         self.appletBadges = self.app.commandSystem?.env.appletShortcutPlaces() ?? []
       }
@@ -97,7 +152,9 @@ struct WorkspaceSwitcherHUD: View {
   private var cornerRadius: CGFloat { ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius) }
 
   var body: some View {
-    let visible = !app.layout.showLeftPanel && (app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
+    // The workspace row shows workspaces itself (the real sidebar slides in instead).
+    let visible = !app.workspaceRow.isOn && !app.layout.showLeftPanel
+      && (app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
     ZStack(alignment: .leading) {
       if visible {
         ScrollView(.vertical, showsIndicators: false) {

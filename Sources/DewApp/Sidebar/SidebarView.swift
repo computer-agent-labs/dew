@@ -115,20 +115,42 @@ struct SidebarView: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
+    // Settings › Advanced › Experimental › "Workspace row": no column; the workspaces drop under the title
+    // (`WorkspaceRowController`), and the column lists the current workspace.
+    let row = app.workspaceRow.isOn
     HStack(alignment: .top, spacing: 0) {
-      WorkspaceListView()
-        .frame(width: Metrics.workspaceTilePitch)
-        .padding(.trailing, 8)
-      if let workspace = app.currentWorkspace {
-        TabColumnView(workspace: workspace)
+      if !row {
+        WorkspaceListView()
+          .frame(width: Metrics.workspaceTilePitch)
           .padding(.trailing, 8)
-          .padding(.bottom, 8)
+      }
+      // One place for the column in both modes, so switching the setting never rebuilds the page list under it. Two
+      // fingers sideways move it between workspaces with the row on, as between desktop Spaces (`WorkspaceSwipe`).
+      if let workspace = app.currentWorkspace {
+        WorkspaceSwipeCarousel(swipe: app.workspaceRow.swipe) {
+          TabColumnView(workspace: workspace)
+        }
+        .padding(.trailing, 8)
+        .padding(.bottom, 8)
+      } else if row {
+        // No workspace at all: the column's "+" was the way to make one.
+        VStack(alignment: .leading) {
+          NewWorkspaceButton(hasWorkspaces: false)
+          Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
       } else {
         Spacer()
       }
     }
     .padding(.leading, 8)
     .padding(.top, 1)
+    .coordinateSpace(name: WorkspaceRowSpace.name)
+    .background { WorkspaceSidebarAnchor(controller: app.workspaceRow) }
+    .overlay(alignment: .topLeading) {
+      // Its own view: the row opening or closing re-renders only it, not the sidebar.
+      if row { WorkspaceRowPlacement(controller: app.workspaceRow) }
+    }
     .onHover { app.layout.hoveringLeftPanel = $0 }
     // The applets reach 1 pt above the frame (centred on the first workspace tile): the pointer on them is in the sidebar.
     .onGeometryChange(for: CGRect.self, of: { g in
@@ -141,6 +163,8 @@ struct SidebarView: View {
       app.sidebar.frameInWindow = nil
     }
   }
+
+
 }
 
 struct TabColumnView: View {
@@ -163,19 +187,27 @@ struct TabColumnView: View {
 
   var body: some View {
     let showsApplets = app.actions.showsApplets(in: workspace)
+    // With the workspace row there's no first workspace tile to centre on.
+    let row = app.workspaceRow.isOn
     VStack(alignment: .leading, spacing: 0) {
       if showsApplets {
         // Centred on the first workspace tile (2026-10-01): both columns start level and an applet is taller than
         // a workspace tile (42 vs 38 pt), so the applets start 2 pt above the tile's top (1 pt above this view's frame,
         // see `SidebarView`).
         AppletsSectionView(workspace: workspace)
-          .padding(.top, (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2)
+          .padding(.top, row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2)
           .padding(.bottom, Self.appletsToTitle)
       }
       // Back above the first page (2026-10-01), at a page row's size (its pill; the rows below are 40 pt with the
       // pill 2 pt down). Without applets it's centred on the first workspace tile, like the applets (36 pt to its 38).
-      WorkspaceTitleView(workspace: workspace)
-        .padding(.top, showsApplets ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
+      Group {
+        if row {
+          WorkspaceRowTitleView(workspace: workspace)
+        } else {
+          WorkspaceTitleView(workspace: workspace)
+        }
+      }
+        .padding(.top, showsApplets || row ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
         .padding(.bottom, Self.titleToActions)
       // Arc's hairline with Tidy's broom and Clear at its end (2026-11-07), between the title and the pages.
       WorkspaceActionsRow(workspace: workspace)
@@ -200,11 +232,11 @@ struct TabColumnView: View {
         CrashNoteCard(note: note, act: { showReport in app.actOnCrashNote(note, showReport: showReport) },
                       report: { app.reportCrashNote(note) })
           .padding(.top, 8)
-          .padding(.bottom, Self.bottomInset)
+          .padding(.bottom, row ? 0 : Self.bottomInset)
       } else if let version = app.readyUpdateVersion {
         UpdateReadyCard(version: version) { app.updater?.restartToUpdate() }
           .padding(.top, 8)
-          .padding(.bottom, Self.bottomInset)
+          .padding(.bottom, row ? 0 : Self.bottomInset)
       }
     }
     .animationWrapper(.fastSnap, value: app.readyUpdateVersion)
@@ -378,4 +410,25 @@ struct WorkspaceContextMenuContent: View {
 struct SidebarDragOverlay: View {
   let geometry: ShellGeometry
   var body: some View { EmptyView() }
+}
+
+/// The workspace row at its frame under the title; only taking clicks while it's out.
+private struct WorkspaceRowPlacement: View {
+  let controller: WorkspaceRowController
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let frame = controller.rowFrame
+    let dark = colorScheme == .dark
+    WorkspaceRowHost(controller: controller, colors: WorkspaceRowView.Colors(
+      surface: NSColor(palette.background), highlight: .white, divider: NSColor(Color.primary.opacity(dark ? 0.2 : 0.16)), dark: dark,
+      glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
+      .frame(width: max(1, frame.width), height: WorkspaceRowController.rowHeight)
+      .allowsHitTesting(controller.isVisible)
+      .accessibilityHidden(!controller.isInteractive)
+      // Laid out there (not offset: an offset platform view's frame and its drawing can part).
+      .padding(.leading, frame.minX)
+      .padding(.top, frame.minY)
+  }
 }

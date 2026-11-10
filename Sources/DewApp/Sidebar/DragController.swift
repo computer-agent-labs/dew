@@ -175,6 +175,12 @@ final class DragController {
 
   /// The pointer at `point` (window, top-left), from a move or with the list scrolled under it (`edgeScrollTick`).
   private func track(at point: CGPoint, outside: Bool) {
+    // The workspace row: a page held on the title opens it; a page or tile near its ends scrolls it.
+    let row = app.workspaceRow.isOn ? app.workspaceRow! : nil
+    if let row {
+      row.dragMoved(to: point)
+      if row.isInteractive { row.view?.autoscroll(atWindowTopLeft: point) }
+    }
     if let session = app.sidebar.appletDrag {
       trackAppletDrag(session, at: point, outside: outside)
     } else if let session = app.sidebar.tabDrag {
@@ -182,7 +188,9 @@ final class DragController {
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
-        if session.updateVertical(over: ws, fractionY: (point.y - frame.minY) / max(1, frame.height)) { performHaptic() }
+        // In the row the tiles are side by side: before / after is left / right of the middle.
+        let fraction = row != nil ? (point.x - frame.minX) / max(1, frame.width) : (point.y - frame.minY) / max(1, frame.height)
+        if session.updateVertical(over: ws, fractionY: fraction) { performHaptic() }
       }
     }
   }
@@ -203,7 +211,16 @@ final class DragController {
     var haptic = false
     // A page of another workspace can't land in this list (`TabDropResolver.dropOnList` cancels it): the list is no
     // target for it. The current workspace's tile is.
-    let listTakesIt = app.sidebar.appletDrag != nil || session.draggingTab.workspace === app.currentWorkspace
+    // Over the workspace row (laid over the list's first rows): the row's tiles are the targets, never the pages under it,
+    // and the list doesn't scroll. While the row moves it's no target at all.
+    let overRow = app.workspaceRow.isOn && app.workspaceRow.occludes(point)
+    if overRow, !app.workspaceRow.isInteractive {
+      session.leaveTargets()
+      updateEdgeScroll(at: point, overList: false)
+      highlightTile(nil)
+      return
+    }
+    let listTakesIt = !overRow && (app.sidebar.appletDrag != nil || session.draggingTab.workspace === app.currentWorkspace)
     updateEdgeScroll(at: point, overList: listTakesIt)
     // On the empty Side section's label (Main's end): the Side section keeps looking empty and stays where it is.
     let keptEmpty: TabListSection? = listTakesIt && tabList?.isOnEmptySideLabel(point) == true ? .side : nil
@@ -553,8 +570,17 @@ final class DragController {
         }
       }
     } else if let session = app.sidebar.workspaceDrag {
-      if let point = topLeftPoint(event), app.sidebar.dropFrames.workspace(at: point) != nil {
-        session.drop(actions: app.actions)
+      if let point = topLeftPoint(event), let (id, _) = app.sidebar.dropFrames.workspace(at: point) {
+        if app.workspaceRow.isOn {
+          // The row: only on a regular tile that isn't the dragged one's own place (Shared with me, the "+", the hairline,
+          // the row's padding and the placeholder leave the order as it was).
+          if app.workspaceRow.isInteractive, let target = app.library.workspace(withID: id), !target.isSpecial,
+             target !== session.draggingWorkspace {
+            session.drop(actions: app.actions)
+          }
+        } else {
+          session.drop(actions: app.actions)
+        }
       }
     }
     finish()
@@ -614,6 +640,8 @@ final class DragController {
     panel = nil
     // Observation notifies on every set, even of an unchanged value: only write what changes (a `workspaceDrag = nil`
     // after a page drag re-rendered every workspace tile and the root view).
+    app.workspaceRow.dragEnded()
+    app.workspaceRow.view?.stopAutoscroll()
     if let session = app.sidebar.tabDrag {
       if app.rightPanel.showHover { app.rightPanel.showHover = false }
       if session.draggingTab.displayInSideView {

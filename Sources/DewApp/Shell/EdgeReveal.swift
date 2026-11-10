@@ -10,6 +10,12 @@ import SwiftUI
 /// most (the panel over the page, `SidebarContainer`); leaving the revealed panel hides it after 0.1 s; > 200 pt left of the window or outside top/right/bottom hides
 /// immediately. Top bar: pointer at the top edge → reveal after 40 ms; leaving the bar hides after 0.2 s (0.3 s on notched
 /// screens). Cancelled delays never fire (a `try? Task.sleep` would wake on the cancel and run the action anyway).
+///
+/// With the workspace row on (Settings › Advanced › Experimental), other things reveal the hidden sidebar too, each with a
+/// *lease* (`acquire` / `release`; holding ⌘ slides the real sidebar in, in
+/// place of the workspace switcher HUD): ⌘ held, and a workspace switch to show. The sidebar stays out while any lease
+/// holds it, wherever the pointer goes; the last one let go hides it, unless the pointer is on it or a popover of it is
+/// open, and then it stays as if the edge had revealed it, going when the pointer leaves.
 @MainActor
 final class EdgeRevealController {
   unowned let app: AppState
@@ -21,6 +27,20 @@ final class EdgeRevealController {
   private var topRevealTask: Task<Void, Never>?
   private var topHideTask: Task<Void, Never>?
   private(set) var revealedByHover = false
+
+  /// What holds the hidden sidebar out besides the edge (workspace row only).
+  enum Lease: Hashable {
+    case commandHold, workspaceSwitch
+    /// The workspace row is still out (pinned, hovered, closing) on a sidebar a lease slid in.
+    case workspaceRow
+  }
+  private(set) var leases: Set<Lease> = []
+  /// The leases slid it in (it was hidden): the last one let go hides it again.
+  private var revealedByLease = false
+  /// Sliding in for a lease: what waits for it to land (the workspace row drops once it has).
+  private(set) var isSettling = false
+  private var settledWaiters: [@MainActor () -> Void] = []
+  private var settleGeneration = 0
   /// Where the pointer is now, in `window`'s coordinates, for a `mouseExited` while the sidebar reveal is pending or the
   /// hover owns the panel. A tracking area's exit can be handled after a later move and carry an older position (a
   /// trace of quick out-and-backs: about one exit in ten, up to 170 pt off). Taken as is, one away from the edge would
@@ -88,9 +108,9 @@ final class EdgeRevealController {
       }
       return
     }
-    guard revealedByHover else { return }
     // The panel, and the gap between it and the window's edge (`ShellGeometry.sidebarPanel`).
     let overPanel = x >= 0 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth) && inside
+    guard revealedByHover, leases.isEmpty else { return }
     if x < -200 || !inside || x > size.width {
       hide()
     } else if overPanel || x <= 1 {
@@ -112,6 +132,8 @@ final class EdgeRevealController {
   private func hide() {
     hideTask?.cancel()
     hideTask = nil
+    // A lease holds it: the edge's reveal just ends (the lease's release decides).
+    guard leases.isEmpty else { revealedByHover = false; return }
     guard revealedByHover, layout.leftPanelFloatingEnabled else { revealedByHover = false; return }
     revealedByHover = false
     withAppAnimation(.fastSnap) { layout.showLeftPanel = false }
@@ -121,6 +143,90 @@ final class EdgeRevealController {
   private func cancelSidebarTimers() {
     restTask?.cancel(); restTask = nil
     maxTask?.cancel(); maxTask = nil
+  }
+
+  // MARK: Leases (workspace row)
+
+  /// Holds the sidebar out for `lease`, sliding a hidden one in as from the left edge; `onSettled` runs once it's on
+  /// screen and done moving (at once when it already is). False when there's no sidebar to reveal (docked ones are
+  /// always out; nothing while a drag owns the pointer).
+  @discardableResult
+  func acquire(_ lease: Lease, onSettled: (@MainActor () -> Void)? = nil) -> Bool {
+    if !layout.leftPanelFloatingEnabled {
+      // Docked: on screen already.
+      if layout.showLeftPanel { onSettled?() }
+      return layout.showLeftPanel
+    }
+    leases.insert(lease)
+    if layout.showLeftPanel && !isSettling {
+      hideTask?.cancel(); hideTask = nil
+      // Out by the edge: the lease takes it over (its last release looks at the pointer, and hands it back if it's on it).
+      if revealedByHover {
+        revealedByHover = false
+        revealedByLease = true
+      }
+      onSettled?()
+      return true
+    }
+    if let onSettled { settledWaiters.append(onSettled) }
+    guard !layout.showLeftPanel else { return true }
+    cancelSidebarTimers()
+    hideTask?.cancel(); hideTask = nil
+    revealedByLease = !revealedByHover
+    isSettling = true
+    settleGeneration += 1
+    let generation = settleGeneration
+    if AnimationPolicy.app.enabled {
+      withAnimation(.fastSnap, completionCriteria: .logicallyComplete) { layout.showLeftPanel = true } completion: { [weak self] in
+        MainActor.assumeIsolated { self?.settled(generation) }
+      }
+    } else {
+      layout.showLeftPanel = true
+      DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.settled(generation) } }
+    }
+    app.updateMouseShield()
+    return true
+  }
+
+  private func settled(_ generation: Int) {
+    guard settleGeneration == generation else { return }
+    isSettling = false
+    let waiters = settledWaiters
+    settledWaiters = []
+    for waiter in waiters where layout.showLeftPanel { waiter() }
+  }
+
+  /// `lease` lets go. The last one hides a sidebar the leases slid in, unless the pointer is on it or a popover of it is
+  /// open: then the edge's rules take over (it goes when the pointer leaves).
+  func release(_ lease: Lease) {
+    guard leases.remove(lease) != nil, leases.isEmpty else { return }
+    settledWaiters = []
+    let byLease = revealedByLease
+    revealedByLease = false
+    // Locked meanwhile (⌘S docks it), or hidden already: not the leases' to hide.
+    guard byLease, layout.leftPanelFloatingEnabled, layout.showLeftPanel else { return }
+    if pointerOnPanel || layout.showingLeftPanelPopover || app.sidebar.isDragging {
+      revealedByHover = true
+      return
+    }
+    // On the next turn, as the edge's hide: hidden from inside the ⌘ key-up's handling, the panel sometimes stayed on
+    // screen with the layout saying hidden (about half the E2E runs).
+    Task { @MainActor [weak self] in
+      guard let self, self.leases.isEmpty, !self.revealedByHover, self.layout.leftPanelFloatingEnabled else { return }
+      self.settleGeneration += 1
+      self.isSettling = false
+      withAppAnimation(.fastSnap) { self.layout.showLeftPanel = false }
+      self.app.updateMouseShield()
+    }
+  }
+
+  /// The pointer is on the revealed panel, or within the left edge's reach, from the last move.
+  private var pointerOnPanel: Bool {
+    guard let window, let p = livePointer(in: window) ?? lastMove else { return false }
+    let size = window.frame.size
+    let y = size.height - p.y
+    guard y >= 0, y <= size.height else { return false }
+    return p.x >= -200 && p.x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
   }
 
   // MARK: Top bar

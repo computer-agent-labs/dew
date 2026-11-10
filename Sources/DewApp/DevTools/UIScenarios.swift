@@ -199,6 +199,8 @@ enum UIScenarios {
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
+      wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowmany,
+      wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
@@ -855,6 +857,73 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
       case .appletsempty:
         DemoContent.clearApplets(app: app)
+      case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
+           .wsrowmany, .wsrowclip, .wsrowclipdark:
+        // The workspace row (Settings › Advanced › Experimental, 2026-11-07): the sidebar of `sidebarall` without the
+        // column; at rest, the icon lifted, the row pinned open, ⌘ held (numbers), ⌘ held with the sidebar hidden, the
+        // narrowest sidebar, many workspaces, and `…clip` the opening as frames (`<name>-clip/NNN.png`, slowed down 8×).
+        let dark = [.wsrowrestdark, .wsrowdark, .wsrowcmddark, .wsrowclipdark].contains(self)
+        app.preferences.colorScheme = dark ? .dark : .light
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.updatePalette()
+        app.preferences.enableWorkspaceRow = true
+        app.workspaceRowSettingChanged()
+        app.toasts.clearAll()
+        if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
+        // Shared with me hides while it's empty: one shared page so it's pinned at the row's end.
+        let shared = app.actions.ensureSharedWithMe()
+        if shared.tabs.isEmpty { _ = app.actions.createTab(in: shared, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
+        DemoContent.seedApplets(app: app, count: 6)
+        if let ws { DemoContent.seedFolder(app: app, in: ws) }
+        if self == .wsrowmany {
+          for (i, icon) in ["📚", "🏠", "✈️", "🎧", "🧪", "🛒", "🎮", "📈", "🌱", "🧘", "🍳", "📷"].enumerated() {
+            _ = app.actions.createWorkspace(title: "Space \(i + 1)", icon: icon, goTo: false)
+          }
+        }
+        if let other = app.library.visibleWorkspaces.first(where: { $0 !== app.currentWorkspace && !$0.isSpecial }) {
+          other.showBadge = true
+        }
+        if self == .wsrownarrow {
+          UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
+          app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        try? await Task.sleep(for: .milliseconds(700))
+        let row = app.workspaceRow!
+        switch self {
+        case .wsrowbubble:
+          row.debugRaiseBubble()
+        case .wsrow, .wsrowdark, .wsrownarrow, .wsrowmany:
+          row.iconClicked()
+        case .wsrowcmd, .wsrowcmddark:
+          app.sidebar.showWorkspaceNumbers = true
+          row.commandHoldBegan()
+        case .wsrowhidden:
+          app.layout.toggleLeftPanel(focusMode: false)
+          try? await Task.sleep(for: .milliseconds(600))
+          app.sidebar.showWorkspaceNumbers = true
+          row.commandHoldBegan()
+          try? await Task.sleep(for: .milliseconds(400))
+        case .wsrowclip, .wsrowclipdark:
+          // Slowed 8× so the in-process captures (~20 ms each) catch the drop's frames.
+          row.view?.dripTimeScale = 8
+          let dir = UIScenarios.snapshotDir.appendingPathComponent("\(rawValue)-clip")
+          try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+          row.debugRaiseBubble()
+          try? await Task.sleep(for: .milliseconds(150))
+          row.iconClicked()
+          let start = CACurrentMediaTime()
+          var i = 0
+          while CACurrentMediaTime() - start < 6.0 {
+            WindowSnapshot.write(window: window, to: dir.appendingPathComponent(String(format: "%03d.png", i)))
+            i += 1
+            try? await Task.sleep(for: .milliseconds(15))
+          }
+          row.view?.dripTimeScale = 1
+        default:
+          break
+        }
+        try? await Task.sleep(for: .milliseconds(600))
       case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
         // Every part of the sidebar at once (sidebar polish, 2026-10-30): applets, the title, pages with subpages, a
         // locked page, a folder with a loose page and a divider, the Side section and the footer; `…hover` with a row
@@ -1212,6 +1281,27 @@ enum UIScenarios {
         if self == .privatebadgesdark { NSApp.appearance = nil }
       case .darkmac:
         NSApp.appearance = nil
+      case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
+           .wsrowmany, .wsrowclip, .wsrowclipdark:
+        app.sidebar.showWorkspaceNumbers = false
+        app.workspaceRow.commandHoldEnded()
+        app.preferences.enableWorkspaceRow = false
+        app.workspaceRowSettingChanged()
+        app.layout.showLeftPanel = true
+        if let width = UIScenarios.sidebarWidthBefore {
+          app.layout.leftPanelWidth = width
+          UIScenarios.sidebarWidthBefore = nil
+        }
+        for ws in app.library.workspaces where ws.title?.hasPrefix("Space ") == true {
+          app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false)
+        }
+        for ws in app.library.workspaces { ws.showBadge = false }
+        if let ws = app.currentWorkspace { DemoContent.clearFolder(app: app, in: ws) }
+        DemoContent.clearApplets(app: app)
+        app.toasts.clearAll()
+        app.preferences.colorScheme = .magic
+        NSApp.appearance = nil
+        app.updatePalette()
       case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
         if let ws = app.currentWorkspace {
           for tab in ws.tabs { tab.liveState.sidebarHover = .none }

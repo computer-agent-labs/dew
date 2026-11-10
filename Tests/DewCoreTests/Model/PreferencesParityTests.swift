@@ -29,6 +29,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.showURLInTitleBar)
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
+    XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row is an experiment, off by default")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
     XCTAssertTrue(prefs.prefer60FPS, "`prefer60FPS = true` by default: High refresh rate off")
     XCTAssertEqual(prefs.notificationSetting, .all)
@@ -46,6 +47,7 @@ final class PreferencesParityTests: XCTestCase {
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
       .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
+      .enableWorkspaceRow: K.enableWorkspaceRow,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,

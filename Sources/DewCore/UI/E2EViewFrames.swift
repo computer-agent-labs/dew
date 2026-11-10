@@ -17,7 +17,16 @@ public enum E2EViewFrames {
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var views: [String: [Weak]] = [:]
 
+  /// A read-only preview's container (the workspace swipe's neighbours): nothing tagged inside it is recorded, so a
+  /// test always finds the real control.
+  public static let previewIdentifier = "e2e.preview"
+
   fileprivate static func register(_ view: NSView, id: String) {
+    var ancestor = view.superview
+    while let a = ancestor {
+      if a.identifier?.rawValue == previewIdentifier { return }
+      ancestor = a.superview
+    }
     var list = views[id, default: []].filter { $0.view != nil && $0.view !== view }
     list.append(Weak(view))
     views[id] = list
