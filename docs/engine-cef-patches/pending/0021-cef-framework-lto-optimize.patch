@@ -1,0 +1,18 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index dd0a558c0..c56a6bb5d 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -1916,6 +1916,13 @@ if (is_mac) {
+       ":libcef_includes_config",
+     ]
+ 
++    # Dew: optimize in the ThinLTO link step, as Chrome's own framework does
++    # (//chrome:chrome_framework). The default (thinlto_optimize_default) links
++    # with --lto-O0: no cross-module inlining or whole-program devirtualization
++    # for the whole engine.
++    configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
++    configs += [ "//build/config/compiler:thinlto_optimize_max" ]
++
+     # We don't link the framework so just use the path from the main executable.
+     ldflags = [
+       "-Wl,-install_name,@executable_path/../Frameworks/$output_name.framework/$output_name",
