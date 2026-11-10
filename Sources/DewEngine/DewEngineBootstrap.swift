@@ -215,6 +215,12 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.testAskPageToAnswer()
   }
 
+  /// Test hook: `handle` looks for a Chrome confirmation dialog to press for `seconds`, as after an approved store install
+  /// (its result in diagnostics' `lastInstallDialogResult`).
+  @MainActor public static func testAcceptChromeDialog(_ handle: any BrowserHandle, within seconds: TimeInterval) {
+    (handle as? CEFBrowserHandle)?.core.testAcceptChromeDialog(within: seconds)
+  }
+
   /// Test hook: the next context menu of `handle` isn't shown; the item titled `title` is chosen (nil = dismiss).
   @MainActor public static func testAutoSelectNextContextMenu(_ handle: any BrowserHandle, title: String?) {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)

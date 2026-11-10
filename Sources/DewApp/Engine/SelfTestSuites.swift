@@ -2939,6 +2939,21 @@ extension SelfTestRunner {
             "setZoom=\(res ?? "nil") bubble=\(shown) \(chromeUIWindowCounts(bu)) hostKey=\(harness.window.isKeyWindow) samples=\(bubbleSampler.samples) chromeWindow=\(bubbleSampler.problems.prefix(4))")
       _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
 
+      // While an acceptor looks for Chrome's install dialog (after an approved store install), a toolbar bubble of a
+      // Chrome-created tab is not taken for it: never pressed, never "shown to the user" when the time is up.
+      await sleepSeconds(2.5)  // the zoom bubble above has closed
+      let pickSampler = ForeignWindowSampler(exclude: [harness.window])
+      DewEngineBootstrap.testAcceptChromeDialog(control.handle, within: 2.5)
+      pickSampler.start()
+      let zoomed = await eval(control.handle, "zoomTab(\(id), 1.25)", gesture: true)
+      _ = await waitUntil(5) { (DewEngineBootstrap.diagnostics(control.handle)["lastInstallDialogResult"] as? String ?? "").isEmpty == false }
+      await sleepSeconds(0.5)
+      pickSampler.stop()
+      let pickResult = DewEngineBootstrap.diagnostics(control.handle)["lastInstallDialogResult"] as? String ?? "?"
+      check("chrometab-acceptor-skips-toolbar-bubble", zoomed == "\"1.25\"" && pickResult == "no-dialog" && pickSampler.problems.isEmpty,
+            "setZoom=\(zoomed ?? "nil") acceptor=\(pickResult) \(chromeUIWindowCounts(bu)) chromeWindow=\(pickSampler.problems.prefix(4))")
+      _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
+
       // Chrome's UI changing after adoption stays out of the page: the insets follow Chromium's layout. HTML full screen
       // in a Chrome-created tab: Chrome hides its toolbar there and shows it again on the way out, so the top inset goes
       // down and back up.
@@ -3005,7 +3020,7 @@ extension SelfTestRunner {
       }
       _ = await closeChromeTab(br, control: control)
     } else {
-      for name in ["chrometab-toolbar-bubble-hidden", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-tab-modal-dialog-shown"] {
+      for name in ["chrometab-toolbar-bubble-hidden", "chrometab-acceptor-skips-toolbar-bubble", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-tab-modal-dialog-shown"] {
         check(name, false, "no Chrome-created tab: " + br.detail.joined(separator: " | "))
       }
     }

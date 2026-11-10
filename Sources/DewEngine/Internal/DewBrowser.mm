@@ -161,11 +161,27 @@ static BOOL IsAcceptingDialog(NSWindow* w) {
   return [objc_getAssociatedObject(w, kAcceptingDialogKey) boolValue];
 }
 
+// Whether Chromium wants a held window to ignore the mouse (its own setting, before the hold and any it asks for during
+// it): what it gets back when the hold ends, so a non-interactive overlay stays one (and hidden).
+static const void* kWantsIgnoresMouseKey = &kWantsIgnoresMouseKey;
+
+static BOOL WantsIgnoresMouse(NSWindow* w) {
+  NSNumber* wanted = objc_getAssociatedObject(w, kWantsIgnoresMouseKey);
+  return wanted ? wanted.boolValue : w.ignoresMouseEvents;
+}
+
 static void SetAcceptingDialog(NSWindow* w, BOOL accepting) {
+  if (accepting && !IsAcceptingDialog(w)) {
+    objc_setAssociatedObject(w, kWantsIgnoresMouseKey, @(w.ignoresMouseEvents), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    w.ignoresMouseEvents = YES;  // pressed through accessibility; a click there goes to what's behind (not held yet:
+                                 // Chromium's own setting stays the one remembered)
+  }
   objc_setAssociatedObject(w, kAcceptingDialogKey, accepting ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (!accepting) {
+    objc_setAssociatedObject(w, kWantsIgnoresMouseKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);  // the live value again
+  }
   if (accepting) {
     w.alphaValue = kAcceptingDialogAlpha;  // clamped by the setAlphaValue: hook from now on
-    w.ignoresMouseEvents = YES;            // pressed through accessibility; a click there goes to what's behind
   }
 }
 
@@ -320,6 +336,22 @@ static void HandKeyBack(NSWindow* from) {
       return;
     }
   }
+}
+
+// What ShouldSuppressOverlay hides, asked of a window the acceptor might take for Chrome's dialog (held windows are
+// exempt there, so it can't have marked one shown while an acceptor searched): a bubble of an adopted window's hidden
+// toolbar, or one of its non-interactive overlays. Chrome's own dialogs are top-level or centred, and never are.
+static BOOL IsChromeUIOfAdoptedWindowIn(NSWindow* w, NSWindow* parent) {
+  if (!parent || !IsGhost(parent) || IsGhost(w) || ![NSStringFromClass(w.class) containsString:@"NativeWidget"] ||
+      ![GhostOwner(parent) hasForeignWindow]) {
+    return NO;
+  }
+  const DewChromeUIPlacement placement = ChromeUIPlacement(w, parent);
+  return placement == DewChromeUIHidden || (placement == DewChromeUIOutside && WantsIgnoresMouse(w));
+}
+
+static BOOL IsChromeUIOfAdoptedWindow(NSWindow* w) {
+  return IsChromeUIOfAdoptedWindowIn(w, w.parentWindow);
 }
 
 static BOOL ShouldSuppressOverlay(NSWindow* child) {
@@ -562,6 +594,9 @@ static void InstallGhostWindowHooks(Class cls) {
   // transparent but clickable 20 ms after it showed).
   Hook(cls, @selector(setIgnoresMouseEvents:), ^id(IMP orig) {
     return ^(NSWindow* self, BOOL ignores) {
+      if (IsAcceptingDialog(self)) {
+        objc_setAssociatedObject(self, kWantsIgnoresMouseKey, @(ignores), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      }
       const BOOL hidden = !ignores && !IsGhost(self) && IsSuppressedOverlay(self) && ShouldSuppressOverlay(self);
       ((void (*)(id, SEL, BOOL))orig)(self, @selector(setIgnoresMouseEvents:), ignores || IsAcceptingDialog(self) || hidden);
     };
@@ -569,7 +604,10 @@ static void InstallGhostWindowHooks(Class cls) {
   Hook(cls, @selector(addChildWindow:ordered:), ^id(IMP orig) {
     return ^(NSWindow* self, NSWindow* child, NSWindowOrderingMode place) {
       (void)DewTakeExtensionPromptAttaching(child, self);
-      MarkIfAcceptorMayPick(self, child);
+      // Chrome UI of an adopted window isn't held: F66 hides it at once, and the acceptor never takes it for its dialog.
+      if (!IsChromeUIOfAdoptedWindowIn(child, self)) {
+        MarkIfAcceptorMayPick(self, child);
+      }
       ((void (*)(id, SEL, NSWindow*, NSWindowOrderingMode))orig)(self, @selector(addChildWindow:ordered:), child, place);
       if (IsGhost(self) && child && ShouldSuppressOverlay(child)) {
         child.alphaValue = 0.0;
@@ -4563,6 +4601,10 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   });
 }
 
+- (void)testAcceptChromeDialogWithin:(NSTimeInterval)budget {
+  [self acceptChromeDialogWithin:budget];
+}
+
 - (void)testAskPageToAnswer {
   [self askPageToAnswer];
 }
@@ -5590,8 +5632,9 @@ NSInteger DewActiveDialogAcceptors = 0;
     if (g_dialogAcceptorsSearching == 0) {
       for (NSWindow* w in MarkedAtShow().allObjects) {
         if (w != dialog && IsAcceptingDialog(w) && ![objc_getAssociatedObject(w, kPickedDialogKey) boolValue]) {
+          const BOOL ignores = WantsIgnoresMouse(w);
           SetAcceptingDialog(w, NO);
-          w.ignoresMouseEvents = NO;
+          w.ignoresMouseEvents = ignores;  // as Chromium had it: a non-interactive overlay stays one
           w.alphaValue = 1;
         }
       }
@@ -5638,9 +5681,10 @@ NSInteger DewActiveDialogAcceptors = 0;
     if (!dialog) {
       for (NSWindow* w in NSApp.windows) {
         // An extension's own confirmation (permissions.request, uninstallSelf) is Dew's prompt's to answer, never an
-        // acceptor's (its "Remove" would be pressed as an uninstall's).
+        // acceptor's (its "Remove" would be pressed as an uninstall's); nor is Chrome UI of an adopted window.
         if ([known containsObject:[NSValue valueWithNonretainedObject:w]] || IsGhost(w) || !w.isVisible ||
-            DewIsHeldExtensionPrompt(w) || DewLooksLikeExtensionPrompt(w)) {
+            DewIsHeldExtensionPrompt(w) || DewLooksLikeExtensionPrompt(w) || IsSuppressedOverlay(w) ||
+            IsChromeUIOfAdoptedWindow(w)) {
           continue;
         }
         // Chrome's browser-modal dialog: the first new Views window after the approval.
