@@ -22,12 +22,12 @@ struct CommandModalLayer: View {
 
   var body: some View {
     let modals = system.env.modals
+    let shows = modals.modal != nil && Self.showsContent(modals, miniWindowTabID: miniWindowTabID)
     ZStack(alignment: .top) {
-      if let modal = modals.modal, Self.showsContent(modals, miniWindowTabID: miniWindowTabID) {
-        ModalBackdrop(blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground) {
-          modals.clickOut(keyboardShortcut: false)
-        }
-        .transition(.asymmetric(insertion: .opacity.animation(.slowSmooth), removal: .opacity.animation(.fastSnap)))
+      ModalBackdropLayer(shown: shows, blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground) {
+        modals.clickOut(keyboardShortcut: false)
+      }
+      if let modal = modals.modal, shows {
 
         let dimensions = ModalLayout.dimensions(for: modal)
         CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize)
@@ -107,6 +107,86 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     receivesEvents() ? super.hitTest(point) : nil
+  }
+}
+
+/// `ModalBackdrop` fading in (slowSmooth) and out (fastSnap) on Core Animation, as the opacity transition it replaces.
+/// Faded by SwiftUI, the backdrop's opacity changed the modal layer's hosting view on each of the ~77 frames of a ⌘T's
+/// fade, and the window laid out and committed for every one: about 80 ms of main-thread time a ⌘T, sharing the thread
+/// with the first letters typed (shell-perf). Here it's in a hosting view of its own, kept while no modal
+/// shows (hidden then, and transparent to clicks), whose alpha the render server animates; it's made afresh at each
+/// showing (its peek state starts over, as when the transition inserted it).
+struct ModalBackdropLayer: NSViewRepresentable {
+  let shown: Bool
+  var blur: Bool
+  let tap: () -> Void
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.animationPolicy) private var animationPolicy
+
+  func makeNSView(context: Context) -> ModalBackdropNSView { ModalBackdropNSView() }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: ModalBackdropNSView, context: Context) -> CGSize? {
+    proposal.replacingUnspecifiedDimensions()
+  }
+
+  func updateNSView(_ view: ModalBackdropNSView, context: Context) {
+    let (blur, tap, palette, colorScheme, policy) = (blur, tap, palette, colorScheme, animationPolicy)
+    view.update(shown: shown) { showing in
+      AnyView(ModalBackdrop(blur: blur, tap: tap)
+        .id(showing)
+        .environment(palette)
+        .environment(\.colorScheme, colorScheme)
+        .environment(\.animationPolicy, policy))
+    }
+  }
+}
+
+final class ModalBackdropNSView: NSView {
+  private let host = NSHostingView(rootView: AnyView(EmptyView()))
+  private var shown = false
+  /// Counts showings: the backdrop's identity, so each starts afresh.
+  private var showing = 0
+  /// Counts fades: only the latest one's completion may hide the host (a replaced fade's completion runs too: Esc
+  /// during the fade in).
+  private var fade = 0
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    host.sizingOptions = []
+    host.safeAreaRegions = []
+    host.alphaValue = 0
+    host.isHidden = true
+    addSubview(host)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func layout() {
+    super.layout()
+    host.frame = bounds
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { shown ? super.hitTest(point) : nil }
+
+  func update(shown: Bool, content: (Int) -> AnyView) {
+    if shown, !self.shown { showing += 1 }
+    host.rootView = content(showing)
+    guard shown != self.shown else { return }
+    self.shown = shown
+    if shown { host.isHidden = false }
+    fade += 1
+    let generation = fade
+    let host = host
+    NSAnimationContext.animate(shown ? .slowSmooth : .fastSnap) {
+      host.animator().alphaValue = shown ? 1 : 0
+    } completion: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.fade == generation, !self.shown else { return }
+        host.isHidden = true
+      }
+    }
   }
 }
 
