@@ -336,6 +336,8 @@ struct WorkspaceSettingsPopover: View {
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
   private var showsIconPicker: Bool { editing == .icon }
+  /// The icon picker's room: its tabs, search and 3½ rows of icons.
+  static let pickerHeight: CGFloat = 220
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -344,10 +346,13 @@ struct WorkspaceSettingsPopover: View {
         nameField
       }
       // The picker is laid over the (hidden) settings section, so the popover keeps its size and the swap is a
-      // crossfade. Growing the popover animated its window (AppKit) and its content (SwiftUI) out of step.
-      // As tall as the settings (a fixed 220 pt left the popover's bottom empty once its extensions
-      // became one row of tiles); the icon picker, laid over them, scrolls in that room.
+      // crossfade. Growing the popover animated its window (AppKit) and its content (SwiftUI) out of step. As tall as
+      // the settings (a fixed 220 pt left the popover's bottom empty once its extensions became one row of
+      // tiles); taller while the icon picker is laid over them, for 3½ rows of icons. The height snaps: a growing
+      // popover animated its window and its content out of step.
       settingsSection
+        .frame(minHeight: showsIconPicker ? Self.pickerHeight : nil, alignment: .top)
+        .transaction { $0.animation = nil }
         .opacity(showsIconPicker ? 0 : 1)
         .allowsHitTesting(!showsIconPicker)
         .accessibilityHidden(showsIconPicker)
