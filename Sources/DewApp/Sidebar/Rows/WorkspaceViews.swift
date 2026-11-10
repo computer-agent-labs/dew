@@ -4,9 +4,9 @@ import SwiftUI
 
 /// Workspace tile (`WorkspaceRow.swift`): 38×38 r10 continuous tile (selected / drop target →
 /// accentComplement@0.25, white@0.12 in incognito; else background.highlighted(.low)
-/// shown on hover only; not animated), 24 pt icon (18 pt glyph), unread dot, ⌘
-/// number hint. An incognito workspace's tile shows its own icon with the hat and glasses in the top-right
-/// corner (2026-10-12).
+/// shown on hover only; not animated), 24 pt icon (18 pt glyph), bolt badge for auto-closing workspaces, unread dot, ⌘
+/// number hint. An incognito workspace's tile shows its own icon with the hat and glasses in the bolt's corner, styled
+/// and hovering like the bolt, which it never shows (2026-10-12), nor the "+" while it holds only a new page.
 struct WorkspaceTileView: View {
   let workspace: Workspace
   let isSelected: Bool
@@ -181,8 +181,29 @@ struct WorkspaceTitleView: View {
   @State private var width: CGFloat = 250
   /// A click on the title while the popover is open closes it (the popover's own outside-click close comes first).
   @State private var closedAt: Date?
+  /// The title's whole width, unshortened (hat, name and icon): the pinned icons give way to it.
+  @State private var titleWidth: CGFloat = 0
+  @State private var moreHovered = false
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
+
+  /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
+  /// (with the workspace row on or off).
+  private var moreShown: Bool { hovering || editing != nil }
+
+  /// The pinned icons that fit beside the whole title, at most three: as the sidebar narrows they go one at a time
+  /// (3, 2, 1) before the name shortens (2026-11-10). The ⋯'s room counts though it only shows on hover.
+  private var inlineExtensions: Int {
+    let pinned = app.extensions?.model.pinnedExtensions(in: workspace.id).count ?? 0
+    let used = Metrics.tabContentInset - 1 + titleWidth + 4 + Metrics.tabPadding + Metrics.leftIconWidth
+    let fit = Int(((width - used) / 29).rounded(.down))
+    return min(max(fit, 0), pinned, 3)
+  }
+
+  private func toggleSettings() {
+    if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
+    workspace.liveState.editingAttribute = editing == nil ? .settings : nil
+  }
 
   private var fill: Color {
     if pressed { return palette.frameHighlight.opacity(0.6) }
@@ -192,12 +213,11 @@ struct WorkspaceTitleView: View {
   var body: some View {
     HStack(spacing: 0) {
       Button {
-        if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
-        workspace.liveState.editingAttribute = editing == nil ? .settings : nil
+        toggleSettings()
       } label: {
         HStack(spacing: 5) {
           // Incognito: the hat and glasses first, then the name and icon in plain text (easy
-          // to read, like the top bar's tag).
+          // to read, like the top bar's tag), not italic and faded like a quick workspace's.
           if workspace.isPrivate {
             DewImage.symbol(.incognito)
               .font(.system(size: 14))
@@ -220,6 +240,17 @@ struct WorkspaceTitleView: View {
               .frame(height: Metrics.workspaceTitleIconSize)
           }
         }
+        .background {
+          // The whole title, unshortened, measured: the pinned icons give way to it.
+          HStack(spacing: 5) {
+            if workspace.isPrivate { Color.clear.frame(width: 14, height: 1) }
+            Text(workspace.displayTitle).font(.system(size: 15, weight: .semibold)).kerning(0.1)
+            if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) { Color.clear.frame(width: 18, height: 1) }
+          }
+          .fixedSize()
+          .hidden()
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleWidth = $0 }
+        }
         // The first letter on the page favicons' edge (2026-10-01): the text's 1 pt side bearing short of
         // `tabContentInset`.
         .padding(.leading, Metrics.tabContentInset - 1)
@@ -230,10 +261,25 @@ struct WorkspaceTitleView: View {
       .dewPointerStyle(.link)
       .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
       .accessibilityIdentifier("workspaceTitle.settings")
-      // ≤ 3 pinned icons, the ⋮ overflow when the row is narrow or more are pinned (on this row's width).
-      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hovering || editing != nil)
-        .padding(.trailing, Metrics.tabPadding)
+      // ≤ 3 pinned icons, as many as fit beside the whole title; the rest are in the settings' extensions (no ⋮ menu).
+      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hovering || editing != nil,
+                                overflowMenu: false, inlineLimit: inlineExtensions)
+      if moreShown {
+        // The workspace's settings, as the title's click (the ⋯ is how the workspace row's title
+        // edits; here both do). A page row's ⋯, its whole box the button.
+        Button { toggleSettings() } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(-90)) }
+          .buttonStyle(.tabIcon)
+          .frame(width: Metrics.leftIconWidth)
+          .padding(.vertical, Metrics.tabPadding)
+          .onHover { moreHovered = $0 }
+          .topBarToolTip(moreHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
+          .accessibilityLabel("Workspace settings")
+          .e2eFrame("workspaceTitle.more")
+          .transition(.opacity.combined(with: .offset(x: 6)))
+      }
     }
+    .padding(.trailing, Metrics.tabPadding)
+    .animationWrapper(.easeInOut(duration: 0.12), value: moreShown)
     .frame(height: Metrics.tabPillHeight)
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(fill))
     .onHover { hovering = $0 }

@@ -12,14 +12,8 @@ extension ExtensionsSystem {
   }
 
   /// "Extensions" section of the Workspace Settings popover (the workspace's extensions, each pinned or not).
-  /// `tiles`: the workspace row's look (Settings › Advanced › Experimental › "Workspace row"); else the pinned grid.
-  @ViewBuilder
-  func pinnedExtensionsSettings(workspaceID: UUID, tiles: Bool) -> some View {
-    if tiles {
-      WorkspaceExtensionsSettingsSection(system: self, workspaceID: workspaceID)
-    } else {
-      PinnedExtensionsSettingsSection(system: self, workspaceID: workspaceID)
-    }
+  func pinnedExtensionsSettings(workspaceID: UUID) -> some View {
+    PinnedExtensionsSettingsSection(system: self, workspaceID: workspaceID)
   }
 }
 
@@ -341,10 +335,10 @@ struct NewExtensionPopover: View {
   }
 }
 
-/// Workspace Settings popover section with the workspace row on: the workspace's extensions as tiles (2026-11-10). A click on a tile
+/// Workspace Settings popover section: the workspace's extensions as tiles (2026-11-10). A click on a tile
 /// opens the extension (its popup, from the title row); the badge at its bottom-right corner pins it to the title row or
 /// unpins it; "+" adds one: another installed extension to this workspace, the Chrome Web Store, or the manager.
-struct WorkspaceExtensionsSettingsSection: View {
+struct PinnedExtensionsSettingsSection: View {
   let system: ExtensionsSystem
   let workspaceID: UUID
 
@@ -390,7 +384,7 @@ private struct ExtensionSettingsTile: View {
     let pinned = system.model.isPinned(info.id, in: workspaceID)
     Button { open() } label: {
       ExtensionIconImage(system: system, id: info.id, size: 18)
-        .frame(width: WorkspaceExtensionsSettingsSection.tile.width, height: WorkspaceExtensionsSettingsSection.tile.height)
+        .frame(width: PinnedExtensionsSettingsSection.tile.width, height: PinnedExtensionsSettingsSection.tile.height)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovered ? 0.1 : 0.06)))
         .contentShape(Rectangle())
     }
@@ -468,7 +462,7 @@ private struct AddExtensionTile: View {
       Image(systemName: "plus")
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(Color.primary.opacity(0.75))
-        .frame(width: WorkspaceExtensionsSettingsSection.tile.width, height: WorkspaceExtensionsSettingsSection.tile.height)
+        .frame(width: PinnedExtensionsSettingsSection.tile.width, height: PinnedExtensionsSettingsSection.tile.height)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovered ? 0.1 : 0.06)))
         .contentShape(Rectangle())
     }
@@ -482,47 +476,6 @@ private struct AddExtensionTile: View {
     .dewPointerStyle(.link)
     .accessibilityLabel("Add extensions")
     .e2eFrame("workspaceSettings.addExtension")
-  }
-}
-
-/// Workspace Settings popover section (old "Pinned Extensions" grid), with the workspace row off (the default).
-struct PinnedExtensionsSettingsSection: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
-  let system: ExtensionsSystem
-  let workspaceID: UUID
-
-  var body: some View {
-    let active = system.model.activeExtensions(in: workspaceID).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Pinned Extensions").font(.headline).fontWeight(.medium)
-      // Installed but none on here: not "none installed".
-      Text(active.isEmpty
-           ? (system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace.")
-           : "Select an extension to pin to this workspace:")
-        .foregroundColor(.secondary)
-      ScrollView {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 29), spacing: 4)], alignment: .leading, spacing: 4) {
-          ForEach(active) { info in
-            let pinned = system.model.isPinned(info.id, in: workspaceID)
-            Button { system.model.setPinned(info.id, in: workspaceID, pinned: !pinned) } label: {
-              ExtensionIconImage(system: system, id: info.id, size: 17).padding(6)
-                // Its whole box takes the click, not only the icon.
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .opacity(pinned ? 1 : 0.5)
-            .saturation(pinned ? 1 : 0.5)
-            .background(theme.accent.opacity(pinned ? 0.3 : 0).smoothCornerRadius(5))
-            .help(info.name)
-            .accessibilityLabel(info.name)
-            .accessibilityAddTraits(pinned ? .isSelected : [])
-          }
-        }
-      }
-      .frame(maxHeight: 100)
-      ExtensionNavButton(title: "Manage all extensions", style: .cancel) { system.toggleManager() }
-    }
   }
 }
 
