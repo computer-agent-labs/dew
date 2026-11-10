@@ -478,21 +478,13 @@ public final class AutofillController {
   public static let nonSensitiveCardTypes: Set<String> = ["cc-type", "cc-name", "cc-given-name", "cc-family-name", "cc-exp", "cc-exp-month",
                                                           "cc-exp-year"]
 
-  /// Chromium 154's iframe security rule for a fill (`components/autofill/core/browser/foundations/
-  /// autofill_driver_router.cc`, `AutofillDriverRouter::IsSafeToFill`), for a value of `type` into a field of a frame
-  /// of `fieldOrigin`, in a fill the user started in a field of `triggeredOrigin`, on a page of `mainOrigin`. Safe when:
-  /// (1) the field's origin is the triggered origin; or (2) it is the main origin, the type is non-sensitive, and the
-  /// policy-controlled feature "autofill" is on in the field's frame; or (3) the triggered origin is the main origin and
-  /// that feature is on in the field's frame. The feature (`ContentAutofillDriver::IsPolicyControlledFeatureAutofillEnabled`)
-  /// is forced on for frames of the main frame's origin and otherwise follows the frame's permissions policy; in
-  /// Chromium 154 the "autofill" policy feature depends on a runtime flag that is test-only, so an iframe can't be given
-  /// it with `allow="autofill"` and it is on exactly in frames of the main origin.
+  /// Chromium 154's iframe rule for a fill (`AutofillDriverRouter::IsSafeToFill`, autofill_driver_router.cc), for a value
+  /// of `type` into a frame of `fieldOrigin`, in a fill started in a field of `triggeredOrigin`, on a page of
+  /// `mainOrigin`: the triggered origin gets every value, the main origin the non-sensitive ones (name, expiry, brand).
+  /// Its "autofill" policy clauses reduce to that: the feature is on exactly in main-origin frames in 154 (a test-only
+  /// runtime flag, so `allow="autofill"` gives an iframe nothing).
   public static func isSafeToFill(type: String, fieldOrigin: String, mainOrigin: String, triggeredOrigin: String) -> Bool {
-    let policyEnabled = fieldOrigin == mainOrigin
-    let sensitive = !nonSensitiveCardTypes.contains(type)
-    return fieldOrigin == triggeredOrigin
-      || (fieldOrigin == mainOrigin && !sensitive && policyEnabled)
-      || (triggeredOrigin == mainOrigin && policyEnabled)
+    fieldOrigin == triggeredOrigin || (fieldOrigin == mainOrigin && nonSensitiveCardTypes.contains(type))
   }
 
   /// Chromium's test for cards (`ChromeAutofillClient::IsContextSecure`: the page's URL is cryptographic, https), plus
@@ -503,9 +495,6 @@ public final class AutofillController {
     guard treatsLoopbackAsSecure, scheme == "http", let host = url.host?.lowercased() else { return false }
     return host == "localhost" || host.hasSuffix(".localhost") || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
   }
-
-  /// Whether the tab has a card field a card can go into (the cards modal's "Fill").
-  public func canFillCard(tabID: UUID) -> Bool { suggestions[tabID]?.kind == .card }
 
   /// Whether a frame URL is of `origin` (the frames `deliver` runs a script in).
   public static func frame(_ url: URL, isOf origin: String) -> Bool { PasswordsController.originString(url) == origin }

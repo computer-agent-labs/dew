@@ -135,7 +135,7 @@ final class PasswordsSystem {
 
   func tabDidClose(_ tabID: UUID) {
     controller.tabDidClose(tabID)
-    autofill?.controller.tabDidClose(tabID)
+    autofill?.tabDidClose(tabID)
   }
 
   // MARK: Title bar

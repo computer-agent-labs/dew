@@ -99,6 +99,11 @@ final class AutofillSystem {
     return false
   }
 
+  func tabDidClose(_ tabID: UUID) {
+    controller.tabDidClose(tabID)
+    lastPersonTab[tabID] = nil
+  }
+
   /// The default password manager changed: an extension's brings its own autofill.
   func setActive(_ active: Bool) {
     controller.isActive = active
