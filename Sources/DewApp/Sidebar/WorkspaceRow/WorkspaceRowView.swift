@@ -4,7 +4,8 @@ import QuartzCore
 import SwiftUI
 
 /// The workspace row on screen (`WorkspaceRowController`): an AppKit view laid over the sidebar under the title, its
-/// tiles drawn by SwiftUI in two hosting views (the scrolling regular ones, the pinned special ones and "+"), everything
+/// tiles drawn by SwiftUI in two hosting views (the workspaces, which scroll past three rows; the anchored block: the
+/// special ones and "+"), placed by `WorkspaceGridPlan` (one line, or balanced rows beside the block's column), everything
 /// that moves moved by Core Animation (the team's rule: AppKit owns where things are and how they move, SwiftUI draws
 /// what's inside). Nothing is laid out again while it moves: the hosting views sit at their final frames under a mask.
 ///
@@ -33,11 +34,9 @@ final class WorkspaceRowView: NSView {
   private let scroll = WorkspaceRowScrollView()
   private var regularHost: NSHostingView<AnyView>?
   private var pinnedHost: NSHostingView<AnyView>?
-  private var regularCount = 0
-  private var pinnedCount = 0
   private var colors = Colors()
   private var edgeScrollTimer: Timer?
-  /// The hairline between the workspaces that scroll and the pinned ones (Shared with me, "+").
+  /// The hairline between the workspaces and the anchored block (Shared with me, "+").
   private let divider = CALayer()
   private var edgeScrollStep: CGFloat = 0
 
@@ -149,21 +148,11 @@ final class WorkspaceRowView: NSView {
     applyColors()
   }
 
-  /// The regular tiles changed (their order while a tile is dragged, one added or gone): the drop frames follow at once,
-  /// by id, not only when the count changes (a projected reorder kept the old ids in their slots).
-  func regularSlotsChanged(count: Int) {
-    if regularCount != count {
-      regularCount = count
-      needsLayout = true
-    }
-    refreshDropGeometry()
-  }
-
-  func pinnedSlotsChanged(count: Int) {
-    if pinnedCount != count {
-      pinnedCount = count
-      needsLayout = true
-    }
+  /// The tiles' places changed (a workspace added or gone, their order while a tile is dragged, the panel's width): the
+  /// panel is laid out again and the drop frames follow at once, by id (a projected reorder kept the old
+  /// ids in their slots).
+  func planChanged() {
+    needsLayout = true
     refreshDropGeometry()
   }
 
@@ -184,39 +173,45 @@ final class WorkspaceRowView: NSView {
     }
   }
 
-  // MARK: Layout (fixed slots)
+  // MARK: Layout (the plan's slots)
 
-  private let pitch = WorkspaceRowSlots.pitch
-  /// Slots fill the row's height; their cells sit `WorkspaceRowSlots.inset` in, so the first cell is 4 pt from the row's
-  /// edge, as a page row's favicon chip would be.
-  private var slotTop: CGFloat { (bounds.height - WorkspaceRowSlots.height) / 2 }
-  private var pinnedX: CGFloat { bounds.width - pitch * CGFloat(pinnedCount) }
-  private var viewportRect: CGRect {
-    let end = pinnedCount > 0 ? pinnedX - 1 : bounds.width
-    return CGRect(x: 0, y: slotTop, width: max(pitch, end), height: WorkspaceRowSlots.height)
+  /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`): one line, or the workspaces' rows beside the
+  /// block's column. The SwiftUI tiles are drawn from the same plan, so their slots are worked out here, natively.
+  private var plan: WorkspaceGridPlan {
+    guard let app = controller?.app else { return WorkspaceGridPlan(regular: [], special: [], create: false, across: 6) }
+    return WorkspaceRowSlots.plan(app, width: bounds.width)
   }
 
   override func layout() {
     super.layout()
     if controller?.pendingOpenWaiting == true { DispatchQueue.main.async { [weak self] in self?.controller?.startPendingOpen() } }
     let b = bounds
+    let plan = plan
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     shelf.frame = b
     content.frame = b
-    scroll.frame = viewportRect
-    regularHost?.frame = CGRect(x: 0, y: 0, width: max(viewportRect.width, pitch * CGFloat(regularCount)), height: WorkspaceRowSlots.height)
-    pinnedHost?.frame = CGRect(x: pinnedX, y: slotTop, width: pitch * CGFloat(pinnedCount), height: WorkspaceRowSlots.height)
-    pinnedHost?.isHidden = pinnedCount == 0
-    divider.isHidden = pinnedCount == 0
-    let hairline = 1 / (window?.backingScaleFactor ?? 2)
-    divider.frame = CGRect(x: pinnedX - hairline / 2, y: slotTop + (WorkspaceRowSlots.height - 18) / 2, width: hairline, height: 18)
+    // The scrolling part: all the workspaces' rows, the plan's rows of them in view.
+    let flowWidth = max(1, plan.flowWidth(width: b.width))
+    scroll.frame = CGRect(x: 0, y: 0, width: flowWidth, height: min(b.height, plan.viewportHeight))
+    regularHost?.frame = CGRect(x: 0, y: 0, width: flowWidth, height: max(plan.flowHeight, scroll.frame.height))
+    // The block, and the hairline before it: short in one line, the block's height beside the rows.
+    let block = plan.blockFrame(width: b.width)
+    pinnedHost?.frame = block ?? .zero
+    pinnedHost?.isHidden = block == nil
+    divider.isHidden = block == nil
+    if let block {
+      let hairline = 1 / (window?.backingScaleFactor ?? 2)
+      let inset: CGFloat = plan.isLine ? (WorkspaceGridPlan.slotHeight - 18) / 2 : 7
+      divider.frame = CGRect(x: block.minX - hairline / 2, y: inset, width: hairline, height: max(0, b.height - 2 * inset))
+    }
     material.frame = b
     maskLayer.frame = b
     restBackground.frame = b.insetBy(dx: -Self.bleed, dy: -Self.bleed)
     // Open (not mid-drip): the row's shape follows its size.
     if controller?.state.phase == .open, drip == nil { setShape(restingPath, mask: true) }
     CATransaction.commit()
+    clampScroll()
     updateVisibleSlots()
   }
 
@@ -231,32 +226,50 @@ final class WorkspaceRowView: NSView {
     DispatchQueue.main.async { [weak self] in self?.controller?.startPendingOpen() }
   }
 
-  // MARK: Scrolling
+  // MARK: Scrolling (past three rows, up and down)
 
   @objc private func clipScrolled() {
     updateVisibleSlots()
     if controller?.isInteractive == true { registerDropFrames() }
   }
 
-  /// The tiles fade out over 18 pt at an end with more of them past it (overflow shown by a cut tile
-  /// fading, no arrows; in renders, a hard-cut sliver read as a glitch). A mask on the tiles, not a gradient in the
-  /// row's colour: the row is glass on a glass frame, and the light along its top runs on unbroken (2026-11-08).
+  private var maxScroll: CGFloat { max(0, (regularHost?.frame.height ?? 0) - scroll.contentView.bounds.height) }
+
+  private func scroll(to y: CGFloat) {
+    let clip = scroll.contentView
+    let target = min(max(0, y), maxScroll)
+    guard target != clip.bounds.minY else { return }
+    clip.scroll(to: NSPoint(x: 0, y: target))
+    scroll.reflectScrolledClipView(clip)
+  }
+
+  /// Fewer rows than it was scrolled to (a workspace closed, the panel wider).
+  private func clampScroll() {
+    if scroll.contentView.bounds.minY > maxScroll { scroll(to: maxScroll) }
+  }
+
+  /// The workspaces fade out where more rows are, above or below (overflow shown by cut tiles fading, no
+  /// arrows; in renders, a hard-cut sliver read as a glitch). A mask on the tiles, not a gradient in the row's
+  /// colour: the row is glass on a glass frame, and its light runs on unbroken (2026-11-08).
   private let fadeMask = CAGradientLayer()
 
   private func updateEdgeFades() {
     let clip = scroll.contentView.bounds
-    let left = clip.minX > 0.5
-    let right = clip.maxX < pitch * CGFloat(regularCount) - 0.5
+    let above = clip.minY > 0.5
+    let below = clip.minY < maxScroll - 0.5
     let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if left || right {
-      let stop = Double(min(0.5, 18 / max(1, scroll.bounds.width)))
+    if above || below {
+      let height = Double(max(1, scroll.bounds.height))
+      // The layer's own y runs down when AppKit flipped it.
+      let down = scroll.layer?.isGeometryFlipped ?? true
+      let top = min(0.5, 12 / height), bottom = min(0.5, 16 / height)
       fadeMask.frame = scroll.bounds
-      fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
-      fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
-      fadeMask.colors = [left ? clear : opaque, opaque, opaque, right ? clear : opaque]
-      fadeMask.locations = [0, NSNumber(value: stop), NSNumber(value: 1 - stop), 1]
+      fadeMask.startPoint = CGPoint(x: 0.5, y: down ? 0 : 1)
+      fadeMask.endPoint = CGPoint(x: 0.5, y: down ? 1 : 0)
+      fadeMask.colors = [above ? clear : opaque, opaque, opaque, below ? clear : opaque]
+      fadeMask.locations = [0, NSNumber(value: top), NSNumber(value: 1 - bottom), 1]
       scroll.layer?.mask = fadeMask
     } else {
       scroll.layer?.mask = nil
@@ -264,53 +277,47 @@ final class WorkspaceRowView: NSView {
     CATransaction.commit()
   }
 
-  /// The regular slots wholly in view (their numbers show; a cut one's would be cut too).
+  /// The scrolling tiles whose rows are wholly in view (their numbers show; a cut one's would be cut too).
   private func updateVisibleSlots() {
     updateEdgeFades()
-    let offset = scroll.contentView.bounds.minX
-    let width = scroll.contentView.bounds.width
-    let first = Int((offset / pitch).rounded(.up))
-    let last = Int(((offset + width) / pitch).rounded(.down))
-    let range = first..<max(first, last)
+    let plan = plan
+    let clip = scroll.contentView.bounds
+    let across = max(1, plan.isLine ? plan.flow.count : plan.flowColumns)
+    let first = Int((clip.minY / WorkspaceGridPlan.rowPitch).rounded(.up))
+    let last = Int(((clip.maxY - WorkspaceGridPlan.slotHeight) / WorkspaceGridPlan.rowPitch).rounded(.down))
+    let range = first * across..<max(first, last + 1) * across
     if controller?.fullyVisibleSlots != range { controller?.fullyVisibleSlots = range }
   }
 
-  /// The current workspace wholly in view, without animating (on opening, and when it changes with the row out).
+  /// The current workspace's row wholly in view, without animating (on opening, and when it changes with the row out).
   func revealCurrent() {
     guard let current = controller?.app.currentWorkspace else { return }
     reveal(current)
   }
 
-  /// `workspace`'s tile wholly in view, without animating (a pinned one always is).
+  /// `workspace`'s tile wholly in view, without animating (one in the block always is).
   func reveal(_ workspace: Workspace) {
-    guard let app = controller?.app, let index = WorkspaceRowSlots.regular(app).firstIndex(of: workspace) else { return }
     layoutSubtreeIfNeeded()
-    let clip = scroll.contentView
-    let x = CGFloat(index) * pitch
-    var origin = clip.bounds.origin
-    if x < origin.x {
-      origin.x = x
-    } else if x + pitch > origin.x + clip.bounds.width {
-      origin.x = x + pitch - clip.bounds.width
-    } else {
-      return
+    guard let cell = plan.flow.first(where: { $0.item == .workspace(workspace.id) }) else { return }
+    let clip = scroll.contentView.bounds
+    let top = CGFloat(cell.row) * WorkspaceGridPlan.rowPitch, bottom = top + WorkspaceGridPlan.slotHeight
+    if top < clip.minY {
+      scroll(to: top)
+    } else if bottom > clip.maxY {
+      scroll(to: bottom - clip.height)
     }
-    let maxX = max(0, (regularHost?.frame.width ?? 0) - clip.bounds.width)
-    origin.x = min(max(0, origin.x), maxX)
-    clip.scroll(to: origin)
-    scroll.reflectScrolledClipView(clip)
   }
 
-  /// A page or a tile dragged near either end of the scrolling part: it scrolls under it (up to 180 pt/s).
+  /// A page or a tile dragged near the top or the bottom of the scrolling part: it scrolls under it (up to 180 pt/s).
   func autoscroll(atWindowTopLeft point: CGPoint) {
     guard let window, let content = window.contentView else { return }
     let local = scroll.convert(NSPoint(x: point.x, y: content.bounds.height - point.y), from: nil)
-    let zone: CGFloat = 16
+    let zone: CGFloat = 12
     var step: CGFloat = 0
-    if local.y >= 0, local.y <= scroll.bounds.height {
-      if local.x < zone, local.x > -zone { step = -3 * (1 - max(0, local.x) / zone) }
-      if local.x > scroll.bounds.width - zone, local.x < scroll.bounds.width + zone {
-        step = 3 * (1 - max(0, scroll.bounds.width - local.x) / zone)
+    if maxScroll > 0, local.x >= 0, local.x <= scroll.bounds.width {
+      if local.y < zone, local.y > -zone { step = -3 * (1 - max(0, local.y) / zone) }
+      if local.y > scroll.bounds.height - zone, local.y < scroll.bounds.height + zone {
+        step = 3 * (1 - max(0, scroll.bounds.height - local.y) / zone)
       }
     }
     edgeScrollStep = step
@@ -331,45 +338,44 @@ final class WorkspaceRowView: NSView {
   }
 
   private func edgeScrollTick() {
-    let clip = scroll.contentView
-    let maxX = max(0, (regularHost?.frame.width ?? 0) - clip.bounds.width)
-    var origin = clip.bounds.origin
-    origin.x = min(max(0, origin.x + edgeScrollStep), maxX)
-    guard origin.x != clip.bounds.minX else { return }
-    clip.scroll(to: origin)
-    scroll.reflectScrolledClipView(clip)
+    let before = scroll.contentView.bounds.minY
+    scroll(to: before + edgeScrollStep)
+    guard scroll.contentView.bounds.minY != before else { return }
     controller?.app.dragController.retrackAfterListMoved()
   }
 
   // MARK: Drop frames (window, top-left)
 
-  /// The tiles' frames for drags (`SidebarDropFrames`): from their fixed slots, only once the row is open.
+  /// The tiles' frames for drags (`SidebarDropFrames`): from the plan's slots, only once the row is open.
   func registerDropFrames() {
     guard controller?.isInteractive == true, let app = controller?.app, let window, let contentView = window.contentView,
-          let regularHost else { return }
+          let regularHost, let pinnedHost else { return }
     let height = contentView.bounds.height
     func toWindow(_ r: CGRect, from view: NSView) -> CGRect {
       let w = view.convert(r, to: nil)
       return CGRect(x: w.minX, y: height - w.maxY, width: w.width, height: w.height)
     }
+    /// A slot's 28 pt cell.
+    func cell(_ slot: CGRect) -> CGRect {
+      CGRect(x: slot.midX - WorkspaceRowSlots.cell / 2, y: slot.minY + WorkspaceRowSlots.insetY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+    }
+    let plan = plan
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
-    let insetX = WorkspaceRowSlots.insetX, inset = WorkspaceRowSlots.insetY
-    let tile = WorkspaceRowSlots.cell
-    let regular = WorkspaceRowSlots.regular(app)
-    for (i, ws) in regular.enumerated() {
-      frames.workspaces[ws.id] = toWindow(CGRect(x: CGFloat(i) * pitch + insetX, y: inset, width: tile, height: tile), from: regularHost)
-      frames.scrollingWorkspaceIDs.insert(ws.id)
-    }
     frames.newWorkspaceButton = nil
     frames.newWorkspaceButtonPinned = true
-    if let pinnedHost {
-      let special = WorkspaceRowSlots.special(app)
-      for (i, ws) in special.enumerated() {
-        frames.workspaces[ws.id] = toWindow(CGRect(x: CGFloat(i) * pitch + insetX, y: inset, width: tile, height: tile), from: pinnedHost)
+    for placed in plan.flow {
+      guard case .workspace(let id) = placed.item else { continue }
+      frames.workspaces[id] = toWindow(cell(plan.flowSlot(placed, width: bounds.width)), from: regularHost)
+      frames.scrollingWorkspaceIDs.insert(id)
+    }
+    for placed in plan.block {
+      let frame = toWindow(cell(plan.blockSlot(placed, width: bounds.width)), from: pinnedHost)
+      switch placed.item {
+      case .workspace(let id): frames.workspaces[id] = frame
+      case .create: frames.newWorkspaceButton = frame
       }
-      frames.newWorkspaceButton = toWindow(CGRect(x: CGFloat(special.count) * pitch + insetX, y: inset, width: tile, height: tile), from: pinnedHost)
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
     app.sidebar.dropFrames = frames
@@ -398,7 +404,7 @@ final class WorkspaceRowView: NSView {
   /// Nothing reaches the pages under the row (the controller sends the row's gestures to `scrollRow` anyway).
   override func scrollWheel(with event: NSEvent) {}
 
-  /// A scroll gesture that began over the row, wherever the pointer is now: its tiles move sideways.
+  /// A scroll gesture that began over the row, wherever the pointer is now: its workspaces' rows move up and down.
   func scrollRow(with event: NSEvent) {
     scroll.scrollWheel(with: event)
   }
@@ -698,20 +704,10 @@ final class FlippedView: NSView {
   override var isFlipped: Bool { true }
 }
 
-/// The row's scrolling part: sideways only. A wheel mouse's vertical turns scroll it sideways; nothing goes on to the
-/// page list under the row.
+/// The workspaces' rows: they scroll up and down only (a sideways swipe over the row moves nothing).
 final class WorkspaceRowScrollView: NSScrollView {
   override func scrollWheel(with event: NSEvent) {
-    if !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) {
-      let clip = contentView
-      let maxX = max(0, (documentView?.frame.width ?? 0) - clip.bounds.width)
-      var origin = clip.bounds.origin
-      origin.x = min(max(0, origin.x - event.scrollingDeltaY * 4), maxX)
-      clip.scroll(to: origin)
-      reflectScrolledClipView(clip)
-      return
-    }
-    guard abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) || event.phase == [] && event.momentumPhase != [] else { return }
+    guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) || event.phase == [] && event.momentumPhase != [] else { return }
     super.scrollWheel(with: event)
   }
 }
@@ -742,6 +738,6 @@ struct WorkspaceRowHost: NSViewRepresentable {
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: WorkspaceRowView, context: Context) -> CGSize? {
-    CGSize(width: proposal.width ?? controller.rowFrame.width, height: WorkspaceRowController.rowHeight)
+    CGSize(width: proposal.width ?? controller.rowFrame.width, height: max(WorkspaceRowController.rowHeight, controller.rowFrame.height))
   }
 }

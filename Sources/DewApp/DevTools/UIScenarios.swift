@@ -199,7 +199,7 @@ enum UIScenarios {
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
-      wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowmany,
+      wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
@@ -858,10 +858,11 @@ enum UIScenarios {
       case .appletsempty:
         DemoContent.clearApplets(app: app)
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
-           .wsrowmany, .wsrowclip, .wsrowclipdark:
+           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark:
         // The workspace row (Settings › Advanced › Experimental, 2026-11-07): the sidebar of `sidebarall` without the
         // column; at rest, the icon lifted, the row pinned open, ⌘ held (numbers), ⌘ held with the sidebar hidden, the
-        // narrowest sidebar, many workspaces, and `…clip` the opening as frames (`<name>-clip/NNN.png`, slowed down 8×).
+        // narrowest sidebar, enough workspaces for two rows and for three that scroll (the block a column beside them), and
+        // `…clip` the opening as frames (`<name>-clip/NNN.png`, slowed down 8×).
         let dark = [.wsrowrestdark, .wsrowdark, .wsrowcmddark, .wsrowclipdark].contains(self)
         app.preferences.colorScheme = dark ? .dark : .light
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -875,8 +876,9 @@ enum UIScenarios {
         if shared.tabs.isEmpty { _ = app.actions.createTab(in: shared, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
         DemoContent.seedApplets(app: app, count: 6)
         if let ws { DemoContent.seedFolder(app: app, in: ws) }
-        if self == .wsrowmany {
-          for (i, icon) in ["📚", "🏠", "✈️", "🎧", "🧪", "🛒", "🎮", "📈", "🌱", "🧘", "🍳", "📷"].enumerated() {
+        if self == .wsrowmany || self == .wsrowtwo {
+          let icons = ["📚", "🏠", "✈️", "🎧", "🧪", "🛒", "🎮", "📈", "🌱", "🧘", "🍳", "📷", "🎨", "🧭", "🎲", "🪴"]
+          for (i, icon) in icons.prefix(self == .wsrowtwo ? 4 : icons.count).enumerated() {
             _ = app.actions.createWorkspace(title: "Space \(i + 1)", icon: icon, goTo: false)
           }
         }
@@ -893,7 +895,7 @@ enum UIScenarios {
         switch self {
         case .wsrowbubble:
           row.debugRaiseBubble()
-        case .wsrow, .wsrowdark, .wsrownarrow, .wsrowmany:
+        case .wsrow, .wsrowdark, .wsrownarrow, .wsrowtwo, .wsrowmany:
           row.iconClicked()
         case .wsrowcmd, .wsrowcmddark:
           app.sidebar.showWorkspaceNumbers = true
@@ -1282,7 +1284,7 @@ enum UIScenarios {
       case .darkmac:
         NSApp.appearance = nil
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
-           .wsrowmany, .wsrowclip, .wsrowclipdark:
+           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark:
         app.sidebar.showWorkspaceNumbers = false
         app.workspaceRow.commandHoldEnded()
         app.preferences.enableWorkspaceRow = false

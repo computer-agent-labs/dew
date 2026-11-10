@@ -2,16 +2,16 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The workspace row's icons (`WorkspaceRowView` hosts them; Core Animation moves them), sized and spaced as a page
-/// row: a 36 pt row, every icon in the same 28 pt cell on a 48 pt pitch (an emoji and a picture take the same room, so
-/// the gaps are even), the first cell 10 pt in, where a page row's favicon sits. The regular workspaces
-/// and scroll; the special ones (Shared with me) and the "+" are pinned at the row's right end, past a hairline. Their
-/// places are fixed slots, so their drop frames are worked out natively rather than reported by SwiftUI.
+/// The workspace row's icons (`WorkspaceRowView` hosts them; Core Animation moves them), sized as a page row: 36 pt
+/// slots, every icon in the same 28 pt cell (an emoji and a picture take the same room, so the gaps are even). `WorkspaceGridPlan` places them (2026-11-09/10): one line while everything fits, then the workspaces in
+/// balanced rows beside the anchored block's column (the special workspaces, then "+"), the workspaces scrolling past
+/// three rows. Their places are the plan's slots, so their drop frames are worked out natively rather than reported by
+/// SwiftUI.
 enum WorkspaceRowSlots {
-  /// A slot: a cell and its share of the gaps either side.
-  static let pitch: CGFloat = 48
-  /// A slot's height: the row's.
-  static let height: CGFloat = Metrics.tabPillHeight
+  /// A tile's own width in its slot (the slot is `WorkspaceGridPlan.pitch(width:)` wide, never less).
+  static let pitch: CGFloat = WorkspaceGridPlan.minimumPitch
+  /// A slot's height: a page row's pill.
+  static let height: CGFloat = WorkspaceGridPlan.slotHeight
   /// The cell: the selected workspace's chip, the hover's, the drop target's.
   static let cell: CGFloat = 28
   /// From a slot's edges to its cell.
@@ -30,6 +30,16 @@ enum WorkspaceRowSlots {
     app.library.visibleWorkspaces.filter(\.isSpecial)
   }
 
+  /// Where the tiles go across `width` (`WorkspaceGridPlan`).
+  @MainActor static func plan(_ app: AppState, width: CGFloat) -> WorkspaceGridPlan {
+    WorkspaceGridPlan(regular: regular(app).map(\.id), special: special(app).map(\.id), create: true,
+                      across: WorkspaceGridPlan.across(width: width))
+  }
+
+  @MainActor static func byID(_ app: AppState) -> [UUID: Workspace] {
+    Dictionary(app.library.visibleWorkspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
   /// ⌘1…⌘9 go to the first nine visible workspaces, specials included (`BrowserActions.goToWorkspace(number:)`).
   @MainActor static func numbers(_ app: AppState) -> [UUID: Int] {
     var out: [UUID: Int] = [:]
@@ -38,49 +48,61 @@ enum WorkspaceRowSlots {
   }
 }
 
-/// The scrolling part: the regular workspaces.
+/// The scrolling part: the regular workspaces (and a special one waiting to join the block), in the plan's slots.
 struct WorkspaceRowStrip: View {
   let controller: WorkspaceRowController
   @Environment(AppState.self) private var app
 
   var body: some View {
-    let regular = WorkspaceRowSlots.regular(app)
+    let width = controller.rowFrame.width
+    let plan = WorkspaceRowSlots.plan(app, width: width)
+    let byID = WorkspaceRowSlots.byID(app)
     let numbers = WorkspaceRowSlots.numbers(app)
-    HStack(spacing: 0) {
-      ForEach(Array(regular.enumerated()), id: \.element.id) { index, ws in
-        WorkspaceRowTile(controller: controller, workspace: ws, slot: index, number: numbers[ws.id])
+    ZStack(alignment: .topLeading) {
+      ForEach(Array(plan.flow.enumerated()), id: \.element.item) { index, cell in
+        if case .workspace(let id) = cell.item, let workspace = byID[id] {
+          let slot = plan.flowSlot(cell, width: width)
+          WorkspaceRowTile(controller: controller, workspace: workspace, slot: index, number: numbers[id])
+            .frame(width: slot.width, height: slot.height)
+            .offset(x: slot.minX, y: slot.minY)
+        }
       }
     }
-    .frame(height: WorkspaceRowSlots.height)
-    .fixedSize()
-    // At the host's leading edge, where the slots' frames are worked out from (a host wider than its tiles centred them).
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    // From the host's top-left corner, where the slots' frames are worked out from.
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .accessibilityHidden(!controller.isInteractive)
-    .onChange(of: regular.map(\.id), initial: true) { _, ids in controller.view?.regularSlotsChanged(count: ids.count) }
+    .onChange(of: plan, initial: true) { _, _ in controller.planChanged() }
   }
 }
 
-/// The pinned part at the right end: the special workspaces (Shared with me), then "+" in the row's corner.
+/// The anchored block: the special workspaces (Shared with me), then "+"; the row's right end in one line, a column
+/// beside the workspaces' rows otherwise.
 struct WorkspaceRowPinned: View {
   let controller: WorkspaceRowController
   @Environment(AppState.self) private var app
 
   var body: some View {
-    let special = WorkspaceRowSlots.special(app)
+    let width = controller.rowFrame.width
+    let plan = WorkspaceRowSlots.plan(app, width: width)
+    let byID = WorkspaceRowSlots.byID(app)
     let numbers = WorkspaceRowSlots.numbers(app)
-    HStack(spacing: 0) {
-      ForEach(special) { ws in
-        WorkspaceRowTile(controller: controller, workspace: ws, slot: nil, number: numbers[ws.id])
+    ZStack(alignment: .topLeading) {
+      ForEach(plan.block, id: \.item) { cell in
+        let slot = plan.blockSlot(cell, width: width)
+        Group {
+          switch cell.item {
+          case .workspace(let id):
+            if let workspace = byID[id] { WorkspaceRowTile(controller: controller, workspace: workspace, slot: nil, number: numbers[id]) }
+          case .create:
+            WorkspaceRowCreateTile(controller: controller)
+          }
+        }
+        .frame(width: slot.width, height: slot.height)
+        .offset(x: slot.minX, y: slot.minY)
       }
-      WorkspaceRowCreateTile(controller: controller)
     }
-    .frame(height: WorkspaceRowSlots.height)
-    .fixedSize()
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .accessibilityHidden(!controller.isInteractive)
-    .onChange(of: special.map(\.id), initial: true) { _, ids in
-      controller.view?.pinnedSlotsChanged(count: ids.count + 1)
-    }
   }
 }
 
@@ -89,7 +111,7 @@ struct WorkspaceRowPinned: View {
 struct WorkspaceRowTile: View {
   let controller: WorkspaceRowController
   let workspace: Workspace
-  /// Its slot in the scrolling part (nil: pinned).
+  /// Its place in the scrolling part's order (nil: in the block).
   let slot: Int?
   let number: Int?
   @Environment(AppState.self) private var app

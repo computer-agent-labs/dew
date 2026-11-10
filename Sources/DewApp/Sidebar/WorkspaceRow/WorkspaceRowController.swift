@@ -57,7 +57,8 @@ final class WorkspaceRowController {
   private(set) var keyboardFocus: UUID?
   /// The row's frame, in the sidebar's coordinates (`WorkspaceRowSpace`): under the title's pill.
   private(set) var rowFrame: CGRect = .zero
-  /// The scrolling part's slots wholly in view (`WorkspaceRowView`): only their tiles show ⌘ numbers.
+  /// The scrolling part's tiles wholly in view, by their place in its order (`WorkspaceRowView`): only they show ⌘
+  /// numbers.
   var fullyVisibleSlots: Range<Int> = 0..<0
 
   /// The setting is on.
@@ -77,8 +78,9 @@ final class WorkspaceRowController {
   @ObservationIgnored weak var sidebarAnchor: NSView?
   @ObservationIgnored private var deferredTitle: (CGRect, CGRect, CGRect, CGRect)?
 
-  /// A page row's pill (the row is sized and spaced as a page row).
-  static let rowHeight: CGFloat = Metrics.tabPillHeight
+  /// One line of tiles: a page row's pill (the row is sized and spaced as a page row). More rows
+  /// make it taller (`rowFrame`).
+  static let rowHeight: CGFloat = WorkspaceGridPlan.slotHeight
   /// E2E posts its own events (the hardware's modifier state knows nothing of them).
   static let postedInput = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
   static let gap: CGFloat = 4
@@ -341,16 +343,28 @@ final class WorkspaceRowController {
     identityFrame = identity
     nameFrame = name
     iconFrame = icon
-    if changed {
-      let frame = CGRect(x: title.minX, y: title.maxY + Self.gap, width: title.width, height: Self.rowHeight)
-      if frame != rowFrame {
-        rowFrame = frame
-        // Moved under a row that's out (a switch changed the applets' height): it lands in its new place at once.
-        if state.isVisible { view?.layoutMovedWhileOpen() }
-      }
-    }
+    if changed { refreshRowFrame() }
     // The icon may come after the title: an open waiting for it goes now.
     startPendingOpen()
+  }
+
+  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`: one line is a page row's pill).
+  private func refreshRowFrame() {
+    let title = titleFrame
+    let height = WorkspaceRowSlots.plan(app, width: title.width).height
+    let frame = CGRect(x: title.minX, y: title.maxY + Self.gap, width: title.width, height: height)
+    if frame != rowFrame {
+      rowFrame = frame
+      // Moved under a row that's out (a switch changed the applets' height), or taller or shorter: at once.
+      if state.isVisible { view?.layoutMovedWhileOpen() }
+    }
+  }
+
+  /// The tiles' places changed (a workspace added or gone, a dragged tile's projected place): the row's height and the
+  /// view's slots follow.
+  func planChanged() {
+    refreshRowFrame()
+    view?.planChanged()
   }
 
   /// The title, and the gap under it and the row while it's out: where the pointer keeps the hover.
@@ -591,10 +605,14 @@ final class WorkspaceRowController {
   /// The icon was pressed from the keyboard (Full Keyboard Access, VoiceOver): ← → Return work on the row.
   @ObservationIgnored private var keyboardMode = false
 
-  /// The ring's order, as in the row: the regular workspaces, the pinned ones, then "+".
+  /// The ring's order, as the tiles read: the workspaces, then the block (the special ones, "+").
   private var keyboardOrder: [UUID] {
-    WorkspaceRowSlots.regular(app).map(\.id) + WorkspaceRowSlots.special(app).map(\.id)
-      + [Self.createFocusID]
+    WorkspaceRowSlots.plan(app, width: rowFrame.width).order.map { item in
+      switch item {
+      case .workspace(let id): return id
+      case .create: return Self.createFocusID
+      }
+    }
   }
 
   private func moveKeyboardFocus(_ step: Int) {

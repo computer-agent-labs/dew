@@ -545,6 +545,74 @@ extension UISuites {
       await swipe(dx: 0.3, dy: -8)
       ctx.expect(index() == list.count - 1, "a vertical scroll switches nothing")
     }
+
+    // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
+    // in front.
+    s.test("workspace row grid: many workspaces fill balanced rows, Shared with me and + stand in a column beside them, the current one's row scrolls into view",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
+      // Enough for more than three rows.
+      for i in 0..<max(0, 17 - WorkspaceRowSlots.regular(app).count) { _ = try await ctx.workspace(d, "Grid \(i)", tree: [("g\(i)", [])]) }
+      let first = try ctx.unwrap(WorkspaceRowSlots.regular(app).first, "a first workspace")
+      await d.e2eSelectWorkspace(id: first.id.uuidString)
+      try await ctx.waitUntil("on the first workspace", timeout: 3) { app.currentWorkspace === first }
+      ctx.onCleanup { app.actions.goToWorkspace(start) }
+      await ctx.sleep(0.4)
+      let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
+      ctx.log("grid plan: \(plan.rows) rows of \(plan.flowRows), \(plan.columns) across, block \(plan.block.count), width \(row.rowFrame.width)")
+      ctx.expect(!plan.isLine && plan.rows == 3 && plan.scrolls, "three rows of workspaces in view, more below")
+      ctx.expectEqual(row.rowFrame.height, plan.height, "the row is as tall as its rows")
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
+      await ctx.sleep(0.5)
+      _ = ctx.capture(w, "workspace-row-grid")
+      var frames = app.sidebar.dropFrames
+      let flow = plan.flow.compactMap { cell -> CGRect? in
+        if case .workspace(let id) = cell.item { return frames.visibleWorkspaceFrame(id) }
+        return nil
+      }
+      let block = plan.block.compactMap { cell -> CGRect? in
+        switch cell.item {
+        case .workspace(let id): return frames.workspaces[id]
+        case .create: return frames.newWorkspaceButton
+        }
+      }
+      ctx.expectEqual(block.count, plan.block.count, "every tile of the block has its frame")
+      ctx.expect(Set(block.map { Int($0.midX.rounded()) }).count == 1, "the block is one column")
+      ctx.expect(block.allSatisfy { tile in flow.allSatisfy { $0.maxX <= tile.minX } }, "the block is to the right of every workspace")
+      ctx.expect(zip(block, block.dropFirst()).allSatisfy { $0.midY < $1.midY }, "its tiles one under the other")
+      ctx.expect(frames.newWorkspaceButton.map { plus in block.allSatisfy { $0.maxY <= plus.maxY } } ?? false, "\"+\" ends the block")
+      ctx.expect(Set(flow.map { Int($0.minY.rounded()) }).count >= 3, "at least three rows of workspaces in view")
+      ctx.expect(flow.indices.allSatisfy { i in flow.indices.allSatisfy { j in i == j || !flow[i].intersects(flow[j]) } }, "no two tiles share a slot")
+      // Where "+" is in the row (the row itself moves with the title: workspaces have their own applets above it).
+      @MainActor func plusInRow() -> [Int]? {
+        guard let plus = app.sidebar.dropFrames.newWorkspaceButton, let rowFrame = row.rowFrameInWindow else { return nil }
+        return [Int((plus.minX - rowFrame.minX).rounded()), Int((plus.minY - rowFrame.minY).rounded())]
+      }
+      let plusBefore = plusInRow()
+      // The last workspace's row is below the rows in view; with it current, the row opens scrolled to it.
+      let last = try ctx.unwrap(WorkspaceRowSlots.regular(app).last, "a last workspace")
+      ctx.expect((frames.visibleWorkspaceFrame(last.id)?.height ?? 0) < WorkspaceRowSlots.cell - 1, "the last workspace's row starts out of view")
+      row.iconClicked()
+      try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
+      await d.e2eSelectWorkspace(id: last.id.uuidString)
+      try await ctx.waitUntil("on the last workspace", timeout: 3) { app.currentWorkspace === last }
+      await ctx.sleep(0.4)
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens again", timeout: 4) { row.isInteractive }
+      await ctx.sleep(0.5)
+      frames = app.sidebar.dropFrames
+      ctx.expect((frames.visibleWorkspaceFrame(last.id)?.height ?? 0) > WorkspaceRowSlots.cell - 1, "the current workspace's row is in view")
+      ctx.expect((frames.visibleWorkspaceFrame(first.id)?.height ?? 0) < WorkspaceRowSlots.cell - 1, "the first row scrolled out of view")
+      ctx.expect(plusBefore != nil && plusInRow() == plusBefore, "the block did not move in the row", "\(String(describing: plusBefore)) then \(String(describing: plusInRow()))")
+      _ = ctx.capture(w, "workspace-row-grid-scrolled")
+      row.iconClicked()
+      try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
+    }
   }
 }
 

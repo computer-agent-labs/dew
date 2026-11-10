@@ -424,7 +424,7 @@ private struct WorkspaceRowPlacement: View {
     WorkspaceRowHost(controller: controller, colors: WorkspaceRowView.Colors(
       surface: NSColor(palette.background), highlight: .white, divider: NSColor(Color.primary.opacity(dark ? 0.2 : 0.16)), dark: dark,
       glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
-      .frame(width: max(1, frame.width), height: WorkspaceRowController.rowHeight)
+      .frame(width: max(1, frame.width), height: max(WorkspaceRowController.rowHeight, frame.height))
       .allowsHitTesting(controller.isVisible)
       .accessibilityHidden(!controller.isInteractive)
       // Laid out there (not offset: an offset platform view's frame and its drawing can part).
