@@ -254,7 +254,8 @@ extension UISuites {
       ctx.expect(!native.liveIsHidden, "real list visible after handoff")
       ctx.expect(app.dragController.tabList?.listedWorkspaceID == next.id, "uncovered table contains the committed workspace")
       let anchor = row.currentGlyphFrame()
-      ctx.expect(anchor.midX > oldAnchor.midX + 20, "the wider title really moved the glyph")
+      // The icon leads the title, in the favicon column: another name never moves it.
+      ctx.expect(abs(anchor.midX - oldAnchor.midX) < 0.5, "the icon keeps its place with the other workspace's name")
       let liveAnchor = try ctx.unwrap(row.glyphAnchor, "glyph native anchor")
       let rowView = try ctx.unwrap(row.view, "row native view")
       let converted = liveAnchor.convert(liveAnchor.bounds, to: rowView)
@@ -389,7 +390,7 @@ extension UISuites {
       let glyphAfter = row.currentGlyphFrame()
       let expected = CGPoint(x: glyphAfter.midX - row.rowFrame.minX, y: glyphAfter.midY - row.rowFrame.minY)
       ctx.log("glyph x \(glyphBefore.midX) → \(glyphAfter.midX); drip's last source \(String(describing: lastSource)), icon \(expected)")
-      ctx.expect(glyphAfter.midX > glyphBefore.midX + 20, "the longer name moved the icon")
+      ctx.expect(abs(glyphAfter.midX - glyphBefore.midX) < 0.5, "the icon keeps its place with a longer name (it leads the title)")
       if let lastSource {
         ctx.expect(hypot(lastSource.x - expected.x, lastSource.y - expected.y) < 1.5, "the drip went back into the icon where it is now")
       } else {
