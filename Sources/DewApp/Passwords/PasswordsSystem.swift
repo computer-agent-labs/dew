@@ -27,6 +27,8 @@ import UniformTypeIdentifiers
 final class PasswordsSystem {
   @ObservationIgnored let commands: CommandSystem
   let controller: PasswordsController
+  /// Addresses (`AutofillSystem`): the same gating, engine hooks and account scope. Set by the app after init.
+  var autofill: AutofillSystem?
   @ObservationIgnored var authenticator: any PasswordsAuthenticating
   @ObservationIgnored private let settingsURL: URL
 
@@ -88,8 +90,11 @@ final class PasswordsSystem {
     return extensions.currentPasswordManager == ExtensionDefaults.builtIn
   }
 
-  /// The login-form script, while Dew is the default password manager.
-  var userScripts: [UserScript] { isBuiltInDefault ? [PasswordsPageScript.userScript] : [] }
+  /// The login-form script and the address-form one, while Dew is the default password manager.
+  var userScripts: [UserScript] {
+    guard isBuiltInDefault else { return [] }
+    return [PasswordsPageScript.userScript] + (autofill != nil ? [AutofillPageScript.userScript] : [])
+  }
 
   private func observeDefaultPasswordManager() {
     withObservationTracking {
@@ -101,6 +106,7 @@ final class PasswordsSystem {
         if active != self.controller.isActive {
           self.controller.isActive = active
           if !active { for tabID in self.controller.suggestions.keys { self.controller.hide(tabID: tabID) } }
+          self.autofill?.setActive(active)
           self.onUserScriptsChanged()
         }
         self.observeDefaultPasswordManager()
@@ -113,13 +119,24 @@ final class PasswordsSystem {
   /// Forward `BrowserHandleDelegate.didReceiveScriptMessage`. Returns false for other scripts' messages.
   @discardableResult
   func handleScriptMessage(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
+    if let autofill, autofill.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID) { return true }
     guard name == PasswordsPageScript.messageName else { return false }
     controller.isActive = isBuiltInDefault
-    return controller.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
+    let handled = controller.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
+    // An email field can be both a login's and an address form's: the logins' list goes first.
+    if controller.suggestions[tabID]?.visible == true { autofill?.controller.hide(tabID: tabID) }
+    return handled
   }
 
-  func tabDidNavigate(_ tabID: UUID) { controller.tabDidNavigate(tabID) }
-  func tabDidClose(_ tabID: UUID) { controller.tabDidClose(tabID) }
+  func tabDidNavigate(_ tabID: UUID) {
+    controller.tabDidNavigate(tabID)
+    autofill?.controller.tabDidNavigate(tabID)
+  }
+
+  func tabDidClose(_ tabID: UUID) {
+    controller.tabDidClose(tabID)
+    autofill?.controller.tabDidClose(tabID)
+  }
 
   // MARK: Title bar
 

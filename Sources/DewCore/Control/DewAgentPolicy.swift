@@ -12,7 +12,8 @@ public enum DewAgentPolicy {
   /// the microphone, the clipboard, the debug state, and turning tweaks on and off (only the person keeps a tweak, and
   /// only they turn them back on).
   public static let personOnlyCommands: Set<CommandID> = [
-    .logOut, .signIn, .openPasswordManager, .viewDewPasswords, .addNewCreditCard, .viewCardCredentials, .changePasswordManager,
+    .logOut, .signIn, .openPasswordManager, .viewDewPasswords, .addNewCreditCard, .viewCardCredentials, .viewSavedAddresses,
+    .changePasswordManager,
     .setDefaultBrowser, .changeAdBlocker, .autoHideTopbar, .editAutoSyncPreferences, .toggleNudges,
     .toggleRecordingForAssistant, .pasteAndMatchStyle, .importUnpackedExtension, .saveState, .loadState, .turnOffAllTweaks, .hideOnPage,
   ]

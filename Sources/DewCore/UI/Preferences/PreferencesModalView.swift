@@ -34,10 +34,11 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no password manager, no profiles, no tweaks yet) opens General instead.
+    // A tab this build leaves out (no AI, no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
       || (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
+      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -154,7 +155,7 @@ struct PasswordsPreferencesView<Manager: View>: View {
       if provider != nil {
         SettingsGroup {
           if let provider {
-            SettingsPicker("Password manager", subtitle: "Fills in and saves your logins.",
+            SettingsPicker("Password manager", subtitle: "Fills in and saves your logins and addresses.",
                            selection: Binding(get: { _ = revision; return provider.currentPasswordManager },
                                               set: { provider.setDefaultPasswordManager($0); revision += 1 })) {
               ForEach(provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }, id: \.id) { Text($0.title).tag($0.id) }

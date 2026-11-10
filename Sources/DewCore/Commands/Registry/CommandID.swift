@@ -225,6 +225,7 @@ public extension CommandID {
   static let viewDewPasswords: CommandID = "viewDewPasswords"
   static let addNewCreditCard: CommandID = "addNewCreditCard"
   static let viewCardCredentials: CommandID = "viewCardCredentials"
+  static let viewSavedAddresses: CommandID = "viewSavedAddresses"
   static let changePasswordManager: CommandID = "changePasswordManager"
 
   // MARK: Settings & privacy

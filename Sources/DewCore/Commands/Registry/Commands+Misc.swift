@@ -191,6 +191,7 @@ extension Commands {
         if let id = inv.env.extensions?.defaultPasswordManagerExtensionID {
           inv.env.toggleExtensionPopup(id)
         } else {
+          inv.env.autofillSection = .passwords
           inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)
         }
       },
@@ -198,7 +199,18 @@ extension Commands {
       CommandDefinition(.viewDewPasswords, row: { _ in
         CommandRow(title: "View Dew Keychain passwords", subtitle: "(Dew)", icon: .symbol("key.icloud.fill"), category: .passwordsCredentials,
                    keywords: "password manager autofill", priority: .medium)
-      }) { inv in inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut) },
+      }) { inv in
+        inv.env.autofillSection = .passwords
+        inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)
+      },
+
+      CommandDefinition(.viewSavedAddresses, row: { _ in
+        CommandRow(title: "Show saved addresses", icon: .symbol("house.fill"), category: .passwordsCredentials,
+                   keywords: "autofill address contact shipping billing phone email", priority: .low)
+      }) { inv in
+        inv.env.autofillSection = .addresses
+        inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)
+      },
 
       CommandDefinition(.addNewCreditCard, row: { _ in
         CommandRow(title: "Add new card details", icon: .symbol("creditcard.fill"), category: .passwordsCredentials,

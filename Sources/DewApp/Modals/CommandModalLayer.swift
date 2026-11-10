@@ -333,6 +333,9 @@ struct CommandModalContent: View {
     case .saveCardDetails:
       BackendStubModalView(title: "Save card details?", icon: .symbol("key.fill"))
 
+    case .saveAddress(let tabID):
+      SaveAddressModalView(system: system.passwords?.autofill, tabID: tabID)
+
     case .addNewCreditCard:
       BackendStubModalView(title: "Add new credit card", icon: .symbol("creditcard.fill"))
 

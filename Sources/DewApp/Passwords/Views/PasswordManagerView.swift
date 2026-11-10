@@ -3,8 +3,9 @@ import DewCore
 import SwiftUI
 
 extension PasswordsSystem {
-  /// Preferences › Passwords.
-  func managerView() -> some View { PasswordManagerView(system: self) }
+  /// Settings › Passwords & AutoFill: the saved passwords, and the
+  /// saved addresses beside them.
+  func managerView() -> some View { AutofillManagerTabs(system: self) }
 }
 
 /// Old `PasswordManagerView` (380 pt high; now the rest of Settings › Passwords): locked until Touch ID / the device password, then a searchable list of saved

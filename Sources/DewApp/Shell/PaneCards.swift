@@ -771,6 +771,12 @@ struct PaneContent: View {
         passwords.suggestionsOverlay(tabID: tab.id)
           .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
           .offset(x: contentFrame.minX, y: contentFrame.minY)
+        // Saved addresses under the focused address field.
+        if let autofill = passwords.autofill {
+          autofill.suggestionsOverlay(tabID: tab.id)
+            .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))
+            .offset(x: contentFrame.minX, y: contentFrame.minY)
+        }
       }
       if !tab.liveState.startedFirstLoad {
         palette.titleBar.allowsHitTesting(false)

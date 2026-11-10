@@ -1,0 +1,285 @@
+import Security
+import XCTest
+@testable import DewCore
+
+final class SavedAddressTests: XCTestCase {
+  private let home = SavedAddress(label: "Home", fullName: "Jane Appleseed", street: "12 Main St\nApt 4", city: "Springfield", region: "IL",
+                                  postcode: "62704", country: "United States", phone: "+1 217 555 0100", email: "jane@example.com")
+
+  func testTitleSummaryAndPostal() {
+    XCTAssertEqual(home.title, "Home")
+    XCTAssertEqual(home.summary, "Jane Appleseed, 12 Main St, Springfield")
+    XCTAssertTrue(home.isPostalAddress)
+    XCTAssertFalse(SavedAddress(fullName: "Jane", email: "jane@example.com").isPostalAddress)
+    XCTAssertTrue(SavedAddress(label: "Home").isEmpty)
+    XCTAssertEqual(SavedAddress(street: "  1 A St \n\n  Floor 2 ").trimmed.street, "1 A St\nFloor 2")
+  }
+
+  func testSamePlaceAndMerge() {
+    var moved = home
+    moved.street = "12 main st.\nApt 4"
+    moved.phone = ""
+    moved.email = "new@example.com"
+    XCTAssertTrue(home.isSamePlace(as: moved), "street line and postcode match, case and punctuation aside")
+    XCTAssertFalse(home.isSamePlace(as: SavedAddress(street: "9 Elm St", postcode: "62704")))
+    let merged = home.merging(moved)
+    XCTAssertEqual(merged.email, "new@example.com")
+    XCTAssertEqual(merged.phone, home.phone, "empty submitted fields keep what was saved")
+    XCTAssertEqual(merged.label, "Home")
+    XCTAssertEqual(merged.id, home.id)
+    XCTAssertTrue(home.sameContents(as: SavedAddress(label: "Other", fullName: "jane appleseed", street: "12 Main St\nApt 4", city: "Springfield",
+                                                     region: "il", postcode: "62704", country: "United States", phone: "+1 217 555 0100",
+                                                     email: "JANE@example.com")))
+  }
+
+  func testDecodesOlderEntries() throws {
+    let address = try JSONDecoder().decode(SavedAddress.self, from: Data(#"{"id":"\#(UUID().uuidString)","fullName":"Jo"}"#.utf8))
+    XCTAssertEqual(address.fullName, "Jo")
+    XCTAssertEqual(address.city, "")
+  }
+}
+
+final class AutofillValuesTests: XCTestCase {
+  func testCountriesRegionsAndPhones() {
+    XCTAssertEqual(AutofillValues.countryCode(for: "United States"), "US")
+    XCTAssertEqual(AutofillValues.countryCode(for: "usa"), "US")
+    XCTAssertEqual(AutofillValues.countryCode(for: "gb"), "GB")
+    XCTAssertEqual(AutofillValues.countryCode(for: "Deutschland") ?? "DE", "DE")
+    XCTAssertNil(AutofillValues.countryCode(for: "Atlantis"))
+    XCTAssertEqual(AutofillValues.regionAlternatives("CA"), ["California"])
+    XCTAssertEqual(AutofillValues.regionAlternatives("new york"), ["NY"])
+    XCTAssertEqual(AutofillValues.regionAlternatives("Bavaria"), [])
+    XCTAssertEqual(AutofillValues.splitPhone("+44 20 7946 0958").countryCode, "+44")
+    XCTAssertEqual(AutofillValues.splitPhone("+44 20 7946 0958").national, "20 7946 0958")
+    XCTAssertEqual(AutofillValues.splitPhone("(217) 555-0100").countryCode, "")
+  }
+
+  func testValuesForAnAddress() {
+    let values = AutofillValues.values(for: SavedAddress(fullName: "Jane Appleseed", street: "12 Main St", city: "Springfield", region: "California",
+                                                         country: "United States", phone: "+1 217 555 0100"))
+    XCTAssertEqual(values["name"], ["Jane Appleseed"])
+    XCTAssertEqual(values["address-level1"], ["California", "CA"])
+    XCTAssertEqual(values["country"], ["United States", "US"])
+    XCTAssertEqual(values["tel-country-code"], ["+1"])
+    XCTAssertNil(values["email"], "empty fields send nothing")
+  }
+}
+
+final class AutofillPageMessageTests: XCTestCase {
+  func testDecodesAndRejects() {
+    let focus = AutofillPageMessage.decode(#"{"type":"focus","token":"abcdefgh12","kind":"address","field":"postal-code","rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2,"empty":true}"#)
+    XCTAssertEqual(focus, .focus(token: "abcdefgh12", kind: .address, field: "postal-code", rect: CGRect(x: 1, y: 2, width: 3, height: 4),
+                                 devicePixelRatio: 2, empty: true))
+    XCTAssertNil(AutofillPageMessage.decode(#"{"type":"focus","token":"abcdefgh12","kind":"address","field":"cc-number","rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2}"#),
+                 "only address field types")
+    XCTAssertNil(AutofillPageMessage.decode(#"{"type":"hide","token":"BAD"}"#))
+    XCTAssertNil(AutofillPageMessage.decode(#"{"type":"submit","token":"abcdefgh12","kind":"address","address":{"name":7}}"#))
+    XCTAssertNil(AutofillPageMessage.decode(#"{"type":"submit","token":"abcdefgh12","kind":"address","address":{"city":"\#(String(repeating: "x", count: 300))"}}"#))
+    XCTAssertNil(AutofillPageMessage.decode(#"{"type":"submit","token":"abcdefgh12","kind":"address","address":{}}"#), "nothing in it")
+    let submit = AutofillPageMessage.decode(#"{"type":"submit","token":"abcdefgh12","kind":"address","address":{"name":" Jo ","street":"1 A St\n2nd floor","city":"Town"}}"#)
+    guard case let .submitAddress(_, address)? = submit else { return XCTFail("submit") }
+    XCTAssertEqual(address.fullName, "Jo")
+    XCTAssertEqual(address.streetLines, ["1 A St", "2nd floor"])
+  }
+}
+
+/// Query shapes only: tests never touch the Keychain (`FakeKeychain`).
+final class KeychainAutofillStoreTests: XCTestCase {
+  private func store(account: PasswordAccountScope?, keychain: FakeKeychain) -> KeychainAutofillStore {
+    KeychainAutofillStore(account: account, keychain: keychain)
+  }
+
+  func testEveryQueryIsScopedToDewsAddressItems() {
+    let query = KeychainAutofillStore.baseQuery(type: KeychainAutofillStore.addressType, service: "dew-account:a1", dataProtection: true, accessGroup: nil)
+    XCTAssertEqual(query[kSecClass as String] as? String, kSecClassGenericPassword as String)
+    XCTAssertEqual(query[kSecAttrCreator as String] as? NSNumber, NSNumber(value: KeychainPasswordStore.creator))
+    XCTAssertEqual(query[kSecAttrType as String] as? NSNumber, NSNumber(value: KeychainAutofillStore.addressType))
+    XCTAssertEqual(query[kSecAttrService as String] as? String, "dew-account:a1")
+    let attributes = KeychainAutofillStore.itemAttributes(data: Data(), kindName: "address", label: "Home", dataProtection: true)
+    XCTAssertEqual(attributes[kSecAttrLabel as String] as? String, "Dew address (Home)")
+    XCTAssertEqual(attributes[kSecAttrAccessible as String] as? String, kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+    XCTAssertNil(attributes[kSecAttrSynchronizable as String], "on this Mac only")
+  }
+
+  func testSaveListUpdateDeleteAndAccounts() throws {
+    let keychain = FakeKeychain()
+    let scope = PasswordAccountScope(accountID: "acct-1", adoptsUnscopedItems: false)
+    let mine = store(account: scope, keychain: keychain)
+    var home = SavedAddress(label: "Home", fullName: "Jane", street: "1 A St", city: "Town")
+    try mine.saveAddress(home)
+    try mine.saveAddress(SavedAddress(fullName: "Work Jane", street: "9 B St", postcode: "123"))
+    XCTAssertEqual(try mine.addresses().map(\.fullName).sorted(), ["Jane", "Work Jane"])
+    XCTAssertEqual(keychain.items.count, 2)
+    XCTAssertTrue(keychain.items.allSatisfy { $0.attributes[kSecAttrService as String] as? String == "dew-account:acct-1" })
+    XCTAssertTrue(keychain.items.allSatisfy { ($0.attributes[kSecValueData as String] as? Data).map { !$0.isEmpty } == true },
+                  "the fields are the item's data")
+    XCTAssertFalse(keychain.items.contains { ($0.attributes[kSecAttrComment as String] as? String ?? "").contains("1 A St") }, "never in the attributes")
+
+    home.city = "City"
+    try mine.saveAddress(home)
+    XCTAssertEqual(keychain.items.count, 2, "replaced in place")
+    XCTAssertEqual(try mine.addresses().first { $0.id == home.id }?.city, "City")
+
+    // Another account doesn't see them; neither does a signed-out session, which can't save.
+    let other = store(account: PasswordAccountScope(accountID: "acct-2", adoptsUnscopedItems: false), keychain: keychain)
+    XCTAssertEqual(try other.addresses(), [])
+    let nobody = store(account: PasswordAccountScope(accountID: nil, adoptsUnscopedItems: false), keychain: keychain)
+    XCTAssertFalse(nobody.canSave)
+    XCTAssertEqual(try nobody.addresses(), [])
+    XCTAssertThrowsError(try nobody.saveAddress(home)) { XCTAssertEqual($0 as? AutofillStoreError, .noAccount) }
+
+    // A login with the same creator isn't an address.
+    keychain.seed([kSecClass as String: kSecClassInternetPassword, kSecAttrCreator as String: NSNumber(value: KeychainPasswordStore.creator),
+                   kSecAttrServer as String: "example.com", kSecAttrAccount as String: "jane"])
+    XCTAssertEqual(try mine.addresses().count, 2)
+
+    try mine.deleteAddress(id: home.id)
+    XCTAssertEqual(try mine.addresses().map(\.fullName), ["Work Jane"])
+    XCTAssertThrowsError(try mine.saveAddress(SavedAddress(label: "only a label"))) { XCTAssertEqual($0 as? AutofillStoreError, .empty) }
+  }
+
+  func testLoginKeychainWithoutEntitlement() throws {
+    let keychain = FakeKeychain()
+    keychain.entitled = false
+    keychain.reportedEntitlement = true
+    let store = store(account: nil, keychain: keychain)
+    try store.saveAddress(SavedAddress(fullName: "Jo", street: "1 A St", city: "Town"))
+    XCTAssertEqual(try store.addresses().map(\.fullName), ["Jo"])
+    XCTAssertTrue(keychain.items.allSatisfy(\.login))
+    XCTAssertEqual(keychain.items.first?.attributes[kSecAttrService as String] as? String, KeychainAutofillStore.unscopedService)
+  }
+}
+
+@MainActor
+final class AutofillControllerTests: XCTestCase {
+  private let tab = UUID()
+  private let token = "tok0123456789"
+  private var scripts: [String] = []
+  private var actions: [AutofillController.RowAction] = []
+  private var pending: [AutofillController.PendingSave] = []
+  private var pageURL = URL(string: "https://shop.example.com/checkout")!
+  private let home = SavedAddress(label: "Home", fullName: "Jane Appleseed", street: "12 Main St", city: "Springfield", postcode: "62704",
+                                  email: "jane@example.com")
+  private let office = SavedAddress(label: "Work", company: "Initech", street: "1 Office Park", city: "Austin")
+
+  private func makeController(_ seed: [SavedAddress]? = nil, store: (any AutofillStore)? = nil) -> AutofillController {
+    let controller = AutofillController(store: store ?? InMemoryAutofillStore(addresses: seed ?? [home, office]))
+    controller.runScript = { [unowned self] _, script in scripts.append(script) }
+    controller.mainFrameURL = { [unowned self] _ in pageURL }
+    controller.onRowAction = { [unowned self] _, action in actions.append(action) }
+    controller.onPendingSave = { [unowned self] _, save in pending.append(save) }
+    controller.blurDelay = .milliseconds(10)
+    return controller
+  }
+
+  private func send(_ controller: AutofillController, _ json: String, origin: String = "https://shop.example.com", main: Bool = true) {
+    controller.handle(name: AutofillPageScript.messageName, body: json, origin: URL(string: origin), isMainFrame: main, tabID: tab)
+  }
+
+  private func focus(_ controller: AutofillController, field: String = "name", origin: String = "https://shop.example.com", empty: Bool = true) {
+    send(controller, #"{"type":"focus","token":"\#(token)","kind":"address","field":"\#(field)","rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":\#(empty)}"#,
+         origin: origin)
+  }
+
+  private func submit(_ controller: AutofillController, _ fields: String) {
+    send(controller, #"{"type":"submit","token":"\#(token)","kind":"address","address":{\#(fields)}}"#)
+  }
+
+  func testSuggestionsShowEntriesWithAValueForTheField() throws {
+    let controller = makeController()
+    XCTAssertFalse(controller.handle(name: "dew.passwords", body: "{}", origin: nil, isMainFrame: true, tabID: tab))
+    focus(controller, field: "name")
+    XCTAssertEqual(controller.suggestions[tab]?.addresses, [home], "the office entry has no name")
+    focus(controller, field: "address-line1")
+    let suggestion = try XCTUnwrap(controller.suggestions[tab])
+    XCTAssertEqual(suggestion.addresses, [home, office])
+    XCTAssertEqual(suggestion.rowCount, 3, "entries + Manage addresses…")
+    XCTAssertTrue(scripts.last!.contains(#""showing":true"#))
+    XCTAssertEqual(AutofillController.value(of: home, for: "family-name"), "Appleseed")
+    XCTAssertEqual(AutofillController.value(of: home, for: "given-name"), "Jane")
+
+    send(controller, #"{"type":"key","token":"\#(token)","key":"down"}"#)
+    send(controller, #"{"type":"key","token":"\#(token)","key":"enter"}"#)
+    XCTAssertEqual(actions, [.fill(office)])
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+    focus(controller, field: "address-line1")
+    controller.selectRow(tabID: tab, index: 2)
+    XCTAssertEqual(actions.last, .manage(.address))
+  }
+
+  func testNoListWhenInactiveOtherSiteFilledOrPasswordsShow() {
+    let controller = makeController()
+    controller.isActive = false
+    focus(controller)
+    XCTAssertNil(controller.suggestions[tab])
+    controller.isActive = true
+    focus(controller, origin: "https://ads.other.com")
+    XCTAssertNil(controller.suggestions[tab], "a frame of another site")
+    focus(controller, empty: false)
+    XCTAssertNil(controller.suggestions[tab])
+    controller.otherListVisible = { _ in true }
+    focus(controller)
+    XCTAssertNil(controller.suggestions[tab]?.visible == true ? controller.suggestions[tab] : nil, "the logins' list goes first")
+    controller.otherListVisible = { _ in false }
+    focus(controller, origin: "https://pay.example.com")
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true, "same site, another host")
+    XCTAssertEqual(makeController([]).suggestions[tab], nil)
+  }
+
+  func testFillTargetsTheReportingFrame() throws {
+    let controller = makeController()
+    XCTAssertThrowsError(try controller.fill(tabID: tab, address: home)) { XCTAssertEqual($0 as? AutofillController.FillError, .noField) }
+    focus(controller, field: "postal-code")
+    try controller.fill(tabID: tab, address: home)
+    let script = try XCTUnwrap(scripts.last)
+    XCTAssertTrue(script.contains(#""action":"fill""#))
+    XCTAssertTrue(script.contains(#""token":"\#(token)""#))
+    XCTAssertTrue(script.contains(#""pageOrigin":"https:\/\/shop.example.com""#))
+    XCTAssertTrue(script.contains(#""postal-code":["62704"]"#))
+    pageURL = URL(string: "https://evil.test/")!
+    XCTAssertThrowsError(try controller.fill(tabID: tab, address: home)) { XCTAssertEqual($0 as? AutofillController.FillError, .notSameSite) }
+  }
+
+  func testSavePrompts() throws {
+    let controller = makeController()
+    // Already saved (as filled, fewer fields): nothing to ask.
+    submit(controller, #""name":"Jane Appleseed","street":"12 Main St","city":"Springfield","postcode":"62704""#)
+    XCTAssertTrue(pending.isEmpty)
+    // Not a postal address: nothing to ask.
+    submit(controller, #""name":"Jane","email":"j@example.com""#)
+    XCTAssertTrue(pending.isEmpty)
+    // The same place with a new phone: update.
+    submit(controller, #""name":"Jane Appleseed","street":"12 Main St","city":"Springfield","postcode":"62704","phone":"555""#)
+    let update = try XCTUnwrap(pending.last)
+    XCTAssertTrue(update.isUpdate)
+    XCTAssertEqual(update.address.id, home.id)
+    XCTAssertEqual(update.address.phone, "555")
+    XCTAssertEqual(update.address.email, home.email)
+    try controller.confirmSave(tabID: tab)
+    XCTAssertEqual(controller.allAddresses().first { $0.id == home.id }?.phone, "555")
+    XCTAssertNil(controller.pendingSaves[tab])
+
+    // A new one, declined: not asked again in the tab, asked in another.
+    submit(controller, #""name":"Bob","street":"5 Elm St","city":"Shelbyville""#)
+    XCTAssertEqual(pending.last?.isUpdate, false)
+    controller.dismissSave(tabID: tab)
+    let count = pending.count
+    submit(controller, #""name":"Bob","street":"5 Elm St","city":"Shelbyville","country":"""#)
+    XCTAssertEqual(pending.count, count)
+    controller.tabDidClose(tab)
+    submit(controller, #""name":"Bob","street":"5 Elm St","city":"Shelbyville""#)
+    XCTAssertEqual(pending.count, count + 1)
+  }
+
+  func testNoPromptWhileTheStoreCantSave() {
+    final class Locked: AutofillStore, @unchecked Sendable {
+      func addresses() throws -> [SavedAddress] { [] }
+      func saveAddress(_ address: SavedAddress) throws { throw AutofillStoreError.noAccount }
+      func deleteAddress(id: UUID) throws {}
+      var canSave: Bool { false }
+    }
+    let controller = makeController(store: Locked())
+    submit(controller, #""name":"Bob","street":"5 Elm St","city":"Shelbyville""#)
+    XCTAssertTrue(pending.isEmpty)
+  }
+}

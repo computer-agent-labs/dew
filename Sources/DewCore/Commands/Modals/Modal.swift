@@ -167,7 +167,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     case .dewAgent: return "AI"
     case .pagesAndLinks: return "Pages & Links"
     case .websiteSettings: return "Websites"
-    case .passwordManager: return "Passwords"
+    case .passwordManager: return "Passwords & AutoFill"
     case .profiles: return "Profiles"
     case .shortcuts: return "Shortcuts"
     case .tweaks: return "Tweaks"
@@ -252,6 +252,8 @@ public enum Modal: Equatable {
   case viewCardCredentials(action: CredentialsAction)
   case addNewCreditCard
   case saveCardDetails(cardNumber: String, expMonth: String, expYear: String, editing: Bool)
+  /// "Save address?" / "Update address?" for the address a tab's page submitted (`AutofillController.pendingSaves`).
+  case saveAddress(tabID: UUID)
   case sensitiveOperation(SensitiveOperation)
   case extensionPopup(extensionID: String)
   case extensionLauncher
@@ -316,6 +318,7 @@ public enum Modal: Equatable {
     case let (.savePassword(a1, a2, _, a4), .savePassword(b1, b2, _, b4)): return a1 == b1 && a2 == b2 && a4 == b4
     case let (.viewCardCredentials(a), .viewCardCredentials(b)): return a == b
     case let (.saveCardDetails(a1, _, _, a4), .saveCardDetails(b1, _, _, b4)): return a1 == b1 && a4 == b4
+    case let (.saveAddress(a), .saveAddress(b)): return a == b
     case let (.sensitiveOperation(a), .sensitiveOperation(b)): return a == b
     case let (.extensionPopup(a), .extensionPopup(b)): return a == b
     case let (.installExtensionPrompt(a, _, _), .installExtensionPrompt(b, _, _)): return a == b
@@ -363,6 +366,7 @@ public enum Modal: Equatable {
     case .viewCardCredentials: return "View card credentials"
     case .addNewCreditCard: return "Add new credit card"
     case .saveCardDetails: return "Save card to keychain"
+    case .saveAddress: return "Save address"
     case .sensitiveOperation: return "Sensitive operation"
     case .extensionPopup: return "Extension popup"
     case .extensionLauncher: return "Extension launcher"
@@ -396,8 +400,11 @@ public enum Modal: Equatable {
       return content.icon == .symbol("pip.exit") || content.icon == .symbol("mappin.and.ellipse")
     // Editing the mini-window's own page (its title pill, ⌥Space / ⌘L there): the bar shows over that page.
     case .lazySearch(let request): return request.tabID == tabID
-    case .popup, .openOtherApp, .viewCredentials, .savePassword, .saveCardDetails, .sensitiveOperation, .extensionPopup, .extensionLauncher,
-         .displayCapturePermissionPrompt, .quitting, .installExtensionPrompt, .extensionPermissionsPrompt, .extensionRequestPrompt, .spinner:
+    // The shelf picker doesn't name a page's tab yet: it shows in the main window.
+    case .shelfPicker: return false
+    case .popup, .openOtherApp, .viewCredentials, .savePassword, .saveCardDetails, .saveAddress, .sensitiveOperation, .extensionPopup,
+         .extensionLauncher, .displayCapturePermissionPrompt, .quitting, .installExtensionPrompt, .extensionPermissionsPrompt,
+         .extensionRequestPrompt, .spinner:
       return true
     default: return false
     }

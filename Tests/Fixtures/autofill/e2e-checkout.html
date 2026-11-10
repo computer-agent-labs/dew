@@ -1,0 +1,48 @@
+<!doctype html>
+<html data-fixture="autofill.e2e-checkout">
+<head>
+<meta charset="utf-8">
+<title>Checkout — AutoFill fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; width: 520px; margin-top: 16px; }
+  label { display: flex; flex-direction: column; gap: 4px; font: 13px system-ui; color: #555; }
+  label.wide { grid-column: span 2; }
+  input, select { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; }
+  button { grid-column: span 2; font: 15px system-ui; padding: 10px; }
+</style>
+</head>
+<body>
+<h1>Shipping address</h1>
+<p>Address form for Dew's address autofill E2E (save prompt → suggestions → fill).</p>
+<form id="ship" action="/autofill/e2e-checkout.html?submitted=1" method="get"
+      onsubmit="event.preventDefault(); F.report('submitted', (window.__result.submitted || 0) + 1);">
+  <label class="wide">Full name <input id="name" name="name" autocomplete="shipping name"></label>
+  <label class="wide">Street address <input id="a1" name="address1" autocomplete="shipping address-line1"></label>
+  <label class="wide">Apartment, suite <input id="a2" name="address2" autocomplete="shipping address-line2"></label>
+  <label>City <input id="city" name="city" autocomplete="shipping address-level2"></label>
+  <label>State
+    <select id="state" name="state" autocomplete="shipping address-level1">
+      <option value="">Select…</option><option value="CA">California</option><option value="IL">Illinois</option><option value="NY">New York</option>
+    </select>
+  </label>
+  <label>ZIP code <input id="zip" name="zip" autocomplete="shipping postal-code"></label>
+  <label>Country
+    <select id="country" name="country" autocomplete="shipping country">
+      <option value="">Select…</option><option value="CA">Canada</option><option value="US">United States</option>
+    </select>
+  </label>
+  <label>Phone <input id="tel" name="phone" type="tel" autocomplete="tel"></label>
+  <label>Email <input id="email" name="email" type="email" autocomplete="email"></label>
+  <button id="go" type="submit">Continue to payment</button>
+</form>
+<script>
+['name', 'a1', 'city', 'zip', 'state', 'country'].forEach(function (id) {
+  document.getElementById(id).addEventListener('input', function (e) { F.report('input.' + id, e.target.value.length); });
+});
+F.ready();
+</script>
+</body>
+</html>

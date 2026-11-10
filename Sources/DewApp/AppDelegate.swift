@@ -336,8 +336,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// notifications; the shell shows its suggestions over pages and the title-bar key button.
   private func installPasswords(app: AppState, commands: CommandSystem) {
     let passwords = PasswordsSystem(commands: commands, userDataDirectory: options.dataDirectory, account: accountData?.passwordScope)
+    passwords.autofill = AutofillSystem(passwords: passwords, account: accountData?.passwordScope)
     // An account taking the open folder in this launch has its own saved passwords: the list read for no one goes.
-    accountData?.ownerDidChange = { [weak passwords] in passwords?.controller.storeDidChange() }
+    accountData?.ownerDidChange = { [weak passwords] in
+      passwords?.controller.storeDidChange()
+      passwords?.autofill?.controller.storeDidChange()
+    }
     self.passwords = passwords
     app.passwords = passwords
     importer?.savePasswords = { [weak passwords] logins in
