@@ -86,6 +86,22 @@ final class MainThreadSampler: @unchecked Sendable {
     lock.unlock()
   }
 
+  /// Samples whose stack has a frame in a system image named with `symbol` in it (`dladdr`; Dew's own images have no
+  /// names here). Call after `stop()`.
+  func samples(withFrameNamed symbol: String) -> Int {
+    lock.lock(); let allStacks = stacks; lock.unlock()
+    var named: [UInt: Bool] = [:]
+    func matches(_ addr: UInt) -> Bool {
+      if let known = named[addr] { return known }
+      var info = Dl_info()
+      let hit = dladdr(UnsafeRawPointer(bitPattern: addr), &info) != 0
+        && info.dli_sname.map { String(cString: $0).contains(symbol) } == true
+      named[addr] = hit
+      return hit
+    }
+    return allStacks.reduce(0) { sum, entry in sum + (entry.key.contains(where: matches) ? entry.value : 0) }
+  }
+
   /// The counts as JSON: `samples`, and per address its count, the image and either the symbol (`dladdr`) or, for Dew's
   /// own images, the image's load address so `atos -l <load> -o <dSYM>` names it.
   func report() -> Data {

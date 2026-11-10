@@ -785,6 +785,13 @@ enum ShellPerf {
       ctx.log(String(format: "profile %@: 4 pairs in %.1f s, %d main-thread samples", action.name, CACurrentMediaTime() - start,
                      sampler.samples))
       ctx.expect(sampler.samples > 1000, "\(action.name): the sampler ran")
+      // The tripwire for drawn layers redrawn on every frame of a slide (two fading icons): each redraw of a
+      // small drawn layer waited ~9 ms for the render server to free a shared surface. A toggle should wait little.
+      let waitPerToggle = Double(sampler.samples(withFrameNamed: "SharedSurfaceGroup14add_subsurface")) / 8
+      ctx.metric("profile.\(action.name).surface_wait_ms", waitPerToggle)
+      ctx.log(String(format: "profile %@: %.0f ms a toggle waiting for a drawn layer's surface", action.name, waitPerToggle))
+      ctx.expect(waitPerToggle <= 20, "\(action.name): no drawn layer waits for a surface on every frame (≤ 20 ms a toggle)",
+                 String(format: "%.0f ms", waitPerToggle))
       await rig.home()
     }
   }
