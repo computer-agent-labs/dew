@@ -1030,29 +1030,7 @@ void Client::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
 }  // namespace dew
 
 // Native NSMenu for Chromium's context menu model (Chrome's own menu would be owned by the ghost window).
-@interface DewContextMenuTarget : NSObject
-@property(nonatomic) CefRefPtr<CefRunContextMenuCallback> callback;
-@property(nonatomic) BOOL done;
-- (void)pick:(NSMenuItem*)item;
-@end
-
-@implementation DewContextMenuTarget
-- (void)pick:(NSMenuItem*)item {
-  if (_done || !_callback) {
-    return;
-  }
-  _done = YES;
-  _callback->Continue((int)item.tag, EVENTFLAG_NONE);
-  _callback = nullptr;
-}
-- (void)finish {
-  if (!_done && _callback) {
-    _done = YES;
-    _callback->Cancel();
-    _callback = nullptr;
-  }
-}
-@end
+#import "DewContextMenuPresent.h"
 
 namespace dew {
 namespace {
@@ -1113,8 +1091,11 @@ bool Client::RunContextMenu(CefRefPtr<CefBrowser> browser,
     callback->Cancel();
     return true;
   }
-  DewContextMenuTarget* target = [DewContextMenuTarget new];
-  target.callback = callback;
+  DewContextMenuTarget* target = [[DewContextMenuTarget alloc] initWithPick:^(int command) {
+    callback->Continue(command, EVENTFLAG_NONE);
+  } cancel:^{
+    callback->Cancel();
+  }];
   NSMutableArray<NSString*>* titles = [NSMutableArray array];
   NSMenu* menu = BuildMenu(model, target, titles);
   NSView* host = b.hostView;
@@ -1137,8 +1118,9 @@ bool Client::RunContextMenu(CefRefPtr<CefBrowser> browser,
       }
       return;
     }
-    [menu popUpMenuPositioningItem:nil atLocation:p inView:host];
-    [target finish];
+    // The page may have left its window since the right-click (or never been in one: a background page sent a
+    // right-click over DevTools): then the menu is dismissed, never shown.
+    DewShowContextMenu(menu, p, host, target);
   });
   return true;
 }

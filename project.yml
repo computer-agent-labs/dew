@@ -239,6 +239,19 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.coretests
 
+  # The engine's parts that need neither CEF nor the app (Sources/DewEngine/Internal headers).
+  DewEngineTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/DewEngineTests
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.enginetests
+        HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/DewEngine/Internal
+        CLANG_ENABLE_OBJC_ARC: YES
+
 aggregateTargets:
   Dew Package:
     targets: [Dew]
@@ -262,9 +275,10 @@ schemes:
         Dew Package: all
         Dew: all
         DewCoreTests: [test]
+        DewEngineTests: [test]
     run:
       config: Debug
       executable: Dew
     test:
       config: Debug
-      targets: [DewCoreTests]
+      targets: [DewCoreTests, DewEngineTests]

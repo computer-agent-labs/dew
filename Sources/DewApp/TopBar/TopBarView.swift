@@ -440,7 +440,9 @@ enum HistoryMenu {
     Task { @MainActor in
       let entries = await browser.navigationHistory()
       let list = forward ? Array(entries.filter { $0.offset > 0 }.prefix(6)) : Array(entries.filter { $0.offset < 0 }.suffix(6).reversed())
-      guard !list.isEmpty else { return }
+      // The history comes back later: the button may have left its window meanwhile (its mini-window closed, another
+      // workspace shown), and AppKit throws for a menu in a view without one.
+      guard !list.isEmpty, view.window != nil else { return }
       let menu = NSMenu()
       let target = HistoryMenuTarget(browser: browser)
       for entry in list {
