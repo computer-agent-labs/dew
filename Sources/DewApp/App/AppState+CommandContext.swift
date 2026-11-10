@@ -486,6 +486,10 @@ extension AppState: CommandContext {
     services.hideQuickSearch?()
   }
 
+  func showToastSoon(_ toast: ToastRequest) {
+    DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.showToast(toast) } }
+  }
+
   func showToast(_ toast: ToastRequest) {
     let role: Toast.IconColorRole
     switch toast.sentiment {

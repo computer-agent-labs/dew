@@ -237,10 +237,10 @@ public final class CommandEnvironment {
     let preferred = currentShortcutMode == .preferDew ? "Dew" : "Website"
     let subtitle = settings.settings.shortcutPreference == .preferWebsiteInFocusMode ? "\(preferred) shortcuts are now preferred." : nil
     if turningOn {
-      context.showToast(ToastRequest(title: "Focus mode activated", subtitle: subtitle, icon: "target",
+      context.showToastSoon(ToastRequest(title: "Focus mode activated", subtitle: subtitle, icon: "target",
                                      importance: .critical, sentiment: .default, showDismiss: false, primary: true))
     } else {
-      context.showToast(ToastRequest(title: "Left Focus mode", subtitle: subtitle, icon: "circle.slash",
+      context.showToastSoon(ToastRequest(title: "Left Focus mode", subtitle: subtitle, icon: "circle.slash",
                                      importance: .critical, sentiment: .negative, showDismiss: false, primary: true))
     }
   }

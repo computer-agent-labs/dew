@@ -190,6 +190,9 @@ public protocol CommandContext: AnyObject {
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
   func showToast(_ toast: ToastRequest)
+  /// `showToast` once the current event is handled: for a toast that comes with a shell motion (focus mode), so its
+  /// post doesn't lay out the window a second time inside the motion's first frame (shell-perf).
+  func showToastSoon(_ toast: ToastRequest)
   /// Removes a live toast (`showToast` ignores a request whose id is still on screen).
   func dismissToast(id: String)
   func terminateApp()
@@ -365,6 +368,7 @@ public extension CommandContext {
 
 public extension CommandContext {
   func dismissToast(id: String) {}
+  func showToastSoon(_ toast: ToastRequest) { showToast(toast) }
 }
 
 /// The Custom theme (`ColorSchemeSetting.custom`) and its picker. The app keeps the theme in its preferences and shows the

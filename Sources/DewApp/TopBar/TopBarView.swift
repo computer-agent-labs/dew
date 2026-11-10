@@ -295,7 +295,8 @@ struct TopBarRightButtons: View {
         Button {
           // Animated like the command's (`setFocusMode`): with the sidebar already hidden nothing else animates it.
           let toast = withAppAnimation(.slowSmooth) { app.focus.toggleFocusMode() }
-          app.toasts.post(toast)
+          // The toast on the next turn, out of the slide's first frame (`AppState.showToastSoon`).
+          DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
         } label: {
           // Its ink changes with the band it's on as split screen opens and its symbol as focus mode turns on, inside
           // the shell's slide: drawn by Core Animation (`LayerSymbol`), not redrawn on every frame of it.
