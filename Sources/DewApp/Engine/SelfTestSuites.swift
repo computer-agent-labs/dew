@@ -818,6 +818,14 @@ extension SelfTestRunner {
     check("chromium-ui-switches",
           silentDebugger != nil && disabled.split(separator: ",").contains("FedCm") && blinkDisabled.split(separator: ",").contains("FedCm"),
           "silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) disable-blink-features=\(blinkDisabled)")
+    // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
+    // is on its command line, and the framework has patch 0020 (pending), without which the switch does nothing.
+    if !noListAccountsPatchApplied {
+      envBlocked("google-list-accounts-off", "CEF without patch 0020 (the switch does nothing there; ListAccounts goes out)")
+    } else {
+      let listAccountsSwitch = DewEngineBootstrap.chromiumSwitch("no-gaia-list-accounts")
+      check("google-list-accounts-off", listAccountsSwitch != nil, "no-gaia-list-accounts=\(listAccountsSwitch != nil)")
+    }
 
     let t = await openTab(fixture("chromium-ui.html"))
     let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login].join(',')") ?? "nil"
@@ -3596,6 +3604,12 @@ extension SelfTestRunner {
   var noChromeTopUIPatchApplied: Bool {
     let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
     return patches.contains { $0.contains("chrome-windows-without-top-ui") }
+  }
+
+  /// Chromium never asks accounts.google.com/ListAccounts (patch 0020, with `--no-gaia-list-accounts`).
+  var noListAccountsPatchApplied: Bool {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    return patches.contains { $0.contains("no-gaia-list-accounts") }
   }
 
   /// The fix is in this engine: Chromium patch 0003 on 154; Chromium 156 has it itself (`PermissionManager::

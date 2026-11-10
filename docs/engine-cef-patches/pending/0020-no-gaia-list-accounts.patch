@@ -1,0 +1,61 @@
+diff --git a/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc b/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
+--- a/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
++++ b/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
+@@ -14,6 +14,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -421,6 +422,21 @@
+   helper_->external_cc_result_fetched_ = true;
+   std::move(callback_).Run();
+ }
++
++namespace {
++
++// Dew: with --no-gaia-list-accounts the engine never asks
++// accounts.google.com/ListAccounts which Google accounts the cookie jar holds,
++// and keeps no earlier answer. Chrome sign-in is off in the embedder, so
++// nothing uses it, and the request sends the person's Google cookies.
++bool NoGaiaListAccounts() {
++  static const bool no_list_accounts =
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "no-gaia-list-accounts");
++  return no_list_accounts;
++}
++
++}  // namespace
+ 
+ GaiaCookieManagerService::GaiaCookieManagerService(
+     AccountTrackerService* account_tracker_service,
+@@ -435,6 +451,13 @@
+       listAccountsUnexpectedServerResponseRetried_(false),
+       external_cc_result_fetched_(false),
+       list_accounts_stale_(true) {
++  if (NoGaiaListAccounts()) {
++    // An answer saved before the switch (the accounts' names and emails) is
++    // dropped, never loaded: the list stays empty.
++    signin_client_->GetPrefs()->ClearPref(
++        prefs::kGaiaCookieLastListAccountsBinaryData);
++    return;
++  }
+   std::string gaia_cookie_last_list_accounts_binary_data =
+       signin_client_->GetPrefs()->GetString(
+           prefs::kGaiaCookieLastListAccountsBinaryData);
+@@ -525,6 +548,13 @@
+ }
+ 
+ void GaiaCookieManagerService::TriggerListAccounts() {
++  // Dew: every request enters the queue here: reads of a stale list (the sync
++  // session metrics recorder, the account investigator), Google sign-in cookie
++  // changes and cookie jar updates. The list stays stale and empty, and
++  // OnAccountsInCookieUpdated never fires.
++  if (NoGaiaListAccounts()) {
++    return;
++  }
+   // Callers suspect that a check to Gaia needs to be done, don't rely on the
+   // in progress request, conditions might have changed while the request is
+   // in-flight.

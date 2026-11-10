@@ -380,6 +380,12 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // docs/engine-cef-patches/0002-no-session-restore.patch; ignored by a framework without it — the session files are
     // then removed before CefInitialize instead, see DropChromiumSessions).
     command_line->AppendSwitch("no-session-restore");
+    // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds. Otherwise it
+    // asks at every launch (the sync session metrics recorder and the account investigator read the list, for every
+    // profile) and again whenever Google's sign-in cookie changes, sending the person's Google cookies; Chrome sign-in
+    // is off, so nothing uses the answer. No feature or pref stops it (needs the Chromium patch
+    // docs/engine-cef-patches/pending/0020-no-gaia-list-accounts.patch; ignored by a framework without it).
+    command_line->AppendSwitch("no-gaia-list-accounts");
     if (getenv("DEW_ENGINE_MEDIA_LOG")) {
       // Diagnostics for media capture failures (getUserMedia AbortError): every MediaStreamRequestResult and device
       // start/stop in chromium.log.
