@@ -61,6 +61,8 @@ public final class CommandEnvironment {
   public var backend: DewBackend?
   /// The tab Settings › Passwords & AutoFill opens on ("Show saved addresses", the suggestions' "Manage addresses…").
   public var autofillSection: AutofillSection = .passwords
+  /// The flight recorder and the files a report can carry (Help's send sheet).
+  public var diagnostics: (any ReportDiagnosticsSource)?
   public var timing = Timing()
   public var now: () -> Date = Date.init
   /// Current keyboard focus (installed by the AppKit monitor; derived from the context by default).

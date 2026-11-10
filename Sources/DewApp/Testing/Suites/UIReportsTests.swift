@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import OSLog
 
 /// Help's reports against the mock server: the crash note's Report it, the send sheet,
 /// what reaches the server, the notice when the Dew team answers, and Your reports with the thread. Screenshots of each.
@@ -146,6 +147,214 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.capture(w, "whats-new-fixed-what-you-reported")
       ctx.expect(E2EViewFrames.frame("whatsNew.added", in: w) == nil, "no ideas among them")
+    }
+
+    s.test("reports: Dew is slow right now samples Dew, then the send sheet offers it with Dew's health (a chart), recent problems and the log, ticked; Send carries what's ticked, redacted",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let services = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.services, "services")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "slow@example.com", name: "Slow")
+      ctx.onCleanup {
+        backend.reports.drafts = [:]
+        env.modals.dismiss()
+      }
+
+      // Two samples (the second has rates), a page that stopped responding, and a log line naming an address and the home folder.
+      await services.recordHealth()
+      await ctx.sleep(1)
+      await services.recordHealth()
+      FlightJournal.shared.note(.pageNotResponding, site: "stuck.example.com")
+      Logger(subsystem: "com.dewbrowser.macos", category: "e2e")
+        .notice("e2e reports: loaded \("https://secret.example.com/inbox?token=1", privacy: .public) from \(NSHomeDirectory(), privacy: .public)")
+
+      backend.reports.drafts[.problem] = "Everything stutters when I switch workspaces."
+      env.run(.reportSlow)
+      try await ctx.waitUntil("the sheet watches Dew", timeout: 5) { E2EViewFrames.frame("report.slowCapturing", in: w) != nil }
+      try await ctx.waitUntil("Dew's samples, ticked", timeout: 45) { E2EViewFrames.frame("report.includeSlow", in: w) != nil }
+      let rows = ["report.includeHealth", "report.includeProblems", "report.includeLog"]
+      do {
+        try await ctx.waitUntil("health, problems and the log", timeout: 30) { rows.allSatisfy { E2EViewFrames.frame($0, in: w) != nil } }
+      } catch {
+        ctx.capture(w, "reports-send-sheet-health-missing")
+        throw error
+      }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "reports-send-sheet-health")
+
+      // Recent problems unticked: it stays on the Mac.
+      let problems = try ctx.unwrap(E2EViewFrames.frame("report.includeProblems", in: w), "Recent problems")
+      await E2EInput.click(at: NSPoint(x: problems.minX + 7, y: problems.midY), in: w)
+      await ctx.sleep(0.3)
+      let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
+      await E2EInput.click(at: NSPoint(x: send.midX, y: send.midY), in: w)
+      try await ctx.waitUntil("the report reached the server", timeout: 10) {
+        (try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.count == 1
+      }
+      let sent = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the sent report")
+      let files = sent["attachments"].array ?? []
+      let kinds = files.compactMap { $0["kind"].string }
+      ctx.expect(kinds.contains("health"), "Dew's health went (\(kinds))")
+      ctx.expect(kinds.contains("log"), "the log went")
+      ctx.expect(kinds.contains("sample"), "Dew's samples went")
+      ctx.expect(!kinds.contains("journal"), "unticked, recent problems stayed")
+      let health = files.first { $0["kind"].string == "health" }?["text"].string ?? ""
+      let samples = (try? JSONSerialization.jsonObject(with: Data(health.utf8)) as? [String: Any])?["samples"] as? [Any]
+      ctx.expect((samples?.count ?? 0) >= 2, "the health file holds the samples (\(samples?.count ?? 0))", String(health.prefix(400)) + " … " + String(health.suffix(200)))
+      let log = files.first { $0["kind"].string == "log" }?["text"].string ?? ""
+      ctx.expect(log.contains("e2e reports: loaded https://secret.example.com from ~"), "the log line, its address a site and the home folder ~")
+      ctx.expect(!log.contains("token=1") && !log.contains(NSHomeDirectory()), "nothing more of either")
+      let sample = files.first { $0["kind"].string == "sample" }?["text"].string ?? ""
+      ctx.expect(sample.contains("Call graph"), "a sample of Dew")
+      ctx.expect(!sample.contains(NSHomeDirectory()), "the sample's paths lose the home folder")
+      try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
+    }
+
+    s.test("reports: in a short window the send sheet stays inside it, the text field and Send in place, and Sent with it scrolls to its last row with a soft edge; a short list doesn't scroll",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let services = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.services, "services")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "short@example.com", name: "Short")
+      let frame = w.frame
+      let scheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        backend.reports.drafts = [:]
+        env.modals.dismiss()
+        app.colorScheme = scheme
+        w.setFrame(frame, display: true)
+      }
+      app.colorScheme = .light
+      // As short as the window gets on a small screen with the Dock: the sheet's full height doesn't fit.
+      w.setFrame(NSRect(x: frame.minX, y: frame.maxY - 620, width: frame.width, height: 620), display: true)
+      await ctx.sleep(0.6)
+
+      // A standard wide modal's buttons, for the send sheet's to match (screenshots side by side).
+      env.modals.present(.modalAlert(ModalContent(title: "Archive this workspace?", icon: .symbol("archivebox.fill"),
+                                                  text: "Its pages close. Archived workspaces brings it back.",
+                                                  buttons: [ModalButton(title: "Archive", style: .mainAction) {},
+                                                            ModalButton(title: "Cancel", style: .cancelAction) {}]), large: true))
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.8)
+        ctx.capture(w, "modal-standard-buttons-\(scheme.rawValue)")
+      }
+      app.colorScheme = .light
+      env.modals.dismiss()
+      await ctx.sleep(0.5)
+
+      await services.recordHealth()
+      await ctx.sleep(1)
+      await services.recordHealth()
+      FlightJournal.shared.note(.pageNotResponding, site: "stuck.example.com")
+      backend.reports.drafts[.problem] = "Everything stutters when I switch workspaces."
+      env.run(.reportSlow)
+      try await ctx.waitUntil("Dew's samples, ticked", timeout: 45) { E2EViewFrames.frame("report.includeSlow", in: w) != nil }
+      let rows = ["report.includeSlow", "report.includeHealth", "report.includeProblems", "report.includeLog", "report.includeDumps",
+                  "report.includePayloads", "report.includeCrash"]
+      try await ctx.waitUntil("health, problems and the log", timeout: 30) {
+        ["report.includeHealth", "report.includeProblems", "report.includeLog"].allSatisfy { E2EViewFrames.frame($0, in: w) != nil }
+      }
+      await ctx.sleep(0.8)
+
+      let height = try ctx.unwrap(w.contentView?.bounds.height, "the window's height")
+      let text = try ctx.unwrap(E2EViewFrames.frame("report.text", in: w), "the text field")
+      let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
+      let list = try ctx.unwrap(E2EViewFrames.frame("report.sentScroll", in: w), "Sent with it")
+      ctx.expect(list.height >= 110, "the list keeps the heading and about four rows (\(Int(list.height)) pt)")
+      ctx.log("window \(Int(height)) pt; text \(Int(text.minY))–\(Int(text.maxY)), list \(Int(list.minY))–\(Int(list.maxY)), Send \(Int(send.minY))–\(Int(send.maxY))")
+      ctx.expect(send.minY >= 12, "Send is inside the window, a margin above its bottom (\(Int(send.minY)) pt)")
+      ctx.expect(text.maxY <= height - 12, "the text field is inside the window (\(Int(text.maxY)) of \(Int(height)) pt)")
+      ctx.expect(text.minY > list.maxY && list.minY > send.maxY, "the text field above the list, Send below it")
+      // As much room under Send as a standard modal's buttons get (35 pt), not the 20 pt more an empty button row added.
+      let sheet = try ctx.unwrap(E2EViewFrames.frame("report.sheet", in: w), "the sheet")
+      ctx.expect(abs(send.minY - sheet.minY - 35) < 1.5, "35 pt under Send (\(Int(send.minY - sheet.minY)) pt)")
+      if let cancel = E2EViewFrames.frame("report.cancel", in: w) {
+        ctx.expect(cancel.minX - send.maxX < 12, "Cancel beside Send, as in other modals (\(Int(cancel.minX - send.maxX)) pt apart)")
+      }
+      // The last row shown in the list: the lowest (window coordinates grow upward).
+      let present = rows.compactMap { id in E2EViewFrames.frame(id, in: w).map { (id, $0) } }
+      let last = try ctx.unwrap(present.min { $0.1.minY < $1.1.minY }, "a row")
+      ctx.expect(last.1.minY < list.minY, "the list is cut: \(last.0) starts below it (\(Int(last.1.minY)) < \(Int(list.minY)))")
+      let content = try ctx.unwrap(E2EViewFrames.frame("report.sent", in: w), "the rows")
+      ctx.expect(content.height > list.height + 20, "the rows are taller than the list (\(Int(content.height)) in \(Int(list.height)) pt): it scrolls")
+      // Which edges fade, as drawn: the markers sit on the faded edges inside the list.
+      @MainActor func fades() -> (above: Bool, below: Bool) {
+        (E2EViewFrames.frame("report.sentScroll.fadeAbove", in: w) != nil, E2EViewFrames.frame("report.sentScroll.fadeBelow", in: w) != nil)
+      }
+      @MainActor func scroll(_ dy: CGFloat, times: Int) async {
+        for _ in 0..<times {
+          E2EInput.scroll(dy: dy, at: NSPoint(x: list.midX, y: list.midY), in: w)
+          await ctx.sleep(0.15)
+        }
+        await ctx.sleep(0.6)
+      }
+      ctx.expect(fades() == (false, true), "at the top, the bottom edge fades (more below) and the top doesn't", "\(fades())")
+      // Scroll bars always shown (System Settings, or a mouse): the system's scroller, not the drawn thumb.
+      let overlay = NSScroller.preferredScrollerStyle == .overlay
+      let thumb = E2EViewFrames.frame("report.sentScroll.indicator", in: w)
+      if overlay {
+        ctx.expect(thumb.map { $0.height < list.height && abs($0.maxY - list.maxY) < 1.5 } ?? false,
+                   "a scroll thumb shows, at the top of the list and shorter than it", "\(String(describing: thumb)) in \(list)")
+      } else {
+        ctx.expect(thumb == nil, "always-shown scroll bars: no drawn thumb")
+      }
+      if let below = E2EViewFrames.frame("report.sentScroll.fadeBelow", in: w) {
+        ctx.expect(abs(below.minY - list.minY) < 1 && below.height >= 30, "the fade is the list's bottom \(Int(below.height)) pt")
+      }
+      ctx.capture(w, "reports-send-sheet-short-top-light")
+
+      // Partway: both edges fade.
+      await scroll(-40, times: 1)
+      ctx.expect(fades() == (true, true), "partway, both edges fade", "\(fades())")
+      ctx.capture(w, "reports-send-sheet-short-middle-light")
+
+      // Scrolled to the end: the last row whole, inside the list, and the text field and Send where they were.
+      await scroll(-120, times: 6)
+      ctx.expect(fades() == (true, false), "at the end, the top edge fades (more above) and the bottom doesn't", "\(fades())")
+      if overlay {
+        let thumbEnd = E2EViewFrames.frame("report.sentScroll.indicator", in: w)
+        ctx.expect(thumbEnd.map { abs($0.minY - list.minY) < 1.5 } ?? false, "the thumb is at the bottom of the list",
+                   "\(String(describing: thumbEnd)) in \(list)")
+      }
+      let lastFrame = try ctx.unwrap(E2EViewFrames.frame(last.0, in: w), last.0)
+      let lastVisible = E2EViewFrames.visibleFrame(last.0, in: w)
+      ctx.expect(lastVisible.map { abs($0.height - lastFrame.height) < 1 } ?? false,
+                 "\(last.0) scrolled fully into view", "\(String(describing: lastVisible)) of \(lastFrame)")
+      ctx.expectEqual(E2EViewFrames.frame("report.send", in: w)?.minY, send.minY, "Send stays put")
+      ctx.expectEqual(E2EViewFrames.frame("report.text", in: w)?.maxY, text.maxY, "the text field stays put")
+      ctx.capture(w, "reports-send-sheet-short-bottom-light")
+      app.colorScheme = .dark
+      await ctx.sleep(0.8)
+      ctx.capture(w, "reports-send-sheet-short-bottom-dark")
+      await scroll(40, times: 1)
+      ctx.capture(w, "reports-send-sheet-short-middle-dark")
+      await scroll(120, times: 6)
+      ctx.expect(fades() == (false, true), "back at the top, only the bottom fades", "\(fades())")
+      ctx.capture(w, "reports-send-sheet-short-top-dark")
+      app.colorScheme = .light
+      env.modals.dismiss()
+      await ctx.sleep(0.5)
+
+      // An idea: two rows, no scrolling, the sheet its own height.
+      env.run(.suggestIdea)
+      try await ctx.waitUntil("the idea sheet", timeout: 5) { E2EViewFrames.frame("report.sentScroll", in: w) != nil }
+      await ctx.sleep(0.6)
+      let ideaList = try ctx.unwrap(E2EViewFrames.frame("report.sentScroll", in: w), "the idea's list")
+      ctx.expect(ideaList.height < 90, "the idea's list is as tall as its two rows (\(Int(ideaList.height)) pt)")
+      // No edge fade on a list that doesn't scroll: its last row is drawn whole (the fade masks it, so look at the pixels:
+      // the row's frame is inside the list either way).
+      let ideaContent = try ctx.unwrap(E2EViewFrames.frame("report.sent", in: w), "the idea's rows")
+      ctx.expect(abs(ideaContent.height - ideaList.height) < 1, "the list holds its rows exactly (\(Int(ideaContent.height)) of \(Int(ideaList.height)) pt)")
+      ctx.expect(fades() == (false, false), "an idea's list doesn't fade", "\(fades())")
+      ctx.expect(E2EViewFrames.frame("report.sentScroll.indicator", in: w) == nil, "and shows no scroll thumb")
+      ctx.capture(w, "reports-idea-sheet-short-light")
     }
   }
 }

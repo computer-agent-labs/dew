@@ -213,6 +213,7 @@ public extension CommandID {
   static let openFeedbackForm: CommandID = "openFeedbackForm"
   static let suggestIdea: CommandID = "suggestIdea"
   static let askHowTo: CommandID = "askHowTo"
+  static let reportSlow: CommandID = "reportSlow"
   static let showReports: CommandID = "showReports"
   static let toggleCheatSheet: CommandID = "toggleCheatSheet"
   static let restartWalkthrough: CommandID = "restartWalkthrough"

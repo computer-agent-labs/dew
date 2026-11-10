@@ -30,7 +30,7 @@ struct CommandModalLayer: View {
       if let modal = modals.modal, shows {
 
         let dimensions = ModalLayout.dimensions(for: modal)
-        CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize)
+        CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize, topBarHeight: topBarHeight)
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
@@ -243,6 +243,8 @@ struct CommandModalContent: View {
   let modal: Modal
   let modalID: UUID
   let windowSize: CGSize
+  /// The top bar above the layer's modals (the report sheet keeps clear of it: `ReportSheetRoom`).
+  var topBarHeight: CGFloat = 0
 
   private var env: CommandEnvironment { system.env }
 
@@ -343,7 +345,8 @@ struct CommandModalContent: View {
       HelpModalView()
 
     case .report(let request):
-      ReportSheetView(request: request)
+      ReportSheetView(request: request, room: ReportSheetRoom(windowHeight: windowSize.height, topBar: topBarHeight,
+                                                              top: ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)))
 
     case .reports(let number):
       ReportsModalView(number: number)

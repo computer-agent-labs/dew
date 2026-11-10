@@ -75,7 +75,7 @@ public extension CommandEnvironment {
 
   /// Commands that need Dew's server: reports (its tickets) and the account (signing out, resetting it, its details,
   /// sync's own settings and recovery code).
-  static let serverCommands: Set<CommandID> = [.openFeedbackForm, .suggestIdea, .showReports, .logOut, .resetAccount,
+  static let serverCommands: Set<CommandID> = [.openFeedbackForm, .suggestIdea, .reportSlow, .showReports, .logOut, .resetAccount,
                                                .showAccountInformation, .editAutoSyncPreferences]
 
   /// Commands of the private build's features beyond the AI ones: Send to agent (`dew picked`, an agents' command).

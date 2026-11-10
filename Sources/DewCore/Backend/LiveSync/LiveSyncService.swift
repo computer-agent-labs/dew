@@ -420,6 +420,7 @@ public final class LiveSyncService: LiveSyncTap {
       await account.checkIn()
     } catch {
       guard same() else { return }
+      if lastError == nil { FlightJournal.shared.note(.syncError, note: String(describing: type(of: error))) }
       lastError = SyncService.message(error)
       sync?.noteFailure(lastError)
     }

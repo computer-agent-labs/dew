@@ -177,20 +177,15 @@ public struct DewReportMessage: Codable, Equatable, Sendable, Identifiable {
 
 /// What a report sends, exactly as the send sheet shows it.
 public struct DewReportSubmission: Encodable, Equatable, Sendable {
-  public struct CrashReport: Encodable, Equatable, Sendable {
-    public var name: String
-    public var text: String
-    public init(name: String, text: String) { self.name = name; self.text = text }
-  }
-
   public var kind: DewReportKind
   public var text: String
   public var app: DewReport.App
   public var mac: DewReport.Mac
-  public var crashReport: CrashReport?
+  /// What the person left ticked on the sheet, redacted.
+  public var attachments: [DewReportAttachment]
 
-  public init(kind: DewReportKind, text: String, app: DewReport.App, mac: DewReport.Mac, crashReport: CrashReport? = nil) {
-    self.kind = kind; self.text = text; self.app = app; self.mac = mac; self.crashReport = crashReport
+  public init(kind: DewReportKind, text: String, app: DewReport.App, mac: DewReport.Mac, attachments: [DewReportAttachment] = []) {
+    self.kind = kind; self.text = text; self.app = app; self.mac = mac; self.attachments = attachments
   }
 }
 
@@ -199,8 +194,13 @@ public enum DewReportLimits {
   /// The person's words, in UTF-16 code units (`length`), as the server counts them.
   public static let text = 4000
   public static let reply = 4000
+  /// Each attached file, in bytes as stored.
+  public static let attachment = 2 * 1024 * 1024
+  /// All of a report's files together.
+  public static let attachments = 8 * 1024 * 1024
+  public static let attachmentCount = 12
   /// A crash report's text, in UTF-8 bytes.
-  public static let crashReport = 2 * 1024 * 1024
+  public static let crashReport = attachment
 
   /// A text's length as the server counts it (JavaScript's `length`: UTF-16 code units, so an emoji is 2).
   public static func length(_ text: String) -> Int { text.utf16.count }

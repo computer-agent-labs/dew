@@ -210,9 +210,11 @@ public struct ReportRequest: Equatable, Sendable {
   public var kind: DewReportKind
   public var crashReportPath: String?
   public var fromCrashNote: Bool
+  /// "Dew is slow right now": the sheet samples Dew first, and offers the samples ticked.
+  public var slow: Bool
 
-  public init(kind: DewReportKind, crashReportPath: String? = nil, fromCrashNote: Bool = false) {
-    self.kind = kind; self.crashReportPath = crashReportPath; self.fromCrashNote = fromCrashNote
+  public init(kind: DewReportKind, crashReportPath: String? = nil, fromCrashNote: Bool = false, slow: Bool = false) {
+    self.kind = kind; self.crashReportPath = crashReportPath; self.fromCrashNote = fromCrashNote; self.slow = slow
   }
 }
 
@@ -284,7 +286,7 @@ public enum Modal: Equatable {
   /// (`BrowserActions.linkRuleGroups(movableTo:)`).
   case moveLinkRules(workspaceID: UUID)
   /// Organize, Tidy in Quick: Dew Agent's proposals for Quick's pages (done, a folder, a workspace, a new workspace), to tick
-  /// and apply.
+  /// and apply (`TidyTabs.proposals(for:)`).
   case organizeQuick
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)

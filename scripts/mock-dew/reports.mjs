@@ -1,14 +1,17 @@
 // Mock of the server's reports: problems and ideas from
 // Help, each account's own, with a thread. Limits and wording as the server's, kept small: no rate limits beyond the
-// daily count, no file storage (the crash report's text is kept on the report).
+// daily count, no file storage (each file's text, or base64 for a crash dump, is kept on the report).
 //
 // Controls (under /mock-api), standing in for the server's developer controls:
 //   POST /__mock/report-status {number, status, closedReason?, fixedInBuild?, fixedInVersion?, fixedNote?}
 //                                                                                a status change (fixed, with a version and note)
 //   POST /__mock/report-reply {number, text, internal?}                         the Dew team's message
-//   GET  /__mock/reports                                                        every report, crash text included
+//   GET  /__mock/reports                                                        every report, its files included
+//                                                                                (`attachments`; `crash` is the crash report's)
 
-const LIMITS = {title: 120, text: 4000, reply: 4000, crashReport: 2 * 1024 * 1024, perDay: 10, open: 20};
+const LIMITS = {title: 120, text: 4000, reply: 4000, attachment: 2 * 1024 * 1024, attachments: 8 * 1024 * 1024, attachmentCount: 12,
+                perDay: 10, open: 20};
+const KINDS = ['crash', 'health', 'journal', 'log', 'sample', 'metrickit', 'minidump'];
 const STATUSES = ['received', 'investigating', 'needs_info', 'planned', 'fixing', 'fixed', 'closed'];
 const ENDED = new Set(['fixed', 'closed']);
 
@@ -27,7 +30,7 @@ export function createReportsRoutes(ctx) {
     number: t.number, kind: t.kind, title: t.title, text: t.text, status: t.status, closedReason: t.closedReason ?? null,
     fixedInBuild: t.fixedInBuild ?? null, fixedInVersion: t.fixedInVersion ?? null, fixedNote: t.fixedNote ?? null, createdAt: t.createdAt, updatedAt: t.updatedForPersonAt,
     unread: t.updatedForPersonAt > t.personSeenAt, app: t.app, mac: t.mac,
-    attachments: t.crash ? [{kind: 'crash', name: t.crash.name, bytes: Buffer.byteLength(t.crash.text)}] : [],
+    attachments: t.attachments.map(({kind, name, bytes}) => ({kind, name, bytes})),
   });
   const messages = (t) => t.messages.filter((m) => m.visibility === 'person').map(({author, text, at}) => ({author, text, at}));
   // A later write than the last one, even within the same millisecond (the app compares these times).
@@ -39,7 +42,7 @@ export function createReportsRoutes(ctx) {
     if (mount !== 'api') return false;
     const m = req.method;
 
-    if (path === '/__mock/reports' && m === 'GET') return sendJSON(res, 200, state.reports.map((t) => ({...view(t), email: t.email, crash: t.crash, messages: t.messages})));
+    if (path === '/__mock/reports' && m === 'GET') return sendJSON(res, 200, state.reports.map((t) => ({...view(t), email: t.email, crash: t.crash, attachments: t.attachments, messages: t.messages})));
     if (path === '/__mock/report-status' && m === 'POST') {
       const b = r.json() || {};
       const t = byNumber(b.number);
@@ -70,8 +73,19 @@ export function createReportsRoutes(ctx) {
       if (!text) return sendError(res, 400, 'bad_request', '`text` can\'t be empty.');
       if (text.length > LIMITS.text) return sendError(res, 413, 'too_large', `Keep it under ${LIMITS.text} characters.`);
       if (!b.app || typeof b.app.build !== 'number' || !b.mac?.model || !b.mac?.macOS) return sendError(res, 400, 'bad_request', '`app` and `mac` are required.');
-      if (b.crashReport && b.kind !== 'problem') return sendError(res, 400, 'bad_request', 'Only a problem can carry a crash report.');
-      if (b.crashReport && Buffer.byteLength(String(b.crashReport.text)) > LIMITS.crashReport) return sendError(res, 413, 'too_large', 'The crash report is too large to send.');
+      const raw = [...(Array.isArray(b.attachments) ? b.attachments : []), ...(b.crashReport ? [{...b.crashReport, kind: 'crash'}] : [])];
+      if (raw.length && b.kind !== 'problem') return sendError(res, 400, 'bad_request', 'Only a problem can carry files.');
+      if (raw.length > LIMITS.attachmentCount) return sendError(res, 413, 'too_large', `A report carries ${LIMITS.attachmentCount} files at most.`);
+      const attachments = [];
+      for (const a of raw) {
+        if (!KINDS.includes(a.kind) || !a.name) return sendError(res, 400, 'bad_request', 'Unknown attachment kind.');
+        const binary = a.kind === 'minidump';
+        if (binary ? typeof a.base64 !== 'string' : typeof a.text !== 'string') return sendError(res, 400, 'bad_request', '`text` is required.');
+        const bytes = binary ? Buffer.from(a.base64, 'base64').length : Buffer.byteLength(a.text);
+        if (bytes > LIMITS.attachment) return sendError(res, 413, 'too_large', a.kind === 'crash' ? 'The crash report is too large to send.' : `${a.name} is too large to send.`);
+        attachments.push({kind: a.kind, name: String(a.name), bytes, ...(binary ? {base64: a.base64} : {text: a.text})});
+      }
+      if (attachments.reduce((n, a) => n + a.bytes, 0) > LIMITS.attachments) return sendError(res, 413, 'too_large', 'The files are too large to send together.');
       const own = state.reports.filter((t) => t.email === user.email);
       if (own.filter((t) => t.createdAt > Date.now() - 86_400_000).length >= LIMITS.perDay) {
         return sendError(res, 429, 'rate_limited', `That's ${LIMITS.perDay} reports today. Send more tomorrow, or add to one you've sent.`);
@@ -81,7 +95,7 @@ export function createReportsRoutes(ctx) {
       }
       const at = now();
       const t = {number: state.reports.length + 1, email: user.email, kind: b.kind, title: titleFrom(b.title, text), text, status: 'received',
-                 app: b.app, mac: b.mac, crash: b.crashReport || null, createdAt: at, updatedForPersonAt: at, personSeenAt: at, messages: []};
+                 app: b.app, mac: b.mac, attachments, crash: attachments.find((a) => a.kind === 'crash') || null, createdAt: at, updatedForPersonAt: at, personSeenAt: at, messages: []};
       state.reports.push(t);
       return sendJSON(res, 201, {ticket: view(t)});
     }
@@ -110,6 +124,7 @@ export function createReportsRoutes(ctx) {
     }
     if (m === 'DELETE' && rest === '/attachments') {
       t.crash = null;
+      t.attachments = [];
       return sendJSON(res, 200, {ticket: view(t)});
     }
     return sendError(res, 404, 'not_found', 'No such report.');

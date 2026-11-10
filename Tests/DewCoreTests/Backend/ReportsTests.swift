@@ -28,7 +28,9 @@ final class ReportsTests: XCTestCase {
     let (store, _) = makeStore(transport)
     store.drafts[.problem] = "draft"
     let submission = DewReportSubmission(kind: .problem, text: "Pages go blank", app: .init(version: "0.0.40 (41)", build: 41),
-                                         mac: .init(model: "Mac14,6", macOS: "26.1"), crashReport: .init(name: "Dew.ips", text: "{}"))
+                                         mac: .init(model: "Mac14,6", macOS: "26.1"),
+                                         attachments: [DewReportAttachment(kind: .crash, name: "Dew.ips", text: "{}"),
+                                                       DewReportAttachment(kind: .minidump, name: "a.dmp", data: Data([0, 1, 2]))])
     let report = try await store.send(submission)
     XCTAssertEqual(report.reference, "DEW-7")
     XCTAssertNil(store.drafts[.problem], "a sent report's draft goes")
@@ -36,12 +38,18 @@ final class ReportsTests: XCTestCase {
     let request = try XCTUnwrap(transport.requests("POST", "/v1/tickets").first)
     XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer dew_t")
     let body = try XCTUnwrap(request.jsonBody)
-    XCTAssertEqual(Set(body.keys), ["kind", "text", "app", "mac", "crashReport"])
+    XCTAssertEqual(Set(body.keys), ["kind", "text", "app", "mac", "attachments"])
     XCTAssertEqual(body["kind"] as? String, "problem")
-    XCTAssertEqual((body["crashReport"] as? [String: Any])?["name"] as? String, "Dew.ips")
+    let attachments = try XCTUnwrap(body["attachments"] as? [[String: Any]])
+    XCTAssertEqual(attachments.map { $0["kind"] as? String }, ["crash", "minidump"])
+    XCTAssertEqual(attachments[0]["name"] as? String, "Dew.ips")
+    XCTAssertEqual(attachments[0]["text"] as? String, "{}")
+    XCTAssertNil(attachments[0]["base64"])
+    XCTAssertEqual(attachments[1]["base64"] as? String, "AAEC", "a crash dump goes as base64")
+    XCTAssertNil(attachments[1]["text"])
   }
 
-  func testAnIdeaWithoutACrashReportSendsNoCrashField() async throws {
+  func testAnIdeaSendsNoFiles() async throws {
     let transport = FakeDewTransport()
     transport.set("POST", "/v1/tickets", .json(["ticket": Self.reportJSON(kind: "idea")], status: 201))
     let (store, _) = makeStore(transport)
@@ -49,6 +57,7 @@ final class ReportsTests: XCTestCase {
                                                  mac: .init(model: "Mac", macOS: "26.1")))
     let body = try XCTUnwrap(transport.requests("POST", "/v1/tickets").first?.jsonBody)
     XCTAssertNil(body["crashReport"])
+    XCTAssertEqual((body["attachments"] as? [Any])?.count, 0)
   }
 
   func testSignedOutSendsNothing() async {

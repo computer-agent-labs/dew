@@ -82,6 +82,7 @@ extension AppDelegate {
       // No server: no account to ask for, and no sign-in card, sync or cloud sessions.
       app.backend = nil
       app.enforcesAccountGate = false
+      commands.env.diagnostics = services?.reportDiagnostics
       return
     }
     app.backend = backend
@@ -95,6 +96,7 @@ extension AppDelegate {
       accountData.signedOutByUser = { [weak self] in self?.switchAccountData() }
     }
     commands.env.backend = backend
+    commands.env.diagnostics = services?.reportDiagnostics
     let env = commands.env
     backend.openURL = { [weak app] url in
       guard let app else { return }

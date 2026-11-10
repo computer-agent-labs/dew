@@ -683,6 +683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
     appState?.shutdown()
+    services?.stopFlightRecorder(quitting: true)
     let forcedExitMarker = options.e2eOutput?.appendingPathComponent("shutdown-forced")
     Thread.detachNewThread {
       Thread.sleep(forTimeInterval: Self.quitDeadline)

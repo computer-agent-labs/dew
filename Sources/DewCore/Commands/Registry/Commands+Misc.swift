@@ -135,6 +135,11 @@ extension Commands {
                    category: .help, keywords: "feedback feature request wish idea", priority: .low)
       }) { inv in inv.modals.present(.report(ReportRequest(kind: .idea)), keyboardShortcut: inv.keyboardShortcut) },
 
+      CommandDefinition(.reportSlow, row: { _ in
+        CommandRow(title: "Dew is slow right now", subtitle: "catch what Dew is doing, and send it with a report", icon: .symbol("tortoise.fill"),
+                   category: .help, keywords: "slow lag laggy hang hung freeze frozen beachball spinning sluggish report problem", priority: .low)
+      }) { inv in inv.modals.present(.report(ReportRequest(kind: .problem, slow: true)), keyboardShortcut: inv.keyboardShortcut) },
+
       CommandDefinition(.showReports, row: { _ in
         CommandRow(title: "Your reports", subtitle: "what you've sent and the Dew team's answers", icon: .symbol("tray.full.fill"),
                    category: .help, keywords: "feedback problems ideas status answers tickets", priority: .low)

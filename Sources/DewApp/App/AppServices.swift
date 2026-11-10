@@ -111,6 +111,7 @@ final class AppServices {
     self.machineDefaults = machineDefaults ?? defaults
     self.accountData = accountData
     dataDirectory = userDataDirectory
+    Self.servicesMade += 1
     let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
     database = try AppDatabase.open(at: dbURL)
     let library = try SessionStore.loadLibrary(from: database)
@@ -168,6 +169,7 @@ final class AppServices {
     session.startAutosave()
     hindsight?.start()
     startSuspensionTimer()
+    startFlightRecorder()
     startMemoryPressureWatch()
     // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
     // pages really on screen: checked again when a window is minimised, covered or uncovered, or the app hidden.
@@ -195,6 +197,33 @@ final class AppServices {
     }
   }
 
+  /// The flight recorder: a health sample every 30 s and the journal, kept in the data folder's `Diagnostics`.
+  @ObservationIgnored private(set) lazy var flightRecorder = FlightRecorder(
+    folder: dataDirectory.appendingPathComponent("Diagnostics", isDirectory: true), openedBySwitch: Self.servicesMade > 1,
+    launches: Self.recordLaunch(in: machineDefaults))
+
+  /// The last 50 times Dew launched, kept in the Mac's defaults (every account's): this process's added once.
+  static func recordLaunch(in defaults: UserDefaults) -> [Date] {
+    let key = "flightRecorder.launches"
+    var times = (defaults.array(forKey: key) as? [Double]) ?? []
+    if !launchRecorded {
+      launchRecorded = true
+      times = Array((times + [Date().timeIntervalSince1970]).suffix(50))
+      defaults.set(times, forKey: key)
+    }
+    return times.map { Date(timeIntervalSince1970: $0) }
+  }
+  private static var launchRecorded = false
+  /// How many data openings this process has had: more than one, and this one replaced another account's.
+  private static var servicesMade = 0
+  /// What Help's send sheet attaches (`CommandEnvironment.diagnostics`).
+  @ObservationIgnored private(set) lazy var reportDiagnostics = ReportDiagnosticsProvider(services: self)
+  /// Renderers' sites, looked up every fifth sample (asking every page for its renderers costs more than the rest).
+  @ObservationIgnored private var rendererSites: [Int32: String] = [:]
+  /// Starts due: the first sample looks the sites up.
+  @ObservationIgnored private var samplesSinceSites = 5
+  private static var notedLaunch = false
+  @ObservationIgnored private var healthObservers: [any NSObjectProtocol] = []
   @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
   @ObservationIgnored private let connectivity = ConnectivityMonitor()
   @ObservationIgnored private var onScreenObservers: [any NSObjectProtocol] = []
@@ -210,6 +239,7 @@ final class AppServices {
     suspensionTimer?.cancel()
     memoryPressureSource?.cancel()
     memoryPressureSource = nil
+    stopFlightRecorder(quitting: false)
     connectivity.stop()
     onScreenObservers.forEach(NotificationCenter.default.removeObserver)
     onScreenObservers = []
@@ -265,9 +295,15 @@ final class AppServices {
     memoryPressureSource = source
     memoryBudgetTimer = Task { @MainActor [weak self] in
       while true {
-        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        do { try await Task.sleep(for: .seconds(FlightRecorder.sampleInterval)) } catch { return }
         guard let self else { return }
-        await self.relieveMemoryPressure(.budget)
+        // Off (`--no-flight-recorder`): as before the recorder, a census only for the memory budget.
+        guard FlightRecorder.isEnabled else {
+          await self.relieveMemoryPressure(.budget)
+          continue
+        }
+        let census = await self.recordHealth()
+        if self.runtime.automaticPressureRelief { await self.runtime.relieveMemoryPressure(.budget, census: census) }
       }
     }
   }
@@ -276,6 +312,70 @@ final class AppServices {
     guard runtime.automaticPressureRelief else { return }
     let census = await Task.detached(priority: .utility) { ProcessCensus.current() }.value
     await runtime.relieveMemoryPressure(level, census: census)
+  }
+
+  /// One flight recorder sample (the census tick, and "Dew is slow right now"'s quicker ones): the census it took.
+  @discardableResult
+  func recordHealth(refreshSites: Bool = false) async -> ProcessCensus {
+    let started = ContinuousClock.now
+    let census = await Task.detached(priority: .utility) { ProcessCensus.current() }.value
+    // Off: "Dew is slow right now" still samples Dew, but nothing is recorded or written.
+    guard FlightRecorder.isEnabled else { return census }
+    let censusDone = ContinuousClock.now
+    samplesSinceSites += 1
+    var sitesTime: Duration = .zero
+    if refreshSites || samplesSinceSites >= 5 {
+      let sitesStart = ContinuousClock.now
+      rendererSites = await runtime.rendererSites()
+      sitesTime = ContinuousClock.now - sitesStart
+      samplesSinceSites = 0
+    }
+    let mainStart = ContinuousClock.now
+    defer {
+      FlightRecorder.time("sample", main: ContinuousClock.now - mainStart, total: ContinuousClock.now - started,
+                          detail: "census-off-main=\(censusDone - started) sites-wall=\(sitesTime) processes=\(census.processes.count)")
+    }
+    let tabs = library.allTabs
+    let dew = HealthSample.Dew(windows: windows.open.count, workspaces: library.workspaces.count, pages: tabs.count,
+                               loaded: runtime.loadedPageCount, media: tabs.filter { $0.liveState.isPlayingAudio }.count,
+                               agents: AppExtras.core?.runningAgents ?? 0)
+    flightRecorder.record(census, mac: MacHealth.current(), dew: dew, sites: rendererSites)
+    return census
+  }
+
+  /// The recorder's start: earlier runs' data, then this run's events (opened, sleep and wake, the Mac getting hot).
+  private func startFlightRecorder() {
+    guard FlightRecorder.isEnabled else { return }
+    Task { @MainActor [weak self] in await self?.flightRecorder.loadInBackground() }
+    let journal = flightRecorder.journal
+    // Once a launch: another account's data opening isn't Dew opening.
+    if !Self.notedLaunch {
+      Self.notedLaunch = true
+      journal.note(.launched, note: AppVersion.display(info: Bundle.main.infoDictionary))
+    }
+    let workspace = NSWorkspace.shared.notificationCenter
+    healthObservers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in journal.note(.sleep) })
+    healthObservers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in journal.note(.wake) })
+    healthObservers.append(NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { _ in
+      let state = ProcessInfo.processInfo.thermalState.rawValue
+      if state >= ProcessInfo.ThermalState.serious.rawValue { journal.note(.thermal, count: state) }
+    })
+    healthObservers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
+      if ProcessInfo.processInfo.isLowPowerModeEnabled { journal.note(.lowPower) }
+    })
+  }
+
+  /// Quitting, or another account's data opening: the recorder writes what it has before returning.
+  func stopFlightRecorder(quitting: Bool) {
+    // Another account's data opens next: its sheet and file get its own events, not this account's sites (off too).
+    defer { if !quitting { FlightJournal.shared.removeAll() } }
+    guard FlightRecorder.isEnabled else { return }
+    if quitting { flightRecorder.journal.note(.quit) }
+    healthObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0); NotificationCenter.default.removeObserver($0) }
+    healthObservers = []
+    flightRecorder.saveNow()
+    // A load still reading the file must not bring this account's events back after the switch.
+    flightRecorder.stop()
   }
 
   private func startSuspensionTimer() {

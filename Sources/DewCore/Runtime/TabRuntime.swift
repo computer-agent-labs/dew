@@ -962,6 +962,26 @@ public final class TabRuntime {
 
   /// The renderer processes each loaded page (applets included) lives in. All pages are asked at once (each answers
   /// within half a second).
+  /// Pages with a running browser (the flight recorder's "loaded").
+  public var loadedPageCount: Int { browsers.count }
+
+  /// The site a renderer draws, for the flight recorder's largest renderers: a page's host (`example.com`, or
+  /// `example.com +2` for a renderer several sites share). Private pages and pages that aren't web addresses are left out.
+  public func rendererSites() async -> [Int32: String] {
+    var sites: [Int32: Set<String>] = [:]
+    for (id, pids) in await rendererProcessIDsByPage() {
+      guard let tab = findTab(id), !isPrivate(tab), let site = FlightJournal.site(of: tab.url) else { continue }
+      for pid in pids { sites[pid, default: []].insert(site) }
+    }
+    return sites.mapValues { set in
+      let sorted = set.sorted()
+      return sorted.count == 1 ? sorted[0] : "\(sorted[0]) +\(sorted.count - 1)"
+    }
+  }
+
+  /// The journal's site for a page: none for a private one.
+  func journalSite(_ tab: BrowserTab) -> String? { isPrivate(tab) ? nil : FlightJournal.site(of: tab.url) }
+
   public func rendererProcessIDsByPage() async -> [UUID: Set<Int32>] {
     let asked = browsers.filter { findTab($0.key)?.liveState.isDiscarded != true }
       .map { id, handle in (id, Task { @MainActor in await handle.rendererProcessIDs() }) }
@@ -1031,6 +1051,9 @@ public final class TabRuntime {
       try? await Task.sleep(for: closedWindowReleaseSpacing)
     }
     lastPressureRelief = result
+    if !result.freed.isEmpty {
+      FlightJournal.shared.note(.memoryRelief, count: result.freed.count, bytes: result.estimatedBytes, note: level.rawValue)
+    }
     log.info("memory pressure (\(level.rawValue, privacy: .public)): \(result.freed.count, privacy: .public) of \(result.candidates, privacy: .public) hidden page(s) freed, ~\(result.estimatedBytes >> 20, privacy: .public) MB in \(result.renderers, privacy: .public) renderer(s)")
     return result
   }
@@ -1737,6 +1760,7 @@ public final class TabRuntime {
     onPageCrash?()
     onTabCrashed?(tab.id, tab.url, reason)
     let again = crashReloads[tab.id].map { crashClock() - $0.at < crashRetryWindow } ?? false
+    FlightJournal.shared.note(again ? .pageCrashedAgain : .pageCrashed, site: journalSite(tab), note: reason)
     if visibleTabIDs.contains(tab.id) || again {
       if again { log.info("page renderer \(reason, privacy: .public) again soon after its reload: left crashed") }
       crashedWhileHidden.remove(tab.id)
@@ -1817,6 +1841,7 @@ public final class TabRuntime {
     hangSpells[tab.id] = spell
     hangRequests[tab.id] = request
     log.info("page not responding (ask \(spell.asked)\(ask ? "" : ", not shown", privacy: .public))")
+    if spell.asked == 1 { FlightJournal.shared.note(.pageNotResponding, site: journalSite(tab)) }
     guard ask, tab.liveState.trouble == nil || tab.liveState.trouble == .reloading else { return }
     reloadingCoverLimits.removeValue(forKey: tab.id)?.cancel()
     tab.liveState.trouble = .notResponding

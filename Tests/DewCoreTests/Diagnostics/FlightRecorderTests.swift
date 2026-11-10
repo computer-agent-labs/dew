@@ -1,0 +1,374 @@
+import XCTest
+@testable import DewCore
+
+/// The flight recorder: samples from censuses, the journal, the file that keeps 24 hours, and what a report's text
+/// loses before it's sent.
+@MainActor
+final class FlightRecorderTests: XCTestCase {
+  private func process(_ pid: Int32, _ type: String, mb: UInt64, ticks: UInt64 = 0, energy: UInt64 = 0, wakeups: UInt64 = 0,
+                       extension isExtension: Bool = false) -> ProcessCensus.Process {
+    var p = ProcessCensus.Process(pid: pid, type: type, footprintBytes: mb << 20)
+    p.cpuTicks = ticks; p.billedEnergy = energy; p.wakeups = wakeups; p.isExtension = isExtension
+    return p
+  }
+
+  // MARK: Samples
+
+  func testRatesComeFromTheChangeSinceTheLastCensus() {
+    var sampler = HealthSampler(nanosPerTick: 1)
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    let first = sampler.sample(ProcessCensus(processes: [process(1, "", mb: 300, ticks: 5_000_000_000)]), at: t0)
+    XCTAssertEqual(first.interval, 0, "a first sample has no rates")
+    XCTAssertEqual(first.group(.browser)?.cpu, 0)
+    XCTAssertEqual(first.footprint, 300 << 20)
+
+    // 30 s later: the browser used 15 s of CPU (50 % of a core); a renderer that started meanwhile counts from zero.
+    let second = sampler.sample(ProcessCensus(processes: [
+      process(1, "", mb: 320, ticks: 20_000_000_000, energy: 900, wakeups: 600),
+      process(2, "renderer", mb: 100, ticks: 3_000_000_000),
+      process(3, "renderer", mb: 50, extension: true),
+      process(4, "gpu-process", mb: 80),
+      process(5, "utility", mb: 20),
+      process(6, "crashpad-handler", mb: 5),
+    ]), at: t0.addingTimeInterval(30))
+    XCTAssertEqual(second.interval, 30)
+    XCTAssertEqual(second.group(.browser)?.cpu, 50)
+    XCTAssertEqual(second.group(.browser)?.energy, 900)
+    XCTAssertEqual(second.group(.browser)?.wakeups, 20)
+    XCTAssertEqual(second.group(.renderer)?.cpu, 10)
+    XCTAssertEqual(second.groups.map(\.kind), [.browser, .renderer, .gpu, .utility, .extensionProcess, .other])
+    XCTAssertEqual(second.group(.extensionProcess)?.count, 1, "an extension's renderer is counted apart")
+    XCTAssertEqual(second.cpu, 60)
+  }
+
+  func testTheLargestRenderersCarryTheirSiteOnly() {
+    var sampler = HealthSampler(nanosPerTick: 1)
+    let renderers = (10..<17).map { process(Int32($0), "renderer", mb: UInt64($0) * 10) }
+    let sample = sampler.sample(ProcessCensus(processes: renderers), at: Date(), sites: [16: "example.com", 15: "a.com +2"])
+    XCTAssertEqual(sample.renderers.count, 5)
+    XCTAssertEqual(sample.renderers.map(\.footprint), [160, 150, 140, 130, 120].map { UInt64($0) << 20 })
+    XCTAssertEqual(sample.renderers.map(\.site), ["example.com", "a.com +2", nil, nil, nil])
+  }
+
+  func testASampleIsSmall() throws {
+    var sampler = HealthSampler(nanosPerTick: 1)
+    let census = ProcessCensus(processes: [process(1, "", mb: 300)] + (2..<40).map { process(Int32($0), "renderer", mb: 90) })
+    _ = sampler.sample(census, at: Date())
+    let sample = sampler.sample(census, at: Date().addingTimeInterval(30), mac: .init(thermal: 1, onBattery: true, sinceWake: 3600),
+                                dew: .init(windows: 2, workspaces: 5, pages: 120, loaded: 40, media: 1, agents: 1),
+                                sites: Dictionary(uniqueKeysWithValues: (2..<40).map { (Int32($0), "site\($0).example.com") }))
+    let bytes = try FlightRecorder.encoder().encode(sample).count
+    XCTAssertLessThan(bytes, 1_000, "about 600 bytes a sample (\(bytes))")
+  }
+
+  // MARK: Journal
+
+  func testTheJournalKeepsTheLast2000() {
+    let journal = FlightJournal()
+    for i in 0..<2_010 { journal.note(.pageCrashed, at: Date(timeIntervalSince1970: Double(i))) }
+    let events = journal.events()
+    XCTAssertEqual(events.count, FlightJournal.capacity)
+    XCTAssertEqual(events.first?.time, Date(timeIntervalSince1970: 10))
+  }
+
+  func testEarlierRunsComeBeforeThisRunsEvents() {
+    let journal = FlightJournal()
+    journal.note(.launched, at: Date(timeIntervalSince1970: 100))
+    journal.restore([JournalEvent(time: Date(timeIntervalSince1970: 50), kind: .quit),
+                     JournalEvent(time: Date(timeIntervalSince1970: 150), kind: .wake)])
+    XCTAssertEqual(journal.events().map(\.kind), [.quit, .launched], "an earlier run's event can't be later than this run's first")
+  }
+
+  func testSitesAndProblems() {
+    XCTAssertEqual(FlightJournal.site(of: URL(string: "https://www.example.com/a/b?token=1#x")), "example.com")
+    XCTAssertNil(FlightJournal.site(of: URL(string: "file:///Users/ada/a.html")))
+    XCTAssertNil(FlightJournal.site(of: URL(string: "dew://settings")))
+    let events: [JournalEvent] = [.init(kind: .pageNotResponding), .init(kind: .pageNotResponding), .init(kind: .memoryRelief),
+                                  .init(kind: .wake), .init(kind: .launched)]
+    XCTAssertEqual(FlightJournal.problems(in: events), ["2 pages stopped responding", "1 memory clean-up"])
+    XCTAssertEqual(FlightJournal.problems(in: [.init(kind: .wake)]), [])
+    let note = JournalEvent(kind: .error, note: String(repeating: "x", count: 200)).note
+    XCTAssertEqual(note?.count, FlightJournal.noteLimit)
+  }
+
+  func testJournalLines() {
+    let utc = TimeZone(identifier: "UTC")!
+    let text = ReportFlightData.journalText([
+      JournalEvent(time: Date(timeIntervalSince1970: 0), kind: .pageNotResponding, site: "example.com"),
+      JournalEvent(time: Date(timeIntervalSince1970: 60), kind: .memoryRelief, count: 3, bytes: 512 << 20, note: "warning"),
+    ], timeZone: utc)
+    XCTAssertEqual(text, """
+      1970-01-01 00:00:00 +00:00 A page stopped responding (example.com)
+      1970-01-01 00:01:00 +00:00 Memory clean-up (3 pages, 512 MB, warning)
+
+      """)
+  }
+
+  // MARK: The file
+
+  func testTheFileKeeps24HoursAndComesBack() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FlightRecorderTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("flight.jsonl")
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let journal = FlightJournal()
+    let recorder = FlightRecorder(folder: folder, journal: journal, clock: { now })
+    let census = ProcessCensus(processes: [process(1, "", mb: 200)])
+    for _ in 0..<5 {
+      recorder.record(census, mac: .init(), dew: .init())
+      now = now.addingTimeInterval(30)
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "written every 5 minutes")
+    journal.note(.pageCrashed, site: "example.com", at: now)
+    recorder.saveNow()
+    let firstWrite = try Data(contentsOf: file).count
+    recorder.record(census, mac: .init(), dew: .init())
+    recorder.saveNow()
+    let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+    XCTAssertGreaterThan(try Data(contentsOf: file).count, firstWrite, "appended, not rewritten")
+    XCTAssertEqual(lines.filter { $0.hasPrefix("{\"s\"") }.count, 6, "each sample once")
+    XCTAssertEqual(lines.filter { $0.hasPrefix("{\"e\"") }.count, 1, "each event once")
+
+    // The next launch, 23 hours on: everything is still there, and the file is rewritten with only that.
+    now = now.addingTimeInterval(23 * 3600)
+    let journal2 = FlightJournal()
+    let next = FlightRecorder(folder: folder, journal: journal2, clock: { now })
+    next.load()
+    XCTAssertEqual(next.samples.count, 6)
+    XCTAssertEqual(journal2.events().map(\.site), ["example.com"])
+    XCTAssertEqual(next.spans.count, 1, "the earlier run's span")
+
+    // Past a day on: older samples go as new ones come.
+    now = now.addingTimeInterval(3_700)
+    next.record(census, mac: .init(), dew: .init())
+    XCTAssertEqual(next.samples.count, 1)
+    XCTAssertEqual(next.samples(since: now.addingTimeInterval(-60)).count, 1)
+  }
+
+  /// Another account's data opens while the file is still being read: the old account's events don't reach the shared
+  /// journal, and its file isn't rewritten.
+  func testALoadThatComesBackAfterASwitchIsDropped() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FlightRecorderTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("flight.jsonl")
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let earlier = FlightJournal(records: true)
+    let first = FlightRecorder(folder: folder, journal: earlier, clock: { now })
+    first.record(ProcessCensus(processes: [process(1, "", mb: 200)]), mac: .init(), dew: .init())
+    earlier.note(.pageCrashed, site: "mail.example.com", at: now)
+    first.saveNow()
+    let written = try Data(contentsOf: file)
+
+    let shared = FlightJournal(records: true)
+    let next = FlightRecorder(folder: folder, journal: shared, clock: { now.addingTimeInterval(60) })
+    let loading = Task { await next.loadInBackground() }
+    next.stop()  // the switch, before the parse comes back
+    await loading.value
+    FlightRecorder.waitForWrites()
+    XCTAssertTrue(next.stopped)
+    XCTAssertEqual(shared.events(), [], "the old account's events stay out of the journal")
+    XCTAssertEqual(next.samples.count, 0)
+    XCTAssertEqual(try Data(contentsOf: file), written, "the file isn't rewritten")
+
+    // Without the switch, the same load brings them back.
+    let again = FlightJournal(records: true)
+    let open = FlightRecorder(folder: folder, journal: again, clock: { now.addingTimeInterval(60) })
+    await open.loadInBackground()
+    XCTAssertEqual(again.events().map(\.site), ["mail.example.com"])
+  }
+
+  func testAJournalThatDoesntRecordKeepsNothing() {
+    let off = FlightJournal(records: false)
+    off.note(.pageCrashed, site: "example.com")
+    off.restore([JournalEvent(time: Date(), kind: .pageCrashed, site: "example.org")])
+    XCTAssertEqual(off.events(), [])
+  }
+
+  /// Crashpad's dumps are the process's, every account's: a report offers one only if it was written while this
+  /// account's data was open (this run, or an earlier one on this account).
+  func testItKnowsWhenThisAccountsDataWasOpen() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FlightRecorderTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let first = FlightRecorder(folder: folder, journal: FlightJournal(), clock: { now })
+    first.load()
+    now = now.addingTimeInterval(600)
+    first.saveNow()   // open 1,000,000 … 1,000,600 (then another account's data, or Dew quit)
+    now = now.addingTimeInterval(3600)
+    let second = FlightRecorder(folder: folder, journal: FlightJournal(), clock: { now })
+    second.load()
+    XCTAssertTrue(second.wasOpen(at: Date(timeIntervalSince1970: 1_000_300)), "during the earlier span")
+    XCTAssertFalse(second.wasOpen(at: Date(timeIntervalSince1970: 1_002_000)), "between the two: another account's, or nobody's")
+    XCTAssertTrue(second.wasOpen(at: now), "now")
+    XCTAssertFalse(second.wasOpen(at: now.addingTimeInterval(10)), "not the future")
+  }
+
+  /// A run that crashed (or was force-quit) wrote its span last up to 5 minutes before: the dump of the crash that ended
+  /// it still counts. A run that quit or switched closed its span where it ended.
+  func testACrashedRunsLastMinutesStillCount() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FlightRecorderTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let crashed = FlightRecorder(folder: folder, journal: FlightJournal(), clock: { now })
+    crashed.load()
+    now = now.addingTimeInterval(600)
+    crashed.save()   // the last write; then the crash, 4 minutes on
+    let crashTime = now.addingTimeInterval(240)
+    now = now.addingTimeInterval(3600)
+    FlightRecorder.waitForWrites()   // the crashed run's last write landed before the next launch reads
+    let next = FlightRecorder(folder: folder, journal: FlightJournal(), clock: { now })
+    next.load()
+    XCTAssertEqual(next.spans.count, 1)
+    XCTAssertTrue(next.wasOpen(at: crashTime), "the crash's dump, after the last write")
+
+    // Quit cleanly: closed where it ended.
+    let folder2 = FileManager.default.temporaryDirectory.appendingPathComponent("FlightRecorderTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder2) }
+    now = Date(timeIntervalSince1970: 2_000_000)
+    let quit = FlightRecorder(folder: folder2, journal: FlightJournal(), clock: { now })
+    quit.load()
+    now = now.addingTimeInterval(600)
+    quit.saveNow()
+    FlightRecorder.waitForWrites()
+    now = now.addingTimeInterval(3600)
+    let after = FlightRecorder(folder: folder2, journal: FlightJournal(), clock: { now })
+    after.load()
+    XCTAssertFalse(after.wasOpen(at: Date(timeIntervalSince1970: 2_000_840)), "after a quit, nothing more is this account's")
+  }
+
+  /// Opened in place of another account's data: that account's renderers can still crash as they close.
+  func testASwitchsFirstSecondsArentThisAccounts() {
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let recorder = FlightRecorder(folder: nil, journal: FlightJournal(), openedBySwitch: true, clock: { now })
+    now = now.addingTimeInterval(60)
+    XCTAssertFalse(recorder.wasOpen(at: Date(timeIntervalSince1970: 1_000_003)), "the other account's last crash")
+    XCTAssertTrue(recorder.wasOpen(at: Date(timeIntervalSince1970: 1_000_030)))
+    let launched = FlightRecorder(folder: nil, journal: FlightJournal(), clock: { now })
+    XCTAssertTrue(launched.wasOpen(at: now), "a launch has no grace")
+  }
+
+  func testAWriteHappensOnTheTickFiveMinutesOn() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FlightRecorderTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let recorder = FlightRecorder(folder: folder, journal: FlightJournal(), clock: { now })
+    let census = ProcessCensus(processes: [process(1, "", mb: 200)])
+    for _ in 0...10 {
+      recorder.record(census, mac: .init(), dew: .init())
+      now = now.addingTimeInterval(30)
+    }
+    let file = folder.appendingPathComponent("flight.jsonl")
+    let deadline = Date().addingTimeInterval(5)
+    while !FileManager.default.fileExists(atPath: file.path), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+  }
+
+  /// Real numbers from this Mac (the census of this process, the Mac's state): the health file still parses.
+  func testARealSampleMakesAHealthFile() async throws {
+    var sampler = HealthSampler()
+    _ = sampler.sample(ProcessCensus.current(), at: Date(), mac: MacHealth.current())
+    try await Task.sleep(for: .milliseconds(300))
+    let sample = sampler.sample(ProcessCensus.current(), at: Date(), mac: MacHealth.current(), dew: .init(windows: 1))
+    let attachment = try XCTUnwrap(ReportFlightData.healthAttachment([sample, sample]))
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(attachment.text!.utf8)) as? [String: Any], attachment.text!)
+    XCTAssertEqual((json["samples"] as? [Any])?.count, 2, attachment.text!)
+  }
+
+  // MARK: Report text
+
+  func testReportTextLosesAddressesNamesEmailsAndTokens() {
+    let text = """
+      2026-11-10 14:02:11.123 [runtime] notice: loaded https://mail.example.com/u/0/#inbox?code=abc in /Users/ada/Library/x
+      opened file:///Users/ada/Documents/plan.pdf
+      for ada@example.com, Ada Lovelace
+      token fake_key_0000_not_a_secret_0000_test and binary 4C4C4407-5555-3144-A1F2-0123456789AB
+      """
+    let out = ReportRedaction.text(text, home: "/Users/ada", userName: "ada", fullName: "Ada Lovelace")
+    XCTAssertFalse(out.contains("/u/0"))
+    XCTAssertFalse(out.contains("code=abc"))
+    XCTAssertTrue(out.contains("https://mail.example.com in ~/…"), out)
+    XCTAssertFalse(out.contains("Library/x"), "a path in the home folder loses its names")
+    XCTAssertFalse(out.contains("ada@example.com"))
+    XCTAssertTrue(out.contains("<email>"))
+    XCTAssertFalse(out.contains("Ada Lovelace"))
+    XCTAssertFalse(out.contains("fake_key"))
+    XCTAssertTrue(out.contains("<token>"))
+    XCTAssertTrue(out.contains("4C4C4407-5555-3144-A1F2-0123456789AB"), "a binary's UUID stays, for symbolication")
+    XCTAssertFalse(out.contains("plan.pdf"), "a file address loses its path")
+  }
+
+  func testReportTextLosesCredentialsBareAddressesAndData() {
+    let text = """
+      fetch https://ada:hunter2@api.example.com/v1?x=1 then www.example.org/inbox/42?id=7
+      an image data:image/png;base64,iVBORw0KGgoAAAANSUhEUg and mailto:ada@example.com
+      binary /Applications/Dew.app/Contents/Frameworks/Dew Helper.app/Contents/MacOS/Dew Helper version 0.0.41
+      """
+    let out = ReportRedaction.text(text, home: "/Users/ada", userName: "ada", fullName: "")
+    XCTAssertFalse(out.contains("hunter2"), out)
+    XCTAssertFalse(out.contains("ada:"), out)
+    XCTAssertTrue(out.contains("https://api.example.com then"), out)
+    XCTAssertTrue(out.contains("www.example.org"), out)
+    XCTAssertFalse(out.contains("inbox/42"), out)
+    XCTAssertFalse(out.contains("iVBOR"), out)
+    XCTAssertFalse(out.contains("ada@example.com"), out)
+    XCTAssertTrue(out.contains("Dew Helper.app/Contents/MacOS/Dew Helper"), "bundle paths stay")
+    XCTAssertTrue(out.contains("0.0.41"))
+  }
+
+  func testHomePathsWithSpacesAndExtensionsLoseTheirNames() {
+    let text = """
+      opened /Users/ada/Documents/Bank Statement 2026.pdf
+      "path": "/Users/ada/Desktop/Tax Return.numbers", "size": 3
+      loaded chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html
+      """
+    let out = ReportRedaction.text(text, home: "/Users/ada", userName: "ada", fullName: "")
+    XCTAssertFalse(out.contains("Statement"), out)
+    XCTAssertFalse(out.contains("Tax Return"), out)
+    XCTAssertTrue(out.contains(#""path": "~/…", "size": 3"#), "a quoted path ends at its quote: \(out)")
+    XCTAssertFalse(out.contains("abcdefghijklmnop"), out)
+    XCTAssertTrue(out.contains("chrome-extension://<extension>"), out)
+  }
+
+  /// A path ends where the message goes on: what was logged after it stays.
+  func testAHomePathEndsWhereTheMessageGoesOn() {
+    func r(_ t: String) -> String { ReportRedaction.text(t, home: "/Users/ada", userName: "ada", fullName: "") }
+    XCTAssertEqual(r("write failed (/Users/ada/Library/Application Support/Dew/session.db): disk I/O error (code 10), 3 queued batch(es)"),
+                   "write failed (~/…): disk I/O error (code 10), 3 queued batch(es)")
+    XCTAssertEqual(r("NSFilePath=/Users/ada/Downloads/a b.zip, NSUnderlyingError=0x6000 {Error Domain=NSPOSIXErrorDomain Code=13}"),
+                   "NSFilePath=~/…, NSUnderlyingError=0x6000 {Error Domain=NSPOSIXErrorDomain Code=13}")
+    XCTAssertEqual(r("moved /Users/ada/Downloads/x.zip to the trash; 2 pages freed"), "moved ~/…; 2 pages freed")
+    XCTAssertEqual(r("saved /Users/ada/Downloads/Report (1).pdf"), "saved ~/…", "brackets inside a name are the name's")
+    XCTAssertEqual(r("opened file:///Users/ada/Downloads/Bank Statement 2026.pdf"), "opened file://~", "a file address too")
+  }
+
+  /// A crashed run's span reaches past its last write, but never into the next launch's time (another account's,
+  /// perhaps): the launches every account shares clip it.
+  func testACrashedRunStopsAtTheNextLaunch() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FlightRecorderTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let crashed = FlightRecorder(folder: folder, journal: FlightJournal(), clock: { now })
+    crashed.load()
+    now = now.addingTimeInterval(600)
+    crashed.save()
+    FlightRecorder.waitForWrites()
+    // Relaunched 2 minutes after the last write, into another account; this account opens again an hour on.
+    let otherLaunch = Date(timeIntervalSince1970: 1_000_720)
+    now = now.addingTimeInterval(3600)
+    let next = FlightRecorder(folder: folder, journal: FlightJournal(), launches: [Date(timeIntervalSince1970: 1_000_000), otherLaunch, now], clock: { now })
+    next.load()
+    XCTAssertTrue(next.wasOpen(at: Date(timeIntervalSince1970: 1_000_700)), "before the next launch: still this run's")
+    XCTAssertFalse(next.wasOpen(at: Date(timeIntervalSince1970: 1_000_800)), "after it: the other account's run")
+  }
+
+  func testTheHealthFileSaysWhatItsKeysMean() throws {
+    var sampler = HealthSampler(nanosPerTick: 1)
+    let sample = sampler.sample(ProcessCensus(processes: [process(1, "", mb: 10)]), at: Date(timeIntervalSince1970: 5))
+    let attachment = try XCTUnwrap(ReportFlightData.healthAttachment([sample]))
+    XCTAssertEqual(attachment.kind, .health)
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(attachment.text!.utf8)) as? [String: Any])
+    XCTAssertEqual((json["legend"] as? [String: String])?["mem"], "footprint bytes")
+    XCTAssertEqual((json["samples"] as? [Any])?.count, 1)
+    XCTAssertNil(ReportFlightData.healthAttachment([]))
+  }
+}

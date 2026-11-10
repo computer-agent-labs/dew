@@ -23,37 +23,19 @@ struct ModalDialogView<Content: View>: View {
   var buttons: [ModalButton] = []
   var style: Style = .skinny
   var showBorder = true
+  /// The content ends with buttons of its own (the report sheets): no button row after it, and no 20 pt gap for one.
+  var contentHasButtons = false
   /// Injected after every button (sensitive operations dismiss after acting).
   var afterButtonAction: (() -> Void)?
   @ViewBuilder var content: () -> Content
 
   var body: some View {
+    let _ = assert(!contentHasButtons || buttons.isEmpty, "contentHasButtons: the content draws the buttons, so none are passed")
     VStack(spacing: 20) {
       ModalDialogPageContent(icon: icon, iconColor: iconColor, title: title, text: text, style: style, keyboardShortcuts: keyboardShortcuts,
                              horizontalFlipIcon: horizontalFlipIcon)
       content()
-      switch style {
-      case .skinny:
-        VStack(spacing: 8) {
-          ForEach(Array(buttons.enumerated()), id: \.element.id) { index, button in
-            ModalActionButtonView(button: button, skinny: true, afterAction: afterButtonAction)
-              .padding(.bottom, buttons.count > 2 && index == buttons.count - 2 && button.style != .cancelAction ? 7 : 0)
-          }
-        }
-      case .wide:
-        HStack(spacing: 8) {
-          ForEach(Array(buttons.enumerated()), id: \.element.id) { index, button in
-            if buttons.count > 2, index == buttons.count - 1, button.style == .cancelAction {
-              Spacer(minLength: 0)
-            }
-            ModalActionButtonView(button: button, skinny: false, afterAction: afterButtonAction)
-            if buttons.count <= 2, index == buttons.count - 1 {
-              Spacer()
-            }
-          }
-        }
-        .padding(.leading, -2)
-      }
+      if !contentHasButtons { buttonRow }
     }
     .padding(.vertical, style == .wide ? 35 : 20)
     .padding(.horizontal, style == .wide ? 40 : 20)
@@ -62,6 +44,31 @@ struct ModalDialogView<Content: View>: View {
       if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: showBorder ? 1 : 0) } else { theme.background }
     }
     .modifier(OptionalPanelOverlay(show: showBorder, cornerRadius: 18))
+  }
+
+  @ViewBuilder private var buttonRow: some View {
+    switch style {
+    case .skinny:
+      VStack(spacing: 8) {
+        ForEach(Array(buttons.enumerated()), id: \.element.id) { index, button in
+          ModalActionButtonView(button: button, skinny: true, afterAction: afterButtonAction)
+            .padding(.bottom, buttons.count > 2 && index == buttons.count - 2 && button.style != .cancelAction ? 7 : 0)
+        }
+      }
+    case .wide:
+      HStack(spacing: 8) {
+        ForEach(Array(buttons.enumerated()), id: \.element.id) { index, button in
+          if buttons.count > 2, index == buttons.count - 1, button.style == .cancelAction {
+            Spacer(minLength: 0)
+          }
+          ModalActionButtonView(button: button, skinny: false, afterAction: afterButtonAction)
+          if buttons.count <= 2, index == buttons.count - 1 {
+            Spacer()
+          }
+        }
+      }
+      .padding(.leading, -2)
+    }
   }
 }
 

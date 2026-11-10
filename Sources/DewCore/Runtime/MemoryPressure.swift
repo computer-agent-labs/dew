@@ -9,6 +9,15 @@ public struct ProcessCensus: Sendable {
     /// Chromium's `--type=` (renderer, gpu-process, utility…); "" for the browser process.
     public var type: String
     public var footprintBytes: UInt64
+    /// A renderer that runs an extension (`--extension-process`), counted apart from pages' renderers.
+    public var isExtension = false
+    /// The kernel's lifetime counters (`rusage_info_v4`), for the flight recorder's rates (`HealthSampler`): user and
+    /// system CPU time in mach ticks, billed energy (its own units), idle and interrupt wakeups, disk bytes.
+    public var cpuTicks: UInt64 = 0
+    public var billedEnergy: UInt64 = 0
+    public var wakeups: UInt64 = 0
+    public var diskReadBytes: UInt64 = 0
+    public var diskWrittenBytes: UInt64 = 0
     public init(pid: Int32, type: String, footprintBytes: UInt64) {
       self.pid = pid; self.type = type; self.footprintBytes = footprintBytes
     }
@@ -35,8 +44,16 @@ public struct ProcessCensus: Sendable {
         ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
       }
       if rc == 0 {
-        let type = pid == root ? "" : (arguments(of: pid).first { $0.hasPrefix("--type=") }.map { String($0.dropFirst(7)) } ?? "")
-        out.append(Process(pid: pid, type: type, footprintBytes: info.ri_phys_footprint))
+        let args = pid == root ? [] : arguments(of: pid)
+        let type = pid == root ? "" : (args.first { $0.hasPrefix("--type=") }.map { String($0.dropFirst(7)) } ?? "")
+        var process = Process(pid: pid, type: type, footprintBytes: info.ri_phys_footprint)
+        process.isExtension = args.contains("--extension-process")
+        process.cpuTicks = info.ri_user_time &+ info.ri_system_time
+        process.billedEnergy = info.ri_billed_energy
+        process.wakeups = info.ri_pkg_idle_wkups &+ info.ri_interrupt_wkups
+        process.diskReadBytes = info.ri_diskio_bytesread
+        process.diskWrittenBytes = info.ri_diskio_byteswritten
+        out.append(process)
       }
       queue.append(contentsOf: children(of: pid))
     }

@@ -9,11 +9,17 @@ import SwiftUI
 /// `.report`: "Report a problem" / "Suggest an idea".
 struct ReportSheetView: View {
   let request: ReportRequest
+  /// The window it shows in: the sheet is at most its height less `ReportSheetRoom.margin` above and below, and moves up
+  /// to stay inside it; past that, "Sent with it" scrolls (2026-11-10). Only this sheet: other modals are as before.
+  var room: ReportSheetRoom?
+  @State private var sheetHeight: CGFloat = 0
+  @FocusState private var focusedRow: String?
   @Environment(\.commandEnvironment) private var env
   @Environment(Palette.self) private var palette
   @State private var text = ""
   @State private var crash: ReportCrashAttachment?
   @State private var includeCrash = false
+  @State private var bundle = ReportBundle()
   @State private var sending = false
   @State private var error: String?
   @FocusState private var editorFocused: Bool
@@ -25,17 +31,27 @@ struct ReportSheetView: View {
   private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
   /// Counted as the server counts (UTF-16).
   private var length: Int { DewReportLimits.length(trimmed) }
-  private var canSend: Bool { signedIn && !sending && !trimmed.isEmpty && length <= DewReportLimits.text }
+  /// What's ticked, by size (built once; dumps by file size): nothing is re-encoded or read as the person types.
+  private var selection: (bytes: Int, count: Int) { isProblem ? bundle.selection(crash: crash, includeCrash: includeCrash) : (0, 0) }
+  private var tooMuch: Bool { selection.bytes > DewReportLimits.attachments || selection.count > DewReportLimits.attachmentCount }
+  private var canSend: Bool {
+    signedIn && !sending && !trimmed.isEmpty && length <= DewReportLimits.text && !bundle.capturingSlow && !tooMuch
+  }
 
   var body: some View {
     ModalDialogView(title: isProblem ? "Report a problem" : "Suggest an idea",
                     icon: .symbol(isProblem ? "exclamationmark.bubble.fill" : "lightbulb.fill"),
                     text: isProblem ? "Say what happened and what you expected. The Dew team reads every report."
                                     : "Say what you'd like Dew to do, and why. The Dew team reads every idea.",
-                    style: .wide) {
+                    style: .wide, contentHasButtons: true) {
       VStack(alignment: .leading, spacing: 16) {
         editor
-        sentList
+        ReportSentScroll(focused: focusedRow) { sentList }
+        if tooMuch {
+          Text("That's more than a report can carry (\(ReportBundle.size(DewReportLimits.attachments))). Untick something.")
+            .font(.callout).foregroundColor(.alert)
+            .accessibilityIdentifier("report.tooMuch")
+        }
         if let error {
           Text(error).font(.callout).foregroundColor(.alert).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("report.error")
@@ -43,6 +59,7 @@ struct ReportSheetView: View {
         buttons
       }
     }
+    .modifier(ReportSheetFit(room: room, height: $sheetHeight))
     .onAppear(perform: load)
     .onDisappear(perform: ReportSheetView.removePreview)
     .onChange(of: text) { _, value in backend?.reports.drafts[request.kind] = value }
@@ -66,7 +83,8 @@ struct ReportSheetView: View {
           .allowsHitTesting(false)
       }
     }
-    .frame(height: 130)
+    // 130 pt, down to 80 in a short window before "Sent with it" goes under about four rows (`ReportSentScroll`).
+    .frame(minHeight: 80, idealHeight: 130, maxHeight: 130)
     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     .overlay(alignment: .bottomTrailing) {
       if length > DewReportLimits.text - 500 {
@@ -80,9 +98,20 @@ struct ReportSheetView: View {
   /// Everything that goes, one row each.
   private var sentList: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("Sent with it").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+      HStack {
+        Text("Sent with it").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+        Spacer()
+        if isProblem {
+          // Every ticked file, as it would go, in a folder of its own.
+          Button("See everything") { ReportSheetView.showEverything(bundle.attachments(crash: crash, includeCrash: includeCrash)) }
+            .buttonStyle(.link)
+            .disabled(selection.count == 0)
+            .accessibilityIdentifier("report.seeEverything")
+        }
+      }
       ReportSentRow(icon: "app.badge", title: "Dew \(details.app.version)")
       ReportSentRow(icon: "laptopcomputer", title: details.macLine)
+      if isProblem { diagnosticRows }
       if isProblem, let crash {
         HStack(spacing: 8) {
           Toggle(isOn: $includeCrash) {
@@ -90,6 +119,8 @@ struct ReportSheetView: View {
           }
           .toggleStyle(.checkbox)
           .disabled(crash.tooLarge)
+          .focused($focusedRow, equals: "report.includeCrash")
+          .id("report.includeCrash")
           .accessibilityIdentifier("report.includeCrash")
           .e2eFrame("report.includeCrash")
           // What's sent, not the original: a copy with the redactions, shown in Finder.
@@ -104,6 +135,74 @@ struct ReportSheetView: View {
     .font(.callout)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("report.sent")
+    .e2eFrame("report.sent")
+  }
+
+  /// The flight recorder's rows: health, recent problems, the log, "Dew is slow right now", crash dumps, macOS's reports.
+  @ViewBuilder private var diagnosticRows: some View {
+    if request.slow || !bundle.slow.isEmpty {
+      if bundle.capturingSlow {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small).frame(width: 14)
+          Text("Watching Dew for 10 seconds…")
+        }
+        .accessibilityIdentifier("report.slowCapturing")
+        .e2eFrame("report.slowCapturing")
+      } else if bundle.slowFailed {
+        HStack(spacing: 8) {
+          Image(systemName: "exclamationmark.triangle").frame(width: 14).foregroundStyle(.secondary)
+          Text("macOS didn't let Dew sample itself. Dew's health below still has the last seconds.").foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityIdentifier("report.slowFailed")
+      } else if !bundle.slow.isEmpty {
+        check($bundle.includeSlow, "Dew was slow: what Dew and its GPU process were doing for 3 seconds",
+              size: bundle.slow.reduce(0) { $0 + $1.bytes }, id: "report.includeSlow")
+      }
+    }
+    if !bundle.samples.isEmpty {
+      check($bundle.includeHealth, "Dew's health, last 2 hours: memory, CPU, energy, and the sites using the most memory",
+            id: "report.includeHealth")
+      ReportHealthChart(samples: bundle.samples).padding(.leading, 22)
+    }
+    if !bundle.events.isEmpty {
+      let problems = bundle.problems
+      check($bundle.includeProblems, problems.isEmpty ? "What Dew noted, last 2 hours, with each page's site: no problems"
+                                                      : "Recent problems, with each page's site: \(problems.prefix(3).joined(separator: ", "))",
+            id: "report.includeProblems")
+    }
+    if let log = bundle.log {
+      if !log.isEmpty {
+        check($bundle.includeLog, "Dew's log (addresses and your name taken out)", size: log.utf8.count, id: "report.includeLog")
+      }
+    } else {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small).frame(width: 14)
+        Text("Reading Dew's log…").foregroundStyle(.secondary)
+      }
+    }
+    if !bundle.dumps.isEmpty {
+      check($bundle.includeDumps, "Crash dumps from the last day (\(bundle.dumps.count))", size: bundle.dumpBytes,
+            id: "report.includeDumps")
+      Text("Dew's and its helpers'. They can hold parts of the pages that were open, private ones too, and their addresses, and folder and user names in file paths.")
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        .padding(.leading, 22)
+    }
+    if !bundle.payloads.isEmpty {
+      check($bundle.includePayloads, "macOS's reports on Dew from the last week (\(bundle.payloads.count))", size: bundle.payloadBytes,
+            id: "report.includePayloads")
+    }
+  }
+
+  private func check(_ isOn: Binding<Bool>, _ title: String, size: Int? = nil, id: String) -> some View {
+    Toggle(isOn: isOn) {
+      Text(size.map { "\(title) · \(ReportBundle.size($0))" } ?? title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+    }
+    .toggleStyle(.checkbox)
+    .focused($focusedRow, equals: id)
+    .id(id)
+    .accessibilityIdentifier(id)
+    .e2eFrame(id)
   }
 
   private func crashTitle(_ crash: ReportCrashAttachment) -> String {
@@ -112,39 +211,40 @@ struct ReportSheetView: View {
     return "Dew's crash report from \(when) (\(size))"
   }
 
+  /// Send (⌘↩, it's a text field: ↩ is a new line) and Cancel (esc), as every modal's buttons are drawn
+  /// (`ModalActionButtonView`): together on the left, their keycaps after the title.
   @ViewBuilder private var buttons: some View {
+    if !signedIn {
+      Text("What you wrote stays here until you sign in.").font(.callout).foregroundStyle(.secondary)
+    }
     HStack(spacing: 8) {
       if signedIn {
-        Button { send() } label: {
-          HStack(spacing: 6) {
-            Text(sending ? "Sending…" : "Send")
-            KeycapView(token: "command", size: 17, style: .actionButton(.mainAction))
-            KeycapView(token: "return", size: 17, style: .actionButton(.mainAction))
-          }
-        }
-        .buttonStyle(ActionButtonStyle(.mainAction))
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!canSend)
-        .accessibilityIdentifier("report.send")
-        .e2eFrame("report.send")
+        ModalActionButtonView(button: ModalButton(title: sending ? "Sending…" : "Send", keyboardShortcuts: ["command", "return"],
+                                                  style: .mainAction) { send() }, skinny: false)
+          .disabled(!canSend)
+          .accessibilityIdentifier("report.send")
+          .e2eFrame("report.send")
       } else {
-        Button("Sign in to send") { env?.modals.present(.signIn) }
-          .buttonStyle(ActionButtonStyle(.mainAction))
-          .accessibilityIdentifier("report.signIn")
-        Text("What you wrote stays here until you do.").font(.callout).foregroundStyle(.secondary)
+        ModalActionButtonView(button: ModalButton(title: "Sign in to send", style: .mainAction, shortcutEnabled: false) {
+          env?.modals.present(.signIn)
+        }, skinny: false)
+        .accessibilityIdentifier("report.signIn")
       }
-      Spacer()
-      Button("Cancel") { env?.modals.dismiss() }
-        .buttonStyle(ActionButtonStyle(.cancelAction))
-        .keyboardShortcut(.cancelAction)
+      ModalActionButtonView(button: ModalButton(title: "Cancel", style: .cancelAction) { env?.modals.dismiss() }, skinny: false)
         .accessibilityIdentifier("report.cancel")
+        .e2eFrame("report.cancel")
+      Spacer()
     }
+    .padding(.leading, -2)
   }
 
   private func load() {
     text = backend?.reports.drafts[request.kind] ?? ""
     editorFocused = true
     guard isProblem else { return }
+    let source = env?.diagnostics
+    let slow = request.slow
+    Task { await bundle.load(source, slow: slow) }
     let path = request.crashReportPath
     let fromNote = request.fromCrashNote
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
@@ -155,6 +255,7 @@ struct ReportSheetView: View {
         ReportCrashAttachment.find(path: path, in: directories, appName: appName, appBundleID: bundleID)
       }.value
       crash = found
+      bundle.setCrash(found)
       // Ticked only for the note's own report: a page crash has none, and Dew's latest crash may be another one.
       let own = path.flatMap { CrashReports.reportFile(at: $0)?.resolvingSymlinksInPath() }
       includeCrash = fromNote && own != nil && found?.url.resolvingSymlinksInPath() == own && found?.tooLarge == false
@@ -176,6 +277,19 @@ struct ReportSheetView: View {
     CrashNoteFinder.show(file, true)
   }
 
+  /// Writes every file the report would carry, as it would be sent, to the preview folder and shows it in Finder.
+  static func showEverything(_ attachments: [DewReportAttachment]) {
+    let folder = previewFolder
+    try? FileManager.default.removeItem(at: folder)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for attachment in attachments {
+      let file = folder.appendingPathComponent(attachment.name)
+      if let text = attachment.text { try? text.write(to: file, atomically: true, encoding: .utf8) }
+      if let base64 = attachment.base64, let data = Data(base64Encoded: base64) { try? data.write(to: file) }
+    }
+    CrashNoteFinder.show(folder, false)
+  }
+
   /// Where Dew's crash reports are looked for (E2E points it at a made-up folder).
   static var crashDirectories: [URL] = CrashReports.directories
 
@@ -183,7 +297,7 @@ struct ReportSheetView: View {
     guard canSend, let backend else { return }
     let submission = DewReportSubmission(
       kind: request.kind, text: trimmed, app: details.app, mac: details.mac,
-      crashReport: includeCrash ? crash.map { .init(name: $0.name, text: $0.redacted) } : nil)
+      attachments: isProblem ? bundle.attachments(crash: crash, includeCrash: includeCrash) : [])
     sending = true
     error = nil
     let env = self.env
@@ -246,7 +360,7 @@ struct ReportsModalView: View {
   private var list: some View {
     ModalDialogView(title: "Your reports", icon: .symbol("tray.full.fill"),
                     text: "What you've sent, and what the Dew team says. Open one to read it or answer.",
-                    style: .wide) {
+                    style: .wide, contentHasButtons: true) {
       VStack(alignment: .leading, spacing: 14) {
         if env?.backend?.account.isSignedIn != true {
           Text("Sign in to see your reports.").foregroundStyle(.secondary)
@@ -325,7 +439,7 @@ private struct ReportThreadView: View {
   var body: some View {
     ModalDialogView(title: report?.title ?? "DEW-\(number)",
                     icon: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
-                    style: .wide) {
+                    style: .wide, contentHasButtons: true) {
       VStack(alignment: .leading, spacing: 14) {
         if let report {
           status(report)
@@ -450,6 +564,136 @@ private struct ReportBubble: View {
 }
 
 /// A scroll view only as tall as what's in it, up to `maxHeight` (a plain one takes all the height it's offered).
+/// Where the send sheet may be in its window (`CommandModalLayer` passes it): the window's height, the top bar's, and how
+/// far below the top bar the layer puts the sheet (`ModalLayout.topOffset`).
+struct ReportSheetRoom: Equatable {
+  var windowHeight: CGFloat
+  var topBar: CGFloat
+  var top: CGFloat
+  static let margin: CGFloat = 24
+
+  /// The window's height less the top bar and `margin` above and below (never so small the sheet can't show its top).
+  var maxHeight: CGFloat { max(300, windowHeight - topBar - 2 * Self.margin) }
+
+  /// How far a sheet this tall moves up from where the layer puts it, to keep `margin` below it: none while it fits, and
+  /// at `maxHeight` up to `margin` under the top bar, centred. Moved only as far as needed, so it never jumps as rows come.
+  func lift(for height: CGFloat) -> CGFloat {
+    let overflow = topBar + top + min(height, maxHeight) - (windowHeight - Self.margin)
+    return max(0, min(top - Self.margin, overflow))
+  }
+}
+
+/// The send sheet sized against `ReportSheetRoom.maxHeight` instead of what's left below where the layer puts it, then
+/// moved up (`lift`) to fit. Without a room (previews), as it is.
+private struct ReportSheetFit: ViewModifier {
+  let room: ReportSheetRoom?
+  @Binding var height: CGFloat
+
+  func body(content: Content) -> some View {
+    if let room {
+      ProposedHeight(height: room.maxHeight) { content }
+        .e2eFrame("report.sheet")
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .offset(y: -room.lift(for: height))
+    } else {
+      content.e2eFrame("report.sheet")
+    }
+  }
+}
+
+/// Offers its child `height` (its natural size up to that), whatever its parent offers.
+private struct ProposedHeight: Layout {
+  let height: CGFloat
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let child = subviews.first else { return .zero }
+    let size = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: height))
+    return CGSize(width: size.width, height: min(size.height, height))
+  }
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+  }
+}
+
+/// "Sent with it": as tall as its rows while the sheet fits its window; past that, the room that's left (it gives way
+/// first), scrolling, with a soft edge where more is above or below. A checkbox reached with Tab scrolls into view.
+private struct ReportSentScroll<Content: View>: View {
+  let focused: String?
+  @ViewBuilder let content: () -> Content
+  /// The rows' frame in the scroll view's own space: its top above 0 when scrolled down, its bottom past `viewport` while
+  /// more is below. (`onScrollGeometryChange` gave no first value, so the edges stayed unfaded until a scroll.)
+  @State private var rows: CGRect = .zero
+  @State private var viewport: CGFloat = 0
+  /// System Settings › Appearance › Show scroll bars: Always (or a mouse): the system's scroller stays, and can be dragged.
+  @State private var legacyScrollers = NSScroller.preferredScrollerStyle == .legacy
+  /// Tall enough to dim most of a row.
+  static var fade: CGFloat { 36 }
+  /// The least it shows once it scrolls: the heading and about four rows (the text field above gives way first).
+  static var least: CGFloat { 120 }
+  private static var space: String { "report.sentScroll" }
+
+  private var moreAbove: Bool { rows.minY < -1 }
+  private var moreBelow: Bool { viewport > 0 && rows.maxY > viewport + 1 }
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        content()
+          .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { rows = $0 }
+      }
+      .coordinateSpace(.named(Self.space))
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+      // Overlay scrollers show only while scrolling: the list draws its own (`indicator`), in view while there's more.
+      // Always-shown ones stay, so they can be dragged.
+      .scrollIndicators(legacyScrollers ? .automatic : .hidden)
+      .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+        legacyScrollers = NSScroller.preferredScrollerStyle == .legacy
+      }
+      .mask {
+        VStack(spacing: 0) {
+          edge(.top).frame(height: moreAbove ? Self.fade : 0)
+          Color.black
+          edge(.bottom).frame(height: moreBelow ? Self.fade : 0)
+        }
+      }
+      // Where it fades, for the E2E tests (nothing drawn).
+      .overlay(alignment: .top) {
+        if moreAbove { Color.clear.frame(height: Self.fade).allowsHitTesting(false).e2eFrame("report.sentScroll.fadeAbove") }
+      }
+      .overlay(alignment: .bottom) {
+        if moreBelow { Color.clear.frame(height: Self.fade).allowsHitTesting(false).e2eFrame("report.sentScroll.fadeBelow") }
+      }
+      .overlay(alignment: .topTrailing) { indicator }
+      .onChange(of: focused) { _, id in
+        if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id) } }
+      }
+    }
+    .frame(minHeight: min(rows.height, Self.least), maxHeight: max(rows.height, 1))
+    .layoutPriority(-1)
+    .e2eFrame("report.sentScroll")
+  }
+
+  /// A scroll bar's thumb in the sheet's margin, right of the rows: how much of the list shows and where, while it scrolls.
+  @ViewBuilder private var indicator: some View {
+    if !legacyScrollers, moreAbove || moreBelow, rows.height > viewport, viewport > 0 {
+      let thumb = max(24, viewport * viewport / rows.height)
+      let progress = min(1, max(0, -rows.minY / (rows.height - viewport)))
+      Capsule()
+        .fill(Color.primary.opacity(0.3))
+        .frame(width: 4, height: thumb)
+        .e2eFrame("report.sentScroll.indicator")  // before the offset, so it moves with the thumb
+        .offset(x: 16, y: progress * (viewport - thumb))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+  }
+
+  /// Opaque inside, nearly clear at the edge where rows go out of sight.
+  private func edge(_ side: VerticalEdge) -> some View {
+    LinearGradient(stops: [.init(color: .black.opacity(0.08), location: 0), .init(color: .black, location: 1)],
+                   startPoint: side == .top ? .top : .bottom, endPoint: side == .top ? .bottom : .top)
+  }
+}
+
 private struct CappedScroll<Content: View>: View {
   let maxHeight: CGFloat
   @ViewBuilder let content: () -> Content

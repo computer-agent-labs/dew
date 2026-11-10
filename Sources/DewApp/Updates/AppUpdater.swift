@@ -514,6 +514,7 @@ extension AppUpdater: SPUUpdaterDelegate {
   /// installs it.
   func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+    FlightJournal.shared.note(.updateDownloaded, note: item.displayVersionString)
     ready(item, install: immediateInstallHandler)
     return true
   }
@@ -547,6 +548,7 @@ extension AppUpdater: SPUUpdaterDelegate {
       retryLater(after: .seconds(5))
     } else if failed {
       cycleEndedForCard(.failed)
+      FlightJournal.shared.note(.updateFailed, note: code.map { "Sparkle \($0)" })
       let delay = retry.failed()
       Self.log.notice("update check failed \(self.retry.failures) time(s); next try in \(delay.components.seconds) s")
       retryLater(after: delay)

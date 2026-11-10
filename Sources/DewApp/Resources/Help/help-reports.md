@@ -1,6 +1,8 @@
 # Report a problem or suggest an idea
 keywords: bug feedback crash broken slow freeze hang report idea feature request ticket support team
 
-Help (the ? button) has [[command:openFeedbackForm]] and [[command:suggestIdea]]. Each opens Dew's report sheet, which shows everything that goes with it before anything is sent: Dew's version and the Mac, and for a problem Dew's latest crash report when there is one, with its own tick (the person's name and folders are taken out first). Reports need a signed-in account.
+Help (the ? button) has [[command:openFeedbackForm]] and [[command:suggestIdea]]. Each opens Dew's report sheet, which shows everything that goes with it before anything is sent, each part with its own tick: Dew's version and the Mac, and for a problem Dew's health from the last two hours (memory, CPU, energy and the sites using the most memory), recent problems, Dew's log, and crash reports when there are some. Addresses become sites and the person's name and folders are taken out first. Reports need a signed-in account.
+
+When Dew is slow or stuck right now, [[command:reportSlow]] watches what Dew is doing for a few seconds and offers it on the same sheet.
 
 [[command:showReports]] lists what the person sent, with each report's status (Received, Looking into it, Needs your help, Being fixed, Fixed) and the Dew team's answers.
