@@ -693,11 +693,29 @@ public final class BrowserLibrary {
     workspaces.first { $0.id == id } ?? archivedWorkspaces.first { $0.id == id }
   }
 
-  /// A page of a workspace, or an applet.
+  /// A page of a workspace, or an applet. The last page found for an id is remembered and checked before it is given
+  /// again (still in an open workspace, or still an applet), so a lookup doesn't walk every page of every workspace: on
+  /// a large profile (thousands of pages) command rows, ⌘T and the panes call this many times a frame.
   public func tab(withID id: UUID) -> BrowserTab? {
-    for ws in workspaces { if let t = ws.tabs.first(where: { $0.id == id }) { return t } }
-    for set in appletSets.values { if let t = set.first(where: { $0.id == id }) { return t } }
+    if let t = tabLookup[id]?.tab, t.id == id {
+      if let ws = t.workspace {
+        if workspaces.contains(where: { $0 === ws }) { return t }
+      } else if let scope = t.appletScope, appletSets[scope]?.contains(where: { $0 === t }) == true {
+        return t
+      }
+    }
+    for ws in workspaces { if let t = ws.tabs.first(where: { $0.id == id }) { return remember(t) } }
+    for set in appletSets.values { if let t = set.first(where: { $0.id == id }) { return remember(t) } }
     return nil
+  }
+
+  private final class WeakTab { weak var tab: BrowserTab?; init(_ tab: BrowserTab) { self.tab = tab } }
+  @ObservationIgnored private var tabLookup: [UUID: WeakTab] = [:]
+
+  private func remember(_ tab: BrowserTab) -> BrowserTab {
+    if tabLookup.count > 20_000 { tabLookup = tabLookup.filter { $0.value.tab != nil } }
+    tabLookup[tab.id] = WeakTab(tab)
+    return tab
   }
 
   /// The preference that applies to `url`'s host (www-insensitive), or nil (→ default).
