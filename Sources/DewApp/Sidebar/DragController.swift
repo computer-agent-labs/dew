@@ -107,7 +107,7 @@ final class DragController {
       cursorPushed = true
       // The closed hand stays for the whole drag; without this AppKit re-resolved the cursor on every display cycle
       // by hit-testing the whole window (~0.7 ms per frame while rows move).
-      window?.disableCursorRects()
+      if let main = window as? MainWindow { main.setCursorRectsHold(.drag, true) } else { window?.disableCursorRects() }
     }
     guard monitor == nil else { return }
     // No Esc-cancel: while the button is held AppKit's mouse tracking loop only dequeues mouse
@@ -624,8 +624,12 @@ final class DragController {
     if cursorPushed {
       NSCursor.pop()
       cursorPushed = false
-      window?.enableCursorRects()
-      window?.resetCursorRects()
+      if let main = window as? MainWindow {
+        main.setCursorRectsHold(.drag, false)
+      } else {
+        window?.enableCursorRects()
+        window?.resetCursorRects()
+      }
     }
     if let id = gulpTarget, let panel, let window {
       // Into the closed folder's icon (`beginDropIn`), then hidden. Read again at each frame: the row moves up as the

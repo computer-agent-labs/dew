@@ -323,6 +323,68 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 final class MainWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
 
+  // MARK: Cursor rects through a shell motion
+
+  /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't
+  /// turn them back on in the middle of a page drag).
+  enum CursorRectsHold: Hashable { case motion, drag }
+
+  /// Turns `reason`'s hold on or off: cursor rects go off with the first hold (if they were on) and come back, rebuilt once,
+  /// with the last.
+  func setCursorRectsHold(_ reason: CursorRectsHold, _ on: Bool) {
+    if on { cursorRectsHolds.insert(reason) } else { cursorRectsHolds.remove(reason) }
+    if !cursorRectsHolds.isEmpty, !cursorRectsOffByHold, areCursorRectsEnabled {
+      disableCursorRects()
+      cursorRectsOffByHold = true
+    } else if cursorRectsHolds.isEmpty, cursorRectsOffByHold {
+      cursorRectsOffByHold = false
+      enableCursorRects()
+      resetCursorRects()
+      if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
+    }
+  }
+
+  private var cursorRectsHolds: Set<CursorRectsHold> = []
+  private var cursorRectsOffByHold = false
+
+  /// While the shell moves (sidebar, focus mode, split screen, side panel), cursor rects stay as they were and are rebuilt
+  /// once it has settled. Every frame of a motion rebuilds the window's cursor rects (SwiftUI's `pointerStyle`,
+  /// `TopBarTrackingNSView`'s pointing hand, the page's own) under a still pointer, and AppKit posted itself a cursor
+  /// update each time, whose routing asks WindowServer which window is under the pointer: a quarter to a third of the main
+  /// thread's time in split screen, side panel and sidebar toggles (shell-perf profile, 2026-11-09). Only the
+  /// pointer's shape waits, and only while the pointer stays still: a real move or click ends the hold at once
+  /// (`DewApplication.sendEvent`).
+  func holdCursorRects(for seconds: TimeInterval) {
+    let until = CACurrentMediaTime() + seconds
+    guard until > motionHoldUntil else { return }
+    motionHoldUntil = until
+    setCursorRectsHold(.motion, true)
+    ShellPerfCounters.motion(seconds)   // perf runs wait for the rebuild too
+    motionHoldTimer?.invalidate()
+    let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.endMotionCursorHold() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    motionHoldTimer = timer
+  }
+
+  /// The motion's hold ends now (its time is up, or the person moved the pointer or clicked).
+  func endMotionCursorHold() {
+    guard motionHoldTimer != nil else { return }
+    motionHoldTimer?.invalidate()
+    motionHoldTimer = nil
+    motionHoldUntil = 0
+    setCursorRectsHold(.motion, false)
+  }
+
+  private var motionHoldUntil: CFTimeInterval = 0
+  private var motionHoldTimer: Timer?
+
+  override func close() {
+    endMotionCursorHold()
+    super.close()
+  }
+
   override func invalidateCursorRects(for view: NSView) {
     if ShellPerfCounters.enabled { ShellPerfCounters.cursorRectInvalidations += 1 }
     super.invalidateCursorRects(for: view)

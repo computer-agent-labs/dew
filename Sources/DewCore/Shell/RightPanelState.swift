@@ -24,6 +24,9 @@ import Observation
 @MainActor
 @Observable
 public final class RightPanelState {
+  /// The split screen's divider is being dragged: its width follows the pointer, not an animation (the window keeps its
+  /// cursor rects for that, `RootView`). Not observed: nothing redraws for it.
+  @ObservationIgnored public var dividerDragging = false
   public static let minWidth: CGFloat = 200
   public static let initialWidth: CGFloat = 400
   /// Delay between setting `contentWidth` and `width` when opening.

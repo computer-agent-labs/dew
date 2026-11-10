@@ -85,6 +85,7 @@ struct SplitHandleView: View {
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
             if dragStart == nil { dragStart = start }
+            app.rightPanel.dividerDragging = true
             // The panel follows the pointer: `RootView` animates width changes, and a spring on every drag event re-laid
             // out the window and resized both pages on each of its frames (~1 s of layout for a 0.4 s drag, real pages).
             var direct = Transaction()
@@ -95,6 +96,7 @@ struct SplitHandleView: View {
           }
           .onEnded { _ in
             dragStart = nil
+            app.rightPanel.dividerDragging = false
             withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
               if app.rightPanel.width < Metrics.rightPanelMinWidth { app.rightPanel.showing = false }
             }

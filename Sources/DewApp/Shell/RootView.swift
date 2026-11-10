@@ -73,6 +73,17 @@ struct RootView: View {
       .animationWrapper(.fastSnap, value: app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth)
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
       .animationWrapper(.fastSnap, value: app.showsThemePicker)
+      // The shell is about to move: the window holds its cursor rects until it has settled (`MainWindow.holdCursorRects`).
+      // fastSnap ends 0.2 s in, focus mode's slowSmooth parts 0.6 s in (SwiftUI's own end, read from SwiftUICore): the
+      // hold's first guess leaves room for slow frames, and each root layout of the motion keeps it on (`noteShellLayout`).
+      // Not for the split screen's divider being dragged: its width follows the pointer, and the resize cursor must stay.
+      .onChange(of: ShellMotionKey(geo: geo, focus: app.focus.focusMode, overlay: app.rightPanel.showHover)) { old, new in
+        guard AnimationPolicy.app.enabled else { return }
+        var widthOnly = new
+        widthOnly.rightWidth = old.rightWidth
+        if app.rightPanel.dividerDragging, widthOnly == old { return }
+        (app.window as? MainWindow)?.holdCursorRects(for: old.focus != new.focus ? 1.4 : 0.6)
+      }
     }
     .ignoresSafeArea()
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
@@ -186,6 +197,24 @@ struct RootView: View {
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+  }
+}
+
+/// What a shell motion changes (`RootView`'s animated inputs): sidebar shown / docked, the split screen's width, focus
+/// mode, the top bar shown.
+private struct ShellMotionKey: Equatable {
+  var sidebarVisible: Bool
+  var sidebarDocked: Bool
+  var rightWidth: CGFloat
+  var topBarVisible: Bool
+  var focus: Bool
+
+  init(geo: ShellGeometry, focus: Bool, overlay: Bool) {
+    sidebarVisible = geo.input.sidebarVisible
+    sidebarDocked = geo.input.sidebarDocked
+    rightWidth = overlay ? 0 : geo.input.rightPanelWidth
+    topBarVisible = geo.input.topBarVisible
+    self.focus = focus
   }
 }
 

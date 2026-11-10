@@ -38,6 +38,8 @@ final class DewApplication: DewEngineApplication {
     .otherMouseUp: .pointer,
   ]
 
+  private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+
   override func sendEvent(_ event: NSEvent) {
     if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
@@ -54,6 +56,8 @@ final class DewApplication: DewEngineApplication {
     }
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
     MainActor.assumeIsolated {
+      // The person moving the pointer or clicking: a shell motion's cursor-rect hold ends, so its shape is right at once.
+      if Self.pointerInput.contains(event.type) { (event.window as? MainWindow)?.endMotionCursorHold() }
       if ShellPerfCounters.enabled {
         ShellPerfCounters.events[event.type.rawValue, default: 0] += 1
         if event.type == .cursorUpdate {
