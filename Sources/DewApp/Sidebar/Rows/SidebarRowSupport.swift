@@ -454,3 +454,65 @@ extension WorkspaceIcon {
     return false
   }
 }
+
+// MARK: - A row's ⋯ menu, opened from its whole box
+
+/// Laid over a row's ⋯ (a SwiftUI `Menu` as AppKit's borderless pop-up button, in `tabActionStyle`'s box): a press in
+/// the box around the pop-up button opens the same menu, below the box (the pop-up button keeps its own small size
+/// whatever box it's in, and a SwiftUI-drawn `.button` menu in a row showed nothing). On the pop-up button itself it
+/// lets the press through, so the button opens its own menu and `dew ui click` still lists it. The SwiftUI menu content
+/// becomes an `NSMenu` (`NSHostingMenu`) at each press.
+struct RowMenuArea<Content: View>: NSViewRepresentable {
+  let label: String
+  @ViewBuilder let content: () -> Content
+
+  func makeNSView(context: Context) -> RowMenuAreaView { RowMenuAreaView() }
+
+  func updateNSView(_ view: RowMenuAreaView, context: Context) {
+    let environment = context.environment
+    let content = content
+    view.makeMenu = { NSHostingMenu(rootView: content().environment(\.self, environment)) }
+    view.setAccessibilityLabel(label)
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowMenuAreaView, context: Context) -> CGSize? {
+    proposal.replacingUnspecifiedDimensions(by: CGSize(width: Metrics.leftIconWidth, height: Metrics.leftIconWidth))
+  }
+}
+
+final class RowMenuAreaView: NSView {
+  var makeMenu: (() -> NSMenu)?
+  override var isFlipped: Bool { true }
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.menuButton)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  /// Not over the pop-up button it lies on (a sibling in the same hosting view): that one takes its own clicks.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let onPopUp = superview?.subviews.contains { $0 !== self && $0 is NSPopUpButton && !$0.isHidden && $0.frame.contains(point) } ?? false
+    return onPopUp ? nil : super.hitTest(point)
+  }
+
+  override func mouseDown(with event: NSEvent) { open() }
+  override func rightMouseDown(with event: NSEvent) { open() }
+
+  override func accessibilityPerformPress() -> Bool {
+    open()
+    return true
+  }
+
+  private func open() {
+    guard let menu = makeMenu?() else { return }
+    // Under the box, its left edge on the box's (the pop-up button's place).
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + 2), in: self)
+  }
+
+  override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}

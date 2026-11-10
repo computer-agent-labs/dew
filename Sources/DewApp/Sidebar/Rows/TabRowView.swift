@@ -351,11 +351,12 @@ struct TabRowView: View {
             Image(systemName: "ellipsis")
           }
           // AppKit's pop-up button, which opens on a real click (a SwiftUI-drawn `.button`
-          // menu here showed nothing).
+          // menu here showed nothing). It's the dots' size: the rest of the box opens the same menu (`RowMenuArea`).
           .menuStyle(.borderlessButton)
           .menuIndicator(.hidden)
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)
+          .overlay { RowMenuArea(label: "Page options") { TabRowMenuContent(tab: tab) } }
           .zIndex(2)
           .transition(.offset(x: 10).combined(with: .opacity))
           .accessibilityLabel("Page options")

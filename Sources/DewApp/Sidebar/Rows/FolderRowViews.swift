@@ -359,12 +359,13 @@ struct FolderRowView: View {
   private var actions: some View {
     if hovered {
       HStack(spacing: 0) {
-        // AppKit's pop-up button, like a page row's ⋯.
+        // AppKit's pop-up button, like a page row's ⋯, and the rest of its box (`RowMenuArea`).
         Menu { FolderMenuContent(folder: folder) } label: { Image(systemName: "ellipsis") }
           .menuStyle(.borderlessButton)
           .menuIndicator(.hidden)
           .rotationEffect(.degrees(-90))
           .tabActionStyle(.icon)
+          .overlay { RowMenuArea(label: "Folder options") { FolderMenuContent(folder: folder) } }
           .accessibilityLabel("Folder options")
           .accessibilityIdentifier("folderRow.options")
           .e2eFrame("folderRow.options.\(folder.id.uuidString)")
