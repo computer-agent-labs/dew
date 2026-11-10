@@ -17,13 +17,12 @@ enum WorkspaceRowSpace {
 /// title's icon and spreading into the row (`WorkspaceRowView`, Core Animation). One per window.
 ///
 /// When it opens (`WorkspaceRowState` keeps the reasons; any one keeps it open):
-/// - **Hover**, in two beats so a click on the name to edit it doesn't drop the row first: the pointer on the name or the
-///   icon raises the icon (60 ms; its emboss and ⌄ say "workspaces are here"); the row drops 120 ms after the icon is up
-///   with the pointer on it (180 ms when it comes straight onto the icon, from the right: the same beat either way), or
-///   after 450 ms resting (within 4 pt) anywhere on the name and icon. A press on the name cancels it. It stays while the
-///   pointer is on the title, the 4 pt gap or the row, and goes 250 ms after it leaves them.
-/// - **The icon clicked**: pinned open until a click elsewhere, Esc, a workspace picked, or the icon again. Pinned, ← →
-///   move a ring over the tiles and Return goes there (the page keeps its keys otherwise).
+/// - **Hover** on the title's workspaces button (its icon and name): the icon is raised after 60 ms (its emboss says
+///   "workspaces are here"), and the row drops 120 ms after that, the same beat from either side. It stays while the
+///   pointer is on the title, the 4 pt gap or the row, and goes 250 ms after it leaves them. The title's ⋯ edits the
+///   workspace; it never opens the row.
+/// - **The workspaces button clicked**: pinned open until a click elsewhere, Esc, a workspace picked, or the button again.
+///   Pinned, ← → move a ring over the tiles and Return goes there (the page keeps its keys otherwise).
 /// - **⌘ held alone** (`CommandHoldMonitor`'s 0.8 s): a hidden sidebar slides in first (`EdgeRevealController` lease), the
 ///   row drops once it has landed, and the numbers show once the row is open (never in mid-air). ⌘1… switch with it out;
 ///   any other ⌘ key or a ⌘-click ends the hold.

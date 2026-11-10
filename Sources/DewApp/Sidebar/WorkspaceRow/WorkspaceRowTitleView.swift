@@ -2,13 +2,13 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The workspace's title with the workspace row on (`WorkspaceRowController`): two controls where there was one, so a
-/// click to edit never opens the row by mistake.
-/// - The **name** opens the workspace's settings popover at once (rename, icon, the rest), as the whole title did.
-/// - The **icon**, with a faint ⌄ beside it, is the workspaces button: it opens the row and pins it (a click again closes
-///   it). Its chip lifts with the sidebar's emboss as the pointer comes onto the title ("the icon bubbles up"), and the
+/// The workspace's title with the workspace row on (`WorkspaceRowController`), laid out as a page row
+/// (2026-11-10): the workspace's icon where a page's favicon is, then its name, then the pinned extensions and a ⋯.
+/// - The **icon and name** (and the room after them) are the workspaces button: resting on them drops the row, a click
+///   pins it (a click again closes it). The icon "bubbles up" with the sidebar's emboss as the pointer comes on, and the
 ///   row's drop falls from it. A dot on it when another workspace has something unread (the column showed it on its tile).
-/// The pinned extensions keep their place at the row's right end and don't open the row.
+/// - The **⋯**, shown while the title is hovered, opens the workspace's settings popover (rename, icon, the rest, its
+///   extensions). The pinned extensions keep their place before it and don't open the row.
 struct WorkspaceRowTitleView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -17,28 +17,23 @@ struct WorkspaceRowTitleView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
   @State private var width: CGFloat = 250
-  @State private var nameHovered = false
-  @State private var iconHovered = false
-  @State private var namePressed = false
   @State private var titleHovered = false
-  /// A click on the name while the popover is open closes it (the popover's own outside-click close comes first).
+  @State private var settingsHovered = false
+  /// A click on the ⋯ while the popover is open closes it (the popover's own outside-click close comes first).
   @State private var closedAt: Date?
   @State private var titleFrame: CGRect = .zero
-  @State private var identityFrame: CGRect = .zero
-  @State private var nameFrame: CGRect = .zero
-  @State private var iconFrame: CGRect = .zero
+  @State private var switcherFrame: CGRect = .zero
 
   private var row: WorkspaceRowController { app.workspaceRow }
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
 
   /// The circle the icon lifts on: 6 pt round an 18 pt glyph, 3 pt inside the 36 pt title.
   static let bubble: CGFloat = 30
-  /// From the glyph to the ⌄: the circle's 6 pt, then 5 pt clear.
-  static let chevronGap: CGFloat = 11
+  /// From the icon's column (a page row's favicon column) to the name: the circle's overhang, then 5 pt clear.
+  static let nameGap: CGFloat = 8
 
   private var titleFill: Color {
-    if namePressed { return palette.frameHighlight.opacity(0.6) }
-    return editing != nil || titleHovered && !app.sidebar.isDragging ? palette.frameHighlight : .clear
+    editing != nil || titleHovered && !app.sidebar.isDragging ? palette.frameHighlight : .clear
   }
 
   /// Another visible workspace has something unread (its tile's dot is hidden in the closed row).
@@ -48,25 +43,14 @@ struct WorkspaceRowTitleView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      HStack(spacing: 1) {
-        if workspace.isPrivate {
-          DewImage.symbol(.incognito)
-            .font(.system(size: 14))
-            .foregroundColor(Color.primary.opacity(0.8))
-            .frame(height: Metrics.workspaceTitleIconSize)
-            .padding(.leading, Metrics.tabContentInset - 1)
-            .accessibilityLabel("Incognito")
-        }
-        nameButton
-        iconButton
-      }
-      .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { identityFrame = $0; report() }
-      Spacer(minLength: 0)
-      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: titleHovered || editing != nil)
-        .padding(.trailing, Metrics.tabPadding)
+      switcherButton
+      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width - Metrics.leftIconWidth, rowHovered: titleHovered || editing != nil,
+                                overflowMenu: false)
+      settingsButton
     }
+    .padding(.horizontal, Metrics.tabPadding)
     .frame(height: Metrics.tabPillHeight)
-    // One hover for the whole title, as before the row (two hovers, name and icon, didn't look polished).
+    // One hover for the whole title (two hovers, name and icon, didn't look polished).
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(titleFill))
     .onHover { titleHovered = $0 }
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
@@ -88,110 +72,97 @@ struct WorkspaceRowTitleView: View {
     }
   }
 
-  // MARK: Name
+  // MARK: Icon and name: the workspaces button
 
-  private var nameButton: some View {
-    Button {
-      if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
-      workspace.liveState.editingAttribute = editing == nil ? .settings : nil
-    } label: {
-      Text(workspace.displayTitle)
-        .font(.system(size: 15, weight: .semibold))
-        .kerning(0.1)
-        .foregroundColor(Color.primary.opacity(0.9))
-        .lineLimit(1)
-        .truncationMode(.tail)
-        // The first letter on the page favicons' edge, as today's title (`WorkspaceTitleView`).
-        .padding(.leading, workspace.isPrivate ? 4 : Metrics.tabContentInset - 1)
-        .padding(.trailing, 2)
-        .frame(height: Metrics.tabPillHeight)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(TitlePressStyle(pressed: $namePressed))
-    .dewPointerStyle(.link)
-    .onHover { nameHovered = $0 }
-    .topBarToolTip(nameHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
-    .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
-    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { nameFrame = $0; report() }
-    .layoutPriority(1)
-    .accessibilityLabel("\(workspace.displayTitle), workspace settings")
-    .accessibilityIdentifier("workspaceTitle.settings")
-    .e2eFrame("workspaceRow.name")
-  }
-
-  // MARK: Icon
-
-  private var iconButton: some View {
-    // Down while the name is pressed and its settings are open (the circle stayed up behind the
-    // popover; the pointer's moves go to the popover then, so the row never hears it leave the title).
-    let raised = (row.bubbleRaised || row.isPinned) && editing == nil && !namePressed
+  private var switcherButton: some View {
+    // Down while the settings are open (the circle stayed up behind the popover; the pointer's moves
+    // go to the popover then, so the row never hears it leave the title).
+    let raised = (row.bubbleRaised || row.isPinned) && editing == nil
     let open = row.isVisible
     return Button {
       row.iconClicked()
     } label: {
-      // The ⌄ clear of the raised circle (6 pt past the glyph each side), with room to spare (2026-11-10).
-      HStack(spacing: Self.chevronGap) {
-        Group {
-          if workspace.isPrivate && workspace.icon == Workspace.incognitoIcon {
-            // The hat and glasses already lead the title: the row's control still needs a glyph.
-            Image(systemName: "square.grid.2x2").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-          } else {
-            SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                            ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
-          }
+      HStack(spacing: Self.nameGap) {
+        icon(raised: raised, open: open)
+        if workspace.isPrivate && workspace.icon != Workspace.incognitoIcon {
+          // A private workspace with an icon of its own still says so.
+          DewImage.symbol(.incognito)
+            .font(.system(size: 14))
+            .foregroundColor(Color.primary.opacity(0.8))
+            .padding(.trailing, -3)
+            .accessibilityLabel("Incognito")
         }
-        .frame(height: Metrics.workspaceTitleIconSize)
-        // The icon "bubbles up": a circle centred on the glyph itself, with room round it (the circle
-        // sat tight and off-centre), the row's own material and the sidebar's emboss; the row drips from it.
-        .background {
-          WorkspaceTitleBubble(controller: row, raised: raised && !app.sidebar.isDragging,
-                               fill: palette.background,
-                               glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: colorScheme == .dark) : nil,
-                               reduceMotion: reduceMotion)
-            .frame(width: Self.bubble, height: Self.bubble)
-        }
-        // Gone while the row is out (2026-11-08); its room stays, so nothing moves. The page rows' action size
-        // and ink (done, lock, ⋯: bold 13, primary 60 % at 85 % until hovered; 2026-11-10), fading with the circle.
-        Image(systemName: "chevron.down")
-          .font(.system(size: 13, weight: .bold))
-          .foregroundStyle(Color.primary.opacity(open ? 0 : raised ? 0.6 : 0.5))
-          .animationWrapper(.easeOut(duration: 0.09), value: open)
-          .animationWrapper(.easeOut(duration: 0.09), value: raised)
+        Text(workspace.displayTitle)
+          .font(.system(size: 15, weight: .semibold))
+          .kerning(0.1)
+          .foregroundColor(Color.primary.opacity(0.9))
+          .lineLimit(1)
+          .truncationMode(.tail)
+        Spacer(minLength: 0)
       }
-      .padding(.leading, 8)
-      .padding(.trailing, 4)
       .frame(height: Metrics.tabPillHeight)
-      .overlay(alignment: .topTrailing) {
-        if othersUnread && !open {
-          Circle().fill(palette.accent).frame(width: 5, height: 5).offset(x: -2, y: 3)
-            .allowsHitTesting(false)
-        }
-      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .dewPointerStyle(.link)
-    .onHover { iconHovered = $0 }
-    .topBarToolTip(iconHovered && !open ? [TopBarToolTip("Workspaces", shortcut: [])] : [], placement: .below)
-    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { iconFrame = $0; report() }
-    .accessibilityLabel(open ? "Hide workspaces" : "Show workspaces")
+    .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
+    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { switcherFrame = $0; report() }
+    .layoutPriority(1)
+    .accessibilityLabel(open ? "Hide workspaces" : "\(workspace.displayTitle), show workspaces")
     .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
     .e2eFrame("workspaceRow.toggle")
   }
 
-  private func report() {
-    row.titleLaidOut(title: titleFrame, identity: identityFrame, name: nameFrame, icon: iconFrame)
+  /// In a page row's favicon column: the workspace's icon, its circle centred on the glyph.
+  private func icon(raised: Bool, open: Bool) -> some View {
+    SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                    ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+      .frame(height: Metrics.workspaceTitleIconSize)
+      // The icon "bubbles up": a circle centred on the glyph itself, with room round it (the circle
+      // sat tight and off-centre), the row's own material and the sidebar's emboss; the row drips from it.
+      .background {
+        WorkspaceTitleBubble(controller: row, raised: raised && !app.sidebar.isDragging,
+                             fill: palette.background,
+                             glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: colorScheme == .dark) : nil,
+                             reduceMotion: reduceMotion)
+          .frame(width: Self.bubble, height: Self.bubble)
+      }
+      .overlay(alignment: .topTrailing) {
+        if othersUnread && !open {
+          Circle().fill(palette.accent).frame(width: 5, height: 5).offset(x: 4, y: -3)
+            .allowsHitTesting(false)
+        }
+      }
+      .frame(width: Metrics.leftIconWidth)
   }
-}
 
-/// Draws nothing and doesn't scale: the name's chip shows the press.
-private struct TitlePressStyle: ButtonStyle {
-  @Binding var pressed: Bool
+  // MARK: ⋯: the workspace's settings
 
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .onChange(of: configuration.isPressed) { _, isPressed in pressed = isPressed }
+  private var settingsButton: some View {
+    let shown = titleHovered || editing != nil
+    return Button {
+      if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
+      workspace.liveState.editingAttribute = editing == nil ? .settings : nil
+    } label: {
+      // A page row's ⋯ (bold 13, upright dots).
+      Image(systemName: "ellipsis").rotationEffect(.degrees(-90))
+    }
+    .tabActionStyle(.icon)
+    .padding(.vertical, Metrics.tabPadding)
+    .opacity(shown ? 1 : 0)
+    .animationWrapper(.easeInOut(duration: 0.1), value: shown)
+    .onHover { settingsHovered = $0 }
+    .topBarToolTip(settingsHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
+    .accessibilityLabel("Workspace settings")
+    .accessibilityIdentifier("workspaceTitle.settings")
+    .e2eFrame("workspaceRow.settings")
+  }
+
+  private func report() {
+    // The whole workspaces button is the hover's area and the icon's: on it the row drops 120 ms after the circle is up.
+    // No part of the title edits any more (the ⋯ does), so no name area.
+    row.titleLaidOut(title: titleFrame, identity: switcherFrame, name: .zero, icon: switcherFrame)
   }
 }
 

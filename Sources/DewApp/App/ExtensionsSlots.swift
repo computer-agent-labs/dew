@@ -9,16 +9,17 @@ struct ExtensionsTitleRowCluster: View {
   let workspace: Workspace
   let rowWidth: CGFloat
   let rowHovered: Bool
+  var overflowMenu = true
   @Environment(AppState.self) private var app
 
   var body: some View {
     if let extensions = app.extensions {
-      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered)
+      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered, overflowMenu: overflowMenu)
     }
   }
 }
 
-/// Workspace settings popover: "Pinned Extensions" section.
+/// Workspace settings popover: its "Extensions" section (the workspace's extensions, pinned or not).
 struct ExtensionsSettingsSlot: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app

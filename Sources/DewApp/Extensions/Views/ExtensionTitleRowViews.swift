@@ -5,11 +5,12 @@ import SwiftUI
 extension ExtensionsSystem {
   /// Pinned extensions of a workspace title row (above the first page): `[⋮ menu] [pinned[2]] [pinned[1]] [pinned[0]]
   /// [new-extension ghost]`. The ⋮ menu shows when the row is narrow or more than three extensions are pinned.
-  func titleRowCluster(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool) -> some View {
-    ExtensionTitleRowCluster(system: self, workspaceID: workspaceID, rowWidth: rowWidth, rowHovered: rowHovered)
+  func titleRowCluster(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool, overflowMenu: Bool = true) -> some View {
+    ExtensionTitleRowCluster(system: self, workspaceID: workspaceID, rowWidth: rowWidth, rowHovered: rowHovered,
+                             overflowMenu: overflowMenu)
   }
 
-  /// "Pinned Extensions" section of the Workspace Settings popover.
+  /// "Extensions" section of the Workspace Settings popover (the workspace's extensions, each pinned or not).
   func pinnedExtensionsSettings(workspaceID: UUID) -> some View {
     PinnedExtensionsSettingsSection(system: self, workspaceID: workspaceID)
   }
@@ -21,6 +22,9 @@ struct ExtensionTitleRowCluster: View {
   let workspaceID: UUID
   let rowWidth: CGFloat
   let rowHovered: Bool
+  /// The ⋮ menu for the pinned icons that don't fit. Off on the workspace row's title, whose ⋯ opens the workspace's
+  /// settings, where every extension of the workspace is (2026-11-10).
+  var overflowMenu = true
 
   var body: some View {
     let model = system.model
@@ -35,7 +39,7 @@ struct ExtensionTitleRowCluster: View {
     let showGhost = newID != nil && newID != temporary?.id && workspaceID == system.currentWorkspaceID
       && !model.isPinned(newID!, in: workspaceID)
     HStack(spacing: 0) {
-      if layout.showsMenu {
+      if layout.showsMenu && overflowMenu {
         ExtensionOverflowMenu(system: system, workspaceID: workspaceID,
                               extensions: pinned.dropFirst(layout.inlineCount).filter { $0.id != temporary?.id },
                               visible: rowHovered || layout.inlineCount == 0)
@@ -327,42 +331,147 @@ struct NewExtensionPopover: View {
   }
 }
 
-/// Workspace Settings popover section (old "Pinned Extensions" grid).
+/// Workspace Settings popover section: the workspace's extensions as tiles (2026-11-10). A click on a tile
+/// opens the extension (its popup, from the title row); the badge at its bottom-right corner pins it to the title row or
+/// unpins it; "+" adds one: another installed extension to this workspace, the Chrome Web Store, or the manager.
 struct PinnedExtensionsSettingsSection: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
   let system: ExtensionsSystem
   let workspaceID: UUID
+
+  static let tile = CGSize(width: 48, height: 32)
 
   var body: some View {
     let active = system.model.activeExtensions(in: workspaceID).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     VStack(alignment: .leading, spacing: 8) {
-      Text("Pinned Extensions").font(.headline).fontWeight(.medium)
-      // Installed but none on here: not "none installed".
-      Text(active.isEmpty
-           ? (system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace.")
-           : "Select an extension to pin to this workspace:")
-        .foregroundColor(.secondary)
-      ScrollView {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 29), spacing: 4)], alignment: .leading, spacing: 4) {
-          ForEach(active) { info in
-            let pinned = system.model.isPinned(info.id, in: workspaceID)
-            Button { system.model.setPinned(info.id, in: workspaceID, pinned: !pinned) } label: {
-              ExtensionIconImage(system: system, id: info.id, size: 17).padding(6)
-            }
-            .buttonStyle(.plain)
-            .opacity(pinned ? 1 : 0.5)
-            .saturation(pinned ? 1 : 0.5)
-            .background(theme.accent.opacity(pinned ? 0.3 : 0).smoothCornerRadius(5))
-            .help(info.name)
-            .accessibilityLabel(info.name)
-            .accessibilityAddTraits(pinned ? .isSelected : [])
-          }
-        }
+      Text("Extensions").font(.headline).fontWeight(.medium)
+      if active.isEmpty {
+        // Installed but none on here: not "none installed".
+        Text(system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace.")
+          .foregroundColor(.secondary)
       }
-      .frame(maxHeight: 100)
-      ExtensionNavButton(title: "Manage all extensions", style: .cancel) { system.toggleManager() }
+      ScrollView {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tile.width), spacing: 8)], alignment: .leading, spacing: 10) {
+          ForEach(active) { info in
+            ExtensionSettingsTile(system: system, info: info, workspaceID: workspaceID)
+          }
+          AddExtensionTile(system: system, workspaceID: workspaceID)
+        }
+        // Room for the pin badges, which hang past the tiles' corners.
+        .padding(.trailing, 5)
+        .padding(.bottom, 5)
+      }
+      .frame(maxHeight: 132)
+      .fixedSize(horizontal: false, vertical: true)
     }
+  }
+}
+
+/// One extension of the workspace: a click opens it; its badge pins or unpins it.
+private struct ExtensionSettingsTile: View {
+  let system: ExtensionsSystem
+  let info: ExtensionInfo
+  let workspaceID: UUID
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
+  @State private var hovered = false
+
+  var body: some View {
+    let pinned = system.model.isPinned(info.id, in: workspaceID)
+    Button { open() } label: {
+      ExtensionIconImage(system: system, id: info.id, size: 18)
+        .frame(width: PinnedExtensionsSettingsSection.tile.width, height: PinnedExtensionsSettingsSection.tile.height)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovered ? 0.1 : 0.06)))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovered = $0 }
+    .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
+    .dewPointerStyle(.link)
+    .topBarToolTip(hovered ? [TopBarToolTip(info.name)] : [], placement: .below)
+    .accessibilityLabel(info.name)
+    .accessibilityHint("Opens the extension")
+    .e2eFrame("workspaceSettings.extension.\(info.id)")
+    .overlay(alignment: .bottomTrailing) {
+      Button { system.model.setPinned(info.id, in: workspaceID, pinned: !pinned) } label: {
+        Image(systemName: pinned ? "pin.fill" : "pin")
+          .font(.system(size: 7.5, weight: .bold))
+          .foregroundStyle(pinned ? theme.background : Color.primary.opacity(0.55))
+          .frame(width: 15, height: 15)
+          .background {
+            Circle().fill(pinned ? theme.accent : theme.background)
+              .overlay { if !pinned { Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1) } }
+          }
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .dewPointerStyle(.link)
+      .offset(x: 5, y: 5)
+      .accessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")
+      .accessibilityAddTraits(pinned ? .isSelected : [])
+      .e2eFrame("workspaceSettings.extensionPin.\(info.id)")
+    }
+  }
+
+  /// The settings close first: the extension's popup hangs from the title row, under them.
+  private func open() {
+    app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
+    let id = info.id
+    Task { @MainActor in system.togglePopup(id) }
+  }
+}
+
+/// "+": another installed extension added to this workspace, more from the Chrome Web Store, or the manager.
+private struct AddExtensionTile: View {
+  let system: ExtensionsSystem
+  let workspaceID: UUID
+  @Environment(AppState.self) private var app
+  @State private var hovered = false
+
+  private var menuItems: [DewMenuItem] {
+    var items: [DewMenuItem] = []
+    let others = system.model.disabled(in: workspaceID)
+    if !others.isEmpty {
+      items.append(.section("Add to this workspace", others.map { info in
+        .button(info.name, image: system.icon(info.id)?.resized(to: 17)) {
+          system.model.enableInWorkspace(info.id, workspace: workspaceID)
+        }
+      }))
+      items.append(.divider)
+    }
+    items.append(.button("Find extensions…", systemImage: "magnifyingglass") {
+      app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
+      app.createTab(url: URL(string: "https://chromewebstore.google.com")!, options: TabOpenOptions(workspaceID: workspaceID))
+    })
+    items.append(.button("Manage extensions", systemImage: "puzzlepiece.extension") {
+      app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
+      system.toggleManager()
+    })
+    return items
+  }
+
+  var body: some View {
+    let items = menuItems
+    Menu {
+      DewMenuContent(items)
+    } label: {
+      Image(systemName: "plus")
+        .font(.system(size: 14, weight: .medium))
+        .foregroundStyle(Color.primary.opacity(0.75))
+        .frame(width: PinnedExtensionsSettingsSection.tile.width, height: PinnedExtensionsSettingsSection.tile.height)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovered ? 0.1 : 0.06)))
+        .contentShape(Rectangle())
+    }
+    .menuStyle(.button)
+    .menuIndicator(.hidden)
+    .buttonStyle(.plain)
+    .fixedSize()
+    .opensMenu(items)
+    .onHover { hovered = $0 }
+    .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
+    .dewPointerStyle(.link)
+    .accessibilityLabel("Add extensions")
+    .e2eFrame("workspaceSettings.addExtension")
   }
 }
 
