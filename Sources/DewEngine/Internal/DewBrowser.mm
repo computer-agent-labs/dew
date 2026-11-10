@@ -1913,6 +1913,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
                          NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
                          NSWindowCollectionBehaviorFullScreenAuxiliary;
   w.hidesOnDeactivate = NO;
+  // Never saved for window restoration (Dew restores its pages itself): each move of the page (every frame of a sidebar,
+  // focus-mode or split-screen motion) had AppKit encode the ghost's state, two blocking WindowServer calls each time.
+  w.restorable = NO;
   if (NSView* content = w.contentView) {
     InstallContentViewHooks(content.class);
   }
