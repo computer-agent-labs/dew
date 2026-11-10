@@ -1197,6 +1197,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   CGFloat _maxInsetTop;       // the largest top inset seen (0 with patch 0019)
   BOOL _settingGhostFrame;  // syncGeometry is moving the ghost: not Chrome resizing its window
   BOOL _ghostMoveHeld;  // syncGeometry kept the ghost's place while its window's shell slides (`setGhostMovesHeld`)
+  BOOL _ghostDetachScheduled;  // the ghost is ordered out after this pass's commit (`scheduleGhostDetach`)
   // A Chrome-created window as Chrome laid it out, before Dew sized it (`syncGeometry`): its content area when it was
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
   NSSize _chromeContentSize;
@@ -2114,8 +2115,33 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     }
     _ghostVisible = YES;
   } else if (_ghostVisible || _parentWindow) {
-    [self detachGhostFromParent];
+    [self scheduleGhostDetach];
   }
+}
+
+// A page leaving the screen (another page shown, ⌘T's fresh New Page, a page into a mini-window): its ghost window is
+// ordered out once the frame's commit is done, as `syncGeometry` waits for it: inside the commit, `orderOut:` blocked
+// the frame on WindowServer (8 ms of ⌘T's first frame). The ghost is invisible and ignores
+// the mouse, so the turn it stays changes nothing; if the page came back meanwhile, it stays.
+- (void)scheduleGhostDetach {
+  if (_ghostDetachScheduled) {
+    return;
+  }
+  _ghostDetachScheduled = YES;
+  __weak DewBrowser* weakSelf = self;
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 2000001, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        DewBrowser* s = weakSelf;
+        if (s && s->_ghostDetachScheduled) {
+          s->_ghostDetachScheduled = NO;
+          if (![s shouldShowGhost] && (s->_ghostVisible || s->_parentWindow)) {
+            [s detachGhostFromParent];
+          }
+        }
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {
@@ -2305,12 +2331,33 @@ static void ScheduleChromiumOcclusionUpdate() {
   }
 }
 
+// `ScheduleChromiumOcclusionUpdate` once this pass's commit is done, once however many pages asked: the checker asks
+// WindowServer for the window list (twice, 10 + 7 ms) and ran inside the frame of a page coming back (Esc out of ⌘T, any
+// page switch).
+static void ScheduleChromiumOcclusionUpdateAfterCommit() {
+  static BOOL scheduled = NO;
+  if (scheduled) {
+    return;
+  }
+  scheduled = YES;
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 2000002, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        if (scheduled) {
+          scheduled = NO;
+          ScheduleChromiumOcclusionUpdate();
+        }
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 - (void)hostViewWindowChanged {
   [self updateGhostVisibility];
   [self syncGeometry];
   [self observeFirstResponder];
   if (_hostView.window) {
-    ScheduleChromiumOcclusionUpdate();
+    ScheduleChromiumOcclusionUpdateAfterCommit();
   }
   if (_wantsFocus && _hostView.window) {
     [self focusContent];
