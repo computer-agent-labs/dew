@@ -256,6 +256,23 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(context.toasts.last?.title, "Left Focus mode")
   }
 
+  /// The toast says which side is now preferred only when Focus mode changes it ("Dew (not in Focus)").
+  func testFocusModeToastNamesThePreferredSideOnlyWhenItChanges() {
+    env.run(.focusMode, keyboardShortcut: true)
+    XCTAssertEqual(context.toasts.last?.subtitle, "Website shortcuts are now preferred.")
+    env.run(.focusMode, keyboardShortcut: true)
+    XCTAssertEqual(context.toasts.last?.subtitle, "Dew shortcuts are now preferred.")
+    for preference in [ShortcutModePreference.preferWebsite, .preferDew] {
+      env.settings.settings.shortcutPreference = preference
+      env.run(.focusMode, keyboardShortcut: true)
+      XCTAssertEqual(context.toasts.last?.title, "Focus mode activated")
+      XCTAssertNil(context.toasts.last?.subtitle, "\(preference)")
+      env.run(.focusMode, keyboardShortcut: true)
+      XCTAssertEqual(context.toasts.last?.title, "Left Focus mode")
+      XCTAssertNil(context.toasts.last?.subtitle, "\(preference)")
+    }
+  }
+
   func testFocusModeGlobalFlag() {
     XCTAssertTrue(env.isGlobal(.focusMode))
     env.settings.settings.shortcutPreference = .preferWebsite

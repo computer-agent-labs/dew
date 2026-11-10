@@ -111,7 +111,7 @@ public enum DewSettings {
     DewSetting("shortcut-conflicts", section: "Shortcuts", title: "If shortcuts conflict, prefer", kind: .choice(conflictNames.map(\.0)),
                get: { env in conflictNames.first { $0.1 == env.settings.settings.shortcutPreference }?.0 ?? "dew-except-focus" },
                set: { env, value in
-                 env.settings.settings.shortcutPreference = conflictNames.first { $0.0 == value }?.1 ?? .preferWebsiteInFocusMode
+                 env.setShortcutPreference(conflictNames.first { $0.0 == value }?.1 ?? .preferWebsiteInFocusMode)
                }),
     DewSetting("override-modifier", section: "Shortcuts", title: "Hold to use the other side's shortcuts",
                kind: .choice(OverrideModifier.allCases.map(\.rawValue)),

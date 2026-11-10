@@ -478,7 +478,7 @@ private struct BasicsColumn: View {
         HStack(spacing: 10) {
           passwordsTile
           SetupBasicsTile(id: "shortcuts", label: "Shortcuts",
-                          detail: settings.shortcutMappingMode == .modern ? "Single keys, no ⌘" : "⌘ keys, as in other browsers",
+                          detail: settings.shortcutMappingMode == .modern ? "Single keys, no ⌘" : "Like other browsers",
                           choices: shortcutChoices) {
             SetupBasicsValue(text: settings.shortcutMappingMode.title, symbol: "keyboard", color: .primary)
           }

@@ -173,11 +173,9 @@ public final class KeyEventPipeline {
       return context.focusedArea == target ? .passThrough : consumed(event)
     }
 
-    // 11. ⌘; toggles focus main ↔ split (works regardless of the page, unless websites are preferred).
-    // Where no key prints ";" (French, Spanish, German…), the key macOS gives ⌘; (`commandKeyCode`), as for the
-    // mapping's ⌘ shortcuts.
-    let semicolon = keyCharacter == ";" || (flags.contains(.command) && translator.commandCharacter(forKeyCode: event.keyCode, modifiers: .command) == ";")
-    if semicolon && flags.contains(.command), env.currentShortcutMode != .preferWebsite {
+    // 11. ⌘; toggles focus main ↔ split (works regardless of the page, unless websites are preferred; under "Always the
+    // website" the page gets it first, then the second pass runs it).
+    if isToggleFocusKey(event, keyCharacter: keyCharacter), env.currentShortcutMode != .preferWebsite {
       env.run(.toggleFocus, keyboardShortcut: true)
       return consumed(event)
     }
@@ -221,6 +219,12 @@ public final class KeyEventPipeline {
   }
 
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
+    // "Always the website": ⌘; the page passed on (step 11 gave it the page first).
+    if env.settings.settings.shortcutPreference == .preferWebsite, env.strictMappingState(snapshot, overPageTyping: true) == .app,
+       isToggleFocusKey(event, keyCharacter: shortcutCharacters(event).label) {
+      env.run(.toggleFocus, keyboardShortcut: true)
+      return consumed(event)
+    }
     guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
     env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters)
     env.classicShortcutNudgeIfNeeded(for: match.shortcut)
@@ -242,6 +246,11 @@ public final class KeyEventPipeline {
     let mapping = env.shortcuts.mapping(for: state)
     let pairs = mapping.pairs
     let preferDew = env.currentShortcutMode == .preferDew
+    // "Always the website": every shortcut with ⌥ or ⌃ the page passed on too, as Chromium runs any browser shortcut the
+    // page didn't consume. Not single keys (⇧ or none): Chrome has none, and Blink reports a key-down it didn't cancel
+    // as unhandled even when it acts on the key later (Space scrolls on keypress), so D or Space would run in both.
+    // Others: ⌘ and layer-behind ones.
+    let everyKey = env.settings.settings.shortcutPreference == .preferWebsite
     for tier in matchTiers(event, keys: shortcutCharacters(event)) {
       for pair in pairs {
         let shortcut = pair.shortcut
@@ -249,15 +258,26 @@ public final class KeyEventPipeline {
         // edited: there ⌘Z is the Edit menu's (undo typing), like ⌘C / ⌘V.
         guard (preferDew && !snapshot.editableFocused) || keyboard.overrideMode || shortcut != Shortcut("z", .command) else { continue }
         let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
-        guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved else { continue }
+        guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved
+                || (everyKey && !shortcut.isSingleKey) else { continue }
         // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
-        // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode.
+        // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode. Dew's
+        // own rule, also under "Always the website": Chrome offers that key-down to the browser too, but has no Mac
+        // shortcut on a letter or an ⌥ letter for it to run.
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
         guard tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags) else { continue }
         return (pair.id, shortcut)
       }
     }
     return nil
+  }
+
+  /// ⌘; (step 11). Where no key prints ";" (French, Spanish, German…), the key macOS gives ⌘; (`commandKeyCode`), as for
+  /// the mapping's ⌘ shortcuts.
+  private func isToggleFocusKey(_ event: KeyEvent, keyCharacter: Character?) -> Bool {
+    let flags = event.relevantModifiers
+    guard flags.contains(.command) else { return false }
+    return keyCharacter == ";" || translator.commandCharacter(forKeyCode: event.keyCode, modifiers: .command) == ";"
   }
 
   // MARK: - Main dispatch (step 14)

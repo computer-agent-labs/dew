@@ -44,7 +44,11 @@ final class KeyboardLayoutTests: XCTestCase {
     context.focusedArea = .primary
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence(), keyboardLayoutID: layoutID)
     env.terminate = {}
-    if mode != env.shortcuts.mappingMode { env.setMappingMode(mode) }
+    if mode != env.shortcuts.mappingMode {
+      env.setMappingMode(mode)
+      // Written for Dew (not in Focus) in both styles: keep it where switching style would move it.
+      env.settings.settings.shortcutPreference = .preferWebsiteInFocusMode
+    }
     let translator = RecordedAppKitTranslator(layoutID: layoutID, layout: layout, answers: Self.appKitAnswers[layoutID] ?? [:])
     env.shortcuts.translator = translator
     return Rig(context: context, env: env, pipeline: KeyEventPipeline(env: env, translator: translator), layout: layout)

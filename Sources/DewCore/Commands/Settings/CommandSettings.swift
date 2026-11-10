@@ -8,6 +8,9 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var enableSingleKeyShortcuts = true
   public var mergeEnterAndExitFocusMode = true
   public var shortcutPreference: ShortcutModePreference = .preferWebsiteInFocusMode
+  /// "When shortcuts clash" was picked by hand (Preferences, `dew settings`). Until it is, switching the shortcut style
+  /// moves it to that style's default (`defaultShortcutPreference(for:)`); after that, it stays the person's pick.
+  public var shortcutPreferenceSetByHand = false
   public var overrideModifier: OverrideModifier = .function
   /// Old name kept: `true` = quit protection OFF.
   public var blockAccidentalQuitProtection = false
@@ -31,8 +34,15 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   /// still routes keys in every mode.
   public var showsTypingIndicator: Bool { shortcutMappingMode == .modern || enableSingleKeyShortcuts }
 
+  /// The "When shortcuts clash" choice that goes with a shortcut style: Modern's single keys come
+  /// before the page outside Focus mode; Traditional routes keys as Chrome does ("Always the website").
+  public static func defaultShortcutPreference(for mode: ShortcutMappingMode) -> ShortcutModePreference {
+    mode == .modern ? .preferWebsiteInFocusMode : .preferWebsite
+  }
+
   enum CodingKeys: String, CodingKey {
-    case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, overrideModifier
+    case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, shortcutPreferenceSetByHand
+    case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
     case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp
   }
@@ -44,6 +54,10 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     enableSingleKeyShortcuts = (try? c.decodeIfPresent(Bool.self, forKey: .enableSingleKeyShortcuts)) ?? d.enableSingleKeyShortcuts
     mergeEnterAndExitFocusMode = (try? c.decodeIfPresent(Bool.self, forKey: .mergeEnterAndExitFocusMode)) ?? d.mergeEnterAndExitFocusMode
     shortcutPreference = (try? c.decodeIfPresent(ShortcutModePreference.self, forKey: .shortcutPreference)) ?? d.shortcutPreference
+    // Saved before the flag existed: the clash choice is only ever saved once something changed, so one other than
+    // the old default ("Dew (not in Focus)") was picked by hand.
+    shortcutPreferenceSetByHand = (try? c.decodeIfPresent(Bool.self, forKey: .shortcutPreferenceSetByHand))
+      ?? (shortcutPreference != d.shortcutPreference)
     overrideModifier = (try? c.decodeIfPresent(OverrideModifier.self, forKey: .overrideModifier)) ?? d.overrideModifier
     blockAccidentalQuitProtection = (try? c.decodeIfPresent(Bool.self, forKey: .blockAccidentalQuitProtection)) ?? d.blockAccidentalQuitProtection
     preferredSearchEngine = (try? c.decodeIfPresent(SearchEngine.self, forKey: .preferredSearchEngine)) ?? d.preferredSearchEngine

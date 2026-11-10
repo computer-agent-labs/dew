@@ -232,12 +232,15 @@ public final class CommandEnvironment {
     guard context.chrome.walkthroughComplete else { return }
     let turningOn = !context.chrome.focusMode
     context.setFocusMode(turningOn)
+    // Only "Dew (not in Focus)" changes sides with Focus mode; under the others the same side wins either way, so
+    // there's nothing "now preferred" to say.
     let preferred = currentShortcutMode == .preferDew ? "Dew" : "Website"
+    let subtitle = settings.settings.shortcutPreference == .preferWebsiteInFocusMode ? "\(preferred) shortcuts are now preferred." : nil
     if turningOn {
-      context.showToast(ToastRequest(title: "Focus mode activated", subtitle: "\(preferred) shortcuts are now preferred.", icon: "target",
+      context.showToast(ToastRequest(title: "Focus mode activated", subtitle: subtitle, icon: "target",
                                      importance: .critical, sentiment: .default, showDismiss: false, primary: true))
     } else {
-      context.showToast(ToastRequest(title: "Left Focus mode", subtitle: "\(preferred) shortcuts are now preferred.", icon: "circle.slash",
+      context.showToast(ToastRequest(title: "Left Focus mode", subtitle: subtitle, icon: "circle.slash",
                                      importance: .critical, sentiment: .negative, showDismiss: false, primary: true))
     }
   }
@@ -306,18 +309,32 @@ public final class CommandEnvironment {
         },
         ModalButton(title: "Allow Traditional Shortcuts", style: .cancelAction, shortcutEnabled: false) { [weak self] in
           guard let self else { return }
-          self.settings.settings.shortcutMappingMode = .traditional
-          self.shortcuts.rebuild()
+          self.setMappingMode(.traditional)
           self.modals.dismiss()
         },
       ]), large: false))
   }
 
-  /// Change the default mapping (switching to Modern forces single-key shortcuts on).
+  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching style also moves
+  /// "When shortcuts clash" to the new style's default, unless it was picked by hand (2026-11-09).
   public func setMappingMode(_ mode: ShortcutMappingMode) {
-    settings.settings.shortcutMappingMode = mode
-    if mode == .modern { settings.settings.enableSingleKeyShortcuts = true }
+    var updated = settings.settings
+    let switched = updated.shortcutMappingMode != mode
+    updated.shortcutMappingMode = mode
+    if mode == .modern { updated.enableSingleKeyShortcuts = true }
+    if switched, !updated.shortcutPreferenceSetByHand {
+      updated.shortcutPreference = CommandSettings.defaultShortcutPreference(for: mode)
+    }
+    settings.settings = updated
     shortcuts.rebuild()
+  }
+
+  /// "When shortcuts clash" picked by hand (Preferences, `dew settings`): kept from then on, whatever the style.
+  public func setShortcutPreference(_ preference: ShortcutModePreference) {
+    var updated = settings.settings
+    updated.shortcutPreference = preference
+    updated.shortcutPreferenceSetByHand = true
+    settings.settings = updated
   }
 }
 

@@ -156,7 +156,7 @@ struct ShortcutsRemappingView: View {
                      id: "Enter and Leave Focus mode with the same shortcut",
                      isOn: Binding(get: { settings.settings.mergeEnterAndExitFocusMode }, set: { settings.settings.mergeEnterAndExitFocusMode = $0 }))
       SettingsPicker("When shortcuts clash", subtitle: "Which wins when a website uses the same keys.", id: "If shortcuts conflict…", width: 260,
-                     selection: Binding(get: { settings.settings.shortcutPreference }, set: { settings.settings.shortcutPreference = $0 })) {
+                     selection: Binding(get: { settings.settings.shortcutPreference }, set: { env.setShortcutPreference($0) })) {
         ForEach(ShortcutModePreference.allCases, id: \.self) { Text($0.text).tag($0) }
       }
       SettingsToggle("Use Control as the override key",

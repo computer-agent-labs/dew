@@ -65,6 +65,7 @@ public extension ShortcutMode.Preference {
     }
     switch preference {
     case .preferDew: return ShortcutMode.preferDew.invert(if: inputs.overrideMode)
+    // The page first; the second pass runs what it passes on (`KeyEventPipeline.secondPassMatch`).
     case .preferWebsite: return ShortcutMode.preferWebsite.invert(if: inputs.overrideMode)
     case .preferWebsiteInFocusMode:
       guard inputs.mappingState == .app else { return ShortcutMode.preferDew.invert(if: inputs.overrideMode) }

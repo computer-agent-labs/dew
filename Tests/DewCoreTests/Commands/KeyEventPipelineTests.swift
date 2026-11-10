@@ -655,6 +655,7 @@ final class KeyEventPipelineTests: XCTestCase {
 
   func testDisabledSingleKeyShortcuts() {
     env.setMappingMode(.traditional)
+    env.settings.settings.shortcutPreference = .preferWebsiteInFocusMode  // Dew's ⌘D first; the style moved it
     env.settings.settings.enableSingleKeyShortcuts = false
     XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .passThrough)
     XCTAssertEqual(pipeline.handleKeyDown(down("d", .command), snapshot: page), .consume)
@@ -718,6 +719,109 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: [.control, .shift]), snapshot: typingInPage), .consume, "⌃⇧Tab")
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume, "⌃Tab")
     XCTAssertEqual(context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count, previous + 1)
+  }
+
+  /// Traditional, single keys off, as switching gives it ("Always the website"): Chrome's order. Reserved shortcuts
+  /// before the page, also while typing; every other shortcut to the page first, run only when the page passes on it.
+  private func traditionalAlwaysTheWebsite() {
+    env.setMappingMode(.traditional)
+    env.settings.settings.enableSingleKeyShortcuts = false
+    env.shortcuts.rebuild()
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite, "switching to Traditional")
+  }
+
+  func testTraditionalRoutesKeysAsChromeDoes() {
+    traditionalAlwaysTheWebsite()
+    XCTAssertEqual(press("w", .command, typingInPage).down, .consume, "⌘W reserved, also while typing")
+    XCTAssertEqual(closedTabs(), 1)
+    context.primaryTabID = context.tabs[0].id
+    // ⌘D (Dew's done, Chrome's bookmark: not reserved): the page first; Dew's when the page passes on it.
+    XCTAssertEqual(pipeline.handleKeyDown(down("d", .command), snapshot: page), .passThrough, "⌘D goes to the page first")
+    XCTAssertEqual(closedTabs(), 1, "nothing ran before the page")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("d", .command), snapshot: page), "the page passed: Dew runs it")
+    XCTAssertEqual(env.lastExecutedCommandID, .doneMainPage)
+    // Single keys are off: D is the page's.
+    env.run(.newPage)
+    XCTAssertEqual(press("d", [], page).down, .passThrough)
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("d"), snapshot: page))
+    XCTAssertEqual(env.lastExecutedCommandID, .newPage, "D ran nothing")
+  }
+
+  /// "Always the website" (Chromium's order): Dew's ⌥ / ⌃ shortcuts go to the page first too and run when it passes on
+  /// them, but never a key typed into a field. Single keys (⇧ or none) stay the page's: Chrome has none, and Blink
+  /// reports Space or a letter it acts on later as unhandled. Also in Modern, for a profile that picked it.
+  func testAlwaysTheWebsiteRunsShortcutsWithoutCommandThePagePassedOn() {
+    traditionalAlwaysTheWebsite()
+    XCTAssertEqual(pipeline.handleKeyDown(down("o", .option), snapshot: page), .passThrough, "⌥O goes to the page first")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("o", .option), snapshot: page), "the page passed: Dew runs it")
+    XCTAssertEqual(env.lastExecutedCommandID, .toggleMainPagePopOut)
+    env.run(.newPage)
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("o", .option), snapshot: typingInPage), "typed into a field: the page's")
+    // Single keys turned on: the page's, also when it passes on them.
+    env.settings.settings.enableSingleKeyShortcuts = true
+    env.shortcuts.rebuild()
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .passThrough, "D goes to the page")
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("d"), snapshot: page), "D the page passed on: still the page's")
+    XCTAssertEqual(env.lastExecutedCommandID, .newPage)
+    // Modern with "Always the website" picked: the same.
+    var modern = CommandSettings()
+    modern.shortcutPreference = .preferWebsite
+    env.settings.settings = modern
+    env.shortcuts.rebuild()
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .passThrough, "Modern: D goes to the page")
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("d"), snapshot: page), "Modern: D the page passed on")
+    XCTAssertEqual(pipeline.handleKeyDown(down(" "), snapshot: page), .passThrough, "Modern: Space goes to the page")
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down(" "), snapshot: page), "Space scrolls; no Lazy Search over it")
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down(" ", .shift), snapshot: page), "⇧Space neither")
+    XCTAssertEqual(env.lastExecutedCommandID, .newPage)
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("o", .option), snapshot: page), "Modern: ⌥O after the page")
+    XCTAssertEqual(env.lastExecutedCommandID, .toggleMainPagePopOut)
+  }
+
+  /// "Always the website": ⌘; (main ↔ split) goes to the page first, then Dew, like any shortcut Chrome doesn't reserve.
+  func testAlwaysTheWebsiteGivesCommandSemicolonToThePageFirst() {
+    traditionalAlwaysTheWebsite()
+    context.secondaryTabID = context.tabs[1].id
+    context.chrome.rightPanelShowing = true
+    XCTAssertEqual(pipeline.handleKeyDown(down(";", .command), snapshot: page), .passThrough)
+    XCTAssertEqual(context.focusedArea, .primary, "nothing before the page")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down(";", .command), snapshot: page))
+    XCTAssertEqual(context.focusedArea, .secondary)
+  }
+
+  /// A ⌘ shortcut the page passed on ran (its key-up is consumed): no "Shortcuts disabled" after a quick second press,
+  /// whether the page answers after or before the key-up; nor after one without ⌘. One the page kept twice quickly:
+  /// "Always the website" says shortcuts are the website's (once a day).
+  func testShortcutsDisabledOnlyForAKeyThePageKept() {
+    traditionalAlwaysTheWebsite()
+    for _ in 0..<2 {
+      context.primaryTabID = context.tabs[0].id
+      let o = down("o", .option)
+      XCTAssertEqual(pipeline.handleKeyDown(o, snapshot: page), .passThrough)
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(o, snapshot: page))
+      _ = pipeline.handleKeyUp(up("o", .option), snapshot: page)
+    }
+    for _ in 0..<2 {
+      // The page's answer after the key-up…
+      context.primaryTabID = context.tabs[0].id
+      let d = down("d", .command)
+      XCTAssertEqual(pipeline.handleKeyDown(d, snapshot: page), .passThrough)
+      _ = pipeline.handleKeyUp(up("d", .command), snapshot: page)
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(d, snapshot: page))
+    }
+    for _ in 0..<2 {
+      // …and before it.
+      context.primaryTabID = context.tabs[0].id
+      let d = down("d", .command)
+      XCTAssertEqual(pipeline.handleKeyDown(d, snapshot: page), .passThrough)
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(d, snapshot: page))
+      _ = pipeline.handleKeyUp(up("d", .command), snapshot: page)
+    }
+    XCTAssertTrue(context.toasts.isEmpty, "\(context.toasts.map(\.title))")
+    context.primaryTabID = context.tabs[0].id
+    _ = press("d", .command, page)
+    _ = press("d", .command, page)
+    XCTAssertEqual(context.toasts.map(\.title), ["Shortcuts disabled"])
   }
 
   /// Neither the "If shortcuts conflict…" preference, Focus mode nor the override key changes a reserved shortcut.
