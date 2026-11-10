@@ -213,4 +213,147 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     do { let v = try await js("document.getElementById('fr').contentDocument.getElementById('p').value") as? String; XCTAssertEqual(v, "hunter2") }
     do { let v = try await js("document.getElementById('fr').contentDocument.getElementById('u').value") as? String; XCTAssertEqual(v, "octo") }
   }
+
+  // MARK: The shared field detector's roles
+
+  private static let field = "style='width:200px;height:20px'"
+
+  /// The first step of a two-step login (one email box and Next) now gets the list; Dew's old script missed it.
+  func testTwoStepFirstStepShowsTheList() async throws {
+    try await load("<form id='f' action='javascript:void(0)'><label>Email or phone <input id='id' name='identifier' \(Self.field)></label><button>Next</button></form>")
+    try await js("document.getElementById('id').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "username")
+    let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com", token: token, username: "me@example.com", password: "unused"))
+    do { let v = try await js("document.getElementById('id').value") as? String; XCTAssertEqual(v, "me@example.com") }
+    try await js("document.getElementById('f').requestSubmit(); 0")
+    try await until { self.recorder.last("username") != nil }
+    XCTAssertEqual(recorder.last("username")?["username"] as? String, "me@example.com")
+  }
+
+  /// A form-less first step sent with a button click (no submit event) still reports its username.
+  func testFormlessFirstStepReportsTheUsernameOnClick() async throws {
+    try await load("<div><label>Username <input id='u' name='loginfmt' \(Self.field)></label><button id='next' type='button'>Next</button></div>")
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    try await js("document.getElementById('u').value = 'octo'; document.getElementById('next').click(); 0")
+    try await until { self.recorder.last("username") != nil }
+    XCTAssertEqual(recorder.last("username")?["username"] as? String, "octo")
+  }
+
+  /// Sign-up: no list on the name, the email, the new or the confirm password; sending the form saves the new password
+  /// with the email as username.
+  func testSignUpOffersNoListAndSavesTheNewPassword() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><label>Full name <input id="n" name="fullname" \(Self.field)></label>
+      <label>Email <input id="e" type="email" name="email" \(Self.field)></label>
+      <label>Create password <input id="p" type="password" name="password" \(Self.field)></label>
+      <label>Confirm password <input id="c" type="password" name="password2" \(Self.field)></label><button>Create account</button></form>
+      """)
+    for id in ["n", "e", "p", "c"] { try await js("document.getElementById('\(id)').focus(); 0") }
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("focus"), "no suggestions on a sign-up form")
+    try await js("""
+      document.getElementById('n').value = 'Ada Lovelace'; document.getElementById('e').value = 'ada@example.com';
+      document.getElementById('p').value = 'N3w!pass'; document.getElementById('c').value = 'N3w!pass';
+      document.getElementById('f').requestSubmit(); 0
+      """)
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual(recorder.last("submit")?["username"] as? String, "ada@example.com")
+    XCTAssertEqual(recorder.last("submit")?["password"] as? String, "N3w!pass")
+  }
+
+  /// Change password: the list on the current password only, and the new one is what's sent (Dew's old script saved
+  /// the old one).
+  func testChangePasswordSavesTheNewPassword() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><input type="text" name="username" autocomplete="username" value="octo" style="display:none">
+      <label>Current password <input id="o" type="password" \(Self.field)></label>
+      <label>New password <input id="n" type="password" \(Self.field)></label>
+      <label>Repeat new password <input id="r" type="password" \(Self.field)></label><button>Change</button></form>
+      """)
+    try await js("document.getElementById('n').focus(); 0")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("focus"))
+    try await js("document.getElementById('o').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "password")
+    try await js("""
+      document.getElementById('o').value = 'old-pass'; document.getElementById('n').value = 'new-pass';
+      document.getElementById('r').value = 'new-pass'; document.getElementById('f').requestSubmit(); 0
+      """)
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual(recorder.last("submit")?["password"] as? String, "new-pass")
+    XCTAssertEqual(recorder.last("submit")?["username"] as? String, "octo", "the hidden autocomplete=username field")
+  }
+
+  /// A newsletter box under a login form, and a card's security code in a password box, aren't login fields.
+  func testNewsletterAndSecurityCodeGetNoList() async throws {
+    try await load("""
+      <form action="javascript:void(0)"><label>Username <input id="u" name="username" \(Self.field)></label>
+      <label>Password <input id="p" type="password" \(Self.field)></label><button>Sign in</button></form>
+      <form action="javascript:void(0)"><label>Get our newsletter <input id="news" type="email" name="email" \(Self.field)></label><button>Subscribe</button></form>
+      <form action="javascript:void(0)"><label>Card number <input name="cc" \(Self.field)></label><label>Expiry <input name="exp" placeholder="MM/YY" \(Self.field)></label>
+      <label>CVV <input id="cvv" type="password" maxlength="4" \(Self.field)></label><button>Pay</button></form>
+      """)
+    try await js("document.getElementById('news').focus(); 0")
+    try await js("document.getElementById('cvv').focus(); 0")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("focus"))
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "username")
+  }
+
+  /// Login forms with sign-up words ("Anmelden" is German for "Sign in"; a "Create account" button beside "Sign in",
+  /// "Welcome back" or a "Forgot password?" link) are logins: the list shows on the username and a pick fills the
+  /// password too.
+  func testLoginFormsWithSignUpWordsFillThePassword() async throws {
+    let forms = [
+      "<label>E-Mail <input id='u' type='email' name='email' \(Self.field)></label><label>Passwort <input id='p' type='password' name='password' \(Self.field)></label><button>Anmelden</button>",
+      "<h1>Sign in</h1><label>Email <input id='u' type='email' \(Self.field)></label><label>Password <input id='p' type='password' \(Self.field)></label><button>Sign in</button><button type='button'>Create account</button>",
+      "<label>Registered email <input id='u' type='email' \(Self.field)></label><label>Password <input id='p' type='password' \(Self.field)></label><button>Log in</button><button type='button'>Join now</button>",
+      "<h2>Welcome back</h2><label>Email <input id='u' type='email' \(Self.field)></label><label>Password <input id='p' type='password' \(Self.field)></label><button>Continue</button><button type='button'>Create account</button>",
+      "<label>Email <input id='u' type='email' \(Self.field)></label><label>Password <input id='p' type='password' \(Self.field)></label><a href='#'>Forgot password?</a><button>Continue</button><button type='button'>Create account</button>",
+    ]
+    for body in forms {
+      try await load("<form id='f' action='javascript:void(0)'>\(body)</form>")
+      try await js("document.getElementById('u').focus(); 0")
+      try await until { self.recorder.last("focus") != nil }
+      let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+      try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com", token: token, username: "me@example.de", password: "geheim"))
+      let pass = try await js("document.getElementById('p').value") as? String
+      XCTAssertEqual(pass, "geheim", body)
+    }
+  }
+
+  /// "Username" in French, Spanish, Portuguese, Italian, Japanese and Chinese matches Chromium's name patterns; it's
+  /// still the username, so it gets the list, a fill and the save.
+  func testLocalizedUsernameLabels() async throws {
+    for label in ["Nom d'utilisateur", "Nombre de usuario", "Nome de usuário", "Nome utente", "ユーザー名", "用户名"] {
+      try await load("<form id='f' action='javascript:void(0)'><label>\(label) <input id='u' name='uid' \(Self.field)></label><label>Mot de passe <input id='p' type='password' \(Self.field)></label><button>OK</button></form>")
+      let type = try await js("(window.__dewFields.field(document.getElementById('u'))||{}).type || ''") as? String
+      XCTAssertEqual(type, "username", label)
+      try await js("document.getElementById('u').value = 'octo'; document.getElementById('p').value = 'hunter2'; document.getElementById('f').requestSubmit(); 0")
+      try await until { self.recorder.last("submit") != nil }
+      XCTAssertEqual(recorder.last("submit")?["username"] as? String, "octo", label)
+    }
+  }
+
+  /// After typing a first step's username, another form's button doesn't record that form's text as the username.
+  func testOtherFormsButtonDoesNotRecordAUsername() async throws {
+    try await load("""
+      <form id="s" action="javascript:void(0)"><label>Gift message <input id="q" name="msg" \(Self.field)></label><button id="go" type="button">Add</button></form>
+      <form id="f" action="javascript:void(0)"><label>Email <input id="u" type="email" name="email" \(Self.field)></label><button id="next" type="button">Next</button></form>
+      """)
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    try await js("document.getElementById('u').value = 'me@example.com'; document.getElementById('q').value = 'Happy birthday'; document.getElementById('go').click(); 0")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("username"), "another form's button")
+    try await js("document.getElementById('next').click(); 0")
+    try await until { self.recorder.last("username") != nil }
+    XCTAssertEqual(recorder.last("username")?["username"] as? String, "me@example.com")
+  }
 }

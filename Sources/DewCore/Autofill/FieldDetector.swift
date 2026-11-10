@@ -159,12 +159,18 @@ extension FieldDetector {
     confirm: /confirm|repeat|retype|re-?enter|again|verify|re.?type|wiederhol|bestätig|confirmer|répéter|confirmar|repetir|conferma|ripeti|bevestig|herhaal|powtórz|potwierd|повтор|подтвер|確認|再入力|もう一度|确认|再次|重复|확인|다시/i,
     fresh: /new|create|choose|set.?up|^set|neu|nouveau|nouvelle|nuev|nuov|nieuw|nowe|новый|新しい|新密码|新的|새 |새로운|signup|sign.?up|register|registr/i,
     current: /current|old|existing|aktuell|bisherig|alt(es)?\b|actuel|ancien|actual|anterior|attuale|vecchi|huidig|oud|obecne|текущ|стар|現在|旧|当前|原密码|현재|기존/i,
-    user: /user|login|log.?in|logon|sign.?in|e.?mail|mail|account|acct|identifier|ident|loginfmt|member|customer.?(id|number)|phone|mobile|benutzer|anmelde|utilisateur|identifiant|usuario|correo|utente|gebruiker|użytkownik|пользовател|логин|почт|ユーザー|メール|アカウント|用户|账号|帐号|邮箱|아이디|이메일/i,
+    user: /user|login|log.?in|logon|sign.?in|e.?mail|mail|account|acct|identifier|ident|loginfmt|member|customer.?(id|number)|phone|mobile|benutzer|anmelde|utilisateur|identifiant|usuario|usuári|correo|utente|gebruiker|użytkownik|пользовател|логин|почт|ユーザー|メール|アカウント|用户|账号|帐号|邮箱|아이디|이메일/i,
     newsletter: /newsletter|subscri|mailing.?list|sign.?up for|stay (up to date|in touch|informed)|updates|special offers|deals|promotions|abonn|suscri|inscreva|iscriviti|aanmelden voor|подпис|購読|ニュースレター|订阅|구독/i,
     // Words on a login step's button; and login words that are more than "email" in a field's name.
     step: /\bnext\b|continue|sign.?in|log.?in|logon|weiter|anmelden|suivant|continuer|connexion|siguiente|continuar|iniciar sesi|entrar|avanti|accedi|volgende|inloggen|dalej|zaloguj|далее|войти|次へ|ログイン|下一步|继续|登录|登入|다음|로그인/i,
-    strongUser: /user|login|logon|signin|sign_in|identifier|loginfmt|account|acct|member|benutzer|utilisateur|identifiant|usuario|utente|gebruiker|пользовател|логин|ユーザー|アカウント|用户|账号|帐号|아이디/i,
-    signup: /sign.?up|register|registration|create (an |your |new )?account|join|anmelden|registrier|inscri|crear cuenta|regist|criar conta|註冊|注册|会員登録|가입/i
+    strongUser: /user|login|logon|signin|sign_in|identifier|loginfmt|account|acct|member|benutzer|utilisateur|identifiant|usuario|usuári|utente|gebruiker|пользовател|логин|ユーザー|アカウント|用户|账号|帐号|아이디/i,
+    // A sign-up form's words, and a login form's: a form with both (a "Create account" button beside "Sign in") is a login.
+    signup: /sign.?up|\bregister\b|registration|create (an |your |new )?account|\bjoin\b|registrieren|registrierung|konto erstellen|s'inscrire|inscription|inscrivez|cr[ée]er (un )?compte|crear (una )?cuenta|reg[ií]strate|registrarse|criar conta|cadastr|registrati\b|registrazione|crea (un )?account|註冊|注册|会員登録|가입/i,
+    signin: /sign.?in|log.?in|logon|anmelden|einloggen|connexion|se connecter|iniciar sesi|entrar|accedi|inloggen|zaloguj|войти|ログイン|登录|登入|로그인|welcome back|willkommen zurück|bon retour|bienvenido de nuevo|bem-vindo de volta|bentornat/i,
+    // A "Forgot password?" link only sits by a login's password (read from links too, which formText otherwise skips).
+    forgot: /forgot|reset (your )?password|can.?t sign|trouble (signing|logging)|passwort vergessen|mot de passe oubli|olvidaste|esqueceu|password dimenticata|パスワードを忘れ|忘记密码|비밀번호 찾기/i,
+    // A person's name, not a username ("Nome utente" is a username though Chromium's name patterns match it).
+    personName: /full|first|last|given|family|middle|vorname|nachname|pr[ée]nom|apellido|sobrenome|cognome|姓|氏名|お名前/i
   };
 
   function regexps(group) {
@@ -602,22 +608,30 @@ extension FieldDetector {
     roots.slice(0, 4).forEach(function (r) {
       var buttons = r.querySelectorAll('button,input[type=submit],input[type=button],[role=button],h1,h2,h3,legend');
       for (var i = 0; i < buttons.length && i < 20; i++) t += ' ' + (buttons[i].value || buttons[i].textContent || '');
+      var links = r.querySelectorAll('a');
+      for (var k = 0; k < links.length && k < 30; k++) { var lt = links[k].textContent || ''; if (LOGIN.forgot.test(lt)) t += ' ' + lt; }
       if (r.tagName === 'FORM') t += ' ' + (r.getAttribute('action') || '') + ' ' + (r.id || '') + ' ' + (r.getAttribute('name') || '') + ' ' + (r.className || '');
     });
     fields.forEach(function (f) { t += ' ' + f.label + ' ' + f.placeholder; });
     return clean(t);
   }
-  function isNameLike(f) { return is(f, 'FULL_NAME') || is(f, 'FIRST_NAME') || is(f, 'LAST_NAME') || /^(name|full.?name|your.?name)$/.test(f.label); }
+  // Username words win over Chromium's name patterns, which match "Nom d'utilisateur", "Nombre de usuario", "ユーザー名".
+  function saysUsername(f) { var t = loginText(f); return LOGIN.strongUser.test(t) && !LOGIN.personName.test(t); }
+  function isNameLike(f) {
+    return !saysUsername(f) && (is(f, 'FULL_NAME') || is(f, 'FIRST_NAME') || is(f, 'LAST_NAME') || /^(name|full.?name|your.?name)$/.test(f.label));
+  }
+  function textLike(f) { return f && (f.ctrl === CTRL.text || f.ctrl === CTRL.email || f.ctrl === CTRL.tel || f.ctrl === CTRL.number); }
   function usernameCandidate(f) {
-    return f && (f.ctrl === CTRL.text || f.ctrl === CTRL.email || f.ctrl === CTRL.tel || f.ctrl === CTRL.number) &&
-      f.type !== 'search' && f.type !== 'one-time-code' && GROUP_OF[f.type] !== 'card' && GROUP_OF[f.type] !== 'address' &&
-      !(f.type && f.type !== 'email' && f.type !== 'tel' && f.type !== 'username') && !isNameLike(f);
+    return textLike(f) && f.type !== 'search' && f.type !== 'one-time-code' && GROUP_OF[f.type] !== 'card' && GROUP_OF[f.type] !== 'address' &&
+      !(f.type && f.type !== 'email' && f.type !== 'tel' && f.type !== 'username' && !(GROUP_OF[f.type] === 'contact' && saysUsername(f))) &&
+      !isNameLike(f);
   }
   function classifyLogin(form, fields, pageHasLogin) {
     var passwords = fields.filter(function (f) { return f.ctrl === CTRL.password && f.visible && !f.type; });
     var htmlPasswords = fields.filter(function (f) { return f.ctrl === CTRL.password && f.html && GROUP_OF[f.type] === 'login'; });
     var text = formText(form, fields);
-    var signup = LOGIN.signup.test(text) || fields.some(function (f) { return f.visible && isNameLike(f); });
+    var signupWords = LOGIN.signup.test(text), nameField = fields.some(function (f) { return f.visible && isNameLike(f); });
+    var signup = signupWords || nameField;
     // 1. Roles from labels.
     passwords.forEach(function (f) {
       var t = loginText(f);
@@ -628,7 +642,12 @@ extension FieldDetector {
     // 2. Roles from how many password fields there are (form_data_parser.cc's fallback, without the server).
     var open = passwords.filter(function (f) { return !f.type; });
     var known = function (type) { return passwords.some(function (f) { return f.type === type; }); };
-    if (passwords.length === 1 && open.length === 1) open[0].type = signup && !known('current-password') && LOGIN.signup.test(text) ? 'new-password' : 'current-password';
+    // A lone password is a new one only on strong evidence (its own label, autocomplete, or sign-up words with a name
+    // field or without login words): a login read as a sign-up would get no list and no fill, while a sign-up read as
+    // a login still saves its password.
+    if (passwords.length === 1 && open.length === 1) {
+      open[0].type = !known('current-password') && signupWords && (nameField || !(LOGIN.signin.test(text) || LOGIN.forgot.test(text))) ? 'new-password' : 'current-password';
+    }
     else if (passwords.length === 2) {
       if (open.length === 2) { open[0].type = known('current-password') ? 'new-password' : (signup || !LOGIN.current.test(text) ? 'new-password' : 'current-password'); open[1].type = open[0].type === 'new-password' ? 'confirm-password' : 'new-password'; }
       else if (open.length === 1) open[0].type = known('current-password') ? 'new-password' : known('new-password') ? (passwords.indexOf(open[0]) === 0 ? 'current-password' : 'confirm-password') : 'new-password';
@@ -647,6 +666,14 @@ extension FieldDetector {
         var pick = null;
         for (var j = before.length - 1; j >= 0 && !pick; j--) if (LOGIN.user.test(loginText(before[j])) || before[j].ctrl === CTRL.email || before[j].type === 'email') pick = before[j];
         if (!pick && before.length) pick = before[before.length - 1];
+        // Nothing qualified: the nearest text field before the password, as Dew's old script did, unless it's a card,
+        // address, search or code field.
+        if (!pick) {
+          var near = fields.slice(0, fields.indexOf(firstPass)).filter(function (f) {
+            return f.visible && textLike(f) && f.type !== 'search' && f.type !== 'one-time-code' && GROUP_OF[f.type] !== 'card' && GROUP_OF[f.type] !== 'address';
+          });
+          if (near.length) pick = near[near.length - 1];
+        }
         if (pick) pick.type = 'username';
       }
       return true;

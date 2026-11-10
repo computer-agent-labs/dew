@@ -183,6 +183,31 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("suggestions visible again", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
           await E2EInput.press(.returnKey, in: w)
           try await ctx.waitForJS(browser, "document.getElementById('p').value === 'e2e-pass-1'", timeout: 10)
+        }
+        // The person's ↓ ↑ ⏎ reach the page's login script, which moves the highlight and picks (old main lost them before
+        // the page: the page saw no key at all).
+        try await ctx.step("keyboard: real ↓ ↑ ⏎ pick the saved login") {
+          _ = try await ctx.js(browser, "(function(){ var u = document.getElementById('u'), p = document.getElementById('p'); u.value = ''; p.value = ''; p.blur(); u.blur(); return true; })()")
+          await E2EInput.click(at: try await ctx.pagePoint("#u", in: browser), in: w)
+          try await ctx.waitUntil("suggestions visible on the username", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          let rows = passwords.controller.suggestions[tab]?.rowCount ?? 0
+          try ctx.require(rows >= 2, "a second row to move to (\(rows) rows)")
+          ctx.expectEqual(passwords.controller.suggestions[tab]?.selectedIndex, 0, "the first row highlighted at first")
+          _ = try await ctx.js(browser, "(window.__keys = [], window.addEventListener('keydown', function (e) { window.__keys.push(e.key); }, true), true)")
+          await E2EInput.press(.downArrow, in: w)
+          let down = await ctx.poll(timeout: 3) { passwords.controller.suggestions[tab]?.selectedIndex == 1 }
+          await E2EInput.press(.upArrow, in: w)
+          let up = await ctx.poll(timeout: 3) { passwords.controller.suggestions[tab]?.selectedIndex == 0 }
+          await E2EInput.press(.returnKey, in: w)
+          let filled = (try? await ctx.waitForJS(browser,
+            "document.getElementById('u').value === 'e2e-user' && document.getElementById('p').value === 'e2e-pass-1'", timeout: 5))?.truthy == true
+          if !(down && up && filled) {
+            let keys = (try? await ctx.js(browser, "window.__keys.join(',')"))?.string ?? "?"
+            ctx.log("the page saw [\(keys)]; key downs \(system.monitor.observedKeyDowns), held \(system.monitor.heldForCommandBar), dropped \(system.monitor.droppedForCommandBar); responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")")
+          }
+          ctx.expect(down, "↓ moved the highlight to the second row")
+          ctx.expect(up, "↑ moved it back")
+          ctx.expect(filled, "⏎ filled the saved login")
         } } else { try ctx.envBlocked("Password keyboard refocus/fill was not exercised: the app lost foreground focus") }
         await d.e2eCloseTab(id: tabID)
       }
@@ -529,6 +554,75 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
 
         for id in [a.id, b.id] { await d.e2eCloseTab(id: id) }
+      }
+
+      // The shared field detector: runs in the background (the field is
+      // focused by script and the row chosen through the controller, the code a click reaches).
+      s.test("passwords: a two-step login's first step lists saved logins; sign-up offers none and saves the new password", timeout: 90,
+             requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          ctx.log("the profile's default password manager is an extension: Dew Keychain for this test")
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+
+        let stepURL = try ctx.fixture("/autofill/login-step1.html")
+        let host = try ctx.unwrap(stepURL.host(), "fixture host")
+        let username = "e2e-two-step@example.com"
+        try passwords.controller.store.save(host: host, username: username, password: "e2e-pass-2", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: username)
+          try? passwords.controller.store.delete(host: host, username: "e2e-signup@example.com")
+          passwords.controller.storeDidChange()
+        }
+        let tabID = await d.e2eCreateTab(url: stepURL, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("first step displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "!!window.__dewFields && !!document.getElementById('identifierId')", timeout: 15)
+
+        try await ctx.step("the email box alone (Next, no password) gets the saved logins") {
+          _ = try await ctx.js(browser, "(function(){ var e = document.getElementById('identifierId'); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          try await ctx.waitUntil("suggestions visible", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
+          ctx.expectEqual(suggestion.field, .username, "offered on the username")
+          ctx.expectEqual(suggestion.credentials.map(\.username), [username], "the site's saved login is offered")
+          await ctx.sleep(0.5)
+          ctx.capture(w, "passwords-two-step-first-step")
+          passwords.controller.selectRow(tabID: tab, index: 0)
+          try await ctx.waitForJS(browser, "document.getElementById('identifierId').value === '\(username)'", timeout: 10)
+          try await ctx.waitUntil("list hidden after the fill", timeout: 5) { passwords.controller.suggestions[tab]?.visible != true }
+        }
+
+        try await ctx.step("sign-up: no list on the name, the email or the new passwords; sending it asks to save the new password") {
+          let signup = try ctx.fixture("/autofill/signup.html").absoluteString
+          _ = try await ctx.js(browser, "(function(){ location.href = '\(signup)'; return true; })()")
+          try await ctx.waitForJS(browser, "location.pathname.indexOf('signup') >= 0", timeout: 10)
+          try await ctx.waitForJS(browser, "!!window.__dewFields && !!document.querySelector('[name=password2]')", timeout: 15)
+          for name in ["fullname", "email", "password", "password2"] {
+            _ = try await ctx.js(browser, "(function(){ var e = document.querySelector('[name=\(name)]'); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+            await ctx.sleep(0.3)
+            ctx.expect(passwords.controller.suggestions[tab]?.visible != true, "no saved logins offered on \(name)")
+          }
+          _ = try await ctx.js(browser, """
+            (function () { var f = document.forms[0];
+              f.fullname.value = 'Ada Lovelace'; f.email.value = 'e2e-signup@example.com'; f.password.value = 'N3w!e2e-pass'; f.password2.value = 'N3w!e2e-pass';
+              f.requestSubmit(); return true; })()
+            """)
+          try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
+          let pending = try ctx.unwrap(passwords.controller.pendingSaves[tab], "pending save")
+          ctx.expectEqual(pending.username, "e2e-signup@example.com", "the email is the username, not the name")
+          ctx.expectEqual(pending.password, "N3w!e2e-pass", "the new password")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "passwords-signup-save")
+          passwords.controller.dismissSave(tabID: tab)
+        }
       }
 
       s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 120,

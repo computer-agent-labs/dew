@@ -7,10 +7,10 @@ import Foundation
 /// | type | when | fields |
 /// |---|---|---|
 /// | `fields` | a login field was found (title-bar key button) | `hasPassword` |
-/// | `focus` | a login field is focused / emptied / the page scrolled | `field`, `rect` (CSS px, frame viewport), `dpr`, `empty`, `typed` |
+/// | `focus` | a username or current-password field is focused / emptied / the page scrolled | `field`, `rect` (CSS px, frame viewport), `dpr`, `empty`, `typed` |
 /// | `hide` / `blur` | the field got text / lost focus | |
 /// | `key` | ↑ ↓ ⏎ ⎋ in the field while the suggestions show | `key` |
-/// | `submit` | a form with a password was submitted / the page is left / the form disappeared | `username`, `password` |
+/// | `submit` | a form with a password was submitted / the page is left / the form disappeared (a sign-up or change-password form's new password) | `username`, `password` |
 /// | `username` | a username-only step was submitted (two-step logins) | `username` |
 /// | `offset` | (top frame) position of a sub-frame's field in the page | `x`, `y` |
 ///
@@ -18,6 +18,10 @@ import Foundation
 /// frame): the top frame handles its own token, otherwise relays the payload with `postMessage(payload, targetOrigin)`
 /// to the frame tree — the browser only delivers it to frames of exactly that origin, and frames only accept it from
 /// the top window. No DOM is added to pages (the old in-page 🔑 button is gone; suggestions are a Dew popover).
+///
+/// Which field is the username and which password is current, new or a confirmation comes from the shared
+/// `FieldDetector` (prepended to `source`): suggestions show on a username (also alone, on a two-step login's first
+/// step) and a current password, never on a new or confirm password, a name, a newsletter box or a card's security code.
 public enum PasswordsPageScript {
   public static let messageName = "dew.passwords"
   public static let scriptName = "dew-passwords"
@@ -25,6 +29,9 @@ public enum PasswordsPageScript {
   public static var userScript: UserScript {
     UserScript(name: scriptName, source: source, injectionTime: .documentStart, allFrames: true)
   }
+
+  /// The shared field detector, then the login script that uses it.
+  public static let source: String = FieldDetector.source + loginSource
 
   /// JS evaluated in the main frame to deliver `payload` to the frame `targetOrigin` / `token`.
   public static func dispatchScript(_ payload: DispatchPayload) -> String {
@@ -55,7 +62,7 @@ public enum PasswordsPageScript {
   }
 
   // swiftlint:disable line_length
-  public static let source = #"""
+  static let loginSource = #"""
 (function () {
   'use strict';
   if (window.__dewPasswords) return;
@@ -78,9 +85,13 @@ public enum PasswordsPageScript {
   })();
   var isTop = window.top === window;
   var valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  // What each field is for comes from the shared detector (FieldDetector, prepended to this script).
+  var fields = window.__dewFields;
+  if (!fields) return;
+  // Only for the username-only step's fallback (a submitted form with no field the detector calls a username).
   var USER = 'input[autocomplete~="username" i],input[autocomplete~="email" i],input[name="username" i],input[name="email" i],input[name="login" i],input[name="user" i],input[id="username" i],input[id="email" i],input[id="login" i],input[type="email"]';
   var TEXT_TYPES = { '': 1, text: 1, email: 1, tel: 1 };
-  var watchedUser = null, watchedPass = null, announced = false;
+  var watchedUser = null, watchedPass = null, watchedNew = null, announced = false;
   var listShowing = false, highlighted = false, lastPosted = null;
 
   function visible(el) {
@@ -88,26 +99,34 @@ public enum PasswordsPageScript {
   }
   function isPass(el) { return el && el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password'; }
   function isText(el) { return el && el.tagName === 'INPUT' && TEXT_TYPES[(el.type || '').toLowerCase()] === 1; }
-  function scope(el) { return el.form || el.getRootNode() || document; }
-  function inputs(root) { return Array.prototype.slice.call(root.querySelectorAll('input')).filter(visible); }
-  function userFor(pass) {
-    var all = inputs(scope(pass)), i = all.indexOf(pass);
-    if (i <= 0) return null;
-    var before = all.slice(0, i).filter(isText);
-    for (var j = before.length - 1; j >= 0; j--) { if (before[j].matches(USER)) return before[j]; }
-    return before.length ? before[before.length - 1] : null;
+  function ofType(list, type, needValue) {
+    var hidden = null;
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i].element;
+      if (list[i].type !== type || (needValue && !el.value)) continue;
+      if (visible(el)) return el;
+      hidden = hidden || el;
+    }
+    return type === 'username' ? hidden : null;
   }
-  function passFor(user) {
-    var all = inputs(scope(user)), i = all.indexOf(user);
-    for (var j = i + 1; j < all.length; j++) { if (isPass(all[j])) return all[j]; }
-    return null;
-  }
+  function typeOf(el) { var info = fields.field(el); return info ? info.type : null; }
+  // A field's login role: suggestions show on usernames and current passwords, but not on a sign-up form's username
+  // (a new password and no current one); new / confirm passwords are only watched, so their value is saved when the
+  // form is sent.
   function classify(el) {
     if (!el || el.tagName !== 'INPUT' || !visible(el) || el.disabled || el.readOnly) return null;
-    if (isPass(el)) return { user: userFor(el), pass: el, field: 'password' };
-    if (!isText(el)) return null;
-    var pass = passFor(el);
-    if (el.matches(USER) || pass) return { user: el, pass: pass, field: 'username' };
+    var list = fields.formFields(el), type = null;
+    for (var i = 0; i < list.length; i++) if (list[i].element === el) type = list[i].type;
+    var user = ofType(list, 'username');
+    if (user && !visible(user)) user = null;
+    if (type === 'current-password') return { user: user, pass: el, field: 'password', list: true };
+    if (type === 'username') {
+      var current = ofType(list, 'current-password'), fresh = ofType(list, 'new-password');
+      return { user: el, pass: current, fresh: fresh, field: 'username', list: !(fresh && !current) };
+    }
+    if (type === 'new-password' || type === 'confirm-password') {
+      return { user: user, pass: null, fresh: type === 'new-password' ? el : ofType(list, 'new-password'), field: 'password', list: false };
+    }
     return null;
   }
   function rectOf(el) {
@@ -117,7 +136,7 @@ public enum PasswordsPageScript {
   function announce() {
     if (announced) return;
     announced = true;
-    post({ type: 'fields', token: token, hasPassword: !!watchedPass });
+    post({ type: 'fields', token: token, hasPassword: !!(watchedPass || watchedNew) });
   }
   function postFocus(el) {
     post({ type: 'focus', token: token, field: isPass(el) ? 'password' : 'username', rect: rectOf(el), dpr: window.devicePixelRatio || 1,
@@ -125,11 +144,12 @@ public enum PasswordsPageScript {
     if (!isTop) { try { window.parent.postMessage({ __dewPwOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
   }
   function watch(c) {
-    [c.user, c.pass].forEach(function (el) {
+    [c.user, c.pass, c.fresh].forEach(function (el) {
       if (!el || el.__dewPwWatched) return;
       el.__dewPwWatched = true;
       el.addEventListener('input', function () {
         if (document.activeElement !== el) return;
+        if (el === watchedNew) return;
         if (el.value === '') postFocus(el); else post({ type: 'hide', token: token });
       });
       el.addEventListener('focusout', function () { post({ type: 'blur', token: token }); });
@@ -147,19 +167,25 @@ public enum PasswordsPageScript {
     });
     if (c.user) watchedUser = c.user;
     if (c.pass) watchedPass = c.pass;
+    if (c.fresh) watchedNew = c.fresh;
     announce();
   }
   function capture(form) {
-    var pass = watchedPass, user = watchedUser;
+    var pass = watchedNew && watchedNew.value ? watchedNew : watchedPass, user = watchedUser;
     if (form && form.querySelectorAll) {
-      var fields = Array.prototype.slice.call(form.querySelectorAll('input'));
-      var p = fields.filter(function (i) { return isPass(i) && i.value; })[0];
-      if (p) { pass = p; user = userFor(p) || user; }
-      else if (!fields.some(isPass)) {
+      var inputs = Array.prototype.slice.call(form.querySelectorAll('input'));
+      var list = inputs.length ? fields.formFields(inputs[0]) : [];
+      // A sign-up or change-password form saves its new password; a login its current one.
+      var p = ofType(list, 'new-password', true) || ofType(list, 'current-password', true);
+      if (!p) p = inputs.filter(function (i) { return isPass(i) && i.value && !typeOf(i); })[0] || null; // unknown password box
+      if (p) { pass = p; user = ofType(list, 'username') || user; }
+      else if (!inputs.some(isPass)) {
         // Username-only step of a two-step login.
         pass = null;
-        user = fields.filter(function (i) { return isText(i) && visible(i) && i.value && i.matches(USER); })[0] ||
-               fields.filter(function (i) { return isText(i) && visible(i) && i.value; })[0] || null;
+        var named = ofType(list, 'username', true) || (watchedUser && watchedUser.value && form.contains(watchedUser) ? watchedUser : null);
+        user = named ||
+               inputs.filter(function (i) { return isText(i) && visible(i) && i.value && i.matches(USER); })[0] ||
+               inputs.filter(function (i) { return isText(i) && visible(i) && i.value && !typeOf(i); })[0] || null;
       }
     }
     var password = pass ? String(pass.value || '') : '';
@@ -179,8 +205,18 @@ public enum PasswordsPageScript {
   function fill(username, password) {
     var user = watchedUser, pass = watchedPass;
     if (!user && !pass) {
-      var p = Array.prototype.slice.call(document.querySelectorAll('input')).filter(function (i) { return isPass(i) && visible(i); })[0];
-      if (p) { pass = p; user = userFor(p); }
+      var c = null, all = Array.prototype.slice.call(document.querySelectorAll('input'));
+      for (var i = 0; i < all.length && !c; i++) { var k = isPass(all[i]) && classify(all[i]); if (k && k.list) c = k; }
+      if (c) { pass = c.pass; user = c.user; }
+    }
+    if (user && !pass) {
+      // No current password next to the username: the form's only password box, as Dew's old script filled (a login
+      // the detector read as a sign-up still fills). Never a card's security code.
+      var boxes = Array.prototype.slice.call((user.form || document).querySelectorAll('input[type=password]')).filter(function (b) {
+        var info = fields.field(b);
+        return visible(b) && !(info && info.group === 'card') && (user.form || !b.form);
+      });
+      if (boxes.length === 1) pass = boxes[0];
     }
     function set(el, value) {
       valueSetter.call(el, value);
@@ -213,6 +249,7 @@ public enum PasswordsPageScript {
     var c = classify(e.target);
     if (!c) return;
     watch(c);
+    if (!c.list) { if (listShowing) post({ type: 'hide', token: token }); return; }
     if (e.target.value === '') postFocus(e.target); else post({ type: 'hide', token: token });
   }, true);
   // A click on a login field shows the list too: the field may already be focused (list dismissed with ⎋), or the
@@ -221,6 +258,7 @@ public enum PasswordsPageScript {
     var c = classify(e.target);
     if (!c) return;
     watch(c);
+    if (!c.list) return;
     var el = e.target;
     setTimeout(function () { if (el.value === '') postFocus(el); }, 0);
   }, true);
@@ -229,7 +267,12 @@ public enum PasswordsPageScript {
     var b = e.target && e.target.closest ? e.target.closest('button,input[type=submit],input[type=image],[role=button]') : null;
     if (!b) return;
     var form = b.form || b.closest('form');
-    if ((form && form.querySelector('input[type=password]')) || (watchedPass && watchedPass.value)) setTimeout(function () { capture(form); }, 0);
+    // A username-only step is sent by a button in the username's own form (or, form-less, outside any form): another
+    // form's button (a search) must not record its text as the username.
+    var userStep = watchedUser && watchedUser.value && !watchedPass && !watchedNew &&
+      (form ? form.contains(watchedUser) : !(watchedUser.form || watchedUser.closest('form')));
+    if ((form && form.querySelector('input[type=password]')) || (watchedPass && watchedPass.value) || (watchedNew && watchedNew.value) ||
+        userStep) setTimeout(function () { capture(form); }, 0);
   }, true);
   window.addEventListener('pagehide', function () { capture(); });
   var scrollTimer = null;
@@ -264,19 +307,38 @@ public enum PasswordsPageScript {
       break;
     }
   });
+  // A password box that isn't a login's (a card's security code) is looked at again at most every 2 s, so a page that
+  // keeps changing its DOM doesn't re-run the detector on every mutation.
+  var notLogin = new WeakMap();
+  function firstLoginPassword() {
+    var all = Array.prototype.slice.call(document.querySelectorAll('input[type=password]')).filter(visible), now = Date.now();
+    for (var i = 0; i < all.length; i++) {
+      if (notLogin.has(all[i]) && now - notLogin.get(all[i]) < 2000) continue;
+      var c = classify(all[i]);
+      if (c) return c;
+      notLogin.set(all[i], now);
+    }
+    return null;
+  }
   var observe = function () {
     try {
       new MutationObserver(function (mutations) {
-        var gone = (watchedPass && !watchedPass.isConnected) || (watchedUser && !watchedUser.isConnected && !watchedPass);
-        if (gone) { capture(); if (watchedPass && !watchedPass.isConnected) watchedPass = null; if (watchedUser && !watchedUser.isConnected) watchedUser = null; }
-        if (!watchedPass) {
-          var p = Array.prototype.slice.call(document.querySelectorAll('input[type=password]')).filter(visible)[0];
-          if (p) watch({ user: userFor(p), pass: p });
+        var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
+                   (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
+        if (gone) {
+          capture();
+          if (watchedPass && !watchedPass.isConnected) watchedPass = null;
+          if (watchedNew && !watchedNew.isConnected) watchedNew = null;
+          if (watchedUser && !watchedUser.isConnected) watchedUser = null;
+        }
+        if (!watchedPass && !watchedNew && document.querySelector('input[type=password]')) {
+          var c = firstLoginPassword();
+          if (c) watch(c);
         }
       }).observe(document.documentElement, { childList: true, subtree: true });
     } catch (e) {}
-    var first = Array.prototype.slice.call(document.querySelectorAll('input[type=password]')).filter(visible)[0];
-    if (first) watch({ user: userFor(first), pass: first });
+    var first = firstLoginPassword();
+    if (first) watch(first);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observe, { once: true }); else observe();
 
