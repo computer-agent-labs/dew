@@ -494,10 +494,24 @@ final class RowMenuAreaView: NSView {
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  /// Not over the pop-up button it lies on (a sibling in the same hosting view): that one takes its own clicks.
+  /// Asked while it works out what's under it.
+  private var lookingBelow = false
+
+  /// Not over the pop-up button it lies on: that one takes its own clicks. What's under the point is the window's hit
+  /// test without this view (SwiftUI keeps its platform views in containers of its own, not side by side).
   override func hitTest(_ point: NSPoint) -> NSView? {
-    let onPopUp = superview?.subviews.contains { $0 !== self && $0 is NSPopUpButton && !$0.isHidden && $0.frame.contains(point) } ?? false
-    return onPopUp ? nil : super.hitTest(point)
+    guard !lookingBelow else { return nil }
+    guard let hit = super.hitTest(point) else { return nil }
+    guard let superview, let window, let root = window.contentView?.superview ?? window.contentView else { return hit }
+    lookingBelow = true
+    let below = root.hitTest(superview.convert(point, to: nil))
+    lookingBelow = false
+    var view = below
+    while let current = view {
+      if current is NSPopUpButton { return nil }
+      view = current.superview
+    }
+    return hit
   }
 
   override func mouseDown(with event: NSEvent) { open() }
