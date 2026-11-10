@@ -514,6 +514,11 @@ extension UISuites {
       ctx.expect(!model.isPinned(probe.id, in: wsID), "opening it doesn't pin it")
       system.togglePopup(probe.id)
       try await ctx.waitUntil("the popup closes", timeout: 3) { system.openExtensionID(in: wsID) == nil }
+      // Nothing is left counted as open (each one stops the sidebar's swipes).
+      await ctx.sleep(0.5)
+      ctx.log("after: left-panel popover=\(app.layout.showingLeftPanelPopover) extension popover=\(app.layout.showingExtensionPopover) modal=\(app.isAnyModalShowing) key=\(w.isKeyWindow)")
+      ctx.expect(!app.layout.showingLeftPanelPopover, "the settings popover isn't counted as open after it closed")
+      ctx.expect(!app.layout.showingExtensionPopover && !app.isAnyModalShowing, "no extension popup nor modal counted as open")
     }
 
     // In a quick chain of swipes only the last workspace's page shows;
