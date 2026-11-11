@@ -43,7 +43,9 @@ struct SetupView: View {
   }
 
   private var header: SetupStepHeader {
-    SetupStepHeader(step: model.step, count: model.stepCount, canGoBack: model.canGoBack, showsBack: model.showsBack) { system.goBack() }
+    // Not while macOS asks about the default browser: its prompt would stay up over the pages after (2026-11-11).
+    SetupStepHeader(step: model.step, count: model.stepCount, canGoBack: model.canGoBack && !system.askingForDefault,
+                    showsBack: model.showsBack) { system.goBack() }
   }
 
   @ViewBuilder private var column: some View {
@@ -743,7 +745,11 @@ private struct DefaultBrowserColumn: View {
                 primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default") {
                   Task { await system.model.next() }
                 },
-                secondary: already ? nil : SetupSecondaryButton(title: "Not now", id: "setup.notNow") { system.model.advance() }) {
+                // Waits for macOS's prompt to be answered: going on left the system's prompt over the welcome card and
+                // the browser.
+                secondary: already ? nil : SetupSecondaryButton(title: "Not now", id: "setup.notNow", disabled: system.askingForDefault) {
+                  system.model.advance()
+                }) {
       VStack(alignment: .leading, spacing: 0) {
         // The switch, on the same neutral glass as the other steps' lists: today's browser to Dew, down to the callout.
         HStack(spacing: 22) {

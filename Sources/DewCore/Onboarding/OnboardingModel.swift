@@ -104,14 +104,31 @@ public final class OnboardingModel {
   }
 }
 
-/// Whether onboarding ran, persisted as `<user data>/onboarding.json`.
+/// Whether onboarding ran, persisted as `<user data>/onboarding.json`, and, until it's done, how far it got: a relaunch
+/// mid-setup (a quit, the import's Quit & Reopen) opens it at the page reached.
 public struct OnboardingStateStore: Sendable {
   public struct State: Codable, Equatable, Sendable {
     public var completed: Bool
     public var completedAt: Date?
-    public init(completed: Bool = false, completedAt: Date? = nil) {
+    /// The page reached (`OnboardingPage.rawValue`); nil: none yet, or done.
+    public var page: String?
+    /// "Start fresh" was chosen: no import, Pick your apps on the path.
+    public var startedFresh: Bool?
+    /// An import brought something in (the preview shows the user's own library from then on).
+    public var importLanded: Bool?
+    public init(completed: Bool = false, completedAt: Date? = nil, page: String? = nil, startedFresh: Bool? = nil,
+                importLanded: Bool? = nil) {
       self.completed = completed
       self.completedAt = completedAt
+      self.page = page
+      self.startedFresh = startedFresh
+      self.importLanded = importLanded
+    }
+
+    /// Where setup picks up: a page past the import's (the import page itself starts over, its flow isn't kept).
+    public var resumePage: OnboardingPage? {
+      guard !completed, let page = page.flatMap(OnboardingPage.init(rawValue:)), page != .importData else { return nil }
+      return page
     }
   }
 
@@ -124,6 +141,14 @@ public struct OnboardingStateStore: Sendable {
   public func load() -> State {
     guard let data = try? Data(contentsOf: url), let state = try? JSONDecoder().decode(State.self, from: data) else { return State() }
     return state
+  }
+
+  /// Setup is on `page` (not done yet): kept for a relaunch.
+  public func saveProgress(page: OnboardingPage, startedFresh: Bool, importLanded: Bool) {
+    guard !load().completed else { return }
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let state = State(page: page.rawValue, startedFresh: startedFresh, importLanded: importLanded)
+    try? JSONEncoder().encode(state).write(to: url, options: .atomic)
   }
 
   public func markCompleted(at date: Date = Date()) {

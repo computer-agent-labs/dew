@@ -27,6 +27,8 @@ final class OnboardingSystem {
   var showsAllSources = false
   /// "Start fresh": no import, Pick your apps next.
   private(set) var startedFresh = false
+  /// An import landed before a relaunch (the flow's summary is gone with it): the preview keeps the user's library.
+  private(set) var importLanded = false
   @ObservationIgnored private var importPrepared = false
   /// Follows the flow while it imports, waits for a permission or shows a problem (`followImport`).
   @ObservationIgnored private var importFollower: Task<Void, Never>?
@@ -81,6 +83,8 @@ final class OnboardingSystem {
   @ObservationIgnored var onFinished: () -> Void = {}
   /// Snapshot/test builds: never touch the system default browser.
   @ObservationIgnored var allowsDefaultBrowserChange = true
+  /// Tests: stands in for macOS's default-browser prompt (returns once "answered").
+  @ObservationIgnored var askForDefault: (() async -> Void)?
   /// Snapshot/test builds: never touch the Dock.
   @ObservationIgnored var allowsDockChange = true
   /// Tests: the Dock as it would be.
@@ -121,6 +125,7 @@ final class OnboardingSystem {
       return app.onboarding === self && !app.requiresSignIn
     }
     followSignIn(app)
+    resumeWhereItWas()
     onFinished = { [weak app] in
       guard let app else { return }
       app.backend?.account.finishedSetup()
@@ -144,8 +149,22 @@ final class OnboardingSystem {
     return true
   }
 
+  /// A relaunch mid-setup (a quit, the import's Quit & Reopen): setup opens at the page it had reached, with what was
+  /// decided before it (Start fresh, an import that landed); Back still reaches the browsers.
+  private func resumeWhereItWas() {
+    let state = store.load()
+    guard let page = state.resumePage, !model.completed else { return }
+    startedFresh = state.startedFresh ?? false
+    importLanded = state.importLanded ?? false
+    updatePath()
+    model.go(to: page)
+  }
+
   /// The page changed: what it needs.
   func pageDidAppear() {
+    if !model.completed {
+      store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil)
+    }
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
     if model.page != .importData { stopWaitingForSwitch() }
@@ -178,6 +197,8 @@ final class OnboardingSystem {
   private func updatePath() {
     if startedFresh { model.showsApps = true; return }
     if let summary = importSummary { model.showsApps = summary.applets == 0 && libraryAppletCount == 0; return }
+    // Before a relaunch: what it brought is in the library now.
+    if importLanded { model.showsApps = libraryAppletCount == 0; return }
     model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
   }
 
@@ -496,14 +517,15 @@ final class OnboardingSystem {
   private func makeDewDefault() async -> Bool {
     refreshDefaultBrowser()
     if dewIsDefault { return true }
-    guard allowsDefaultBrowserChange else { return true }
+    let ask: (() async -> Void)? = askForDefault ?? (allowsDefaultBrowserChange ? { _ = await DefaultBrowser.makeDewDefault() } : nil)
+    guard let ask else { return true }
     // One ask at a time (Return fires the button too): two would mean two of macOS's prompts.
     guard !askingForDefault else { return false }
     askingForDefault = true
     // Asking again after a decline: the page says macOS is about to ask, not that it was declined.
     defaultDeclined = false
     defer { askingForDefault = false }
-    _ = await DefaultBrowser.makeDewDefault()
+    await ask()
     refreshDefaultBrowser()
     defaultDeclined = !dewIsDefault
     return dewIsDefault
@@ -535,7 +557,7 @@ final class OnboardingSystem {
   /// The app on the right, as the page shows it: the example profile until an import landed or the user started fresh,
   /// then their own library; what the page sets marked on it.
   var previewSpec: SetupPreviewSpec {
-    let usesLibrary = startedFresh || importSummary != nil
+    let usesLibrary = startedFresh || importLanded || importSummary != nil
     let library = app.map { SetupPreviewSpec.library($0.library) } ?? .example
     var spec = usesLibrary ? library : .example
     switch model.page {

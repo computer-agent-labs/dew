@@ -121,11 +121,13 @@ struct SetupPrimaryButton: View {
 struct SetupSecondaryButton: View {
   let title: String
   var id = "setup.secondary"
+  var disabled = false
   let action: () -> Void
 
   var body: some View {
     Button(title, action: action)
       .buttonStyle(SignInCardButtonStyle(.quiet))
+      .disabled(disabled)
       .e2eFrame(id)
   }
 }

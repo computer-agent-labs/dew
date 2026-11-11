@@ -122,4 +122,25 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(store.load(), OnboardingStateStore.State(completed: true, completedAt: Date(timeIntervalSince1970: 100)))
     XCTAssertFalse(store.shouldPresent(arguments: ["Dew"]))
   }
+
+  /// A relaunch mid-setup picks up at the page reached; the import page and a finished setup don't.
+  func testStateStoreKeepsProgressUntilDone() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = OnboardingStateStore(userDataDirectory: directory)
+    XCTAssertNil(store.load().resumePage, "nothing yet")
+    store.saveProgress(page: .importData, startedFresh: false, importLanded: false)
+    XCTAssertNil(store.load().resumePage, "the import page starts over")
+    store.saveProgress(page: .basics, startedFresh: true, importLanded: false)
+    XCTAssertEqual(store.load().resumePage, .basics)
+    XCTAssertEqual(store.load().startedFresh, true)
+    XCTAssertTrue(store.shouldPresent(arguments: ["Dew"]), "still to finish")
+    store.markCompleted(at: Date(timeIntervalSince1970: 100))
+    XCTAssertNil(store.load().resumePage, "done: nothing to resume")
+    store.saveProgress(page: .look, startedFresh: false, importLanded: true)
+    XCTAssertTrue(store.load().completed, "progress never undoes a finished setup")
+    // A file from before progress was kept still reads.
+    try Data(#"{"completed":false}"#.utf8).write(to: store.url)
+    XCTAssertEqual(store.load(), OnboardingStateStore.State())
+  }
 }

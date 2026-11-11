@@ -65,7 +65,8 @@ extension DewAccountSuites {
   /// A setup on a throwaway state folder, in `app`'s window, its import reading `SetupFixtureHome` with `keychain`
   /// answering the Keychain; the importer is put back on cleanup.
   @MainActor
-  static func makeSetup(_ app: AppState, dock: RecordingDock, keychain: E2EScriptedKeychain, _ ctx: E2EContext) throws -> OnboardingSystem {
+  static func makeSetup(_ app: AppState, dock: RecordingDock, keychain: E2EScriptedKeychain, _ ctx: E2EContext,
+                        directory existing: URL? = nil) throws -> OnboardingSystem {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else {
       throw E2ESkip(description: "no command system or importer")
     }
@@ -73,7 +74,7 @@ extension DewAccountSuites {
     let locator = importer.locator, keys = importer.keyProvider
     importer.locator = BrowserImportLocator(homeDirectory: home)
     importer.keyProvider = keychain
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-e2e-\(UUID().uuidString)")
+    let directory = existing ?? FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-e2e-\(UUID().uuidString)")
     ctx.onCleanup {
       importer.locator = locator
       importer.keyProvider = keys
@@ -383,6 +384,100 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look, GitHub unpicked")
       ctx.expectEqual(hosts(), ["linear.app"], "unpicking GitHub took it off")
       again.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
+    s.test("setup: quit mid-setup and opened again, it picks up at the page reached, Start fresh's library in the preview; Back reaches the browsers",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-resume@example.com", name: "Resume Tester")
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let first = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      first.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = first
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.basics", in: w, "The basics")
+      ctx.expectEqual(first.store.load().resumePage, .basics, "the page reached is kept")
+      // The app quits; the next launch's setup reads the same folder.
+      app.onboarding = nil
+      let again = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx,
+                                     directory: first.store.url.deletingLastPathComponent())
+      again.allowsDockChange = false
+      app.onboarding = again
+      _ = try await ctx.visibleControl("setup.page.basics", in: w, "The basics again, not the browsers", timeout: 5)
+      ctx.expectEqual(again.model.page, .basics, "picks up at The basics")
+      ctx.expectEqual(again.model.stepCount, 6, "Start fresh's path: Pick your apps on it")
+      ctx.expectEqual(again.model.step, 4, "the fourth dot")
+      ctx.expect(again.startedFresh, "Start fresh remembered: the preview shows the user's own library")
+      ctx.capture(w, "setup-resumed-basics")
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Back to Look")
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Back to Pick your apps")
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "Back to the browsers")
+      again.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+      ctx.expect(again.store.load().completed && again.store.load().resumePage == nil, "done: nothing left to resume")
+    }
+
+    s.test("setup: while macOS asks about the default browser, Not now and Back wait for the answer",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-default@example.com", name: "Default Tester")
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      setup.defaultBrowserForSnapshots = URL(fileURLWithPath: "/Applications/Safari.app")
+      // macOS's prompt, held open until the test answers it ("Keep Safari": nothing changes).
+      var answer: CheckedContinuation<Void, Never>?
+      setup.askForDefault = { await withCheckedContinuation { answer = $0 } }
+      ctx.onCleanup { answer?.resume() }
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      setup.model.go(to: .defaultBrowser)
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Make it the default")
+      try await Self.click("setup.primary", "Make Dew my default", in: w, ctx)
+      try await ctx.waitUntil("macOS is asking", timeout: 3) { setup.askingForDefault && answer != nil }
+      try await Self.click("setup.notNow", "Not now", in: w, ctx)
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      try await Task.sleep(for: .milliseconds(400))
+      ctx.expectEqual(setup.model.page, .defaultBrowser, "Not now and Back wait while macOS asks")
+      ctx.expect(setup.previewSpec.overlay == nil, "the preview's picture of the prompt is gone while the real one is up")
+      ctx.capture(w, "setup-default-asking")
+      answer?.resume()
+      answer = nil
+      try await ctx.waitUntil("answered: declined", timeout: 3) { !setup.askingForDefault && setup.defaultDeclined }
+      try await Self.click("setup.notNow", "Not now", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.welcome", in: w, "on to the welcome card")
+      setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
