@@ -69,6 +69,11 @@ final class OnboardingSystem {
   var keepInDock = true
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
+  /// Dew can be kept there: it's in an Applications folder (not run from its disk image or Downloads). Read with
+  /// `isInDock`.
+  private(set) var canKeepInDock = true
+  /// The welcome card offers "Keep Dew in the Dock".
+  var offersKeepInDock: Bool { !isInDock && canKeepInDock }
 
   // MARK: Shell hooks
 
@@ -147,8 +152,11 @@ final class OnboardingSystem {
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
+    case .apps: adoptAppsAlreadyAdded()
     case .defaultBrowser: refreshDefaultBrowser()
-    case .welcome: isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
+    case .welcome:
+      isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
+      canKeepInDock = dock.canAdd(Bundle.main.bundleURL)
     default: break
     }
   }
@@ -419,6 +427,25 @@ final class OnboardingSystem {
     }
   }
 
+  /// The tiles' apps already among the applets that setup isn't keeping track of: added before a relaunch (setup starts
+  /// over, its picks stay in the sidebar). They show picked and count as setup's, so picking one again doesn't add it a
+  /// second time, and unpicking it takes it off as it would have before the relaunch.
+  private func adoptAppsAlreadyAdded() {
+    guard let app else { return }
+    let tracked = Set(addedApplets.values)
+    for applet in app.library.applets(for: app.library.currentWorkspace) where !tracked.contains(applet.id) {
+      guard let host = AppletCatalog.normalizedHost(applet.url?.host()),
+            let choice = Self.appChoices.first(where: { choice in
+              addedApplets[choice.id] == nil && AppletCatalog.all.first { $0.id == choice.id }?.hosts.contains(host) == true
+            }) else { continue }
+      addedApplets[choice.id] = applet.id
+      if !pickedApps.contains(choice.id) { pickedApps.append(choice.id) }
+    }
+  }
+
+  /// Picks Continue will add (not already applets): what its "Add N apps" counts.
+  var newPickCount: Int { pickedApps.filter { addedApplets[$0] == nil }.count }
+
   /// "Skip for now".
   func skipApps() {
     pickedApps = Array(addedApplets.keys)
@@ -499,7 +526,7 @@ final class OnboardingSystem {
   var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
 
   private func keepInDockIfAsked() {
-    guard keepInDock, !isInDock, allowsDockChange else { return }
+    guard keepInDock, offersKeepInDock, allowsDockChange else { return }
     if dock.add(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier) { isInDock = true }
   }
 
@@ -543,8 +570,9 @@ final class OnboardingSystem {
     if model.page == .basics {
       spec.overlay = .lazySearch(lazySearchLook)
     }
-    // macOS's prompt, until Dew is the default (then there's nothing to confirm).
-    if model.page == .defaultBrowser, !dewIsDefault {
+    // macOS's prompt, until Dew is the default (then there's nothing to confirm), and not while the real one is up: two
+    // prompts at once, the picture's looking like the one to click.
+    if model.page == .defaultBrowser, !dewIsDefault, !askingForDefault {
       spec.overlay = .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
     }
     return spec
@@ -578,6 +606,12 @@ protocol SetupDock {
   func contains(_ appURL: URL, bundleID: String?) -> Bool
   /// Adds the app at the end of the kept apps; false when it couldn't.
   func add(_ appURL: URL, bundleID: String?) -> Bool
+  /// The app at `appURL` can be kept there (`add` would take it).
+  func canAdd(_ appURL: URL) -> Bool
+}
+
+extension SetupDock {
+  func canAdd(_ appURL: URL) -> Bool { true }
 }
 
 /// The real Dock: its preferences, then a restart of the Dock so it shows (as the Dock's own "Keep in Dock" would).
@@ -596,10 +630,15 @@ struct SystemDock: SetupDock {
     }
   }
 
+  /// Only an app in an Applications folder: one run from its disk image (gone once it's ejected) or Downloads isn't kept.
+  func canAdd(_ appURL: URL) -> Bool {
+    let path = appURL.standardizedFileURL.path
+    return ["/Applications/", NSHomeDirectory() + "/Applications/"].contains { path.hasPrefix($0) }
+  }
+
   func add(_ appURL: URL, bundleID: String?) -> Bool {
     let path = appURL.standardizedFileURL.path
-    let applications = ["/Applications/", NSHomeDirectory() + "/Applications/"]
-    guard applications.contains(where: { path.hasPrefix($0) }), !contains(appURL, bundleID: bundleID) else { return false }
+    guard canAdd(appURL), !contains(appURL, bundleID: bundleID) else { return false }
     var tiles = CFPreferencesCopyAppValue(Self.key, Self.domain) as? [[String: Any]] ?? []
     var data: [String: Any] = [
       "file-data": ["_CFURLString": appURL.absoluteString, "_CFURLStringType": 15],

@@ -320,6 +320,72 @@ extension DewAccountSuites {
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
+    s.test("setup: opened again mid-setup, Pick your apps shows the apps it already added as picked and never adds one twice",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-again@example.com", name: "Again Tester")
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      guard let scope = app.currentWorkspace?.editableAppletScope else {
+        try ctx.skip("this profile's current workspace is private: nothing to pick")
+      }
+      let set = app.library.applets(in: scope)
+      ctx.onCleanup { for tab in app.library.applets(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeApplet(tab) } }
+      @MainActor func hosts() -> [String] {
+        app.library.applets(in: scope).filter { tab in !set.contains { $0 === tab } }.compactMap { $0.url?.host() }
+      }
+      // The first run of setup: Start fresh, GitHub picked and added, then the app quits (a new setup stands in for the
+      // relaunch: it starts over on the browsers page, knowing nothing of its picks).
+      let first = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      first.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = first
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+      try ctx.require(first.appletPlaces >= 2, "two places for the picks", "\(first.appletPlaces)")
+      let places = first.appletPlaces
+      try await Self.click("setup.app.github", "GitHub", in: w, ctx)
+      try await Self.click("setup.primary", "Add 1 app", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      ctx.expectEqual(hosts(), ["github.com"], "GitHub became an applet")
+      app.onboarding = nil
+      let again = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      again.allowsDockChange = false
+      app.onboarding = again
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page again", timeout: 5)
+      try await Self.click("setup.startFresh", "Start fresh again", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps again")
+      ctx.expectEqual(again.pickedApps, ["github"], "GitHub, already an applet, shows picked")
+      ctx.expectEqual(again.appletPlaces, places, "the places count it as setup's, as before")
+      ctx.capture(w, "setup-apps-again")
+      // Picking it again does nothing new; Linear joins it; Continue adds Linear only.
+      try await Self.click("setup.app.linear", "Linear", in: w, ctx)
+      ctx.expectEqual(again.newPickCount, 1, "Continue says \"Add 1 app\": GitHub is already there")
+      try await Self.click("setup.primary", "Add 1 app", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look after the second run")
+      ctx.expectEqual(hosts().sorted(), ["github.com", "linear.app"], "Linear added, GitHub not twice")
+      // And unpicking GitHub there takes it off, as before the relaunch.
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps, back")
+      try await Self.click("setup.app.github", "GitHub", in: w, ctx)
+      ctx.expectEqual(again.newPickCount, 0, "nothing new to add: Continue")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look, GitHub unpicked")
+      ctx.expectEqual(hosts(), ["linear.app"], "unpicking GitHub took it off")
+      again.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
     s.test("setup: a declined Keychain prompt says so on the page, Try again brings the passwords, the page never ends silently",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
       try await E2EDew.resetMock(ctx)

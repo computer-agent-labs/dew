@@ -408,9 +408,10 @@ private struct PickAppsColumn: View {
   let header: SetupStepHeader
 
   var body: some View {
-    let picked = system.pickedApps.count
+    // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
+    let adding = system.newPickCount
     SetupColumn(header: header, title: "Pick your apps", subtitle: "One click away, at the top of your sidebar.",
-                primary: SetupPrimaryButton(title: picked == 0 ? "Continue" : "Add \(picked) app\(picked == 1 ? "" : "s")") {
+                primary: SetupPrimaryButton(title: adding == 0 ? "Continue" : "Add \(adding) app\(adding == 1 ? "" : "s")") {
                   Task { await system.model.next() }
                 },
                 secondary: SetupSecondaryButton(title: "Not now", id: "setup.skipApps") { system.skipApps() }) {
@@ -650,7 +651,8 @@ private struct SetupBasicsTile<Value: View>: View {
         }
         .frame(height: 24)
         .background { SetupMenuAnchor(box: anchor) }
-        Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+        // "Dew Agent, previews and names" is a little wider than the tile at 11.5 pt: it shrinks a touch rather than cut off.
+        Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 9)
@@ -712,7 +714,9 @@ enum SetupMenu {
     case .asset(let name): image = NSImage(named: "signin-fav-\(name)")
     case .dew: image = NSApp.applicationIconImage
     case let .site(page, favicon):
+      // A site's icon not fetched yet (Ecosia's, the first time the menu opens): a magnifier, so the row lines up.
       image = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false)
+        ?? NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
     }
     guard let copy = image?.copy() as? NSImage else { return nil }
     copy.size = NSSize(width: 16, height: 16)
@@ -800,7 +804,7 @@ private struct WelcomeColumn: View {
         .e2eFrame("setup.welcomeTitle")
       Text("Welcome home.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
       Spacer()
-      if !system.isInDock {
+      if system.offersKeepInDock {
         Button { system.keepInDock.toggle() } label: {
           HStack(spacing: 9) {
             SetupCheckbox(on: system.keepInDock, size: 18)

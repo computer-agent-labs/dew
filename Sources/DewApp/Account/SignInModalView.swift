@@ -620,9 +620,10 @@ struct SignInModalView: View {
     }
   }
 
-  private static func complete(_ link: DewMagicLink, account: DewAccount, backend: DewBackend?, env: CommandEnvironment?) async {
+  private static func complete(_ link: DewMagicLink, account: DewAccount, backend: DewBackend?, env: CommandEnvironment?,
+                               app: AppState?) async {
     guard await account.completeMagicLink(link), account.signInStep != .askForName else { return }
-    finish(backend: backend, env: env)
+    finish(backend: backend, env: env, app: app)
   }
 
   /// Signed in: done, unless a new account is asked for its name first.
@@ -635,10 +636,11 @@ struct SignInModalView: View {
     guard let backend, let account, let item = items.first else { return false }
     let apiBase = backend.config.apiBase
     let env = self.env
+    let app = appState
     let accept: @Sendable (String) -> Void = { text in
       Task { @MainActor in
         guard let link = DewMagicLink.parse(text: text, apiBase: apiBase) else { return }
-        await Self.complete(link, account: account, backend: backend, env: env)
+        await Self.complete(link, account: account, backend: backend, env: env, app: app)
       }
     }
     if item.canLoadObject(ofClass: NSURL.self) {
@@ -683,11 +685,16 @@ struct SignInModalView: View {
     }
   }
 
-  private func finishSignIn() { Self.finish(backend: backend, env: env) }
+  private func finishSignIn() { Self.finish(backend: backend, env: env, app: appState) }
 
-  private static func finish(backend: DewBackend?, env: CommandEnvironment?) {
+  /// Signed in: a toast says so, unless setup follows in the card (a new account on a Mac that hasn't been set up): its
+  /// first page says it, and the toast landed across the card's bottom edge, over the browsers.
+  private static func finish(backend: DewBackend?, env: CommandEnvironment?, app: AppState?) {
     guard let backend else { return }
-    backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    let setupFollows = app?.onboarding != nil && backend.account.isNewAccount
+    if !setupFollows {
+      backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    }
     if env?.modals.modal == .signIn { env?.modals.dismiss() }
   }
 
