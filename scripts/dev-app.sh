@@ -23,10 +23,14 @@
 #                  first-launch intro in real time (`--intro`; a dev copy holds it back otherwise), then the sign-in card
 #                  and setup. Instance `first-launch` unless --name, so the default instance's profile stays. It takes
 #                  the screen while the intro plays (clicks and keys go nowhere, ⌘Q quits): on a person's Mac only
-#                  when they ask to see it. Sign up with any email: the code is in the mock,
-#                  `curl -s "$(scripts/dev-app.sh status --name first-launch | sed -n 's/^backend: *//p' | cut -d' ' -f1)/__mock/magic-link?email=EMAIL"`.
-#                  Setup's "Make Dew my default" changes the Mac's real default browser to this build.
-#                  Add `-- --intro-reduce-motion` for Reduce Motion's fade.
+#                  when they ask to see it. Sign up with any email: the start output prints the `curl` that reads the
+#                  code from the mock. Setup's "Make Dew my default" makes this build the Mac's real default browser,
+#                  and --reset doesn't undo it (LaunchServices keeps it): the next run's default page then isn't a
+#                  new user's, and links from other apps open this dev id's copy. The start warns when it's so; put
+#                  it back in System Settings › Desktop & Dock › Default web browser. Setup's import reads this Mac's
+#                  real browsers (it may ask for a browser's Safe Storage password) and copies what it brings into
+#                  the instance's profile: pick Start fresh to keep real data out; `stop --name first-launch --purge`
+#                  deletes the profile. Add `-- --intro-reduce-motion` for Reduce Motion's fade.
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 #   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
@@ -272,6 +276,14 @@ nohup zsh -c "missing=0; while kill -0 $mock 2>/dev/null && (( missing < 5 )); d
 print "started $(label "$INSTANCE") (pid $pid)"
 print "profile:  $PROFILE"
 print "backend:  $URL/mock-api (mock)"
+(( signed_out )) && print -r -- "code:     curl -s \"$URL/mock-api/__mock/magic-link?email=EMAIL\" (after asking to sign in with EMAIL)"
+if (( first )) && [[ -n "$bundle_id" ]]; then
+  # The Mac's default browser (LaunchServices' http handler) is this build's id already: an earlier run's setup made it so.
+  handlers="$(plutil -convert json -o - "$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist" 2>/dev/null)"
+  if [[ -n "$handlers" ]] && node -e 'const h=(JSON.parse(require("fs").readFileSync(0,"utf8")).LSHandlers||[]).find(x=>x.LSHandlerURLScheme==="http"); process.exit(h&&String(h.LSHandlerRoleAll||"").toLowerCase()===process.argv[1].toLowerCase()?0:1)' "$bundle_id" <<< "$handlers"; then
+    print -u2 "note: this build ($bundle_id) is the Mac's default browser (an earlier run's setup): its default page won't look like a new user's. Put it back in System Settings › Desktop & Dock › Default web browser."
+  fi
+fi
 account="$DEMO_EMAIL (Pro)"
 (( signed_out )) && account="signed out"
 (( real )) && account="signed out, on a snapshot of this Mac's real Dew profile"
