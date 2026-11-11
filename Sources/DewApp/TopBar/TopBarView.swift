@@ -229,7 +229,7 @@ struct TopBarLeftSegment: View {
         Image(systemName: "sidebar.left")
       }
       .buttonStyle(TopBarButtonStyle())
-      .topBarToolTip([TopBarToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
+      .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
       .accessibilityIdentifier("topbar.sidebarToggle")
       .e2eFrame("topbar.sidebarToggle")
       // Left out when hidden: it would still take the spacing before it.
@@ -239,7 +239,7 @@ struct TopBarLeftSegment: View {
           Image(systemName: "magnifyingglass")
         }
         .buttonStyle(TopBarButtonStyle())
-        .topBarToolTip([TopBarToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
+        .dewToolTip([DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
         .accessibilityIdentifier("topbar.lazySearch")
         .e2eFrame("topbar.lazySearch")
       }
@@ -300,7 +300,7 @@ struct TopBarRightButtons: View {
           Image(systemName: app.focus.focusMode ? "target" : "circle.circle")
         }
         .buttonStyle(TopBarButtonStyle())
-        .topBarToolTip([TopBarToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))])
+        .dewToolTip([DewToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))])
         .accessibilityIdentifier("topbar.focusMode")
         // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
         let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
@@ -314,7 +314,7 @@ struct TopBarRightButtons: View {
               .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
           }
           .buttonStyle(TopBarButtonStyle())
-          .topBarToolTip([TopBarToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), TopBarToolTip("Reword page/selection")])
+          .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
           .accessibilityIdentifier("topbar.dewAgent")
           .e2eFrame("topbar.dewAgent")
         }
@@ -330,7 +330,7 @@ struct TopBarRightButtons: View {
         }
         .buttonStyle(TopBarButtonStyle())
         .disabled(app.currentWorkspace == nil)
-        .topBarToolTip([TopBarToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: app.keycaps(.toggleRightPanel))])
+        .dewToolTip([DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: app.keycaps(.toggleRightPanel))])
         .accessibilityIdentifier("topbar.splitScreen")
         .e2eFrame("topbar.splitScreen")
       }
@@ -378,8 +378,8 @@ struct BackForwardButtons: View {
           Image(systemName: "chevron.left")
             .modifier(TopBarGlyph(hovering: hoverBack, pressed: pressBack))
             .overlay(surface(forward: false))
-            .topBarToolTip([TopBarToolTip(side ? "Go back in side" : "Go back", shortcut: side ? app.keycaps(.goBackInSideView) : app.keycaps(.goBack))],
-                           reversed: side, externalHover: hoverBack)
+            .dewToolTip([DewToolTip(side ? "Go back in side" : "Go back", shortcut: side ? app.keycaps(.goBackInSideView) : app.keycaps(.goBack))],
+                        externalHover: hoverBack)
             .transition(.scale.combined(with: .opacity))
             .accessibilityIdentifier(identifier("back"))
             .e2eFrame(identifier("back"))
@@ -389,8 +389,8 @@ struct BackForwardButtons: View {
             .rotationEffect(.degrees(180))
             .modifier(TopBarGlyph(hovering: hoverForward, pressed: pressForward))
             .overlay(surface(forward: true))
-            .topBarToolTip([TopBarToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? app.keycaps(.goForwardInSideView) : app.keycaps(.goForward))],
-                           reversed: side, externalHover: hoverForward)
+            .dewToolTip([DewToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? app.keycaps(.goForwardInSideView) : app.keycaps(.goForward))],
+                        externalHover: hoverForward)
             .transition(.scale.combined(with: .opacity))
             .accessibilityIdentifier(identifier("forward"))
             .e2eFrame(identifier("forward"))
@@ -581,7 +581,7 @@ struct TitleBarPill: View {
             .foregroundColor(ink?.accent(side ? palette.accentAlt : palette.accent) ?? (side ? palette.accentAlt : palette.accent))
             .font(.system(size: 15, weight: .semibold))
             .frame(width: iconWidth, height: 30)
-            .topBarToolTip([TopBarToolTip(showsTyping ? "Currently typing" : "Currently focused")])
+            .dewToolTip([DewToolTip(showsTyping ? "Currently typing" : "Currently focused")])
         }
         if showsIncognitoTag {
           IncognitoTag()
@@ -599,9 +599,9 @@ struct TitleBarPill: View {
     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { pillMinX = $0; publishTitleGap() }
     .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
     .onHover { hoveringButtons = $0 }
-    .topBarToolTip([TopBarToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
-                                  shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
-                   reversed: side, showWhen: hoveringTitle != nil)
+    .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
+                            shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
+                showWhen: hoveringTitle != nil)
     .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
     .contextMenu {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
@@ -681,25 +681,25 @@ struct TitleBarPill: View {
   }
 
   private func iconButton(_ button: TitleButton) -> some View {
-    let info: (icon: String, tip: TopBarToolTip, action: () -> Void) = {
+    let info: (icon: String, tip: DewToolTip, action: () -> Void) = {
       switch button {
       case .reload:
         // Reload once the page's main content is in, as its pill is full; `isLoading` is unchanged.
         let loading = tab.liveState.displaysLoading
         return (loading ? "xmark" : "arrow.clockwise",
-                TopBarToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage)),
+                DewToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage)),
                 { loading ? app.runtime.stop(tab) : app.runtime.reload(tab) })
       case .pip:
         return (tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter",
-                TopBarToolTip("Toggle Picture-in-Picture", shortcut: side ? app.keycaps(.togglePipInSidePage) : app.keycaps(.togglePipInMainPage)),
+                DewToolTip("Toggle Picture-in-Picture", shortcut: side ? app.keycaps(.togglePipInSidePage) : app.keycaps(.togglePipInMainPage)),
                 { app.runtime.browser(for: tab)?.togglePictureInPicture() })
       case .passwords:
-        return ("key.fill", TopBarToolTip(app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords"),
+        return ("key.fill", DewToolTip(app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords"),
                 { app.passwords?.keyButtonAction(tabID: tab.id) })
       case .translator:
-        return ("character.bubble.fill", TopBarToolTip("Translate"), { app.layout.showingTranslatorPopover = true })
+        return ("character.bubble.fill", DewToolTip("Translate"), { app.layout.showingTranslatorPopover = true })
       case .copyLink:
-        return ("link", TopBarToolTip(side ? "Copy side page link" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage)),
+        return ("link", DewToolTip(side ? "Copy side page link" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage)),
                 { copyLink() })
       }
     }()
@@ -708,7 +708,7 @@ struct TitleBarPill: View {
                               action: info.action)
       .frame(width: iconWidth, height: 30)
       .e2eFrame("\(miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar").button.\(info.icon)")
-      .topBarToolTip([info.tip], reversed: side)
+      .dewToolTip([info.tip])
       .transition(.opacity)
   }
 
@@ -871,7 +871,7 @@ struct DownloadsGlyph: View {
       }
     }
     .buttonStyle(TopBarButtonStyle())
-    .topBarToolTip([TopBarToolTip(showingDownloads ? "Hide downloads" : "Show downloads")])
+    .dewToolTip([DewToolTip(showingDownloads ? "Hide downloads" : "Show downloads")])
     .accessibilityIdentifier("topbar.downloads")
   }
 }

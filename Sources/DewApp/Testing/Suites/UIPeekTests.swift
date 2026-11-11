@@ -283,7 +283,7 @@ extension UISuites {
                  "Peek \(Int(peekExcess)) ms, page \(Int(pageExcess)) ms")
       ctx.expect(median(closes) <= 50, "closing it drops three frames at most", "\(closes.map { Int($0) })")
 
-      // Its buttons' tooltips: above the button (on its left with no room above on the screen), 0.3 s after the pointer
+      // Its buttons' tooltips: on the button's left (above would cover the button over it), 0.3 s after the pointer
       // rests on it.
       await E2EInput.click(at: point, in: w)
       try await ctx.waitUntil("Peek shows for the tooltip", timeout: 6) { peek() != nil }
@@ -292,16 +292,22 @@ extension UISuites {
       let keep = try ctx.unwrap(E2EViewFrames.frame("peek.keep", in: w), "keep button")
       let hovered = CACurrentMediaTime()
       await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: w)
-      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is TopBarToolTipWindow } }
+      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is DewToolTipWindow } }
       try await ctx.waitUntil("the keep button's tooltip shows", timeout: 3) { tip() != nil }
       let delay = (CACurrentMediaTime() - hovered) * 1000
       ctx.metric("peek.tooltip_ms", delay)
       ctx.log("tooltip after \(Int(delay)) ms")
       ctx.expect(delay < 700, "the tooltip shows on time (0.3 s, not later)", "\(Int(delay)) ms")
-      let tipFrame = try ctx.unwrap(tip(), "tooltip").frame
+      let bubble = try ctx.unwrap((tip() as? DewToolTipWindow)?.layout?.bubble, "tooltip")
       let keepOnScreen = w.convertToScreen(keep)
-      ctx.expect(tipFrame.minY >= keepOnScreen.maxY - 2 || tipFrame.maxX <= keepOnScreen.minX + 2,
-                 "above the button, or on its left (no room above)", "tip \(tipFrame) button \(keepOnScreen)")
+      ctx.expect(bubble.maxX <= keepOnScreen.minX - DewToolTipMetrics.gap + 1 && abs(bubble.midY - keepOnScreen.midY) < 1,
+                 "on the button's left, level with it", "bubble \(bubble) button \(keepOnScreen)")
+      // Faded in: the bubble beside Peek's buttons.
+      await ctx.sleep(0.25)
+      if let frame = tip()?.frame, let image = E2ECapture.screenImage(in: keepOnScreen.union(frame).insetBy(dx: -70, dy: -70)),
+         let png = E2ECapture.pngData(image) {
+        ctx.attach(png, name: "tooltip-peek-keep.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
     }
   }
 }

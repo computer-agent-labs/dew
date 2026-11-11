@@ -169,7 +169,7 @@ private struct DownloadRow: View {
               .foregroundStyle(.secondary)
               .lineLimit(1)
               .truncationMode(.middle)
-              .help("Renamed by Dew Agent from \(tidied.original.lastPathComponent)")
+              .dewToolTip("Renamed by Dew Agent from \(tidied.original.lastPathComponent)")
               .accessibilityIdentifier("sideView.downloads.originalName")
           } else {
             Text(RelativeTimeCopy.string(for: entry.startedAt))
@@ -186,7 +186,7 @@ private struct DownloadRow: View {
               .buttonStyle(.plain)
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(Color.secondary)
-              .help("Give the file its first name back")
+              .dewToolTip("Give the file its first name back")
               .accessibilityIdentifier("sideView.downloads.undoRename")
           }
           Button(isPDF ? "Open" : "Show", action: openOrShow)
@@ -204,7 +204,7 @@ private struct DownloadRow: View {
             Image(systemName: "multiply.circle.fill")
           }
           .buttonStyle(.plain)
-          .help(entry.danger != .none ? "Delete" : "Cancel download")
+          .dewToolTip(entry.danger != .none ? "Delete" : "Cancel download")
           .accessibilityLabel(entry.danger != .none ? "Delete" : "Cancel download")
           .foregroundStyle(.secondary)
           .opacity(hovering || entry.danger != .none ? 1 : 0)

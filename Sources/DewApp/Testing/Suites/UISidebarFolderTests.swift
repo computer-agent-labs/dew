@@ -577,14 +577,51 @@ extension UISuites {
       try await hoverAway()
       try await hoverFolder()
       try await ctx.waitUntil("the peek once more", timeout: 3) { app.sidebar.peekItemID == folder.id }
+      // The peek comes out where the row's tooltips would go. Resting on the closed folder's ✓, the peek steps aside
+      // and the ✓ shows its tooltip, the ✓ still under the pointer.
+      @MainActor func tooltip() -> DewToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      }
+      let doneID = "folderRow.done.\(folder.id.uuidString)", doneTip = "Mark the folder's pages as done"
+      var done = try ctx.unwrap(E2EViewFrames.visibleFrame(doneID, in: w), "the closed folder's ✓")
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("resting on the row's ✓ closes its peek", timeout: 2) { app.sidebar.peekItemID == nil && peekWindow() == nil }
+      try await ctx.waitUntil("a closed folder's ✓ shows its tooltip", timeout: 2) { tooltip()?.rows.first?.title == doneTip }
+      ctx.expect(E2EViewFrames.visibleFrame(doneID, in: w) != nil, "the ✓ stays under the pointer")
+      if let tip = tooltip(), let image = E2ECapture.screenImage(in: w.convertToScreen(done).union(tip.frame).insetBy(dx: -24, dy: -24)),
+         let png = E2ECapture.pngData(image) {
+        ctx.attach(png, name: "tooltip-closed-folder-done.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+      // Straight onto the ✓ from elsewhere, no peek open: its tooltip, and no peek while the pointer rests there.
       try await hoverAway()
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("the ✓'s tooltip, coming straight onto it", timeout: 2) { tooltip()?.rows.first?.title == doneTip }
+      await ctx.sleep(0.7)
+      ctx.expect(app.sidebar.peekItemID == nil && peekWindow() == nil, "no peek while the pointer rests on the ✓")
+      // Off the ✓ onto the row's name, the peek comes; onto the ✓ it steps aside, and back on the name it is back,
+      // the pointer never leaving the row.
+      try await hoverFolder()
+      try await ctx.waitUntil("the peek, off the ✓ onto the row's name", timeout: 3) { app.sidebar.peekItemID == folder.id }
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("the ✓ closes the peek again", timeout: 2) { app.sidebar.peekItemID == nil }
+      try await hoverFolder()
+      try await ctx.waitUntil("the peek, from the ✓ back onto the name", timeout: 3) { app.sidebar.peekItemID == folder.id }
+      // Straight to a top bar button, the peek still closing: its tooltip shows once the peek has gone.
+      let search = try await ctx.visibleControl("topbar.lazySearch", in: w, "Lazy Search button")
+      await E2EInput.hover(to: NSPoint(x: search.midX, y: search.midY), in: w)
       try await ctx.waitUntil("leaving closes it", timeout: 2) { app.sidebar.peekItemID == nil }
+      try await ctx.waitUntil("the button's tooltip shows after the peek", timeout: 2) { tooltip()?.rows.first?.title == "Lazy Search" }
 
-      // 5. An open folder never peeks.
+      // 5. An open folder never peeks, and its ✓ has its tooltip.
       folder.isCollapsed = false
       try await hoverFolder()
       await ctx.sleep(0.9)
       ctx.expect(app.sidebar.peekItemID == nil && peekWindow() == nil, "no peek on an open folder")
+      done = try ctx.unwrap(E2EViewFrames.visibleFrame(doneID, in: w), "the open folder's ✓")
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("an open folder's ✓ shows its tooltip", timeout: 3) {
+        tooltip()?.rows.first?.title == doneTip
+      }
     }
 
     // Folder actions: Copy All Links, Paste Link into Folder; Lazy Search opens a folder.

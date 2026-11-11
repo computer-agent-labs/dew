@@ -25,6 +25,7 @@ struct WorkspaceActionsRow: View {
     .padding(.leading, Metrics.tabContentInset - 7)
     .padding(.trailing, Metrics.tabContentInset - 10)
     .frame(height: Self.height)
+    .dewToolTipLane()
     .e2eFrame("sidebar.workspaceActions")
   }
 }
@@ -161,7 +162,7 @@ struct TidyBroomButton: View {
       .disabled(!enabled)
       .allowsHitTesting(!busy)
       .opacity(enabled ? 1 : 0.45)
-      .topBarToolTip(underRow ? [] : [TopBarToolTip(busy ? "Tidying…" : "Tidy: put related pages together")], placement: .trailing)
+      .dewToolTip(underRow ? [] : [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")], side: .trailing)
       .onHover { hovering = $0 && enabled && !app.sidebar.isDragging && !underRow }
       .onChange(of: underRow) { _, covered in if covered { hovering = false } }
       // Pressed, it takes no more pointer events while Tidy runs: the exit may never come.
@@ -226,7 +227,7 @@ struct ClearWorkspaceButton: View {
     .buttonStyle(.plain)
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.45)
-    .topBarToolTip(underRow ? [] : [TopBarToolTip("Close the unlocked pages in this workspace")], placement: .trailing)
+    .dewToolTip(underRow ? [] : [DewToolTip("Close the unlocked pages in this workspace")], side: .trailing)
     .onHover { inside in setHovering(inside && enabled && !app.sidebar.isDragging && !underRow) }
     .onChange(of: underRow) { _, covered in if covered { setHovering(false) } }
     .animationWrapper(.easeInOut(duration: 0.15), value: hovering)

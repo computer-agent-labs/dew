@@ -581,7 +581,7 @@ struct PeekModalContainer: View {
     }
     .buttonStyle(PeekButtonStyle())
     .dewPointerStyle(.link)
-    .topBarToolTip([TopBarToolTip(title, shortcut: keys)], placement: .aboveElseLeading, overModals: true)
+    .dewToolTip([DewToolTip(title, shortcut: keys)], side: .leading)
     .accessibilityLabel(title)
     .accessibilityIdentifier(id)
     .e2eFrame(id)
@@ -666,6 +666,9 @@ struct PeekButtonColumn<Content: View>: NSViewRepresentable {
         .environment(\.colorScheme, environment.colorScheme)
         .environment(\.animationPolicy, environment.animationPolicy)
         .environment(\.sidebarShown, environment.sidebarShown)
+        .dewToolTipsHidden(!environment.sidebarShown)
+        // A modal's own controls: shown while it is up.
+        .dewToolTipLayer(.modal)
         .ignoresSafeArea())
   }
 }

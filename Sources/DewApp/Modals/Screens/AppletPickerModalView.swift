@@ -277,7 +277,7 @@ private struct AppletChoiceTile: View {
       if choice.isPinned { AppletPinnedCheck(color: theme.accent).padding(7) }
     }
     .contentShape(shape)
-    .help(choice.isPinned ? "\(choice.name) is already an applet" : choice.url.host() ?? choice.name)
+    .dewToolTip(choice.isPinned ? "\(choice.name) is already an applet" : choice.url.host() ?? choice.name)
   }
 }
 

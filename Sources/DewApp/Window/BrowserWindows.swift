@@ -79,6 +79,7 @@ final class BrowserWindows {
     guard !entries.contains(where: { $0.app === app }) else { return }
     entries.append(Entry(app: app, controller: nil))
     lastClosed = nil
+    ToolTipGate.watch(app)
     if active == nil || active?.isClosed == true { activate(app) } else { updateOtherWindowsWorkspaces() }
     // Only the active window saves its layout (`LayoutState.persists`): one opening behind it (a small one hiding its
     // sidebar) doesn't change what the next launch's first window gets.

@@ -1,34 +1,45 @@
 import AppKit
 import DewCore
 
-/// Found (2026-10-29): macOS 27 draws popovers with near-pill corners and a soft tip made for a flat edge, so the
-/// 35 pt tooltips beside a control wobbled where the tip met the round end, and a tooltip pushed along by the screen's
-/// edge got its tip on the corner as a blob. Tooltips now draw their own bubble (`TopBarToolTipWindow`): the update
-/// card's corners, a soft tip on the flat part of the edge facing the control (beside a control too), and at the
-/// screen's edge the corner itself is the tip.
+/// Dew's tooltips, in the page rows' embossed glass: a bubble of their own (`DewToolTipWindow`) with no pointer, a
+/// little off the control on the side its call site names, centred on it, slid to stay on the screen, and out past the
+/// whole row for a control in a row. Before (2026-10-29): a bubble with a soft tip, its corner as the tip at
+/// the screen's edge.
 extension UISuites {
   func addToolTipTests(_ s: E2ESuite) {
     // Hover only: runs in background mode too (`E2EVirtualPointer`), without the screen captures (the screen is the user's
     // desktop there).
-    s.test("tooltips: own bubble below, above and beside; the tip on the flat edge, the corner as the tip at the screen's edge",
+    s.test("tooltips: own bubble with no tip, below, above and beside its control; on screen at the screen's edge; past the row for a row's button",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      let t = try await ctx.workspace(d, "Tips", tree: [("a", [])])
+      let t = try await ctx.workspace(d, "Tips", tree: [("a", []), ("b", [])])
       try await ctx.clickRow(d, w, t["a"])
       try await ctx.env.ensureForeground(w)
+      let restored = w.frame
+      ctx.onCleanup { w.setFrame(restored, display: true) }
+      await UISuites.keepOffScreenEdges(w, ctx)
       let startFrame = w.frame
-      ctx.onCleanup { w.setFrame(startFrame, display: true) }
+      let gap = DewToolTipMetrics.gap
 
-      @MainActor func shown() -> TopBarToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? TopBarToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> DewToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
-      /// Hovers `control` (window points), waits for its tooltip and saves the screen around both.
-      @MainActor func hover(_ label: String, _ control: NSRect) async throws -> (TopBarToolTipLayout, NSRect) {
-        // Away first, over the page (no tooltips there).
+      /// Moves the pointer off every control, over the page (no tooltips there).
+      @MainActor func away(_ label: String) async throws {
         await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
         try await ctx.waitUntil("\(label): no tooltip before", timeout: 3) { shown() == nil }
-        await E2EInput.hover(to: NSPoint(x: control.midX, y: control.midY), in: w)
-        try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { shown()?.layout != nil }
+        // Past the half second in which the next tooltip shows at once.
+        await ctx.sleep(0.6)
+      }
+      /// Waits for the tooltip of `control` (window points) under the pointer and saves the screen around both.
+      @MainActor func tooltip(_ label: String, _ control: NSRect) async throws -> (DewToolTipLayout, NSRect) {
+        do {
+          try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { shown()?.layout != nil }
+        } catch {
+          // A tooltip shows only while Dew is the active app: say whether it was.
+          ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+          throw error
+        }
         await ctx.sleep(0.2)
         let tip = try ctx.unwrap(shown(), "\(label) tooltip")
         let layout = try ctx.unwrap(tip.layout, "\(label) layout")
@@ -37,48 +48,105 @@ extension UISuites {
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         ctx.expect(tip.effectiveAppearance.isDark == (app.palette.resolvedColorScheme == .dark),
                    "\(label): the text follows the frame's scheme", "\(tip.effectiveAppearance.name.rawValue), frame \(app.palette.resolvedColorScheme)")
+        // The emboss's shadow is the bubble's own: the window casts none, and leaves room for it all around.
+        ctx.expect(!tip.hasShadow, "\(label): the window casts no shadow")
+        ctx.expect(tip.frame == layout.window && layout.window == layout.bubble.insetBy(dx: -DewToolTipMetrics.pad, dy: -DewToolTipMetrics.pad),
+                   "\(label): the window is the bubble and the room for its shadow", "\(tip.frame) \(layout)")
         let onScreen = w.convertToScreen(control)
-        ctx.log("\(label): control \(onScreen), bubble \(tip.frame), side \(layout.side), tip \(layout.tip)")
+        ctx.expect(!layout.bubble.intersects(onScreen), "\(label): the bubble is off its control", "\(layout.bubble) control \(onScreen)")
+        ctx.log("\(label): control \(onScreen), bubble \(layout.bubble), side \(layout.side)")
         if let image = E2ECapture.screenImage(in: onScreen.union(tip.frame).insetBy(dx: -24, dy: -24)), let png = E2ECapture.pngData(image) {
           ctx.attach(png, name: "tooltip-\(E2EContext.slug(label)).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
         }
         return (layout, onScreen)
       }
-
-      // Below a top bar button: a soft tip under the button's middle.
-      let split = try await ctx.visibleControl("topbar.splitScreen", in: w, "split screen button")
-      var (layout, control) = try await hover("top bar", split)
-      ctx.expect(layout.side == .top && layout.frame.maxY <= control.minY + 1, "the top bar's tooltip is below its button", "\(layout)")
-      if case .centered(let c) = layout.tip {
-        ctx.expect(abs(layout.frame.minX + TopBarToolTipMetrics.outline + c - control.midX) < 1, "its tip points at the button's middle", "\(layout)")
-      } else {
-        ctx.expect(false, "the top bar's tooltip has a soft tip", "\(layout.tip)")
+      /// Hovers `control` afresh and returns its tooltip.
+      @MainActor func hover(_ label: String, _ control: NSRect) async throws -> (DewToolTipLayout, NSRect) {
+        try await away(label)
+        await E2EInput.hover(to: NSPoint(x: control.midX, y: control.midY), in: w)
+        return try await tooltip(label, control)
       }
 
-      // The same button against the screen's right edge: the bubble stops at the edge and its corner is the tip.
-      let screen = try ctx.unwrap(w.screen ?? NSScreen.main, "screen").visibleFrame
+      // Below a top bar button, centred under it.
+      let split = try await ctx.visibleControl("topbar.splitScreen", in: w, "split screen button")
+      var (layout, control) = try await hover("top bar", split)
+      ctx.expect(layout.side == .below && abs(control.minY - layout.bubble.maxY - gap) < 1, "the top bar's tooltip is just below its button",
+                 "\(layout)")
+      // Centred under it, or slid left where the window is by the screen's right edge.
+      let visible = try ctx.unwrap(w.screen ?? NSScreen.main, "screen").visibleFrame
+      ctx.expect(abs(layout.bubble.midX - control.midX) < 1 || abs(layout.bubble.maxX - (visible.maxX - DewToolTipMetrics.screenMargin)) < 1,
+                 "centred under the button", "\(layout) screen \(visible)")
+
+      // Along a row of buttons the next tooltip shows at once (as macOS's do), with no wait in between.
+      let search = try await ctx.visibleControl("topbar.lazySearch", in: w, "Lazy Search button")
+      let moved = CACurrentMediaTime()
+      await E2EInput.hover(to: NSPoint(x: search.midX, y: search.midY), in: w)
+      try await ctx.waitUntil("the next button's tooltip shows", timeout: 3) { shown()?.rows.first?.title == "Lazy Search" }
+      let swap = (CACurrentMediaTime() - moved) * 1000
+      ctx.log("next tooltip after \(Int(swap)) ms")
+      ctx.expect(swap < 250, "the next button's tooltip shows at once", "\(Int(swap)) ms")
+      ctx.expect(w.childWindows?.filter { $0 is DewToolTipWindow && $0.isVisible }.count == 1, "one tooltip at a time")
+
+      // With the pointer resting on the button it goes by itself after a few seconds, and stays away until the pointer
+      // has left and come back.
+      try await ctx.waitUntil("the tooltip goes by itself under a resting pointer", timeout: DewToolTipTiming.lifetime(for: .hint) + 2) {
+        shown() == nil
+      }
+      let stayed = (CACurrentMediaTime() - moved) * 1000
+      ctx.expect(stayed > 4000, "after a few seconds, not sooner", "\(Int(stayed)) ms")
+      await ctx.sleep(0.8)
+      ctx.expect(shown() == nil, "it stays away while the pointer rests on the button")
+
+      // The same button against the screen's right edge: still below it, slid left to stay on the screen.
+      let screen = visible
+      try await away("before the screen's edge")
       w.setFrameOrigin(NSPoint(x: w.frame.minX + (screen.maxX - 14) - control.midX, y: w.frame.minY))
       await ctx.sleep(0.3)
       let pushed = try await ctx.visibleControl("topbar.splitScreen", in: w, "split screen button at the screen's edge")
       (layout, control) = try await hover("top bar at the screen's edge", pushed)
-      ctx.expect(layout.tip == .corner(atEnd: true), "at the screen's edge the bubble's corner is its tip", "\(layout.tip)")
-      ctx.expect(layout.frame.maxX <= screen.maxX, "the bubble stays on screen", "\(layout.frame) screen \(screen)")
+      ctx.expect(layout.side == .below && abs(control.minY - layout.bubble.maxY - gap) < 1, "at the screen's edge the tooltip is still below",
+                 "\(layout)")
+      ctx.expect(abs(layout.bubble.maxX - (screen.maxX - DewToolTipMetrics.screenMargin)) < 1, "the bubble stops at the screen's edge",
+                 "\(layout.bubble) screen \(screen)")
+      // The window moves its button away from under the pointer, with no hover change: the tooltip goes. (Well away:
+      // back to where the window started can be a few points, the button still under the pointer.)
+      w.setFrameOrigin(NSPoint(x: w.frame.minX, y: w.frame.minY - 120))
+      try await ctx.waitUntil("the tooltip goes when its button moves away with the window", timeout: 2) { shown() == nil }
+      w.setFrame(startFrame, display: true)
+      await ctx.sleep(0.3)
+      // The same while it still waits: it never shows beside a button the pointer is no longer on.
+      try await away("before a move while it waits")
+      let waiting = try await ctx.visibleControl("topbar.splitScreen", in: w, "split screen button, back")
+      await E2EInput.hover(to: NSPoint(x: waiting.midX, y: waiting.midY), in: w)
+      w.setFrameOrigin(NSPoint(x: w.frame.minX, y: w.frame.minY - 120))
+      await ctx.sleep(0.8)
+      ctx.expect(shown() == nil, "no tooltip beside a button that moved away while its tooltip waited")
       w.setFrame(startFrame, display: true)
       await ctx.sleep(0.3)
 
-      // Beside a workspace tile: on the tile's right, its tip at the tile's middle
-      // (tooltips beside a control get a tip too; a 35 pt side just fits one).
+      // Beside a workspace tile: on the tile's right, level with it.
       let tile = try await ctx.visibleWorkspaceTile(d, w, try ctx.unwrap(d.e2eCurrentWorkspaceID(), "workspace"))
       (layout, control) = try await hover("workspace tile", tile)
-      // The anchor's 5 pt, as for every tooltip.
-      let gap = layout.frame.minX + TopBarToolTipMetrics.outline - control.maxX
-      ctx.expect(layout.side == .leading && gap >= 0 && gap <= 9, "the tile's tooltip is right by its right side", "gap \(gap), \(layout)")
-      if case .centered(let c) = layout.tip {
-        ctx.expect(abs(layout.frame.maxY - TopBarToolTipMetrics.outline - c - control.midY) < 1, "its tip points at the tile's middle", "\(layout)")
-      } else {
-        ctx.expect(false, "the tile's tooltip has a soft tip", "\(layout.tip)")
+      ctx.expect(layout.side == .trailing && abs(layout.bubble.minX - control.maxX - gap) < 4, "the tile's tooltip is right by its right side",
+                 "\(layout)")
+      ctx.expect(abs(layout.bubble.midY - control.midY) < 1, "level with the tile", "\(layout)")
+      // The window moves a little, the tile still under the pointer (a mini-window settling as it opens): the bubble
+      // stays by its tile.
+      let rested = layout.bubble
+      w.setFrameOrigin(NSPoint(x: startFrame.minX + 3, y: startFrame.minY - 3))
+      try await ctx.waitUntil("the bubble follows its tile as the window moves", timeout: 2) {
+        guard let bubble = shown()?.layout?.bubble else { return false }
+        return abs(bubble.minX - rested.minX - 3) < 1 && abs(bubble.minY - rested.minY + 3) < 1
       }
-      // Dragging the tile, pointer still over it: no hover change comes, and the tip rode along beside the ghost.
+      w.setFrame(startFrame, display: true)
+      try await ctx.waitUntil("and back", timeout: 2) { shown()?.layout?.bubble == rested }
+      // A click takes it away (the person is acting, not asking), until the pointer leaves the tile and comes back.
+      await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
+      try await ctx.waitUntil("the tooltip goes with the click", timeout: 2) { shown() == nil }
+      await ctx.sleep(0.8)
+      ctx.expect(shown() == nil, "it stays away while the pointer rests on the tile")
+      (layout, control) = try await hover("workspace tile again", tile)
+      // Dragging the tile, pointer still over it: no hover change comes, and the tooltip rode along beside the ghost.
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       var duringDrag: (dragging: Bool, tip: Bool)?
       await E2EInput.drag(from: NSPoint(x: tile.midX, y: tile.midY), to: NSPoint(x: tile.midX, y: tile.midY - 14), in: w,
@@ -90,6 +158,21 @@ extension UISuites {
       ctx.expect(duringDrag?.dragging == true, "the tile is being dragged", "\(String(describing: duringDrag))")
       ctx.expect(duringDrag?.tip == false, "no tooltip while a tile is dragged", "\(String(describing: duringDrag))")
       await ctx.sleep(0.3)
+
+      // A page row's lock: out past the whole row, level with the lock, so it never covers the row's ✓.
+      let rowID = try ctx.unwrap(t["b"], "row")
+      let row = try ctx.unwrap(await ctx.rowFrame(d, rowID), "page row")
+      try await away("page row")
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the hovered row shows its lock", timeout: 3) { E2EViewFrames.visibleFrame("tabRow.lock.\(rowID)", in: w) != nil }
+      await ctx.sleep(0.3)
+      let lock = try ctx.unwrap(E2EViewFrames.visibleFrame("tabRow.lock.\(rowID)", in: w), "the row's lock")
+      await E2EInput.hover(to: NSPoint(x: lock.midX, y: lock.midY), in: w)
+      (layout, control) = try await tooltip("page row lock", lock)
+      let rowOnScreen = w.convertToScreen(row)
+      ctx.expect(layout.side == .trailing && layout.bubble.minX >= rowOnScreen.maxX + gap - 1, "the lock's tooltip is out past its row",
+                 "\(layout.bubble) row \(rowOnScreen)")
+      ctx.expect(abs(layout.bubble.midY - control.midY) < 1, "level with the lock", "\(layout)")
 
       // Above the update card's Restart now, at the sidebar's bottom.
       // The crash note would take the card's place.
@@ -105,7 +188,140 @@ extension UISuites {
       await ctx.sleep(0.3)
       let restart = try await ctx.visibleControl("sidebar.updateReady.restart", in: w, "Restart now")
       (layout, control) = try await hover("update card", restart)
-      ctx.expect(layout.side == .bottom && layout.frame.minY >= control.maxY - 1, "the card's tooltip is above its button", "\(layout)")
+      let card = w.convertToScreen(try ctx.unwrap(E2EViewFrames.visibleFrame("sidebar.updateReady", in: w), "the update card"))
+      ctx.expect(layout.side == .above && abs(layout.bubble.minY - card.maxY - gap) < 1, "the card's tooltip is just above the card",
+                 "\(layout) card \(card)")
+      ctx.expect(abs(layout.bubble.midX - control.midX) < 1 || layout.bubble.minX <= visible.minX + DewToolTipMetrics.screenMargin + 1,
+                 "centred over the button", "\(layout)")
+
+    }
+
+    // A page's title in its row (it was macOS's tooltip on every row): the whole title, only while the row cuts it off.
+    s.test("tooltips: a page's whole title shows beside its row only while the row cuts it off",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let long = "A page whose title goes on and on, well past the width of the sidebar's row, so the row cuts it off"
+      let t = try await ctx.workspace(d, "Titles", tree: [("short", []), ("long", []), ("other", [])],
+                                      urls: [try ctx.fixture("/theme", ["title": "Short title"]), try ctx.fixture("/theme", ["title": long]),
+                                             try ctx.fixture("/theme", ["title": "Other"])])
+      let short = try ctx.unwrap(t["short"], "short row"), cut = try ctx.unwrap(t["long"], "long row")
+      // Loaded, so each has its title; then on a third page: the active row has its rename nudge instead.
+      for (id, title) in [(short, "Short title"), (cut, long)] {
+        try await ctx.clickRow(d, w, id)
+        try await ctx.waitUntil("the page has its title", timeout: 10) { ctx.tab(d, id)?.title == title }
+      }
+      try await ctx.clickRow(d, w, t["other"])
+      try await ctx.env.ensureForeground(w)
+
+      @MainActor func shown() -> DewToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      }
+      /// Rests the pointer on a row's title.
+      @MainActor func rest(on id: String) async throws -> NSRect {
+        await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+        try await ctx.waitUntil("no tooltip before", timeout: 3) { shown() == nil }
+        let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row")
+        await E2EInput.hover(to: NSPoint(x: row.minX + min(70, row.width / 3), y: row.midY), in: w)
+        return row
+      }
+
+      // Cut off: its whole title, after the longer wait of a text (0.8 s), out past the row.
+      var row = try await rest(on: cut)
+      await ctx.sleep(0.5)
+      ctx.expect(shown() == nil, "a cut-off title waits longer than a button's hint")
+      try await ctx.waitUntil("the cut-off title's tooltip shows", timeout: 3) { shown()?.layout != nil }
+      let tip = try ctx.unwrap(shown(), "tooltip")
+      ctx.expect(tip.rows.first?.title == long, "it is the page's whole title", E2EPrivacy.enabled ? "a title" : tip.rows.first?.title)
+      let bubble = try ctx.unwrap(tip.layout?.bubble, "layout")
+      let onScreen = w.convertToScreen(row)
+      ctx.expect(tip.layout?.side == .trailing && bubble.minX >= onScreen.maxX + DewToolTipMetrics.gap - 1, "out past the row", "\(bubble) row \(onScreen)")
+      ctx.expect(bubble.height > 35, "wrapped: it is wider than a tooltip's text gets", "\(bubble)")
+      if let image = E2ECapture.screenImage(in: onScreen.union(tip.frame).insetBy(dx: -24, dy: -24)), let png = E2ECapture.pngData(image) {
+        ctx.attach(png, name: "tooltip-cut-off-title.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+
+      // Shown whole in its row: no tooltip.
+      row = try await rest(on: short)
+      await ctx.sleep(1.6)
+      ctx.expect(shown() == nil, "a title its row shows whole has no tooltip", shown().map { "\($0.rows.count) row(s)" })
+
+      // On the cut-off title a second time (a text's anchor is made anew on each hover), the window moves the row
+      // from under the pointer while its tooltip waits: no tooltip beside a title the pointer is no longer on.
+      let startFrame = w.frame
+      row = try await rest(on: cut)
+      w.setFrameOrigin(NSPoint(x: w.frame.minX + row.maxX + 40, y: w.frame.minY))
+      await ctx.sleep(1.6)
+      ctx.expect(shown() == nil, "no tooltip beside a cut-off title that moved away while its tooltip waited")
+      w.setFrame(startFrame, display: true)
+    }
+
+    // The bubble's look in each theme, on the glass frame and on a solid one (full screen, before macOS 26), and a long
+    // name wrapped next to its key caps.
+    s.test("tooltips: the bubble follows the theme, on glass and on a solid frame; a long name wraps beside its keys",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previousScheme = app.preferences.colorScheme, previousSolid = app.forcesSolidFrame
+      ctx.onCleanup {
+        app.forcesSolidFrame = previousSolid
+        app.colorScheme = previousScheme
+      }
+      let long = "Tips for a workspace whose name goes on and on, well past the width a tooltip's text gets on one line"
+      let t = try await ctx.workspace(d, long, tree: [("a", [])])
+      try await ctx.clickRow(d, w, t["a"])
+      try await ctx.env.ensureForeground(w)
+      let restored = w.frame
+      ctx.onCleanup { w.setFrame(restored, display: true) }
+      await UISuites.keepOffScreenEdges(w, ctx)
+
+      @MainActor func shown() -> DewToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      }
+      @MainActor func hover(_ label: String, _ control: NSRect) async throws -> DewToolTipWindow {
+        await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+        try await ctx.waitUntil("\(label): no tooltip before", timeout: 3) { shown() == nil }
+        await ctx.sleep(0.6)
+        await E2EInput.hover(to: NSPoint(x: control.midX, y: control.midY), in: w)
+        do {
+          try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { shown()?.layout != nil }
+        } catch {
+          // A tooltip shows only while Dew is the active app: say whether it was.
+          ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+          throw error
+        }
+        await ctx.sleep(0.3)
+        let tip = try ctx.unwrap(shown(), "\(label) tooltip")
+        if let image = E2ECapture.screenImage(in: w.convertToScreen(control).union(tip.frame).insetBy(dx: -40, dy: -40)),
+           let png = E2ECapture.pngData(image) {
+          ctx.attach(png, name: "tooltip-look-\(E2EContext.slug(label)).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+        }
+        return tip
+      }
+
+      for (scheme, name) in [(ColorSchemeSetting.light, "light"), (.dark, "dark")] {
+        for solid in [false, true] {
+          app.forcesSolidFrame = solid
+          app.colorScheme = scheme
+          await ctx.sleep(0.5)
+          let label = "\(name) \(solid ? "solid" : "glass")"
+          let split = try await ctx.visibleControl("topbar.splitScreen", in: w, "split screen button")
+          var tip = try await hover("\(label) top bar", split)
+          ctx.expect(tip.effectiveAppearance.isDark == (scheme == .dark), "\(label): the bubble's text follows the theme",
+                     tip.effectiveAppearance.name.rawValue)
+          ctx.expect(!tip.hasShadow, "\(label): the window casts no shadow")
+          ctx.expect(tip.layout?.bubble.height == 35, "\(label): one row is 35 pt tall", "\(String(describing: tip.layout))")
+
+          // The workspace's long name wraps at the text's widest, its key caps beside it.
+          let tile = try await ctx.visibleWorkspaceTile(d, w, try ctx.unwrap(d.e2eCurrentWorkspaceID(), "workspace"))
+          tip = try await hover("\(label) long name", tile)
+          let bubble = try ctx.unwrap(tip.layout?.bubble, "\(label) long name layout")
+          ctx.expect(bubble.height > 50 && bubble.height < 110, "\(label): the long name wraps (up to 3 lines)", "\(bubble)")
+          ctx.expect(bubble.width >= DewToolTipMetrics.maxTextWidth && bubble.width < DewToolTipMetrics.maxTextWidth + 140,
+                     "\(label): no wider than the text's widest and its key caps", "\(bubble)")
+          ctx.expect(tip.rows.first?.title.contains(long) == true, "\(label): the whole name is the tooltip's text",
+                     tip.rows.first?.title ?? "none")
+        }
+      }
     }
 
     // Found (2026-11-05): with Traditional shortcuts the tooltips still showed Modern's keys (a fixed table of
@@ -130,8 +346,8 @@ extension UISuites {
       try await ctx.waitUntil("the page has back", timeout: 5) { E2EViewFrames.frame("topbar.back", in: w) != nil }
       await ctx.sleep(0.4)  // the button scales in
 
-      @MainActor func shown() -> TopBarToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? TopBarToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> DewToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       /// Hovers Go back afresh and returns its tooltip's keycaps.
       @MainActor func backKeys(_ label: String) async throws -> [String] {
@@ -139,8 +355,8 @@ extension UISuites {
         try await ctx.waitUntil("\(label): no tooltip before", timeout: 3) { shown() == nil }
         let back = try ctx.unwrap(E2EViewFrames.frame("topbar.back", in: w), "\(label): back button")
         await E2EInput.hover(to: NSPoint(x: back.midX, y: back.midY), in: w)
-        try await ctx.waitUntil("\(label): Go back's tooltip shows", timeout: 3) { shown()?.tooltips.first?.title == "Go back" }
-        let keys = try ctx.unwrap(shown(), "\(label) tooltip").tooltips.first?.shortcut ?? []
+        try await ctx.waitUntil("\(label): Go back's tooltip shows", timeout: 3) { shown()?.rows.first?.title == "Go back" }
+        let keys = try ctx.unwrap(shown(), "\(label) tooltip").rows.first?.shortcut ?? []
         ctx.log("\(label): \(keys)")
         return keys
       }
@@ -156,10 +372,21 @@ extension UISuites {
       // A change while the tooltip is up redraws it.
       env.setMappingMode(.modern)
       env.shortcuts.resetToDefault(.goBack)
-      try await ctx.waitUntil("the shown tooltip follows the switch", timeout: 3) { shown()?.tooltips.first?.shortcut == ["["] }
+      try await ctx.waitUntil("the shown tooltip follows the switch", timeout: 3) { shown()?.rows.first?.shortcut == ["["] }
 
       env.shortcuts.setShortcuts([], for: .goBack)
       ctx.expectEqual(try await backKeys("unbound"), [], "an unbound command shows no keys")
     }
+  }
+
+  /// Puts the window clear of the screen's edges. A dev copy can come up filling the screen (its frame is restored
+  /// from whichever copy ran last), and with the top bar's last button in the screen's top right corner the hover
+  /// didn't reach it on the test Mac (2026-11-11), though the same hover did with the window 120 pt in.
+  @MainActor static func keepOffScreenEdges(_ w: NSWindow, _ ctx: E2EContext) async {
+    guard let visible = w.screen?.visibleFrame else { return }
+    let frame = visible.insetBy(dx: 120, dy: 90)
+    guard w.frame != frame else { return }
+    w.setFrame(frame, display: true)
+    await ctx.sleep(0.4)
   }
 }

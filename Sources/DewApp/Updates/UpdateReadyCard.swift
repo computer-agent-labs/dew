@@ -27,6 +27,8 @@ struct UpdateReadyCard: View {
       .padding(10)
     }
     .background { EmbossedCardBackground() }
+    // Restart now's tooltip goes above the whole card, not over its "Update ready".
+    .dewToolTipLane()
     .onAppear {
       // After the card's own entrance (about 0.3 s).
       iconLead = 0.45
@@ -80,7 +82,7 @@ struct UpdateReadyCard: View {
     .buttonStyle(.plain)
     .fixedSize(horizontal: !fullWidth, vertical: false)
     .onHover { hovering = $0 }
-    .topBarToolTip([TopBarToolTip("Get version \(version)")], placement: .above)
+    .dewToolTip([DewToolTip("Get version \(version)")], side: .above)
     .accessibilityIdentifier("sidebar.updateReady.restart")
     .e2eFrame("sidebar.updateReady.restart")
   }

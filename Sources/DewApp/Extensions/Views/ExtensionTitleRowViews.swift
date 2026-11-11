@@ -122,7 +122,8 @@ struct ExtensionIconButton: View {
     .frame(width: 29)
     .accessibilityLabel(info.name)
     .accessibilityValue(action?.badgeText ?? "")
-    .topBarToolTip([TopBarToolTip(Self.toolTip(name: info.name, title: action?.title), shortcut: app.keycaps(.favoriteExtensionsLauncher))])
+    .dewToolTip([DewToolTip(Self.toolTip(name: info.name, title: action?.title), shortcut: app.keycaps(.favoriteExtensionsLauncher))],
+                side: .trailing)
     // The active window's icons only (more windows: the popup hangs from the window it opened in).
     .modifier(IconFrameReporter(system: system, id: info.id,
                                 enabled: interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID))
@@ -334,7 +335,8 @@ struct NewExtensionPopover: View {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 2) {
           Text("New extension!").font(.system(size: 14, weight: .bold))
-          Text(info.name).font(.caption2).foregroundColor(.secondary).lineLimit(1).help(info.name)
+          Text(info.name).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+            .dewToolTipReveal(info.name, font: .caption2)
         }
         Spacer()
         ExtensionIconImage(system: system, id: info.id, size: 28)
@@ -423,7 +425,7 @@ private struct ExtensionSettingsTile: View {
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .dewPointerStyle(.link)
-    .topBarToolTip(hovered ? [TopBarToolTip(info.name)] : [], placement: .below)
+    .dewToolTip([DewToolTip(info.name)])
     .accessibilityLabel(info.name)
     .accessibilityHint("Opens the extension")
     .e2eFrame("workspaceSettings.extension.\(info.id)")

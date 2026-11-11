@@ -77,7 +77,7 @@ struct PermissionGuideView: View {
         .contentShape(Circle())
     }
     .buttonStyle(.plain)
-    .help("Back to \(appName)")
+    .dewToolTip("Back to \(appName)")
     .accessibilityLabel("Back to \(appName)")
     .accessibilityIdentifier("permissionGuide.back")
     .e2eFrame("permissionGuide.backFrame")
@@ -386,7 +386,7 @@ private struct DewRow: View {
         inviting = false
       }
     }
-    .help("Drag into the list in System Settings")
+    .dewToolTip("Drag into the list in System Settings")
   }
 }
 

@@ -93,7 +93,7 @@ struct ExtensionsManagerView: View {
           Button { storeMode = true } label: { Image(systemName: "plus.app.fill").foregroundColor(.secondary) }
             .buttonStyle(.basic)
             .font(.title)
-            .help("Add extensions")
+            .dewToolTip("Add extensions")
             .accessibilityLabel("Add extensions")
         }
       }
@@ -372,7 +372,7 @@ struct ExtensionManagerTile: View {
         }
         .buttonStyle(.plain)
         .cmdHover { pinHovered = $0 }
-        .help(isPinned ? "Unpin" : "Pin to left panel")
+        .dewToolTip(isPinned ? "Unpin" : "Pin to left panel")
         .accessibilityLabel(isPinned ? "Unpin \(info.name)" : "Pin \(info.name)")
         .e2eFrame("extension.tile.pin.\(info.id)")
         .padding(10)
@@ -519,7 +519,7 @@ struct ExtensionsStoreGrid: View {
         .cmdHover { hovered = $0 }
         Button(action: openDetail) { Image(systemName: "info.circle.fill").foregroundColor(.secondary) }
           .buttonStyle(.plain)
-          .help("Open in the Web Store")
+          .dewToolTip("Open in the Web Store")
           .accessibilityLabel("Open \(entry.name) in the Web Store")
           .padding(10)
       }

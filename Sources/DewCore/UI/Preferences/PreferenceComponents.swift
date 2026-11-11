@@ -210,14 +210,13 @@ public struct PrefGridTile: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   public let icon: IconSpec
   public let title: String
-  /// Shown as a "?" help popover (Customize) rather than inline text.
+  /// Shown as the "?" icon's tooltip (Customize) rather than inline text. Markdown.
   public var help: String?
   /// Inline secondary text under the title (e.g. Syncing).
   public var text: String?
   public let selected: Bool
   public let action: () -> Void
   @State private var hovered = false
-  @State private var showHelp = false
 
   public init(icon: IconSpec, title: String, help: String? = nil, text: String? = nil, selected: Bool, action: @escaping () -> Void) {
     self.icon = icon
@@ -254,20 +253,10 @@ public struct PrefGridTile: View {
       }
       .overlay(alignment: .topTrailing) {
         if let help, !help.isEmpty {
-          Image(systemName: "questionmark.circle\(showHelp ? ".fill" : "")")
+          Image(systemName: "questionmark.circle")
             .foregroundColor(.secondary)
             .font(.system(size: 16))
-            .cmdHover { showHelp = $0 }
-            .popover(isPresented: $showHelp, arrowEdge: .bottom) {
-              Text(LocalizedStringKey(help))
-                .lineLimit(nil)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(width: 300, alignment: .center)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 10)
-                .popoverFill(theme.background, bleed: 20)
-            }
+            .dewToolTip([DewToolTip(help, markdown: true)], kind: .info)
         }
       }
       .padding(.horizontal, 10)

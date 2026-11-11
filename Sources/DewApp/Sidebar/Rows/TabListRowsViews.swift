@@ -103,6 +103,8 @@ struct PageDropOutline: View {
 struct EmptyTabsDropAreaView: View {
   let section: TabListSection
   let isTargeted: Bool
+  /// Empty Quick's own line (`EmptyAreaCopy.quick`).
+  var quick = false
   @Environment(Palette.self) private var palette
 
   /// The room above and below the outline in its row.
@@ -184,9 +186,10 @@ struct CreatePageButtonView: View {
         }
         .buttonStyle(.plain)
         // No key, no "or just use" (New page in the side has none; ⇧⌘T reopens a page).
-        .topBarToolTip(app.keycaps(inSide ? .newPageInSide : .newPage).isEmpty ? []
-                         : [TopBarToolTip("or just use", shortcut: app.keycaps(inSide ? .newPageInSide : .newPage))],
-                       placement: .trailing)
+        .dewToolTip(app.keycaps(inSide ? .newPageInSide : .newPage).isEmpty ? []
+                         : [DewToolTip("or just use", shortcut: app.keycaps(inSide ? .newPageInSide : .newPage))],
+                    side: .trailing)
+        .dewToolTipLane()
         .onHover { hovering = $0 && !app.sidebar.isDragging }
         .padding(.vertical, 2)
         .opacity(app.sidebar.isDragging ? 0 : 1)

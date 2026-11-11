@@ -326,7 +326,8 @@ private struct CloseBarButton: View {
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
-    .help("Close")
+    // No tooltip: this is ⌥⌘N's bar, where none shows (`ToolTipGate`).
+    .accessibilityLabel("Close")
     .accessibilityIdentifier("lazySearch.close")
     .e2eFrame("lazySearch.close")
   }

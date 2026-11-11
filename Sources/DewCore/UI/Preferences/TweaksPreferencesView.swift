@@ -185,7 +185,7 @@ private struct TweakRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Versions")
+        .dewToolTip("Versions")
         .accessibilityLabel("Versions")
         .popover(isPresented: $showVersions, arrowEdge: .bottom) {
           VStack(spacing: 0) {

@@ -105,7 +105,7 @@ struct ProfilesPreferencesView: View {
         ForEach(workspaces.prefix(4)) { ws in
           SidebarIconView(icon: ws.workspaceIcon, font: .system(size: 12), size: 18, imageCornerRadius: 4)
             .frame(width: 22, height: 22)
-            .help(ws.displayTitle)
+            .dewToolTip(ws.displayTitle)
         }
       }
       profileMenu(profile, isDefault: isDefault)
@@ -123,7 +123,7 @@ struct ProfilesPreferencesView: View {
       .padding(.vertical, 1)
       .background(theme.accent.opacity(0.15))
       .clipShape(Capsule())
-      .help("New workspaces start in this profile.")
+      .dewToolTip("New workspaces start in this profile.")
   }
 
   private func workspaceSummary(_ workspaces: [Workspace], profile: BrowserProfile) -> String {

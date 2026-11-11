@@ -211,7 +211,7 @@ struct ShortcutRemapRow: View {
             Button { store.clear(shortcut, for: command.id) } label: { Image(systemName: "multiply.circle.fill") }
               .buttonStyle(.basic)
               .foregroundColor(.secondary)
-              .help("Remove shortcut")
+              .dewToolTip("Remove shortcut")
               .accessibilityLabel("Remove shortcut")
           }
           keys(shortcut)

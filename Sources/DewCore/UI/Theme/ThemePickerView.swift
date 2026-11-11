@@ -197,7 +197,7 @@ private struct AppearanceSwitch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(option.title)
+        .dewToolTip([DewToolTip(option.title)])
         .accessibilityLabel(option.title)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("themePicker.appearance.\(option.rawValue)")
@@ -281,7 +281,7 @@ private struct PresetSwatch: View {
         .contentShape(Circle())
     }
     .buttonStyle(.plain)
-    .help(preset.name)
+    .dewToolTip([DewToolTip(preset.name)])
     .accessibilityLabel(preset.name)
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier("themePicker.preset.\(preset.name)")
@@ -443,7 +443,7 @@ private struct GrainKnob: View {
       value = Double(next) / Double(Self.stops)
     }
     .accessibilityIdentifier("themePicker.grain")
-    .help("Grain")
+    .dewToolTip("Grain")
   }
 
   /// Radians clockwise from the top for a dial value 0…1 (−135° … 135°, the gap at the bottom).

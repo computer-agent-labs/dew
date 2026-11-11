@@ -67,6 +67,16 @@ struct SidebarContainer: View {
     // still takes the clicks on it, as a removed one did during its transition).
     .offset(x: shown ? frame.minX : -(frame.maxX + FloatingSidebarShadow.reach))
     .environment(\.sidebarShown, shown)
+    .dewToolTipsHidden(!shown)
+    // The page list's rows are in hosting views of their own, which the environment doesn't reach. Only with the
+    // pointer still on the sidebar: one that left a hover-revealed panel for a top bar button keeps that button's
+    // tooltip (the panel hides 0.1 s after the pointer leaves it, inside the tooltip's wait).
+    .onChange(of: shown) { _, shown in
+      guard !shown, let window = app.window else { return }
+      let pointer = window.mouseLocationOutsideOfEventStream
+      let height = window.contentView?.bounds.height ?? window.frame.height
+      if frame.contains(CGPoint(x: pointer.x, y: height - pointer.y)) { DewToolTipCenter.shared.dismissAll() }
+    }
     .disabled(parked && !shown)
     .accessibilityHidden(!shown)
     .onAppear {
@@ -319,7 +329,7 @@ struct WorkspaceTileButton: View {
     // page, clears the badge).
     .dewPointerStyle(.link)
     // Inside the padding: the tip sits by the tile.
-    .topBarToolTip([tooltip], placement: .trailing)
+    .dewToolTip([tooltip], side: .trailing)
     .padding(3)
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .background(GeometryReader { g in
@@ -338,8 +348,9 @@ struct WorkspaceTileButton: View {
     if inScrollingList { app.sidebar.dropFrames.scrollingWorkspaceIDs.insert(workspace.id) }
   }
 
-  private var tooltip: TopBarToolTip {
-    return TopBarToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
+  private var tooltip: DewToolTip {
+    if workspace.isQuick { return DewToolTip(workspace.displayTitle, shortcut: app.keycaps(.goToQuick)) }
+    return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
   }
 }
 
@@ -360,8 +371,8 @@ struct NewWorkspaceButton: View {
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
     .accessibilityLabel(hasWorkspaces ? "New workspace" : "Create your first workspace")
-    .topBarToolTip([TopBarToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
-                   placement: .trailing)
+    .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
+                side: .trailing)
     .padding(3)
     .background(GeometryReader { g in
       Color.clear

@@ -277,6 +277,21 @@ struct FolderRowView: View {
       .padding(.top, card?.paddingTop ?? 0)
       .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
+      .dewToolTipLane()
+      // On the ✓, its tooltip, not the peek (`FolderPeek.restedRow`).
+      .onChange(of: hoveringDone) { _, onDone in
+        if onDone {
+          app.sidebar.folderButtonHoverID = folder.id
+        } else if app.sidebar.folderButtonHoverID == folder.id {
+          app.sidebar.folderButtonHoverID = nil
+        } else {
+          return
+        }
+        FolderPeek.hoverChanged(app)
+      }
+      .onDisappear { if app.sidebar.folderButtonHoverID == folder.id { app.sidebar.folderButtonHoverID = nil } }
+      // A reused cell handed another folder with the pointer on the ✓.
+      .onChange(of: folder.id) { old, _ in if app.sidebar.folderButtonHoverID == old { app.sidebar.folderButtonHoverID = nil } }
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = folder.id })
       .contextMenu { FolderMenuContent(folder: folder) }
       .dewPointerStyle(.link)
@@ -350,9 +365,11 @@ struct FolderRowView: View {
         .lineLimit(1)
         .truncationMode(.tail)
         .animatedStrikethrough(hoveringDone && hovered, color: .secondary)
+        .dewToolTipReveal(folder.displayName, font: .body.weight(.semibold), side: .trailing)
+        // Closed with pages, the row shows its peek, out where the name would go, and the peek names the folder.
+        .dewToolTipsHidden(folder.isCollapsed && !FolderLayout.pages(in: folder).isEmpty)
       if folder.isCollapsed { FolderCountLabel(count: count, onDivider: false).layoutPriority(1) }
     }
-    .help(folder.displayName)
   }
 
   @ViewBuilder
@@ -371,7 +388,7 @@ struct FolderRowView: View {
           .e2eFrame("folderRow.options.\(folder.id.uuidString)")
         Button { app.actions.requestMarkFolderAsDone(folder); hoveringDone = false } label: { Image(systemName: "checkmark") }
           .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
-          .help("Mark the folder's pages as done")
+          .dewToolTip("Mark the folder's pages as done", side: .trailing)
           .onDisappear { hoveringDone = false }
           .accessibilityLabel("Mark folder as done")
           .accessibilityIdentifier("folderRow.done")
@@ -442,6 +459,9 @@ struct DividerRowView: View {
       .padding(.top, card?.paddingTop ?? 0)
       .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
+      .dewToolTipLane()
+      // As a closed folder's row: its peek comes out where its tooltips would.
+      .dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: divider.icon) { app.actions.setIcon($0, for: divider) }
       }
@@ -479,14 +499,15 @@ struct DividerRowView: View {
         if !divider.name.isEmpty || divider.isCollapsed {
           HStack(spacing: 4) {
             // The name first, then its count, then the dashes (the name went "L…" behind a longer count).
-            if !divider.name.isEmpty { Text(divider.name).lineLimit(1).truncationMode(.tail).layoutPriority(1) }
+            if !divider.name.isEmpty {
+              Text(divider.name).lineLimit(1).truncationMode(.tail).layoutPriority(1).dewToolTipReveal(divider.name, side: .trailing)
+            }
             if divider.isCollapsed { FolderCountLabel(count: count, onDivider: true) }
           }
           .font(.system(size: 11, weight: .semibold))
           .foregroundColor(.secondary)
           .fixedSize(horizontal: false, vertical: true)
           .layoutPriority(1)
-          .help(divider.name)
         }
       }
       DividerDashes()

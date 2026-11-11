@@ -76,7 +76,7 @@ struct PopupActionBar: View {
       HStack(spacing: 0) {
         button(icon: "checkmark", help: "Mark pop-up as done", id: "popup.done", action: onDone)
         divider
-        button(icon: "pip.exit", help: "Pop-out to mini-window", id: "popup.popOut", action: onPopOut)
+        button(icon: "pip.exit", help: "Pop out to mini-window", id: "popup.popOut", action: onPopOut)
         divider
         button(icon: "rectangle.righthalf.inset.fill.arrow.right", help: "Send to side", id: "popup.sendToSide", action: onSendToSide)
       }
@@ -99,7 +99,7 @@ struct PopupActionBar: View {
       Image(systemName: icon).frame(width: 25, height: 30)
     }
     .buttonStyle(TopBarButtonStyle())
-    .help(help)
+    .dewToolTip(help, side: .above)
     .accessibilityLabel(help)
     .accessibilityIdentifier(id)
   }

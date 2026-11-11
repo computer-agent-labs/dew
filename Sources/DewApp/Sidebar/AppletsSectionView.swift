@@ -178,7 +178,7 @@ private struct AppletTile: View {
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered || active)
     .dewPointerStyle(active ? nil : .link)
-    .help(tab.titleForTabRow)
+    .dewToolTip(tab.titleForTabRow)
     // Only a favicon on the tile: VoiceOver reads the page's name.
     .accessibilityLabel(tab.titleForTabRow)
     .contextMenu {
@@ -278,7 +278,7 @@ private struct AppletSlot: View {
     .buttonStyle(BouncyButtonStyle(scale: 0.95))
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
-    .help("Add an applet")
+    .dewToolTip("Add an applet")
     .accessibilityLabel("Add an applet")
   }
 }
@@ -325,7 +325,7 @@ private struct AppletAddBox: View {
     .buttonStyle(BouncyButtonStyle(scale: 0.98))
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
-    .help(ownProfile ? "Pin web apps for this workspace (it has its own profile, so its own applets)"
-                     : "Pin web apps above your pages, in every workspace")
+    .dewToolTip(ownProfile ? "Pin web apps for this workspace (it has its own profile, so its own applets)"
+                           : "Pin web apps above your pages, in every workspace")
   }
 }

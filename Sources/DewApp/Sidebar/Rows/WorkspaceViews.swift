@@ -273,7 +273,7 @@ struct WorkspaceTitleView: View {
           .padding(.vertical, Metrics.tabPadding)
           .onHover { moreHovered = $0 }
           .onDisappear { moreHovered = false }
-          .topBarToolTip(moreHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
+          .dewToolTip(moreHovered && editing == nil ? [DewToolTip("Workspace settings")] : [])
           .accessibilityLabel("Workspace settings")
           .e2eFrame("workspaceTitle.more")
           .transition(.opacity.combined(with: .offset(x: 6)))
@@ -283,6 +283,7 @@ struct WorkspaceTitleView: View {
     .animationWrapper(.easeInOut(duration: 0.12), value: moreShown)
     .frame(height: Metrics.tabPillHeight)
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(fill))
+    .dewToolTipLane()
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
@@ -297,6 +298,7 @@ struct WorkspaceTitleView: View {
       workspace.liveState.editingAttribute = nil
     }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
+        .environment(\.dewToolTipInLane, false)
         .popoverFill(palette.background)
         .onAppear { app.layout.showingLeftPanelPopover = true }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
@@ -398,7 +400,7 @@ struct WorkspaceSettingsPopover: View {
     }
     .buttonStyle(.standard(color: .primary.opacity(editing == .icon ? 0.08 : 0), hoveredColor: .primary.opacity(0.08),
                            pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0, clipsLabel: false))
-    .topBarToolTip([TopBarToolTip("Change Icon")])
+    .dewToolTip([DewToolTip("Change icon")])
     .accessibilityIdentifier("workspaceTitle.icon")
     .e2eFrame("workspaceSettings.icon")
   }
@@ -461,7 +463,8 @@ struct WorkspaceSettingsPopover: View {
     HStack {
       Text("Profile").fontWeight(.medium).foregroundColor(.primary).opacity(workspace.isPrivate ? 0.5 : 1)
       Image(systemName: "questionmark.circle.fill").foregroundColor(.secondary.opacity(0.5))
-        .help(workspace.isPrivate ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint)
+        .dewToolTip(workspace.isPrivate ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint,
+                    kind: .info)
       Spacer()
       ProfilePickerMenu(app: app, workspace: workspace, manageProfiles: {
         workspace.liveState.editingAttribute = nil
@@ -476,7 +479,7 @@ struct WorkspaceSettingsPopover: View {
   private func toggle(_ title: String, help: String, disabled: Bool = false, isOn: Binding<Bool>) -> some View {
     HStack {
       Text(title).fontWeight(.medium).foregroundColor(isOn.wrappedValue ? .primary : .secondary).opacity(disabled ? 0.5 : 1)
-      Image(systemName: "questionmark.circle.fill").foregroundColor(.secondary.opacity(0.5)).help(help)
+      Image(systemName: "questionmark.circle.fill").foregroundColor(.secondary.opacity(0.5)).dewToolTip(help, kind: .info)
       Spacer()
       Toggle("", isOn: isOn).toggleStyle(.switch).tint(palette.accent).scaleEffect(0.8, anchor: .trailing).labelsHidden()
         .disabled(disabled)

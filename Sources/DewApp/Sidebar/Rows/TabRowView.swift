@@ -164,6 +164,7 @@ struct TabRowView: View {
       }
     }
     .frame(height: Metrics.tabRowPitch)
+    .dewToolTipLane()
     // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
     // when it has none, so the title shows as the placeholder.
     .onChange(of: isRenaming) { _, renaming in
@@ -238,7 +239,8 @@ struct TabRowView: View {
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
-                            || (app.sidebar.hoveringCleanUp && !tab.locked))
+                            || (app.sidebar.hoveringCleanUp && !tab.locked),
+                          revealsTitle: !showRenameNudge)
             }
             if showRenameNudge {
               Text("double-click to rename")
@@ -376,9 +378,9 @@ struct TabRowView: View {
         if showsDone {
           Button { app.actions.removeTab(tab); hoveringDone = false } label: { Image(systemName: "checkmark") }
             .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
-            .topBarToolTip([TopBarToolTip("Mark as done",
-                                          shortcut: tab.displayInSideView ? app.keycaps(.doneSidePage) : app.keycaps(.doneMainPage))],
-                           placement: .trailing)
+            .dewToolTip([DewToolTip("Mark as done",
+                                    shortcut: tab.displayInSideView ? app.keycaps(.doneSidePage) : app.keycaps(.doneMainPage))],
+                        side: .trailing)
             // Gone under the pointer (locked, renamed, the hover moved on): no "exited" may come.
             .onDisappear { hoveringDone = false }
             .zIndex(4)
@@ -611,6 +613,8 @@ struct TabRowTitle: View {
   let isHighlighted: Bool
   let hovered: Bool
   let strikethrough: Bool
+  /// The title's tooltip may show (`dewToolTipReveal`).
+  var revealsTitle = true
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(AppState.self) private var app
@@ -627,6 +631,10 @@ struct TabRowTitle: View {
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }
         .animatedStrikethrough(strikethrough, color: .secondary)
+        // On the title's own text (its width is the title's alone): the page's title while the row cuts it off or shows
+        // another name; not next to the "double-click to rename" nudge (two hints at once).
+        .dewToolTipReveal(revealsTitle ? tab.title ?? tab.urlString : "", shown: tab.liveState.pageReport?.title ?? tab.titleForTabRow,
+                          side: .trailing)
       Text(tab.collapseChildren ? "(\(children) page\(children == 1 ? "" : "s"))" : "")
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
@@ -647,7 +655,6 @@ struct TabRowTitle: View {
     .animation(fade) { $0.brightness(!isHighlighted && hovered ? (colorScheme == .dark ? 0.2 : -0.2) : 0) }
     .font(!tab.locked && tab.isNewPage ? .body.italic() : .body)
     .lineLimit(1)
-    .help(tab.title ?? tab.urlString)
     .padding(.trailing, 2)
   }
 }
@@ -683,8 +690,9 @@ struct BackToLockedURLButton: View {
       hovering = false
     } label: { Image(systemName: "arrow.left") }
       .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
-      .topBarToolTip([TopBarToolTip("Go back to locked page",
-                                    shortcut: tab.displayInSideView ? app.keycaps(.goBackToSideLockedUrl) : app.keycaps(.goBackToMainLockedUrl))])
+      .dewToolTip([DewToolTip("Go back to locked page",
+                              shortcut: tab.displayInSideView ? app.keycaps(.goBackToSideLockedUrl) : app.keycaps(.goBackToMainLockedUrl))],
+                  side: .trailing)
       .accessibilityLabel("Go back to locked page")
   }
 }
@@ -716,7 +724,7 @@ struct LockToggle: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .topBarToolTip([TopBarToolTip(tab.locked ? "Unlock page" : "Lock page")])
+    .dewToolTip([DewToolTip(tab.locked ? "Unlock page" : "Lock page")], side: .trailing)
     .accessibilityLabel(tab.locked ? "Unlock page" : "Lock page")
     .accessibilityIdentifier("tabRow.lock")
   }
@@ -733,9 +741,9 @@ struct MiniWindowButton: View {
       Image(systemName: hovering ? "pip.exit" : "pip").scaleEffect(x: -1)
     }
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
-    .topBarToolTip([TopBarToolTip("Close mini-window",
-                                  shortcut: tab.displayInSideView ? app.keycaps(.toggleSidePagePopOut) : app.keycaps(.toggleMainPagePopOut))],
-                   placement: .trailing)
+    .dewToolTip([DewToolTip("Close mini-window",
+                            shortcut: tab.displayInSideView ? app.keycaps(.toggleSidePagePopOut) : app.keycaps(.toggleMainPagePopOut))],
+                side: .trailing)
     .accessibilityLabel("Close mini-window")
   }
 }

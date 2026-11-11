@@ -71,7 +71,9 @@ struct ImportPasswordsView: View {
       .contentShape(Rectangle())
       .onTapGesture { source = value }
       .cmdHover { hovered = $0 ? value : nil }
-      .help(value == .safari ? "Safari & Passwords app" : value.rawValue.capitalized)
+      .dewToolTip(value == .safari ? "Safari & Passwords app" : value.rawValue.capitalized)
+      // Only an icon: VoiceOver reads the source's name.
+      .accessibilityLabel(value == .safari ? "Safari & Passwords app" : value.rawValue.capitalized)
   }
 
   private func flash(_ text: String) {

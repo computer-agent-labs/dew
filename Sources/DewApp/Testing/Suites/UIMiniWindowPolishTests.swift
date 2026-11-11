@@ -492,7 +492,7 @@ extension UISuites {
         w.makeKeyAndOrderFront(nil)
       }
       // Found: a title-pill tip shown as another app came forward stayed up next to the bar.
-      @MainActor func tipShown() -> Bool { NSApp.windows.contains { $0.isVisible && $0 is TopBarToolTipWindow } }
+      @MainActor func tipShown() -> Bool { NSApp.windows.contains { $0.isVisible && $0 is DewToolTipWindow } }
       let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "title pill")
       w.makeKeyAndOrderFront(nil)
       await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
@@ -796,7 +796,7 @@ extension UISuites {
         let top = NSApp.windows.first { $0.windowNumber == topNumber }.map { "\(type(of: $0))" } ?? "other app #\(topNumber)"
         let hit = window.contentView?.superview?.hitTest(point).map { "\(type(of: $0))" } ?? "none"
         ctx.log("pointer over \(control): current hand \(isHand(current)), system hand \(isHand(system)); top window \(top)"
-                + " (this one: \(topNumber == window.windowNumber)); hit \(hit); key \(window.isKeyWindow); tips \(NSApp.windows.filter { $0.isVisible && $0 is TopBarToolTipWindow }.count)")
+                + " (this one: \(topNumber == window.windowNumber)); hit \(hit); key \(window.isKeyWindow); tips \(NSApp.windows.filter { $0.isVisible && $0 is DewToolTipWindow }.count)")
         // Another app's window over the spot (a notification on the test Mac): its cursor, not ours.
         guard topNumber == window.windowNumber else { return ctx.log("\(control) is covered by another app's window: not checked") }
         ctx.expect(isHand(current) || isHand(system), "the pointing hand over \(control)")

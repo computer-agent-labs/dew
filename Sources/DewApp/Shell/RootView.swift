@@ -49,6 +49,7 @@ struct RootView: View {
         if !app.requiresSignIn {
           ModalLayer(geometry: geo)
             .allowsHitTesting(app.modals.current != nil)
+            .dewToolTipLayer(.modal)
         }
         if !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.

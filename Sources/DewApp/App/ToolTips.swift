@@ -1,0 +1,87 @@
+import AppKit
+import DewCore
+
+extension AppState {
+  /// Keycaps of the shortcut a hint shows for a command (`ShortcutStore.displayShortcut`: the active mapping, the
+  /// user's remaps, none when it has none). Reading it in a view's body updates the view when the mapping changes.
+  func keycaps(_ id: CommandID) -> [String] { commandSystem?.env.shortcuts.keycaps(for: id) ?? [] }
+
+  /// Keycaps of a fixed key that isn't a command's shortcut (⌘Esc leaving focus mode), spelled like the others.
+  func keycaps(_ shortcut: Shortcut) -> [String] { commandSystem?.env.shortcuts.keycaps(for: shortcut) ?? shortcut.strings }
+}
+
+/// Tells Dew's tooltips (`DewToolTipCenter`) when to stay hidden. The tooltip itself reads no app state: Settings and
+/// the other command modals draw in a hosting view that has none.
+@MainActor
+enum ToolTipGate {
+  /// Watches a window's state, from when it is registered (`BrowserWindows.add`).
+  static func watch(_ app: AppState) {
+    DewToolTipCenter.shared.gate = { [weak services = app.services] window, layer in
+      guard layer != .standalone, let windows = services?.windows else { return true }
+      let apps = windows.open
+      // A tile dragged from under the pointer sends no hover change: the tooltip would ride along beside the ghost.
+      // ⌥⌘N's bar floats over another app: no Dew tooltip shows with it.
+      if apps.contains(where: { $0.sidebar.isDragging }) { return false }
+      if services?.commandSystem?.env.modals.modal?.isQuickSearch == true { return false }
+      guard layer == .base else { return true }
+      // A modal covers the window's own controls (its own show: `dewToolTipLayer(.modal)`). The tooltip's window is
+      // the main window, or a popover of it.
+      var root = window
+      while let parent = root.parent { root = parent }
+      guard let app = apps.first(where: { $0.window === root }) else { return true }
+      // A folder's peek is out beside the sidebar, where its rows' tooltips go.
+      return !coveredByModal(app) && app.sidebar.peekItemID == nil
+    }
+    track(app)
+  }
+
+  /// A modal is up over the main window's controls: one of the shell's (Peek, a pop-up, a page's question), or a
+  /// command modal drawn in this window (Lazy Search, Settings; not an extension's pop-up, a mini-window's modal or
+  /// ⌥⌘N's bar, which are drawn elsewhere).
+  private static func coveredByModal(_ app: AppState) -> Bool {
+    if app.modals.current != nil { return true }
+    guard app.isActiveWindow, let modals = app.commandSystem?.env.modals else { return false }
+    return CommandModalLayer.showsContent(modals)
+  }
+
+  /// What the gate reads in one window.
+  private struct Inputs: Equatable {
+    var modal: Bool
+    var peek: Bool
+    var dragging: Bool
+    var quickSearch: Bool
+  }
+
+  private static var last: [ObjectIdentifier: Inputs] = [:]
+
+  /// A change to what the gate reads takes the shown tooltips away (they come back when the pointer does). Only a
+  /// change: the same value written again (no drag, still no drag) leaves a waiting tooltip alone.
+  private static func track(_ app: AppState) {
+    let id = ObjectIdentifier(app)
+    let inputs = withObservationTracking {
+      DewToolTipCenter.shared.reduceHints = app.preferences.reduceHints
+      return Inputs(modal: coveredByModal(app), peek: app.sidebar.peekItemID != nil, dragging: app.sidebar.isDragging,
+                    quickSearch: app.commandSystem?.env.modals.modal?.isQuickSearch == true)
+    } onChange: { [weak app] in
+      Task { @MainActor in
+        guard let app, !app.isClosed else {
+          last[id] = nil
+          return
+        }
+        track(app)
+      }
+    }
+    if let before = last[id], before != inputs {
+      // A folder's peek closing covers nothing new: the tooltip of the control the pointer went to meanwhile stays,
+      // and shows now if its wait ended under the peek.
+      var peekClosed = before
+      peekClosed.peek = false
+      if before.peek, peekClosed == inputs {
+        DewToolTipCenter.shared.retryGated()
+      } else {
+        DewToolTipCenter.shared.dismissAll()
+      }
+    }
+    last[id] = inputs
+  }
+}

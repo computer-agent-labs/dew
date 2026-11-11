@@ -261,7 +261,7 @@ struct AgentMarkerLabel: View {
       }
       .buttonStyle(.plain)
       .dewPointerStyle(.link)
-      .help("Stop \(mark.label): its next commands are refused until you resume it")
+      .dewToolTip("Stop \(mark.label): its next commands are refused until you resume it")
       .accessibilityIdentifier("agent.marker.stop")
       .e2eFrame("agent.marker.stop.\(tab.id.uuidString)")
       if paused {
@@ -275,7 +275,7 @@ struct AgentMarkerLabel: View {
         }
         .buttonStyle(.plain)
         .dewPointerStyle(.link)
-        .help("Hand this page back to \(mark.label): its next step goes ahead")
+        .dewToolTip("Hand this page back to \(mark.label): its next step goes ahead")
         .accessibilityIdentifier("agent.marker.resume")
         .e2eFrame("agent.marker.resume.\(tab.id.uuidString)")
       }
@@ -419,7 +419,7 @@ struct AgentQuestionBanner: View {
     return Button(button.title) { button.action() }
       .buttonStyle(AgentBannerButtonStyle(main: main, colour: colour, ink: ink))
       .dewPointerStyle(.link)
-      .help(main ? "Done (↩)" : "Skip (esc)")
+      .dewToolTip(main ? "Done" : "Skip", shortcut: main ? ["return"] : ["esc"])
       .accessibilityIdentifier(id)
       .e2eFrame(id)
   }

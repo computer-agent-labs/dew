@@ -163,7 +163,7 @@ struct PasswordManagerView: View {
     .buttonStyle(.standard(color: theme.background.highlighted(.low), foregroundColor: .secondary, horizontalPadding: 0, verticalPadding: 0, fillContainer: true))
     .frame(width: 32, height: 32)
     .smoothCornerRadius(5)
-    .help(help)
+    .dewToolTip(help)
   }
 }
 
@@ -274,7 +274,7 @@ struct CredentialDetailView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.basic)
-            .help("Generate secure password")
+            .dewToolTip("Generate secure password")
             .popover(isPresented: $showGenerator, arrowEdge: .trailing) {
               PasswordGeneratorView(showing: $showGenerator, password: $password)
             }
@@ -343,7 +343,7 @@ struct CredentialDetailView: View {
       Image(systemName: icon)
         .foregroundColor(.secondary.opacity(0.7))
         .frame(width: 20)
-        .help(title)
+        .dewToolTip(title, side: .leading)
       HStack(spacing: 4) {
         Group {
           if secure && !editing {
@@ -361,7 +361,7 @@ struct CredentialDetailView: View {
         if !text.wrappedValue.isEmpty {
           Button { copy(text.wrappedValue, title) } label: { Image(systemName: "doc.on.doc") }
             .buttonStyle(.basic)
-            .help("Copy \(title.lowercased())")
+            .dewToolTip("Copy \(title.lowercased())")
         }
       }
       .passwordFieldChrome(theme)

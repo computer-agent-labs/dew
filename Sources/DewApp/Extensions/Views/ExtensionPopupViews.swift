@@ -216,7 +216,7 @@ struct ExtensionPopoverCard: View {
     }
     .buttonStyle(.standard(color: .clear, hoveredColor: .primary.opacity(0.08), pressedColor: .primary.opacity(0.05), radius: 6,
                            horizontalPadding: 0, verticalPadding: 0))
-    .help(help)
+    .dewToolTip(help)
     .accessibilityLabel(help)
   }
 }
@@ -341,7 +341,7 @@ struct ExtensionPopupCard: View {
               Image(systemName: "rectangle.rightthird.inset.fill").font(.title2).foregroundColor(.secondary)
             }
             .buttonStyle(.basic)
-            .help("Send to side")
+            .dewToolTip("Send to side")
             .accessibilityLabel("Send to side")
           }
         }
@@ -389,7 +389,7 @@ struct ExtensionSidePopupView: View {
             Image(systemName: "rectangle.inset.topleft.filled").font(.title2).foregroundColor(.secondary)
           }
           .buttonStyle(.basic)
-          .help("Back to its icon")
+          .dewToolTip("Back to its icon")
           .accessibilityLabel("Back to its icon")
           .e2eFrame("extension.side.backToIcon")
         }

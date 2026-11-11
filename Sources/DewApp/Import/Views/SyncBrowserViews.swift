@@ -287,7 +287,7 @@ struct MigrateBrowserView: View {
           .resizable()
           .frame(width: 36, height: 36)
           .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
-          .help("Drag into the Full Disk Access list")
+          .dewToolTip("Drag into the Full Disk Access list")
         Text("Not in the list? Drag this icon into it.")
           .foregroundColor(.secondary)
       }

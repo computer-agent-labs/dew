@@ -69,7 +69,7 @@ private struct MiniWindowActions: View {
         }
         .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringLock))
         .frame(width: Metrics.leftIconWidth)
-        .topBarToolTip([TopBarToolTip("Locked: back to the main window", shortcut: app.keycaps(.doneMainPage))])
+        .dewToolTip([DewToolTip("Locked: back to the main window", shortcut: app.keycaps(.doneMainPage))])
         .accessibilityIdentifier("miniWindow.done")
         .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
       } else {
@@ -92,7 +92,7 @@ private struct MiniWindowActions: View {
         }
         .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringExit))
         .frame(width: Metrics.leftIconWidth)
-        .topBarToolTip([TopBarToolTip("Back to the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
+        .dewToolTip([DewToolTip("Back to the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
         .accessibilityIdentifier("miniWindow.popOutExit")
         .e2eFrame("miniWindow.popOutExit.\(tab.id.uuidString)")
       }
@@ -126,7 +126,7 @@ private struct MiniWindowActions: View {
     }
     // A page row's text action (13 pt, primary 50 % → 60 % hovered, the same hover fill as the icons).
     .buttonStyle(MiniWindowActionButtonStyle(style: .text, hovering: $hoveringKeep))
-    .topBarToolTip([TopBarToolTip("Keep it in the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
+    .dewToolTip([DewToolTip("Keep it in the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
     .accessibilityIdentifier("miniWindow.openIn")
     .e2eFrame("miniWindow.openIn.\(tab.id.uuidString)")
   }
@@ -149,7 +149,7 @@ private struct MiniWindowDoneButton: View {
     .buttonStyle(MiniWindowActionButtonStyle(hovering: $hovering))
     // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
     .frame(width: Metrics.leftIconWidth)
-    .topBarToolTip([TopBarToolTip(tab.isApplet ? "Done: back to the main window" : "Mark as done", shortcut: app.keycaps(.doneMainPage))])
+    .dewToolTip([DewToolTip(tab.isApplet ? "Done: back to the main window" : "Mark as done", shortcut: app.keycaps(.doneMainPage))])
     .accessibilityIdentifier("miniWindow.done")
     .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
     // Gone under the pointer (the page locked): no "exited" may come.

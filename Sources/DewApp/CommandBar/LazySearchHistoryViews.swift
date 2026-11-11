@@ -38,7 +38,8 @@ struct LazySearchHistoryRow: View {
           }
           .tabActionStyle(.icon)
           .frame(height: Metrics.leftIconWidth)
-          .help(picked ? "Unpick" : "Pick to remove")
+          // In the row's lane: moving down the boxes, each one's tooltip waits.
+          .dewToolTip(picked ? "Unpick" : "Pick to remove", side: .leading)
           .accessibilityIdentifier("lazySearch.historyBox")
         } else {
           CommandRowIcon(icon: option.icon, wantsAccent: wantsAccent)
@@ -90,6 +91,7 @@ struct LazySearchHistoryRow: View {
         pickedTint.smoothCornerRadius(8)
       }
     }
+    .dewToolTipLane()
     .padding(.horizontal, 8)
     // Only the fold and the slide animate: the highlight, "Open ›" and the address change at once (cross-fading them
     // in place overlapped "Open" and the time).
@@ -143,7 +145,7 @@ struct HistoryPickBar: View {
       }
       .buttonStyle(.plain)
       .cmdHover { hoveringRemove = $0 }
-      .help("Remove the picked pages from history")
+      .dewToolTip("Remove the picked pages from history", side: .above)
       .accessibilityIdentifier("lazySearch.historyRemovePicked")
       .e2eFrame("lazySearch.historyRemovePicked")
       Button(action: cancel) {
@@ -157,7 +159,7 @@ struct HistoryPickBar: View {
       }
       .buttonStyle(.plain)
       .cmdHover { hoveringCancel = $0 }
-      .help("Unpick all (Esc)")
+      .dewToolTip("Unpick all", shortcut: ["esc"], side: .above)
       .accessibilityIdentifier("lazySearch.historyCancelPicks")
     }
     .animationWrapper(.fastSnap, value: hoveringRemove)
@@ -181,7 +183,7 @@ struct HistoryRemoveResultsButton: View {
     }
     .buttonStyle(.plain)
     .cmdHover { hovering = $0 }
-    .help("Remove every page this search finds from history")
+    .dewToolTip("Remove every page this search finds from history")
     .accessibilityIdentifier("lazySearch.historyRemoveResults")
     .e2eFrame("lazySearch.historyRemoveResults")
   }

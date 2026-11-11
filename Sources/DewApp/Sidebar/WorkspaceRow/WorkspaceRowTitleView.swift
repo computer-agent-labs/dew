@@ -77,6 +77,8 @@ struct WorkspaceRowTitleView: View {
     // One hover for the whole title (two hovers, name and icon, didn't look polished).
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(titleFill))
     .onHover { titleHovered = $0 }
+    // A row, as the column's title is: its pinned extensions' tooltips go out past the whole title.
+    .dewToolTipLane()
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { titleFrame = $0; report() }
     .popover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
@@ -86,6 +88,7 @@ struct WorkspaceRowTitleView: View {
       workspace.liveState.editingAttribute = nil
     }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
+        .environment(\.dewToolTipInLane, false)
         .popoverFill(palette.background)
         .onAppear { app.layout.showingLeftPanelPopover = true; workspaceRowLog.info("settings popover shown") }
         .onDisappear { app.layout.showingLeftPanelPopover = false }
@@ -190,7 +193,7 @@ struct WorkspaceRowTitleView: View {
     .onHover { settingsHovered = $0 }
     // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
     .onDisappear { settingsHovered = false }
-    .topBarToolTip(settingsHovered && editing == nil ? [TopBarToolTip("Workspace settings")] : [], placement: .below)
+    .dewToolTip(settingsHovered && editing == nil ? [DewToolTip("Workspace settings")] : [])
     .accessibilityLabel("Workspace settings")
     .accessibilityIdentifier("workspaceTitle.settings")
     .e2eFrame("workspaceRow.settings")

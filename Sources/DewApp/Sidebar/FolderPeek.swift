@@ -72,7 +72,15 @@ enum FolderPeek {
     return nil
   }
 
-  /// The pointer moved onto or off a folder or divider row (`TabListController.reconcileHover`).
+  /// The row the pointer rests on, as the peek sees it: none while the pointer is on that row's ✓. The ✓'s tooltip
+  /// comes out where the peek would, so the peek doesn't open
+  /// there, and one that is open closes as if the pointer had left the row.
+  private static func restedRow(_ sidebar: SidebarUIState) -> UUID? {
+    sidebar.hoveredFolderItemID.flatMap { $0 == sidebar.folderButtonHoverID ? nil : $0 }
+  }
+
+  /// The pointer moved onto or off a folder or divider row (`TabListController.reconcileHover`), or onto or off a
+  /// folder row's ✓.
   static func hoverChanged(_ app: AppState) {
     let sidebar = app.sidebar
     sidebar.peekTask?.cancel()
@@ -80,14 +88,14 @@ enum FolderPeek {
       if sidebar.hoveredFolderItemID == suppressed { return }
       sidebar.peekSuppressedID = nil
     }
-    if let id = sidebar.hoveredFolderItemID, item(id, in: app) != nil {
+    if let id = restedRow(sidebar), item(id, in: app) != nil {
       guard sidebar.peekItemID != id else { return }
       let delay = sidebar.peekItemID == nil ? openDelay : switchDelay
       sidebar.peekTask = Task { @MainActor [weak app] in
         try? await Task.sleep(for: delay)
         // Only while Dew is the app in front: the list tracks the pointer in the background too, and the peek takes the
         // keyboard for its search field.
-        guard !Task.isCancelled, NSApp.isActive, let app, app.sidebar.hoveredFolderItemID == id, !app.sidebar.isDragging,
+        guard !Task.isCancelled, NSApp.isActive, let app, restedRow(app.sidebar) == id, !app.sidebar.isDragging,
               app.sidebar.renamingFolderItemID != id, app.sidebar.iconPickerItemID == nil, item(id, in: app) != nil else { return }
         app.sidebar.peekEngaged = false
         app.sidebar.peekItemID = id
@@ -110,20 +118,23 @@ enum FolderPeek {
       try? await Task.sleep(for: closeDelay)
       guard !Task.isCancelled, let app else { return }
       let sidebar = app.sidebar
-      guard let id = sidebar.peekItemID, !sidebar.peekHovered, !sidebar.peekEngaged, sidebar.hoveredFolderItemID != id else { return }
-      close(app)
+      guard let id = sidebar.peekItemID, !sidebar.peekHovered, !sidebar.peekEngaged, restedRow(sidebar) != id else { return }
+      close(app, onRowButton: sidebar.folderButtonHoverID == id)
     }
   }
 
   /// Closes it. The row's hover is worked out again from where the pointer is now (it may have gone into the peek and
   /// on from there, unseen by the list), and that row gets no new peek until the pointer has left it.
-  static func close(_ app: AppState) {
+  /// - Parameter onRowButton: the pointer resting on the row's ✓ closed it: the row stays hovered, its ✓ under the
+  ///   pointer, and the peek comes back when the pointer goes back onto the row's name.
+  static func close(_ app: AppState, onRowButton: Bool = false) {
     let sidebar = app.sidebar
     sidebar.peekTask?.cancel()
-    sidebar.peekSuppressedID = sidebar.peekItemID
+    sidebar.peekSuppressedID = onRowButton ? nil : sidebar.peekItemID
     sidebar.peekItemID = nil
     sidebar.peekHovered = false
     sidebar.peekEngaged = false
+    guard !onRowButton else { return }
     sidebar.hoveredFolderItemID = nil
     DispatchQueue.main.async { [weak app] in app?.dragController.tabList?.reconcileHover() }
   }
@@ -332,9 +343,9 @@ struct FolderPeekView: View {
 }
 
 /// Where a row's peek comes out: its own glass bubble beside the row, not a system popover. The toasts' card on the
-/// glass frame (the frame's glass, the selected pages' emboss) in the tooltips' bubble, its soft tip at the row; the
-/// floating glass panels' faint shadow around it. Without the glass frame, the frame colour with the tooltips'
-/// hairline.
+/// glass frame (the frame's glass, the selected pages' emboss) in a bubble with a soft tip at the row
+/// (`FolderPeekShape`: the tooltips have no tip, the peek keeps its own); the floating glass panels' faint shadow
+/// around it. Without the glass frame, the frame colour with a hairline.
 struct FolderPeekAnchor: NSViewRepresentable {
   let id: UUID
   let item: FolderPeek.Item
@@ -342,13 +353,13 @@ struct FolderPeekAnchor: NSViewRepresentable {
   let app: AppState
   let palette: Palette
 
-  func makeNSView(context: Context) -> TopBarPassthroughView { TopBarPassthroughView() }
+  func makeNSView(context: Context) -> DewPassthroughView { DewPassthroughView() }
 
-  func updateNSView(_ view: TopBarPassthroughView, context: Context) {
+  func updateNSView(_ view: DewPassthroughView, context: Context) {
     context.coordinator.update(anchor: view, id: id, item: item, isPresented: isPresented, app: app, palette: palette)
   }
 
-  static func dismantleNSView(_ view: TopBarPassthroughView, coordinator: Coordinator) {
+  static func dismantleNSView(_ view: DewPassthroughView, coordinator: Coordinator) {
     coordinator.close(animated: false)
     coordinator.forget()
   }
@@ -420,13 +431,13 @@ struct FolderPeekAnchor: NSViewRepresentable {
       })
     }
 
-    /// Beside the row, its tip at the row's middle (the tooltips' layout, on the row's trailing side).
+    /// Beside the row, its tip at the row's middle (`FolderPeekLayout`).
     private func place() {
       guard let window, let anchor, let parent = anchor.window, let screen = parent.screen ?? NSScreen.main,
             let size = state.bodySize else { return }
       let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil)).insetBy(dx: -FolderPeekBubble.gap, dy: 0)
-      let layout = TopBarToolTipLayout.place(body: size, anchor: row, screen: screen.visibleFrame, placement: .trailing,
-                                             cornerRadius: FolderPeekView.cornerRadius)
+      let layout = FolderPeekLayout.place(body: size, anchor: row, screen: screen.visibleFrame,
+                                          cornerRadius: FolderPeekView.cornerRadius)
       if state.layout != layout { state.layout = layout }
       let frame = layout.frame.insetBy(dx: -FolderPeekBubble.margin, dy: -FolderPeekBubble.margin)
       if window.frame != frame { window.setFrame(frame, display: true) }
@@ -492,7 +503,7 @@ struct FolderPeekBubble: View {
   final class Spot {
     /// The list's size, tip and shadow room left out: what the bubble is placed from.
     var bodySize: CGSize?
-    var layout: TopBarToolTipLayout?
+    var layout: FolderPeekLayout?
   }
 
   /// Between the row's edge and the tip's point.
@@ -510,8 +521,8 @@ struct FolderPeekBubble: View {
     let side = state.layout?.side ?? .leading
     let tip = state.layout?.tip ?? .centered(20)
     let radius = FolderPeekView.cornerRadius
-    let shape = TopBarToolTipShape(side: side, tip: tip, cornerRadius: radius)
-    let tipRoom = TopBarToolTipMetrics.tipLength
+    let shape = FolderPeekShape(side: side, tip: tip, cornerRadius: radius)
+    let tipRoom = FolderPeekMetrics.tipLength
     FolderPeekView(item: item)
       .fixedSize()
       .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -533,11 +544,13 @@ struct FolderPeekBubble: View {
         }
       }
       .opacity(state.layout == nil ? 0 : 1)
-      .padding(TopBarToolTipMetrics.outline)
+      .padding(FolderPeekMetrics.outline)
       .padding(Self.margin)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .environment(app)
       .environment(palette)
       .environment(\.colorScheme, palette.resolvedColorScheme)
+      // A tooltip in the peek shows while the peek is up (the window's own controls' don't, `ToolTipGate`).
+      .dewToolTipLayer(.modal)
   }
 }

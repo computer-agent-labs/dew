@@ -1,0 +1,134 @@
+import AppKit
+
+/// What every tooltip shares: the settings the app module hands in, the timing between one tooltip and the next, and
+/// the events that take tooltips away. The tooltips' views live in about twenty hosting views of their own (table
+/// rows, the modal layer, Peek's buttons, mini-windows, popovers), so these come from here and not from the
+/// environment.
+@MainActor
+public final class DewToolTipCenter {
+  public static let shared = DewToolTipCenter()
+
+  /// Settings › General "Reduce informational hints": hints wait 1.5 s.
+  public var reduceHints = false
+
+  /// Whether a tooltip on `layer` may show in `window` right now (a modal is up, a tile is being dragged, ⌥⌘N's bar
+  /// floats over another app). The app module sets it, and calls `dismissAll` when what it reads changes (`retryGated`
+  /// when a change only lets tooltips show again).
+  public var gate: @MainActor (NSWindow, DewToolTipLayer) -> Bool = { _, _ in true }
+
+  var timing = DewToolTipTiming()
+
+  /// The controls under the pointer whose tooltip waits or shows.
+  private let active = NSHashTable<DewToolTipSession>.weakObjects()
+  private var monitor: Any?
+  private var moveObservers: [NSObjectProtocol] = []
+  /// Bubbles fading out.
+  private var fading: [NSWindow] = []
+
+  private init() {
+    // Another app came forward under a still pointer: no exit comes, and the tooltip would stay up over that app (seen
+    // next to ⌥⌘N's bar).
+    NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.dismiss { $0.layer != .standalone } }
+    }
+  }
+
+  /// Takes every waiting or shown tooltip away, until the pointer leaves its control and comes back.
+  public func dismissAll() {
+    dismiss { _ in true }
+  }
+
+  /// What the gate kept from showing has gone (a folder's peek closed): the tooltip whose delay ended meanwhile shows.
+  public func retryGated() {
+    for session in active.allObjects { session.retry() }
+  }
+
+  /// `session`'s control went from under the pointer with no hover change (its window moved, its view was hidden): its
+  /// tooltip goes, and the next one waits again.
+  func dismiss(_ session: DewToolTipSession) {
+    timing.reset()
+    session.dismiss()
+  }
+
+  func add(_ session: DewToolTipSession) {
+    active.add(session)
+    updateMonitor()
+  }
+
+  func remove(_ session: DewToolTipSession) {
+    active.remove(session)
+    updateMonitor()
+  }
+
+  /// A hint other than `session`'s is up: `session`'s shows at once.
+  func anotherShown(than session: DewToolTipSession) -> Bool {
+    active.allObjects.contains { $0 !== session && $0.presented && !$0.alwaysWaits }
+  }
+
+  /// Fades a bubble out; `flushFading` takes it away at once (the next bubble is showing).
+  func fadeOut(_ window: NSWindow) {
+    fading.append(window)
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.1
+      window.animator().alphaValue = 0
+    }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(120))
+      guard let self, self.fading.contains(where: { $0 === window }) else { return }
+      window.orderOut(nil)
+      self.fading.removeAll { $0 === window }
+    }
+  }
+
+  func flushFading() {
+    for window in fading { window.orderOut(nil) }
+    fading.removeAll()
+  }
+
+  private func dismiss(where matches: (DewToolTipSession) -> Bool) {
+    timing.reset()
+    for session in active.allObjects where matches(session) { session.dismiss() }
+  }
+
+  /// While a tooltip waits or shows: a click or a key takes it away (the person is acting, not asking), and a scroll
+  /// too (a table's rows move under the pointer with no hover change, so the bubble stayed where its row had been).
+  private func updateMonitor() {
+    let needed = !active.allObjects.isEmpty
+    if needed, monitor == nil {
+      let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
+      monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+        let isScroll = event.type == .scrollWheel
+        MainActor.assumeIsolated { self?.handle(scroll: isScroll) }
+        return event
+      }
+      // A window moves its control from under the pointer while the tooltip still waits, with no hover change: it
+      // would show beside a control the pointer isn't on. (A shown one watches its own window, `DewToolTipAnchor`.)
+      for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+        moveObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+          guard let window = (note.object as AnyObject?).map(ObjectIdentifier.init) else { return }
+          MainActor.assumeIsolated { self?.moved(window) }
+        })
+      }
+    } else if !needed, let monitor {
+      NSEvent.removeMonitor(monitor)
+      self.monitor = nil
+      for observer in moveObservers { NotificationCenter.default.removeObserver(observer) }
+      moveObservers = []
+    }
+  }
+
+  private func moved(_ window: ObjectIdentifier) {
+    for session in active.allObjects where !session.presented && session.leftPointer?(window) == true { dismiss(session) }
+  }
+
+  private func handle(scroll: Bool) {
+    guard scroll else {
+      dismissAll()
+      return
+    }
+    timing.reset()
+    for session in active.allObjects {
+      if session.presented { session.dismiss() } else { session.wait() }
+    }
+  }
+}

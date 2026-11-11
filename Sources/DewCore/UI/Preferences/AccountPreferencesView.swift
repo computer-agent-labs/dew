@@ -257,7 +257,7 @@ public struct AccountInfoRow: View {
     .buttonStyle(.plain)
     .onHover { hovered = $0 }
     .dewPointerStyle(.link)
-    .help("Copy")
+    .dewToolTip("Copy")
     .accessibilityLabel("Copy \(text)")
     .animationWrapper(.fastSnap, value: hovered)
   }

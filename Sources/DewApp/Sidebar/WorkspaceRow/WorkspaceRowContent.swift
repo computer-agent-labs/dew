@@ -154,7 +154,7 @@ struct WorkspaceRowTile: View {
     .buttonStyle(WorkspaceRowPressStyle())
     .dewPointerStyle(.link)
     // The row says which tile the pointer is on (`hoveredTile`), not SwiftUI's hover.
-    .topBarToolTip(controller.isSettledIdle ? [tooltip] : [], externalHover: controller.hoveredTile == workspace.id, placement: .below)
+    .dewToolTip(controller.isSettledIdle ? [tooltip] : [], side: .below, externalHover: controller.hoveredTile == workspace.id)
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .frame(width: WorkspaceRowSlots.pitch, height: WorkspaceRowSlots.height)
     .accessibilityElement(children: .ignore)
@@ -163,8 +163,8 @@ struct WorkspaceRowTile: View {
     .accessibilityIdentifier("workspaceRow.tile.\(workspace.id.uuidString)")
   }
 
-  private var tooltip: TopBarToolTip {
-    return TopBarToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
+  private var tooltip: DewToolTip {
+    return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
   }
 
   private var accessibilityLabel: String {
@@ -203,8 +203,8 @@ struct WorkspaceRowCreateTile: View {
     }
     .buttonStyle(WorkspaceRowPressStyle())
     .dewPointerStyle(.link)
-    .topBarToolTip(controller.isSettledIdle ? [TopBarToolTip("New workspace", shortcut: app.keycaps(.createWorkspace))] : [],
-                   externalHover: controller.hoveredTile == WorkspaceRowController.createFocusID, placement: .below)
+    .dewToolTip(controller.isSettledIdle ? [DewToolTip("New workspace", shortcut: app.keycaps(.createWorkspace))] : [],
+                side: .below, externalHover: controller.hoveredTile == WorkspaceRowController.createFocusID)
     .frame(width: WorkspaceRowSlots.pitch, height: WorkspaceRowSlots.height)
     .accessibilityLabel("New workspace")
     .accessibilityIdentifier("workspaceRow.create")

@@ -79,10 +79,11 @@ struct FindBarView: View {
             Button { step(forward: false) } label: {
               Image(systemName: "chevron.left").frame(width: 25, height: 30)
             }
-            .help("Previous match")
             .accessibilityLabel("Previous match")
             .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
             .disabled(!canStep)
+            // Outside `disabled`: a disabled button still says what it is.
+            .dewToolTip("Previous match")
             .accessibilityIdentifier("findBar.previous")
 
             Divider().padding(.vertical, 5).opacity(0.5)
@@ -90,10 +91,10 @@ struct FindBarView: View {
             Button { step(forward: true) } label: {
               Image(systemName: "chevron.right").frame(width: 25, height: 30)
             }
-            .help("Next match")
             .accessibilityLabel("Next match")
             .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
             .disabled(!canStep)
+            .dewToolTip("Next match")
             .accessibilityIdentifier("findBar.next")
           }
           .frame(height: 30)

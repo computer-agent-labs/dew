@@ -80,7 +80,7 @@ struct CardManagerView: View {
                                fillContainer: true))
         .frame(width: 32, height: 32)
         .smoothCornerRadius(5)
-        .help("New card")
+        .dewToolTip("New card")
       }
 
       HStack(alignment: .top, spacing: 0) {
@@ -287,7 +287,7 @@ struct CardDetailView: View {
     if editing || !text.wrappedValue.isEmpty {
       HStack {
         if let icon {
-          Image(systemName: icon).foregroundColor(.secondary.opacity(0.7)).frame(width: 20).help(title)
+          Image(systemName: icon).foregroundColor(.secondary.opacity(0.7)).frame(width: 20).dewToolTip(title, side: .leading)
         }
         HStack(spacing: 4) {
           Group {
@@ -300,11 +300,13 @@ struct CardDetailView: View {
             }
           }
           .textFieldStyle(.plain)
-          .help(title)
+          // The icon names the field; one without an icon (the nickname) says its name itself.
+          .dewToolTip(icon == nil ? [DewToolTip(title)] : [], side: .leading)
+          .accessibilityHint(Text(verbatim: title))
           if !editing, !text.wrappedValue.isEmpty {
             Button { copy(text.wrappedValue, title) } label: { Image(systemName: "doc.on.doc") }
               .buttonStyle(.basic)
-              .help("Copy \(title.lowercased())")
+              .dewToolTip("Copy \(title.lowercased())")
           }
         }
         .passwordFieldChrome(theme)

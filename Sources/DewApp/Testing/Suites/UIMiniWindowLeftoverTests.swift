@@ -25,10 +25,25 @@ extension UISuites {
         let number = mini?.windowNumber ?? 0
         try ctx.unwrap(mini, "mini-window").makeKeyAndOrderFront(nil)
         try await ctx.waitUntil("\(label): mini-window is key", timeout: 3) { mini?.isKeyWindow == true }
+        // Clear of the screen's edges (`UISuites.keepOffScreenEdges`: a hover in the screen's top right corner didn't
+        // reach the app on the test Mac).
+        if let m = mini { await UISuites.keepOffScreenEdges(m, ctx) }
         try await ctx.waitUntil("\(label): button on screen", timeout: 3) { mini.flatMap { E2EViewFrames.frame(identifier, in: $0) } != nil }
         let button = try ctx.unwrap(mini.flatMap { E2EViewFrames.frame(identifier, in: $0) }, label)
         await E2EInput.hover(to: NSPoint(x: button.midX, y: button.midY), in: try ctx.unwrap(mini, "mini-window"))
-        try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { mini.flatMap(popover(of:)) != nil }
+        do {
+          try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { mini.flatMap(popover(of:)) != nil }
+        } catch {
+          ctx.log("no tooltip: app active \(NSApp.isActive), mini-window key \(mini?.isKeyWindow == true), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+          throw error
+        }
+        // Faded in: the bubble under the header's button.
+        await ctx.sleep(0.25)
+        if let mini, let tip = popover(of: mini),
+           let image = E2ECapture.screenImage(in: mini.convertToScreen(button).union(tip.frame).insetBy(dx: -70, dy: -40)),
+           let png = E2ECapture.pngData(image) {
+          ctx.attach(png, name: "tooltip-mini-window-\(label == "Done" ? "done" : "pop-in").png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+        }
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: try ctx.unwrap(mini, "mini-window"))
         try await ctx.waitUntil("\(label): the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
         return ({ mini }, number)
@@ -111,7 +126,7 @@ extension UISuites {
 
 /// A visible popover (list) or tooltip attached to `window`.
 @MainActor private func popover(of window: NSWindow) -> NSWindow? {
-  window.childWindows?.first { $0.isVisible && ($0 is TopBarToolTipWindow || String(describing: type(of: $0)).contains("Popover")) }
+  window.childWindows?.first { $0.isVisible && ($0 is DewToolTipWindow || String(describing: type(of: $0)).contains("Popover")) }
 }
 
 /// The window server still showing window `number` (on this desktop).

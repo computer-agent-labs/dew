@@ -404,7 +404,8 @@ private struct SitePreferenceRow: View {
       } else {
         Image(systemName: "globe").frame(width: 15, height: 15)
       }
-      Text(name).font(SettingsMetrics.titleFont).lineLimit(1).foregroundColor(selected ? .primary : .secondary).help(name)
+      Text(name).font(SettingsMetrics.titleFont).lineLimit(1).foregroundColor(selected ? .primary : .secondary)
+        .dewToolTipReveal(name, font: SettingsMetrics.titleFont, side: .trailing)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(10)

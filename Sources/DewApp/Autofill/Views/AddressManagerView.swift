@@ -96,7 +96,7 @@ struct AddressManagerView: View {
                                fillContainer: true))
         .frame(width: 32, height: 32)
         .smoothCornerRadius(5)
-        .help("New address")
+        .dewToolTip("New address")
         .accessibilityIdentifier("autofill.addresses.new")
       }
 
@@ -319,7 +319,7 @@ struct AddressDetailView: View {
         Image(systemName: icon)
           .foregroundColor(.secondary.opacity(0.7))
           .frame(width: 20)
-          .help(title)
+          .dewToolTip(title, side: .leading)
       }
       HStack(spacing: 4) {
         Group {
@@ -338,7 +338,9 @@ struct AddressDetailView: View {
           }
         }
         .textFieldStyle(.plain)
-        .help(title)
+        // The icon names the field; one without an icon says its name itself.
+        .dewToolTip(icon == nil ? [DewToolTip(title)] : [], side: .leading)
+        .accessibilityHint(Text(verbatim: title))
       }
       .passwordFieldChrome(theme)
     }
