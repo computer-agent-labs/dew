@@ -46,12 +46,16 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     self.id = id; self.what = what; self.at = at; self.chat = chat; self.undone = undone
   }
 
-  /// "Websites › Preview URL on hover: Off → On", "Morning ☀️: ⌥M".
-  public var line: String {
+  /// "Websites › Preview URL on hover: Off → On", "Morning ☀️: opt+m": keys as `DewKeys` writes them (what Dew Agent reads).
+  public var line: String { line(keys: { $0 }) }
+
+  /// The line with each shortcut written by `keys` (the panel's: "Ask Dew: ⌘J → ⌥⌘A", as the person reads keys).
+  public func line(keys: (String) -> String) -> String {
     switch what {
     case .setting(let change): return change.line
     case .shortcut(_, let title, let before, let after, _, _):
-      return "\(title): \(before.isEmpty ? "no shortcut" : before.joined(separator: ", ")) → \(after.isEmpty ? "no shortcut" : after.joined(separator: ", "))"
+      func written(_ list: [String]) -> String { list.isEmpty ? "no shortcut" : list.map(keys).joined(separator: ", ") }
+      return "\(title): \(written(before)) → \(written(after))"
     }
   }
 }
