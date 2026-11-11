@@ -55,7 +55,13 @@ public struct BrowserImportApplier {
     var created: [Workspace] = []
     if let bookmarks, let favorites = favoritesWorkspace(bookmarks) { created.append(favorites) }
     created += payload.session.map(makeWorkspace)
-    let overflow = addApplets(payload.applets, summary: &summary)
+    // A second import of the same windows or spaces (setup's import, then Import from Browser; or the same browser
+    // twice) adds nothing for them: history and bookmarks already de-duplicate.
+    created.removeAll(where: isAlreadyImported)
+    // Favorites past the applet places that an earlier import already made locked pages (its "Favorites" folder) don't
+    // come in again: with every space already imported, they'd make a new "Favorites" workspace each time.
+    let lockedPages = Set(library.workspacesArray.flatMap(\.tabs).filter(\.locked).compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
+    let overflow = addApplets(payload.applets, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
     if !overflow.isEmpty {
       let target = created.first { !payload.session.isEmpty && $0.title != "Favorites" } ?? {
         let workspace = Workspace(title: "Favorites", icon: "⭐️")
@@ -124,6 +130,18 @@ public struct BrowserImportApplier {
     }
     FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
+  }
+
+  /// The library already has a workspace of this name holding every page of `workspace` (it came from an earlier
+  /// import, maybe rearranged since; an empty space, any of that name). A window that gained pages, or a renamed
+  /// workspace, still comes in.
+  func isAlreadyImported(_ workspace: Workspace) -> Bool {
+    let pages = Set(workspace.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
+    guard let title = workspace.title else { return false }
+    return library.workspacesArray.contains { existing in
+      existing !== workspace && existing.title?.caseInsensitiveCompare(title) == .orderedSame
+        && pages.isSubset(of: Set(existing.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) }))
+    }
   }
 
   nonisolated static func pageKey(_ url: URL) -> String {

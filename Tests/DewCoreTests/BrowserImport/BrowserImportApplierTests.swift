@@ -105,6 +105,27 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(counts.2, 8)
   }
 
+  /// Importing the same windows again (setup's import, then Import from Browser) adds no workspace whose pages are all
+  /// in a workspace of the same name already; a window that gained a page, or a renamed workspace, still comes in.
+  func testReimportDoesNotDuplicateWorkspaces() async throws {
+    try fixture.makeChrome()
+    let payload = read(.chrome, [.bookmarks, .session])
+    let library = BrowserLibrary()
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+    let first = try await applier.apply(payload)
+    XCTAssertEqual(first.workspaces, 3)
+    // Rearranged since: a page closed in one, one added to another.
+    library.workspaces[1].tabs.last.map { library.workspaces[1].removeFromTabs($0) }
+    library.workspaces[2].addToTabs(BrowserTab(url: URL(string: "https://added.example.com/")!, title: "Added"))
+    let second = try await applier.apply(payload)
+    XCTAssertEqual(second.workspaces, 1, "only the window that lost a page comes in again")
+    XCTAssertEqual(library.workspaces.count, 4)
+    XCTAssertEqual(library.workspaces.filter { $0.title == "Chrome window 1" }.count, 2)
+    library.workspaces[0].title = "Bar"
+    let third = try await applier.apply(read(.chrome, [.bookmarks]))
+    XCTAssertEqual(third.workspaces, 1, "a renamed Favorites workspace isn't the bookmarks bar any more")
+  }
+
   /// Browsers' visit times have fractions finer than the millisecond the database keeps (Chrome's and Firefox's are in
   /// µs): a re-import still finds every one of them there. A key rounded to the millisecond missed those whose fraction
   /// was half a millisecond or more, and added them again.
@@ -184,6 +205,14 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(work.tabs.first?.url?.host, "extra.example.com")
     XCTAssertEqual(FolderLayout.folder(of: work.tabs[0])?.id, favorites.id)
     XCTAssertTrue(work.tabs[0].locked)
+
+    // Imported again (setup's import, then Import from Browser): the spaces are there already, and so is the extra
+    // favorite, as a locked page in their Favorites folder: no new "Favorites" workspace for it.
+    let count = library.workspaces.count
+    let again = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(payload)
+    XCTAssertEqual(again.workspaces, 0)
+    XCTAssertEqual(library.workspaces.count, count)
+    XCTAssertEqual(library.workspaces.flatMap(\.tabs).filter { $0.url?.host == "extra.example.com" }.count, 1)
   }
 
   /// Zen one to one: spaces → workspaces (names, icons), essentials → applets, pinned → locked pages, folders → folders
