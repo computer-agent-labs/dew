@@ -30,7 +30,9 @@
 #                  it back in System Settings › Desktop & Dock › Default web browser. Setup's import reads this Mac's
 #                  real browsers (it may ask for a browser's Safe Storage password) and copies what it brings into
 #                  the instance's profile: pick Start fresh to keep real data out; `stop --name first-launch --purge`
-#                  deletes the profile. Add `-- --intro-reduce-motion` for Reduce Motion's fade.
+#                  deletes the profile. It runs the build from build/DerivedData, not an Applications folder, so
+#                  the welcome card has no "Keep Dew in the Dock" tick (an installed Dew in /Applications shows it).
+#                  Add `-- --intro-reduce-motion` for Reduce Motion's fade.
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 #   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
