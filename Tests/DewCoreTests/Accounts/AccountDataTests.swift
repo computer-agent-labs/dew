@@ -508,7 +508,7 @@ final class AccountDataTests: XCTestCase {
   func testEveryKeyReadFromTheMacsSettingsIsTheMacs() {
     let read = [
       // The sign-in (`DewAccount`, `AccountDataWiring.storedSession`) and the server's name for this Mac (`BackendWiring`).
-      DewAccount.profileDefaultsKey, DewAccount.newAccountsDefaultsKey, "deviceID",
+      DewAccount.profileDefaultsKey, DewAccount.newAccountsDefaultsKey, MachineSettings.deviceIDKey,
       // The first-launch intro and What's new.
       FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey,
       // Crash records and the crash note under the pages.
