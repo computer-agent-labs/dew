@@ -111,6 +111,8 @@ final class AppState {
   @ObservationIgnored private(set) var commandHold: CommandHoldMonitor!
   /// Settings › Advanced › Experimental › "Workspace row": the row of workspaces under the title.
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
+  /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
+  @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -181,6 +183,7 @@ final class AppState {
     edgeReveal = EdgeRevealController(app: self)
     commandHold = CommandHoldMonitor(app: self)
     workspaceRow = WorkspaceRowController(app: self)
+    nowPlaying = NowPlayingController(app: self)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -236,6 +239,7 @@ final class AppState {
     displayedSecondaryTab = nil
     commandHold.uninstall()
     workspaceRow.uninstall()
+    nowPlaying.uninstall()
     edgeReveal.uninstall()
   }
 

@@ -882,6 +882,14 @@ struct PendingPopup {
 };
 }  // namespace
 
+/// A frame's media session: its JSON as the helper's observer wrote it (never ""), and when it last started playing (a
+/// counter; 0 while it never did).
+struct MediaSessionFrame {
+  std::string json;
+  bool playing = false;
+  uint64_t started = 0;
+};
+
 /// A `rendererProcessIDsWithCompletion:` waiting for its frames' answers.
 struct ProcessQuery {
   std::set<int> pids;
@@ -1136,6 +1144,13 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   int _nextProcessQuery;
   std::map<int, ProcessQuery> _processQueries;
   std::map<std::string, std::array<bool, 4>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP, protected video
+  std::map<std::string, MediaSessionFrame> _mediaSessionFrames;
+  uint64_t _mediaSessionStarts;
+  std::string _mediaSessionFrame;  // the frame whose session is reported ("" for none)
+  BOOL _mediaSessionPlaying, _mediaSessionCanGoNext, _mediaSessionCanGoPrevious, _mediaSessionHasVideo;
+  NSString* _mediaSessionTitle;
+  NSString* _mediaSessionArtist;
+  NSString* _mediaSessionDocument;  // the reporting document's id: its buttons are for that document only
   BOOL _docPiP;
   DewStateFields _pendingFields;
   BOOL _flushScheduled;
@@ -1432,6 +1447,27 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 - (BOOL)isInPictureInPicture {
   return _isInPictureInPicture || _docPiP;
+}
+- (BOOL)hasMediaSession {
+  return !_mediaSessionFrame.empty();
+}
+- (BOOL)mediaSessionPlaying {
+  return _mediaSessionPlaying;
+}
+- (NSString*)mediaSessionTitle {
+  return _mediaSessionTitle ?: @"";
+}
+- (NSString*)mediaSessionArtist {
+  return _mediaSessionArtist ?: @"";
+}
+- (BOOL)mediaSessionCanGoNext {
+  return _mediaSessionCanGoNext;
+}
+- (BOOL)mediaSessionCanGoPrevious {
+  return _mediaSessionCanGoPrevious;
+}
+- (BOOL)mediaSessionHasVideo {
+  return _mediaSessionHasVideo;
 }
 - (BOOL)isSecure {
   return _isSecure;
@@ -3599,6 +3635,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _hasProtectedVideo = NO;
   _isInPictureInPicture = NO;
   _isEditableFocused = NO;
+  [self clearMediaSession];
   [self notify:DewStateFieldCrash | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldMedia | DewStateFieldFocus |
                DewStateFieldCapture | [self resetMainContent]];
 }
@@ -3726,6 +3763,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   _hasProtectedVideo = NO;
   _isInPictureInPicture = NO;
   _isEditableFocused = NO;
+  [self clearMediaSession];
   _capCamera = _capMic = _capScreen = NO;
   // No main content either (a later answer about the freed document is dropped: its generation is gone).
   [self notify:DewStateFieldDiscard | DewStateFieldLoading | DewStateFieldAudio | DewStateFieldMedia | DewStateFieldFocus |
@@ -3933,6 +3971,19 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
     _mediaFrames[frameId] = {args->GetBool(0), args->GetBool(1), args->GetBool(2), args->GetSize() > 3 && args->GetBool(3)};
     [self recomputeMedia];
+    const std::string session = args->GetSize() > 4 ? args->GetString(4).ToString() : std::string();
+    if (session.empty()) {
+      _mediaSessionFrames.erase(frameId);
+    } else {
+      MediaSessionFrame& f = _mediaSessionFrames[frameId];
+      const bool playing = session.rfind("{\"p\":1", 0) == 0;  // as the observer writes it (JSON.stringify, "p" first)
+      if (playing && !f.playing) {
+        f.started = ++_mediaSessionStarts;
+      }
+      f.playing = playing;
+      f.json = session;
+    }
+    [self recomputeMediaSession];
   } else if (name == DEW_MSG_COLORS) {
     // A freed page's empty document (still in a renderer another page uses) reports too: never its colours.
     if (!args || args->GetSize() < 2 || (frame && !frame->IsMain()) || _awaitingDocument) {
@@ -4079,6 +4130,9 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (_mediaFrames.erase(frameId)) {
       [self recomputeMedia];
     }
+    if (_mediaSessionFrames.erase(frameId)) {
+      [self recomputeMediaSession];
+    }
     if (changed) {
       BOOL now = !_editableFrames.empty();
       if (now != _isEditableFocused) {
@@ -4132,6 +4186,88 @@ static NSColor* ParseCSSColor(NSString* s) {
   if (protectedEnded) {
     [self pumpTopSample];  // a measurement held while it was there
   }
+}
+
+/// The session reported for the page: of the frames that have one, the one playing (the latest to start when several
+/// do), else the one that played last.
+- (void)recomputeMediaSession {
+  std::string chosen;
+  const MediaSessionFrame* best = nullptr;
+  for (auto& it : _mediaSessionFrames) {
+    const MediaSessionFrame& f = it.second;
+    if (!best || (f.playing != best->playing ? f.playing : f.started > best->started)) {
+      best = &f;
+      chosen = it.first;
+    }
+  }
+  NSString* title = @"";
+  NSString* artist = @"";
+  NSString* document = @"";
+  BOOL playing = NO, next = NO, previous = NO, video = NO;
+  if (best) {
+    NSData* data = [NSData dataWithBytes:best->json.data() length:best->json.size()];
+    NSDictionary* info = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if ([info isKindOfClass:[NSDictionary class]]) {
+      playing = [info[@"p"] respondsToSelector:@selector(boolValue)] && [info[@"p"] boolValue];
+      next = [info[@"n"] respondsToSelector:@selector(boolValue)] && [info[@"n"] boolValue];
+      previous = [info[@"v"] respondsToSelector:@selector(boolValue)] && [info[@"v"] boolValue];
+      // A video of the main frame's document: where `-togglePictureInPicture` looks (a frame's video isn't offered).
+      CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+      video = [info[@"c"] respondsToSelector:@selector(boolValue)] && [info[@"c"] boolValue] && main &&
+              main->GetIdentifier().ToString() == chosen;
+      if ([info[@"t"] isKindOfClass:[NSString class]]) {
+        title = info[@"t"];
+      }
+      if ([info[@"a"] isKindOfClass:[NSString class]]) {
+        artist = info[@"a"];
+      }
+      if ([info[@"d"] isKindOfClass:[NSString class]]) {
+        document = info[@"d"];
+      }
+    }
+  }
+  _mediaSessionDocument = [document copy];
+  if (chosen == _mediaSessionFrame && playing == _mediaSessionPlaying && next == _mediaSessionCanGoNext &&
+      previous == _mediaSessionCanGoPrevious && video == _mediaSessionHasVideo && [title isEqualToString:_mediaSessionTitle ?: @""] &&
+      [artist isEqualToString:_mediaSessionArtist ?: @""]) {
+    return;
+  }
+  _mediaSessionFrame = chosen;
+  _mediaSessionPlaying = playing;
+  _mediaSessionCanGoNext = next;
+  _mediaSessionCanGoPrevious = previous;
+  _mediaSessionHasVideo = video;
+  _mediaSessionTitle = [title copy];
+  _mediaSessionArtist = [artist copy];
+  [self notify:DewStateFieldMediaSession];
+}
+
+/// The page's frames are gone (crashed, freed in place): no session. The caller notifies.
+- (void)clearMediaSession {
+  _mediaSessionFrames.clear();
+  if (_mediaSessionFrame.empty()) {
+    return;
+  }
+  _mediaSessionFrame.clear();
+  _mediaSessionPlaying = _mediaSessionCanGoNext = _mediaSessionCanGoPrevious = _mediaSessionHasVideo = NO;
+  _mediaSessionTitle = nil;
+  _mediaSessionArtist = nil;
+  _mediaSessionDocument = nil;
+  [self notify:DewStateFieldMediaSession];
+}
+
+- (void)mediaControl:(NSString*)action {
+  if (!_cefBrowser || _mediaSessionFrame.empty() || action.length == 0) {
+    return;
+  }
+  CefRefPtr<CefFrame> frame = _cefBrowser->GetFrameByIdentifier(_mediaSessionFrame);
+  if (!frame || !frame->IsValid()) {
+    return;
+  }
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_MEDIA_CONTROL);
+  msg->GetArgumentList()->SetString(0, action.UTF8String);
+  msg->GetArgumentList()->SetString(1, (_mediaSessionDocument ?: @"").UTF8String);
+  frame->SendProcessMessage(PID_RENDERER, msg);
 }
 
 // MARK: Page top colour ("Magic" theme)

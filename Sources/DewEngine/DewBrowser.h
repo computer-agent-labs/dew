@@ -146,6 +146,20 @@ NS_SWIFT_UI_ACTOR
 /// capture takes protected video off its own layer on screen for that frame: it blinks).
 @property(nonatomic, readonly) BOOL hasProtectedVideo;
 @property(nonatomic, readonly) BOOL isInPictureInPicture;
+/// The page's media session (the sidebar's player card): sound the person could hear started in one of its frames, and
+/// that media hasn't ended or left; it stays through a pause. The frame playing now, else the one that played last.
+/// Told with `DewStateFieldMediaSession`.
+@property(nonatomic, readonly) BOOL hasMediaSession;
+@property(nonatomic, readonly) BOOL mediaSessionPlaying;
+/// What the page told `navigator.mediaSession` ("" when it told nothing).
+@property(nonatomic, readonly, copy) NSString* mediaSessionTitle;
+@property(nonatomic, readonly, copy) NSString* mediaSessionArtist;
+/// The page took a handler for the next / the previous track.
+@property(nonatomic, readonly) BOOL mediaSessionCanGoNext;
+@property(nonatomic, readonly) BOOL mediaSessionCanGoPrevious;
+/// What the session follows is a video in the main frame's document that may go to Picture in Picture
+/// (`-togglePictureInPicture` finds it): the player card offers it.
+@property(nonatomic, readonly) BOOL mediaSessionHasVideo;
 @property(nonatomic, readonly) BOOL isSecure;
 @property(nonatomic, readonly) BOOL isEditableFocused;
 @property(nonatomic, readonly) BOOL isCapturingCamera;
@@ -194,6 +208,9 @@ NS_SWIFT_UI_ACTOR
 /// wants in `autoSize`. Calling it again applies new bounds.
 - (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;
 - (void)setAudioMuted:(BOOL)muted;
+/// "play", "pause", "next" or "previous", asked of the frame whose media session is reported, for the document that
+/// reported it (nothing happens when it just left). Next and previous only do something when the page took a handler.
+- (void)mediaControl:(NSString*)action;
 
 /// Evaluates `script` in the main frame's main world via CDP Runtime.evaluate (awaits promises).
 /// Completion receives the JSON-encoded value (nil for undefined) or an error message.

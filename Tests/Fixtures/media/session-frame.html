@@ -1,0 +1,32 @@
+<!doctype html>
+<html data-fixture="media.session-frame">
+<head>
+<meta charset="utf-8">
+<title>Player in a frame</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Player in a frame of another site</h1>
+<p>This page plays its own tone; the frame (the fixture's other origin) has the media session.</p>
+<div class="row"><button id="own">Play this page's own tone</button></div>
+<audio id="own-audio" src="/media/tone-long.webm" loop></audio>
+<iframe id="player" allow="autoplay" style="width: 100%; height: 320px; border: 1px solid #888"></iframe>
+<div id="log"></div>
+<script>
+(function () {
+  const own = document.getElementById('own-audio');
+  own.volume = 0.05;
+  document.getElementById('own').onclick = async function () { try { await own.play(); } catch (e) { F.report('playError', F.errorString(e)); } F.report('ownPaused', own.paused); };
+  own.addEventListener('pause', function () { F.report('ownPaused', true); });
+  own.addEventListener('playing', function () { F.report('ownPaused', false); });
+  F.report('ownPaused', true);
+  // The frame says how it is over postMessage (another origin: not readable from here).
+  window.addEventListener('message', function (e) { if (e.data && e.data.fixture === 'media.session') F.report('frame', e.data.state); });
+  document.getElementById('player').src = F.config.altOrigin + '/media/session.html?auto=' + (F.params.get('auto') || '0') + '&tell=1';
+  F.ready();
+})();
+</script>
+</body>
+</html>

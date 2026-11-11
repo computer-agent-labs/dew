@@ -113,6 +113,14 @@ public final class TabRuntime {
   /// A tab's page finished loading its document (main frame, no error).
   public var onDocumentLoaded: (@MainActor (UUID) -> Void)?
 
+  /// The pages with a media session now (each window's player card lists them).
+  public let mediaSessionPages = MediaSessionPages()
+  /// A card hidden with its ✕ comes back when the page is played again after being paused at least this long: a
+  /// person's play, not a stall or the next track.
+  public static let mediaDismissalPause: TimeInterval = 3
+  /// The time media sessions are stamped with (tests move it).
+  var mediaNow: () -> Date = { Date() }
+
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
   /// Conservative protection: once an editable element was focused, a URL-only reload cannot safely restore its
@@ -390,6 +398,8 @@ public final class TabRuntime {
     live.hasVideo = false
     live.isInPictureInPicture = false
     live.isEditableFocused = false
+    setMediaSession(nil, of: tab)
+    live.mediaDismissed = false
     live.isFullscreen = false
     live.fullscreenExitPending = false
     live.startedFirstLoad = false
@@ -441,6 +451,8 @@ public final class TabRuntime {
     live.hasVideo = false
     live.isInPictureInPicture = false
     live.isEditableFocused = false
+    setMediaSession(nil, of: tab)
+    live.mediaDismissed = false
     live.isFullscreen = false
     live.fullscreenExitPending = false
     live.startedFirstLoad = false
@@ -800,7 +812,9 @@ public final class TabRuntime {
                                hasActiveDownload: activeDownloads.values.contains {
                                  $0.originatingBrowser == nil || $0.originatingBrowser == browsers[tab.id]?.id
                                },
-                               hasEdits: typedTabs.contains(tab.id), inFullscreenWindow: tab.liveState.inFullscreenWindow)
+                               hasEdits: typedTabs.contains(tab.id), inFullscreenWindow: tab.liveState.inFullscreenWindow,
+                               // Not for a card closed with its ✕: nothing is left to play it again from.
+                               pausedMediaSince: tab.liveState.mediaSession == nil || tab.liveState.mediaDismissed ? nil : tab.liveState.mediaPausedAt)
   }
 
   // MARK: Pages of closed windows
@@ -1196,6 +1210,40 @@ public final class TabRuntime {
     return .cancel
   }
 
+  // MARK: Media session
+
+  /// The page's media session as the engine reports it (nil: none), with when it started playing and since when it's
+  /// paused.
+  private func setMediaSession(_ session: PageMediaSession?, of tab: BrowserTab) {
+    let live = tab.liveState
+    mediaSessionPages.set(tab.id, hasSession: session != nil)
+    guard live.mediaSession != session else { return }
+    let wasPlaying = live.mediaSession?.isPlaying ?? false
+    live.mediaSession = session
+    guard let session else {
+      live.mediaStartedAt = nil
+      live.mediaPausedAt = nil
+      return
+    }
+    let now = mediaNow()
+    if session.isPlaying, !wasPlaying {
+      // Played again by a person (it was paused for a while): a card hidden with its ✕ may show again.
+      if live.mediaDismissed, let pausedAt = live.mediaPausedAt, now.timeIntervalSince(pausedAt) >= Self.mediaDismissalPause {
+        live.mediaDismissed = false
+      }
+      live.mediaStartedAt = now
+      live.mediaPausedAt = nil
+    } else if !session.isPlaying, wasPlaying || live.mediaPausedAt == nil {
+      live.mediaPausedAt = now
+    }
+  }
+
+  /// Play, pause, next or previous, asked of the page's media session (the player card's buttons).
+  public func mediaControl(_ action: MediaControlAction, of tab: BrowserTab) {
+    guard tab.liveState.mediaSession != nil else { return }
+    browsers[tab.id]?.mediaControl(action)
+  }
+
   // MARK: State mirroring
 
   func apply(_ state: BrowserState, to tab: BrowserTab, changed: BrowserState.Fields) {
@@ -1283,6 +1331,7 @@ public final class TabRuntime {
       if !state.isCrashed, live.trouble?.isCrashed == true { coverWhileReloading(tab) }
     }
     if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
+    if changed.contains(.mediaSession) { setMediaSession(state.mediaSession, of: tab) }
     if changed.contains(.focus) {
       live.isEditableFocused = state.isEditableFocused
       if state.isEditableFocused { editableTabs.insert(tab.id) }
@@ -1679,7 +1728,10 @@ public final class TabRuntime {
       onBrowserGone?(id)
     }
     forgetTrouble(of: id)
+    mediaSessionPages.set(id, hasSession: false)
     if let tab = findTab(id) {
+      setMediaSession(nil, of: tab)
+      tab.liveState.mediaDismissed = false
       tab.liveState.hasBrowser = false; tab.liveState.isDiscarded = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
       tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
       tab.liveState.trouble = nil; tab.liveState.troublePicture = nil
@@ -2330,6 +2382,7 @@ public final class TabRuntime {
       runtime?.leavingPages.remove(id)
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       tab.liveState.documentGeneration &+= 1
+      tab.liveState.mediaDismissed = false  // another document: its media is something else
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: browser.state.documentURL)
       runtime.onDocumentLoadStarted?(tab.id)
@@ -2503,6 +2556,8 @@ public enum SuspensionPolicy {
     /// The engine frees the page in place, keeping its history (`BrowserEngine.canDiscardPages`).
     public var keepsHistoryWhenFreed: Bool
     public var isInPictureInPicture: Bool
+    /// Its media session is paused, since then (nil: playing, or none): it stays for `pausedMediaKeep`.
+    public var pausedMediaSince: Date?
     public var hasActiveDownload: Bool
     /// The user typed into a field of the page (`TabRuntime.noteKeyReachingPage`).
     public var hasEdits: Bool
@@ -2512,7 +2567,7 @@ public enum SuspensionPolicy {
                 isCapturingMedia: Bool = false, notificationsAlwaysAllowed: Bool = false, hasPopup: Bool = false,
                 hasNonRestorableState: Bool = false, hasHistory: Bool = false, keepsHistoryWhenFreed: Bool = false,
                 isInPictureInPicture: Bool = false, hasActiveDownload: Bool = false,
-                hasEdits: Bool = false, inFullscreenWindow: Bool = false) {
+                hasEdits: Bool = false, inFullscreenWindow: Bool = false, pausedMediaSince: Date? = nil) {
       self.id = id; self.lastAccessed = lastAccessed; self.isVisible = isVisible; self.isPlayingAudio = isPlayingAudio
       self.inMiniWindow = inMiniWindow; self.isCapturingMedia = isCapturingMedia
       self.notificationsAlwaysAllowed = notificationsAlwaysAllowed; self.hasPopup = hasPopup
@@ -2520,6 +2575,7 @@ public enum SuspensionPolicy {
       self.hasHistory = hasHistory; self.keepsHistoryWhenFreed = keepsHistoryWhenFreed
       self.isInPictureInPicture = isInPictureInPicture; self.hasActiveDownload = hasActiveDownload
       self.hasEdits = hasEdits; self.inFullscreenWindow = inFullscreenWindow
+      self.pausedMediaSince = pausedMediaSince
     }
   }
 
@@ -2564,6 +2620,10 @@ public enum SuspensionPolicy {
 
   public static let maxIdle: TimeInterval = 12 * 3600
   public static let keepRecent = 10
+  /// A page whose media session was paused stays loaded this long (the sidebar's player card can play it again, as
+  /// long: `NowPlayingBoard.pausedLife`): pressing pause doesn't free the page. Automatic suspension only; a closed
+  /// window's pages and memory pressure don't wait for it.
+  public static let pausedMediaKeep: TimeInterval = NowPlayingBoard.pausedLife
 
   public static func tabsToSuspend(_ candidates: [Candidate], now: Date) -> [UUID] {
     let ranked = candidates.filter { !$0.inMiniWindow }
@@ -2574,6 +2634,7 @@ public enum SuspensionPolicy {
       // Typed into (a key in a field, or a trusted input: a checkbox, a slider, a paste): a page restores only some of
       // that (not `autocomplete=off` fields, not its own editors), so it stays, as on the other two paths.
       guard !c.hasNonRestorableState, !c.hasEdits, !c.isInPictureInPicture, !c.hasActiveDownload else { return false }
+      if let paused = c.pausedMediaSince, now.timeIntervalSince(paused) < pausedMediaKeep { return false }
       // Closing the browser would lose the page's history; freed in place it keeps it.
       guard !c.hasHistory || c.keepsHistoryWhenFreed else { return false }
       let idle = now.timeIntervalSince(c.lastAccessed ?? .distantPast) > maxIdle

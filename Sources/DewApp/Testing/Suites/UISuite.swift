@@ -1024,6 +1024,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Sidebar bottom: no footer, ⌘ in the top bar, the bottom place; title → Workspace Settings (UISidebarBottomTests.swift)
       addSidebarBottomTests(s)
+      // MARK: The player card at the sidebar's bottom (UINowPlayingTests.swift)
+      addNowPlayingTests(s)
       // MARK: Tooltips draw their own bubble and tip (UIToolTipTests.swift)
       addToolTipTests(s)
       // MARK: Applets (pinned pages above every shared-profile workspace's pages)

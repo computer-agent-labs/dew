@@ -31,7 +31,8 @@
 // Process-message names shared with the renderer (Sources/Helper/helper_app.mm).
 #define DEW_MSG_SCRIPT "dew.msg"            // [name, body]
 #define DEW_MSG_FOCUS "dew.focus"           // [editable(bool)]
-#define DEW_MSG_MEDIA "dew.media"           // [audible, hasVideo, inPiP, protected video]
+#define DEW_MSG_MEDIA "dew.media"           // [audible, hasVideo, inPiP, protected video, the frame's media session as JSON or ""]
+#define DEW_MSG_MEDIA_CONTROL "dew.mediactl"  // browser → frame ["play" | "pause" | "next" | "previous", the session's document id]: the player card's button; another document in the frame by then ignores it
 #define DEW_MSG_COLORS "dew.colors"         // [themeColor css or "", bgColor css or "", MIME type, classic scrollbar width CSS px (negative: on the left), at the top "1" / "0"]
 #define DEW_MSG_SCRIPTS_UPDATE "dew.scripts" // [version, list]
 #define DEW_MSG_POPUP_TARGET "dew.popuptarget"  // [tabId, windowId]

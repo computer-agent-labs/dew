@@ -1,0 +1,532 @@
+import AppKit
+import DewCore
+
+/// The player card at the bottom of the sidebar (`NowPlayingCard`): a page left playing gets it, one
+/// row of controls at rest that grows with the pointer on it to say what plays; it stays through a pause, goes when
+/// the page is on screen again, when its media ends and when the page closes; ✕ stops the page's media and hides it. Real pages (`/media/session.html`): the card's
+/// buttons are checked by what the page itself says happened.
+extension UISuites {
+  func addNowPlayingTests(_ s: E2ESuite) {
+    let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
+
+    s.test("now playing: a page left playing gets the player card with its title and artist; pause, play, next and the speaker act on the page; its first row goes back to the page",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["own": "1"])
+      try await p.play()
+      ctx.expect(p.cardFrame() == nil && p.app.nowPlaying.card == nil, "no card while the page is on screen")
+      try await p.leave()
+      let card = try await p.waitForCard()
+      let session = try ctx.unwrap(p.app.nowPlaying.card?.session, "the card's session")
+      ctx.expect(session.isPlaying, "the card says it plays")
+      ctx.expect(session.title.hasPrefix("Track 1 of"), "the title the page told the media session", session.title)
+      ctx.expectEqual(session.artist, "The Fixtures", "the artist")
+      ctx.expect(session.canGoNext && session.canGoPrevious, "the page took next and previous handlers")
+      let sidebar = try ctx.unwrap(p.frame("sidebar"), "sidebar")
+      ctx.expect(card.minX >= sidebar.minX && card.maxX <= sidebar.maxX + 0.5, "the card is in the sidebar", "\(card) in \(sidebar)")
+      // At rest: one row, the page's icon first, play / pause in the card's middle.
+      ctx.expect(abs(card.height - NowPlayingCard.restHeight) < 0.5, "one row at rest", "\(card.height) pt")
+      for id in ["restIcon", "previous", "play", "next", "mute"] {
+        let part = try ctx.unwrap(p.frame("sidebar.nowPlaying.\(id)"), "the card's \(id)")
+        ctx.expect(card.insetBy(dx: -0.5, dy: -0.5).contains(part), "\(id) is inside the card", "\(part) in \(card)")
+      }
+      ctx.expect(p.frame("sidebar.nowPlaying.open") == nil && p.frame("sidebar.nowPlaying.close") == nil, "no title and no ✕ at rest")
+      let restPlay = try ctx.unwrap(p.frame("sidebar.nowPlaying.play"), "play")
+      ctx.expect(abs(restPlay.midX - card.midX) < 1, "play / pause in the card's middle", "play \(restPlay.midX), card \(card.midX)")
+      _ = ctx.capture(p.w, "now-playing-rest")
+
+      // The pointer on it: it grows upward (its row stays where it was) to say who plays what, with ✕.
+      await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
+      try await ctx.waitUntil("the card grows with the pointer on it", timeout: 3) {
+        p.frame("sidebar.nowPlaying.open") != nil && p.cardFrame().map { abs($0.height - NowPlayingCard.height) < 0.5 } == true
+      }
+      await ctx.sleep(0.3)
+      let grown = try ctx.unwrap(p.cardFrame(), "the grown card")
+      ctx.expect(abs(grown.minY - card.minY) < 0.5, "it grows upward: its bottom edge stays", "\(grown) from \(card)")
+      ctx.expect(abs((p.frame("sidebar.nowPlaying.play")?.midY ?? 0) - restPlay.midY) < 0.5, "the controls stay under the pointer")
+      // Who plays it stands above the title, from the same left edge; the icon, the title and ✕ share one line.
+      let icon = try ctx.unwrap(p.frame("sidebar.nowPlaying.icon"), "icon"), title = try ctx.unwrap(p.frame("sidebar.nowPlaying.title"), "title")
+      let subtitle = try ctx.unwrap(p.frame("sidebar.nowPlaying.subtitle"), "who plays it")
+      ctx.expect(subtitle.minY >= title.maxY - 0.5, "who plays it is above the title", "\(subtitle) over \(title)")
+      ctx.expect(abs(icon.midY - title.midY) < 1, "the icon and the title on one line", "icon \(icon.midY), title \(title.midY)")
+      let close = try ctx.unwrap(p.frame("sidebar.nowPlaying.close"), "✕")
+      ctx.expect(abs(close.midY - title.midY) < 1, "✕ on the title's line", "✕ \(close.midY), title \(title.midY)")
+      // The icon went up to the title: its place in the row is the way to the page (a sound has no picture to pop out).
+      ctx.expect(p.frame("sidebar.nowPlaying.page") != nil && p.frame("sidebar.nowPlaying.pip") == nil && p.frame("sidebar.nowPlaying.restIcon") == nil,
+                 "the icon's place in the row is the button to the page")
+      _ = ctx.capture(p.w, "now-playing-card")
+      // The pointer away: one row again.
+      await p.pointerAway()
+      try await ctx.waitUntil("one row again with the pointer away", timeout: 3) {
+        p.cardFrame().map { abs($0.height - NowPlayingCard.restHeight) < 0.5 } == true
+      }
+
+      try await p.click("play")
+      try await ctx.waitUntil("pause reaches the page", timeout: 5) { await p.result("paused") == .bool(true) }
+      try await ctx.waitUntil("the card says paused, and stays", timeout: 5) { p.app.nowPlaying.card?.session.isPlaying == false }
+      ctx.expectEqual(await p.result("calls.pause"), .number(1), "the page's own pause handler was called")
+      _ = ctx.capture(p.w, "now-playing-paused")
+      try await p.click("play")
+      try await ctx.waitUntil("play reaches the page", timeout: 5) { await p.result("paused") == .bool(false) }
+      try await ctx.waitUntil("the card says playing", timeout: 5) { p.app.nowPlaying.card?.session.isPlaying == true }
+
+      try await p.click("next")
+      try await ctx.waitUntil("next calls the page's handler", timeout: 5) { await p.result("calls.next") == .number(1) }
+      ctx.expectEqual(await p.result("nextDetails"), .string("nexttrack"), "called as the browser calls it")
+      try await ctx.waitUntil("the card shows the new title", timeout: 5) { p.app.nowPlaying.card?.session.title.hasPrefix("Track 2 of") == true }
+      try await p.click("previous")
+      try await ctx.waitUntil("previous calls the page's handler", timeout: 5) { await p.result("calls.previous") == .number(1) }
+
+      try await p.click("mute")
+      try await ctx.waitUntil("the speaker mutes the page", timeout: 5) { p.tab.liveState.isMuted }
+      ctx.expect(p.cardFrame() != nil, "a muted page keeps its card")
+      try await p.click("mute")
+      try await ctx.waitUntil("and unmutes it", timeout: 5) { !p.tab.liveState.isMuted }
+
+      try await p.click("open")
+      try await ctx.waitUntil("the first row goes to the page", timeout: 5) { p.d.e2eActiveTabID() == p.id }
+      try await ctx.waitUntil("its card goes: the page is on screen", timeout: 5) { p.cardFrame() == nil }
+    }
+
+    s.test("now playing: ✕ stops the page and hides its card; a new track doesn't bring it back, playing the page again does; closing the page removes it",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx)
+      try await p.play()
+      try await p.leave()
+      let card = try await p.waitForCard()
+      // ✕ shows with the pointer on the card.
+      await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
+      try await ctx.waitUntil("✕ is there", timeout: 3) { p.frame("sidebar.nowPlaying.close") != nil }
+      await ctx.sleep(0.3)
+      _ = ctx.capture(p.w, "now-playing-hovered")
+      try await p.click("close")
+      try await ctx.waitUntil("the card goes", timeout: 5) { p.cardFrame() == nil }
+      try await ctx.waitUntil("✕ stopped the page's media", timeout: 5) { await p.result("paused") == .bool(true) }
+      ctx.expect(p.tab.liveState.mediaSession?.isPlaying == false, "its session is paused")
+
+      // Playing again at once, as a stall ending or the next track starting looks: the card stays away.
+      _ = try await ctx.js(p.browser, "document.getElementById('next').click(), document.getElementById('play').click(), true", userGesture: true)
+      try await ctx.waitUntil("the page plays again, within the 3 s", timeout: 5) { p.tab.liveState.mediaSession?.isPlaying == true }
+      await ctx.sleep(1.5)
+      ctx.expect(p.cardFrame() == nil && p.tab.liveState.mediaDismissed, "a new track playing at once doesn't bring the card back")
+
+      // Paused for a while, then played: a person's play.
+      _ = try await ctx.js(p.browser, "document.getElementById('pause').click(), true")
+      try await ctx.waitUntil("paused on the page", timeout: 5) { p.tab.liveState.mediaSession?.isPlaying == false }
+      await ctx.sleep(TabRuntime.mediaDismissalPause + 0.3)
+      _ = try await ctx.js(p.browser, "document.getElementById('play').click(), true", userGesture: true)
+      _ = try await p.waitForCard("played again after a pause: the card is back")
+
+      await p.d.e2eCloseTab(id: p.id)
+      try await ctx.waitUntil("the closed page's card goes", timeout: 5) { p.cardFrame() == nil }
+    }
+
+    s.test("now playing: a page without handlers shows its own title and site, previous and next dimmed, and still pauses; paused before it's left it gets no card; nor does a sound under 5 s",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["handlers": "0", "meta": "0"])
+      try await p.play()
+      try await p.leave()
+      _ = try await p.waitForCard()
+      let session = try ctx.unwrap(p.app.nowPlaying.card?.session, "the card's session")
+      ctx.expect(session.title.isEmpty && session.artist.isEmpty, "the page told the media session nothing", "\(session)")
+      ctx.expect(!session.canGoNext && !session.canGoPrevious, "no next, no previous")
+      _ = ctx.capture(p.w, "now-playing-plain-page")
+      try await p.click("play")
+      try await ctx.waitUntil("pause reaches the element", timeout: 5) { await p.result("paused") == .bool(true) }
+      try await ctx.waitUntil("the card says paused", timeout: 5) { p.app.nowPlaying.card?.session.isPlaying == false }
+
+      // Back on the page, still paused, then away: no card for a page that isn't playing when it's left.
+      await p.d.e2eSelectTab(id: p.id)
+      try await ctx.waitUntil("on the page, no card", timeout: 5) { p.d.e2eActiveTabID() == p.id && p.cardFrame() == nil }
+      try await p.leave()
+      await ctx.sleep(1.2)
+      ctx.expect(p.cardFrame() == nil, "paused before it was left: no card")
+      ctx.expect(p.tab.liveState.mediaSession?.isPlaying == false, "though its session is still there, paused")
+
+      // A 3 s sound, heard: the page's row has its speaker, the sidebar no player.
+      let short = try await NowPlayingScene(ctx, query: ["mode": "short"], workspace: p.tree.ws, other: p.other)
+      _ = try await ctx.js(short.browser, "document.getElementById('play').click(), true", userGesture: true)
+      try await ctx.waitUntil("the short sound is heard", timeout: 8) { short.tab.liveState.isAudible }
+      ctx.expect(short.tab.liveState.mediaSession == nil, "a sound under 5 s is no media session")
+      try await short.leave()
+      await ctx.sleep(1.0)
+      ctx.expect(short.cardFrame() == nil, "no card for it")
+    }
+
+    s.test("now playing: a player made in script, one in a shadow root and one in another site's frame get the card, and its pause reaches that player alone",
+           requires: web) { ctx in
+      var scene: NowPlayingScene?
+      for mode in ["detached", "shadow"] {
+        let p = try await NowPlayingScene(ctx, query: ["mode": mode], workspace: scene?.tree.ws, other: scene?.other)
+        scene = scene ?? p
+        try await p.play()
+        ctx.expect(p.tab.liveState.isAudible, "\(mode): the page is heard (its row's speaker)")
+        try await p.leave()
+        _ = try await p.waitForCard("\(mode): the card")
+        try await p.click("play")
+        try await ctx.waitUntil("\(mode): pause reaches the player", timeout: 5) { await p.result("paused") == .bool(true) }
+        await p.d.e2eCloseTab(id: p.id)
+        try await ctx.waitUntil("\(mode): the card goes with the page", timeout: 5) { p.cardFrame() == nil }
+      }
+
+      // The page plays its own tone; then the frame's player starts: the later one has the session.
+      let framed = try await NowPlayingScene(ctx, path: "/media/session-frame.html", workspace: scene?.tree.ws, other: scene?.other)
+      _ = try await ctx.js(framed.browser, "document.getElementById('own').click(), true", userGesture: true)
+      try await ctx.waitUntil("the page's own tone plays", timeout: 8) { await framed.result("ownPaused") == .bool(false) }
+      // Its session first (the element heard), so the frame's is the later one whatever the Mac's load.
+      try await ctx.waitUntil("the page's own tone is its session", timeout: 8) { framed.tab.liveState.mediaSession?.isPlaying == true }
+      try await ctx.waitUntil("the frame's page is ready", timeout: 8) { await framed.result("frame.paused") == .bool(true) }
+      let frames = framed.browser.runScript("document.getElementById('play').click()", inFramesWhere: { $0.path == "/media/session.html" })
+      ctx.expectEqual(frames, 1, "play asked of the frame alone")
+      try await ctx.waitUntil("the frame's player plays", timeout: 8) { await framed.result("frame.paused") == .bool(false) }
+      try await ctx.waitUntil("the frame's session is the page's", timeout: 8) {
+        framed.tab.liveState.mediaSession?.title.hasPrefix("Track 1 of") == true
+      }
+      try await framed.leave()
+      _ = try await framed.waitForCard()
+      try await framed.click("next")
+      try await ctx.waitUntil("next reaches the frame's handler", timeout: 5) { await framed.result("frame.calls.next") == .number(1) }
+      try await framed.click("play")
+      try await ctx.waitUntil("pause reaches the frame's player", timeout: 5) { await framed.result("frame.paused") == .bool(true) }
+      ctx.expectEqual(await framed.result("ownPaused"), .bool(false), "the page's own tone wasn't paused: the button went to one frame")
+    }
+
+    s.test("now playing: notes lift from the card's icon while the page plays music; none through a pause, from a muted page or from a video",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["own": "1"])
+      try await p.play()
+      try await p.leave()
+      try await p.waitForCard()
+      let notes = try ctx.unwrap(p.notes(), "the notes' view")
+      try await ctx.waitUntil("notes lift while it plays", timeout: 3) { notes.isRising && notes.isLooping }
+      // From the icon's top edge, in the row at rest.
+      let rest = try ctx.unwrap(p.frame("sidebar.nowPlaying.restIcon"), "the icon at rest")
+      var start = p.notesStart(notes)
+      ctx.expect(abs(start.x - rest.midX) < 0.6 && abs(start.y - (rest.midY + NowPlayingCard.iconSize / 2)) < 0.6,
+                 "they start at the icon's top edge", "\(start) for the icon in \(rest)")
+      // Some way up: a note of each kind in the air.
+      await ctx.sleep(1.6)
+      _ = ctx.capture(p.w, "now-playing-notes")
+
+      // Grown: the icon is up on the title's line, and the notes with it.
+      let card = try ctx.unwrap(p.cardFrame(), "the card")
+      await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
+      try await ctx.waitUntil("the card grows with the pointer on it", timeout: 3) { p.frame("sidebar.nowPlaying.icon") != nil }
+      await ctx.sleep(0.4)
+      let icon = try ctx.unwrap(p.frame("sidebar.nowPlaying.icon"), "the grown card's icon")
+      start = p.notesStart(notes)
+      ctx.expect(abs(start.x - icon.midX) < 0.6 && abs(start.y - (icon.midY + NowPlayingCard.iconSize / 2)) < 0.6,
+                 "grown, they start at the icon on the title's line", "\(start) for the icon in \(icon)")
+      ctx.expect(notes.isRising && notes.isLooping, "and still lift")
+      await ctx.sleep(1)
+      _ = ctx.capture(p.w, "now-playing-notes-grown")
+
+      // A pause: no sound, no notes; they come back with it.
+      try await p.click("play")
+      try await ctx.waitUntil("the card says paused", timeout: 5) { p.app.nowPlaying.card?.session.isPlaying == false }
+      // The ones in the air fade (0.3 s), then their loops go.
+      try await ctx.waitUntil("no notes through a pause", timeout: 3) { !notes.isRising && notes.isStill }
+      try await p.click("play")
+      try await ctx.waitUntil("the card says playing", timeout: 5) { p.app.nowPlaying.card?.session.isPlaying == true }
+      try await ctx.waitUntil("notes again as it plays", timeout: 3) { notes.isRising && notes.isLooping }
+      // A muted page plays on, unheard.
+      try await p.click("mute")
+      try await ctx.waitUntil("the page is muted", timeout: 5) { p.tab.liveState.isMuted }
+      try await ctx.waitUntil("no notes from a muted page", timeout: 3) { !notes.isRising && notes.isStill }
+      ctx.expect(p.app.nowPlaying.card?.session.isPlaying == true, "it still plays")
+      try await p.click("mute")
+      try await ctx.waitUntil("notes again once it's heard", timeout: 5) { !p.tab.liveState.isMuted && notes.isRising && notes.isLooping }
+
+      // A video is no music: its card has no notes.
+      let video = try await NowPlayingScene(ctx, query: ["mode": "video"], workspace: p.tree.ws, other: p.other)
+      try await video.play()
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { video.tab.liveState.mediaSession?.hasVideo == true }
+      try await video.leave()
+      try await video.waitForCard("the card is the video's")
+      await ctx.sleep(0.5)
+      let still = try ctx.unwrap(video.notes(), "the video card's notes' view")
+      ctx.expect(video.app.nowPlaying.card?.session.isPlaying == true && !video.tab.liveState.isMuted, "the video plays, heard")
+      ctx.expect(!still.isRising && still.isStill, "no notes from a video")
+    }
+
+    // Picture in Picture shows a window on every desktop: only with the app in front.
+    s.test("now playing: a page's video offers Picture in Picture in the grown card's row, out and back",
+           requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      try await p.play()
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.togglePictureInPicture() } }
+      try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      try await p.leave()
+      let card = try await p.waitForCard()
+      await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
+      try await ctx.waitUntil("the grown card offers Picture in Picture where the icon was", timeout: 3) {
+        p.frame("sidebar.nowPlaying.pip") != nil && p.frame("sidebar.nowPlaying.page") == nil
+      }
+      await ctx.sleep(0.3)
+      _ = ctx.capture(p.w, "now-playing-video")
+      try await p.click("pip")
+      try await ctx.waitUntil("the video goes to Picture in Picture", timeout: 8) { p.tab.liveState.isInPictureInPicture }
+      ctx.expect(p.cardFrame() != nil, "the card stays: its controls still reach the video")
+      try await ctx.waitUntil("the button now brings it back", timeout: 3) {
+        p.frame("sidebar.nowPlaying.pipExit") != nil && p.frame("sidebar.nowPlaying.pip") == nil
+      }
+      try await p.click("pipExit")
+      try await ctx.waitUntil("and comes back from it", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
+    }
+
+    s.test("now playing: the player is the sidebar's last card, under the update card, level with Shared with me's tile, whole at the narrowest and the widest sidebar; hidden with the sidebar it comes back out with it",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx)
+      let app = p.app
+      let previousUpdate = app.readyUpdateVersion, previousNote = app.crashNote, previousWidth = app.layout.leftPanelWidth
+      app.readyUpdateVersion = nil
+      app.crashNote = nil
+      ctx.onCleanup {
+        app.readyUpdateVersion = previousUpdate
+        app.crashNote = previousNote
+        app.layout.leftPanelWidth = previousWidth
+      }
+      try await p.play()
+      try await p.leave()
+      _ = try await p.waitForCard()
+      let shared = app.library.visibleWorkspaces.last(where: \.isSpecial)
+      @MainActor func tile() -> NSRect? { shared.flatMap { p.d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) } }
+      for width in [LayoutState.minLeftPanelWidth, LayoutState.maxLeftPanelWidth] {
+        app.layout.leftPanelWidth = width
+        try await ctx.waitUntil("the sidebar is \(Int(width)) pt", timeout: 3) { p.frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true }
+        await ctx.sleep(0.4)
+        let card = try ctx.unwrap(p.cardFrame(), "the card at \(Int(width)) pt")
+        let sidebar = try ctx.unwrap(p.frame("sidebar"), "sidebar")
+        ctx.expect(card.maxX <= sidebar.maxX - 7.5, "\(Int(width)) pt: the card ends inside the sidebar", "\(card) in \(sidebar)")
+        var last: CGFloat = card.minX
+        for id in ["previous", "play", "next", "mute"] {
+          let part = try ctx.unwrap(p.frame("sidebar.nowPlaying.\(id)"), "\(id) at \(Int(width)) pt")
+          ctx.expect(card.insetBy(dx: -0.5, dy: -0.5).contains(part) && part.minX >= last - 0.5, "\(Int(width)) pt: \(id) whole and in order",
+                     "\(part) in \(card)")
+          last = part.maxX
+        }
+        // Previous, play / pause and next stand together in the card's middle wherever the sidebar is wide enough for
+        // that beside the speaker; narrower, in the middle of the room beside it.
+        let play = try ctx.unwrap(p.frame("sidebar.nowPlaying.play"), "play"), mute = try ctx.unwrap(p.frame("sidebar.nowPlaying.mute"), "mute")
+        ctx.expect(abs(play.midX - card.midX) < 1, "\(Int(width)) pt: play / pause is in the card's middle", "play \(play.midX), card \(card.midX)")
+        ctx.expect(abs(mute.maxX - (card.maxX - NowPlayingCard.sideInset)) < 1, "\(Int(width)) pt: the speaker is at the row's end", "\(mute) in \(card)")
+        ctx.expect(abs(card.height - NowPlayingCard.restHeight) < 0.5, "\(Int(width)) pt: one row at rest", "\(card.height) pt")
+        // With the workspace row there's no tile to be level with.
+        if !app.workspaceRow.isOn, let tile = tile() {
+          ctx.expect(abs(card.minY - tile.minY) < 0.5, "\(Int(width)) pt: the card ends level with the tile", "card \(card.minY), tile \(tile.minY)")
+        }
+        _ = ctx.capture(p.w, "now-playing-\(Int(width))pt")
+      }
+
+      app.readyUpdateVersion = "9.9.9"
+      try await ctx.waitUntil("the update card shows", timeout: 3) { p.frame("sidebar.updateReady") != nil }
+      await ctx.sleep(0.5)
+      let card = try ctx.unwrap(p.cardFrame(), "the player"), update = try ctx.unwrap(p.frame("sidebar.updateReady"), "the update card")
+      ctx.expect(abs(update.minY - card.maxY - 8) < 0.5, "the update card sits 8 pt above the player", "update \(update), player \(card)")
+      if !app.workspaceRow.isOn, let tile = tile() {
+        ctx.expect(abs(card.minY - tile.minY) < 0.5, "the player is last, level with the tile", "card \(card.minY), tile \(tile.minY)")
+      }
+      _ = ctx.capture(p.w, "now-playing-under-update-card")
+      app.readyUpdateVersion = nil
+
+      // Hidden: the card leaves the window with the sidebar, and is in it again when the sidebar comes back.
+      let layout = app.layout
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      ctx.onCleanup {
+        layout.leftPanelFloatingEnabled = floating
+        layout.showLeftPanel = shown
+      }
+      layout.leftPanelFloatingEnabled = true
+      withAppAnimation(.fastSnap) { layout.showLeftPanel = false }
+      try await ctx.waitUntil("the sidebar is hidden, the card with it", timeout: 4) { (p.cardFrame()?.maxX ?? 0) <= 0.5 }
+      ctx.expect(app.nowPlaying.card != nil, "the page still has its card")
+      withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+      try await ctx.waitUntil("back out with the sidebar", timeout: 4) { (p.cardFrame()?.minX ?? -1) >= 0 }
+      await ctx.sleep(0.4)
+      _ = ctx.capture(p.w, "now-playing-floating-panel")
+    }
+  }
+}
+
+/// A workspace with a media page and another page to go to, in the main window.
+@MainActor
+private struct NowPlayingScene {
+  let ctx: E2EContext
+  let d: any E2EShellDriving
+  let w: NSWindow
+  let app: AppState
+  let tree: E2ETree
+  /// The media page.
+  let id: String
+  let tab: BrowserTab
+  let browser: any BrowserHandle
+  /// The page to leave it for.
+  let other: String
+
+  /// A new workspace, or (given one) another media page in it.
+  init(_ ctx: E2EContext, path: String = "/media/session.html", query: [String: String] = [:], workspace: String? = nil,
+       other: String? = nil) async throws {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let url = try ctx.fixture(path, query)
+    let id: String, tree: E2ETree, otherID: String
+    if let workspace, let other {
+      tree = E2ETree(ws: workspace, byName: [:], order: [])
+      otherID = other
+      id = await d.e2eCreateTab(url: url, workspaceID: workspace, parentID: nil, select: true)
+    } else {
+      tree = try await ctx.workspace(d, "Playing", tree: [("player", []), ("other", [])], urls: [url, try ctx.fixture("/tab", ["n": "other"])])
+      id = tree["player"]
+      otherID = tree["other"]
+      await d.e2eSelectTab(id: id)
+    }
+    let library = app.library
+    let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { library.tab(withID: $0) }, "the media page")
+    let browser = try await ctx.readyBrowser(d, w, id)
+    ctx.onCleanup { await d.e2eCloseTab(id: id) }
+    self.ctx = ctx; self.d = d; self.w = w; self.app = app; self.tree = tree
+    self.id = id; self.tab = tab; self.browser = browser; self.other = otherID
+  }
+
+  func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+  func cardFrame() -> NSRect? { frame("sidebar.nowPlaying") }
+
+  /// A value of the page's `window.__result`, by key path ("calls.next").
+  func result(_ path: String) async -> JSONValue {
+    let access = path.split(separator: ".").map { "[\(ctx.jsString(String($0)))]" }.joined()
+    return (try? await ctx.js(browser, "(() => { try { return window.__result\(access) } catch (e) { return null } })()")) ?? .null
+  }
+
+  /// Starts the page's player and waits for its media session.
+  func play() async throws {
+    _ = try await ctx.js(browser, "document.getElementById('play').click(), true", userGesture: true)
+    try await ctx.waitUntil("the page plays, with a media session", timeout: 10) { tab.liveState.mediaSession?.isPlaying == true }
+  }
+
+  /// To the other page: the media page is no longer on screen.
+  func leave() async throws {
+    await d.e2eSelectTab(id: other)
+    try await ctx.waitUntil("on the other page", timeout: 5) { d.e2eActiveTabID() == other }
+  }
+
+  @discardableResult
+  func waitForCard(_ what: String = "the player card shows for the page") async throws -> NSRect {
+    // At rest: the pointer wherever the last test left it isn't on the card.
+    await pointerAway()
+    try await ctx.waitUntil(what, timeout: 6) { cardFrame() != nil && app.nowPlaying.card?.id == tab.id }
+    // In place (it slides up from the sidebar's bottom edge).
+    await ctx.sleep(0.5)
+    return try ctx.unwrap(cardFrame(), "the card's frame")
+  }
+
+  /// The card's notes (`NowPlayingNotes`), in the window.
+  func notes() -> NowPlayingNotesView? {
+    func find(_ view: NSView) -> NowPlayingNotesView? {
+      if let notes = view as? NowPlayingNotesView { return notes }
+      for sub in view.subviews { if let notes = find(sub) { return notes } }
+      return nil
+    }
+    return w.contentView.flatMap(find)
+  }
+
+  /// Where the notes come out, in the window: the point the card puts at its icon's top centre.
+  func notesStart(_ notes: NowPlayingNotesView) -> NSPoint {
+    let box = notes.convert(notes.bounds, to: nil)
+    return NSPoint(x: box.minX + NowPlayingNotes.origin.x, y: box.maxY - NowPlayingNotes.origin.y)
+  }
+
+  /// The pointer onto the page, off the sidebar.
+  func pointerAway() async {
+    let content = w.contentView?.bounds ?? .zero
+    await E2EInput.hover(to: NSPoint(x: content.maxX - 200, y: content.midY), in: w)
+  }
+
+  /// Clicks one of the card's parts ("play", "next", "mute", and on the grown card "open", "close", "page", "pip").
+  func click(_ part: String) async throws {
+    if self.frame("sidebar.nowPlaying.\(part)") == nil, let card = cardFrame() {
+      // A part of the grown card: the pointer on the card first.
+      await E2EInput.hover(to: NSPoint(x: card.midX, y: card.minY + 19), in: w)
+      try await ctx.waitUntil("the card grows to show its \(part)", timeout: 3) { self.frame("sidebar.nowPlaying.\(part)") != nil }
+      await ctx.sleep(0.3)
+    }
+    let frame = try ctx.unwrap(self.frame("sidebar.nowPlaying.\(part)"), "the card's \(part)")
+    let point = NSPoint(x: frame.midX, y: frame.midY)
+    await E2EInput.hover(to: point, in: w)
+    await E2EInput.click(at: point, in: w)
+  }
+}
+
+/// The player card with a real site (explicit only: it needs the network and YouTube as it is that day): a YouTube video
+/// left playing gets the card, with the title YouTube tells the media session, and the card's pause and play reach
+/// the video. The page is muted at the Mac's side as soon as it exists (it still plays as far as the page knows), so
+/// nothing is heard on the Mac the test runs on. Skipped behind a consent or sign-in wall.
+final class NowPlayingWebSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("now-playing-web", explicitOnly: true) { s in
+      s.test("YouTube: a video left playing gets the player card with its title; the card's pause and play reach the video",
+             timeout: 150, requires: [.shellDriver, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let wsID = await d.e2eCreateWorkspace(title: "E2E Now playing web \(Int.random(in: 100...999))")
+        await d.e2eSelectWorkspace(id: wsID)
+        let other = await d.e2eCreateTab(url: URL(string: "https://example.com/")!, workspaceID: wsID, parentID: nil, select: false)
+        let id = await d.e2eCreateTab(url: URL(string: "https://www.youtube.com/watch?v=aqz-KE-bpKQ")!, workspaceID: wsID, parentID: nil, select: true)
+        ctx.onCleanup { await d.e2eCloseTabs(ids: [id, other]) }
+        _ = await ctx.poll(timeout: 10, interval: 0.005) { d.e2eBrowser(tabID: id) != nil }
+        let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "the video page's browser")
+        b.setAudioMuted(true)
+        let library = app.library
+        let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { library.tab(withID: $0) }, "the video page")
+        // It plays by itself, long before everything on the page has loaded; asked to if it waits for a click.
+        @MainActor func wall() -> String? {
+          let host = b.state.url?.host() ?? ""
+          return host.hasPrefix("consent.") || host.hasPrefix("accounts.") ? host : nil
+        }
+        if !(await ctx.poll(timeout: 25) { tab.liveState.mediaSession?.isPlaying == true || wall() != nil }) {
+          _ = try? await ctx.js(b, "(() => { const v = document.querySelector('video'); if (v && v.paused) v.play(); return true })()", userGesture: true)
+        }
+        if let host = wall() { try ctx.skip("YouTube shows a consent or sign-in wall here (\(host))") }
+        if tab.liveState.mediaSession?.isPlaying != true {
+          // What the page is doing, for the report (a page that never loaded is the network's or YouTube's, not the card's).
+          let page = (try? await ctx.js(b, "document.readyState + ' ' + location.host + ' videos:' + document.querySelectorAll('video').length", timeout: 5))?.description ?? "no answer in 5 s"
+          ctx.log("not playing yet: loading \(b.state.isLoading) progress \(b.state.progress) error \(String(describing: b.state.lastError?.code)) crashed \(b.state.isCrashed) discarded \(b.state.isDiscarded) title \"\(b.state.title)\" page: \(page)")
+        }
+        try await ctx.waitUntil("the video plays, with a media session", timeout: 60) { tab.liveState.mediaSession?.isPlaying == true }
+        ctx.expect(tab.liveState.isMuted, "muted on this Mac")
+
+        await d.e2eSelectTab(id: other)
+        try await ctx.waitUntil("the player card shows for it", timeout: 8) {
+          E2EViewFrames.frame("sidebar.nowPlaying", in: w) != nil && app.nowPlaying.card?.id == tab.id
+        }
+        await ctx.sleep(0.6)
+        let session = try ctx.unwrap(app.nowPlaying.card?.session, "the card's session")
+        ctx.log("YouTube's session: title \"\(session.title)\" artist \"\(session.artist)\" next \(session.canGoNext) previous \(session.canGoPrevious)")
+        ctx.expect(!session.title.isEmpty, "YouTube told the media session a title", "\"\(session.title)\"")
+        _ = ctx.capture(w, "now-playing-youtube-rest")
+        // The pointer on it: it grows, and a video's card offers Picture in Picture where the icon was.
+        let card = try ctx.unwrap(E2EViewFrames.frame("sidebar.nowPlaying", in: w), "the card")
+        await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: w)
+        try await ctx.waitUntil("the card grows with the pointer on it", timeout: 3) { E2EViewFrames.frame("sidebar.nowPlaying.open", in: w) != nil }
+        await ctx.sleep(0.4)
+        ctx.expect(session.hasVideo && E2EViewFrames.frame("sidebar.nowPlaying.pip", in: w) != nil, "YouTube's video is offered Picture in Picture",
+                   "hasVideo \(session.hasVideo)")
+        _ = ctx.capture(w, "now-playing-youtube")
+
+        @MainActor func click(_ part: String) async throws {
+          let frame = try ctx.unwrap(E2EViewFrames.frame("sidebar.nowPlaying.\(part)", in: w), "the card's \(part)")
+          await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+          await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+        }
+        @MainActor func videoPaused() async -> JSONValue {
+          (try? await ctx.js(b, "(() => { const v = document.querySelector('video'); return v ? v.paused : null })()")) ?? .null
+        }
+        try await click("play")
+        try await ctx.waitUntil("pause reaches the video", timeout: 8) { await videoPaused() == .bool(true) }
+        try await ctx.waitUntil("the card says paused, and stays", timeout: 5) { app.nowPlaying.card?.session.isPlaying == false }
+        _ = ctx.capture(w, "now-playing-youtube-paused")
+        try await click("play")
+        try await ctx.waitUntil("play reaches the video", timeout: 8) { await videoPaused() == .bool(false) }
+        try await ctx.waitUntil("the card says playing", timeout: 5) { app.nowPlaying.card?.session.isPlaying == true }
+      }
+    }]
+  }
+}

@@ -674,6 +674,57 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitUntil("audible off", timeout: 8) { !br.state.isAudible }
       }
 
+      // The page's media session (the sidebar's player card): what it plays, and its controls.
+      s.test("media: a session starts with sound, carries the page's title, artist and handlers, takes pause, play and next, and ends with its media; a sound under 5 s is none",
+             requires: web) { ctx in
+        let br = try await ctx.openBrowser(try ctx.fixture("/media/session.html"))
+        ctx.expect(br.state.mediaSession == nil, "no session before anything plays")
+        _ = try await ctx.js(br.handle, "document.getElementById('play').click(), true", userGesture: true)
+        try await ctx.waitUntil("a playing session", timeout: 8) { br.state.mediaSession?.isPlaying == true }
+        try await ctx.waitUntil("with what the page told the media session", timeout: 5) {
+          br.state.mediaSession?.title.hasPrefix("Track 1 of") == true && br.state.mediaSession?.artist == "The Fixtures"
+        }
+        ctx.expect(br.state.mediaSession?.canGoNext == true && br.state.mediaSession?.canGoPrevious == true, "its next and previous handlers")
+        ctx.expect(br.state.isAudible, "and the page is heard")
+
+        br.handle.mediaControl(.pause)
+        try await ctx.waitUntil("pause: the session stays, paused", timeout: 5) { br.state.mediaSession?.isPlaying == false }
+        ctx.expectEqual(try await ctx.js(br.handle, "document.getElementById('a').paused"), .bool(true), "the element is paused")
+        // Paused, nothing polls the page: a title set now is heard as it's set.
+        _ = try await ctx.js(br.handle, "navigator.mediaSession.metadata = new MediaMetadata({title: 'Set while paused', artist: 'The Fixtures'}), true")
+        try await ctx.waitUntil("a title set while paused shows", timeout: 3) { br.state.mediaSession?.title == "Set while paused" }
+        _ = try await ctx.js(br.handle, "document.getElementById('next').click(), true")
+        try await ctx.waitUntil("and the page's next one", timeout: 3) { br.state.mediaSession?.title.hasPrefix("Track 2 of") == true }
+        br.handle.mediaControl(.play)
+        try await ctx.waitUntil("play", timeout: 5) { br.state.mediaSession?.isPlaying == true }
+        br.handle.mediaControl(.next)
+        try await ctx.waitUntil("next: the page's handler ran, the title follows", timeout: 5) { br.state.mediaSession?.title.hasPrefix("Track 3 of") == true }
+        ctx.expectEqual(try await ctx.js(br.handle, "window.__result.nextDetails"), .string("nexttrack"), "called with its action")
+
+        try await ctx.click("#end", in: br)
+        try await ctx.waitUntil("its media taken away: no session", timeout: 5) { br.state.mediaSession == nil }
+        br.handle.mediaControl(.play)   // nothing to ask: no error
+
+        // Leaving the page ends its session.
+        _ = try await ctx.js(br.handle, "document.getElementById('a').src = '/media/tone-long.webm', document.getElementById('play').click(), true", userGesture: true)
+        try await ctx.waitUntil("a session again", timeout: 8) { br.state.mediaSession?.isPlaying == true }
+        br.handle.load(try ctx.fixture("/media/session.html", ["mode": "short"]))
+        try await ctx.waitUntil("gone with the document", timeout: 8) { br.state.mediaSession == nil }
+        try await ctx.waitForJS(br.handle, "window.__ready === true && new URLSearchParams(location.search).get('mode') === 'short'", timeout: 10)
+        _ = try await ctx.js(br.handle, "document.getElementById('play').click(), true", userGesture: true)
+        try await ctx.waitUntil("the short sound is heard", timeout: 8) { br.state.isAudible }
+        await ctx.sleep(0.5)
+        ctx.expect(br.state.mediaSession == nil, "a 3 s sound is no session")
+
+        // A handler the page took in its very first script, before anything else ran, is heard too.
+        br.handle.load(try ctx.fixture("/media/session.html", ["early": "1"]))
+        try await ctx.waitForJS(br.handle, "window.__ready === true && new URLSearchParams(location.search).get('early') === '1'", timeout: 10)
+        _ = try await ctx.js(br.handle, "document.getElementById('play').click(), true", userGesture: true)
+        try await ctx.waitUntil("a session with the early handler", timeout: 8) { br.state.mediaSession?.isPlaying == true && br.state.mediaSession?.canGoNext == true }
+        br.handle.mediaControl(.next)
+        try await ctx.waitForJS(br.handle, "window.__earlyNext === true", timeout: 5)
+      }
+
       // MARK: Downloads
       s.test("downloads: attachment, PDF, download attribute, blob — no dialog, delegate destination", requires: web) { ctx in
         let ep = try ctx.unwrap(ctx.suiteContext.storage["engineProbe"] as? E2EEngineProbe, "engine probe installed")

@@ -71,6 +71,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.hasVideo = core.hasVideo
     s.hasProtectedVideo = core.hasProtectedVideo
     s.isInPictureInPicture = core.isInPictureInPicture
+    if core.hasMediaSession {
+      s.mediaSession = PageMediaSession(isPlaying: core.mediaSessionPlaying, title: core.mediaSessionTitle,
+                                        artist: core.mediaSessionArtist, canGoNext: core.mediaSessionCanGoNext,
+                                        canGoPrevious: core.mediaSessionCanGoPrevious, hasVideo: core.mediaSessionHasVideo)
+    }
     s.isSecure = core.isSecure
     s.isEditableFocused = core.isEditableFocused
     s.isCapturingCamera = core.isCapturingCamera
@@ -231,6 +236,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func printPage() { core.printPage() }
   func viewSource() { core.viewSource() }
   func togglePictureInPicture() { core.togglePictureInPicture() }
+  func mediaControl(_ action: MediaControlAction) { core.mediaControl(action.rawValue) }
 
   func captureSnapshot() async -> NSImage? {
     await withCheckedContinuation { c in core.captureSnapshot { c.resume(returning: $0) } }

@@ -63,6 +63,14 @@ public final class TabLiveState {
   public var isMuted = false
   public var hasVideo = false
   public var isInPictureInPicture = false
+  /// What the page is playing (`PageMediaSession`), nil when nothing: the sidebar's player card.
+  public var mediaSession: PageMediaSession?
+  /// When that session last started playing, and since when it's paused (nil while it plays, and without a session).
+  public var mediaStartedAt: Date?
+  public var mediaPausedAt: Date?
+  /// The player card was closed with its ✕ (which pauses the page), until the page is played again (after a pause of
+  /// `TabRuntime.mediaDismissalPause`) or loads another document: a new track alone doesn't bring it back.
+  public var mediaDismissed = false
   public var isCrashed = false
   /// What the page area says over the page while it doesn't work (stuck, crashed, reloading from either); nil when it
   /// works (`TabRuntime`).

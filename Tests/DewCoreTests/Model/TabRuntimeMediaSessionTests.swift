@@ -1,0 +1,153 @@
+import XCTest
+@testable import DewCore
+
+/// A page's media session in the runtime: mirrored into its live state with its times, the ✕ on its card, its controls,
+/// and the paused page that stays loaded.
+@MainActor
+final class TabRuntimeMediaSessionTests: XCTestCase {
+  private var engine: MockBrowserEngine!
+  private var library: BrowserLibrary!
+  private var ws: Workspace!
+  private var actions: BrowserActions!
+  private var runtime: TabRuntime!
+  private var now = Date(timeIntervalSinceReferenceDate: 2_000_000)
+
+  override func setUp() async throws {
+    engine = MockBrowserEngine(loadDuration: .zero)
+    library = BrowserLibrary()
+    ws = Workspace(title: "W")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "rtm-\(UUID())")!),
+                             effects: RecordingEffects())
+    runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences,
+                         history: HistoryStore(database: try AppDatabase.inMemory()))
+    runtime.linkClickModifiers = { [] }
+    runtime.mediaNow = { [unowned self] in self.now }
+  }
+
+  private func openTab(_ url: String = "https://music.test/") -> BrowserTab {
+    let tab = actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true)!
+    runtime.ensureBrowser(for: tab)
+    return tab
+  }
+
+  private func mock(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
+
+  func testASessionIsMirroredWithWhenItStartedAndPaused() {
+    let tab = openTab()
+    let live = tab.liveState
+    XCTAssertNil(live.mediaSession)
+    XCTAssertTrue(runtime.mediaSessionPages.tabIDs.isEmpty)
+
+    let started = now
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Song", artist: "Band", canGoNext: true))
+    XCTAssertEqual(live.mediaSession, PageMediaSession(isPlaying: true, title: "Song", artist: "Band", canGoNext: true))
+    XCTAssertEqual(live.mediaStartedAt, started)
+    XCTAssertNil(live.mediaPausedAt)
+    XCTAssertEqual(runtime.mediaSessionPages.tabIDs, [tab.id])
+
+    // A new title while it plays: the same start.
+    now += 60
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Next song", artist: "Band", canGoNext: true))
+    XCTAssertEqual(live.mediaStartedAt, started)
+
+    let pausedAt = now
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: false, title: "Next song", artist: "Band", canGoNext: true))
+    XCTAssertEqual(live.mediaPausedAt, pausedAt)
+    XCTAssertEqual(live.mediaStartedAt, started)
+
+    now += 10
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Next song", artist: "Band", canGoNext: true))
+    XCTAssertEqual(live.mediaStartedAt, now, "played again: the latest to start")
+    XCTAssertNil(live.mediaPausedAt)
+
+    mock(tab).simulateMediaSession(nil)
+    XCTAssertNil(live.mediaSession)
+    XCTAssertNil(live.mediaStartedAt)
+    XCTAssertTrue(runtime.mediaSessionPages.tabIDs.isEmpty)
+  }
+
+  func testTheCardsButtonsReachThePage() {
+    let tab = openTab()
+    runtime.mediaControl(.pause, of: tab)
+    XCTAssertEqual(mock(tab).mediaControls, [], "no session: nothing to ask")
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true))
+    runtime.mediaControl(.pause, of: tab)
+    runtime.mediaControl(.next, of: tab)
+    XCTAssertEqual(mock(tab).mediaControls, [.pause, .next])
+    XCTAssertEqual(tab.liveState.mediaSession?.isPlaying, false)
+  }
+
+  func testAHiddenCardComesBackOnlyWhenThePageIsPlayedAgainAfterAPause() {
+    let tab = openTab()
+    let live = tab.liveState
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "One"))
+    live.mediaDismissed = true
+
+    // The next track, with or without a gap, isn't a person's play.
+    now += 180
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Two"))
+    mock(tab).simulateMediaSession(nil)
+    now += 1
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Three"))
+    XCTAssertTrue(live.mediaDismissed)
+
+    // Nor a blip of a pause (a seek, a stall the page reports as one).
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: false, title: "Three"))
+    now += 1
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Three"))
+    XCTAssertTrue(live.mediaDismissed)
+
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: false, title: "Three"))
+    now += TabRuntime.mediaDismissalPause
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Three"))
+    XCTAssertFalse(live.mediaDismissed, "paused, then played again")
+  }
+
+  func testAnotherDocumentForgetsTheHiddenCard() {
+    let tab = openTab()
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true))
+    tab.liveState.mediaDismissed = true
+    mock(tab).load(URL(string: "https://music.test/other")!)
+    XCTAssertNil(tab.liveState.mediaSession)
+    XCTAssertFalse(tab.liveState.mediaDismissed)
+  }
+
+  func testAClosedOrFreedPagesSessionIsGone() {
+    let tab = openTab()
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: false))
+    XCTAssertEqual(runtime.mediaSessionPages.tabIDs, [tab.id])
+    runtime.unload(tab)
+    XCTAssertNil(tab.liveState.mediaSession)
+    XCTAssertNil(tab.liveState.mediaPausedAt)
+    XCTAssertTrue(runtime.mediaSessionPages.tabIDs.isEmpty)
+  }
+
+  func testAPausedPageStaysLoadedForAWhile() {
+    let now = Date()
+    let old = now.addingTimeInterval(-13 * 3600)
+    let justPaused = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false,
+                                                pausedMediaSince: now.addingTimeInterval(-60))
+    let longPaused = SuspensionPolicy.Candidate(id: UUID(), lastAccessed: old, isVisible: false,
+                                                pausedMediaSince: now.addingTimeInterval(-SuspensionPolicy.pausedMediaKeep))
+    let suspended = Set(SuspensionPolicy.tabsToSuspend([justPaused, longPaused], now: now))
+    XCTAssertFalse(suspended.contains(justPaused.id), "pressing pause doesn't free the page")
+    XCTAssertTrue(suspended.contains(longPaused.id))
+    // Only automatic suspension waits for it: a closed window's page and memory pressure don't.
+    XCTAssertNil(SuspensionPolicy.closedWindowKeepReason(justPaused))
+    XCTAssertNil(SuspensionPolicy.pressureKeepReason(justPaused))
+  }
+
+  func testThePausedPagesCandidateSaysSinceWhen() throws {
+    let tab = openTab()
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true))
+    XCTAssertNil(runtime.suspensionCandidates.first { $0.id == tab.id }?.pausedMediaSince)
+    now += 5
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: false))
+    XCTAssertEqual(try XCTUnwrap(runtime.suspensionCandidates.first { $0.id == tab.id }).pausedMediaSince, now)
+    // Its card closed with ✕: the page isn't kept for it.
+    tab.liveState.mediaDismissed = true
+    XCTAssertNil(try XCTUnwrap(runtime.suspensionCandidates.first { $0.id == tab.id }).pausedMediaSince)
+  }
+}

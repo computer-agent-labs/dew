@@ -1,0 +1,92 @@
+<!doctype html>
+<html data-fixture="media.session">
+<head>
+<meta charset="utf-8">
+<title>Media session</title>
+<script>
+// early=1: a next-track handler taken by the page's first script, before any other runs.
+if (new URLSearchParams(location.search).get('early') === '1') {
+  navigator.mediaSession.setActionHandler('nexttrack', function () { window.__earlyNext = true; });
+}
+</script>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Media session</h1>
+<p>A 12 s tone (looped) with <code>navigator.mediaSession</code> metadata and handlers. Query: <code>mode=element|video|detached|shadow|short|webaudio</code> (video: a 6 s clip with sound, looped),
+<code>meta=0</code> (no metadata), <code>handlers=0</code> (no next / previous), <code>own=1</code> (its own play / pause handlers),
+<code>early=1</code> (only a next handler, taken by the page's first script), <code>auto=1</code>.</p>
+<div class="row"><button id="play">Play</button><button id="pause">Pause</button><button id="next">Next track</button><button id="end">End</button></div>
+<div id="host"></div>
+<div id="log"></div>
+<script>
+(function () {
+  const mode = F.params.get('mode') || 'element';
+  const src = mode === 'short' ? '/media/tone.webm' : '/media/tone-long.webm';
+  let a = null, ac = null, osc = null, track = 1;
+  if (mode === 'detached') {
+    a = new Audio(src);                       // never put in the document
+  } else if (mode === 'shadow') {
+    const root = document.getElementById('host').attachShadow({mode: 'open'});
+    a = document.createElement('audio'); a.src = src; root.appendChild(a);
+  } else if (mode === 'video') {
+    a = document.createElement('video'); a.id = 'a'; a.src = '/media/test-vp9.webm'; a.width = 320; a.playsInline = true;
+    document.body.appendChild(a);
+  } else if (mode !== 'webaudio') {
+    a = document.createElement('audio'); a.id = 'a'; a.src = src; document.body.appendChild(a);
+  }
+  if (a) { a.loop = mode !== 'short'; a.volume = 0.1; a.preload = 'auto'; }
+  const meta = function () {
+    if (F.params.get('meta') === '0') return;
+    navigator.mediaSession.metadata = new MediaMetadata({title: 'Track ' + track + ' of a rather long album title that goes on', artist: 'The Fixtures'});
+  };
+  const state = function () {
+    F.report('paused', a ? a.paused : !(ac && ac.state === 'running'));
+    F.report('track', track);
+    // In a frame of another site (`session-frame.html`): told to the page around it.
+    if (F.params.get('tell') === '1' && window.parent !== window) {
+      window.parent.postMessage({fixture: 'media.session', state: {paused: window.__result.paused, track: track, calls: window.__result.calls}}, '*');
+    }
+  };
+  if (a) { a.addEventListener('pause', function () { state(); }); a.addEventListener('playing', function () { state(); }); }
+  const play = async function () {
+    try {
+      if (a) { await a.play(); } else {
+        ac = ac || new AudioContext();
+        await ac.resume();
+        if (!osc) { osc = ac.createOscillator(); const g = ac.createGain(); g.gain.value = 0.05; osc.connect(g).connect(ac.destination); osc.start(); }
+        navigator.mediaSession.playbackState = 'playing';
+      }
+      meta();
+    } catch (e) { F.report('playError', F.errorString(e)); }
+    state();
+  };
+  const pause = async function () {
+    if (a) { a.pause(); } else if (ac) { await ac.suspend(); navigator.mediaSession.playbackState = 'paused'; }
+    state();
+  };
+  const calls = {next: 0, previous: 0, play: 0, pause: 0};
+  const count = function (name) { calls[name]++; F.report('calls', Object.assign({}, calls)); };
+  if (F.params.get('handlers') !== '0' && F.params.get('early') !== '1') {
+    navigator.mediaSession.setActionHandler('nexttrack', function (d) { F.report('nextDetails', d && d.action); count('next'); track++; meta(); state(); });
+    navigator.mediaSession.setActionHandler('previoustrack', function () { count('previous'); track = Math.max(1, track - 1); meta(); state(); });
+  }
+  if (F.params.get('own') === '1' || mode === 'webaudio') {
+    navigator.mediaSession.setActionHandler('play', function () { count('play'); play(); });
+    navigator.mediaSession.setActionHandler('pause', function () { count('pause'); pause(); });
+  }
+  document.getElementById('play').onclick = play;
+  document.getElementById('pause').onclick = pause;
+  document.getElementById('next').onclick = function () { track++; meta(); state(); };
+  // The track is over and nothing follows: its media is taken away.
+  document.getElementById('end').onclick = function () { if (a) { a.pause(); a.removeAttribute('src'); a.load(); } state(); };
+  F.report('calls', calls);
+  state();
+  if (F.params.get('auto') === '1') play();
+  F.ready();
+})();
+</script>
+</body>
+</html>

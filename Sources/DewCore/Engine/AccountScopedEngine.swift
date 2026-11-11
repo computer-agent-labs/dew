@@ -306,6 +306,7 @@ final class ClosedBrowserHandle: BrowserHandle {
   func stopFinding(clearSelection: Bool) {}
   func setZoomLevel(_ level: Double) {}
   func setAudioMuted(_ muted: Bool) {}
+  func mediaControl(_ action: MediaControlAction) {}
   func evaluateJavaScript(_ script: String) async throws -> String? { throw AccountDataClosedError() }
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? { throw AccountDataClosedError() }
   func showDevTools() {}

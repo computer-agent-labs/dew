@@ -197,6 +197,8 @@ public struct BrowserState: Equatable, Sendable {
   /// video blink on screen). Told with `.media`.
   public var hasProtectedVideo: Bool = false
   public var isInPictureInPicture: Bool = false
+  /// The page's media session, nil when it has none (`PageMediaSession`). Told with `.mediaSession`.
+  public var mediaSession: PageMediaSession?
   public var isSecure: Bool = false
   /// An editable element (input/textarea/contenteditable) in the page has keyboard focus.
   /// Drives the shortcut pipeline (single-key shortcuts are suppressed while typing).
@@ -233,9 +235,34 @@ public struct BrowserState: Equatable, Sendable {
     public static let content = Fields(rawValue: 1 << 14)   // mainContentLoadedAt / navigationPendingSince
     public static let discard = Fields(rawValue: 1 << 15)   // isDiscarded
     public static let scroll = Fields(rawValue: 1 << 16)    // scrollSettles
+    public static let mediaSession = Fields(rawValue: 1 << 17)  // mediaSession
     public static let all = Fields(rawValue: ~0)
   }
 }
+
+/// What a page is playing, for the sidebar's player card: sound the person could hear started in the page (a muted
+/// autoplaying video or a sound under 5 s never starts one) and that media hasn't ended or left. It stays through a
+/// pause. Of a page's frames, the one playing now, else the one that played last.
+public struct PageMediaSession: Equatable, Sendable {
+  public var isPlaying: Bool
+  /// What the page told `navigator.mediaSession`; "" when it told nothing (the card shows the page's title).
+  public var title: String
+  public var artist: String
+  /// The page took a handler for the next / previous track: the only way to ask for one.
+  public var canGoNext: Bool
+  public var canGoPrevious: Bool
+  /// It's a video of the page (not of a frame in it) that may go to Picture in Picture
+  /// (`BrowserHandle.togglePictureInPicture` finds it): the card offers that.
+  public var hasVideo: Bool
+  public init(isPlaying: Bool, title: String = "", artist: String = "", canGoNext: Bool = false, canGoPrevious: Bool = false,
+              hasVideo: Bool = false) {
+    self.isPlaying = isPlaying; self.title = title; self.artist = artist
+    self.canGoNext = canGoNext; self.canGoPrevious = canGoPrevious; self.hasVideo = hasVideo
+  }
+}
+
+/// A button of the player card, asked of the page's media session (`BrowserHandle.mediaControl`).
+public enum MediaControlAction: String, Sendable, CaseIterable { case play, pause, next, previous }
 
 /// How a page asked for new content to be shown (mirrors Chromium WindowOpenDisposition).
 public enum OpenDisposition: Sendable, Equatable {
@@ -618,6 +645,9 @@ public enum ActivationReason: Sendable, Equatable {
   /// `state.preferredContentSize` (a page wider than `maximum` scrolls).
   func setAutoResize(minimum: CGSize, maximum: CGSize)
   func setAudioMuted(_ muted: Bool)
+  /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
+  /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
+  func mediaControl(_ action: MediaControlAction)
   /// Site "Load page as": the user agent sent by this page and seen by its scripts from now on (nil = the engine's own).
   /// `completion` runs once it applies (load after it so the request carries it).
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void)

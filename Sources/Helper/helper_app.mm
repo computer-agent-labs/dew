@@ -38,6 +38,7 @@ constexpr char kMsgEdited[] = "dew.edited";
 constexpr char kMsgContent[] = "dew.content";
 constexpr char kMsgPing[] = "dew.ping";
 constexpr char kMsgShown[] = "dew.shown";
+constexpr char kMsgMediaControl[] = "dew.mediactl";
 
 struct UserScript {
   std::string name;
@@ -229,6 +230,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetBool(1, bits.size() > 1 && bits[1] == '1');
       msg->GetArgumentList()->SetBool(2, bits.size() > 2 && bits[2] == '1');
       msg->GetArgumentList()->SetBool(3, bits.size() > 3 && bits[3] == '1');
+      msg->GetArgumentList()->SetString(4, str(1));  // the frame's media session, "" for none (kMediaObserver)
       frame->SendProcessMessage(PID_BROWSER, msg);
     } else if (n == "edited") {
       frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(kMsgEdited));
@@ -377,36 +379,115 @@ class PrintHoldNative : public CefV8Handler {
   IMPLEMENT_REFCOUNTING(PrintHoldNative);
 };
 
-// Tracks media elements through capture-phase listeners (no prototype patching). Reports
+// Tracks media elements through capture-phase listeners. Reports
 // "<audible><hasVideo><inPiP><protectedVideo>" when it changes. WebAudio-only sound is not detected (documented gap).
 // Protected video: a video with media keys (EME: Widevine on Crunchyroll, Netflix…), playing or paused. A capture of the
 // page takes it off its own layer for the frame it's taken from, on screen too: the engine doesn't capture such a page.
 // Taking it out of the page fires nothing that reaches the document (a removed video's events stay on it), so while one
-// is reported it's looked for again every second. Not seen inside shadow roots (nor is hasVideo): their media events
-// don't reach the document and querySelectorAll doesn't look there.
+// is reported it's looked for again every second. A media element's events don't leave a shadow root, and one that was
+// never put in the document sends none to it: `play` is wrapped (a proxy, so it still reads as native) to hear those
+// elements on themselves.
+//
+// With the bits, the frame's media session (the sidebar's player card), a JSON string, "" when there is none:
+// {"p": playing 1/0, "t": title, "a": artist, "n": can go to the next track 1/0, "v": to the previous one 1/0, "c": what
+// it follows is a video in the page that may go to Picture in Picture 1/0, "d": this document's id}. A
+// session starts with sound the person could hear from an element (a muted autoplaying video never starts one, nor does
+// a sound under 5 s: a chat's ding, as in Chrome's own media controls), follows that element while it's paused, and ends
+// when it has ended, emptied, or left the page; a page without elements has one
+// when it took `play` / `pause` action handlers and its Web Audio was heard. Title and artist are what the page told
+// `navigator.mediaSession` ("" when it told nothing: the app shows the page's title). The page's action handlers are
+// kept as it sets them (`setActionHandler`, wrapped the same way): next and previous can only be asked of them.
+//
+// Returns the control the engine calls ("dew.mediactl"): "play", "pause", "next", "previous", with the id of the
+// document the button was pressed for: one meant for a document that just left does nothing in the next one.
 const char kMediaObserver[] = R"JS((function (report) {
-  let last = '', pending = false, protPoll = 0;
+  const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  let last = '', lastSession = '', sessionPlays = false, pollEvery = 0, pending = false, soonQueued = false, protPoll = 0, metaPoll = 0;
   const known = new Set();
+  const wasConnected = new WeakSet(), heard = new WeakSet();
+  const handlers = new Map();  // the page's media session action handlers
+  let current = null;          // the element the session follows
+  // Web Audio alone can be the session only in a document no element ever was: an element's sound routed through Web
+  // Audio is the element's session, and over with it.
+  let webAudioHeard = false, hadElement = false;
+  const stringify = JSON.stringify;  // the engine reads this text: not what the page may make of `JSON` later
+  const clip = v => (typeof v === 'string' ? v : '').slice(0, 200);
+  const audibleNow = el => !el.paused && !el.ended && el.readyState > 1 && !el.muted && el.volume > 0;
+  const session = () => {
+    let playing;
+    if (current) {
+      playing = !current.paused && !current.ended;
+    } else if (!hadElement && webAudioHeard && (handlers.has('play') || handlers.has('pause'))) {
+      // Playing when the page says so, or is heard and doesn't say it's paused. Silent, it's paused (its `pause`
+      // handler may say nothing of the playback state): the card can play it again.
+      let state = '';
+      try { state = navigator.mediaSession.playbackState; } catch (e) {}
+      playing = state === 'playing' || (state !== 'paused' && webAudioAudible);
+    } else {
+      return '';
+    }
+    let title = '', artist = '';
+    try {
+      const m = navigator.mediaSession && navigator.mediaSession.metadata;
+      if (m) { title = clip(m.title); artist = clip(m.artist); }
+    } catch (e) {}
+    sessionPlays = playing;
+    const video = current && current.tagName === 'VIDEO' && current.isConnected && current.readyState > 0 &&
+      !current.disablePictureInPicture && document.pictureInPictureEnabled;
+    return stringify({ p: playing ? 1 : 0, t: title, a: artist, n: handlers.has('nexttrack') ? 1 : 0,
+                       v: handlers.has('previoustrack') ? 1 : 0, c: video ? 1 : 0, d: docId });
+  };
   const compute = () => {
     pending = false;
-    let audible = false, video = false, prot = false;
+    wrapSession();
+    let audible = false, video = false, prot = false, sounding = null;
     const els = new Set(known);
     document.querySelectorAll('video,audio').forEach(e => els.add(e));
     for (const el of els) {
-      if (!el.isConnected) { known.delete(el); continue; }
+      if (el.isConnected) {
+        wasConnected.add(el);
+      } else if (wasConnected.has(el) || !heard.has(el)) {
+        // Taken out of the page. One that was never in it (a player made in script) stays while it's heard on itself.
+        known.delete(el);
+        if (current === el) current = null;
+        continue;
+      }
       const playing = !el.paused && !el.ended && el.readyState > 1;
-      if (playing && !el.muted && el.volume > 0) audible = true;
-      if (el.tagName === 'VIDEO' && el.readyState > 0 && playing && !el.disablePictureInPicture) video = true;
-      if (el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
+      if (playing && !el.muted && el.volume > 0) {
+        audible = true;
+        if (!(el.duration < 5) && (!sounding || el === current)) sounding = el;
+      }
+      // A video that isn't in the page (a canvas or WebGL texture's source) is nothing to show or to hold captures for.
+      if (el.isConnected && el.tagName === 'VIDEO' && el.readyState > 0 && playing && !el.disablePictureInPicture) video = true;
+      if (el.isConnected && el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
+      if (!el.isConnected && el.paused && el !== current) known.delete(el);
     }
-    if (webAudioAudible) audible = true;
+    if (sounding && !(current && audibleNow(current))) { current = sounding; hadElement = true; }
+    // Ended, or its media taken away: the session is over (the next track starts one again).
+    if (current && (current.ended || current.readyState === 0)) current = null;
+    if (webAudioAudible) { audible = true; webAudioHeard = true; }
     const pip = !!document.pictureInPictureElement;
     const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0') + (prot ? '1' : '0');
-    if (bits !== last) { last = bits; report(bits); }
+    const now = session();
+    if (bits !== last || now !== lastSession) { last = bits; lastSession = now; report(bits, now); }
     if (prot && !protPoll) protPoll = setInterval(schedule, 1000);
     else if (!prot && protPoll) { clearInterval(protPoll); protPoll = 0; }
+    // Looked at again while there is a session: a field of its metadata changed, or its element taken out of the
+    // page, says nothing. Every 2 s while it plays, every 15 s paused.
+    const every = now === '' ? 0 : sessionPlays ? 2000 : 15000;
+    if (every !== pollEvery) {
+      if (metaPoll) clearInterval(metaPoll);
+      pollEvery = every;
+      metaPoll = every ? setInterval(schedule, every) : 0;
+    }
   };
   const schedule = () => { if (!pending) { pending = true; setTimeout(compute, 50); } };
+  // A hidden page's timers run once a second: there, what starts or stops the sound is said at once.
+  const soon = () => {
+    if (soonQueued) return;
+    soonQueued = true;
+    queueMicrotask(() => { soonQueued = false; compute(); });
+  };
   // Web Audio: tap every node connected to a context's destination with an analyser (not connected onward, so it
   // changes nothing audible) and poll the output level while a context runs — like Chrome's audible indicator,
   // which follows actual output power, not merely a running context.
@@ -454,14 +535,108 @@ const char kMediaObserver[] = R"JS((function (report) {
       Object.defineProperty(AN.prototype, 'connect', { value: wrapped, configurable: true, writable: true });
     }
   } catch (e) {}
-  const onEvent = e => { if (e.target instanceof HTMLMediaElement) known.add(e.target); schedule(); };
-  for (const t of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'loadeddata', 'loadedmetadata', 'encrypted',
-                   'waitingforkey', 'enterpictureinpicture', 'leavepictureinpicture']) {
-    document.addEventListener(t, onEvent, true);
-  }
-  window.addEventListener('pagehide', () => { if (last && last !== '0000') { last = '0000'; report('0000'); } });
+  const events = ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'loadeddata', 'loadedmetadata', 'encrypted',
+                  'waitingforkey', 'enterpictureinpicture', 'leavepictureinpicture'];
+  const edges = new Set(['play', 'playing', 'pause', 'ended', 'emptied']);
+  const onEvent = e => {
+    if (e.target instanceof HTMLMediaElement) known.add(e.target);
+    if (edges.has(e.type) && document.hidden) soon();
+    schedule();
+  };
+  for (const t of events) document.addEventListener(t, onEvent, true);
+  // An element in a shadow root or never put in the document: heard on itself from its first `play()`.
+  const hear = el => {
+    if (heard.has(el)) return;
+    heard.add(el);
+    known.add(el);
+    for (const t of events) el.addEventListener(t, onEvent, true);
+  };
+  try {
+    const proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    if (proto && typeof proto.play === 'function') {
+      const play = proto.play;
+      Object.defineProperty(proto, 'play', { configurable: true, writable: true, value: new Proxy(play, {
+        apply(target, self, args) {
+          try {
+            if (self instanceof HTMLMediaElement && !(self.isConnected && self.getRootNode() === document)) hear(self);
+          } catch (e) {}
+          const r = Reflect.apply(target, self, args);
+          schedule();
+          return r;
+        }
+      }) });
+    }
+  } catch (e) {}
+  // The page's action handlers, as it sets and removes them; and its metadata, when it's set. Wrapped on
+  // `navigator.mediaSession` itself (what the page asks of that object didn't go through a wrap of the interface's
+  // prototype alone: E2E), and on the prototype for a session object reached another way. Looked at again
+  // later too: the context is new when this first runs.
+  let setProxy = null, metaProxy = null, sessionObject = null, sessionSet = null;
+  const wrapSession = () => {
+    try {
+      const MS = window.MediaSession && MediaSession.prototype;
+      if (!MS || typeof MS.setActionHandler !== 'function') return;
+      if (MS.setActionHandler !== setProxy) {
+        setProxy = new Proxy(MS.setActionHandler, {
+          apply(target, self, args) {
+            const r = Reflect.apply(target, self, args);  // throws for an action it doesn't know: nothing kept then
+            try {
+              if (typeof args[1] === 'function') handlers.set(String(args[0]), args[1]);
+              else handlers.delete(String(args[0]));
+              schedule();
+            } catch (e) {}
+            return r;
+          }
+        });
+        Object.defineProperty(MS, 'setActionHandler', { configurable: true, writable: true, value: setProxy });
+      }
+      const meta = Object.getOwnPropertyDescriptor(MS, 'metadata');
+      if (meta && meta.get && meta.set && meta.configurable && meta.set !== metaProxy) {
+        metaProxy = new Proxy(meta.set, {
+          apply(target, self, args) {
+            const r = Reflect.apply(target, self, args);
+            schedule();
+            return r;
+          }
+        });
+        Object.defineProperty(MS, 'metadata', { configurable: true, enumerable: meta.enumerable, get: meta.get, set: metaProxy });
+      }
+      const ms = navigator.mediaSession;
+      if (ms && (ms !== sessionObject || sessionSet !== setProxy)) {
+        Object.defineProperty(ms, 'setActionHandler', { configurable: true, writable: true, value: setProxy });
+        sessionSet = setProxy;
+        const own = Object.getOwnPropertyDescriptor(MS, 'metadata');
+        if (own && own.get && own.set) {
+          Object.defineProperty(ms, 'metadata', { configurable: true, enumerable: true, get: own.get, set: own.set });
+        }
+        sessionObject = ms;  // kept: the same object answers the page
+      }
+    } catch (e) {}
+  };
+  wrapSession();
+  queueMicrotask(wrapSession);
+  setTimeout(wrapSession, 0);
+  window.addEventListener('pagehide', () => {
+    if ((last && last !== '0000') || lastSession) { last = '0000'; lastSession = ''; report('0000', ''); }
+  });
   // Back from the back/forward cache: reported as gone when it left, so said again as it is.
   window.addEventListener('pageshow', e => { if (e.persisted) { last = ''; schedule(); } });
+  // The player card's buttons. The page's own handler when it took one (called as the browser calls it); else the
+  // element the session follows. Next and previous exist only as the page's handlers.
+  const act = (name, fallback) => {
+    const h = handlers.get(name);
+    if (h) { try { h({ action: name }); } catch (e) {} return; }
+    if (fallback) { try { const r = fallback(); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
+  };
+  return (action, id) => {
+    if (id !== docId) return;
+    if (action === 'play') act('play', current && (() => current.play()));
+    else if (action === 'pause') act('pause', current && (() => current.pause()));
+    else if (action === 'next') act('nexttrack', null);
+    else if (action === 'previous') act('previoustrack', null);
+    soon();
+    schedule();
+  };
 }))JS";
 
 // theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in
@@ -1292,6 +1467,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (it != print_holds_.end() && it->second.context->IsSame(context)) {
       print_holds_.erase(it);
     }
+    // The document's media control goes with it too: a button pressed for a page that just left does nothing.
+    auto control = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
+    if (control != media_controls_.end() && control->second.context->IsSame(context)) {
+      media_controls_.erase(control);
+    }
   }
 
   void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override {
@@ -1338,7 +1518,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       InstallPrintHold(browser, frame, context);
     }
     if (is_web) {
-      RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
+      // Its control, for this document: "dew.mediactl" reaches it until the context goes (`OnContextReleased`).
+      CefRefPtr<CefV8Value> control = RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
+      const std::string key = frame->GetIdentifier().ToString();
+      if (control && control->IsFunction()) {
+        media_controls_[key] = {context, control};
+      } else {
+        media_controls_.erase(key);
+      }
       if (is_main) {
         RunWithFunction(context, kColorObserver, CefV8Value::CreateFunction("colors", bridge));
       }
@@ -1431,6 +1618,21 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       browsers_[browser->GetIdentifier()].shown = message->GetArgumentList()->GetBool(0) ? 1 : 0;
       if (frame && message->GetArgumentList()->GetBool(0)) {
         PageShownChanged(frame);
+      }
+      return true;
+    }
+    if (name == kMsgMediaControl) {
+      // The player card's button, for this frame's document of the moment (kMediaObserver's control).
+      auto it = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
+      if (it != media_controls_.end()) {
+        MediaControl control = it->second;
+        if (control.context->IsValid() && control.context->Enter()) {
+          control.act->ExecuteFunction(nullptr, {CefV8Value::CreateString(message->GetArgumentList()->GetString(0)),
+                                                 CefV8Value::CreateString(message->GetArgumentList()->GetString(1))});
+          control.context->Exit();
+        } else {
+          media_controls_.erase(it);
+        }
       }
       return true;
     }
@@ -1568,12 +1770,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     wait.context->Exit();
   }
 
-  static void RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn) {
+  /// What the observer returned (nullptr when it didn't run).
+  static CefRefPtr<CefV8Value> RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn) {
     CefRefPtr<CefV8Value> f;
     CefRefPtr<CefV8Exception> exc;
     if (context->Eval(factory, "dew-internal://observer", 1, f, exc) && f && f->IsFunction()) {
-      f->ExecuteFunction(nullptr, {fn});
+      return f->ExecuteFunction(nullptr, {fn});
     }
+    return nullptr;
   }
 
   // By main frame id, the document of the moment there (`OnLoadStart`; one per page, `main_frames_`): reached
@@ -1589,6 +1793,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     CefRefPtr<CefV8Value> release;
   };
   std::map<std::string, PrintHoldWait> print_holds_;
+  // Per frame, its document's media control (kMediaObserver): that document's context and the function to call.
+  struct MediaControl {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> act;
+  };
+  std::map<std::string, MediaControl> media_controls_;
   std::map<std::string, MainContent> content_;
   std::map<int, std::string> main_frames_;  // browser id → its main frame here
   std::map<int, int> browser_objects_;      // browser id → its live browser objects here (data goes with the last)

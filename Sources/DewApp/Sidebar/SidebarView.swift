@@ -119,7 +119,7 @@ extension EnvironmentValues {
 }
 
 /// Left panel: workspace column (44 pt + 8) and tab column (applets, the workspace title, tab list with a
-/// 5 pt bottom fade, the crash note or update card). Drawn directly on the frame colour, or on the floating panel
+/// 5 pt bottom fade, the crash note or update card, then the player card). Drawn directly on the frame colour, or on the floating panel
 /// (`SidebarContainer`). The tab column lists the current workspace.
 struct SidebarView: View {
   @Environment(AppState.self) private var app
@@ -137,9 +137,15 @@ struct SidebarView: View {
       // One place for the column in both modes, so switching the setting never rebuilds the page list under it. Two
       // fingers sideways move it between workspaces with the row on, as between desktop Spaces (`WorkspaceSwipe`).
       if let workspace = app.currentWorkspace {
-        WorkspaceSwipeCarousel(swipe: app.workspaceRow.swipe) {
-          TabColumnView(workspace: workspace)
+        // The player card is the window's, not a workspace's: under the column, so it stays put while the column
+        // swipes between workspaces or lists a hovered one (`NowPlayingSlot`).
+        VStack(spacing: 0) {
+          WorkspaceSwipeCarousel(swipe: app.workspaceRow.swipe) {
+            TabColumnView(workspace: workspace)
+          }
+          NowPlayingSlot()
         }
+        .animationWrapper(.fastSnap, value: app.nowPlaying.cardID)
         .padding(.trailing, 8)
         .padding(.bottom, 8)
       } else if row {
@@ -199,6 +205,8 @@ struct TabColumnView: View {
     let showsApplets = app.actions.showsApplets(in: workspace)
     // With the workspace row there's no first workspace tile to centre on.
     let row = app.workspaceRow.isOn
+    // The player card under the column is the sidebar's last then, and takes the inset (`NowPlayingSlot`).
+    let cardInset = row || app.nowPlaying.cardID != nil ? 0 : Self.bottomInset
     VStack(alignment: .leading, spacing: 0) {
       if showsApplets {
         // Centred on the first workspace tile (2026-10-01): both columns start level and an applet is taller than
@@ -242,11 +250,11 @@ struct TabColumnView: View {
         CrashNoteCard(note: note, act: { showReport in app.actOnCrashNote(note, showReport: showReport) },
                       report: { app.reportCrashNote(note) })
           .padding(.top, 8)
-          .padding(.bottom, row ? 0 : Self.bottomInset)
+          .padding(.bottom, cardInset)
       } else if let version = app.readyUpdateVersion {
         UpdateReadyCard(version: version) { app.updater?.restartToUpdate() }
           .padding(.top, 8)
-          .padding(.bottom, row ? 0 : Self.bottomInset)
+          .padding(.bottom, cardInset)
       }
     }
     .animationWrapper(.fastSnap, value: app.readyUpdateVersion)

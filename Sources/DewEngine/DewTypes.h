@@ -23,6 +23,7 @@ typedef NS_OPTIONS(NSUInteger, DewStateFields) {
   DewStateFieldContent = 1 << 14,  // mainContentLoadedAt / navigationPendingSince
   DewStateFieldDiscard = 1 << 15,
   DewStateFieldScroll = 1 << 16,  // scrollSettles
+  DewStateFieldMediaSession = 1 << 17,  // hasMediaSession / mediaSession…
 };
 
 typedef NS_ENUM(NSInteger, DewDisposition) {

@@ -240,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.edgeReveal.install(on: window)
     app.commandHold.install()
     app.workspaceRow.install()
+    app.nowPlaying.install()
     let commands = commandSystem
     // Unwrap first: `commands?.monitor.handleWindowKeyEvent(event) ?? event` flattens a consumed key (nil) back into the event.
     window.keyEventFallback = { [weak commands] event in

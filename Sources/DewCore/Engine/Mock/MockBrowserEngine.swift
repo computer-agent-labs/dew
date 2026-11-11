@@ -332,9 +332,10 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     }
     state.isAudible = url.path.contains("audio")
     state.hasVideo = url.path.contains("video")
+    state.mediaSession = nil  // another document
     state.mainContentLoadedAt = state.mainContentLoadedAt ?? Date()
     (view as? MockPageView)?.render(title: entry.title, url: url, error: nil)
-    notify([.url, .title, .navigation, .loading, .favicon, .colors, .audio, .media, .content])
+    notify([.url, .title, .navigation, .loading, .favicon, .colors, .audio, .media, .mediaSession, .content])
     delegate?.browser(self, didUpdateFavicon: MockPage.favicon(for: url))
   }
 
@@ -438,9 +439,10 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.hasVideo = false
     state.isInPictureInPicture = false
     state.isEditableFocused = false
+    state.mediaSession = nil
     state.mainContentLoadedAt = nil
     state.navigationPendingSince = nil
-    notify([.discard, .loading, .audio, .media, .focus, .content])
+    notify([.discard, .loading, .audio, .media, .mediaSession, .focus, .content])
     return true
   }
   public func reloadIfDiscarded() {
@@ -484,6 +486,24 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   public func setZoomLevel(_ level: Double) { state.zoomLevel = level; notify(.zoom) }
   public func setAudioMuted(_ muted: Bool) { state.isMuted = muted; notify(.audio) }
+  /// Every control asked of the page's media session, in order. Play and pause change the session as a page would.
+  public private(set) var mediaControls: [MediaControlAction] = []
+  public func mediaControl(_ action: MediaControlAction) {
+    mediaControls.append(action)
+    guard var session = state.mediaSession else { return }
+    switch action {
+    case .play: session.isPlaying = true
+    case .pause: session.isPlaying = false
+    case .next, .previous: return
+    }
+    simulateMediaSession(session)
+  }
+  /// The page's media session starts, changes or (nil) ends; playing, it's heard too unless `audible` says otherwise.
+  public func simulateMediaSession(_ session: PageMediaSession?, audible: Bool? = nil) {
+    state.mediaSession = session
+    state.isAudible = audible ?? (session?.isPlaying ?? false)
+    notify([.mediaSession, .audio])
+  }
   /// Last user agent override (nil = none) and every URL loaded, in order.
   public private(set) var userAgentOverride: String?
   public private(set) var loadedURLs: [URL] = []
