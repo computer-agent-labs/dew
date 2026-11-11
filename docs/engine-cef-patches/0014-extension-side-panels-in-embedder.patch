@@ -1,7 +1,8 @@
 diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index dd0a558..96797ac 100644
 --- a/cef/BUILD.gn
 +++ b/cef/BUILD.gn
-@@ -578,6 +578,8 @@
+@@ -578,6 +578,8 @@ source_set("libcef_static") {
      "libcef/browser/chrome/extensions/chrome_extension_util.h",
      "libcef/browser/chrome/extensions/chrome_mime_handler_view_guest_delegate_cef.cc",
      "libcef/browser/chrome/extensions/chrome_mime_handler_view_guest_delegate_cef.h",
@@ -10,102 +11,9 @@ diff --git a/cef/BUILD.gn b/cef/BUILD.gn
      "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.cc",
      "libcef/browser/chrome/views/browser_platform_delegate_chrome_child_window.h",
      "libcef/browser/chrome/views/browser_platform_delegate_chrome_views.cc",
-diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc b/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
---- a/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
-+++ b/chrome/browser/ui/extensions/extension_side_panel_utils_views.cc
-@@ -2,6 +2,7 @@
- // Use of this source code is governed by a BSD-style license that can be
- // found in the LICENSE file.
- 
-+#include "cef/libcef/browser/chrome/extensions/dew_side_panel.h"
- #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
- #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
- #include "chrome/browser/ui/extensions/extension_side_panel_utils.h"
-@@ -30,11 +31,26 @@
-   return entry.has_value() && entry.value()->key() == key;
- }
- 
-+// Dew: the page `browser_window` shows (its active tab), or null.
-+content::WebContents* DewActivePage(
-+    BrowserWindowInterface* browser_window) {
-+  tabs::TabInterface* tab =
-+      browser_window ? browser_window->GetActiveTabInterface() : nullptr;
-+  return tab ? tab->GetContents() : nullptr;
-+}
-+
- }  // namespace
- 
- // Defined in extension_side_panel_utils.h
- void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
-                               const ExtensionId& extension_id) {
-+  // Dew: the app shows extension side panels itself (patch 0014).
-+  if (cef::DewHandleExtensionSidePanel(
-+          cef::DewSidePanelRequest::kToggle,
-+          DewActivePage(browser_window),
-+          extension_id, cef::DewSidePanelScope::kFromOptions)) {
-+    return;
-+  }
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(browser_window)
-@@ -55,6 +71,13 @@
- void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
-                                   content::WebContents* web_contents,
-                                   const ExtensionId& extension_id) {
-+  // Dew: the app shows extension side panels itself (patch 0014).
-+  if (cef::DewHandleExtensionSidePanel(
-+          cef::DewSidePanelRequest::kOpen,
-+          web_contents ? web_contents : DewActivePage(&browser_window),
-+          extension_id, cef::DewSidePanelScope::kWindow)) {
-+    return;
-+  }
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(&browser_window)
-@@ -131,6 +154,13 @@
- void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
-                                       content::WebContents& web_contents,
-                                       const ExtensionId& extension_id) {
-+  // Dew: the app shows extension side panels itself (patch 0014).
-+  if (cef::DewHandleExtensionSidePanel(
-+          cef::DewSidePanelRequest::kOpen,
-+          &web_contents,
-+          extension_id, cef::DewSidePanelScope::kPage)) {
-+    return;
-+  }
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(&browser_window)
-@@ -159,6 +189,13 @@
- // Declared in extension_side_panel_utils.h
- void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
-                                    const ExtensionId& extension_id) {
-+  // Dew: the app shows extension side panels itself (patch 0014).
-+  if (cef::DewHandleExtensionSidePanel(
-+          cef::DewSidePanelRequest::kClose,
-+          DewActivePage(browser_window),
-+          extension_id, cef::DewSidePanelScope::kWindow)) {
-+    return;
-+  }
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(browser_window)
-@@ -201,6 +238,13 @@
- void CloseContextualExtensionSidePanel(BrowserWindowInterface* browser_window,
-                                        content::WebContents* web_contents,
-                                        const ExtensionId& extension_id) {
-+  // Dew: the app shows extension side panels itself (patch 0014).
-+  if (cef::DewHandleExtensionSidePanel(
-+          cef::DewSidePanelRequest::kClose,
-+          web_contents,
-+          extension_id, cef::DewSidePanelScope::kPage)) {
-+    return;
-+  }
-   auto* organizer_controller =
-       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-           ? OrganizerPanelStateController::From(browser_window)
 diff --git a/cef/libcef/browser/chrome/extensions/dew_side_panel.cc b/cef/libcef/browser/chrome/extensions/dew_side_panel.cc
 new file mode 100644
+index 0000000..c289d8c
 --- /dev/null
 +++ b/cef/libcef/browser/chrome/extensions/dew_side_panel.cc
 @@ -0,0 +1,301 @@
@@ -412,6 +320,7 @@ new file mode 100644
 +}
 diff --git a/cef/libcef/browser/chrome/extensions/dew_side_panel.h b/cef/libcef/browser/chrome/extensions/dew_side_panel.h
 new file mode 100644
+index 0000000..21e3b50
 --- /dev/null
 +++ b/cef/libcef/browser/chrome/extensions/dew_side_panel.h
 @@ -0,0 +1,35 @@
@@ -450,3 +359,97 @@ new file mode 100644
 +}  // namespace cef
 +
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_SIDE_PANEL_H_
+diff --git a/chrome/browser/ui/extensions/extension_side_panel_utils.cc b/chrome/browser/ui/extensions/extension_side_panel_utils.cc
+index aaeb4c2..846f6e9 100644
+--- a/chrome/browser/ui/extensions/extension_side_panel_utils.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_utils.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/extensions/extension_side_panel_utils.h"
+ 
++#include "cef/libcef/browser/chrome/extensions/dew_side_panel.h"
+ #include "chrome/browser/tab_list/tab_list_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/side_panel/side_panel_entry.h"
+@@ -54,11 +55,25 @@ bool IsKeyActiveInRegistry(SidePanelRegistry* registry,
+   return entry.has_value() && entry.value()->key() == key;
+ }
+ 
++// Dew: the page `browser_window` shows (its active tab), or null.
++content::WebContents* DewActivePage(
++    BrowserWindowInterface* browser_window) {
++  tabs::TabInterface* tab = GetActiveTab(browser_window);
++  return tab ? tab->GetContents() : nullptr;
++}
++
+ }  // namespace
+ 
+ // Defined in extension_side_panel_utils.h
+ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
+                               const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kToggle,
++          DewActivePage(browser_window),
++          extension_id, cef::DewSidePanelScope::kFromOptions)) {
++    return;
++  }
+   if (!browser_window) {
+     return;
+   }
+@@ -88,6 +103,13 @@ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
+ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
+                                   content::WebContents* web_contents,
+                                   const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kOpen,
++          web_contents ? web_contents : DewActivePage(&browser_window),
++          extension_id, cef::DewSidePanelScope::kWindow)) {
++    return;
++  }
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   auto* organizer_controller =
+       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
+@@ -172,6 +194,13 @@ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
+ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+                                       content::WebContents& web_contents,
+                                       const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kOpen,
++          &web_contents,
++          extension_id, cef::DewSidePanelScope::kPage)) {
++    return;
++  }
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   auto* organizer_controller =
+       organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
+@@ -210,6 +239,13 @@ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+ // Declared in extension_side_panel_utils.h
+ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
+                                    const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kClose,
++          DewActivePage(browser_window),
++          extension_id, cef::DewSidePanelScope::kWindow)) {
++    return;
++  }
+   if (!browser_window) {
+     return;
+   }
+@@ -258,6 +294,13 @@ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
+ void CloseContextualExtensionSidePanel(BrowserWindowInterface* browser_window,
+                                        content::WebContents* web_contents,
+                                        const ExtensionId& extension_id) {
++  // Dew: the app shows extension side panels itself (patch 0014).
++  if (cef::DewHandleExtensionSidePanel(
++          cef::DewSidePanelRequest::kClose,
++          web_contents,
++          extension_id, cef::DewSidePanelScope::kPage)) {
++    return;
++  }
+   if (!browser_window || !web_contents) {
+     return;
+   }

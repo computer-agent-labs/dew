@@ -1,4 +1,5 @@
 diff --git a/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc b/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
+index cb8e446..5951cb9 100644
 --- a/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
 +++ b/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
 @@ -14,6 +14,7 @@
@@ -9,11 +10,10 @@ diff --git a/components/signin/internal/identity_manager/gaia_cookie_manager_ser
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback.h"
-@@ -421,6 +422,21 @@
-   helper_->external_cc_result_fetched_ = true;
+@@ -422,6 +423,21 @@ void GaiaCookieManagerService::ExternalCcResultFetcher::
    std::move(callback_).Run();
  }
-+
+ 
 +namespace {
 +
 +// Dew: with --no-gaia-list-accounts the engine never asks
@@ -28,10 +28,11 @@ diff --git a/components/signin/internal/identity_manager/gaia_cookie_manager_ser
 +}
 +
 +}  // namespace
- 
++
  GaiaCookieManagerService::GaiaCookieManagerService(
      AccountTrackerService* account_tracker_service,
-@@ -435,6 +451,13 @@
+     ProfileOAuth2TokenService* token_service,
+@@ -435,6 +451,13 @@ GaiaCookieManagerService::GaiaCookieManagerService(
        listAccountsUnexpectedServerResponseRetried_(false),
        external_cc_result_fetched_(false),
        list_accounts_stale_(true) {
@@ -45,7 +46,7 @@ diff --git a/components/signin/internal/identity_manager/gaia_cookie_manager_ser
    std::string gaia_cookie_last_list_accounts_binary_data =
        signin_client_->GetPrefs()->GetString(
            prefs::kGaiaCookieLastListAccountsBinaryData);
-@@ -525,6 +548,13 @@
+@@ -525,6 +548,13 @@ GaiaCookieManagerService::GetCachedListAccounts() {
  }
  
  void GaiaCookieManagerService::TriggerListAccounts() {
@@ -56,6 +57,6 @@ diff --git a/components/signin/internal/identity_manager/gaia_cookie_manager_ser
 +  if (NoGaiaListAccounts()) {
 +    return;
 +  }
-   // Callers suspect that a check to Gaia needs to be done, don't rely on the
-   // in progress request, conditions might have changed while the request is
-   // in-flight.
+   if (!signin_client_->GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
+     return;
+   }

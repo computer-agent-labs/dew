@@ -181,7 +181,7 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
 # Reject an active shared CEF build rather than stopping another task's processes.
 # scripts/build-codec-cef.sh's source build: next to the main checkout, unless CEF_SOURCE_BUILD_DIR says otherwise.
 MAIN_ROOT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && MAIN_ROOT="${MAIN_ROOT:h}" || MAIN_ROOT="$ROOT"
-CEF_BUILD_DIR="${CEF_SOURCE_BUILD_DIR:-${MAIN_ROOT:h}/cef-chromium-build}"
+CEF_BUILD_DIR="${CEF_SOURCE_BUILD_DIR:-${MAIN_ROOT:h}/cef-chromium-build-156}"
 require_idle_build() {
   local pid cmd cwd
   for pid in $(pgrep -f "automate-git|ninja|siso|clang|autoninja|gclient|python3" 2>/dev/null); do

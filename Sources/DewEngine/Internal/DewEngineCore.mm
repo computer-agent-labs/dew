@@ -370,11 +370,11 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Needs the Chromium patch docs/engine-cef-patches/0001-single-tab-browser-windows.patch (ignored by a stock
     // framework): every tab Chrome creates itself gets its own Browser, never a second tab in an existing one.
     command_line->AppendSwitch("single-tab-browser-windows");
-    // F67: the windows Chrome makes itself (extension tabs.create / windows.create, the Web Store's post-install tab,
+    // The windows Chrome makes itself (extension tabs.create / windows.create, the Web Store's post-install tab,
     // popups of those) get no tab strip, toolbar, location bar, bookmark bar or infobars, so the adopted page fills its
     // window and Chrome shows no toolbar bubbles for it (needs the Chromium patch
-    // docs/engine-cef-patches/pending/0019-chrome-windows-without-top-ui.patch; ignored by a framework without it,
-    // where F66's insets keep Chrome's UI out of the page instead).
+    // docs/engine-cef-patches/0019-chrome-windows-without-top-ui.patch; ignored by a framework without it,
+    // where the measured insets of Chrome's UI keep it out of the page instead).
     command_line->AppendSwitch("chrome-windows-without-top-ui");
     // Dew owns tab persistence: Chrome must never record or restore a session of its own (needs the Chromium patch
     // docs/engine-cef-patches/0002-no-session-restore.patch; ignored by a framework without it — the session files are
@@ -384,7 +384,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // asks at every launch (the sync session metrics recorder and the account investigator read the list, for every
     // profile) and again whenever Google's sign-in cookie changes, sending the person's Google cookies; Chrome sign-in
     // is off, so nothing uses the answer. No feature or pref stops it (needs the Chromium patch
-    // docs/engine-cef-patches/pending/0020-no-gaia-list-accounts.patch; ignored by a framework without it).
+    // docs/engine-cef-patches/0020-no-gaia-list-accounts.patch; ignored by a framework without it).
     command_line->AppendSwitch("no-gaia-list-accounts");
     if (getenv("DEW_ENGINE_MEDIA_LOG")) {
       // Diagnostics for media capture failures (getUserMedia AbortError): every MediaStreamRequestResult and device

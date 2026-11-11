@@ -10,10 +10,7 @@
 #         Tree ../cef-chromium-build-156 next to the main checkout, patches docs/engine-cef-patches/*.patch. The tree
 #         is checked out at exactly that commit, so it matches the stock dist (headers, wrapper) from the CEF CDN
 #         (scripts/bootstrap-cef.sh --stock). A dev build repoints ThirdParty/cef/current at its dist.
-#   8037: CEF 154.0.28 (commit 564dd6c), Chromium 154.0.8037.58, the engine before. Tree ../cef-chromium-build, patches
-#         docs/engine-cef-patches/8037/*.patch (the 154 set as of the switch; see its README). Its dists keep their
-#         154 names, and no build of it repoints ThirdParty/cef/current: to try one, point a worktree's own
-#         ThirdParty/cef/current at it.
+#   (The 154 set, --branch 8037, was removed when every pending patch joined the 156 release engine, 2026-11-11.)
 #   The official release engine follows scripts/bootstrap-cef.sh's CEF_VERSION and docs/engine-cef-patches/*.patch.
 #
 # --official: the same Chromium, codecs and patches built the way Chrome releases are (is_official_build=true: PGO with
@@ -40,7 +37,7 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 OFFICIAL=0
 BRANCH=8078
-usage() { echo "usage: ${0:t} [--branch 8078|8037] [--official]" >&2; exit 2; }
+usage() { echo "usage: ${0:t} [--branch 8078] [--official]" >&2; exit 2; }
 while (( $# )); do
   case "$1" in
     --official) OFFICIAL=1 ;;
@@ -49,14 +46,12 @@ while (( $# )); do
   esac
   shift
 done
-# Per branch: the CEF version of its stock dist, the CEF commit to check out (none: the branch's head, as the 154 tree
-# was set up), the source tree's folder next to the main checkout, and its patches.
+# Per branch: the CEF version of its stock dist, the CEF commit to check out, the source tree's folder next to the
+# main checkout, and its patches.
 case "$BRANCH" in
   8078) CEF_VERSION=156.0.15+gcf671c0+chromium-156.0.8078.80; CEF_COMMIT=cf671c072925b27823a61181152f4f288e8e4306
         TREE=cef-chromium-build-156; PATCH_DIR="$ROOT/docs/engine-cef-patches" ;;
-  8037) CEF_VERSION=154.0.28+g564dd6c+chromium-154.0.8037.58; CEF_COMMIT=""; TREE=cef-chromium-build
-        PATCH_DIR="$ROOT/docs/engine-cef-patches/8037" ;;
-  *) echo "unknown CEF branch $BRANCH (8078: Chromium 156, 8037: Chromium 154)" >&2; exit 2 ;;
+  *) echo "unknown CEF branch $BRANCH (8078: Chromium 156)" >&2; exit 2 ;;
 esac
 # The source build sits next to the main checkout (worktrees resolve to it too), unless CEF_SOURCE_BUILD_DIR says otherwise.
 MAIN_ROOT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && MAIN_ROOT="${MAIN_ROOT:h}" || MAIN_ROOT="$ROOT"
@@ -159,11 +154,6 @@ if (( OFFICIAL )); then
   /usr/libexec/PlistBuddy -c "Add :DewEngineBuild string official" "$PLIST"
   /usr/libexec/PlistBuddy -c "Add :DewPGOProfile string $(<"$SRC/chrome/build/mac-arm.pgo.txt")" "$PLIST"
   echo "Official codec CEF ready (patches: ${PATCHES[*]:-none}): $DEST, crash symbols in $DEST/symbols"
-  echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
-  exit 0
-fi
-if [[ "$BRANCH" != 8078 ]]; then
-  echo "Codec CEF $CEF_VERSION ready (patches: ${PATCHES[*]:-none}): $DEST"
   echo "ThirdParty/cef/current is unchanged; to try it, point a worktree's own ThirdParty/cef/current at the dist."
   exit 0
 fi

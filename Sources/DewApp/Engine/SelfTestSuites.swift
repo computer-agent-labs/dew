@@ -819,7 +819,7 @@ extension SelfTestRunner {
           silentDebugger != nil && disabled.split(separator: ",").contains("FedCm") && blinkDisabled.split(separator: ",").contains("FedCm"),
           "silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) disable-blink-features=\(blinkDisabled)")
     // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
-    // is on its command line, and the framework has patch 0020 (pending), without which the switch does nothing.
+    // is on its command line, and the framework has patch 0020, without which the switch does nothing.
     if !noListAccountsPatchApplied {
       envBlocked("google-list-accounts-off", "CEF without patch 0020 (the switch does nothing there; ListAccounts goes out)")
     } else {
