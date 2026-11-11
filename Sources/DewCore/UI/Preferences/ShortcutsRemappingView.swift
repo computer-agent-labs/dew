@@ -46,14 +46,15 @@ struct ShortcutsRemappingView: View {
   var body: some View {
     let conflicting = store.conflictingShortcuts
     let conflictingSet = Set(conflicting)
-    let background = theme.background
     VStack(alignment: .leading, spacing: 15) {
+      // Nothing is pinned or painted here: the page scrolls on the sheet's glass like every other tab. A pinned header
+      // needs a fill to hide the rows under it, and a fill showed as a flat white block over the glass.
       ScrollView(.vertical) {
-        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+        LazyVStack(alignment: .leading, spacing: 0) {
           Section {
             preferences.padding(.bottom, SettingsMetrics.groupSpacing - 10)
           } header: {
-            PrefSectionHeader(title: "Options", background: background)
+            PrefSectionHeader(title: "Options")
           }
 
           Section {
@@ -78,7 +79,6 @@ struct ShortcutsRemappingView: View {
                   .padding(.top, 12)
                   .padding(.bottom, SettingsMetrics.labelSpacing)
                   .frame(maxWidth: .infinity, alignment: .leading)
-                  .background(background)
               }
             }
             Color.clear.frame(height: 100)
@@ -86,7 +86,7 @@ struct ShortcutsRemappingView: View {
             VStack(spacing: 0) {
               // Only once something is changed: the tab already says "Shortcuts".
               if store.remappedCount > 0 {
-                PrefSectionHeader(title: customizeTitle, background: background)
+                PrefSectionHeader(title: customizeTitle)
               }
               HStack(spacing: 5) {
                 PrefSearchField(placeholder: "Search shortcuts", text: $searchText)
@@ -102,13 +102,11 @@ struct ShortcutsRemappingView: View {
                 }
               }
               .padding(.vertical, 10)
-              .background(background)
             }
           }
         }
         .padding(.trailing, 14)
       }
-      .background(background)
       .padding(.trailing, -14)
       .settingsBottomFade()
 

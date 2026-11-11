@@ -1,14 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// A pinned group label over a scrolling list (Settings › Shortcuts), in the same style as `SettingsGroup`'s label.
+/// A group label over a hand-built list (Settings › Shortcuts), in the same style as `SettingsGroup`'s label.
 public struct PrefSectionHeader: View {
   public var title: String
-  public var background: Color
 
-  public init(title: String, background: Color) {
+  public init(title: String) {
     self.title = title
-    self.background = background
   }
 
   public var body: some View {
@@ -19,7 +17,6 @@ public struct PrefSectionHeader: View {
       .padding(.top, 4)
       .padding(.bottom, SettingsMetrics.labelSpacing)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(background)
   }
 }
 
