@@ -514,8 +514,8 @@ struct AgentBannerButtonStyle: ButtonStyle {
     AgentBannerButton(configuration: configuration, main: main, colour: colour, ink: ink)
   }
 
-  /// White on a deep colour (blue, purple, red: 3.6–4 : 1, bold), near-black on a light one (green, orange, yellow, where
-  /// white is 1.6–2.4 : 1). The label changes, never the agent's colour.
+  /// White on a deep colour (amaranth, hexflame, persimmon: 3.7–5.9 : 1, bold), near-black on a light one (sunrise, sky,
+  /// poison, where white is 1.3–2.9 : 1). The label changes, never the agent's colour.
   static func ink(_ colour: AgentColour) -> Color {
     func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
     let (r, g, b) = colour.rgb

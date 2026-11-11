@@ -50,6 +50,7 @@ private struct AgentTargetBox: View {
   static let shownFor: Duration = .milliseconds(1200)
   @State private var shown = false
   @State private var settled = false
+  @Environment(\.self) private var environment
   @Environment(\.animationPolicy) private var policy
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -58,6 +59,7 @@ private struct AgentTargetBox: View {
     let radius = AgentCursorBox.radius(frame)
     AgentCornerBrackets(radius: radius)
       .stroke(colour, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+      .background { AgentLightEdge.brackets(radius: radius, colour: colour, in: environment) }
       .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(colour.opacity(0.06)))
       .shadow(color: colour.opacity(0.35), radius: 4)
       .frame(width: frame.width, height: frame.height)
@@ -74,6 +76,28 @@ private struct AgentTargetBox: View {
         guard !Task.isCancelled else { return }
         withAnimation(.easeOut(duration: 0.35)) { shown = false }
       }
+  }
+}
+
+/// A light agent colour (sunrise, poison: under 2 : 1 against white) on a light page: its dart, brackets and arrow get a
+/// thin dark edge so they show on white (2026-11-11). The colour itself stays.
+enum AgentLightEdge {
+  static let ink = Color.black.opacity(0.4)
+  /// How much wider the edge's stroke is than the line it's under: 0.75 pt each side.
+  static let width: CGFloat = 1.5
+
+  static func needed(_ colour: Color, in environment: EnvironmentValues) -> Bool {
+    guard environment.colorScheme == .light else { return false }
+    let c = colour.resolve(in: environment)
+    let luminance = 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue)
+    return 1.05 / (luminance + 0.05) < 2
+  }
+
+  /// The edge under a box's corner brackets (2.5 pt), when it's needed.
+  @ViewBuilder static func brackets(radius: CGFloat, colour: Color, in environment: EnvironmentValues) -> some View {
+    if needed(colour, in: environment) {
+      AgentCornerBrackets(radius: radius).stroke(ink, style: StrokeStyle(lineWidth: 2.5 + width, lineCap: .round, lineJoin: .round))
+    }
   }
 }
 
@@ -191,9 +215,14 @@ private struct AgentPointerTag: View {
 /// The pointer itself: the dart in the colour with a white edge and a small shadow.
 private struct AgentPointerGlyph: View {
   let colour: Color
+  @Environment(\.self) private var environment
 
   var body: some View {
     ZStack {
+      if AgentLightEdge.needed(colour, in: environment) {
+        AgentDartShape().stroke(AgentLightEdge.ink, style: StrokeStyle(lineWidth: AgentDartShape.edge + AgentLightEdge.width,
+                                                                       lineCap: .round, lineJoin: .round))
+      }
       AgentDartShape().fill(colour)
       AgentDartShape().stroke(Color.white, style: StrokeStyle(lineWidth: AgentDartShape.edge, lineCap: .round, lineJoin: .round))
     }

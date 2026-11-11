@@ -218,11 +218,13 @@ private struct AgentPointingBox: View {
   let box: CGRect
   let colour: Color
   let e2eName: String
+  @Environment(\.self) private var environment
 
   var body: some View {
     let radius = min(8, box.height / 2)
     AgentCornerBrackets(radius: radius)
       .stroke(colour, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+      .background { AgentLightEdge.brackets(radius: radius, colour: colour, in: environment) }
       .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(colour.opacity(0.05)))
       .shadow(color: colour.opacity(0.35), radius: 4)
       .frame(width: box.width, height: box.height)
@@ -357,6 +359,7 @@ private struct AgentPointingArrow: View {
   @State private var drawn: CGFloat = 0
   @Environment(\.agentPointStill) private var still
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.self) private var environment
 
   static let width: CGFloat = 4
   static let headLength: CGFloat = 11
@@ -383,6 +386,11 @@ private struct AgentPointingArrow: View {
     let style = StrokeStyle(lineWidth: Self.width, lineCap: .round, lineJoin: .round)
     let amount = still ? 1 : drawn
     ZStack {
+      if AgentLightEdge.needed(colour, in: environment) {
+        let edge = StrokeStyle(lineWidth: Self.width + AgentLightEdge.width, lineCap: .round, lineJoin: .round)
+        line.trim(from: 0, to: amount).stroke(AgentLightEdge.ink, style: edge)
+        head.stroke(AgentLightEdge.ink, style: edge).opacity(amount >= 1 ? 1 : 0)
+      }
       line.trim(from: 0, to: amount).stroke(ink, style: style)
       head.stroke(colour, style: style).opacity(amount >= 1 ? 1 : 0)
     }
@@ -403,6 +411,7 @@ private struct AgentPointingEdgeSign: View {
   let edge: AgentPointingLayout.Edge
   let text: String
   let colour: Color
+  @Environment(\.self) private var environment
 
   static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
   static let height: CGFloat = 22
@@ -425,6 +434,10 @@ private struct AgentPointingEdgeSign: View {
   var body: some View {
     HStack(spacing: 5) {
       ZStack {
+        if AgentLightEdge.needed(colour, in: environment) {
+          AgentDartShape().stroke(AgentLightEdge.ink, style: StrokeStyle(lineWidth: AgentDartShape.edge + AgentLightEdge.width,
+                                                                         lineCap: .round, lineJoin: .round))
+        }
         AgentDartShape().fill(colour)
         AgentDartShape().stroke(Color.white, style: StrokeStyle(lineWidth: AgentDartShape.edge, lineCap: .round, lineJoin: .round))
       }

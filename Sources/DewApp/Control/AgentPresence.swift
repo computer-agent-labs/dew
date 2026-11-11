@@ -362,5 +362,12 @@ final class AgentPresence {
 }
 
 extension AgentColour {
-  var color: NSColor { NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1) }
+  /// The light or dark value, as the drawing's appearance is.
+  var color: NSColor {
+    let light = rgb, dark = darkRGB
+    return NSColor(name: nil) { appearance in
+      let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+      return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1)
+    }
+  }
 }
