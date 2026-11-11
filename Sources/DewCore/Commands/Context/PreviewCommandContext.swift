@@ -241,6 +241,11 @@ public final class PreviewCommandContext: CommandContext {
     record("askDewFromSearch(\(text),tab:\(tabID.map { "\($0)" } ?? "nil")\(byAgent ? ",byAgent" : ""))")
     return acceptsDewAgentQuestions
   }
+  public func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool {
+    record("askHelpFromSearch(\(text)\(byAgent ? ",byAgent" : ""))")
+    return acceptsDewAgentQuestions
+  }
+  public func changeSettingFromSearch(key: String, to value: String) { record("changeSettingFromSearch(\(key),\(value))") }
   public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } }
   public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }

@@ -26,6 +26,11 @@ public enum LazySearchAction: Equatable, Sendable {
 
   /// An answer worked out on the Mac (`LazySearchLocalAnswer`): Copy puts it on the clipboard.
   case copyAnswer(String)
+  /// A setting's row (`LazySearchSettings`): `value` is what ⏎ sets it to; nil opens Settings at it. `verb` is the row's
+  /// ("Turn off", "Switch to Dark", "Open").
+  case setting(key: String, value: String?, verb: String)
+  /// Ask Dew's Help about the typed text (how to do something in Dew): Help mode, with the text asked.
+  case askHelp
 
   /// Action text on the highlighted row.
   public var verb: String {
@@ -45,6 +50,8 @@ public enum LazySearchAction: Equatable, Sendable {
     case .setUpHindsight: return "Set up"
     case .askDew: return "Ask"
     case .copyAnswer: return "Copy"
+    case .setting(_, _, let verb): return verb
+    case .askHelp: return "Ask"
     }
   }
 
@@ -66,6 +73,8 @@ public enum LazySearchAction: Equatable, Sendable {
     case .setUpHindsight: return "setUpHindsight"
     case .askDew: return "askDew"
     case .copyAnswer: return "copyAnswer"
+    case .setting: return "setting"
+    case .askHelp: return "askHelp"
     }
   }
 }
@@ -144,7 +153,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
-    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer: return []
+    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp: return []
     case .command, .reword, .askDew: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }

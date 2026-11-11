@@ -375,6 +375,17 @@ public final class LazySearchModel {
   /// The page Dew Agent is asked about: the one Replace would navigate, the split page with ⇧.
   private var askDewTabID: UUID? { replacedTabID(side: openInSide) }
 
+  /// Settings whose words the text has (`LazySearchSettings`), in the default mode. Computed once per text; the values
+  /// are read when the bar opens and as it's typed in.
+  public var settingRows: [LazySearchSettings.Row] {
+    let text = self.text
+    if let cached = settingsCache, cached.text == text { return cached.value }
+    let value = filterValue == nil && omniboxExtension == nil ? LazySearchSettings.rows(for: text, env: env) : []
+    settingsCache = (text, value)
+    return value
+  }
+  @ObservationIgnored private var settingsCache: (text: String, value: [LazySearchSettings.Row])?
+
   /// The Ask Dew row's "– about …": the page Dew Agent would be asked about (the one Replace would navigate, the split
   /// page with ⇧), when it's a web page with a title.
   var askDewSubtitle: String? {
@@ -385,16 +396,19 @@ public final class LazySearchModel {
     return title.isEmpty ? nil : "– about \(title)"
   }
 
-  /// The Ask Dew row's ⏎: the typed text goes to Dew Agent about the page Replace would navigate (the split page with ⇧),
-  /// as the person's question, or another agent's when one typed it or chose the row (`AgentInput`). The bar closes once
-  /// the app took it; when it's refused there (Ask Dew off, signed out, a private page, Dew Agent still working: it says
-  /// why), the bar and the text stay. False only when it can't be asked here at all.
+  /// The Ask Dew row's ⏎ (or the Help row's, `help`): the typed text goes to Dew Agent about the page Replace would navigate
+  /// (the split page with ⇧), or to Dew Agent's Help, as the person's question, or another agent's when one typed it or chose
+  /// the row (`AgentInput`). The bar closes once the app took it; when it's refused there (Ask Dew off, signed out, a
+  /// private page, Dew Agent still working: it says why), the bar and the text stay. False only when it can't be asked here.
   @discardableResult
-  public func askDew() -> Bool {
+  public func askDew(help: Bool = false) -> Bool {
     guard canAskDew else { return false }
     let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let byAgent = AgentInput.isActive || textNotTypedByPerson
-    guard env.context.askDewFromSearch(question, tabID: askDewTabID, byAgent: byAgent) else { return true }
+    // How to do something in Dew: Dew Agent's Help mode (it knows Dew's commands and settings, and changes them on a card).
+    let taken = help ? env.context.askHelpFromSearch(question, byAgent: byAgent)
+      : env.context.askDewFromSearch(question, tabID: askDewTabID, byAgent: byAgent)
+    guard taken else { return true }
     disabled = true
     if env.modals.modal?.isLazySearch == true { env.modals.dismiss() }
     return true
@@ -458,6 +472,21 @@ public final class LazySearchModel {
     switch option.action {
     case .askDew:
       askDew()
+
+    case let .setting(key, value, _):
+      finish()
+      if let value {
+        // A row another agent chose (`dew ui`, `dew press`) changes nothing: settings are the person's.
+        guard !AgentInput.isActive else { return ctx.showToast(ToastRequest(title: "Only you can change settings", icon: "slider.horizontal.3")) }
+        ctx.changeSettingFromSearch(key: key, to: value)
+      } else if let setting = DewSettings.setting(key) {
+        env.modals.present(.accountPreferences(LazySearchSettings.category(setting.section)))
+      }
+
+    case .askHelp:
+      // The Help row (or Ask Dew's, when the text reads as how to do something): Dew Agent's Help, whatever the text
+      // reads as.
+      askDew(help: true)
 
     case .copyAnswer(let text):
       finish()

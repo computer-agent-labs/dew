@@ -413,6 +413,120 @@ final class LazySearchModelTests: XCTestCase {
     context.workspaces[0].isPrivate = false
   }
 
+  // MARK: Settings and Help
+
+  func testASettingIsARowWithItsValueAndChangesOnReturn() {
+    let model = makeModel()
+    model.searchText = "dark mode"
+    XCTAssertEqual(titles(model).first, "Settings", "a setting, read as one: first")
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.title, "Theme")
+    XCTAssertEqual(row?.subtitle, "– Magic", "its value now")
+    XCTAssertEqual(model.verb(for: model.selectedOption), "Switch to Dark")
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "changeSettingFromSearch(theme,dark)")
+    XCTAssertNil(env.modals.modal, "the bar closes")
+  }
+
+  func testTurnOffSaysWhatToChangeASwitchTo() {
+    var model = makeModel()
+    model.searchText = "turn off animations"
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.title, "Allow animations")
+    XCTAssertEqual(row?.subtitle, "– On")
+    XCTAssertEqual(row?.action, .setting(key: "animations", value: "false", verb: "Turn off"))
+    model = makeModel()
+    model.searchText = "turn on animations"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "animations", value: nil, verb: "Open"), "already on: Settings")
+  }
+
+  func testASettingOnlyThePersonChangesOpensSettings() {
+    let model = makeModel()
+    model.searchText = "cookies"
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.title, "Third-party cookies")
+    XCTAssertEqual(row?.action, .setting(key: "third-party-cookies", value: nil, verb: "Open"), "not Help's to change: Settings opens there")
+    model.perform(row!)
+    guard case .accountPreferences = env.modals.modal else { return XCTFail("Settings open, \(String(describing: env.modals.modal))") }
+  }
+
+  func testAnotherAgentsReturnChangesNoSetting() async {
+    let model = makeModel()
+    model.searchText = "dark mode"
+    let row = rows(model, "Settings").first!
+    await AgentInput.during { model.perform(row) }
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("changeSettingFromSearch") }, "settings are the person's")
+    XCTAssertTrue(context.log.contains("toast:Only you can change settings"))
+  }
+
+  func testTextThatIsntThePersonsOnlyOpensSettings() async {
+    let model = makeModel()
+    await AgentInput.during { model.searchText = "dark mode" }
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.action, .setting(key: "theme", value: nil, verb: "Open"), "another agent's words: Settings opens, nothing changes")
+    model.searchText = "dark mode "
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "theme", value: "dark", verb: "Switch to Dark"), "the person's edit")
+  }
+
+  func testTidysInstructionsShowCutShortOnOneLine() {
+    let defaults = UserDefaults(suiteName: "LazySearchTidyText-\(UUID().uuidString)")!
+    env.backend = DewBackend(config: DewTestConfig.config, transport: FakeDewTransport(), tokenStore: MemoryDewTokenStore(), defaults: defaults)
+    env.backend?.dewAgentSettings.tidyInstructions = "Keep GitHub and Linear together.\n" + String(repeating: "Group the rest by project. ", count: 18)
+    let model = makeModel()
+    model.searchText = "how tidy sorts"
+    let row = rows(model, "Settings").first { $0.title == "How Tidy sorts" }
+    XCTAssertEqual(row?.subtitle, "– Keep GitHub and Linear together. Group…", "one line, at most 40 characters, as Help's cards show it")
+    env.backend?.dewAgentSettings.tidyInstructions = ""
+    model.searchText = "how tidy sorts "
+    XCTAssertEqual(rows(model, "Settings").first { $0.title == "How Tidy sorts" }?.subtitle, "– Nothing")
+  }
+
+  func testASwitchTurnsOnlyForItsOwnWords() {
+    let model = makeModel()
+    model.searchText = "youtube video"
+    let row = rows(model, "Settings").first { $0.title.lowercased().contains("youtube") }
+    XCTAssertEqual(row?.action, .setting(key: "hardware-video-on-youtube", value: nil, verb: "Open"),
+                   "not the switch's own words: Settings, not a switch turned")
+  }
+
+  func testShowAndHideTurnAReduceSettingTheOtherWay() {
+    let model = makeModel()
+    model.searchText = "hide hints"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "reduce-hints", value: "true", verb: "Turn on"),
+                   "hiding hints is reducing them")
+    model.searchText = "show hints"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "reduce-hints", value: nil, verb: "Open"),
+                   "already showing them: not Turn on")
+  }
+
+  func testWeakWordsSayNothing() {
+    let model = makeModel()
+    model.searchText = "stop youtube video"
+    XCTAssertFalse(rows(model, "Settings").contains { $0.title.lowercased().contains("youtube") }, "\"stop\" isn't a direction")
+    model.searchText = "block cookies"
+    XCTAssertEqual(rows(model, "Settings").first?.title, "Third-party cookies", "found by its own words; Settings opens")
+  }
+
+  func testTheHelpRowAsksHelpWhateverTheTextReadsAs() {
+    let model = makeModel()
+    model.searchText = "dark mode"
+    let help = try? XCTUnwrap(rows(model, "Help").first)
+    model.perform(help!)
+    XCTAssertEqual(lastAction, "askHelpFromSearch(dark mode)")
+  }
+
+  func testNoSettingRowsForOtherText() {
+    let model = makeModel()
+    model.searchText = "github"
+    XCTAssertTrue(model.settingRows.isEmpty)
+    XCTAssertFalse(titles(model).contains("Settings"))
+    // No research engine row left (Look it up is gone): its name once found "Research engine: Dew".
+    for text in ["dew", "research engine", "perplexity"] {
+      model.searchText = text
+      XCTAssertFalse(model.settingRows.contains { $0.title.lowercased().contains("research") }, text)
+    }
+  }
+
   // MARK: Answers on the Mac
 
   func testASumIsAnsweredFirstAndCopied() {

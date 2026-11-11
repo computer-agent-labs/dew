@@ -63,6 +63,19 @@ struct LazySearchOptionsBuilder {
       sections.append(section("", [showAllCommandsOption()]))
     }
 
+    // Settings with the typed words, right above Commands; and Dew Agent's Help on them, under Commands.
+    let settings = model.settingRows
+    if !settings.isEmpty {
+      let index = sections.firstIndex { $0.title == "Commands" } ?? sections.count
+      sections.insert(section("Settings", settings.map(settingOption)), at: index)
+      if model.canAskDew {
+        let after = (sections.firstIndex { $0.title == "Commands" } ?? index) + 1
+        sections.insert(section("Help", [LazySearchOption(
+          id: "Help|ask", action: .askHelp, title: "Ask Dew's Help about “\(text.trimmingCharacters(in: .whitespaces))”",
+          icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)]), at: min(after, sections.count))
+      }
+    }
+
     // An answer worked out on the Mac is exact: first, above the Ask Dew row too, but never above a Go-to row or a page
     // that's open (`promotedIndex`).
     if let answer = model.localAnswer {
@@ -395,6 +408,15 @@ struct LazySearchOptionsBuilder {
       subtitleIcon: row.subtitleIcon, icon: row.icon, disabled: row.disabled, keycaps: command.keycaps.isEmpty ? nil : command.keycaps,
       style: .command, newFeature: row.newFeature, shiftOption: row.shiftOption, category: row.category, priority: row.priority,
       rightText: row.rightText)
+  }
+
+  /// A setting and its value now; its verb says what ⏎ does. When the text isn't what the person typed (another agent's,
+  /// or what the bar opened with), the row only opens Settings there: a setting is the person's to change.
+  private func settingOption(_ row: LazySearchSettings.Row) -> LazySearchOption {
+    let mayChange = !model.textNotTypedByPerson
+    return LazySearchOption(id: "Settings|\(row.key)", action: .setting(key: row.key, value: mayChange ? row.target : nil,
+                                                                     verb: mayChange ? row.verb : "Open"), title: row.title,
+                     subtitle: "– \(row.shown)", icon: .symbol(row.key == "theme" ? "circle.lefthalf.filled" : "slider.horizontal.3"))
   }
 
   /// Old `CommandLine.showMoreCommand`.
