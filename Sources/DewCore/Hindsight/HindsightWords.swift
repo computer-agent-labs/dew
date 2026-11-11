@@ -51,6 +51,19 @@ public enum HindsightWords {
     return (prefixMinimum...min(prefixMaximum, count - 1)).map { String(word.prefix($0)) }
   }
 
+  /// Too common to find a page by on its own (the any-word fallback leaves it out): English function words, the
+  /// question words people start with, and the words people use to describe that they read something.
+  public static func isCommon(_ word: String) -> Bool { word.count < 2 || common.contains(word) }
+
+  static let common: Set<String> = [
+    "a", "about", "after", "all", "an", "and", "any", "are", "article", "as", "at", "be", "been", "but", "by", "can", "could",
+    "did", "do", "does", "for", "from", "get", "got", "had", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its",
+    "just", "last", "me", "more", "my", "not", "of", "on", "one", "or", "our", "page", "post", "read", "saw", "should", "so",
+    "some", "something", "than", "that", "the", "their", "them", "then", "there", "these", "they", "thing", "this", "those",
+    "to", "too", "very", "was", "we", "week", "were", "what", "when", "where", "which", "who", "why", "will", "with", "would",
+    "you", "your",
+  ]
+
   /// A search, read: phrases in quotes, words, and the last word as a beginning when it isn't finished (no space after
   /// it).
   public struct Query: Equatable, Sendable {

@@ -77,6 +77,101 @@ final class LazySearchHindsightTests: XCTestCase {
     XCTAssertEqual(hindsight.searches.last, "bread")
   }
 
+  // MARK: The default mode: "From pages you read"
+
+  private func barModel(_ request: LazySearchRequest = LazySearchRequest()) -> LazySearchModel {
+    env.modals.present(.lazySearch(request))
+    let model = LazySearchModel(env: env, request: request)
+    model.keptDebounce = 0
+    return model
+  }
+
+  func testTheBarListsPagesYouReadUnderTopHits() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://github.com", "GitHub", "…pull requests…"),
+                      hit("https://notes.example/hydration", "Hydration notes", "…75% hydration dough…"),
+                      hit("https://bread.example/flour", "Flour types", "…stronger flour takes up more water…"),
+                      hit("https://bread.example/salt", "Salt", "…2% salt…"),
+                      hit("https://bread.example/rye", "Rye", "…rye takes water…")]
+    context.hindsight = hindsight
+    let model = barModel()
+    model.searchText = "github"
+    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    let titles = model.sections.map(\.title)
+    let read = model.sections.first { $0.title == LazySearchModel.readSectionTitle }?.options ?? []
+    XCTAssertEqual(read.count, 3, "three at most")
+    XCTAssertEqual(read.first?.title, "Hydration notes")
+    XCTAssertEqual(read.first?.style, .passage)
+    XCTAssertEqual(read.first?.passage, "…75% hydration dough…")
+    XCTAssertEqual(read.first?.subtitle, "notes.example", "the site")
+    XCTAssertEqual(read.first?.action, .historyVisit(url: URL(string: "https://notes.example/hydration")!))
+    if let top = titles.firstIndex(of: "Top Hits"), let section = titles.firstIndex(of: LazySearchModel.readSectionTitle) {
+      XCTAssertEqual(section, top + 1, "right under Top Hits")
+      let shown = Set(model.sections[top].options.compactMap(\.url))
+      XCTAssertTrue(read.allSatisfy { !shown.contains($0.url!) }, "a page Top Hits lists isn't repeated")
+    }
+    XCTAssertEqual(hindsight.searches.last, "github")
+    XCTAssertNotNil(titles.firstIndex(of: "Top Hits"), "GitHub is open")
+  }
+
+  func testRowsArrivingAboveTheHighlightDontMoveIt() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://notes.example/hydration", "Hydration notes", "…hydration…"),
+                      hit("https://bread.example/flour", "Flour types", "…flour…")]
+    context.hindsight = hindsight
+    let model = barModel()
+    model.searchText = "github"
+    // The person moves down to the last row before what Hindsight kept arrives above it.
+    model.highlightedIndex = model.flatOptions.count - 1
+    let chosen = model.selectedOption?.id
+    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    XCTAssertTrue(model.sections.contains { $0.title == LazySearchModel.readSectionTitle }, "they arrived")
+    XCTAssertEqual(model.selectedOption?.id, chosen, "the highlight stays on its row, so ⏎ opens what the person chose")
+    // A keystroke still starts again at the top.
+    model.searchText = "github "
+    XCTAssertEqual(model.highlightedIndex, 0)
+  }
+
+  func testTheBarAsksForPagesYouReadOnlyWhereItShould() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://notes.example/hydration", "Hydration notes", "…hydration…")]
+    context.hindsight = hindsight
+    var model = barModel()
+    model.searchText = "h"
+    await settle(model) { false }
+    XCTAssertTrue(hindsight.searches.isEmpty, "one character: not yet")
+    model = barModel(LazySearchRequest(opensInMiniWindow: true))
+    model.searchText = "hydration"
+    await settle(model) { false }
+    XCTAssertTrue(hindsight.searches.isEmpty, "⌥⌘N's bar")
+    model = barModel(LazySearchRequest(filter: .command))
+    model.searchText = "hydration"
+    await settle(model) { false }
+    XCTAssertTrue(hindsight.searches.isEmpty, "Commands")
+    hindsight.preferences.settings.isOn = false
+    model = barModel()
+    model.searchText = "hydration"
+    await settle(model) { false }
+    XCTAssertTrue(hindsight.searches.isEmpty, "Hindsight off")
+    XCTAssertFalse(model.sections.contains { $0.title == LazySearchModel.readSectionTitle })
+  }
+
+  func testPrivateBrowsingListsPagesYouReadReadOnly() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://notes.example/hydration", "Hydration notes", "…hydration…")]
+    context.hindsight = hindsight
+    context.workspaces[0].isPrivate = true
+    defer { context.workspaces[0].isPrivate = false }
+    let model = barModel()
+    model.searchText = "hydration"
+    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    let row = model.sections.first { $0.title == LazySearchModel.readSectionTitle }?.options.first
+    XCTAssertEqual(row?.icon, .symbol("globe"), "no icon request for a private bar")
+    model.perform(row!)
+    XCTAssertEqual(context.log.last { $0.hasPrefix("createTab") }, "createTab(https://notes.example/hydration,side:false,last:false)",
+                   "opens a new page here, in the incognito workspace")
+  }
+
   func testNothingIsSearchedWhileItsOffAndAnEmptySearchOffersIt() async {
     let hindsight = FakeHindsight(on: false)
     context.hindsight = hindsight

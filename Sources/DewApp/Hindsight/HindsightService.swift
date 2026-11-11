@@ -184,7 +184,8 @@ final class HindsightService: HindsightControlling {
 
   func search(_ text: String, limit: Int) async -> [HindsightHit] {
     guard isOn, let store = await openedStore() else { return [] }
-    return (try? await store.search(HindsightSearch(text, limit: limit))) ?? []
+    // Lazy Search and History: pages with any of the words fill in after the ones with every word.
+    return (try? await store.search(HindsightSearch(text, limit: limit, anyWord: true))) ?? []
   }
 
   // MARK: Forgetting, pausing, what was kept, export

@@ -47,6 +47,8 @@ struct LazySearchOptionsBuilder {
       sections.append(section(topHits.title, topHits.hits.map { topHitOption($0, section: topHits.title) }))
     }
 
+    if let read = readSection(shown: Set(topHits.hits.map(\.url))), !walkthroughPages { sections.append(read) }
+
     // Commands: up to 3, enabled first then by priority.
     let terms = lowercased.split(separator: " ", omittingEmptySubsequences: true)
     var commands = snapshot.commands.filter { $0.tokens.matches(terms) }
@@ -492,6 +494,20 @@ struct LazySearchOptionsBuilder {
     return sections
   }
 
+
+  /// "From pages you read": what Hindsight kept whose words match, under Top Hits, a page Top Hits lists left out.
+  /// Pages with every word come first, then pages with some.
+  private func readSection(shown: Set<URL>) -> LazySearchSection? {
+    guard model.filterValue == nil, model.keepsPageText, model.keptSearchLimit != nil else { return nil }
+    let rows = model.keptHits.filter { !shown.contains($0.url) }.prefix(LazySearchModel.readLimit).map { hit in
+      let site = Self.historySite(hit.url)
+      return LazySearchOption(
+        id: "\(LazySearchModel.readSectionTitle)|\(hit.url.absoluteString)", action: .historyVisit(url: hit.url),
+        title: hit.title.isEmpty ? site : hit.title, subtitle: site, icon: Self.pageIcon(favicon: nil, page: hit.url, isPrivate: model.isPrivate),
+        url: hit.url, style: .passage, rightText: RelativeTime.full(hit.capturedAt, now: model.env.now()), passage: hit.snippet)
+    }
+    return rows.isEmpty ? nil : section(LazySearchModel.readSectionTitle, Array(rows))
+  }
 
   /// The site after a History row's title: the host without "www." (a file's name for a file).
   static func historySite(_ url: URL) -> String {

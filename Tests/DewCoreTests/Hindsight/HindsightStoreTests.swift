@@ -54,6 +54,66 @@ final class HindsightStoreTests: XCTestCase {
     XCTAssertEqual(notAll.count, 0)
   }
 
+  func testAnyWordFillsInAfterThePagesWithEveryWord() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://bread.example/hydration", "Bread basics", bread), calendar: calendar)
+    try await store.keep(page("https://travel.example/lisbon", "Where to stay", hotel), calendar: calendar)
+    try await store.keep(page("https://flour.example", "Flour types", "Stronger flour takes up more water, so the dough feels drier."),
+                         calendar: calendar)
+    // A question in the person's own words: no page has every word.
+    let question = "how much water does the dough need "
+    let strict = try await store.search(HindsightSearch(question), now: start)
+    XCTAssertTrue(strict.isEmpty, "every word, as before")
+    let loose = try await store.search(HindsightSearch(question, anyWord: true), now: start)
+    XCTAssertEqual(Set(loose.map(\.url.host)), ["bread.example", "flour.example"], "pages with the words that say something")
+    XCTAssertTrue(loose.allSatisfy { !$0.matchesAllWords })
+    XCTAssertFalse(loose.contains { $0.url.host == "travel.example" }, "\"the\", \"does\", \"how\" alone don't find a page")
+    // Every word first, the rest after, each page once.
+    let both = try await store.search(HindsightSearch("hydration dough ", anyWord: true), now: start)
+    XCTAssertEqual(both.map(\.url.host), ["bread.example", "flour.example"])
+    XCTAssertEqual(both.map(\.matchesAllWords), [true, false])
+    // One word: nothing to fall back on.
+    let one = try await store.search(HindsightSearch("porto ", anyWord: true), now: start)
+    XCTAssertTrue(one.isEmpty)
+    // Only common words: nothing.
+    let common = try await store.search(HindsightSearch("what is the ", anyWord: true), now: start)
+    XCTAssertTrue(common.isEmpty)
+  }
+
+  /// The any-word fallback's cost on a large store. Opt-in: HINDSIGHT_PERF=1 (keeping 2,000 pages
+  /// takes a while). Prints the times; fails only past 50 ms a search.
+  func testAnyWordSearchTimeOnALargeStore() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["HINDSIGHT_PERF"] == "1", "set HINDSIGHT_PERF=1")
+    let store = try makeStore()
+    var rng = SystemRandomNumberGenerator()
+    let vocabulary = (0..<4000).map { i in "w\(String(i, radix: 36))x" } + ["water", "dough", "flour", "hydration", "sourdough", "bread"]
+    for i in 0..<2000 {
+      let text = (0..<400).map { _ in vocabulary.randomElement(using: &rng)! }.joined(separator: " ")
+      try await store.keep(page("https://site\(i % 50).example/\(i)", "Page \(i)", text, at: Double(i) * 60), calendar: calendar)
+    }
+    var times: [Double] = []
+    for query in ["how much water does the dough need ", "sourdough hydration chart for beginners ", "bread flour water salt ratio "] {
+      for anyWord in [false, true] {
+        let start = Date()
+        _ = try await store.search(HindsightSearch(query, limit: 3, anyWord: anyWord), now: start)
+        let ms = Date().timeIntervalSince(start) * 1000
+        times.append(ms)
+        print("hindsight search, 2,000 pages, anyWord \(anyWord): \(String(format: "%.2f", ms)) ms — \(query)")
+      }
+    }
+    XCTAssertLessThan(times.max() ?? 0, 50)
+  }
+
+  func testAnyWordKeepsTheTimeAndSiteFilters() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://bread.example/a", "A", bread), calendar: calendar)
+    try await store.keep(page("https://other.example/b", "B", bread, at: 10 * day), calendar: calendar)
+    let hits = try await store.search(HindsightSearch("water dough rooftop ", until: start.addingTimeInterval(day), anyWord: true), now: start)
+    XCTAssertEqual(hits.map(\.url.host), ["bread.example"])
+    let sites = try await store.search(HindsightSearch("water dough rooftop ", sites: ["other.example"], anyWord: true), now: start)
+    XCTAssertEqual(sites.map(\.url.host), ["other.example"])
+  }
+
   func testThePhraseKeepsItsOrder() async throws {
     let store = try makeStore()
     try await store.keep(page("https://a.example", "A", "strong opinions, weakly held is a motto people repeat"), calendar: calendar)

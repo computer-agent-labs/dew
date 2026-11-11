@@ -131,6 +131,83 @@ struct LazySearchRow: View {
   }
 }
 
+/// "From pages you read": 56 pt, two lines. The title and the
+/// site, then the passage around the words with the typed words marked, and when it was read at the end ("Open ›" when
+/// highlighted).
+struct LazySearchPassageRow: View {
+  let model: LazySearchModel
+  let option: LazySearchOption
+  let highlighted: Bool
+  let highlightColor: Color
+  let actionText: String
+  var wantsAccent = false
+
+  /// The passage with each typed word marked where it starts a word (case and accents ignored, as Hindsight matches).
+  private var passage: AttributedString {
+    var text = AttributedString(option.passage ?? "")
+    let words = HindsightWords.query(model.searchText).allWords.filter { $0.count >= 2 }
+    guard !words.isEmpty else { return text }
+    let plain = String(text.characters)
+    for word in words {
+      var from = plain.startIndex
+      while let found = plain.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], range: from..<plain.endIndex) {
+        let startsWord = found.lowerBound == plain.startIndex || !plain[plain.index(before: found.lowerBound)].isLetter
+        if startsWord, let range = Range(found, in: text) {
+          text[range].foregroundColor = .primary
+          text[range].backgroundColor = Color.yellow.opacity(0.28)
+        }
+        from = found.upperBound
+      }
+    }
+    return text
+  }
+
+  var body: some View {
+    HStack(spacing: 12) {
+      CommandRowIcon(icon: option.icon, color: nil, wantsAccent: wantsAccent)
+      VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 5) {
+          Text(verbatim: option.title).lineLimit(1).font(.system(size: 13)).foregroundColor(.primary)
+          if let site = option.subtitle, !site.isEmpty {
+            Text(verbatim: "– \(site)").lineLimit(1).font(.system(size: 13)).foregroundColor(.secondary).layoutPriority(-1)
+          }
+        }
+        Text(passage).lineLimit(1).truncationMode(.tail).font(.system(size: 12)).foregroundColor(.secondary)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if highlighted {
+        HStack(spacing: 4) {
+          Text(actionText).foregroundColor(highlightColor).fontWeight(.medium)
+          Image(systemName: "chevron.right").font(.body.weight(.semibold)).foregroundColor(highlightColor).frame(width: 16, height: 16)
+        }
+        .padding(.leading, 15)
+      } else if let time = option.rightText {
+        Text(verbatim: time).lineLimit(1).font(.system(size: 12)).foregroundColor(.secondary)
+      }
+    }
+    .padding(.vertical, 6)
+    .frame(height: 56)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 16)
+    .background {
+      if highlighted { HoveredSurface(tint: highlightColor).smoothCornerRadius(ModalOptionRow.highlightRadius) }
+    }
+    .padding(.horizontal, 8)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+    .e2eFrame("lazySearch.passage.\(option.url?.absoluteString ?? option.id)")
+  }
+}
+
+extension LazySearchPassageRow: Equatable {
+  nonisolated static func == (lhs: LazySearchPassageRow, rhs: LazySearchPassageRow) -> Bool {
+    MainActor.assumeIsolated {
+      lhs.model === rhs.model && lhs.option == rhs.option && lhs.highlighted == rhs.highlighted && lhs.highlightColor == rhs.highlightColor
+        && lhs.actionText == rhs.actionText && lhs.wantsAccent == rhs.wantsAccent && lhs.model.searchText == rhs.model.searchText
+    }
+  }
+}
+
 /// Rows whose inputs are unchanged skip re-rendering when the list updates (their observed model state still updates
 /// them).
 extension LazySearchRow: Equatable {

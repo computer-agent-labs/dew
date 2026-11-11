@@ -147,6 +147,72 @@ final class HindsightSuites: E2ESuiteProvider {
           ctx.capture(w, "hindsight-offer")
           app.activeApp.toasts.dismiss(id: HindsightService.offerToastID)
         }
+        s.test("hindsight: the bar lists pages you read under Top Hits, with the passage; a question in other words finds them too",
+               timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+          let (_, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+          let hindsight = try ctx.unwrap(app.services.hindsight, "Hindsight")
+          hindsight.turnOn()
+          let previousScheme = app.preferences.colorScheme
+          ctx.onCleanup {
+            await hindsight.turnOff()
+            app.colorScheme = previousScheme
+            env.modals.dismiss()
+          }
+          // Kept straight into the store (the reading time is the first test's).
+          let store = try ctx.unwrap(await hindsight.openedStore(), "store")
+          let pages = [
+            ("https://notes.example/hydration", "Hydration, explained",
+             "A 75% hydration dough feels sticky at first. Most sourdough recipes start near 70% and go up as the flour allows."),
+            ("https://flour.example/strong", "Bread flour or all-purpose?",
+             "Stronger flour takes up more water, so raise the hydration by a few points for the same dough."),
+            ("https://travel.example/lisbon", "Where to stay in Lisbon", "The hotel near Alfama has a rooftop pool and breakfast."),
+          ]
+          for (index, page) in pages.enumerated() {
+            try await store.keep(HindsightPage(url: URL(string: page.0)!, title: page.1, text: page.2,
+                                               capturedAt: Date().addingTimeInterval(-Double(index + 1) * 86_400 * 3)))
+          }
+          @MainActor func open(_ text: String) async throws -> LazySearchModel {
+            env.modals.dismiss()
+            env.presentLazySearch()
+            try await ctx.waitUntil("the bar open", timeout: 3) { app.commandSystem?.currentLazySearchModel != nil }
+            let model = try ctx.unwrap(app.commandSystem?.currentLazySearchModel, "the bar's model")
+            model.searchText = text
+            return model
+          }
+          @MainActor func read(_ model: LazySearchModel) -> [LazySearchOption] {
+            model.sections.first { $0.title == LazySearchModel.readSectionTitle }?.options ?? []
+          }
+
+          // Words: the page with both comes first, the one with some after it.
+          var model = try await open("sourdough hydration")
+          try await ctx.waitUntil("pages you read", timeout: 3) { read(model).count >= 2 }
+          ctx.expectEqual(read(model).map(\.url?.host), ["notes.example", "flour.example"], "every word first, then some")
+          ctx.expectEqual(read(model).first?.style, .passage, "two lines with the passage")
+          ctx.expect(read(model).first?.passage?.contains("hydration") == true, "the passage around the words", read(model).first?.passage ?? "")
+          try await ctx.waitUntil("the passage row on screen", timeout: 3) {
+            E2EViewFrames.frame("lazySearch.passage.https://notes.example/hydration", in: w) != nil
+          }
+          for scheme in [ColorSchemeSetting.light, .dark] {
+            app.colorScheme = scheme
+            await ctx.sleep(0.5)
+            ctx.capture(w, "lazy-search-pages-you-read-\(scheme.rawValue)")
+          }
+          app.colorScheme = .light
+
+          // A question in other words: no page has them all; the ones with the words that say something still come.
+          model = try await open("how much water does the dough need")
+          try await ctx.waitUntil("found by some of the words", timeout: 3) { !read(model).isEmpty }
+          ctx.expectEqual(Set(read(model).compactMap(\.url?.host)), ["notes.example", "flour.example"], "not the Lisbon page")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "lazy-search-pages-you-read-question")
+
+          // ⏎ on one opens it.
+          let target = try ctx.unwrap(read(model).first, "a row")
+          model.perform(target)
+          try await ctx.waitUntil("the page opened", timeout: 5) { app.focusedTab?.url?.host == target.url?.host }
+        }
         s.test("hindsight: what it kept of a page, Don't keep this site, and Settings' paused and skipped rows",
                timeout: 90, requires: [.shellDriver, .foreground, .commandDriver, .realEngine, .fixtures]) { ctx in
           let (d, w) = try await ctx.shell()

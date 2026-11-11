@@ -30,6 +30,10 @@ public final class LazySearchModel {
   public private(set) var keptHits: [HindsightHit] = []
   /// History's section of pages found by their words (Hindsight).
   public static let keptSectionTitle = "In page text"
+  /// The default mode's section of them, under Top Hits.
+  public static let readSectionTitle = "From pages you read"
+  /// How many the default mode shows.
+  public static let readLimit = 3
   /// Its rows' ids start so: they show the passage around the words, highlighted or not.
   public static let keptRowIDPrefix = "kept|"
   /// Wait after a keystroke before searching what Hindsight kept.
@@ -372,9 +376,10 @@ public final class LazySearchModel {
     answerRefresh?.cancel()
     answerRefresh = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64((seconds + 0.05) * 1_000_000_000))
-      // The build asks for the answer again (a new minute), and schedules the next turn while it's still a time.
+      // The build asks for the answer again (a new minute), and schedules the next turn while it's still a time. The
+      // highlight stays where the person put it, as when Hindsight's rows come in.
       guard !Task.isCancelled, let self, !self.disabled else { return }
-      self.recompute()
+      self.recompute(keepingHighlight: true)
     }
   }
 
@@ -820,26 +825,38 @@ public final class LazySearchModel {
   /// Whether this Dew has Hindsight at all (not previews).
   public var hasHindsight: Bool { env.context.hindsight != nil }
 
-  /// History: what Hindsight kept that matches the search, a moment after the last keystroke.
+  /// How many pages Hindsight should find for the text: History's 20; the default mode's 3, from two characters, not in
+  /// ⌥⌘N's bar nor an extension's omnibox; nil when it shouldn't search. In private browsing too: what it kept never
+  /// leaves the Mac, and the pages open read only, as history does there (pick, 2026-11-10).
+  var keptSearchLimit: Int? {
+    let trimmed = text.trimmingCharacters(in: .whitespaces)
+    switch filterValue {
+    case .history: return trimmed.isEmpty ? nil : 20
+    case nil: return trimmed.count < 2 || opensInMiniWindow || omniboxExtension != nil ? nil : Self.readLimit
+    default: return nil
+    }
+  }
+
+  /// History and the default mode: what Hindsight kept that matches the search, a moment after the last keystroke.
   private func requestKeptPages() {
     keptTask?.cancel()
     keptTask = nil
     let query = text
-    guard filterValue == .history, !query.trimmingCharacters(in: .whitespaces).isEmpty, let hindsight = env.context.hindsight,
-          hindsight.preferences.settings.isOn else {
+    let filter = filterValue
+    guard let limit = keptSearchLimit, let hindsight = env.context.hindsight, hindsight.preferences.settings.isOn else {
       if !keptHits.isEmpty {
         keptHits = []
-        recompute()
+        recompute(keepingHighlight: true)
       }
       return
     }
     let delay = keptDebounce
     keptTask = Task { [weak self] in
       if delay > 0 { do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return } }
-      let hits = await hindsight.search(query, limit: 20)
-      guard !Task.isCancelled, let self, self.text == query, self.filterValue == .history, hits != self.keptHits else { return }
+      let hits = await hindsight.search(query, limit: limit)
+      guard !Task.isCancelled, let self, self.text == query, self.filterValue == filter, hits != self.keptHits else { return }
       self.keptHits = hits
-      self.recompute()
+      self.recompute(keepingHighlight: true)
     }
   }
 
@@ -852,7 +869,7 @@ public final class LazySearchModel {
       let result = await ctx.omniboxSuggestions(extensionID: ext.id, text: query)
       guard !Task.isCancelled, let self, self.omniboxExtension?.id == ext.id, self.text == query else { return }
       self.omniboxResult = result
-      self.recompute()
+      self.recompute(keepingHighlight: true)
     }
   }
 
@@ -912,9 +929,12 @@ public final class LazySearchModel {
 
   // MARK: - Options
 
-  /// Rebuilds the sections for the current inputs.
-  public func recompute() {
+  /// Rebuilds the sections for the current inputs. `keepingHighlight`: for rows that arrive on their own for the same text
+  /// (Hindsight's, an extension's omnibox): the highlight stays on the row it was on, so a row arriving above it doesn't
+  /// move it under the person's ⏎.
+  public func recompute(keepingHighlight: Bool = false) {
     computeCount += 1
+    let keep = keepingHighlight ? flatOptions[safe: highlightedIndex]?.id : nil
     var built = LazySearchOptionsBuilder(model: self).build()
     // ⌥⌘N's bar floats over another app: only rows that open a page (in a mini-window). Workspaces, commands and the
     // like would act on the main window, out of sight behind that app.
@@ -926,6 +946,7 @@ public final class LazySearchModel {
       }
     }
     built = built.filter { !$0.options.isEmpty }
+    if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) { highlightedIndex = index }
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
     // The highlighted Search row searches the inline suggestion.

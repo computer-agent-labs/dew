@@ -80,6 +80,9 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     /// History rows: the site after the title (the full address on the highlighted row), the time at the end, and a
     /// box in the icon's place to pick the page (`LazySearchModel.historyPicks`).
     case history
+    /// "From pages you read" (Hindsight in the default mode): two lines, the title and site, then the passage around the
+    /// words (`LazySearchOption.passage`) with them marked; when it was read at the end.
+    case passage
     public var keycapSize: Double { self == .command ? 18 : 15 }
   }
 
@@ -104,15 +107,18 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   public var colorOnHighlight: Bool
   public var priority: CommandPriority?
   public var rightText: String?
+  /// The passage of a `.passage` row: the text around the words that found the page.
+  public var passage: String?
 
   public init(id: String, action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, title: String, subtitle: String? = nil,
               subtitleIcon: IconSpec? = nil, icon: IconSpec, iconTint: IconTint? = nil, url: URL? = nil,
               disabled: Bool = false, keycaps: [String]? = nil, style: Style = .standard, newFeature: Bool = false, shiftOption: Bool = false,
-              category: CommandCategory? = nil, colorOnHighlight: Bool = true, priority: CommandPriority? = nil, rightText: String? = nil) {
+              category: CommandCategory? = nil, colorOnHighlight: Bool = true, priority: CommandPriority? = nil, rightText: String? = nil,
+              passage: String? = nil) {
     self.id = id; self.action = action; self.secondaryAction = secondaryAction; self.title = title; self.subtitle = subtitle
     self.subtitleIcon = subtitleIcon; self.icon = icon; self.iconTint = iconTint; self.url = url; self.disabled = disabled
     self.keycaps = keycaps; self.style = style; self.newFeature = newFeature; self.shiftOption = shiftOption; self.category = category
-    self.colorOnHighlight = colorOnHighlight; self.priority = priority; self.rightText = rightText
+    self.colorOnHighlight = colorOnHighlight; self.priority = priority; self.rightText = rightText; self.passage = passage
   }
 
 

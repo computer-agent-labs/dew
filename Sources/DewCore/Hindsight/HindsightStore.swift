@@ -124,6 +124,8 @@ public struct HindsightHit: Sendable, Equatable, Identifiable {
   public var title: String
   public var capturedAt: Date
   public var snippet: String
+  /// The page has every word of the search; false for the any-word fallback's (`HindsightSearch.anyWord`), listed after.
+  public var matchesAllWords = true
 }
 
 /// What a search asks for.
@@ -134,9 +136,14 @@ public struct HindsightSearch: Sendable, Equatable {
   /// Sites (registrable domains), any of them.
   public var sites: [String]
   public var limit: Int
+  /// When the pages with every word don't fill `limit`, pages with any of its words fill the rest, after them (Lazy Search
+  /// and History ask for it; off by default). Measured for Lazy Search (2026-11-10): with every word required, a
+  /// question in the person's own words found nothing 36% of the time; with this, its page was in the top 5 for 98%.
+  /// Common words ("the", "how") don't count alone.
+  public var anyWord: Bool
 
-  public init(_ text: String, from: Date? = nil, until: Date? = nil, sites: [String] = [], limit: Int = 20) {
-    self.text = text; self.from = from; self.until = until; self.sites = sites; self.limit = limit
+  public init(_ text: String, from: Date? = nil, until: Date? = nil, sites: [String] = [], limit: Int = 20, anyWord: Bool = false) {
+    self.text = text; self.from = from; self.until = until; self.sites = sites; self.limit = limit; self.anyWord = anyWord
   }
 }
 
@@ -434,36 +441,78 @@ public actor HindsightStore {
         arguments += partial.arguments
       }
     }
-    if let from = search.from { filters.append("c.capturedAt >= ?"); arguments.append(from) }
-    if let until = search.until { filters.append("c.capturedAt <= ?"); arguments.append(until) }
-    if !search.sites.isEmpty {
-      filters.append("c.site IN (\(search.sites.map { _ in "?" }.joined(separator: ",")))")
-      arguments += search.sites.map { $0.lowercased() }
-    }
+    let (rangeFilters, rangeArguments) = Self.rangeFilters(search)
+    filters += rangeFilters
+    arguments += rangeArguments
     if !filters.isEmpty { sql += " AND " + filters.joined(separator: " AND ") }
     sql += " ORDER BY rank, c.capturedAt DESC LIMIT ?"
     arguments.append(search.limit * 4)
     let rows = try database.writer.read { db in try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)) }
 
     var seen = Set<String>()
-    var scored: [(hit: HindsightHit, score: Double)] = []
     let words = query.allWords
-    for row in rows {
-      let url: String = row["url"]
-      guard !seen.contains(url), let address = URL(string: url) else { continue }
-      let uuid: String = row["uuid"]
-      guard let content = try? unpack(row["content"]) else { continue }
-      seen.insert(url)
-      let capturedAt: Date = row["capturedAt"]
-      let days = max(0, now.timeIntervalSince(capturedAt) / 86_400)
-      let relevance = -(row["rank"] as Double? ?? 0)   // bm25 is lower for better
-      let score = (relevance + 1) / (1 + days / 60)
-      let hit = HindsightHit(id: uuid, url: address, title: content.title, capturedAt: capturedAt,
-                             snippet: HindsightSnippet.make(content.text, words: words))
-      scored.append((hit, score))
+    func scored(_ rows: [Row], allWords: Bool) -> [(hit: HindsightHit, score: Double)] {
+      var scored: [(hit: HindsightHit, score: Double)] = []
+      for row in rows {
+        let url: String = row["url"]
+        guard !seen.contains(url), let address = URL(string: url) else { continue }
+        let uuid: String = row["uuid"]
+        guard let content = try? unpack(row["content"]) else { continue }
+        seen.insert(url)
+        let capturedAt: Date = row["capturedAt"]
+        let days = max(0, now.timeIntervalSince(capturedAt) / 86_400)
+        let relevance = -(row["rank"] as Double? ?? 0)   // bm25 is lower for better
+        let score = (relevance + 1) / (1 + days / 60)
+        let hit = HindsightHit(id: uuid, url: address, title: content.title, capturedAt: capturedAt,
+                               snippet: HindsightSnippet.make(content.text, words: words), matchesAllWords: allWords)
+        scored.append((hit, score))
+      }
+      return scored
     }
-    if terms.isEmpty { return Array(scored.map(\.hit).prefix(search.limit)) }
-    return Array(scored.sorted { $0.score > $1.score }.map(\.hit).prefix(search.limit))
+    let strict = scored(rows, allWords: true)
+    var found = terms.isEmpty ? strict.map(\.hit) : strict.sorted { $0.score > $1.score }.map(\.hit)
+    // Too few with every word: the pages with any of the words that say something, after them.
+    let anyTerms = Self.anyWordTerms(query)
+    if search.anyWord, found.count < search.limit, words.count >= 2, !anyTerms.isEmpty {
+      var anySQL = """
+        SELECT c.id, c.uuid, c.url, c.capturedAt, c.content, bm25(captureWords, 4.0, 1.0) AS rank
+        FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
+        """
+      var anyArguments: [any DatabaseValueConvertible] = [anyTerms.joined(separator: " OR ")]
+      let (rangeFilters, rangeArguments) = Self.rangeFilters(search)
+      if !rangeFilters.isEmpty { anySQL += " AND " + rangeFilters.joined(separator: " AND ") }
+      anyArguments += rangeArguments
+      anySQL += " ORDER BY rank, c.capturedAt DESC LIMIT ?"
+      anyArguments.append(search.limit * 4)
+      let anyRows = try database.writer.read { db in try Row.fetchAll(db, sql: anySQL, arguments: StatementArguments(anyArguments)) }
+      found += scored(anyRows, allWords: false).sorted { $0.score > $1.score }.map(\.hit)
+    }
+    return Array(found.prefix(search.limit))
+  }
+
+  /// A search's time range and sites, as filters on `capture c`.
+  private static func rangeFilters(_ search: HindsightSearch) -> ([String], [any DatabaseValueConvertible]) {
+    var filters: [String] = []
+    var arguments: [any DatabaseValueConvertible] = []
+    if let from = search.from { filters.append("c.capturedAt >= ?"); arguments.append(from) }
+    if let until = search.until { filters.append("c.capturedAt <= ?"); arguments.append(until) }
+    if !search.sites.isEmpty {
+      filters.append("c.site IN (\(search.sites.map { _ in "?" }.joined(separator: ",")))")
+      arguments += search.sites.map { $0.lowercased() }
+    }
+    return (filters, arguments)
+  }
+
+  /// The any-word fallback's terms: the search's words that say something (not "the", "how", "i"), a phrase's words one
+  /// by one, and the word being typed as a beginning once it's 4 characters or more.
+  static func anyWordTerms(_ query: HindsightWords.Query) -> [String] {
+    var terms: [String] = []
+    for word in query.phrases.flatMap({ $0 }) + query.words where !HindsightWords.isCommon(word) {
+      let t = term(word)
+      if !terms.contains(t) { terms.append(t) }
+    }
+    if let partial = query.partial, partial.count >= 4, !HindsightWords.isCommon(partial) { terms.append(term(partial) + "*") }
+    return terms
   }
 
   /// A kept page, whole.
