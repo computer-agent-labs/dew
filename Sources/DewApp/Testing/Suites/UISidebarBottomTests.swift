@@ -130,6 +130,46 @@ extension UISuites {
       ctx.expect(abs(card.minY - tileFrame.minY) < 0.5, "the card ends level with the tile", "card bottom \(card.minY), tile bottom \(tileFrame.minY)")
       ctx.expect(pushed.minY > card.maxY + 4, "the pinned New Page row went up above the card")
       _ = ctx.capture(w, "bottom-update-card")
+      // Restart's answers in the card (`ReadyUpdateFlow`): the same frame, the words and the button (or a spinner in its
+      // place) swapped.
+      ctx.onCleanup { app.services.updateCardState = .ready }
+      let states: [(UpdateCardState, String, String)] = [
+        (.restarting, "Restarting…", "sidebar.updateReady.spinner"),
+        (.downloading(version: "9.9.10"), "Downloading…", "sidebar.updateReady.spinner"),
+        (.failed(version: "9.9.10", restarts: true), "Couldn’t download", "sidebar.updateReady.tryAgain"),
+        (.checking, "Checking…", "sidebar.updateReady.spinner"),
+        (.upToDate(version: "9.9.9"), "You’re up to date", "sidebar.updateReady.upToDate"),
+        (.checkFailed, "Couldn’t check", "sidebar.updateReady.tryAgain"),
+        (.ready, "Update ready", "sidebar.updateReady.restart"),
+      ]
+      for (state, words, control) in states {
+        app.services.updateCardState = state
+        try await ctx.waitUntil("the card shows \(words)", timeout: 3) {
+          E2EViewFrames.frame(control, in: w) != nil
+        }
+        let shown = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "update card showing \(words)")
+        ctx.expect(shown == card, "\(words): the card keeps its frame", "\(shown) vs \(card)")
+        let slot = try ctx.unwrap(E2EViewFrames.frame(control, in: w), "\(words)'s control")
+        ctx.expect(slot.maxX <= card.maxX, "\(words): the control sits in the button's place",
+                   "\(slot)")
+        let others = ["sidebar.updateReady.spinner", "sidebar.updateReady.tryAgain", "sidebar.updateReady.restart",
+                      "sidebar.updateReady.upToDate"].filter { $0 != control }
+        ctx.expect(others.allSatisfy { E2EViewFrames.frame($0, in: w) == nil }, "\(words): only its own control shows")
+      }
+      // At the narrowest sidebar it still stays in the pages' column (the rows' pills, inside the list's bleed).
+      let width = app.layout.leftPanelWidth
+      ctx.onCleanup { app.layout.leftPanelWidth = width }
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      try await ctx.waitUntil("the sidebar is at its narrowest", timeout: 3) {
+        E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.minLeftPanelWidth) < 0.5 } == true
+      }
+      await ctx.sleep(0.3)
+      let narrow = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "update card at the narrowest")
+      let column = try ctx.unwrap(pill(container.main), "pinned pill at the narrowest").insetBy(dx: TabListContainerView.bleed, dy: 0)
+      ctx.expect(narrow.minX >= column.minX - 0.5 && narrow.maxX <= column.maxX + 0.5, "at the narrowest the card stays in the pages' column",
+                 "card \(narrow), column \(column)")
+      _ = ctx.capture(w, "bottom-update-card-narrowest")
+      app.layout.leftPanelWidth = width
       app.readyUpdateVersion = nil
       try await ctx.waitUntil("the card went", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) == nil }
       // Check for updates' answer with no update ready: the card shows for it, in the same place, and goes with it.

@@ -473,7 +473,7 @@ enum UIScenarios {
         app.readyUpdateVersion = "0.0.4"
         try? await Task.sleep(for: .milliseconds(2300))
       case .updatereadywide, .updatereadynarrow:
-        // The update card at the widest and narrowest sidebar (it shrinks its text, then puts the button under it).
+        // The update card at the widest and narrowest sidebar (it shrinks its text at the narrowest).
         UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
         app.layout.leftPanelWidth = self == .updatereadywide ? LayoutState.maxLeftPanelWidth : LayoutState.minLeftPanelWidth
         NSApp.appearance = NSAppearance(named: .aqua)
