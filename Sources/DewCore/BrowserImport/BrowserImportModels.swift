@@ -3,7 +3,7 @@ import Foundation
 /// A browser Dew can import from. Declaration order is the grid order:
 /// the browsers people switch from most first, then the other Chromium ones.
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
-  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, sidekick
+  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, sidekick
 
   /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit).
   public enum Family: Sendable { case safari, chromium, firefox, orion }
@@ -25,6 +25,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .orion: return "Orion"
     case .opera: return "Opera"
     case .vivaldi: return "Vivaldi"
+    case .helium: return "Helium"
     case .sidekick: return "Sidekick"
     }
   }
@@ -63,6 +64,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .opera: return "o.circle.fill"
     case .sidekick: return "bolt.fill"
     case .vivaldi: return "v.circle.fill"
+    case .helium: return "asterisk"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
     }
@@ -84,6 +86,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .opera: return ["com.operasoftware.Opera"]
     case .sidekick: return ["com.pushplaylabs.sidekick"]
     case .vivaldi: return ["com.vivaldi.Vivaldi"]
+    case .helium: return ["net.imput.helium"]
     case .edge: return ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev"]
     }
   }
@@ -109,6 +112,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .opera: return "Library/Application Support/com.operasoftware.Opera"
     case .sidekick: return "Library/Application Support/Sidekick"
     case .vivaldi: return "Library/Application Support/Vivaldi"
+    case .helium: return "Library/Application Support/net.imput.helium"
     case .edge: return "Library/Application Support/Microsoft Edge"
     }
   }
@@ -120,6 +124,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     switch self {
     case .safari, .firefox, .zen, .orion, .atlas: return nil
     case .edge: return "Microsoft Edge Safe Storage"
+    // Helium (ungoogled Chromium) names its item differently (account "Helium").
+    case .helium: return "Helium Storage Key"
     default: return "\(displayName) Safe Storage"
     }
   }

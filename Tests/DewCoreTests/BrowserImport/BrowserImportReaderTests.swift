@@ -69,6 +69,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.chrome.safeStorageService, "Chrome Safe Storage")
     XCTAssertEqual(ImportBrowser.brave.safeStorageService, "Brave Safe Storage")
     XCTAssertEqual(ImportBrowser.arc.safeStorageService, "Arc Safe Storage")
+    XCTAssertEqual(ImportBrowser.helium.safeStorageService, "Helium Storage Key", "Helium's own name (account \"Helium\")")
     XCTAssertNil(ImportBrowser.safari.safeStorageService)
     XCTAssertNil(ImportBrowser.firefox.safeStorageService)
   }
@@ -76,6 +77,19 @@ final class BrowserImportReaderTests: XCTestCase {
   func testEdgeCookiesFromItsOwnDirectory() throws {
     try fixture.makeChrome(root: "Library/Application Support/Microsoft Edge")
     try assertChromiumCookies(browser: .edge)
+  }
+
+  /// Helium (ungoogled Chromium, `net.imput.helium`) keeps a Chrome-format profile in its own folder: everything a
+  /// Chromium import reads comes from there.
+  func testHeliumReadsLikeChromeFromItsOwnFolder() throws {
+    try fixture.makeChrome(root: "Library/Application Support/net.imput.helium")
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("net.imput.helium"), .helium)
+    XCTAssertTrue(fixture.locator.hasData(for: .helium))
+    XCTAssertEqual(ImportBrowser.helium.supportedTypes, ImportBrowser.chrome.supportedTypes)
+    try assertChromiumCookies(browser: .helium)
+    let payload = importer().read(browser: .helium, profile: nil, types: [.history, .bookmarks, .session], now: now)
+    XCTAssertEqual(payload.succeeded, [.history, .bookmarks, .session], "\(payload.failures)")
+    XCTAssertEqual(payload.session.map(\.title), ["Helium window 1", "Helium window 2"])
   }
 
   private func assertChromiumCookies(browser: ImportBrowser, file: StaticString = #filePath, line: UInt = #line) throws {
