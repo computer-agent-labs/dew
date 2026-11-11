@@ -6,11 +6,12 @@ import DewCore
 /// `<user data dir>/browser-import-report.json` — counts and structure only, never titles, addresses, cookie values or
 /// passwords — and, with `--ui-import-browser-quit`, quits. For checking every browser's import on a real Mac into a
 /// throwaway profile. `--ui-import-browser-no-prompt` stops at the first macOS prompt instead of bringing it up (and
-/// leaves out the Keychain kinds), for unattended runs; `--ui-import-browser-open-only` only opens the import (and counts).
+/// leaves out the Keychain kinds), for unattended runs; `--ui-import-browser-open-only` only opens the import (and counts);
+/// `--ui-import-browser-profile=<folder>` imports that profile ("Default", "Profile 1") instead of the last used one.
 @MainActor
 enum ImportScriptedRun {
   static func run(spec: String, importer: ImportSystem, app: AppState, reportDirectory: URL, noPrompt: Bool, openOnly: Bool = false,
-                  quitWhenDone: Bool) {
+                  profileFolder: String? = nil, quitWhenDone: Bool) {
     let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
     guard let browser = parts.first.flatMap(ImportBrowser.init(rawValue:)) else {
       print("BROWSER-IMPORT unknown browser \(spec)")
@@ -39,6 +40,12 @@ enum ImportScriptedRun {
         return
       }
       _ = await wait(seconds: 60) { !flow.scanning }
+      if let profileFolder, let profile = flow.profiles.first(where: { $0.directory.lastPathComponent == profileFolder }) {
+        importer.selectProfile(profile, in: flow)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        _ = await wait(seconds: 60) { !flow.scanning }
+      }
+      report["profile"] = flow.profile?.directory.lastPathComponent
       report["scan"] = scanReport(flow.scan)
       if openOnly {
         report["stoppedAt"] = "open"

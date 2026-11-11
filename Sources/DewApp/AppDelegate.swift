@@ -218,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
                               noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
                               openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
+                              profileFolder: options.passthroughSwitches["ui-import-browser-profile"].flatMap { $0 },
                               quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
       } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
         LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),

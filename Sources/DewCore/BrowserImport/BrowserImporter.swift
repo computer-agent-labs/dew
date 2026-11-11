@@ -114,7 +114,7 @@ public struct BrowserImporter: Sendable {
       case .cookies: payload.cookies = try SafariImportReader.cookies(files: locator.safariCookieFiles, now: now)
       case .session:
         let windows = try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase)
-        payload.session = Self.windowWorkspaces(browser: browser, windows: windows.map { $0.map { ($0.url, $0.title, false) } })
+        payload.session = Self.windowWorkspaces(browser: browser, chromeWindows: windows.map(\.tabs), titles: windows.map(\.title))
       case .passwords, .extensions: throw BrowserImportError.unsupported
       }
 
@@ -155,7 +155,7 @@ public struct BrowserImporter: Sendable {
           guard let windows = ChromeSessionParser.parse(try ImportFileAccess.readData(file)) else {
             throw BrowserImportError.unreadable("Unrecognized session file")
           }
-          payload.session = Self.windowWorkspaces(browser: browser, windows: windows.map { $0.map { ($0.url, $0.title, $0.pinned) } })
+          payload.session = Self.windowWorkspaces(browser: browser, chromeWindows: windows)
         }
       }
 
@@ -175,7 +175,7 @@ public struct BrowserImporter: Sendable {
           throw BrowserImportError.notFound(profile.directory.appendingPathComponent("sessionstore.jsonlz4").path)
         }
         let windows = try FirefoxImportReader.session(data: try ImportFileAccess.readData(file))
-        payload.session = Self.windowWorkspaces(browser: browser, windows: windows)
+        payload.session = Self.windowWorkspaces(browser: browser, chromeWindows: windows)
       case .passwords, .extensions: throw BrowserImportError.unsupported
       }
 
@@ -194,15 +194,30 @@ public struct BrowserImporter: Sendable {
   /// One workspace per window with openable tabs: "<Browser> window N", icon "N.circle.fill";
   /// pinned tabs become locked pages.
   static func windowWorkspaces(browser: ImportBrowser, windows: [[(url: String, title: String, pinned: Bool)]]) -> [ImportedSessionWorkspace] {
+    windowWorkspaces(browser: browser, chromeWindows: windows.map { $0.map { ChromeSessionParser.Tab(url: $0.url, title: $0.title, pinned: $0.pinned) } })
+  }
+
+  /// Chromium windows: as above, and a tab group becomes a folder of its name, the second page of a split view the
+  /// side page beside the first. A window with a title (`titles`, Safari's named Tab Groups) keeps it. Opera makes
+  /// unnamed groups by itself (Tab Islands, for pages opened from one another): those leave their pages loose.
+  static func windowWorkspaces(browser: ImportBrowser, chromeWindows windows: [[ChromeSessionParser.Tab]],
+                               titles: [String?] = []) -> [ImportedSessionWorkspace] {
     var result: [ImportedSessionWorkspace] = []
-    for window in windows {
+    var untitled = 0
+    for (index, window) in windows.enumerated() {
+      var splitsSeen = Set<String>()
       let tabs = window.compactMap { tab -> ImportedSessionTab? in
         guard isImportableURL(tab.url), let url = URL(string: tab.url) else { return nil }
-        return ImportedSessionTab(url: url, title: tab.title.isEmpty ? nil : tab.title, locked: tab.pinned)
+        let side = tab.split.map { !splitsSeen.insert($0).inserted } ?? false
+        let folder = browser == .opera && !tab.groupIsNamed ? nil : tab.group
+        return ImportedSessionTab(url: url, title: tab.title.isEmpty ? nil : tab.title, locked: tab.pinned,
+                                  folders: folder.map { [$0] } ?? [], displayInSideView: side)
       }
       guard !tabs.isEmpty else { continue }
       let number = result.count + 1
-      result.append(ImportedSessionWorkspace(title: "\(browser.displayName) window \(number)", icon: "\(min(number, 50)).circle.fill", tabs: tabs))
+      let title = index < titles.count ? titles[index].flatMap { $0.isEmpty ? nil : $0 } : nil
+      if title == nil { untitled += 1 }
+      result.append(ImportedSessionWorkspace(title: title ?? "\(browser.displayName) window \(untitled)", icon: "\(min(number, 50)).circle.fill", tabs: tabs))
     }
     return result
   }
@@ -300,7 +315,7 @@ public struct BrowserImporter: Sendable {
       }
     case (.safari, .bookmarks): return try SafariImportReader.bookmarks(libraryDirectory: locator.dataDirectory(for: .safari)).importableCount
     case (.safari, .cookies): return Set(try SafariImportReader.cookies(files: locator.safariCookieFiles).map(\.domain)).count
-    case (.safari, .session): return try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase).reduce(0) { $0 + $1.count }
+    case (.safari, .session): return try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase).reduce(0) { $0 + $1.tabs.count }
     case (.orion, .history): return try OrionImportReader.historyCount(profile: directory)
     case (.orion, .bookmarks): return try OrionImportReader.bookmarks(profile: directory).importableCount
     case (.orion, .session): return try OrionImportReader.session(profile: directory).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }

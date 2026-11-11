@@ -1,8 +1,10 @@
 import Foundation
 
 /// Chromium "SNSS" session files (`<profile>/Sessions/Session_<time>`): a stream of commands
-/// (`components/sessions/core/session_service_commands.cc`), read with bounds checks, honouring tab order, the
-/// selected navigation, pinned state and closed tabs/windows.
+/// (`components/sessions/core/session_service_commands.cc`), read with bounds checks, honouring tab order, the selected
+/// navigation, pinned state and closed tabs/windows (not the last navigation seen, and closed tabs stay closed). Tab
+/// groups and split views (Chrome 13x+) come along: a group's tabs keep its name (`Tab.group`), and a split view's tabs
+/// its id (`Tab.split`).
 public enum ChromeSessionParser {
   enum Command: UInt8 {
     case setTabWindow = 0
@@ -13,12 +15,30 @@ public enum ChromeSessionParser {
     case setPinnedState = 12
     case tabClosed = 16
     case windowClosed = 17
+    case setTabGroup = 25
+    case setTabGroupMetadata2 = 27
+    case setSplitTab = 36
   }
 
   public struct Tab: Equatable, Sendable {
     public var url: String
     public var title: String
     public var pinned: Bool
+    /// The tab group's name ("Group N" in the window when it has none), nil outside a group.
+    public var group: String?
+    /// The split view the tab is half of, nil outside one.
+    public var split: String?
+    /// The group has a name of its own (not "Group N").
+    public var groupIsNamed: Bool
+
+    public init(url: String, title: String, pinned: Bool, group: String? = nil, split: String? = nil, groupIsNamed: Bool = true) {
+      self.url = url
+      self.title = title
+      self.pinned = pinned
+      self.group = group
+      self.split = split
+      self.groupIsNamed = groupIsNamed
+    }
   }
 
   /// Latest session file of a profile (`Sessions/Session_*`, or the pre-2021 `Current Session` / `Last Session`).
@@ -59,6 +79,9 @@ public enum ChromeSessionParser {
     var closedTabs: Set<Int32> = []
     var closedWindows: Set<Int32> = []
     var skippedWindows: Set<Int32> = []
+    var tabGroup: [Int32: String] = [:]
+    var groupTitle: [String: String] = [:]
+    var tabSplit: [Int32: String] = [:]
 
     while let size = reader.uint16(), size > 0 {
       guard let payload = reader.take(Int(size)), let id = payload.first else { break }
@@ -95,6 +118,19 @@ public enum ChromeSessionParser {
       case .windowClosed:
         guard let window = body.int32() else { continue }
         closedWindows.insert(window)
+      case .setTabGroup, .setSplitTab:
+        // Tab id, padding, a 128-bit token (two uint64), whether the tab is in one.
+        guard let tab = body.int32(), body.take(4) != nil, let token = body.take(16), let member = body.uint8() else { continue }
+        let key = token.map { String(format: "%02x", $0) }.joined()
+        if command == .setTabGroup {
+          tabGroup[tab] = member != 0 ? key : nil
+        } else {
+          tabSplit[tab] = member != 0 ? key : nil
+        }
+      case .setTabGroupMetadata2:
+        // Pickle: payload size, the group's token, its title (UTF-16), colour, …
+        guard body.int32() != nil, let token = body.take(16), let title = body.pickleString16() else { continue }
+        groupTitle[token.map { String(format: "%02x", $0) }.joined()] = title.trimmingCharacters(in: .whitespacesAndNewlines)
       }
     }
 
@@ -107,9 +143,29 @@ public enum ChromeSessionParser {
           guard let entries = navigations[tab] else { return nil }
           let index = selectedNavigation[tab].flatMap { entries[$0] != nil ? $0 : nil } ?? lastNavigation[tab]
           guard let index, let entry = entries[index] else { return nil }
-          return Tab(url: entry.url, title: entry.title, pinned: pinned.contains(tab))
+          return Tab(url: entry.url, title: entry.title, pinned: pinned.contains(tab), group: tabGroup[tab], split: tabSplit[tab])
         }
-      if !tabs.isEmpty { windows.append(tabs) }
+      // Groups by name; an unnamed one is "Group N" in its window, in tab-strip order.
+      var names: [String: String] = [:]
+      var unnamed = 0
+      let named = tabs.map { tab -> Tab in
+        guard let key = tab.group else { return tab }
+        var tab = tab
+        let title = groupTitle[key] ?? ""
+        tab.groupIsNamed = !title.isEmpty
+        if let name = names[key] {
+          tab.group = name
+        } else if !title.isEmpty {
+          names[key] = title
+          tab.group = title
+        } else {
+          unnamed += 1
+          names[key] = "Group \(unnamed)"
+          tab.group = names[key]
+        }
+        return tab
+      }
+      if !named.isEmpty { windows.append(named) }
     }
     return windows
   }

@@ -134,6 +134,60 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.session[0].tabs.map(\.locked), [true, false])
   }
 
+  /// Chrome 157's tab groups (commands 25 / 27) and split views (36), laid out as a real session file has them: a
+  /// named group, an unnamed one ("Group 2" in its window), a group that was left, and a split view.
+  func testChromeTabGroupsBecomeFoldersAndSplitViewsSidePages() throws {
+    func token(_ byte: UInt8) -> [UInt8] { [UInt8](repeating: byte, count: 16) }
+    func member(_ tab: UInt32, _ token: [UInt8], _ inIt: Bool = true) -> [UInt8] { le32(tab) + le32(0) + token + [inIt ? 1 : 0] + [UInt8](repeating: 0, count: 7) }
+    func metadata(_ token: [UInt8], _ title: String) -> [UInt8] {
+      let units = Array(title.utf16).flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+      let body = token + le32(UInt32(title.utf16.count)) + units + [UInt8](repeating: 0, count: (4 - units.count % 4) % 4) + le32(1) + le32(0)
+      return le32(UInt32(body.count)) + body
+    }
+    var commands: [(UInt8, [UInt8])] = []
+    let urls = ["https://a.test/", "https://b.test/", "https://c.test/", "https://d.test/", "https://e.test/", "https://f.test/"]
+    for (index, url) in urls.enumerated() {
+      commands.append((0, le32(1) + le32(UInt32(10 + index))))
+      commands.append((6, BrowserImportFixtureHome.navigation(tab: UInt32(10 + index), index: 0, url: url, title: "T\(index)")))
+    }
+    commands += [(25, member(11, token(0xA1))), (25, member(12, token(0xA1))), (27, metadata(token(0xA1), "Research")),
+                 (25, member(13, token(0xB2))), (25, member(10, token(0xC3))), (25, member(10, token(0xC3), false)),
+                 (36, member(14, token(0xD4))), (36, member(15, token(0xD4)))]
+    let windows = try XCTUnwrap(ChromeSessionParser.parse(BrowserImportFixtureHome.snss(commands)))
+    XCTAssertEqual(windows.first?.map(\.group), [nil, "Research", "Research", "Group 1", nil, nil])
+    XCTAssertEqual(windows.first?.map { $0.split != nil }, [false, false, false, false, true, true])
+
+    let workspace = try XCTUnwrap(BrowserImporter.windowWorkspaces(browser: .chrome, chromeWindows: windows).first)
+    XCTAssertEqual(workspace.tabs.map(\.folders), [[], ["Research"], ["Research"], ["Group 1"], [], []])
+    XCTAssertEqual(workspace.tabs.map(\.displayInSideView), [false, false, false, false, false, true], "the split view's second page goes to the side")
+    // Opera's unnamed groups are its automatic Tab Islands: no folder; a named island is one.
+    let opera = try XCTUnwrap(BrowserImporter.windowWorkspaces(browser: .opera, chromeWindows: windows).first)
+    XCTAssertEqual(opera.tabs.map(\.folders), [[], ["Research"], ["Research"], [], [], []])
+  }
+
+  /// Firefox 160's session: tab groups in `window.groups` (one unnamed) with `tab.groupId`, a split view by
+  /// `tab.splitViewId`, as Firefox wrote them.
+  func testFirefoxTabGroupsBecomeFoldersAndSplitViewsSidePages() throws {
+    func tab(_ url: String, group: String? = nil, split: Int? = nil) -> [String: Any] {
+      var tab: [String: Any] = ["entries": [["url": url, "title": url]], "index": 1]
+      if let group { tab["groupId"] = group }
+      if let split { tab["splitViewId"] = split }
+      return tab
+    }
+    let session: [String: Any] = ["windows": [[
+      "groups": [["id": "1794435289530-86", "name": "Code", "color": "blue", "collapsed": false],
+                 ["id": "1794435291040-95", "name": "", "color": "purple", "collapsed": false]],
+      "splitViews": [["id": 1, "numberOfTabs": 2]],
+      "tabs": [tab("https://rust-lang.org/", group: "1794435289530-86"), tab("https://www.python.org/", group: "1794435289530-86"),
+               tab("https://en.wikipedia.org/wiki/Paris", group: "1794435291040-95"),
+               tab("https://www.apple.com/mac/", split: 1), tab("https://www.iana.org/", split: 1)],
+    ] as [String: Any]]]
+    let windows = try FirefoxImportReader.session(data: MozLz4.encode(JSONSerialization.data(withJSONObject: session)))
+    let workspace = try XCTUnwrap(BrowserImporter.windowWorkspaces(browser: .firefox, chromeWindows: windows).first)
+    XCTAssertEqual(workspace.tabs.map(\.folders), [["Code"], ["Code"], ["Group 1"], [], []])
+    XCTAssertEqual(workspace.tabs.map(\.displayInSideView), [false, false, false, false, true])
+  }
+
   func testSNSSRejectsGarbageAndTruncation() {
     XCTAssertNil(ChromeSessionParser.parse(Data("nope".utf8)))
     var truncated = BrowserImportFixtureHome.snss([(0, le32(1) + le32(10)),
@@ -300,6 +354,47 @@ final class BrowserImportReaderTests: XCTestCase {
 
     XCTAssertEqual(payload.session.map(\.title), ["Safari window 1", "Safari window 2"])
     XCTAssertEqual(payload.session.map { $0.tabs.map(\.url.host!) }, [["a.example.com", "b.example.com"], ["c.example.com"]])
+  }
+
+  /// SafariTabs.db as Safari 26 writes it: each window's own unnamed group ("Local", hidden), a window showing a named
+  /// Tab Group, the named group under the root (with its own sub-list), the hidden "pinned" folder, and a profile
+  /// folder. Each window comes in with its own tabs (also one showing a named group), named groups by name, and the
+  /// pinned tabs locked at the start of the first.
+  func testSafariWindowsNamedTabGroupsAndPinnedTabs() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("SafariTabs-\(UUID().uuidString).db")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let queue = try DatabaseQueue(path: file.path)
+    try queue.write { db in
+      try db.execute(sql: """
+        CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, special_id INTEGER, parent INTEGER, type INTEGER, title TEXT, url TEXT,
+          hidden INTEGER, order_index INTEGER, deleted INTEGER, subtype INTEGER);
+        CREATE TABLE windows (id INTEGER PRIMARY KEY, active_tab_group_id INTEGER, is_last_session INTEGER, local_tab_group_id INTEGER);
+        INSERT INTO bookmarks VALUES (0, 0, NULL, 1, 'Root', NULL, 0, 0, 0, 0), (2, 0, NULL, 1, 'pinned', NULL, 1, 0, 0, 0),
+          (4, 0, NULL, 1, 'recentlyClosed', NULL, 1, 0, 0, 0), (5, 0, 0, 1, '', NULL, 0, 0, 0, 2),
+          (15, 0, NULL, 1, 'Local', NULL, 1, 0, 0, 0), (18, 0, NULL, 1, 'Local', NULL, 1, 0, 0, 0), (37, 0, NULL, 1, 'Local', NULL, 1, 0, 0, 0),
+          (40, 0, 0, 1, 'Trip', NULL, 0, 1, 0, 0), (41, 0, 40, 1, 'TopScopedBookmarkList', NULL, 0, 0, 0, 1),
+          (50, 0, 5, 1, 'Work', NULL, 0, 0, 0, 0),
+          (26, 0, 2, 0, 'Mac', 'https://www.apple.com/mac/', 0, 0, 0, 0),
+          (20, 0, 18, 0, 'Example', 'https://example.com/', 0, 0, 0, 0), (21, 0, 18, 0, 'Dew', 'https://en.wikipedia.org/wiki/Dew', 0, 1, 0, 0),
+          (22, 0, 18, 0, 'Gone', 'https://gone.example.com/', 0, 2, 1, 0), (23, 0, 37, 0, 'MDN', 'https://developer.mozilla.org/', 0, 0, 0, 0),
+          (42, 0, 40, 0, 'Paris', 'https://en.wikipedia.org/wiki/Paris', 0, 0, 0, 0), (43, 0, 40, 0, 'Rust', 'https://rust-lang.org/', 0, 1, 0, 0),
+          (51, 0, 50, 0, 'Mail', 'https://mail.example.com/', 0, 0, 0, 0), (60, 0, 4, 0, 'Closed', 'https://closed.example.com/', 0, 0, 0, 0);
+        INSERT INTO windows VALUES (4, 15, 0, 15), (5, 18, 1, 18), (6, 40, 1, 37);
+        """)
+    }
+    try queue.close()
+    let windows = try SafariImportReader.session(tabsDatabase: file)
+    XCTAssertEqual(windows.map(\.title), [nil, nil, "Trip", "Work"])
+    XCTAssertEqual(windows.map { $0.tabs.map(\.url) }, [
+      ["https://www.apple.com/mac/", "https://example.com/", "https://en.wikipedia.org/wiki/Dew"],
+      ["https://developer.mozilla.org/"],
+      ["https://en.wikipedia.org/wiki/Paris", "https://rust-lang.org/"],
+      ["https://mail.example.com/"],
+    ])
+    XCTAssertEqual(windows[0].tabs.map(\.pinned), [true, false, false])
+    let workspaces = BrowserImporter.windowWorkspaces(browser: .safari, chromeWindows: windows.map(\.tabs), titles: windows.map(\.title))
+    XCTAssertEqual(workspaces.map(\.title), ["Safari window 1", "Safari window 2", "Trip", "Work"])
+    XCTAssertEqual(workspaces[0].tabs.map(\.locked), [true, false, false])
   }
 
   func testSafariMissingDataIsReportedPerType() {

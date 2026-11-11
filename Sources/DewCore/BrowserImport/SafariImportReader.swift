@@ -96,24 +96,63 @@ public enum SafariImportReader {
 
   // MARK: Session
 
-  /// Safari 15+ `SafariTabs.db`: tabs of the last session's windows (active tab group), one list per window.
-  public static func session(tabsDatabase: URL) throws -> [[(url: String, title: String)]] {
+  /// A window's tabs, or a named Tab Group's (`title`).
+  public struct SessionWindow: Equatable, Sendable {
+    public var title: String?
+    public var tabs: [ChromeSessionParser.Tab]
+  }
+
+  /// Safari 15+ `SafariTabs.db`: each window of the last session (its own unnamed tab group, whichever group it
+  /// shows), then the named Tab Groups (folders under the root or a profile's folder), with the pinned tabs (shared by
+  /// every window, the hidden "pinned" folder) at the start of the first. Safari before named groups (no
+  /// `local_tab_group_id`): each window's active tab group.
+  public static func session(tabsDatabase: URL) throws -> [SessionWindow] {
     try ImportFileAccess.withDatabaseCopy(of: tabsDatabase) { db in
-      let order = try db.columns(in: "bookmarks").contains { $0.name == "order_index" } ? "bookmarks.order_index" : "bookmarks.id"
-      let rows = try Row.fetchCursor(db, sql: """
-        SELECT bookmarks.url AS url, bookmarks.title AS title, windows.id AS window
-        FROM bookmarks JOIN windows ON bookmarks.parent = windows.active_tab_group_id
-        WHERE windows.is_last_session = 1
-        ORDER BY windows.id, \(order)
-        """)
-      var windowOrder: [Int64] = []
-      var windows: [Int64: [(url: String, title: String)]] = [:]
-      while let row = try rows.next() {
-        guard let url: String = row["url"], let window: Int64 = row["window"] else { continue }
-        if windows[window] == nil { windowOrder.append(window) }
-        windows[window, default: []].append((url, row["title"] ?? ""))
+      let bookmarkColumns = Set(try db.columns(in: "bookmarks").map(\.name))
+      let windowColumns = Set(try db.columns(in: "windows").map(\.name))
+      let order = bookmarkColumns.contains("order_index") ? "order_index" : "id"
+      let live = bookmarkColumns.contains("deleted") ? "AND IFNULL(deleted, 0) = 0" : ""
+      let pagesOnly = bookmarkColumns.contains("type") ? "AND IFNULL(type, 0) = 0" : ""
+      func tabs(in group: Int64, pinned: Bool = false) throws -> [ChromeSessionParser.Tab] {
+        try Row.fetchAll(db, sql: "SELECT url, title FROM bookmarks WHERE parent = ? \(pagesOnly) \(live) ORDER BY \(order)", arguments: [group])
+          .compactMap { row in
+            guard let url: String = row["url"] else { return nil }
+            return ChromeSessionParser.Tab(url: url, title: row["title"] ?? "", pinned: pinned)
+          }
       }
-      return windowOrder.compactMap { windows[$0] }
+      guard windowColumns.contains("local_tab_group_id"), bookmarkColumns.isSuperset(of: ["type", "subtype", "hidden"]) else {
+        return try Row.fetchAll(db, sql: "SELECT active_tab_group_id AS tabGroup FROM windows WHERE is_last_session = 1 ORDER BY id")
+          .compactMap { row -> SessionWindow? in
+            guard let group: Int64 = row["tabGroup"] else { return nil }
+            let list = try tabs(in: group)
+            return list.isEmpty ? nil : SessionWindow(title: nil, tabs: list)
+          }
+      }
+      var result: [SessionWindow] = []
+      for row in try Row.fetchAll(db, sql: "SELECT local_tab_group_id AS tabGroup FROM windows WHERE is_last_session = 1 ORDER BY id") {
+        guard let group: Int64 = row["tabGroup"] else { continue }
+        let list = try tabs(in: group)
+        if !list.isEmpty { result.append(SessionWindow(title: nil, tabs: list)) }
+      }
+      // Named Tab Groups: visible folders under the root (0) or a profile's folder (subtype 2).
+      let named = try Row.fetchAll(db, sql: """
+        SELECT id, title FROM bookmarks
+        WHERE type = 1 AND IFNULL(subtype, 0) = 0 AND IFNULL(hidden, 0) = 0 \(live) AND IFNULL(title, '') != ''
+          AND (parent = 0 OR parent IN (SELECT id FROM bookmarks WHERE type = 1 AND subtype = 2))
+        ORDER BY parent, \(order)
+        """)
+      for row in named {
+        guard let id: Int64 = row["id"] else { continue }
+        let list = try tabs(in: id)
+        if !list.isEmpty { result.append(SessionWindow(title: row["title"], tabs: list)) }
+      }
+      let pinnedFolder = try Int64.fetchOne(db, sql: "SELECT id FROM bookmarks WHERE parent IS NULL AND type = 1 AND title = 'pinned'")
+      let pinned = try pinnedFolder.map { try tabs(in: $0, pinned: true) } ?? []
+      if !pinned.isEmpty {
+        if result.isEmpty { result.append(SessionWindow(title: nil, tabs: [])) }
+        result[0].tabs.insert(contentsOf: pinned, at: 0)
+      }
+      return result
     }
   }
 }

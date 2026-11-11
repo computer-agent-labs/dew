@@ -117,19 +117,32 @@ public enum FirefoxImportReader {
       }
   }
 
-  /// Windows → tabs (current history entry of each tab; pinned tabs flagged; hidden tabs skipped).
-  public static func session(data: Data) throws -> [[(url: String, title: String, pinned: Bool)]] {
+  /// Windows → tabs (current history entry of each tab; pinned tabs flagged; hidden tabs skipped). Firefox 138+'s tab
+  /// groups (`window.groups`: `id`, `name`; `tab.groupId`) and split views (`tab.splitViewId`) come along as for Chrome:
+  /// a group's name ("Group N" in its window when it has none), a split's id.
+  public static func session(data: Data) throws -> [[ChromeSessionParser.Tab]] {
     guard let json = MozLz4.decode(data), let root = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
       throw BrowserImportError.unreadable("Firefox session file is not a mozLz4 JSON file")
     }
     return (root["windows"] as? [[String: Any]] ?? []).map { window in
-      (window["tabs"] as? [[String: Any]] ?? []).compactMap { tab in
+      var names: [String: (name: String, own: Bool)] = [:]
+      var unnamed = 0
+      for group in window["groups"] as? [[String: Any]] ?? [] {
+        guard let id = group["id"] as? String else { continue }
+        let name = (group["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { unnamed += 1 }
+        names[id] = (name.isEmpty ? "Group \(unnamed)" : name, !name.isEmpty)
+      }
+      return (window["tabs"] as? [[String: Any]] ?? []).compactMap { tab -> ChromeSessionParser.Tab? in
         if tab["hidden"] as? Bool == true { return nil }
         let entries = tab["entries"] as? [[String: Any]] ?? []
         guard !entries.isEmpty else { return nil }
         let index = min(max((tab["index"] as? Int ?? entries.count) - 1, 0), entries.count - 1)
         guard let url = entries[index]["url"] as? String else { return nil }
-        return (url, entries[index]["title"] as? String ?? "", tab["pinned"] as? Bool ?? false)
+        let split = (tab["splitViewId"] as? Int).map { "\($0)" } ?? tab["splitViewId"] as? String
+        let group = (tab["groupId"] as? String).flatMap { names[$0] }
+        return ChromeSessionParser.Tab(url: url, title: entries[index]["title"] as? String ?? "", pinned: tab["pinned"] as? Bool ?? false,
+                                       group: group?.name, split: split, groupIsNamed: group?.own ?? true)
       }
     }
   }
