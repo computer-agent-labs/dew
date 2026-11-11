@@ -86,6 +86,9 @@ struct LazySearchOptionsBuilder {
 
     if lowercased.isEmpty, !walkthroughPages, let media = activeMediaSection() { sections.append(media) }
 
+    let reports = matchingReports(LazySearchRanking.topHitTerms(text))
+    if !reports.isEmpty { sections.append(section("Your reports", reports)) }
+
 
     let workspaces = matchingWorkspaces()
     if !workspaces.isEmpty, !walkthroughPages {
@@ -140,6 +143,60 @@ struct LazySearchOptionsBuilder {
     case .historyItem(_, let tabID, let pending): return tabID != nil && !pending
     case .tab(_, let pending): return !pending
     default: return false
+    }
+  }
+
+  /// The words that ask for reports by title ("report sync", "dew sync"): without one, an everyday word like "sync" lists
+  /// no reports. Dropped before titles are matched.
+  static let reportWords: Set<Substring> = ["report", "reports", "bug", "bugs", "dew"]
+
+  /// A typed code's name as the server reads it (`normalizeCode`): "DEW", "DEW-" or "DEW "
+  /// dropped only in front (D, E and W are code characters too: DEW-DEWX), I and L read as 1, O as 0. "7K2M".
+  static func codeName(_ text: String, dropsDew: Bool = true) -> String {
+    var body = Substring(text.uppercased())
+    if dropsDew, body.hasPrefix("DEW") {
+      body = body.dropFirst(3)
+      if let next = body.first, next == "-" || next.isWhitespace { body = body.dropFirst() }
+    }
+    return String(body).replacingOccurrences(of: "I", with: "1").replacingOccurrences(of: "L", with: "1")
+      .replacingOccurrences(of: "O", with: "0")
+  }
+
+  /// The person's reports, three at most: the one whose code is typed ("DEW-7K2M", "dew 7k2m", "7K2M", "DEW-7K2O" for
+  /// 7K20; "DEW-12" from before codes) first, then, newest first, when the text says "report", "bug" or "dew", those
+  /// whose title has every other typed word ("report sync"). "dew" or "report" alone lists none.
+  /// "DEW-7K2M Sync stops after the Mac sleeps – Fixed in 0.0.41".
+  func matchingReports(_ terms: [Substring]) -> [LazySearchOption] {
+    let trimmed = text.trimmingCharacters(in: .whitespaces)
+    guard trimmed.count >= 2, !terms.isEmpty else { return [] }
+    let words = terms.filter { !Self.reportWords.contains($0) }
+    let asksReports = words.count < terms.count
+    // A typed code: the whole text, or with "report", "bug" or "dew" around it ("report DEW-7K2M", "7K2M bug"), each
+    // word of what's left too. Read as the server reads one (`normalizeCode`).
+    var typed = [Self.codeName(trimmed)]
+    if asksReports {
+      let rest = trimmed.split(whereSeparator: \.isWhitespace)
+        .filter { !Self.reportWords.contains(Substring($0.lowercased())) }
+      typed.append(Self.codeName(rest.joined(separator: " ")))
+      typed += words.map { Self.codeName(String($0), dropsDew: false) }
+    }
+    let codes = Set(typed.filter { $0.count >= 2 })
+    let byCode = codes.isEmpty ? [] : snapshot.reports.filter { codes.contains($0.codeName) }
+    // The newest three title matches, kept in one pass: "report s" matches nearly every report, and sorting them all
+    // was most of a keystroke's cost with 500 (LazySearchReportsTimingTests).
+    var byTitle: [LazySearchSnapshot.ReportSummary] = []
+    if asksReports, !words.isEmpty {
+      let found = Set(byCode.map(\.code))
+      for report in snapshot.reports where !found.contains(report.code) && report.tokens.matches(words) {
+        let at = byTitle.firstIndex { $0.createdAt < report.createdAt } ?? byTitle.count
+        guard at < 3 else { continue }
+        byTitle.insert(report, at: at)
+        if byTitle.count > 3 { byTitle.removeLast() }
+      }
+    }
+    return (byCode + byTitle).prefix(3).map { report in
+      LazySearchOption(id: "Your reports|\(report.code)", action: .report(report.code), title: "\(report.code) \(report.title)",
+                       subtitle: "– \(report.status)", icon: .symbol(report.isIdea ? "lightbulb" : "exclamationmark.bubble"))
     }
   }
 

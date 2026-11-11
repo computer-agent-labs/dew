@@ -527,6 +527,69 @@ final class LazySearchModelTests: XCTestCase {
     }
   }
 
+  // MARK: Your reports
+
+  private func modelWithReports() -> LazySearchModel {
+    var snapshot = LazySearchSnapshot.capture(env)
+    snapshot.reports = [
+      .init(code: "DEW-7K2M", title: "Sync stops after the Mac sleeps", status: "Fixed in 0.0.41", isIdea: false, createdAt: 2),
+      .init(code: "DEW-9QX4", title: "Sync tabs between workspaces", status: "Planned", isIdea: true, createdAt: 3),
+      .init(code: "DEW-99", title: "Video stutters on YouTube", status: "Looking into it", isIdea: false, createdAt: 1),
+      .init(code: "DEW-DEWX", title: "Downloads stall halfway", status: "Received", isIdea: false, createdAt: 0),
+      .init(code: "DEW-8H01", title: "Pinned pages lose their icons", status: "Received", isIdea: false, createdAt: 0),
+    ]
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    return LazySearchModel(env: env, snapshot: snapshot)
+  }
+
+  func testYourReportsAreFoundByTitleWithTheirStatus() {
+    let model = modelWithReports()
+    model.searchText = "report sync"
+    let found = rows(model, "Your reports")
+    XCTAssertEqual(found.map(\.title), ["DEW-9QX4 Sync tabs between workspaces", "DEW-7K2M Sync stops after the Mac sleeps"], "newest first")
+    XCTAssertEqual(found.last?.subtitle, "– Fixed in 0.0.41")
+    XCTAssertEqual(found.first?.icon, .symbol("lightbulb"), "an idea")
+    for text in ["dew sync", "bug sync", "sync reports"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").count, 2, "\(text): asks for reports, and isn't a title word")
+    }
+    for text in ["sync", "sync tabs between workspaces", "report", "reports", "bug"] {
+      model.searchText = text
+      XCTAssertTrue(rows(model, "Your reports").isEmpty, "\(text): no reports without a report word and a title word")
+    }
+    model.searchText = "report sync"
+    model.perform(rows(model, "Your reports").last!)
+    guard case .reports(let code) = env.modals.modal else { return XCTFail("Your reports open") }
+    XCTAssertEqual(code, "DEW-7K2M", "open at it")
+  }
+
+  func testYourReportsAreFoundByCode() {
+    let model = modelWithReports()
+    for text in ["DEW-7K2M", "dew-7k2m", "dew 7k2m", "7K2M", "7k2m"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-7K2M Sync stops after the Mac sleeps"], text)
+    }
+    model.searchText = "dew-99"
+    XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-99 Video stutters on YouTube"], "a report from before codes")
+    for text in ["report DEW-7K2M", "bug 7K2M", "DEW-7K2M report", "reports dew-7k2m"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-7K2M Sync stops after the Mac sleeps"],
+                     "\(text): a code with a report word around it")
+    }
+    for text in ["DEW-DEWX", "dew-dewx", "dew dewx", "report dew-dewx"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-DEWX Downloads stall halfway"], "\(text): only a leading DEW is dropped")
+    }
+    for text in ["DEW-8HOI", "dew-8hol", "8H0L"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-8H01 Pinned pages lose their icons"], "\(text): O reads as 0, I and L as 1")
+    }
+    for text in ["dew", "de", "s", "7K2"] {
+      model.searchText = text
+      XCTAssertTrue(rows(model, "Your reports").isEmpty, "\(text): no list of every report, and a code only whole")
+    }
+  }
+
   // MARK: Answers on the Mac
 
   func testASumIsAnsweredFirstAndCopied() {

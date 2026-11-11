@@ -31,6 +31,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case setting(key: String, value: String?, verb: String)
   /// Ask Dew's Help about the typed text (how to do something in Dew): Help mode, with the text asked.
   case askHelp
+  /// One of the person's reports, by its code (DEW-7K2M): Your reports, open at it.
+  case report(String)
 
   /// Action text on the highlighted row.
   public var verb: String {
@@ -52,6 +54,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .copyAnswer: return "Copy"
     case .setting(_, _, let verb): return verb
     case .askHelp: return "Ask"
+    case .report: return "Open"
     }
   }
 
@@ -75,6 +78,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .copyAnswer: return "copyAnswer"
     case .setting: return "setting"
     case .askHelp: return "askHelp"
+    case .report: return "report"
     }
   }
 }
@@ -153,7 +157,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
-    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp: return []
+    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp, .report: return []
     case .command, .reword, .askDew: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }
