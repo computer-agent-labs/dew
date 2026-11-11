@@ -10,7 +10,7 @@
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
 # Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [--sigmaos-offer]
-#                          [--real-profile [--title T]] [-- app args...]
+#                          [--first-launch] [--real-profile [--title T]] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
@@ -19,6 +19,14 @@
 #   --signed-out   start signed out (the mock still runs, so signing in by email works against it)
 #   --reset        start from an empty profile
 #   --foreground   open in front and let the app activate itself, as when the user opens it
+#   --first-launch a brand-new user's first launch, as they see it: an empty profile, signed out, in front, with the
+#                  first-launch intro in real time (`--intro`; a dev copy holds it back otherwise), then the sign-in card
+#                  and setup. Instance `first-launch` unless --name, so the default instance's profile stays. It takes
+#                  the screen while the intro plays (clicks and keys go nowhere, ⌘Q quits): on a person's Mac only
+#                  when they ask to see it. Sign up with any email: the code is in the mock,
+#                  `curl -s "$(scripts/dev-app.sh status --name first-launch | sed -n 's/^backend: *//p' | cut -d' ' -f1)/__mock/magic-link?email=EMAIL"`.
+#                  Setup's "Make Dew my default" changes the Mac's real default browser to this build.
+#                  Add `-- --intro-reduce-motion` for Reduce Motion's fade.
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 #   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
@@ -45,7 +53,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title=""
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title="" first=0
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -60,6 +68,7 @@ while (( $# )); do
     --app) app_override="${2:?--app needs a path}"; shift ;;
     --sigmaos-offer) sigmaos_offer=1 ;;
     --real-profile) real=1 ;;
+    --first-launch) first=1 ;;
     --title) title="${2:?--title needs a value}"; shift ;;
     --title=*) title="${1#*=}" ;;
     --) shift; app_args=("$@"); break ;;
@@ -74,6 +83,9 @@ done
 label() { print -r -- "${1:h:h:h:t}/${1:t}" }
 (( real )) && [[ -z "$name" ]] && name=real-profile
 (( real )) && signed_out=1
+(( real && first )) && { print -u2 "--first-launch and --real-profile don't go together"; exit 2 }
+(( first )) && [[ -z "$name" ]] && name=first-launch
+(( first )) && { signed_out=1 reset=1 foreground=1 }
 INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
 APP="${app_override:-$ROOT/build/DerivedData/Build/Products/$config/Dew.app}"
@@ -204,6 +216,7 @@ typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keyc
   "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads
   "${app_args[@]}")
 (( sigmaos_offer )) && launch_args+=(--sigmaos-offer)
+(( first )) && launch_args+=(--intro)
 if (( real )); then
   # Their pick of Dew's icon (Settings › App icon) stays behind, at every start (a snapshot from before this line has
   # it too): the app puts a pick on the Dock tile at launch, over the dev icon that tells this copy from the installed Dew.
