@@ -136,7 +136,13 @@ enum FolderPeek {
     sidebar.peekEngaged = false
     guard !onRowButton else { return }
     sidebar.hoveredFolderItemID = nil
-    DispatchQueue.main.async { [weak app] in app?.dragController.tabList?.reconcileHover() }
+    DispatchQueue.main.async { [weak app] in
+      guard let app else { return }
+      app.dragController.tabList?.reconcileHover()
+      // The pointer has left that row already (leaving closed the peek, or it is in the peek): coming back peeks. No
+      // hover change clears it otherwise, and the row's next visit showed no peek.
+      if app.sidebar.hoveredFolderItemID != app.sidebar.peekSuppressedID { app.sidebar.peekSuppressedID = nil }
+    }
   }
 
   /// Shows the page: it opens under the folder, which stays closed.

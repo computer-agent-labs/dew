@@ -611,6 +611,12 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: search.midX, y: search.midY), in: w)
       try await ctx.waitUntil("leaving closes it", timeout: 2) { app.sidebar.peekItemID == nil }
       try await ctx.waitUntil("the button's tooltip shows after the peek", timeout: 2) { tooltip()?.rows.first?.title == "Lazy Search" }
+      // Back on the row after that, it peeks again: the pointer had left it.
+      await ctx.sleep(0.2)
+      try await hoverFolder()
+      try await ctx.waitUntil("back on the row after leaving, the peek again", timeout: 3) { app.sidebar.peekItemID == folder.id }
+      try await hoverAway()
+      try await ctx.waitUntil("leaving closes it again", timeout: 2) { app.sidebar.peekItemID == nil }
 
       // 5. An open folder never peeks, and its ✓ has its tooltip.
       folder.isCollapsed = false
