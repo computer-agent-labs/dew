@@ -23,6 +23,7 @@ public struct DewKeyCap: View {
     case " ": return "space"
     case "\t": return "tab"
     case "\r": return "return"
+    case "delete", "\u{7F}": return "delete.left"
     case "function": return "globe"
     case ">": return "chevron.right"
     case "<": return "chevron.left"

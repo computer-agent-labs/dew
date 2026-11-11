@@ -145,7 +145,7 @@ struct HistoryPickBar: View {
       }
       .buttonStyle(.plain)
       .cmdHover { hoveringRemove = $0 }
-      .dewToolTip("Remove the picked pages from history", side: .above)
+      .dewToolTip("Remove the picked pages from history", shortcut: Shortcut(.delete, .command).strings, side: .above)
       .accessibilityIdentifier("lazySearch.historyRemovePicked")
       .e2eFrame("lazySearch.historyRemovePicked")
       Button(action: cancel) {

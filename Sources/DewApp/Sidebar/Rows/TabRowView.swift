@@ -741,10 +741,10 @@ struct MiniWindowButton: View {
       Image(systemName: hovering ? "pip.exit" : "pip").scaleEffect(x: -1)
     }
     .buttonStyle(TabBindingButtonStyle(hovering: $hovering))
-    .dewToolTip([DewToolTip("Close mini-window",
+    .dewToolTip([DewToolTip("Back to the main window",
                             shortcut: tab.displayInSideView ? app.keycaps(.toggleSidePagePopOut) : app.keycaps(.toggleMainPagePopOut))],
                 side: .trailing)
-    .accessibilityLabel("Close mini-window")
+    .accessibilityLabel("Back to the main window")
   }
 }
 

@@ -123,7 +123,7 @@ struct ProfilesPreferencesView: View {
       .padding(.vertical, 1)
       .background(theme.accent.opacity(0.15))
       .clipShape(Capsule())
-      .dewToolTip("New workspaces start in this profile.")
+      .dewToolTip("New workspaces start in this profile")
   }
 
   private func workspaceSummary(_ workspaces: [Workspace], profile: BrowserProfile) -> String {

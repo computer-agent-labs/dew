@@ -166,6 +166,8 @@ struct MigrateBrowserView: View {
         }
         .disabled(busy)
         .frame(width: 50)
+        .dewToolTip([DewToolTip("Import options")])
+        .accessibilityLabel("Import options")
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .smoothCornerRadius(10)

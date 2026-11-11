@@ -167,7 +167,7 @@ struct WorkspaceSwitcherHUD: View {
               }
               .buttonStyle(BouncyButtonStyle.workspace)
               .dewPointerStyle(.link)
-              .dewToolTip(ws.displayTitle, side: .trailing)
+              .dewToolTip(ws.displayTitle, shortcut: index < 9 ? app.keycaps(.goToWorkspace(index)) : [], side: .trailing)
             }
           }
           .padding(8)

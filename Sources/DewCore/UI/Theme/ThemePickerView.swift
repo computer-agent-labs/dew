@@ -232,6 +232,7 @@ private struct CanvasButton: View {
     }
     .buttonStyle(.plain)
     .disabled(!enabled)
+    .dewToolTip([DewToolTip(symbol == "plus" ? "Add a colour" : "Remove a colour")])
     .accessibilityLabel(symbol == "plus" ? "Add a colour" : "Remove a colour")
     .accessibilityIdentifier(id)
     .e2eFrame(id)
@@ -340,6 +341,7 @@ private struct IntensityWave: View {
       value = min(1, max(0, value + (direction == .increment ? 0.1 : -0.1)))
     }
     .accessibilityIdentifier("themePicker.intensity")
+    .dewToolTip([DewToolTip("Intensity")])
   }
 
   /// The line from end to end: its humps stay put (a fixed wavelength over the track) and all of them grow with the

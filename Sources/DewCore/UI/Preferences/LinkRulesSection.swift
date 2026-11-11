@@ -55,7 +55,7 @@ struct LinkRulesSection: View {
       // The example text is ours (a field's own prompt keeps the system colour), dim like a placeholder.
       .frame(height: 24)
       .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-      .dewToolTip("“Is exactly” wins over “contains”, then the longest text.")
+      .dewToolTip("“Is exactly” wins over “contains”, then the longest text")
       .e2eFrame("preferences.linkRules.new.text")
       Image(systemName: "arrow.right").foregroundColor(.secondary)
       LinkRuleWorkspacePicker(selection: Binding(get: { target?.id }, set: { workspaceID = $0 }), choices: choices, paused: nil)

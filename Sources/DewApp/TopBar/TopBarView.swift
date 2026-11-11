@@ -699,7 +699,7 @@ struct TitleBarPill: View {
       case .translator:
         return ("character.bubble.fill", DewToolTip("Translate"), { app.layout.showingTranslatorPopover = true })
       case .copyLink:
-        return ("link", DewToolTip(side ? "Copy side page link" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage)),
+        return ("link", DewToolTip(side ? "Copy link in side" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage)),
                 { copyLink() })
       }
     }()
