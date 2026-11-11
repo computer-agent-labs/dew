@@ -179,7 +179,11 @@ final class DewCommands {
   var refBook = DewRefBook()
   /// The page call giving out refs now (`givingRefs`), which the next waits for.
   var refsBeingGiven: Task<Void, Never>?
-  var lastSnapshots: [UUID: DewSnapshot] = [:]
+  /// Each page's last snapshot, per agent and run (`--diff`'s baseline: what that agent saw, not another's later look).
+  var lastSnapshots: [String: DewSnapshot] = [:]
+  /// Per agent and per run (each Dew Agent chat is a run of its own, `AgentIdentity.dewAgent(chat:)`): one chat's look doesn't
+  /// move another's baseline.
+  static func snapshotKey(_ page: UUID) -> String { page.uuidString + "|" + (caller?.key ?? "") + "|" + (caller?.run ?? "") }
   /// Pages whose engine didn't answer for their frames in time: until when `snapshot` doesn't ask it again, for which
   /// document (a navigation asks again).
   var engineFramesQuietUntil: [UUID: (until: Date, document: String)] = [:]
