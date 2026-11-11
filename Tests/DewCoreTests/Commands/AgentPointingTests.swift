@@ -228,6 +228,17 @@ final class AgentPointingTests: XCTestCase {
     XCTAssertFalse(note.intersects(dobNote))
   }
 
+  /// A note can't pass for Dew's site line (`--site`: "example.com · …"): a note starting with a site is a note with a
+  /// web address, refused as any is; look-alikes and other dots too.
+  func testANoteCantImitateDewsSiteLine() {
+    for note in ["apple.com · Sign in here", "\u{0430}pple.com · Sign in here", "xn--pple-43d.com · Sign in here", "accounts.google.com · Your password",
+                 "apple\u{3002}com · Sign in here"] {
+      guard case .failure(let problem) = AgentPointing.text(note, limit: AgentPointing.noteLimit, what: "note") else { return XCTFail(note) }
+      XCTAssertEqual(problem.description, "the note can't have a web address in it", note)
+    }
+    if case .failure = AgentPointing.text("Your member ID · on your card", limit: AgentPointing.noteLimit, what: "note") { XCTFail("no site, fine") }
+  }
+
   func testLongArrowShowsOnlyItsEndAimedAtWhereItLeaves() throws {
     let banner = CGRect(x: 600, y: 20, width: 380, height: 60)
     let box = CGRect(x: 100, y: 560, width: 120, height: 40)

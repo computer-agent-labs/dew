@@ -56,7 +56,23 @@ struct AgentPointLayer: View {
       }
     }
     .frame(width: size.width, height: size.height, alignment: .topLeading)
+    .onAgentGlass()
   }
+}
+
+/// The appearance every agent part on a page takes: the palette's, as Dew's
+/// other bubbles over a page (`FolderPeek`, `TopBarToolTip`), so the glass's fill (`palette.background`, the page's colour
+/// in Magic) and the text on it agree.
+private struct AgentGlassScheme: ViewModifier {
+  @Environment(Palette.self) private var palette
+
+  func body(content: Content) -> some View {
+    content.environment(\.colorScheme, palette.resolvedColorScheme)
+  }
+}
+
+extension View {
+  func onAgentGlass() -> some View { modifier(AgentGlassScheme()) }
 }
 
 extension EnvironmentValues {
@@ -87,7 +103,8 @@ enum AgentPointDrawing {
     guard !entries.isEmpty, viewSize.width > 0, viewSize.height > 0 else { return nil }
     let layer = AgentPointLayer(tabID: tabID, entries: entries, size: viewSize, clear: [:])
       .environment(palette)
-      .environment(\.colorScheme, scheme)
+      // The palette's appearance, as on screen (`onAgentGlass`), not the screenshot's caller's.
+      .environment(\.colorScheme, palette.resolvedColorScheme)
       .environment(\.agentPointStill, true)
     let renderer = ImageRenderer(content: layer)
     renderer.scale = CGFloat(image.width) / viewSize.width
@@ -312,6 +329,7 @@ private struct AgentPointingTag: View {
     .padding(.horizontal, 10)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     .background { AgentPointGlass(colour: colour) }
+    .onAgentGlass()
   }
 }
 
@@ -348,6 +366,7 @@ private struct AgentPointingNote: View {
     .padding(.vertical, 7)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     .background { AgentPointGlass(colour: colour) }
+    .onAgentGlass()
   }
 }
 
@@ -360,6 +379,7 @@ struct AgentPointGlass: View {
   let colour: Color
   @Environment(Palette.self) private var palette
   @Environment(\.agentPointStill) private var still
+  @Environment(\.colorScheme) private var colorScheme
 
   /// A selected page row's tint (`TabRowView.tabColor`).
   static let tint = 0.25
@@ -368,7 +388,12 @@ struct AgentPointGlass: View {
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     ZStack {
       if LiquidGlass.isAvailable && !still {
-        FrameGlass(fill: palette.background, shape: shape)
+        // The glass alone, then the frame's fill over it, not inside it: regular Liquid Glass
+        // takes its light or dark from what's behind it, so over a light page a dark window's fill inside it came out
+        // light, under text that follows the window (white): unreadable. Over it, the fill keeps the window's appearance
+        // and the text reads on it, over any page; the glass still blurs the page through it.
+        shape.fill(Color.clear).liquidGlass(in: shape)
+        shape.fill(palette.background.opacity(Palette.glassFillOpacity(dark: colorScheme == .dark)))
       } else {
         shape.fill(palette.background)
       }
@@ -484,6 +509,7 @@ private struct AgentPointingEdgeSign: View {
     .padding(.horizontal, 9)
     .frame(height: Self.height)
     .background { AgentPointGlass(colour: colour) }
+    .onAgentGlass()
     .fixedSize()
   }
 }

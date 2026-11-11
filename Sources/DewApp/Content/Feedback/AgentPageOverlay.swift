@@ -290,6 +290,7 @@ struct AgentMarkerLabel: View {
       AgentPointGlass(colour: colour)
         .allowsHitTesting(false)  // only Stop and Resume agent take clicks: the rest lets them through to what's under it
     }
+    .onAgentGlass()
     .accessibilityIdentifier("agent.marker")
     .e2eFrame("agent.marker.\(tab.id.uuidString)")
   }
@@ -377,6 +378,7 @@ struct AgentQuestionBanner: View {
     // The agent's glass, like its tags and notes (the white card with a colour bar looked too much
     // like Chrome's; 2026-11-11: this over the shared white card, keeping its keys, "Skip" and VoiceOver).
     .background { AgentPointGlass(colour: colour) }
+    .onAgentGlass()
     // ↩ is Done and esc Skip, as on Dew's cards, unless the person is typing in the page or a field.
     .background(ContentKeyMonitor(handler: key))
     .onAppear {

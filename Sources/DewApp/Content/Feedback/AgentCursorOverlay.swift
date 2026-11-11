@@ -207,6 +207,7 @@ private struct AgentPointerTag: View {
     .padding(.horizontal, 8)
     .frame(height: 20)
     .background { AgentPointGlass(colour: colour) }
+    .onAgentGlass()
     .padding(.leading, 9)
     .padding(.top, 2)
   }
