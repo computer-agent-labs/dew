@@ -260,8 +260,10 @@ public struct BrowserImporter: Sendable {
     case (.chromium, .history): return exists("History")
     case (.chromium, .bookmarks): return exists("Bookmarks")
     case (.chromium, .cookies): return exists("Cookies") || exists("Network/Cookies")
-    case (.chromium, .passwords): return exists("Login Data") || exists("Login Data For Account")
-    case (.chromium, .extensions): return exists("Extensions")
+    // Every profile has a `Login Data` and an `Extensions` folder (the browser's own extensions): count what's in them,
+    // which reads no secret, so the list doesn't say "passwords" or "extensions" for a profile without any.
+    case (.chromium, .passwords): return ((try? ChromiumImportReader.passwordCount(profile: profile.directory)) ?? 0) > 0
+    case (.chromium, .extensions): return !((try? ChromiumImportReader.extensions(profile: profile.directory)) ?? []).isEmpty
     case (.chromium, .session): return ChromeSessionParser.latestSessionFile(profile: profile.directory) != nil
     case (.firefox, .history), (.firefox, .bookmarks): return exists("places.sqlite")
     case (.firefox, .cookies): return exists("cookies.sqlite")

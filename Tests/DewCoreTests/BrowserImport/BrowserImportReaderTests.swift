@@ -439,6 +439,25 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(operaBookmarks.other.flatMap { $0.flattened() }.last?.folders, ["Mac mini"])
   }
 
+  /// The browser list's quick scan names passwords and extensions only when the profile has some: every Chrome profile
+  /// has a `Login Data` (empty without saved logins) and an `Extensions` folder (Chrome's own extensions).
+  func testQuickScanNamesOnlyPasswordsAndExtensionsThereAre() throws {
+    try fixture.makeChrome()
+    let chrome = "Library/Application Support/Google/Chrome/Default"
+    XCTAssertEqual(importer().scan(browser: .chrome, counting: false).counts[.passwords], 1)
+    XCTAssertEqual(importer().scan(browser: .chrome, counting: false).counts[.extensions], 1)
+    for file in ["Login Data", "Login Data For Account"] {
+      let queue = try DatabaseQueue(path: fixture.url("\(chrome)/\(file)").path)
+      try queue.write { try $0.execute(sql: "DELETE FROM logins") }
+      try queue.close()
+    }
+    try FileManager.default.removeItem(at: fixture.url("\(chrome)/Extensions/\(BrowserImportFixtureHome.extensionID)"))
+    let scan = importer().scan(browser: .chrome, counting: false)
+    XCTAssertNil(scan.counts[.passwords])
+    XCTAssertNil(scan.counts[.extensions], "Chrome's own extensions don't count")
+    XCTAssertFalse(scan.summary.contains("passwords"), scan.summary)
+  }
+
   /// Opera's own extensions (and Edge Add-ons') update from their own stores: they aren't offered from the Web Store.
   func testExtensionsFromAnotherStoreAreNotOffered() throws {
     let profile = "Library/Application Support/com.operasoftware.Opera/Default"
