@@ -1,3 +1,4 @@
+import DewCore
 import Foundation
 
 /// What a permission's "Quit & Reopen" left to go on with: after the relaunch Dew says the permission is on and where to
@@ -10,7 +11,8 @@ struct PermissionResume: Codable, Equatable {
   var site: String?
   var date = Date()
 
-  private static let key = "permissionGuide.resume"
+  /// The Mac's, never the account's: the move into account folders keeps it (`MachineSettings.isMachineKey`).
+  private static let key = MachineSettings.permissionResumeKey
 
   func save(in defaults: UserDefaults = .standard) {
     if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }

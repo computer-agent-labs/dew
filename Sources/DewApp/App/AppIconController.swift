@@ -41,7 +41,8 @@ final class AppIconController {
     func image(dark: Bool) -> NSImage? { NSImage(named: "appicon-\(rawValue)-\(dark ? "dark" : "light")") }
   }
 
-  static let defaultsKey = "appIcon"
+  /// In the Mac's settings (`MachineSettings.isMachineKey`).
+  static let defaultsKey = MachineSettings.appIconKey
   /// Scenarios: the Mac's mode, whatever it is.
   static var macIsDarkOverride: Bool?
   static var macIsDark: Bool { macIsDarkOverride ?? (UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark") }

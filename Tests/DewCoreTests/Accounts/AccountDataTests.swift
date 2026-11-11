@@ -480,7 +480,8 @@ final class AccountDataTests: XCTestCase {
     let mac = try XCTUnwrap(UserDefaults(suiteName: path))
     let values: [String: Any] = ["mainWindowFrame": "{{0, 0}, {800, 600}}", "highRefreshRate": true, "downloadsFolder": "/tmp/dl",
                                  "dewAgentModel": "default", "deviceID": "dev", "dewAccount.profile": Data("p".utf8),
-                                 "firstLaunchIntroPlayed": true, "SULastCheckTime": 1.0, "crashReports.lastRun": Data("r".utf8)]
+                                 "firstLaunchIntroPlayed": true, "SULastCheckTime": 1.0, "crashReports.lastRun": Data("r".utf8),
+                                 "crashNote.pending": Data("n".utf8), "permissionGuide.resume": Data("g".utf8), "appIcon": "luna"]
     for (key, value) in values { mac.set(value, forKey: key) }
     mac.synchronize()
     var registry = try folders.prepare(machineSettings: UserDefaults.standard.persistentDomain(forName: path)) { copied, file in
@@ -494,10 +495,33 @@ final class AccountDataTests: XCTestCase {
       XCTAssertNil(mac.object(forKey: key), key)
     }
     // The Mac's own stay.
-    for key in ["deviceID", "dewAccount.profile", "firstLaunchIntroPlayed", "SULastCheckTime", "crashReports.lastRun"] {
+    for key in ["deviceID", "dewAccount.profile", "firstLaunchIntroPlayed", "SULastCheckTime", "crashReports.lastRun",
+                "crashNote.pending", "permissionGuide.resume", "appIcon"] {
       XCTAssertNotNil(mac.object(forKey: key), key)
     }
     XCTAssertEqual(Preferences(defaults: account).prefer60FPS, false, "120 FPS is read from the account's settings")
+  }
+
+  /// Every key the app reads from the Mac's settings (`machineDefaults`, `AppDelegate.profileDefaults`) is the Mac's:
+  /// one that isn't is copied into the account's folder at the move and deleted from where it's read. A new key read
+  /// from the Mac's settings goes here and in `MachineSettings.isMachineKey`.
+  func testEveryKeyReadFromTheMacsSettingsIsTheMacs() {
+    let read = [
+      // The sign-in (`DewAccount`, `AccountDataWiring.storedSession`) and the server's name for this Mac (`BackendWiring`).
+      DewAccount.profileDefaultsKey, DewAccount.newAccountsDefaultsKey, "deviceID",
+      // The first-launch intro and What's new.
+      FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey,
+      // Crash records and the crash note under the pages.
+      CrashReports.lastRunKey, CrashReports.previousRunSummaryKey, CrashNote.pendingKey, CrashNote.actedOnKey,
+      // The permission guide's relaunch note, and a browser import waiting on one (`ImportSystem`).
+      MachineSettings.permissionResumeKey, "browserImport.pending", "browserImport.browserDataAllowed",
+      // Settings › App icon.
+      MachineSettings.appIconKey,
+    ]
+    for key in read { XCTAssertTrue(MachineSettings.isMachineKey(key), key) }
+    for key in ["mainWindowFrame", "highRefreshRate", "dewAgentModel", SigmaOSOffer.shownDefaultsKey] {
+      XCTAssertFalse(MachineSettings.isMachineKey(key), "\(key) is the account's")
+    }
   }
 
   // MARK: Website data (one Chromium root, each account's profiles named after its folder)

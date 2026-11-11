@@ -606,11 +606,17 @@ extension AccountDataFolders.Folder {
 /// The Mac's own settings, whoever is signed in: what stays in the Mac's domain once the data from before accounts took
 /// the rest.
 public enum MachineSettings {
-  /// The sign-in, the device id, the first-launch intro, what's new, crash records, a pending browser import, and the
-  /// system's and Sparkle's.
+  /// The permission guide's "Quit & Reopen" note for the launch after (`PermissionResume`).
+  public static let permissionResumeKey = "permissionGuide.resume"
+  /// The Dock icon picked in Settings › App icon (`AppIconController`): the Mac's, whoever is signed in.
+  public static let appIconKey = "appIcon"
+
+  /// The sign-in, the device id, the first-launch intro, what's new, crash records and the crash note, a pending browser
+  /// import, the permission guide's relaunch note, the app icon, and the system's and Sparkle's. Every key read from the
+  /// Mac's settings is one of these, or the move deletes it from where it's read (`AccountDataTests`).
   public static func isMachineKey(_ key: String) -> Bool {
-    let exact: Set<String> = ["deviceID", FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey]
-    let prefixes = ["dewAccount.", "crashReports.", "browserImport.", "SU", "NS", "Apple", "com.apple."]
+    let exact: Set<String> = ["deviceID", FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey]
+    let prefixes = ["dewAccount.", "crashReports.", "crashNote.", "browserImport.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }
 
