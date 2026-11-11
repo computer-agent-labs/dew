@@ -76,7 +76,7 @@ final class LayerSymbolNSView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     probe.wantsLayer = true
-    probe.isHidden = true
+    probe.frame = .zero
     addSubview(probe)
   }
 
@@ -146,8 +146,18 @@ final class LayerSymbolNSView: NSView {
     }
   }
 
-  /// The animation AppKit makes for `animation` (an alpha change of `probe`), or nil if it makes none.
+  /// The Core Animation curve of `animation`: the shell's springs exactly (stiffness and damping of `fastSnap` and
+  /// `slowSmooth`, mass 1, as `PeekSpring` makes Peek's), else the animation AppKit makes for it (an alpha change of
+  /// `probe`), or nil (the change snaps). A hidden probe made none: the probe is a zero-size view, shown.
   private func caAnimation(for animation: Animation) -> CABasicAnimation? {
+    for (token, response) in [(Animation.fastSnap, 0.12), (Animation.slowSmooth, 0.4)] where animation == token {
+      let spring = CASpringAnimation()
+      spring.mass = 1
+      spring.stiffness = pow(2 * .pi / response, 2)
+      spring.damping = 4 * .pi / response
+      spring.duration = spring.settlingDuration
+      return spring
+    }
     guard window != nil, let probeLayer = probe.layer else { return nil }
     probe.alphaValue = 0
     NSAnimationContext.animate(animation) { probe.animator().alphaValue = 1 }
@@ -167,7 +177,9 @@ final class LayerSymbolNSView: NSView {
     animation.fromValue = current
     animation.toValue = value
     animation.isRemovedOnCompletion = true
-    animation.fillMode = .removed
+    // Its start shows until it begins: removed, a first frame drawn before its begin time showed the model value, the
+    // new symbol at full.
+    animation.fillMode = .backwards
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     if let completion { CATransaction.setCompletionBlock { MainActor.assumeIsolated { completion() } } }

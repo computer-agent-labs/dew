@@ -35,10 +35,17 @@ struct TopBarView: View {
 
   /// The floating sidebar's panel was on screen before this update (read while laying out the one that docks it).
   @State private var panelWasShown = false
+  /// How the left segment comes and goes (`TopBarLeftSegmentMotion`), kept in a box written while the body runs: a
+  /// state write in the toggle's turn re-ran the bar without animation, which finished the segment's arrival at once
+  /// and turned its leaving into the new state's way.
+  @State private var segmentWays = TopBarLeftSegmentMotion.Box()
 
   var body: some View {
     let mainTint = PaneToolbarTint.main(app, palette: palette)
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
+    // The way it arrives: this update's, from the update that brings it until it goes. The way it leaves: the last
+    // update's that showed it (a removed view keeps getting its parents' environment while it leaves).
+    let ways = segmentWays.update(now: leftSegmentWay(docked: sidebarVisible), shown: geometry.showsTopBarLeftSegment)
     let rowTop = Self.rowTop(geometry)
     // Behind a Peek the page's row hides: its card shrinks and blurs under the Peek, which has its own buttons. The
     // sidebar's stay. At once, not faded: each frame of a fade had AppKit work out the window's drag regions again,
@@ -56,7 +63,11 @@ struct TopBarView: View {
           .allowsHitTesting(!covered)
           .accessibilityHidden(covered)
           .nativeZoomButtonActive(!covered)
-          .transition(leftSegmentTransition(docked: sidebarVisible))
+          .transition(.asymmetric(insertion: .modifier(active: TopBarLeftSegmentMotion.Arrival(progress: 0),
+                                                       identity: TopBarLeftSegmentMotion.Arrival(progress: 1)),
+                                  removal: .modifier(active: TopBarLeftSegmentMotion.Departure(progress: 0),
+                                                     identity: TopBarLeftSegmentMotion.Departure(progress: 1))))
+
       }
       if geometry.showsTopBarMainSegment {
         let sideWidth = sideRowWidth
@@ -75,7 +86,7 @@ struct TopBarView: View {
           .clipped()
           .opacity(peek ? 0 : 1)
           .allowsHitTesting(!peek)
-          .transition(.opacity)
+          .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
         // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
         // title pill, or an extension's side panel's icon and name (nothing before them over another side view: downloads…).
         HStack(spacing: Self.buttonsSpacing) {
@@ -107,10 +118,15 @@ struct TopBarView: View {
         .background(chrome)
         .opacity(peek ? 0 : 1)
         .allowsHitTesting(!peek)
-        .transition(.opacity)
+        .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    // How the left segment comes and goes, decided when it does: a transition is kept from when the view came, and
+    // set on the segment itself it wouldn't reach it. One key each way: the arrival's modifier never sees the leaving
+    // way change (an environment change in an unanimated update finished the arrival).
+    .environment(\.topBarLeftSegmentArriving, ways.arriving)
+    .environment(\.topBarLeftSegmentLeaving, ways.leaving)
     // The fig light's system zoom button: laid from here, the strip, which stays while the left segment comes and goes.
     .nativeZoomButtonHost()
     // The page's row follows the left segment's buttons when full screen takes the stoplights away or brings them back.
@@ -119,15 +135,19 @@ struct TopBarView: View {
     .onChange(of: geometry.sidebarPanelShown) { _, shown in panelWasShown = shown }
   }
 
-  /// Heading a sidebar shown without the top bar, the left segment slides in and out with the sidebar; otherwise it fades
-  /// with the bar. Shown only now over the column the floating panel docks into (the top bar hidden, or coming back as
-  /// focus mode ends), it takes over from the panel's header, which fades out on its way to the docked stoplights
+  /// How the left segment comes and goes now (`TopBarLeftSegmentMotion`): heading a docked sidebar, with the sidebar's own
+  /// slide (the stoplights stay over the column, and the card's edge never passes under them); on the main card's band,
+  /// wiped by the page's top edge as the bar's other rows are; heading a sidebar shown without the top bar, sliding out to
+  /// the left. Shown only now over the column the floating panel docks into (the top bar hidden, or coming back as focus
+  /// mode ends), it takes over from the panel's header, which fades out on its way to the docked stoplights
   /// (`SidebarContainer`): it fades in on the same way.
-  private func leftSegmentTransition(docked: Bool) -> AnyTransition {
-    let fadeOrSlide: AnyTransition = geometry.showsTopBarMainSegment ? .opacity : .move(edge: .leading)
-    guard docked, panelWasShown else { return fadeOrSlide }
-    let shift = app.isFullScreen ? 0 : TopBarLeftSegment.cardStoplightsInset - TopBarLeftSegment.stoplightsInset
-    return .asymmetric(insertion: .opacity.combined(with: .offset(x: shift)), removal: fadeOrSlide)
+  private func leftSegmentWay(docked: Bool) -> TopBarLeftSegmentMotion.Way {
+    if docked, panelWasShown {
+      return .handoff(shift: app.isFullScreen ? 0 : TopBarLeftSegment.cardStoplightsInset - TopBarLeftSegment.stoplightsInset,
+                      slide: -(geometry.dockedSidebarColumn.maxX + FloatingSidebarShadow.reach))
+    }
+    if docked { return .slide(-(geometry.dockedSidebarColumn.maxX + FloatingSidebarShadow.reach)) }
+    return geometry.showsTopBarMainSegment ? .wipe(TopBarWipe.range(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge)) : .moveLeading
   }
 
   /// The row's top in the strip: centred on the band below the top margin (13 pt; 9 edge to edge).
@@ -294,7 +314,7 @@ struct TopBarRightButtons: View {
       HStack(spacing: 0) {
         Button {
           // Animated like the command's (`setFocusMode`): with the sidebar already hidden nothing else animates it.
-          let toast = withAppAnimation(.slowSmooth) { app.focus.toggleFocusMode() }
+          let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
           // The toast on the next turn, out of the slide's first frame (`AppState.showToastSoon`).
           DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
         } label: {
@@ -542,7 +562,11 @@ struct TitleBarPill: View {
         // As wide as the left side's controls, so the title stays clear of them (centred while there is room).
         Spacer(minLength: leftControlsWidth)
         HStack(spacing: 5) {
-          if showsWorkspace, miniWindow || app.layout.leftPanelFloatingEnabled, let ws = tab.workspace {
+          // With the sidebar hidden by choice, the workspace leads the title. Not because focus mode floated a docked
+          // sidebar (`focusModeCache`): the title stays as it was before focus mode, with no name sliding in as the bar
+          // goes or comes back (2026-11-11).
+          if showsWorkspace, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true),
+             let ws = tab.workspace {
             Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
               HStack(spacing: 4) {
                 // Glyphs in a 20 pt box, images 16 pt with r4.
@@ -884,5 +908,165 @@ struct DownloadsGlyph: View {
     .buttonStyle(TopBarButtonStyle())
     .dewToolTip([DewToolTip(showingDownloads ? "Hide downloads" : "Show downloads")])
     .accessibilityIdentifier("topbar.downloads")
+  }
+}
+
+/// The top bar's rows leave and arrive by a wipe, not a fade: clipped from the top down to the page's top edge, which
+/// moves with the card's band (`PaneCard`), so a control is never drawn over the page, and the edge passes over the row
+/// as the page grows into the bar or gives it back (the page ran over the fading icons).
+nonisolated struct TopBarWipe: ViewModifier, Animatable {
+  /// Shown from the top down to this (points).
+  var visible: CGFloat
+  /// Where the wipe ends: shown whole from here on (no clip at rest).
+  var full: CGFloat
+
+  var animatableData: CGFloat {
+    get { visible }
+    set { visible = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    // Only the clip moves: the row's layout is never touched (a frame `full` tall laid it out a point taller than the
+    // bar, which sat it half a point higher at rest), and nothing in it is laid out again on a frame of the wipe.
+    content.clipShape(TopBarLeftSegmentCut(below: visible >= full ? .infinity : max(0, visible)))
+  }
+
+  /// Gone: where the band's edge rests without the bar, the card's margin and its 1 pt outline (in a window 9 pt; in full
+  /// screen 0, focus mode taking the card edge to edge, outline and all); there: the whole bar. The cut and the band's edge move on one
+  /// spring between the same ends, so they're one line on every frame (1 pt in a window ran 8 (1 − p) pt above the edge,
+  /// a strip of empty band under half-cut controls).
+  /// `edgeToEdge`: full-screen focus mode now (a revealed bar there ends at the bar's height, the card having no outline).
+  @MainActor static func range(fullScreen: Bool, edgeToEdge: Bool = false) -> ClosedRange<CGFloat> {
+    (fullScreen ? 0 : ShellGeometry.margin + 1)...(Metrics.topBarHeight + (edgeToEdge ? 0 : 1))
+  }
+
+  @MainActor static func transition(fullScreen: Bool, edgeToEdge: Bool = false) -> AnyTransition {
+    let range = range(fullScreen: fullScreen, edgeToEdge: edgeToEdge)
+    return .modifier(active: TopBarWipe(visible: range.lowerBound, full: range.upperBound),
+                     identity: TopBarWipe(visible: range.upperBound, full: range.upperBound))
+  }
+}
+
+/// The top bar's left segment coming (`Arrival`) or going (`Departure`), `progress` 0 → 1 to its place, in the way the
+/// environment says (`TopBarView.leftSegmentWay`).
+nonisolated enum TopBarLeftSegmentMotion {
+  enum Way: Equatable, Sendable {
+    /// With a docked sidebar's slide, this far.
+    case slide(CGFloat)
+    /// Wiped like the bar's rows.
+    case wipe(ClosedRange<CGFloat>)
+    /// Out past the leading edge.
+    case moveLeading
+    /// Taking over from the floating panel's header: fades in from `shift`; leaves with the docked sidebar's slide.
+    case handoff(shift: CGFloat, slide: CGFloat)
+  }
+
+  /// The ways kept between the bar's updates, written while its body runs (no state write, no second update).
+  @MainActor final class Box {
+    /// The way it came, from the update that brought it; nil while it's gone.
+    var arrived: Way?
+    /// The way it would leave: the last update's that showed it.
+    var leaving: Way = .moveLeading
+
+    /// Records this update (`now`: its way; `shown`: the segment is in it) and gives the ways to lay out with.
+    func update(now: Way, shown: Bool) -> (arriving: Way, leaving: Way) {
+      if shown {
+        if arrived == nil { arrived = now }
+        leaving = now
+      } else {
+        arrived = nil
+      }
+      return (arrived ?? now, leaving)
+    }
+  }
+
+  nonisolated struct Arrival: ViewModifier, Animatable {
+    var progress: CGFloat
+    @Environment(\.topBarLeftSegmentArriving) private var way
+
+    var animatableData: CGFloat {
+      get { progress }
+      set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View { TopBarLeftSegmentMotion.apply(content, way: way, progress: progress, arriving: true) }
+  }
+
+  nonisolated struct Departure: ViewModifier, Animatable {
+    var progress: CGFloat
+    @Environment(\.topBarLeftSegmentLeaving) private var way
+
+    var animatableData: CGFloat {
+      get { progress }
+      set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View { TopBarLeftSegmentMotion.apply(content, way: way, progress: progress, arriving: false) }
+  }
+
+  /// One chain for every way, only its values differ: a `switch` over the ways made each a branch of its own, and a
+  /// way changing while the segment shows (the sidebar docking or leaving) rebuilt the whole segment.
+  nonisolated static func apply<V: View>(_ content: V, way: Way, progress: CGFloat, arriving: Bool) -> some View {
+    let away = 1 - progress
+    var shift: CGFloat = 0, widths: CGFloat = 0, alpha: CGFloat = 1, below = CGFloat.infinity
+    switch way {
+    case .slide(let distance):
+      shift = away * distance
+    case .wipe(let range):
+      below = range.lowerBound + progress * (range.upperBound - range.lowerBound)
+    case .moveLeading:
+      widths = away
+    case .handoff(let from, let slide):
+      if arriving {
+        alpha = progress
+        shift = away * from
+      } else {
+        shift = away * slide
+      }
+    }
+    return content
+      .clipShape(TopBarLeftSegmentCut(below: below))
+      .opacity(alpha)
+      .offset(x: shift)
+      .visualEffect { [widths] effect, proxy in effect.offset(x: -widths * proxy.size.width) }
+  }
+}
+
+/// Everything above `below` points from the top (nothing cut when infinite), reaching well past the other edges: the
+/// segment's wipe, without laying it out again.
+/// Not animatable itself (it follows the segment's progress): interpolated between a cut and none (infinite), it
+/// would pass through values that aren't numbers.
+nonisolated struct TopBarLeftSegmentCut: Shape {
+  var below: CGFloat
+
+  var animatableData: EmptyAnimatableData {
+    get { EmptyAnimatableData() }
+    set {}
+  }
+
+  func path(in rect: CGRect) -> Path {
+    let reach: CGFloat = 4000
+    let height = below.isFinite ? max(0, below) : rect.height + reach
+    return Path(CGRect(x: rect.minX - reach, y: rect.minY - reach, width: rect.width + 2 * reach, height: reach + height))
+  }
+}
+
+private struct TopBarLeftSegmentArrivingKey: EnvironmentKey {
+  static let defaultValue = TopBarLeftSegmentMotion.Way.moveLeading
+}
+
+private struct TopBarLeftSegmentLeavingKey: EnvironmentKey {
+  static let defaultValue = TopBarLeftSegmentMotion.Way.moveLeading
+}
+
+extension EnvironmentValues {
+  var topBarLeftSegmentArriving: TopBarLeftSegmentMotion.Way {
+    get { self[TopBarLeftSegmentArrivingKey.self] }
+    set { self[TopBarLeftSegmentArrivingKey.self] = newValue }
+  }
+
+  var topBarLeftSegmentLeaving: TopBarLeftSegmentMotion.Way {
+    get { self[TopBarLeftSegmentLeavingKey.self] }
+    set { self[TopBarLeftSegmentLeavingKey.self] = newValue }
   }
 }

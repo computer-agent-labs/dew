@@ -400,13 +400,14 @@ extension AppState: CommandContext {
     case .extensions: type = .extensions
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
+    default: return
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
   }
 
   func setFocusMode(_ on: Bool) {
-    withAppAnimation(.slowSmooth) { _ = focus.setFocusMode(on) }
+    withFocusModeToggle { _ = focus.setFocusMode(on) }
   }
 
   func setTopBarShowing(_ showing: Bool) { withAppAnimation(.fastSnap) { layout.showTopBar = showing } }

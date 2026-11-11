@@ -54,20 +54,22 @@ struct PaneCard: View {
                     AgentPresence.shared.marks[$0.id] == nil && AgentPresence.shared.questions[$0.id]?.isNotice != true
                       ? nil : AgentEdgeLabel.room(for: $0.id, card: card, band: band)
                   } != nil)
-      if band > 0 {
-        // The band: the page's top colour, so the bar and the page are one piece, with a faint divider along its bottom.
-        // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window
-        // drags go to the top bar laid over it.
-        let tint = PaneToolbarTint(tab: tab, palette: palette)
-        // A gradient runs from the page's left edge to its right, 1 pt inside the band's.
-        let width = max(1, clip.width)
-        ToolbarBandFill(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width,
-                        divider: !tint.overBackdrop, cutBack: peekInset, cornerRadius: contentRadius, paneSize: clip.size)
-          .id(tab?.id)  // another page in the pane: its look at once, like its controls (fades are within a page)
-          .frame(width: max(0, clip.width), height: band)
-          .allowsHitTesting(false)
-          .transition(.opacity)
-      }
+      // The band: the page's top colour, so the bar and the page are one piece, with a faint divider along its bottom.
+      // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window
+      // drags go to the top bar laid over it.
+      // Always part of the card, `band` tall (0 without a bar): entering or leaving focus mode it closes or opens with the
+      // page's top edge, which moves with it (`PageTopProbe`), its divider riding that edge, as wide as the card on every
+      // frame. It used to be put in or taken out with a fade: gone at once entering (the page jumped up into a hole),
+      // and leaving laid out at its end width while the card still moved, its divider and corner dragging after it
+      // (2026-11-10; shell-perf).
+      let tint = PaneToolbarTint(tab: tab, palette: palette)
+      // A gradient runs from the page's left edge to its right, 1 pt inside the band's.
+      let width = max(1, clip.width)
+      ToolbarBandFill(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width,
+                      divider: !tint.overBackdrop, cutBack: peekInset, cornerRadius: contentRadius, paneSize: clip.size,
+                      pageID: tab?.id)
+        .modifier(PixelHeight(height: band, width: max(0, clip.width)))
+        .allowsHitTesting(false)
       PeekCardEdges(role: .outline, color: typing ? palette.accent : Color.primary.opacity(0.05), lineWidth: typing ? 2 : 1,
                     glow: typing ? palette.accent.opacity(0.12) : .clear, cornerRadius: cornerRadius, inset: peekInset)
         .frame(width: max(0, clip.width), height: max(0, clip.height))
@@ -150,7 +152,12 @@ struct PeekCutBack: Shape {
       if inset == 0, !keepsMask { layer.mask = nil }
       return
     }
-    let spring = PeekSpring.animation("bounds", from: NSValue(rect: CGRect(origin: .zero, size: from)), to: NSValue(rect: mask.bounds))
+    // Additive: the spring carries only the difference from where it was, so the area can change under it (the card
+    // resizing while a Peek opens) without ending it (`place`).
+    let to = mask.bounds.size
+    let spring = PeekSpring.animation("bounds.size", from: NSValue(size: CGSize(width: from.width - to.width, height: from.height - to.height)),
+                                      to: NSValue(size: .zero))
+    spring.isAdditive = true
     mask.add(spring, forKey: Self.key)
     guard inset == 0, !keepsMask else { return }
     let generation = self.generation
@@ -161,13 +168,13 @@ struct PeekCutBack: Shape {
     }
   }
 
-  /// After the layer's bounds (or its area) change: the mask on the new area at once, a spring under way ended there.
+  /// After the layer's bounds (or its area) change: the mask on the new area at once; a Peek spring under way goes on
+  /// from there (it is additive), so a band following its card on every frame doesn't end it.
   func place(on layer: CALayer) {
     guard let mask = layer.mask else { return }
     let full = area(layer.bounds)
     guard full != placedArea else { return }
     placedArea = full
-    mask.removeAnimation(forKey: Self.key)
     Self.withoutActions { mask.frame = full.insetBy(dx: inset, dy: inset) }
   }
 
@@ -387,11 +394,12 @@ struct SidePaneCard: View {
       // The Lazy Search glass from macOS 26 (2026-10-29); the views on it draw no background of their own there.
       .background { if LiquidGlass.isAvailable { PanelGlass(cornerRadius: cornerRadius) } else { palette.background } }
       .overlay(alignment: .top) {
-        // In line with a page card's divider: its band starts inside the card's outline.
-        if band > 0 {
-          ToolbarBandDivider(colorScheme: nil)
-            .frame(height: band + (cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0), alignment: .bottom)
-        }
+        // In line with a page card's divider: its band starts inside the card's outline. Always there, at the band's
+        // edge as it opens or closes (no fade), cut off with it.
+        ToolbarBandDivider(colorScheme: nil)
+          .frame(maxHeight: .infinity, alignment: .bottom)
+          .modifier(PixelHeight(height: band > 0.5 ? band + (cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0) : 0, width: nil))
+          .clipped()
       }
       .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style))
       .offset(x: card.minX, y: card.minY)
@@ -518,6 +526,10 @@ struct ToolbarBandFill: NSViewRepresentable {
   var cutBack: CGFloat = 0
   var cornerRadius: CGFloat = 0
   var paneSize: CGSize = .zero
+  /// The page it's the band of: another page's look comes at once (fades are within a page). Passed in, not an `.id`:
+  /// a new view had no earlier frame, and with a page attached mid-motion it stood at its end while the card slid
+  ///.
+  var pageID: UUID?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   func makeNSView(context: Context) -> ToolbarBandFillView { ToolbarBandFillView() }
@@ -527,7 +539,9 @@ struct ToolbarBandFill: NSViewRepresentable {
   }
 
   func updateNSView(_ view: ToolbarBandFillView, context: Context) {
-    view.show(ToolbarBandFillView.Look(tint: tint, start: start, end: end), fade: !reduceMotion)
+    let samePage = view.pageID == pageID
+    view.pageID = pageID
+    view.show(ToolbarBandFillView.Look(tint: tint, start: start, end: end), fade: !reduceMotion && samePage)
     view.showDivider(divider ? ToolbarBandDivider.color(tint.colorScheme, in: context.environment) : nil,
                      scale: context.environment.displayScale)
     view.cutBack(by: cutBack, cornerRadius: cornerRadius, pane: paneSize)
@@ -543,6 +557,8 @@ final class ToolbarBandFillView: NSView {
 
   static let fadeDuration: CFTimeInterval = 0.2
   private var look: Look?
+  /// `ToolbarBandFill.pageID` as of the last update.
+  var pageID: UUID?
   /// The visible look's layer (on top of the fills); layers under it are earlier looks still fading out from under it.
   private var top: CAGradientLayer?
   /// Over the fills, along the bottom: never stretched to the band or removed with an old look.
@@ -597,7 +613,9 @@ final class ToolbarBandFillView: NSView {
   /// side, so its top corners and sides are the card's (`PeekCutBack`) and its bottom is past the band's.
   func cutBack(by inset: CGFloat, cornerRadius: CGFloat, pane: CGSize) {
     guard let layer else { return }
-    cutBackMask.set(inset, cornerRadius: cornerRadius, on: layer, area: { _ in CGRect(origin: .zero, size: pane) })
+    // As wide as the band is now (it follows its card on every frame), as tall as the pane: the corners are the card's.
+    cutBackMask.set(inset, cornerRadius: cornerRadius, on: layer,
+                    area: { bounds in CGRect(x: 0, y: 0, width: bounds.width, height: pane.height) })
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -607,6 +625,15 @@ final class ToolbarBandFillView: NSView {
   }
 
   func show(_ new: Look, fade: Bool) {
+    if new == look, !fade, let top {
+      // Another page with the same look as a fade still running: its look at once, not the last page's fade.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      top.removeAnimation(forKey: "fadeIn")
+      CATransaction.commit()
+      removeLayers(under: top)
+      return
+    }
     guard new != look, let host = layer else { return }
     let previous = look
     look = new
@@ -731,6 +758,8 @@ struct PaneContent: View {
   var agentLabelOnEdge = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// The page's container, for `PageTopProbe` to move the page with the animated top inset.
+  @State private var pageTop = PageTopLink()
 
   var body: some View {
     page
@@ -759,7 +788,12 @@ struct PaneContent: View {
       } else {
         ZStack(alignment: .top) {
           BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius, containerSize: containerSize,
-                          cutBack: peekInset, browserGeneration: tab.liveState.browserGeneration)
+                          cutBack: peekInset, browserGeneration: tab.liveState.browserGeneration, pageTop: pageTop)
+          // The page's top inset as SwiftUI animates it: the page moves with the band's edge on every frame.
+          PageTopProbe(link: pageTop)
+            .frame(width: 1, height: max(0, contentFrame.minY))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
           // What's drawn over the page: cut back behind a Peek with it (the page's own view is, by its mask).
           pageOverlays(tab).peekCutBack(peekInset, cornerRadius: cornerRadius)
         }
@@ -858,6 +892,8 @@ struct BrowserHostView: NSViewRepresentable {
   /// `TabLiveState.browserGeneration`: a new browser for the tab (crash reload, workspace profile change) updates the
   /// host even when nothing else about the page changed.
   var browserGeneration = 0
+  /// Where `PageTopProbe` finds this container (nil: the page's top is set, not animated).
+  var pageTop: PageTopLink?
 
   final class Coordinator {
     var updateGeneration = 0
@@ -870,6 +906,8 @@ struct BrowserHostView: NSViewRepresentable {
   }
 
   func updateNSView(_ view: BrowserContainerView, context: Context) {
+    pageTop?.container = view
+    view.topLink = pageTop
     updateBrowser(in: view, coordinator: context.coordinator, animated: context.transaction.animation != nil)
   }
 
@@ -966,7 +1004,12 @@ final class BrowserContainerView: NSView {
   ///   - animated: SwiftUI animates the container to that size (the page is held meanwhile); else the page just fits.
   func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false) {
     for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
-    guard let browserView else { return }
+    guard let browserView else {
+      liveTop = nil
+      attachedMidMotion = false
+      return
+    }
+    let wasHere = browserView.superview === self
     if browserView.superview !== self {
       browserView.removeFromSuperview()
       addSubview(browserView)
@@ -977,6 +1020,27 @@ final class BrowserContainerView: NSView {
     }
     browserView.autoresizingMask = []
     let container = containerSize ?? CGSize(width: frame.maxX, height: frame.maxY)
+    // An animated new top: the page stays where it is until the probe's first frame moves it (it was framed at the end
+    // top here, a turn before the probe's frames began: a 40 pt jump on the first frames of focus mode and split screen).
+    // A page attached now starts where the probe stands, not at a frame it brought from another host.
+    if let link = topLink, liveTop == nil {
+      if wasHere, animated, abs(frame.minY - browserView.frame.minY) > 0.5 {
+        liveTop = browserView.frame.minY
+      } else if !wasHere, let top = link.top, abs(frame.minY - top) > 0.5 {
+        liveTop = top
+      }
+    }
+    // A direct change once the top has arrived (a window resize, a divider step), or one that sets another top itself
+    // (the motion replaced by a layout without animation): the motion is over, the page fits now rather than at the
+    // settle pass. A re-show without animation to the same moving top keeps it.
+    if !animated, wasHere, let top = liveTop, top == frame.minY || abs(frame.minY - pageInsets.top) > 0.5 {
+      liveTop = nil
+      attachedMidMotion = false
+      heldSize = nil
+    }
+    // A page attached while the top moves, seeded here or by the page before it, reaches down to the bottom (`reach`);
+    // set afresh for each page.
+    if !wasHere { attachedMidMotion = topLink != nil && liveTop != nil }
     pageInsets = NSEdgeInsets(top: frame.minY, left: frame.minX, bottom: container.height - frame.maxY, right: container.width - frame.maxX)
     // A re-show with the same target mid-animation (the browser created a turn later, an observation re-run) isn't the
     // end of the animation: it keeps the hold.
@@ -1012,6 +1076,12 @@ final class BrowserContainerView: NSView {
 
   /// Frames the page from the container's current bounds (flipped: y from the top).
   private func placePage(settled: Bool = false) {
+    // Settled: the probe stood still for the timer's while (or never moved), so the top is where the layout says;
+    // cleared first, so this pass ends the hold (it armed one more timer), with no page here too.
+    if settled {
+      liveTop = nil
+      attachedMidMotion = false
+    }
     guard let page = subviews.first else { return }
     // A spring's last frames wobble within half a point of its end: the page fits the end (each sub-point refit was a
     // page resize, several per sidebar toggle).
@@ -1035,13 +1105,25 @@ final class BrowserContainerView: NSView {
         // Well past the shrinking window: it follows, still ahead of it (a step back needs no resize).
         size = ahead
       }
-    } else if !settled, !atTarget, holdsThroughAnimation {
+    } else if !settled, (!atTarget && holdsThroughAnimation) || topMoving {
       let end = targetSize.map { pageSize(in: $0) } ?? fit
       let held = heldSize ?? current
-      size = CGSize(width: max(held.width, end.width, fit.width), height: max(held.height, end.height, fit.height))
+      // From where its top is now down to the container's bottom: a page attached while the top moves (another tab, a
+      // browser made a turn later) is no shorter than that. Only that page: one that was here keeps its held
+      // size (following the top, it was resized near the end of a motion).
+      let reach = attachedMidMotion ? max(0, bounds.height - (liveTop ?? pageInsets.top) - pageInsets.bottom) : 0
+      // Both held, the width too, whatever the last update's animation: a later update without one (a second pass of the
+      // same change) fitted the width to the card's on its way, three resizes in a sidebar slide (r17 E2E). A direct
+      // resize while the top still moves fits once the top has arrived (`slidePageTop`).
+      let width = max(held.width, end.width, fit.width)
+      let height = max(held.height, end.height, fit.height, reach)
+      // A page attached mid-motion, held in whole points: at a fractional size (`reach`, its first width) it was left a
+      // point too tall once fitted, a point more with each such attach. Only that page: rounding one that was
+      // here would resize it as the motion starts.
+      size = attachedMidMotion ? CGSize(width: width.rounded(.up), height: height.rounded(.up)) : CGSize(width: width, height: height)
     }
     // Sized to the end while the card is a fraction of a point off it: fitted exactly once the card stands still.
-    if size == exact {
+    if size == exact, liveTop == nil {
       heldSize = nil
       settleTimer?.invalidate()
       settleTimer = nil
@@ -1056,7 +1138,7 @@ final class BrowserContainerView: NSView {
       RunLoop.main.add(timer, forMode: .common)   // live resize runs the event-tracking mode
       settleTimer = timer
     }
-    let frame = CGRect(origin: CGPoint(x: pageInsets.left, y: pageInsets.top), size: size)
+    let frame = CGRect(origin: CGPoint(x: pageInsets.left, y: liveTop ?? pageInsets.top), size: size)
     if page.frame != frame {
       if page.frame.size != size { lastResize = ProcessInfo.processInfo.systemUptime }
       if ShellPerfCounters.enabled {
@@ -1070,6 +1152,92 @@ final class BrowserContainerView: NSView {
 
   func hideAll() {
     for sub in subviews { sub.removeFromSuperview() }
+    // No page to move: a page attached later starts from the probe, not from this one's motion.
+    liveTop = nil
+    attachedMidMotion = false
+  }
+
+  /// The page's top inset as SwiftUI animates it (`PageTopProbe`): entering or leaving focus mode the page's top moves
+  /// with the band's edge, on the same frames, instead of jumping to its end at the first one. The page is moved, not
+  /// resized, meanwhile (it keeps the larger of its sizes, as through the container's own animation) and fits once at
+  /// the end.
+  private var liveTop: CGFloat?
+  /// The probe that drives `liveTop` (the main pane; other hosts' pages take their top at once).
+  weak var topLink: PageTopLink?
+  /// Until the settle pass clears the live top, not while it differs from the inset: SwiftUI lays the probe out rounded,
+  /// then exact, on each frame, and the rounded pass met the inset early, which fitted the page ~170 ms before the end
+  /// and the exact pass held it again. A direct change once the top has arrived ends it at once (`show`).
+  private var topMoving: Bool { liveTop != nil }
+  /// The page came while the top moved (`reach`).
+  private var attachedMidMotion = false
+
+  /// Exactly the probe's height, not rounded to pixels: rounded, it cost a third of focus mode's frames.
+  func slidePageTop(to top: CGFloat) {
+    // No page yet (made a turn later): nothing to move, and a live top left here would mark the page that comes as
+    // attached mid-motion. It starts from the probe (`PageTopLink.top`) if the top still moves then.
+    guard liveTop != top, !subviews.isEmpty else { return }
+    liveTop = top
+    placePage()
+    // At the inset: the motion has arrived if it's still there a turn later (SwiftUI lays the probe out rounded, then
+    // exact, in one layout, so a rounded pass that meets the inset early is moved off it before then). The page fits
+    // then, not at the settle pass 0.4 s on, which left it 40 pt taller (and wider with a docked sidebar) than its card
+    // after every motion.
+    guard top == pageInsets.top else { return }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let now = self.liveTop, now == top, now == self.pageInsets.top else { return }
+        self.placePage(settled: true)
+      }
+    }
+  }
+}
+
+/// `PaneContent`'s link from the page's top-inset probe to its container.
+@MainActor final class PageTopLink {
+  weak var container: BrowserContainerView?
+  /// The probe's height now (the page's top as it moves): where a page attached mid-motion starts.
+  var top: CGFloat?
+}
+
+/// As tall as the page's top inset: SwiftUI animates its frame with the card's, and each new height moves the page
+/// (`BrowserContainerView.slidePageTop`); no SwiftUI update per frame.
+struct PageTopProbe: NSViewRepresentable {
+  let link: PageTopLink
+
+  func makeNSView(context: Context) -> PageTopProbeView { PageTopProbeView() }
+  func updateNSView(_ view: PageTopProbeView, context: Context) { view.link = link }
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: PageTopProbeView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+}
+
+final class PageTopProbeView: NSView {
+  var link: PageTopLink?
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    link?.top = newSize.height
+    link?.container?.slidePageTop(to: newSize.height)
+  }
+}
+
+/// A height that SwiftUI animates, laid out in whole pixels: a band's divider between two pixel rows read darker
+///. Rounded up, so the band reaches the page's top, which isn't rounded: rounded to the nearest pixel, in
+/// full screen (the card's top moving by fractions there) a pixel row of the frame showed between them.
+nonisolated struct PixelHeight: ViewModifier, Animatable {
+  var height: CGFloat
+  /// nil: as wide as offered.
+  let width: CGFloat?
+  @Environment(\.displayScale) private var scale
+
+  var animatableData: CGFloat {
+    get { height }
+    set { height = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    // A hair under a whole pixel is that pixel: floating-point noise doesn't add one.
+    content.frame(width: width, height: max(0, (height * scale - 0.01).rounded(.up) / scale))
   }
 }
 

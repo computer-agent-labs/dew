@@ -64,6 +64,12 @@ struct RootView: View {
         }
       }
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+      // A focus-mode toggle keeps its own curve (slowSmooth) for everything it moves, though it shows or hides the
+      // sidebar too: the two `.fastSnap` below used to take over whenever the sidebar was docked, so the toggle ran on
+      // fastSnap then (~0.2 s, the slide over before it read) and on slowSmooth otherwise.
+      .transaction { transaction in
+        if transaction.isFocusModeToggle { transaction.animation = AnimationPolicy.app(.slowSmooth) }
+      }
       .animationWrapper(.fastSnap, value: geo.input.sidebarVisible)
       // Docking a shown floating sidebar on its own too (a small window widened back: `LayoutState.isSmallWindow`): the
       // page card makes room, and the stoplights move from the card's inset to the docked column's.
@@ -259,4 +265,24 @@ private struct DisplayedTabsTriggers: ViewModifier {
   private func refreshUnlessShown() {
     if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
   }
+}
+
+private struct FocusModeToggleKey: TransactionKey {
+  static let defaultValue = false
+}
+
+extension Transaction {
+  /// The transaction of a focus-mode toggle (`withFocusModeToggle`): its curve is kept for the whole shell (`RootView`).
+  var isFocusModeToggle: Bool {
+    get { self[FocusModeToggleKey.self] }
+    set { self[FocusModeToggleKey.self] = newValue }
+  }
+}
+
+/// Runs a focus-mode toggle in its transaction: slowSmooth (nil with animations off), marked so the root keeps it.
+@MainActor @discardableResult
+func withFocusModeToggle<Result>(_ body: () throws -> Result) rethrows -> Result {
+  var transaction = Transaction(animation: AnimationPolicy.app(.slowSmooth))
+  transaction.isFocusModeToggle = true
+  return try withTransaction(transaction, body)
 }
