@@ -25,8 +25,9 @@ final class DewAccountTests: XCTestCase {
   }
 
   /// The server's answers for one account: sign-ins give `token`, the check-in the user (and `head`).
-  private func serve(token: String = "dew_session", name: String = "Ann", isNew: Bool = false, head: [String: Any]? = nil) {
-    let user = DewTestConfig.user(email: "ann@x.com", name: name)
+  func serve(token: String = "dew_session", name: String = "Ann", isNew: Bool = false, head: [String: Any]? = nil,
+                     userFields: [String: Any] = [:]) {
+    let user = DewTestConfig.user(email: "ann@x.com", name: name).merging(userFields) { $1 }
     let signIn: [String: Any] = ["token": token, "user": user, "isNew": isNew]
     transport.set("POST", "/v1/auth/email/start", .json(["sent": true, "expiresIn": 600], status: 202))
     transport.set("POST", "/v1/auth/email/verify", .json(signIn))
@@ -35,6 +36,46 @@ final class DewAccountTests: XCTestCase {
     transport.set("POST", "/v1/auth/google", .json(signIn))
     transport.set("POST", "/v1/auth/logout", Response204.value)
     transport.set("GET", "/v1/me", .json(DewTestConfig.me(user: user, head: head, used: 0.1)))
+  }
+
+  /// Setup on this Mac follows the server's flags: never finished, or finished with nothing synced,
+  /// the whole setup; finished with a synced library, the short one; a server without the flags, as before them.
+  func testSetupRouteFollowsTheServersFlags() async {
+    let cases: [([String: Any], DewAccount.SetupRoute)] = [
+      ([:], .serverWithoutFlag),
+      (["setupFinished": false, "hasSyncedLibrary": false], .full),
+      (["setupFinished": false, "hasSyncedLibrary": true], .full),
+      (["setupFinished": true, "hasSyncedLibrary": false], .full),
+      (["setupFinished": true, "hasSyncedLibrary": true], .short),
+    ]
+    for (fields, route) in cases {
+      serve(userFields: fields)
+      let a = account()
+      XCTAssertNil(a.setupRoute, "signed out: none")
+      await a.signIn(email: "ann@x.com")
+      await a.submitCode("123456")
+      XCTAssertEqual(a.setupRoute, route, "\(fields)")
+      a.logOut(notifyServer: false)
+    }
+  }
+
+  /// Finishing setup tells the server once; the profile keeps its answer (so a launch before the check-in knows it).
+  func testFinishingSetupTellsTheServerOnce() async throws {
+    serve(userFields: ["setupFinished": false, "hasSyncedLibrary": false])
+    let finished = DewTestConfig.user(email: "ann@x.com", name: "Ann").merging(["setupFinished": true, "hasSyncedLibrary": false]) { $1 }
+    transport.set("PATCH", "/v1/me", .json(["user": finished]))
+    let a = account()
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    a.finishedSetup()
+    for _ in 0..<100 where a.profile?.setupFinished != true { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").first?.jsonBody as? [String: Bool], ["setupFinished": true])
+    XCTAssertEqual(a.profile?.setupFinished, true)
+    a.finishedSetup()
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").count, 1, "already finished: not again")
+    let cached = try XCTUnwrap(defaults.data(forKey: DewAccount.profileDefaultsKey))
+    XCTAssertEqual(try JSONDecoder().decode(DewAccount.Profile.self, from: cached).setupFinished, true, "kept on the cached profile")
   }
 
   func testEmailCodeSignsIn() async {

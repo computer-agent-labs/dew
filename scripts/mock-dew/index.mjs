@@ -18,7 +18,8 @@
 //   GET    /__mock/requests?path=P       last requests to P (method, headers incl. authorization and user-agent, body
 //                                        excerpt)
 //   GET    /__mock/magic-link?email=E    the last sign-in email to E ({code, linkToken, url})
-//   POST   /__mock/user                  create/update a user {email, name?, withToken?} (→ {user, token?})
+//   POST   /__mock/user                  create/update a user {email, name?, withToken?, setupFinished?,
+//                                         serverWithoutSetupFlag?} (→ {user, token?})
 import crypto from 'node:crypto';
 import {existsSync} from 'node:fs';
 
@@ -72,8 +73,14 @@ export function createDewMock(helpers) {
       return token;
     },
     apiUser(u) {
-      return {id: u.id, email: u.email, name: u.name, pictureUrl: u.pictureUrl, createdAt: u.createdAt, providers: [...u.providers].sort(),
-              ...(u.marks ?? {})};
+      const view = {id: u.id, email: u.email, name: u.name, pictureUrl: u.pictureUrl, createdAt: u.createdAt, providers: [...u.providers].sort(),
+                    ...(u.marks ?? {})};
+      // The server's `userView`: setup finished on some Mac, and a live workspace record (a synced library).
+      // `serverWithoutSetupFlag: true` on the user answers as a server from before the flag (neither key).
+      if (u.serverWithoutSetupFlag) return view;
+      const rows = u.live ? [...u.live.rows.values()] : [];
+      return {...view, setupFinished: !!u.setupFinished,
+              hasSyncedLibrary: rows.some((r) => r.collection === 'workspace' && r.deletedAt === undefined)};
     },
   };
 

@@ -6,9 +6,20 @@ import DewCore
 /// `AppState+DewAgentChat.swift` (chat panel, explain, voice), `AppState+DewAgentReport.swift` (summaries) and
 /// `AppState+DewAgentRewrite.swift` (rewording and translating pages in place).
 extension AppState {
-  /// An existing account skips setup; one the server made during this setup's sign-in (`isNew`) goes through it.
+  /// The signed-in account's setup on this Mac (`DewAccount.SetupRoute`): never finished anywhere
+  /// (or finished with nothing synced), the whole setup; finished on another Mac with a synced library, the short one.
+  /// A server from before the flag: as before, an existing account skips setup and one the server made during this
+  /// setup's sign-in (`isNew`) goes through it.
   func reconcileAccountOnboarding() {
-    guard let account = backend?.account, account.isSignedIn, account.profile != nil, !account.isNewAccount, let onboarding else { return }
+    guard let account = backend?.account, account.isSignedIn, account.profile != nil, let route = account.setupRoute else { return }
+    // Set up on this Mac before the server kept the flag: it's finished, so the next Mac gets the short setup.
+    if route != .serverWithoutFlag, account.profile?.setupFinished == false,
+       OnboardingStateStore(userDataDirectory: services.dataDirectory).load().completed {
+      account.reportSetupFinished()
+    }
+    guard let onboarding else { return }
+    guard route == .serverWithoutFlag else { return onboarding.follow(route) }
+    guard !account.isNewAccount else { return }
     onboarding.completeForReturningAccount()
     self.onboarding = nil
     refreshDisplayedTabs(immediately: true)

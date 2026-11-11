@@ -188,44 +188,100 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(undone.string, "restored", "Command-Z undoes editing in the Google window")
       }
 
-      s.test("account setup: returning Google accounts skip onboarding; new accounts retain it", requires: [.fixtures, .shellDriver]) { ctx in
+      s.test("account setup: never finished → the whole setup; finished with a synced library → the short one; a server without the flag → as before",
+             requires: [.fixtures, .shellDriver]) { ctx in
         try await E2EDew.resetMock(ctx)
         let app = try ctx.unwrap(E2EDew.app, "app")
         let backend = try E2EDew.backend(ctx)
         let commands = try ctx.unwrap(app.commandSystem, "commands")
+        let sync = try ctx.unwrap(backend.sync, "sync")
         let oldOnboarding = app.onboarding
         let oldGate = app.enforcesAccountGate
-        defer { app.onboarding = oldOnboarding; app.enforcesAccountGate = oldGate; backend.account.logOut() }
+        let oldAutoSync = sync.autoSync
+        defer {
+          app.onboarding = oldOnboarding
+          app.enforcesAccountGate = oldGate
+          backend.account.logOut()
+          sync.setAutoSync(oldAutoSync, showNotification: false)
+        }
         // Signed out and setting up, the window is the card; the next test starts once it's back to its frame.
         if let w = app.services.windows.controller(of: app)?.window { ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) } }
         app.enforcesAccountGate = true
-        // A returning account (it exists before this sign-in) skips setup; one the server makes now goes through it.
-        for returning in [false, true] {
+        enum Expect { case full, short, skipped }
+        // (the account before this sign-in, or nil for one the server makes now; synced workspaces; what setup does)
+        let cases: [(String, [String: Any]?, Bool, Expect)] = [
+          ("a new account", nil, false, .full),
+          ("an account that never finished setup", ["setupFinished": false], false, .full),
+          ("finished on another Mac, nothing synced", ["setupFinished": true], false, .full),
+          ("finished on another Mac, its library synced", ["setupFinished": true], true, .short),
+          ("an existing account, a server without the flag", ["serverWithoutSetupFlag": true], false, .skipped),
+        ]
+        for (index, (what, existing, synced, expect)) in cases.enumerated() {
           backend.account.logOut()
+          sync.setAutoSync([], showNotification: false)
           let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-account-setup-\(UUID().uuidString)")
           defer { try? FileManager.default.removeItem(at: directory) }
           let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory)
+          setup.allowsDefaultBrowserChange = false
+          setup.allowsDockChange = false
+          setup.startsWalkthroughOnCompletion = false
           app.onboarding = setup
           var completions = 0
           setup.onFinished = { completions += 1 }
-          let email = returning ? "returning@example.com" : "new-\(UUID().uuidString.prefix(8).lowercased())@example.com"
-          if returning { try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Returning Tester"]) }
-          await backend.account.signInWithGoogle(idToken: E2EDew.mockIDToken(sub: "sub-\(email)", email: email, name: "Google Tester"), nonce: E2EDew.mockNonce)
-          ctx.expect(backend.account.isSignedIn, "Google account signs in")
-          ctx.expectEqual(backend.account.isNewAccount, !returning, "the server says whether the account is new")
-          ctx.expect(!app.requiresSignIn, "the sign-in gate is gone")
-          if returning {
-            ctx.expect(app.onboarding == nil, "returning account enters the browser instead of onboarding")
-            ctx.expect(setup.store.load().completed, "the local profile remembers completed setup")
-            ctx.expectEqual(completions, 1, "setup dismisses once")
-            app.onboarding = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory)
-            app.reconcileAccountOnboarding()
-            ctx.expect(app.onboarding == nil, "a cached returning account also routes to the browser")
-          } else {
-            ctx.expect(app.onboarding === setup, "an account still in setup retains onboarding")
-            ctx.expect(!setup.store.load().completed, "setup is not marked complete for a new account")
-            ctx.expectEqual(completions, 0, "setup is not dismissed")
+          let email = "setup-route-\(index)-\(UUID().uuidString.prefix(6).lowercased())@example.com"
+          if var fields = existing {
+            fields["email"] = email
+            fields["name"] = "Route Tester"
+            try await E2EDew.mock(ctx, "POST", "/__mock/user", body: fields)
           }
+          if synced { try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "preset": "baseline"]) }
+          await backend.account.signInWithApple(idToken: E2EDew.mockIDToken(sub: "sub-\(email)", email: email), nonce: E2EDew.mockNonce, name: "Apple Tester")
+          ctx.expect(backend.account.isSignedIn, "\(what): signs in")
+          try await ctx.waitUntil("\(what): checked in", timeout: 5) { backend.account.setupRoute != nil }
+          app.reconcileAccountOnboarding()
+          switch expect {
+          case .full:
+            ctx.expect(app.onboarding === setup && !setup.model.isShort, "\(what): the whole setup")
+            ctx.expectEqual(setup.model.page, .importData, "\(what): from the browsers")
+            ctx.expectEqual(completions, 0, "\(what): not dismissed")
+          case .short:
+            ctx.expect(app.onboarding === setup && setup.model.isShort, "\(what): the short setup")
+            ctx.expectEqual(setup.model.path, [.defaultBrowser, .welcome], "\(what): the default browser and the welcome")
+            ctx.expect(sync.autoSync.contains(.session), "\(what): Workspaces & Pages sync on, so the library comes")
+            // A later check-in doesn't move it, and finishing it tells the server.
+            app.reconcileAccountOnboarding()
+            ctx.expectEqual(setup.model.page, .defaultBrowser, "\(what): a second check-in leaves it")
+            setup.model.complete()
+            try await ctx.waitUntil("\(what): the server knows setup finished", timeout: 5) {
+              backend.account.profile?.setupFinished == true
+            }
+          case .skipped:
+            ctx.expect(app.onboarding == nil, "\(what): straight to the browser, as before the flag")
+            ctx.expect(setup.store.load().completed, "\(what): the local profile remembers completed setup")
+            ctx.expectEqual(completions, 1, "\(what): setup dismisses once")
+          }
+          // A launch before the check-in (the profile cached) routes the same way.
+          if expect != .skipped {
+            let cached = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: FileManager.default.temporaryDirectory
+              .appendingPathComponent("dew-account-setup-\(UUID().uuidString)"))
+            app.onboarding = cached
+            app.reconcileAccountOnboarding()
+            ctx.expectEqual(cached.model.isShort, expect == .short && backend.account.profile?.setupFinished == true,
+                            "\(what): the cached profile routes the same")
+          }
+        }
+        // Set up on this Mac before the server kept the flag: its check-in tells the server, for the next Mac.
+        backend.account.logOut()
+        app.onboarding = nil
+        let store = OnboardingStateStore(userDataDirectory: app.services.dataDirectory)
+        let saved = try? Data(contentsOf: store.url)
+        defer { if let saved { try? saved.write(to: store.url) } else { try? FileManager.default.removeItem(at: store.url) } }
+        store.markCompleted()
+        let email = "setup-before-flag-\(UUID().uuidString.prefix(6).lowercased())@example.com"
+        try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Before Flag", "setupFinished": false])
+        await backend.account.signInWithApple(idToken: E2EDew.mockIDToken(sub: "sub-\(email)", email: email), nonce: E2EDew.mockNonce, name: "Apple Tester")
+        try await ctx.waitUntil("set up here before the flag: the server is told", timeout: 5) {
+          backend.account.profile?.setupFinished == true
         }
       }
 

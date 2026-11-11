@@ -687,8 +687,9 @@ struct SignInModalView: View {
 
   private func finishSignIn() { Self.finish(backend: backend, env: env, app: appState) }
 
-  /// Signed in: a toast says so, unless setup follows in the card (a new account on a Mac that hasn't been set up): its
-  /// first page says it, and the toast landed across the card's bottom edge, over the browsers.
+  /// Signed in: a toast says so, unless setup follows in the card (on a Mac that hasn't been set up: an account the
+  /// server routes through setup, whole or short, or a new one where it doesn't say): its first page says it, and the
+  /// toast landed across the card's bottom edge.
   private static func finish(backend: DewBackend?, env: CommandEnvironment?, app: AppState?) {
     guard let backend else { return }
     if postsSignedInToast(account: backend.account, app: app) {
@@ -697,9 +698,11 @@ struct SignInModalView: View {
     if env?.modals.modal == .signIn { env?.modals.dismiss() }
   }
 
-  /// Whether a sign-in says so with a toast: not when setup follows in the card.
+  /// Whether a sign-in says so with a toast: not when setup follows in the card (an account the server routes through
+  /// setup, whole or short, or a new one where it doesn't say).
   static func postsSignedInToast(account: DewAccount, app: AppState?) -> Bool {
-    !(app?.onboarding != nil && account.isNewAccount)
+    let routed = account.setupRoute.map { $0 != .serverWithoutFlag } ?? false
+    return !(app?.onboarding != nil && (routed || account.isNewAccount))
   }
 
   private func openMail() {

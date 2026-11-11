@@ -192,6 +192,30 @@ final class OnboardingSystem {
     onFinished()
   }
 
+  /// The route was taken (`follow(_:)`): a later check-in doesn't change it under the user.
+  @ObservationIgnored private var routeTaken = false
+
+  /// The signed-in account's route (`DewAccount.SetupRoute`), taken once, before setup has moved on: the whole setup, or
+  /// the short one with auto-sync's Workspaces & Pages turned on, so the library it skips comes.
+  func follow(_ route: DewAccount.SetupRoute) {
+    guard !routeTaken, !model.completed else { return }
+    let untouched = model.page == .importData && model.importStage == .pick
+    switch route {
+    case .full:
+      routeTaken = true
+    case .short:
+      // A setup already under way (resumed past the browsers) keeps its path unless it's on the short one's pages.
+      guard untouched || [.defaultBrowser, .welcome].contains(model.page) else { routeTaken = true; return }
+      routeTaken = true
+      model.takeShortPath()
+      if let sync = env.backend?.sync, !sync.autoSync.contains(.session) {
+        sync.setAutoSync(sync.autoSync.union(.session), showNotification: false)
+      }
+    case .serverWithoutFlag:
+      break
+    }
+  }
+
   /// A returning account already completed setup on another profile/device.
   func completeForReturningAccount() {
     guard !model.completed else { return }

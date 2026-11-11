@@ -75,10 +75,11 @@ public struct DewAPIClient: Sendable {
   }
 
   /// `PATCH /v1/me {name?, pictureUrl?}`.
-  public func updateProfile(name: String? = nil, pictureURL: URL? = nil, token: String) async throws -> DewUser {
-    struct Body: Encodable { let name: String?; let pictureUrl: String? }
+  public func updateProfile(name: String? = nil, pictureURL: URL? = nil, setupFinished: Bool? = nil, token: String) async throws -> DewUser {
+    struct Body: Encodable { let name: String?; let pictureUrl: String?; let setupFinished: Bool? }
     struct Response: Decodable { let user: DewUser }
-    let data = try await send(json("PATCH", "/v1/me", token: token, body: Body(name: name, pictureUrl: pictureURL?.absoluteString)))
+    let body = Body(name: name, pictureUrl: pictureURL?.absoluteString, setupFinished: setupFinished)
+    let data = try await send(json("PATCH", "/v1/me", token: token, body: body))
     return try Self.decode(Response.self, data).user
   }
 

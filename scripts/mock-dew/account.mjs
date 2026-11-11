@@ -98,9 +98,13 @@ export function createAccountRoutes(ctx) {
       if (m === 'GET') return sendJSON(res, 200, {user: ctx.apiUser(user), sync: {head: ctx.headView(user)}, ai: user.ai});
       if (m === 'PATCH') {
         const b = body();
-        if (b.name === undefined && b.pictureUrl === undefined) return ctx.sendError(res, 400, 'bad_request', 'Nothing to change.');
+        if (b.setupFinished === false) return ctx.sendError(res, 400, 'bad_request', '`setupFinished` can only be true.');
+        // A server from before the flag doesn't know it: "Nothing to change." as the real one did.
+        const setup = b.setupFinished === true && !user.serverWithoutSetupFlag;
+        if (b.name === undefined && b.pictureUrl === undefined && !setup) return ctx.sendError(res, 400, 'bad_request', 'Nothing to change.');
         if (typeof b.name === 'string') user.name = b.name.trim();
         if (b.pictureUrl !== undefined) user.pictureUrl = b.pictureUrl;
+        if (setup) user.setupFinished = true;
         return sendJSON(res, 200, {user: ctx.apiUser(user)});
       }
       if (m === 'DELETE') {

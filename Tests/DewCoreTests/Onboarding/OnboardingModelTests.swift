@@ -123,6 +123,29 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertFalse(store.shouldPresent(arguments: ["Dew"]))
   }
 
+  /// An account set up on another Mac with a synced library: the default browser, then the welcome; nothing before the
+  /// first (no chevron), back from the welcome to it.
+  func testShortPath() async {
+    let model = OnboardingModel()
+    model.takeShortPath()
+    XCTAssertEqual(model.path, [.defaultBrowser, .welcome])
+    XCTAssertEqual(model.page, .defaultBrowser)
+    XCTAssertEqual(model.stepCount, 2)
+    XCTAssertEqual(model.step, 1)
+    XCTAssertFalse(model.canGoBack)
+    XCTAssertFalse(model.showsBack)
+    await model.next()
+    XCTAssertEqual(model.page, .welcome)
+    XCTAssertTrue(model.canGoBack && model.showsBack)
+    model.back()
+    XCTAssertEqual(model.page, .defaultBrowser)
+    // Taken on the welcome (a resumed setup), it stays there.
+    let resumed = OnboardingModel()
+    resumed.go(to: .welcome)
+    resumed.takeShortPath()
+    XCTAssertEqual(resumed.page, .welcome)
+  }
+
   /// A relaunch mid-setup picks up at the page reached; the import page and a finished setup don't.
   func testStateStoreKeepsProgressUntilDone() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-\(UUID().uuidString)")

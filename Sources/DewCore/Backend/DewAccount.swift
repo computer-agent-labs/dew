@@ -25,6 +25,9 @@ public final class DewAccount {
     public var createdAt: Date?
     /// The account's cloud session as of the last check-in (by any device).
     public var lastDump: DewDumpProperties?
+    /// The server's: setup finished on some Mac, and a synced library (`DewUser`); nil from a server before the flag.
+    public var setupFinished: Bool?
+    public var hasSyncedLibrary: Bool?
 
     public init(userID: String? = nil, email: String, name: String = "", signInMethod: DewSignInMethod? = nil) {
       self.userID = userID
@@ -33,7 +36,9 @@ public final class DewAccount {
       self.signInMethod = signInMethod
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case userID, email, name, signInMethod, profileURL, providers, createdAt, lastDump }
+    enum CodingKeys: String, CodingKey, CaseIterable {
+      case userID, email, name, signInMethod, profileURL, providers, createdAt, lastDump, setupFinished, hasSyncedLibrary
+    }
 
     public init(from decoder: any Decoder) throws {
       let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +49,8 @@ public final class DewAccount {
       profileURL = try? c.decodeIfPresent(URL.self, forKey: .profileURL)
       providers = (try? c.decodeIfPresent([DewSignInMethod].self, forKey: .providers)) ?? []
       accountMarks = AccountMarks.decode(decoder, besides: CodingKeys.self)
+      setupFinished = (try? c.decodeIfPresent(Bool.self, forKey: .setupFinished)) ?? nil
+      hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
       createdAt = try? c.decodeIfPresent(Date.self, forKey: .createdAt)
       lastDump = try? c.decodeIfPresent(DewDumpProperties.self, forKey: .lastDump)
     }
@@ -59,6 +66,8 @@ public final class DewAccount {
       try c.encode(providers, forKey: .providers)
       try c.encodeIfPresent(createdAt, forKey: .createdAt)
       try c.encodeIfPresent(lastDump, forKey: .lastDump)
+      try c.encodeIfPresent(setupFinished, forKey: .setupFinished)
+      try c.encodeIfPresent(hasSyncedLibrary, forKey: .hasSyncedLibrary)
     }
 
     /// A djb2 variant: picks the avatar colour from the email.
@@ -502,9 +511,43 @@ public final class DewAccount {
     }
   }
 
-  /// Setup is done on this Mac: from now on every account here is a returning one.
+  /// Setup is done on this Mac: from now on every account here is a returning one, and the account remembers it was
+  /// set up (the server's flag: the next Mac it signs in on gets the short setup when it has a synced library).
   public func finishedSetup() {
     defaults.removeObject(forKey: Self.newAccountsDefaultsKey)
+    reportSetupFinished()
+  }
+
+  /// Tells the server setup was finished (once: not when it already knows, nor when it has no such flag). Also for an
+  /// account whose setup was finished on this Mac before the flag existed, at its check-in.
+  public func reportSetupFinished() {
+    guard let token, profile?.setupFinished == false else { return }
+    Task { [api] in
+      guard let user = try? await api.updateProfile(setupFinished: true, token: token), token == self.token, var p = profile else { return }
+      apply(user, to: &p)
+      profile = p
+      persistProfile()
+    }
+  }
+
+  /// How setup goes on this Mac for the signed-in account.
+  public enum SetupRoute: Equatable, Sendable {
+    /// Never finished anywhere (a new account, one brought over from SigmaOS, one left halfway on another Mac), or
+    /// finished but with nothing synced: the whole setup.
+    case full
+    /// Finished on another Mac and its library is synced: its workspaces arrive by sync, so no import and no Pick your
+    /// apps (nor the look and the basics: preferences sync too); the default browser, the Dock and the welcome.
+    case short
+    /// A server from before the flag: as before it, an account the server made at this sign-in goes through setup, any
+    /// other skips it.
+    case serverWithoutFlag
+  }
+
+  /// Nil signed out or before the first check-in.
+  public var setupRoute: SetupRoute? {
+    guard isSignedIn, let profile else { return nil }
+    guard let finished = profile.setupFinished else { return .serverWithoutFlag }
+    return finished && profile.hasSyncedLibrary == true ? .short : .full
   }
 
   private var newAccounts: Set<String> {
@@ -590,6 +633,8 @@ public final class DewAccount {
     p.providers = user.providers
     p.accountMarks = user.accountMarks
     if let createdAt = user.createdAt { p.createdAt = createdAt }
+    p.setupFinished = user.setupFinished
+    p.hasSyncedLibrary = user.hasSyncedLibrary
   }
 
   /// The account as the server answered for `token`'s session, kept here (nothing when another session took over).
