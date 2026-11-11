@@ -397,6 +397,60 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(workspaces[0].tabs.map(\.locked), [true, false, false])
   }
 
+  /// Vivaldi 8's `Bookmarks`: its bar is the "Bookmarks bar" folder (`Bookmarkbar`) inside `bookmark_bar`, the rest of
+  /// that root (speed-dial folders, loose bookmarks) other bookmarks. Opera 140's: "Other Bookmarks", "Unsorted" and
+  /// Speed Dials in `custom_root`, its trash and pinboard left out.
+  func testVivaldiBarFolderAndOperaCustomRoots() throws {
+    func url(_ name: String, _ href: String) -> [String: Any] { ["type": "url", "name": name, "url": href] }
+    func folder(_ name: String, _ children: [[String: Any]], meta: [String: String] = [:]) -> [String: Any] {
+      ["type": "folder", "name": name, "children": children, "meta_info": meta]
+    }
+    let vivaldi = "Library/Application Support/Vivaldi/Default"
+    try fixture.writeJSON(["roots": [
+      "bookmark_bar": folder("Bookmarks", [
+        folder("Home", [url("Partner", "https://partner.example.com/")], meta: ["Speeddial": "true"]),
+        folder("Bookmarks bar", [url("Community", "https://vivaldi.example.net/")], meta: ["Bookmarkbar": "true"]),
+        url("Example", "https://example.com/"),
+      ]),
+      "other": folder("Other Bookmarks", [url("Apple", "https://www.apple.com/")]),
+      "trash": folder("Trash", [url("Deleted", "https://deleted.example.com/")]),
+    ]], to: "\(vivaldi)/Bookmarks")
+    let vivaldiBookmarks = try ChromiumImportReader.bookmarks(profile: fixture.url(vivaldi))
+    XCTAssertEqual(vivaldiBookmarks.bar.flatMap { $0.flattened() }.map(\.bookmark.url), ["https://vivaldi.example.net/"])
+    XCTAssertEqual(vivaldiBookmarks.other.flatMap { $0.flattened() }.map(\.bookmark.url),
+                   ["https://partner.example.com/", "https://example.com/", "https://www.apple.com/"])
+    XCTAssertEqual(vivaldiBookmarks.other.flatMap { $0.flattened() }.first?.folders, ["Home"])
+
+    let opera = "Library/Application Support/com.operasoftware.Opera/Default"
+    try fixture.writeJSON(["roots": [
+      "bookmark_bar": folder("Bookmarks Bar", [url("Example", "https://example.com/")]),
+      "other": folder("Imported Bookmarks", []),
+      "custom_root": [
+        "userRoot": folder("Other Bookmarks", [url("Mozilla", "https://www.mozilla.org/")]),
+        "unsorted": folder("Unsorted Bookmarks", [url("Later", "https://later.example.com/")]),
+        "speedDial": folder("Speed Dials", [folder("Mac mini", [url("Dial", "https://dial.example.com/")])]),
+        "trash": folder("Trash", [url("Deleted", "https://deleted.example.com/")]),
+        "pinboard": folder("Pinboard", [url("Board", "https://board.example.com/")]),
+      ] as [String: Any],
+    ]], to: "\(opera)/Bookmarks")
+    let operaBookmarks = try ChromiumImportReader.bookmarks(profile: fixture.url(opera))
+    XCTAssertEqual(operaBookmarks.other.flatMap { $0.flattened() }.map(\.bookmark.url),
+                   ["https://www.mozilla.org/", "https://later.example.com/", "https://dial.example.com/"])
+    XCTAssertEqual(operaBookmarks.other.flatMap { $0.flattened() }.last?.folders, ["Mac mini"])
+  }
+
+  /// Opera's own extensions (and Edge Add-ons') update from their own stores: they aren't offered from the Web Store.
+  func testExtensionsFromAnotherStoreAreNotOffered() throws {
+    let profile = "Library/Application Support/com.operasoftware.Opera/Default"
+    let webStore = String(repeating: "a", count: 32), operaOwn = String(repeating: "b", count: 32), unpackedish = String(repeating: "c", count: 32)
+    try fixture.writeJSON(["name": "Store one", "version": "1", "update_url": "https://clients2.google.com/service/update2/crx"],
+                          to: "\(profile)/Extensions/\(webStore)/1_0/manifest.json")
+    try fixture.writeJSON(["name": "Opera AI", "version": "1", "update_url": "https://extension-updates.opera.com/api/omaha/update/"],
+                          to: "\(profile)/Extensions/\(operaOwn)/1_0/manifest.json")
+    try fixture.writeJSON(["name": "No update URL", "version": "1"], to: "\(profile)/Extensions/\(unpackedish)/1_0/manifest.json")
+    XCTAssertEqual(try ChromiumImportReader.extensions(profile: fixture.url(profile)).map(\.id), [webStore, unpackedish])
+  }
+
   func testSafariMissingDataIsReportedPerType() {
     let payload = importer().read(browser: .safari, profile: nil, types: [.history, .extensions], now: now)
     XCTAssertTrue(payload.succeeded.isEmpty)

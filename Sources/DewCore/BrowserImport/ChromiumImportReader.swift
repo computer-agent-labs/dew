@@ -38,16 +38,26 @@ public enum ChromiumImportReader {
 
   // MARK: Bookmarks
 
-  /// `Bookmarks` JSON: `roots.bookmark_bar` → bar; `other`, `synced` → other.
+  /// `Bookmarks` JSON: `roots.bookmark_bar` → bar; `other`, `synced` → other. Vivaldi keeps its bar as a folder inside
+  /// `bookmark_bar` (`meta_info.Bookmarkbar`): that folder is the bar, the rest of that root other bookmarks. Opera
+  /// keeps "Other Bookmarks", "Unsorted Bookmarks" and its Speed Dials in `custom_root` (its trash and pinboards stay).
   public static func bookmarks(profile: URL) throws -> ImportedBookmarks {
     let url = profile.appendingPathComponent("Bookmarks")
     let data = try ImportFileAccess.readData(url)
     guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           let roots = json["roots"] as? [String: Any] else { throw BrowserImportError.unreadable("Bookmarks file is not valid JSON") }
-    func children(of key: String) -> [ImportedBookmarkNode] {
-      ((roots[key] as? [String: Any])?["children"] as? [[String: Any]] ?? []).compactMap(node)
+    func children(of object: Any?) -> [[String: Any]] { (object as? [String: Any])?["children"] as? [[String: Any]] ?? [] }
+    var barItems = children(of: roots["bookmark_bar"])
+    var otherItems: [[String: Any]] = []
+    if let vivaldiBar = barItems.firstIndex(where: { ($0["meta_info"] as? [String: Any])?["Bookmarkbar"] as? String == "true" }) {
+      otherItems = barItems.enumerated().filter { $0.offset != vivaldiBar }.map(\.element)
+      barItems = children(of: barItems[vivaldiBar])
     }
-    return ImportedBookmarks(bar: children(of: "bookmark_bar"), other: children(of: "other") + children(of: "synced"))
+    otherItems += children(of: roots["other"]) + children(of: roots["synced"])
+    if let custom = roots["custom_root"] as? [String: Any] {
+      for key in ["userRoot", "unsorted", "speedDial"] { otherItems += children(of: custom[key]) }
+    }
+    return ImportedBookmarks(bar: barItems.compactMap(node), other: otherItems.compactMap(node))
   }
 
   static func node(_ object: [String: Any]) -> ImportedBookmarkNode? {
@@ -106,10 +116,18 @@ public enum ChromiumImportReader {
         continue
       }
       if manifest["theme"] != nil { continue } // themes aren't extensions
+      // Another store's (Edge Add-ons, Opera's add-ons) or the browser's own: not on the Chrome Web Store by this id.
+      if let update = manifest["update_url"] as? String, !isWebStoreUpdateURL(update) { continue }
       let name = localized(manifest["name"] as? String ?? id, manifest: manifest, directory: versionDirectory)
       result.append(ImportedExtension(id: id, name: name, iconFile: iconFile(manifest: manifest, directory: versionDirectory)))
     }
     return result
+  }
+
+  /// The Chrome Web Store's update service, which every extension installed from it names in its manifest.
+  static func isWebStoreUpdateURL(_ string: String) -> Bool {
+    guard let host = URL(string: string)?.host?.lowercased() else { return false }
+    return host == "clients2.google.com" || host == "update.googleapis.com"
   }
 
   static func extensionSettings(profile: URL) -> [String: [String: Any]] {
