@@ -611,7 +611,7 @@ extension DewCommands {
             summary: "The links, buttons and fields on screen in a page, with the refs dew snapshot gives them, for click / type (@3).") { dew, args in try await dew.elements(args) },
     Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--settled] [--timeout s]",
             summary: "Clicks in a page: a ref from `dew snapshot` (refused if stale or covered), a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.click(args) },
-    Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--wait] [--timeout s]",
+    Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--wait] [--settled] [--timeout s]",
             summary: "Picks an option of a drop-down list (<select>) by its text or value, as dew snapshot lists them on the list's line; the page sees input and change, as when a person picks it.") { dew, args in try await dew.select(args) },
     Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--submit] [--wait] [--settled] [--timeout s]",
             summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.type(args) },
