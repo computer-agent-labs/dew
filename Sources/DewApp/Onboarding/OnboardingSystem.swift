@@ -517,7 +517,13 @@ final class OnboardingSystem {
   private func makeDewDefault() async -> Bool {
     refreshDefaultBrowser()
     if dewIsDefault { return true }
-    let ask: (() async -> Void)? = askForDefault ?? (allowsDefaultBrowserChange ? { _ = await DefaultBrowser.makeDewDefault() } : nil)
+    let ask: (() async -> Void)? = askForDefault ?? (allowsDefaultBrowserChange ? {
+      _ = await DefaultBrowser.makeDewDefault()
+      // macOS's call waits for the answer (seen on a test Mac, 2026-11-11: still asking after 10 s); should it ever come
+      // back first, the page keeps waiting while its prompt is on screen (`IntroStage.promptShowing`, up to 2 minutes), so
+      // the preview's picture, Not now and Back all follow the one "macOS is asking" state.
+      for _ in 0..<480 where IntroStage.promptShowing { try? await Task.sleep(for: .milliseconds(250)) }
+    } : nil)
     guard let ask else { return true }
     // One ask at a time (Return fires the button too): two would mean two of macOS's prompts.
     guard !askingForDefault else { return false }

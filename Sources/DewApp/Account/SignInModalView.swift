@@ -691,11 +691,15 @@ struct SignInModalView: View {
   /// first page says it, and the toast landed across the card's bottom edge, over the browsers.
   private static func finish(backend: DewBackend?, env: CommandEnvironment?, app: AppState?) {
     guard let backend else { return }
-    let setupFollows = app?.onboarding != nil && backend.account.isNewAccount
-    if !setupFollows {
+    if postsSignedInToast(account: backend.account, app: app) {
       backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
     }
     if env?.modals.modal == .signIn { env?.modals.dismiss() }
+  }
+
+  /// Whether a sign-in says so with a toast: not when setup follows in the card.
+  static func postsSignedInToast(account: DewAccount, app: AppState?) -> Bool {
+    !(app?.onboarding != nil && account.isNewAccount)
   }
 
   private func openMail() {

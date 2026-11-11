@@ -55,6 +55,9 @@ extension DewAccountSuites {
   @MainActor
   final class RecordingDock: SetupDock {
     var added: [URL] = []
+    /// False: Dew runs from somewhere the Dock doesn't keep (its disk image, Downloads).
+    var canAddApps = true
+    func canAdd(_ appURL: URL) -> Bool { canAddApps }
     func contains(_ appURL: URL, bundleID: String?) -> Bool { added.contains(appURL) }
     func add(_ appURL: URL, bundleID: String?) -> Bool {
       added.append(appURL)
@@ -263,7 +266,8 @@ extension DewAccountSuites {
       let backend = try E2EDew.backend(ctx)
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap(E2EDew.app, "app")
-      try await E2EDew.signIn(ctx, email: "setup-fresh@example.com", name: "Fresh Tester")
+      // A new account (the server makes it now), as a new user's setup has.
+      try await E2EDew.signIn(ctx, email: "setup-fresh@example.com", name: "Fresh Tester", newAccount: true)
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
@@ -274,7 +278,10 @@ extension DewAccountSuites {
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
       try await ctx.env.ensureForeground(w)
+      ctx.expect(SignInModalView.postsSignedInToast(account: backend.account, app: app), "no setup to follow: the toast says signed in")
       app.onboarding = setup
+      ctx.expect(!SignInModalView.postsSignedInToast(account: backend.account, app: app),
+                 "a new account with setup following in the card: no \"Signed in to Dew\" toast over it")
       _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
       try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
@@ -451,8 +458,10 @@ extension DewAccountSuites {
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
-      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
-      setup.allowsDockChange = false
+      // Dew run from where the Dock doesn't keep apps: the welcome card doesn't offer it, and Let's go adds nothing.
+      let dock = RecordingDock()
+      dock.canAddApps = false
+      let setup = try Self.makeSetup(app, dock: dock, keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.defaultBrowserForSnapshots = URL(fileURLWithPath: "/Applications/Safari.app")
       // macOS's prompt, held open until the test answers it ("Keep Safari": nothing changes).
       var answer: CheckedContinuation<Void, Never>?
@@ -477,8 +486,11 @@ extension DewAccountSuites {
       try await ctx.waitUntil("answered: declined", timeout: 3) { !setup.askingForDefault && setup.defaultDeclined }
       try await Self.click("setup.notNow", "Not now", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.welcome", in: w, "on to the welcome card")
-      setup.model.complete()
+      ctx.expect(!setup.offersKeepInDock && E2EViewFrames.frame("setup.keepInDock", in: w) == nil,
+                 "not in an Applications folder: no Keep Dew in the Dock")
+      try await Self.click("setup.primary", "Let's go", in: w, ctx)
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+      ctx.expect(dock.added.isEmpty, "Let's go didn't add Dew to the Dock", "\(dock.added)")
     }
 
     s.test("setup: a declined Keychain prompt says so on the page, Try again brings the passwords, the page never ends silently",
