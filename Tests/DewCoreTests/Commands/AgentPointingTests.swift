@@ -201,6 +201,33 @@ final class AgentPointingTests: XCTestCase {
     XCTAssertNil(AgentPointingLayout.arrow(from: note, to: note.insetBy(dx: 10, dy: 10)), "none when they touch")
   }
 
+  /// A note's arrow: a note below-right of a wide field with another field just under it (a form's Member ID over
+  /// Date of birth) lands on the field's right side, inside its height, not on the edge it shares with the field below.
+  func testANotesArrowLandsOnItsOwnBoxsSide() throws {
+    let member = CGRect(x: 540, y: 354, width: 260, height: 34)
+    let below = CGRect(x: 540, y: 398, width: 260, height: 34)
+    let note = CGRect(x: 770, y: 450, width: 236, height: 76)
+    let arrow = try XCTUnwrap(AgentPointingLayout.arrow(from: note, to: member, facingSide: true))
+    XCTAssertEqual(arrow.end.x, member.maxX + 4, accuracy: 0.5, "on the side facing the note")
+    XCTAssertTrue(arrow.end.y > member.minY + 6 && arrow.end.y < member.maxY - 6, "well inside its own height: \(arrow.end)")
+    XCTAssertFalse(below.insetBy(dx: -4, dy: -4).contains(arrow.end), "nowhere near the field below")
+    XCTAssertEqual(cos(arrow.angle), -1, accuracy: 0.001, "arriving square to that side, leftward")
+    let plain = try XCTUnwrap(AgentPointingLayout.arrow(from: note, to: member))
+    XCTAssertEqual(plain.end.y, member.maxY + 4, accuracy: 0.5, "without it, as a question's arrow: the edge toward the middle")
+  }
+
+  /// A note with an arrow goes where its arrow crosses nothing it avoids: with Date of birth's note beside its field, Member
+  /// ID's arrow note doesn't sit below it with its arrow across that note.
+  func testAnArrowNoteKeepsItsArrowClear() {
+    let member = CGRect(x: 540, y: 354, width: 260, height: 34)
+    let dob = CGRect(x: 540, y: 398, width: 260, height: 34)
+    let dobNote = CGRect(x: 818, y: 400, width: 172, height: 30)
+    let size = CGSize(width: 320, height: 46)
+    let note = AgentPointingLayout.note(size: size, box: member, view: CGSize(width: 1280, height: 800), avoid: [dob, dobNote.insetBy(dx: -8, dy: -8)], far: true)
+    XCTAssertTrue(AgentPointingLayout.arrowIsClear(from: note, to: member, avoid: [dob, dobNote]), "\(note)")
+    XCTAssertFalse(note.intersects(dobNote))
+  }
+
   func testLongArrowShowsOnlyItsEndAimedAtWhereItLeaves() throws {
     let banner = CGRect(x: 600, y: 20, width: 380, height: 60)
     let box = CGRect(x: 100, y: 560, width: 120, height: 40)

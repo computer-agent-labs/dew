@@ -24,7 +24,17 @@ extension DewCommands {
     }
     guard let target = args.positionals.first else { return listPointings(summary, keys: keys) }
     try await requireAgentAccess(to: summary)
-    let spec = try pointing(args, label: args.positionals.count > 1 ? args.rest(from: 1) : nil, caller: caller)
+    // `--site`: the note names the page's site, Dew's words before the agent's (Dew Agent asks for it on a secret field
+    // or a page it opened). In ASCII (punycode for an international name): a look-alike (аpple.com, with a Cyrillic а)
+    // reads as xn--pple-43d.com. Foundation's host is already punycode; a Unicode one is turned into it here.
+    if args.has("site"), args[option: "note"] == nil { throw Failure("--site goes with a --note", code: 2) }
+    var spec = try pointing(args, label: args.positionals.count > 1 ? args.rest(from: 1) : nil, caller: caller)
+    if args.has("site") {
+      spec.site = summary.url.flatMap { $0.host(percentEncoded: false) }.map { host -> String in
+        let ascii = host.unicodeScalars.allSatisfy(\.isASCII) ? host : (URL(string: "https://\(host)")?.host(percentEncoded: false) ?? host)
+        return ascii.hasPrefix("www.") ? String(ascii.dropFirst(4)) : ascii
+      }
+    }
     let life = try Self.checked(AgentPointing.life(args[option: "for"]))
     if let id = args[option: "id"], !AgentPointing.isUsableID(id) {
       throw Failure("--id is up to 24 letters, digits, - or _", code: 2)
@@ -109,6 +119,7 @@ extension DewCommands {
       throw Failure("it was taken down before it showed (the page changed, or it was cleared or stopped meanwhile)")
     }
     done = true
+    presence.pointerStepsAside(on: page.id, for: key)
     let offscreen = item.rect.map { rect in
       let box = AgentCursorGeometry.viewRect(rect, facts: item.facts, viewWidth: browser.view.bounds.width)
       return AgentPointingLayout.offView(box, view: browser.view.bounds.size) != nil

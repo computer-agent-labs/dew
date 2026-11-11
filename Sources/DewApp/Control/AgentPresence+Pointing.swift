@@ -27,6 +27,8 @@ extension AgentPresence {
     var fromQuestion = false
     /// Its id is taken while the page is asked where it is (`DewCommands.place`): nothing to draw or list yet.
     var pending = false
+    /// The page's site, said on the note (`--site`).
+    var site: String?
 
     var facts: AgentCursorGeometry.PageFacts {
       AgentCursorGeometry.PageFacts(rect: rect, point: nil, innerWidth: innerWidth, visualScale: visualScale, visualOffset: visualOffset)
@@ -37,6 +39,13 @@ extension AgentPresence {
 
   /// What's up on a page, oldest first.
   func pointings(on tabID: UUID) -> [PointingBook.Entry] { pointingBook.entries(on: tabID) }
+
+  /// `key` pointed something out on the page: its pointer there steps aside, so it isn't left on a control the
+  /// person is told to press; it comes back with the agent's next input.
+  func pointerStepsAside(on tabID: UUID, for key: AgentCallerKey) {
+    guard cursors[tabID] != nil, marks[tabID]?.key == key else { return }
+    cursors[tabID] = nil
+  }
 
   func changePointings(_ change: (inout PointingBook) -> Void) {
     var book = pointingBook
