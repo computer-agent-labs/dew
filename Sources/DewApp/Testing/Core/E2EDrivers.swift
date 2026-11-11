@@ -110,7 +110,7 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2eTreeContext() -> E2ETreeContext
   /// Optional: flush, then read the persisted tree back from disk (E2ETabInvariants 11, persistence).
   func e2eReloadPersistedWorkspaces() async -> [E2EWorkspaceSnapshot]?
-  /// Optional: identifiers of presented modals (bottom → top), e.g. "confirm.Quitting Dew?", "popup.12".
+  /// Optional: identifiers of presented modals (bottom → top), e.g. "cmd.Quitting Dew?", "popup.12".
   func e2ePresentedModalIDs() -> [String]
   /// Optional: the page view to click for a tab (the mock engine draws links at fixed positions).
   func e2ePageView(tabID: String) -> NSView?

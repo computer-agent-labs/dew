@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The active browser window's controller.
   var mainWindowController: MainWindowController? { appState.flatMap { services?.windows.controller(of: $0) } }
   var pendingURLs: [URL] = []
-  private var lastQuitRequest: Date?
   var commandSystem: CommandSystem?
   var menuBar: MenuBarBuilder?
   /// Import from other browsers (`CommandSystem.importer` is weak).
@@ -648,32 +647,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return "com.dewbrowser.macos.profile." + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
   }
 
+  /// ⌘Q's hold / double-tap is the keyboard pipeline's (`KeyEventPipeline.handleQuit`, with "Hold or double tap ⌘Q to
+  /// quit" from `CommandSettings`): a quit that reaches here is confirmed.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    let reply = terminateReply()
+    let reply = shutDownThenTerminate()
     // A held log out / restart / shutdown quit whose request ends here without starting Dew's quit ("Quitting Dew?"):
     // answered at once, cancelled, as AppKit did, instead of never (`PowerOffQuit`). Checked here, not after the
     // request: DewEngineApplication runs the terminate later.
     if reply == .terminateCancel, !isTerminating { PowerOffQuit.answerHeld(cancelled: true) }
     return reply
-  }
-
-  private func terminateReply() -> NSApplication.TerminateReply {
-    // With the command system installed, ⌘Q hold / double-tap is the keyboard pipeline's (it calls terminate once
-    // confirmed); this fallback guard only runs without it.
-    guard commandSystem == nil else { return shutDownThenTerminate() }
-    // Quit protection is on unless turned off (`blockAccidentalQuitProtection`, default false = protected).
-    guard let app = appState, !(app.defaults.object(forKey: "blockAccidentalQuitProtection") as? Bool ?? false) else { return shutDownThenTerminate() }
-    // Hold or double-tap ⌘Q: the first request shows "Quitting Dew?", a second within 1 s quits.
-    if let last = lastQuitRequest, Date().timeIntervalSince(last) < 1.0 { return shutDownThenTerminate() }
-    guard NSApp.currentEvent?.type == .keyDown else { return shutDownThenTerminate() }
-    lastQuitRequest = Date()
-    app.modals.present(.confirmation(ConfirmationRequest(title: "Quitting Dew?", message: "Hold or double tap ⌘Q to quit the app.",
-                                                         icon: "👋", buttons: [])))
-    Task { @MainActor [weak app] in
-      do { try await Task.sleep(for: .seconds(1)) } catch { return }
-      app?.modals.remove(id: "confirm.Quitting Dew?")
-    }
-    return .terminateCancel
   }
 
   /// Quit: flush the session synchronously, then let the engine close its browsers and tear Chromium down
