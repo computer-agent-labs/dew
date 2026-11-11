@@ -216,16 +216,115 @@ final class AgentPointingTests: XCTestCase {
     XCTAssertEqual(plain.end.y, member.maxY + 4, accuracy: 0.5, "without it, as a question's arrow: the edge toward the middle")
   }
 
-  /// A note with an arrow goes where its arrow crosses nothing it avoids: with Date of birth's note beside its field, Member
-  /// ID's arrow note doesn't sit below it with its arrow across that note.
-  func testAnArrowNoteKeepsItsArrowClear() {
-    let member = CGRect(x: 540, y: 354, width: 260, height: 34)
-    let dob = CGRect(x: 540, y: 398, width: 260, height: 34)
-    let dobNote = CGRect(x: 818, y: 400, width: 172, height: 30)
-    let size = CGSize(width: 320, height: 46)
-    let note = AgentPointingLayout.note(size: size, box: member, view: CGSize(width: 1280, height: 800), avoid: [dob, dobNote.insetBy(dx: -8, dy: -8)], far: true)
-    XCTAssertTrue(AgentPointingLayout.arrowIsClear(from: note, to: member, avoid: [dob, dobNote]), "\(note)")
-    XCTAssertFalse(note.intersects(dobNote))
+  // The dentist form, whose notes must never point in the wrong order: Insurance, Member ID, Date of birth, one under
+  // the other, 34 pt tall, 10 pt apart.
+  let insurer = CGRect(x: 540, y: 310, width: 260, height: 34)
+  let member = CGRect(x: 540, y: 354, width: 260, height: 34)
+  let dob = CGRect(x: 540, y: 398, width: 260, height: 34)
+  let form = CGSize(width: 1280, height: 800)
+
+  func formSpots() -> [AgentPointingLayout.Spot] {
+    [.init(id: "member", size: CGSize(width: 320, height: 64), box: member, gap: AgentPointingLayout.arrowGap),
+     .init(id: "dob", size: CGSize(width: 180, height: 30), box: dob, gap: AgentPointingLayout.noteGap),
+     .init(id: "insurer", size: CGSize(width: 130, height: 24), box: insurer, gap: AgentPointingLayout.tagGap, tag: true)]
+  }
+
+  /// Notes and tags read top to bottom in the order of their fields, whatever order they came in, and none covers another.
+  func testStackedNotesKeepTheirFieldsOrderWhateverTheCallOrder() throws {
+    let spots = formSpots()
+    for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2], [0, 2, 1], [2, 0, 1], [1, 2, 0]] {
+      let frames = AgentPointingLayout.stack(order.map { spots[$0] }, view: form)
+      let i = try XCTUnwrap(frames["insurer"]), m = try XCTUnwrap(frames["member"]), d = try XCTUnwrap(frames["dob"])
+      XCTAssertLessThan(i.minY, m.minY, "\(order)")
+      XCTAssertLessThan(m.minY, d.minY, "\(order)")
+      XCTAssertEqual(AgentPointingLayout.stack(spots, view: form), frames, "the same wherever it starts")
+      for (a, b) in [(i, m), (m, d), (i, d)] { XCTAssertFalse(a.intersects(b), "\(a) \(b)") }
+      for frame in [i, m, d] { XCTAssertFalse([insurer, member, dob].contains { $0.intersects(frame) }, "off the fields") }
+    }
+    let frames = AgentPointingLayout.stack(spots, view: form)
+    XCTAssertEqual(frames["insurer"]?.minX, insurer.maxX + AgentPointingLayout.tagGap,
+                   "the tag beside its field, as in the reference layout")
+    XCTAssertEqual(frames["insurer"]?.midY, insurer.midY, "level with it")
+  }
+
+  /// Long notes that would cover each other go down in order, each just clear of the one before; the one that moved off
+  /// its field takes a leader, and its leader crosses no other note.
+  func testLongNotesPushDownInOrder() throws {
+    let tall = CGSize(width: 240, height: 90)
+    let spots = [AgentPointingLayout.Spot(id: "a", size: tall, box: insurer, gap: AgentPointingLayout.noteGap),
+                 .init(id: "b", size: tall, box: member, gap: AgentPointingLayout.noteGap),
+                 .init(id: "c", size: tall, box: dob, gap: AgentPointingLayout.noteGap)]
+    let frames = AgentPointingLayout.stack(spots.reversed(), view: form)
+    let a = try XCTUnwrap(frames["a"]), b = try XCTUnwrap(frames["b"]), c = try XCTUnwrap(frames["c"])
+    XCTAssertEqual(a.midY, insurer.midY, "the first stays level with its field")
+    XCTAssertEqual(a.minX, insurer.maxX + AgentPointingLayout.noteGap,
+                   "its leader doesn't pass it: the reference layout's gap")
+    XCTAssertEqual(b.minX, member.maxX + AgentPointingLayout.leaderRoom, "its leader passes it: room for the leader")
+    XCTAssertEqual(c.minX, dob.maxX + AgentPointingLayout.leaderRoom)
+    XCTAssertEqual(b.minY, a.maxY + AgentPointingLayout.stackGap, "the next just clear of it")
+    XCTAssertEqual(c.minY, b.maxY + AgentPointingLayout.stackGap)
+    XCTAssertFalse(AgentPointingLayout.isAway(a, from: spots[0]))
+    XCTAssertTrue(AgentPointingLayout.isAway(c, from: spots[2]), "far below its field: a leader")
+    let leader = try XCTUnwrap(AgentPointingLayout.arrow(from: c, to: dob, facingSide: true))
+    XCTAssertEqual(leader.start.x, c.minX, accuracy: 0.5, "it leaves the note's side facing the field")
+    for t in stride(from: 0.0, through: 1.0, by: 0.05) {
+      let u = 1 - t
+      let curve = CGPoint(x: u * u * u * leader.start.x + 3 * u * u * t * leader.control1.x + 3 * u * t * t * leader.control2.x + t * t * t * leader.neck.x,
+                          y: u * u * u * leader.start.y + 3 * u * u * t * leader.control1.y + 3 * u * t * t * leader.control2.y + t * t * t * leader.neck.y)
+      let neck = CGPoint(x: leader.neck.x + (leader.end.x - leader.neck.x) * t, y: leader.neck.y + (leader.end.y - leader.neck.y) * t)
+      for p in [curve, neck] { XCTAssertFalse(a.contains(p) || b.contains(p), "the leader crosses no other note: \(p)") }
+    }
+  }
+
+  /// Only the note moved off its box and those its leader passes move out for it; one above and one below stay beside
+  /// their boxes at the usual gap.
+  func testOnePushedNoteLeavesTheOthersBesideTheirBoxes() throws {
+    let tall = CGSize(width: 240, height: 120), short = CGSize(width: 180, height: 30)
+    let top = CGRect(x: 540, y: 200, width: 260, height: 34), low = CGRect(x: 540, y: 620, width: 260, height: 34)
+    let spots = [AgentPointingLayout.Spot(id: "top", size: short, box: top, gap: AgentPointingLayout.noteGap),
+                 .init(id: "b", size: tall, box: member, gap: AgentPointingLayout.noteGap),
+                 .init(id: "c", size: tall, box: dob, gap: AgentPointingLayout.noteGap),
+                 .init(id: "low", size: short, box: low, gap: AgentPointingLayout.noteGap),
+                 .init(id: "tag", size: CGSize(width: 120, height: 24), box: insurer, gap: AgentPointingLayout.tagGap, tag: true)]
+    let frames = AgentPointingLayout.stack(spots, view: form)
+    let c = try XCTUnwrap(frames["c"])
+    XCTAssertTrue(AgentPointingLayout.isAway(c, from: spots[2]), "pushed off its field")
+    XCTAssertEqual(c.minX, dob.maxX + AgentPointingLayout.leaderRoom)
+    XCTAssertEqual(frames["b"]?.minX, member.maxX + AgentPointingLayout.leaderRoom, "its leader passes this one")
+    XCTAssertEqual(frames["top"]?.minX, top.maxX + AgentPointingLayout.noteGap, "above: as it was")
+    XCTAssertEqual(frames["low"]?.minX, low.maxX + AgentPointingLayout.noteGap, "below: as it was")
+    XCTAssertEqual(frames["tag"]?.minX, insurer.maxX + AgentPointingLayout.tagGap, "a tag above it: as it was")
+  }
+
+  /// A run that would end below the view moves up together, in order, and stays in it.
+  func testAStackNearTheBottomShiftsUp() throws {
+    let low = CGSize(width: 1280, height: 520)
+    let tall = CGSize(width: 240, height: 90)
+    let spots = [AgentPointingLayout.Spot(id: "a", size: tall, box: insurer, gap: AgentPointingLayout.noteGap),
+                 .init(id: "b", size: tall, box: member, gap: AgentPointingLayout.noteGap),
+                 .init(id: "c", size: tall, box: dob, gap: AgentPointingLayout.noteGap)]
+    let frames = AgentPointingLayout.stack(spots, view: low)
+    let a = try XCTUnwrap(frames["a"]), b = try XCTUnwrap(frames["b"]), c = try XCTUnwrap(frames["c"])
+    XCTAssertEqual(c.maxY, low.height - AgentPointingLayout.margin, "the last at the bottom")
+    XCTAssertEqual(b.maxY, c.minY - AgentPointingLayout.stackGap, "the one above it moved up too")
+    XCTAssertEqual(a.maxY, b.minY - AgentPointingLayout.stackGap)
+    XCTAssertLessThan(a.minY, b.minY)
+  }
+
+  /// No room on the right (a narrow page): the other side, then below, the order kept.
+  func testANarrowPageFallsBackAndKeepsTheOrder() throws {
+    let narrow = CGSize(width: 420, height: 800)
+    let a = CGRect(x: 60, y: 100, width: 300, height: 34), b = CGRect(x: 60, y: 144, width: 300, height: 34)
+    let spots = [AgentPointingLayout.Spot(id: "b", size: CGSize(width: 240, height: 46), box: b, gap: AgentPointingLayout.noteGap),
+                 .init(id: "a", size: CGSize(width: 240, height: 46), box: a, gap: AgentPointingLayout.noteGap)]
+    let frames = AgentPointingLayout.stack(spots, view: narrow)
+    let fa = try XCTUnwrap(frames["a"]), fb = try XCTUnwrap(frames["b"])
+    XCTAssertLessThan(fa.minY, fb.minY)
+    XCTAssertFalse(fa.intersects(fb))
+    for frame in [fa, fb] {
+      XCTAssertTrue(CGRect(origin: .zero, size: narrow).insetBy(dx: AgentPointingLayout.margin, dy: 0).contains(frame), "in view: \(frame)")
+      XCTAssertFalse(frame.intersects(a) || frame.intersects(b), "off both fields: \(frame)")
+    }
   }
 
   /// A note can't pass for Dew's site line (`--site`: "example.com · …"): a note starting with a site is a note with a

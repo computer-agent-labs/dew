@@ -47,11 +47,9 @@ struct AgentPointLayer: View {
     let placed = AgentPointOverlay.placed(entries, boxes: boxes, viewSize: size, clear: Array(clear.values))
     ZStack(alignment: .topLeading) {
       ForEach(entries, id: \.id) { entry in
-        // Off Dew's own things and the other boxes: a tag beside one box doesn't cover the next field along. And off the
-        // tags and notes placed before it, so two notes near each other don't crowd (`placed`).
-        let others = boxes.filter { $0.id != entry.id }.map(\.box)
+        // Where its tag or note goes: with the page's others, in the order of what they point at (`placed`).
         AgentPointingView(entry: entry.item, key: entry.key, id: entry.id, serial: entry.serial, viewSize: size,
-                          avoid: Array(clear.values) + others + (placed[entry.id] ?? []),
+                          spot: placed[entry.id]?.frame, away: placed[entry.id]?.away ?? false,
                           banner: clear["question"], edgeAlong: along[entry.id], tabID: tabID)
       }
     }
@@ -121,27 +119,26 @@ enum AgentPointDrawing {
 
 extension AgentPointOverlay {
   /// Where along its edge each sign for a box out of view goes, spread so none covers another.
-  /// For each pointing, the tags and notes placed before it, a little bigger (Dew Agent's form captures): tags and notes
-  /// beside their boxes first, then notes with an arrow, which have the corners and further off to go to. Placed with the
-  /// same layout calls the view makes, so what one avoids is where the other is drawn.
+  /// Where each tag and note on the page goes: in the order of what they point at, off Dew's own things and
+  /// every box (`AgentPointingLayout.stack`), and whether it ended so far off its box that it takes a leader to it. A
+  /// note the agent placed itself (`noteAt`) stays where it was put.
   static func placed(_ entries: [AgentPresence.PointingBook.Entry], boxes: [(id: String, box: CGRect)], viewSize: CGSize,
-                     clear: [CGRect]) -> [String: [CGRect]] {
-    let order = entries.sorted { ($0.item.style == .arrow ? 1 : 0, $0.serial) < ($1.item.style == .arrow ? 1 : 0, $1.serial) }
-    var frames: [CGRect] = []
-    var result: [String: [CGRect]] = [:]
-    for entry in order {
-      guard let box = boxes.first(where: { $0.id == entry.id })?.box, AgentPointingLayout.offView(box, view: viewSize) == nil else { continue }
-      result[entry.id] = frames.map { $0.insetBy(dx: -8, dy: -8) }
-      guard let text = entry.item.text, entry.item.noteAt == nil else { continue }
-      let avoid = clear + boxes.filter { $0.id != entry.id }.map(\.box) + result[entry.id]!
+                     clear: [CGRect]) -> [String: (frame: CGRect, away: Bool)] {
+    let spots = entries.compactMap { entry -> AgentPointingLayout.Spot? in
+      guard let text = entry.item.text, entry.item.noteAt == nil, let box = boxes.first(where: { $0.id == entry.id })?.box,
+            AgentPointingLayout.offView(box, view: viewSize) == nil else { return nil }
       let beside = AgentPointingView.besides(entry.item, box, viewSize: viewSize)
-      if entry.item.style == .box {
-        frames.append(AgentPointingLayout.tag(size: AgentPointingTag.size(text: text), box: beside, view: viewSize, avoid: avoid))
-      } else {
-        frames.append(AgentPointingLayout.note(size: AgentPointingNote.size(text: text, site: entry.item.site), box: beside, view: viewSize,
-                                               avoid: avoid, far: entry.item.style == .arrow))
+      switch entry.item.style {
+      case .box:
+        return .init(id: entry.id, size: AgentPointingTag.size(text: text), box: beside, gap: AgentPointingLayout.tagGap, tag: true)
+      case .note, .arrow:
+        return .init(id: entry.id, size: AgentPointingNote.size(text: text, site: entry.item.site), box: beside,
+                     gap: entry.item.style == .arrow ? AgentPointingLayout.arrowGap : AgentPointingLayout.noteGap)
       }
     }
+    let frames = AgentPointingLayout.stack(spots, view: viewSize, avoid: clear + boxes.map(\.box))
+    var result: [String: (frame: CGRect, away: Bool)] = [:]
+    for spot in spots { if let frame = frames[spot.id] { result[spot.id] = (frame, AgentPointingLayout.isAway(frame, from: spot)) } }
     return result
   }
 
@@ -166,7 +163,9 @@ private struct AgentPointingView: View {
   let id: String
   let serial: Int
   let viewSize: CGSize
-  let avoid: [CGRect]
+  /// Its tag's or note's frame (`AgentPointOverlay.placed`), and whether that's far enough off its box to take a leader.
+  let spot: CGRect?
+  let away: Bool
   let banner: CGRect?
   /// Where along the edge its sign goes, spread from the others (`AgentPointOverlay.edgeSigns`).
   let edgeAlong: CGFloat?
@@ -202,14 +201,13 @@ private struct AgentPointingView: View {
 
   @ViewBuilder private func drawing(_ box: CGRect) -> some View {
     let note = noteFrame(box)
-    let from = entry.fromQuestion ? banner : note
-    if let from, entry.style == .arrow || entry.fromQuestion, let arrow = AgentPointingLayout.arrow(from: from, to: box, facingSide: !entry.fromQuestion) {
+    let tag = tagFrame(box)
+    let from = entry.fromQuestion ? banner : note ?? tag
+    if let from, entry.style == .arrow || entry.fromQuestion || away, let arrow = AgentPointingLayout.arrow(from: from, to: box, facingSide: !entry.fromQuestion) {
       AgentPointingArrow(arrow: arrow, colour: colour, draws: moves, serial: serial, viewSize: viewSize)
     }
     AgentPointingBox(box: box, colour: colour, e2eName: "agent.point.box.\(tabID.uuidString).\(id)")
-    if entry.style == .box, let text = entry.text {
-      let size = AgentPointingTag.size(text: text)
-      let frame = AgentPointingLayout.tag(size: size, box: Self.besides(entry, box, viewSize: viewSize), view: viewSize, avoid: avoid)
+    if let frame = tag, let text = entry.text {
       AgentPointingTag(text: text, colour: colour)
         .frame(width: frame.width, height: frame.height)
         .pointFrame("agent.point.tag.\(tabID.uuidString).\(id)")
@@ -230,8 +228,14 @@ private struct AgentPointingView: View {
       let p = AgentCursorGeometry.viewPoint(at, facts: entry.facts, viewWidth: viewSize.width)
       return AgentPointingLayout.clamp(CGRect(origin: p, size: size), in: viewSize)
     }
-    return AgentPointingLayout.note(size: size, box: Self.besides(entry, box, viewSize: viewSize), view: viewSize, avoid: avoid,
-                                    far: entry.style == .arrow)
+    return spot ?? AgentPointingLayout.note(size: size, box: Self.besides(entry, box, viewSize: viewSize), view: viewSize,
+                                            far: entry.style == .arrow)
+  }
+
+  private func tagFrame(_ box: CGRect) -> CGRect? {
+    guard entry.style == .box, let text = entry.text else { return nil }
+    return spot ?? AgentPointingLayout.tag(size: AgentPointingTag.size(text: text), box: Self.besides(entry, box, viewSize: viewSize),
+                                           view: viewSize)
   }
 
   /// The box and what follows the element on its line (a heading's "[edit]"), which a tag or note beside it keeps clear

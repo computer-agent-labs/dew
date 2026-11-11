@@ -62,12 +62,7 @@ public enum AgentPointingLayout {
     let spots = far ? corners + beside : beside
     let rects = spots.map { CGRect(origin: $0, size: size) }
     let inView = CGRect(origin: .zero, size: view).insetBy(dx: margin, dy: margin)
-    // A note with an arrow also wants its arrow clear: not drawn across another note, tag or box.
-    if let whole = rects.first(where: { inView.contains($0) && !$0.intersects(box) && fits($0, view: view, avoid: avoid)
-                                         && (!far || arrowIsClear(from: $0, to: box, avoid: avoid)) }) {
-      return whole
-    }
-    if far, let whole = rects.first(where: { inView.contains($0) && !$0.intersects(box) && fits($0, view: view, avoid: avoid) }) {
+    if let whole = rects.first(where: { inView.contains($0) && !$0.intersects(box) && fits($0, view: view, avoid: avoid) }) {
       return whole
     }
     // Nowhere whole: kept in the view, hiding as little of the box as can be.
@@ -232,18 +227,6 @@ public enum AgentPointingLayout {
     if source.midX >= box.maxX { return CGPoint(x: box.maxX + outset, y: y) }
     if source.midX <= box.minX { return CGPoint(x: box.minX - outset, y: y) }
     return source.midY >= box.maxY ? CGPoint(x: x, y: box.maxY + outset) : CGPoint(x: x, y: box.minY - outset)
-  }
-
-  /// The straight line from a note to where its arrow lands on `box` crosses none of `avoid` (sampled along it).
-  public static func arrowIsClear(from note: CGRect, to box: CGRect, avoid: [CGRect]) -> Bool {
-    let end = facingEnd(of: box, from: note, outset: 4)
-    let start = edgePoint(of: note, toward: end)
-    for step in 1..<24 {
-      let t = CGFloat(step) / 24
-      let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-      if avoid.contains(where: { $0.contains(p) }) { return false }
-    }
-    return true
   }
 
   /// The outward normal of `rect`'s edge nearest `point`.
