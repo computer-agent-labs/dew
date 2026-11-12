@@ -92,6 +92,20 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.session.map(\.title), ["Helium window 1", "Helium window 2"])
   }
 
+  /// Aside (Chromium by At Inc., `at.studio.AsideBrowser`) keeps a Chrome-format profile in `Application Support/Aside`,
+  /// its cookie key in "Aside Safe Storage".
+  func testAsideReadsLikeChromeFromItsOwnFolder() throws {
+    try fixture.makeChrome(root: "Library/Application Support/Aside")
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("at.studio.AsideBrowser"), .aside)
+    XCTAssertEqual(ImportBrowser.aside.safeStorageService, "Aside Safe Storage")
+    XCTAssertTrue(fixture.locator.hasData(for: .aside))
+    XCTAssertEqual(ImportBrowser.aside.supportedTypes, ImportBrowser.chrome.supportedTypes)
+    try assertChromiumCookies(browser: .aside)
+    let payload = importer().read(browser: .aside, profile: nil, types: [.history, .bookmarks, .session], now: now)
+    XCTAssertEqual(payload.succeeded, [.history, .bookmarks, .session], "\(payload.failures)")
+    XCTAssertEqual(payload.session.map(\.title), ["Aside window 1", "Aside window 2"])
+  }
+
   private func assertChromiumCookies(browser: ImportBrowser, file: StaticString = #filePath, line: UInt = #line) throws {
     let payload = importer().read(browser: browser, profile: nil, types: [.cookies], now: now)
     XCTAssertEqual(payload.succeeded, [.cookies], "\(payload.failures)", file: file, line: line)
