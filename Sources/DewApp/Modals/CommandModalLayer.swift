@@ -348,8 +348,8 @@ struct CommandModalContent: View {
       ReportSheetView(request: request, room: ReportSheetRoom(windowHeight: windowSize.height, topBar: topBarHeight,
                                                               top: ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)))
 
-    case .reports(let number):
-      ReportsModalView(number: number)
+    case .reports(let code):
+      ReportsModalView(code: code)
 
     case .workspaceMoveView(let target):
       WorkspaceMoveModalView(target: target)

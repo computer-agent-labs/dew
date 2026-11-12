@@ -143,7 +143,7 @@ extension Commands {
       CommandDefinition(.showReports, row: { _ in
         CommandRow(title: "Your reports", subtitle: "what you've sent and the Dew team's answers", icon: .symbol("tray.full.fill"),
                    category: .help, keywords: "feedback problems ideas status answers tickets", priority: .low)
-      }) { inv in inv.modals.present(.reports(number: nil), keyboardShortcut: inv.keyboardShortcut) },
+      }) { inv in inv.modals.present(.reports(code: nil), keyboardShortcut: inv.keyboardShortcut) },
 
       CommandDefinition(.toggleCheatSheet, row: { _ in
         CommandRow(title: "Shortcuts cheat sheet", icon: .symbol("keyboard"), category: .help, keywords: "keyboard", priority: .low)

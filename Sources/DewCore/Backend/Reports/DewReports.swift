@@ -34,7 +34,8 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     public var bytes: Int
   }
 
-  public var number: Int
+  /// Its name, DEW-7K2M: `DEW-` and 4 random characters.
+  public var code: String
   public var kind: DewReportKind
   public var title: String
   public var text: String
@@ -55,25 +56,30 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var mac: Mac
   public var attachments: [Attachment]
 
-  public var id: Int { number }
-  /// DEW-12.
-  public var reference: String { "DEW-\(number)" }
+  public var id: String { code }
 
   enum CodingKeys: String, CodingKey {
-    case number, kind, title, text, status, closedReason, fixedInBuild, fixedInVersion, fixedNote, createdAt, updatedAt, unread, app, mac, attachments
+    case code, kind, title, text, status, closedReason, fixedInBuild, fixedInVersion, fixedNote, createdAt, updatedAt, unread, app, mac, attachments
   }
 
-  public init(number: Int, kind: DewReportKind, title: String, text: String, status: Status, closedReason: ClosedReason? = nil,
+  public init(code: String, kind: DewReportKind, title: String, text: String, status: Status, closedReason: ClosedReason? = nil,
               fixedInBuild: Int? = nil, fixedInVersion: String? = nil, fixedNote: String? = nil, createdAt: Double, updatedAt: Double,
               unread: Bool = false, app: App, mac: Mac, attachments: [Attachment] = []) {
-    self.number = number; self.kind = kind; self.title = title; self.text = text; self.status = status
+    self.code = code; self.kind = kind; self.title = title; self.text = text; self.status = status
     self.closedReason = closedReason; self.fixedInBuild = fixedInBuild; self.fixedInVersion = fixedInVersion; self.fixedNote = fixedNote; self.createdAt = createdAt; self.updatedAt = updatedAt
     self.unread = unread; self.app = app; self.mac = mac; self.attachments = attachments
   }
 
+  /// A server from before codes sent `number` instead.
+  private enum LegacyKeys: String, CodingKey { case number }
+
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    number = try c.decode(Int.self, forKey: .number)
+    if let code = try c.decodeIfPresent(String.self, forKey: .code) {
+      self.code = code
+    } else {
+      code = "DEW-\(try decoder.container(keyedBy: LegacyKeys.self).decode(Int.self, forKey: .number))"
+    }
     kind = (try? c.decode(DewReportKind.self, forKey: .kind)) ?? .problem
     title = try c.decode(String.self, forKey: .title)
     text = try c.decode(String.self, forKey: .text)
@@ -147,21 +153,21 @@ public struct DewFixedReports: Equatable, Sendable {
   public var isEmpty: Bool { problems.isEmpty && ideas.isEmpty }
 
   /// Reports marked fixed in a build after `after` (the build the person updated from) up to `currentBuild` (this app
-  /// has the fix), oldest number first. A build with no What's new notes of its own counts too.
+  /// has the fix), oldest first. A build with no What's new notes of its own counts too.
   public static func shown(_ reports: [DewReport], after: Int?, currentBuild: Int?) -> DewFixedReports {
     guard let current = currentBuild, let after else { return DewFixedReports(problems: [], ideas: []) }
     let fixed = reports.filter { report in
       guard report.status == .fixed, let build = report.fixedInBuild else { return false }
       return build > after && build <= current
-    }.sorted { $0.number < $1.number }
+    }.sorted { $0.createdAt < $1.createdAt }
     return DewFixedReports(problems: fixed.filter { $0.kind == .problem }, ideas: fixed.filter { $0.kind == .idea })
   }
 }
 
 extension DewReport {
-  /// A line of What's new's section: "Pages stay fast after waking from sleep (DEW-12)", the person's own title when
+  /// A line of What's new's section: "Pages stay fast after waking from sleep (DEW-7K2M)", the person's own title when
   /// the team wrote no note.
-  public var fixedLine: String { "\(fixedNote ?? title) (\(reference))" }
+  public var fixedLine: String { "\(fixedNote ?? title) (\(code))" }
 }
 
 /// A message in a report's thread: the person's, or the Dew team's.
@@ -230,23 +236,23 @@ extension DewAPIClient {
   }
 
   /// `GET /v1/tickets/<n>`: one report and its thread.
-  public func report(_ number: Int, token: String) async throws -> ReportThread {
-    try Self.decode(ReportThread.self, try await send(request("GET", "/v1/tickets/\(number)", token: token)))
+  public func report(_ code: String, token: String) async throws -> ReportThread {
+    try Self.decode(ReportThread.self, try await send(request("GET", "/v1/tickets/\(code)", token: token)))
   }
 
   /// `POST /v1/tickets/<n>/messages {text}`.
-  public func replyToReport(_ number: Int, text: String, token: String) async throws -> ReportThread {
+  public func replyToReport(_ code: String, text: String, token: String) async throws -> ReportThread {
     struct Body: Encodable { let text: String }
-    return try Self.decode(ReportThread.self, try await send(json("POST", "/v1/tickets/\(number)/messages", token: token, body: Body(text: text))))
+    return try Self.decode(ReportThread.self, try await send(json("POST", "/v1/tickets/\(code)/messages", token: token, body: Body(text: text))))
   }
 
   /// `POST /v1/tickets/<n>/seen`: the person has seen what changed.
-  public func markReportSeen(_ number: Int, token: String) async throws -> DewReport {
-    try Self.decode(ReportAnswer.self, try await send(json("POST", "/v1/tickets/\(number)/seen", token: token, body: [String: String]()))).ticket
+  public func markReportSeen(_ code: String, token: String) async throws -> DewReport {
+    try Self.decode(ReportAnswer.self, try await send(json("POST", "/v1/tickets/\(code)/seen", token: token, body: [String: String]()))).ticket
   }
 
   /// `DELETE /v1/tickets/<n>/attachments`: the crash report sent with it is deleted.
-  public func deleteReportAttachments(_ number: Int, token: String) async throws -> DewReport {
-    try Self.decode(ReportAnswer.self, try await send(request("DELETE", "/v1/tickets/\(number)/attachments", token: token))).ticket
+  public func deleteReportAttachments(_ code: String, token: String) async throws -> DewReport {
+    try Self.decode(ReportAnswer.self, try await send(request("DELETE", "/v1/tickets/\(code)/attachments", token: token))).ticket
   }
 }

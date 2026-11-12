@@ -291,7 +291,7 @@ public enum Modal: Equatable {
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
   /// Help › Your reports: the list, or one report and its thread.
-  case reports(number: Int?)
+  case reports(code: String?)
 
   public static func == (lhs: Modal, rhs: Modal) -> Bool {
     switch (lhs, rhs) {

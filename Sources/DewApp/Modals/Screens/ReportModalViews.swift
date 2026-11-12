@@ -326,7 +326,7 @@ struct ReportSheetView: View {
         if fromNote { (env?.context as? AppState)?.crashNoteReported() }
         // Sent: the sheet closes, unless the person has gone on to another modal meanwhile.
         if env?.modals.modalID == modalID { env?.modals.dismiss() }
-        backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.reference)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
+        backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.code)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
       } catch {
         sending = false
         self.error = DewAPIError.from(error).errorDescription
@@ -350,9 +350,9 @@ private struct ReportSentRow: View {
 
 /// `.reports`: what the person has sent, newest change first; a report opens its thread in place.
 struct ReportsModalView: View {
-  let number: Int?
+  let code: String?
   @Environment(\.commandEnvironment) private var env
-  @State private var open: Int?
+  @State private var open: String?
   @State private var loading = true
 
   private var store: ReportsStore? { env?.backend?.reports }
@@ -360,13 +360,13 @@ struct ReportsModalView: View {
   var body: some View {
     Group {
       if let open {
-        ReportThreadView(number: open) { self.open = nil }
+        ReportThreadView(code: open) { self.open = nil }
       } else {
         list
       }
     }
     .onAppear {
-      open = number
+      open = code
       Task {
         await store?.refresh()
         loading = false
@@ -385,7 +385,7 @@ struct ReportsModalView: View {
           CappedScroll(maxHeight: 330) {
             VStack(spacing: 2) {
               ForEach(reports) { report in
-                ReportRow(report: report) { open = report.number }
+                ReportRow(report: report) { open = report.code }
               }
             }
           }
@@ -421,7 +421,7 @@ private struct ReportRow: View {
         Circle().fill(report.unread ? Color.accentColor : .clear).frame(width: 7, height: 7).padding(.top, 6)
         VStack(alignment: .leading, spacing: 2) {
           Text(report.title).lineLimit(1).font(.body.weight(report.unread ? .semibold : .regular))
-          Text("\(report.reference) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))")
+          Text("\(report.code) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))")
             .font(.callout).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer(minLength: 0)
@@ -434,14 +434,14 @@ private struct ReportRow: View {
     }
     .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
-    .accessibilityIdentifier("reports.row.\(report.number)")
-    .e2eFrame("reports.row.\(report.number)")
+    .accessibilityIdentifier("reports.row.\(report.code)")
+    .e2eFrame("reports.row.\(report.code)")
   }
 }
 
 /// One report: its status in the person's words, what they wrote, the thread, and a field to answer.
 private struct ReportThreadView: View {
-  let number: Int
+  let code: String
   let back: () -> Void
   @Environment(\.commandEnvironment) private var env
   @State private var thread: DewAPIClient.ReportThread?
@@ -450,11 +450,11 @@ private struct ReportThreadView: View {
   @State private var error: String?
 
   private var store: ReportsStore? { env?.backend?.reports }
-  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.number == number } }
+  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.code == code } }
   private var trimmed: String { reply.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
-    ModalDialogView(title: report?.title ?? "DEW-\(number)",
+    ModalDialogView(title: report?.title ?? code,
                     icon: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
                     style: .wide, contentHasButtons: true) {
       VStack(alignment: .leading, spacing: 14) {
@@ -494,7 +494,7 @@ private struct ReportThreadView: View {
   private func status(_ report: DewReport) -> some View {
     let build = AppVersion.build()
     return VStack(alignment: .leading, spacing: 2) {
-      Text("\(report.reference) · \(report.statusTitle(currentBuild: build))").font(.body.weight(.semibold))
+      Text("\(report.code) · \(report.statusTitle(currentBuild: build))").font(.body.weight(.semibold))
         .accessibilityIdentifier("report.thread.status")
       Text(report.statusDetail(currentBuild: build)).font(.callout).foregroundStyle(.secondary)
     }
@@ -530,7 +530,7 @@ private struct ReportThreadView: View {
 
   private func load() async {
     guard let store else { return }
-    do { thread = try await store.thread(number) } catch { self.error = DewAPIError.from(error).errorDescription }
+    do { thread = try await store.thread(code) } catch { self.error = DewAPIError.from(error).errorDescription }
   }
 
   private func send() {
@@ -541,7 +541,7 @@ private struct ReportThreadView: View {
     let text = trimmed
     Task {
       do {
-        thread = try await store.reply(number, text: text)
+        thread = try await store.reply(code, text: text)
         reply = ""
       } catch {
         self.error = DewAPIError.from(error).errorDescription
@@ -554,7 +554,7 @@ private struct ReportThreadView: View {
     guard let store else { return }
     Task {
       do {
-        let updated = try await store.deleteAttachments(number)
+        let updated = try await store.deleteAttachments(code)
         thread?.ticket = updated
       } catch {
         self.error = DewAPIError.from(error).errorDescription

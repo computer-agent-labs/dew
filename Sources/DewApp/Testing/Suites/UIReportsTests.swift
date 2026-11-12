@@ -19,9 +19,11 @@ extension UISuites {
 
       let directories = ReportSheetView.crashDirectories
       let notice = backend.reports.onNotice
-      var notices: [Int] = []
-      backend.reports.onNotice = { report in notices.append(report.number); notice?(report) }
+      var notices: [String] = []
+      backend.reports.onNotice = { report in notices.append(report.code); notice?(report) }
+      let scheme = app.preferences.colorScheme
       ctx.onCleanup {
+        app.colorScheme = scheme
         ReportSheetView.crashDirectories = directories
         backend.reports.onNotice = notice
         backend.reports.drafts = [:]
@@ -72,6 +74,9 @@ extension UISuites {
         (try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.count == 1
       }
       let sent = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the sent report")
+      let code = try ctx.unwrap(sent["code"].string, "the report's code")
+      ctx.expect(code.range(of: "^DEW-[0-9A-HJKMNP-TV-Z]{4}$", options: .regularExpression) != nil, "named DEW- and 4 random characters (\(code))")
+      ctx.expectEqual(backend.reports.reports.first?.code, code, "the app has it by that code")
       ctx.expectEqual(sent["kind"].string, "problem", "a problem")
       ctx.expectEqual(sent["text"].string, "Pages go blank after my Mac wakes from sleep.", "the person's words")
       ctx.expectEqual(sent["app"]["version"].string, ReportDetails.current().app.version, "the version the sheet showed")
@@ -84,26 +89,36 @@ extension UISuites {
       ctx.expect(backend.reports.drafts[.problem] == nil, "the draft is gone")
 
       // The Dew team asks a question (the dashboard's functions, mocked): noticed once.
-      try await E2EDew.mock(ctx, "POST", "/__mock/report-status", body: ["number": 1, "status": "needs_info"])
-      try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: ["number": 1, "text": "Which site was open when it went blank?"])
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-status", body: ["code": code, "status": "needs_info"])
+      try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: ["code": code, "text": "Which site was open when it went blank?"])
       await backend.reports.refresh()
-      ctx.expectEqual(notices, [1], "one notice")
+      ctx.expectEqual(notices, [code], "one notice")
       ctx.expectEqual(backend.reports.unread, 1, "unread")
       await backend.reports.refresh()
-      ctx.expectEqual(notices, [1], "not twice")
+      ctx.expectEqual(notices, [code], "not twice")
 
       env.modals.present(.help)
       await ctx.sleep(0.6)
       ctx.capture(w, "reports-help")
-      env.modals.present(.reports(number: nil))
-      try await ctx.waitUntil("the report in the list", timeout: 5) { E2EViewFrames.frame("reports.row.1", in: w) != nil }
+      app.colorScheme = .light
+      env.modals.present(.reports(code: nil))
+      try await ctx.waitUntil("the report in the list", timeout: 5) { E2EViewFrames.frame("reports.row.\(code)", in: w) != nil }
       await ctx.sleep(0.4)
       ctx.capture(w, "reports-list")
-      let row = try ctx.unwrap(E2EViewFrames.frame("reports.row.1", in: w), "the row")
+      app.colorScheme = .dark
+      await ctx.sleep(0.8)
+      ctx.capture(w, "reports-list-dark")
+      app.colorScheme = .light
+      await ctx.sleep(0.8)
+      let row = try ctx.unwrap(E2EViewFrames.frame("reports.row.\(code)", in: w), "the row")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
       try await ctx.waitUntil("read: no longer unread", timeout: 5) { backend.reports.unread == 0 }
       await ctx.sleep(0.4)
       ctx.capture(w, "reports-thread")
+      app.colorScheme = .dark
+      await ctx.sleep(0.8)
+      ctx.capture(w, "reports-thread-dark")
+      app.colorScheme = .light
       let state = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the report")
       ctx.expectEqual(state["unread"].bool, false, "the server knows it was seen")
     }
@@ -127,7 +142,7 @@ extension UISuites {
       let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: "Pages go blank after my Mac wakes from sleep.",
                                                                     app: .init(version: "0.0.40 (43)", build: 43), mac: ReportDetails.current().mac))
       try await E2EDew.mock(ctx, "POST", "/__mock/report-status", body: [
-        "number": sent.number, "status": "fixed", "fixedInBuild": 44, "fixedInVersion": "0.0.41",
+        "code": sent.code, "status": "fixed", "fixedInBuild": 44, "fixedInVersion": "0.0.41",
         "fixedNote": "Pages stay put after waking from sleep",
       ])
       await backend.reports.refresh()
@@ -135,7 +150,7 @@ extension UISuites {
       ctx.expectEqual(fixed.statusTitle(currentBuild: 43), "Fixed in 0.0.41", "the version it's fixed in")
       ctx.expectEqual(fixed.statusDetail(currentBuild: 43), "It arrives with your next update.", "not yet in this app")
       WhatsNewModalView.currentBuild = { 43 }
-      env.modals.present(.reports(number: sent.number))
+      env.modals.present(.reports(code: sent.code))
       await ctx.sleep(0.8)
       ctx.capture(w, "reports-fixed-in-next-update")
       env.modals.dismiss()
