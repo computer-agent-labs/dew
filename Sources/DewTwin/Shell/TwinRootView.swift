@@ -26,6 +26,8 @@ final class TwinRootView: NSView {
   /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
   private let toasts: TwinToasts
+  /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
+  private let shellModals: TwinShellModalLayer
   private let sidebarDivider: TwinSidebarDivider
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
@@ -44,6 +46,7 @@ final class TwinRootView: NSView {
     splitHandle = TwinSplitHandle(app: app)
     sidebarDivider = TwinSidebarDivider(app: app)
     toasts = TwinToasts(app: app)
+    shellModals = TwinShellModalLayer(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -57,6 +60,7 @@ final class TwinRootView: NSView {
     addSubview(splitHandle)
     addSubview(sidebar)
     addSubview(sidebarDivider)
+    addSubview(shellModals)
     addSubview(toasts)
     addSubview(keyDim)
     observeState()
@@ -90,14 +94,16 @@ final class TwinRootView: NSView {
     cardShadow.frame = bounds
     // SidePaneCard: the side page's card, or a side view on the panel glass; hover mode (a page dragged over) not built.
     let sideShowsPage = PaneToolbarTint.sideShowsPage(app)
-    var shadows = [Self.shadowCard(card: geo.mainCard, cornerRadius: geo.cornerRadius)]
+    // RootView's `shadowCards`: behind a Peek the cards' shadow shrinks onto the cut-back cards.
+    let peek = ModalLayerTwin.peekShown(app)
+    var shadows = [Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)]
     if let card = geo.sideCard, let content = geo.sideContent, !app.rightPanel.showHover {
       sideCard.isHidden = !sideShowsPage
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, motion: motion)
-        shadows.append(Self.shadowCard(card: card, cornerRadius: geo.cornerRadius))
+        shadows.append(Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius))
       } else {
         sidePanel.cornerRadius = geo.cornerRadius
         TwinLayerMotion.set(sidePanel, frame: card, animation: motion)
@@ -122,6 +128,9 @@ final class TwinRootView: NSView {
     if !sidebarDivider.isHidden {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
+    // ModalLayer: not while signed out.
+    shellModals.isHidden = app.requiresSignIn
+    if !app.requiresSignIn { shellModals.place(geo) }
     placeModalLayer(geo)
     // ToastStackView, over the modal layer, under the not-key dim.
     toasts.place(size: bounds.size)
@@ -186,11 +195,13 @@ final class TwinRootView: NSView {
     var sidebarVisible: Bool
     var sidebarDocked: Bool
     var rightPanelWidth: CGFloat
+    var peek: Bool
 
     @MainActor init(_ input: ShellGeometry.Input, _ app: AppState) {
       sidebarVisible = input.sidebarVisible
       sidebarDocked = input.sidebarDocked
       rightPanelWidth = app.rightPanel.showHover ? 0 : input.rightPanelWidth
+      peek = ModalLayerTwin.peekShown(app)
     }
   }
 
@@ -200,6 +211,8 @@ final class TwinRootView: NSView {
   static func implicitMotion(_ motion: Animation?, flags: TwinMotion.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
     if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
     if flags.contains(.disablesAnimations) { return motion }
+    // `.animation(openSpring, value: peekShown)` on the cards' shadow (the cards' own edges run the same spring).
+    if old.peek != new.peek { return AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) }
     if old.sidebarVisible != new.sidebarVisible || old.sidebarDocked != new.sidebarDocked || old.rightPanelWidth != new.rightPanelWidth {
       return AnimationPolicy.app(.fastSnap)
     }
@@ -223,6 +236,7 @@ final class TwinRootView: NSView {
       _ = app.focus.focusMode
       _ = app.preferences.colorScheme
       _ = app.palette.incognito
+      _ = ModalLayerTwin.peekShown(app)
     }, changed: { [weak self] motion in
       guard let self else { return }
       let keys = ImplicitKeys(self.input(size: self.bounds.size), app)

@@ -32,6 +32,8 @@ final class TwinPageCard: NSView {
   private var contentInClip = CGRect.zero
   private var contentRadius: CGFloat = 0
   private var updateGeneration = 0
+  /// How far the card is cut back behind a Peek.
+  private var peekInset: CGFloat = 0
 
   init(app: AppState, pane: Pane) {
     self.app = app
@@ -76,9 +78,16 @@ final class TwinPageCard: NSView {
     // Its insides move with it, on the same curve: SwiftUI animates every frame inside the card together.
     let inside = CGRect(origin: .zero, size: CGSize(width: max(0, clip.width), height: max(0, clip.height)))
     TwinLayerMotion.set(container, frame: inside, animation: motion)
-    newPage?.place(inside, cornerRadius: contentRadius, animation: motion)
-    fill.place(inside, animation: motion)
-    outline.place(inside, animation: motion)
+    // Behind a Peek its edges close in by a gutter on the Peek's spring (PaneCard's `peekInset`): the page's view and the
+    // band by their own masks (shared, `BrowserContainerView.cutBack`, `ToolbarBandFillView.cutBack`), the fill and the
+    // outline here, the new page with them.
+    let peekInset = ModalLayerTwin.peekShown(app) ? ShellGeometry.margin : 0
+    let peekMotion = peekInset != self.peekInset ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
+    self.peekInset = peekInset
+    newPage?.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
+    fill.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
+    outline.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
+    container.cutBack(by: peekInset, cornerRadius: contentRadius)
     TwinLayerMotion.set(self.band, frame: CGRect(x: 0, y: 0, width: inside.width, height: bandHeight), animation: motion)
     updateBand()
     updateEdges()
@@ -94,7 +103,7 @@ final class TwinPageCard: NSView {
               fade: samePage && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     band.showDivider(tint.overBackdrop ? nil : ToolbarBandDivider.color(tint.colorScheme, in: effectiveAppearance),
                      scale: window?.backingScaleFactor ?? 2)
-    band.cutBack(by: 0, cornerRadius: contentRadius, pane: bounds.size)
+    band.cutBack(by: peekInset, cornerRadius: contentRadius, pane: bounds.size)
   }
 
   /// The page has the keyboard in a text field (PaneCard's `typing`): not in Traditional with single keys off.
