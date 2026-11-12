@@ -20,9 +20,12 @@ extension DragController {
       TwinStub.notBuilt("folder drag preview's icon")
       panel.show(TwinTabDragPreview(app: app, session: session, title: title, tab: nil, rowWidth: rowWidth),
                  size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
-    case .workspace, .applet:
-      TwinStub.notBuilt("workspace and applet drag previews")
-      panel.show(NSView(), size: CGSize(width: 1, height: 1), cursorOffsetFromTop: 0)
+    case .workspace(let workspace):
+      let preview = TwinGroup2DragPreviews.workspace(workspace, app: app)
+      panel.show(preview.view, size: preview.size, cursorOffsetFromTop: preview.cursorOffsetFromTop)
+    case .applet(let tab):
+      let preview = TwinGroup2DragPreviews.applet(tab, app: app)
+      panel.show(preview.view, size: preview.size, cursorOffsetFromTop: preview.cursorOffsetFromTop)
     }
     panel.orderFront(nil)
     self.panel = panel

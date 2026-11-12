@@ -106,6 +106,8 @@ final class TwinModalLayer: NSView {
           view = list
         } else if let group3 = PasswordCommandModals.view(for: modal, system: system, app: app) {
           view = group3
+        } else if let group2 = TwinGroup2Modals.view(for: modal, env: system.env, app: app) {
+          view = group2
         } else {
           view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
@@ -150,7 +152,8 @@ final class TwinModalLayer: NSView {
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       + ((content as? TwinG3Modal)?.extraTop(windowHeight: bounds.height) ?? 0)
-    content.frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
+    content.frame = TwinGroup2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
+      ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
     if LiquidGlass.isAvailable {
       panelShadow.isHidden = false

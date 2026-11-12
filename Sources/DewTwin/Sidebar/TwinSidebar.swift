@@ -53,6 +53,14 @@ final class TwinSidebar: NSView {
   private var hoverArea: NSTrackingArea?
   /// How far a hidden panel goes past the window's edge (`FloatingSidebarShadow.reach`).
   static let shadowReach: CGFloat = 48
+  /// The workspace row option (Group2): the swipe view that carries the column (its views move into its live column), the
+  /// title that drops the row, and the row over the column at the controller's frame. Made while the option is on.
+  private var swipeView: TwinWorkspaceSwipeView?
+  private var rowTitle: TwinWorkspaceRowTitle?
+  private var rowView: TwinWorkspaceRowView?
+  /// Where the column's views are laid out from: the swipe view's live column with the row on, else this view.
+  private var columnHost: NSView { swipeView?.live ?? self }
+  private var columnOrigin: CGPoint { swipeView?.frame.origin ?? .zero }
 
   init(app: AppState) {
     self.app = app
@@ -85,6 +93,7 @@ final class TwinSidebar: NSView {
     observation = TwinObservation(read: { [weak self] in
       _ = self?.app.currentWorkspace?.id
       _ = self?.app.workspaceRow.isOn
+      _ = self?.app.workspaceRow.rowFrame
       _ = self?.app.actions.showsApplets(in: self?.app.currentWorkspace)
       if let ws = self?.app.currentWorkspace { _ = self?.app.library.applets(for: ws).count }
     }, changed: { [weak self] _ in self?.updateWorkspace() })
@@ -116,8 +125,46 @@ final class TwinSidebar: NSView {
       controller.setWorkspace(workspace)
       applets.show(workspace)
     }
-    if app.workspaceRow.isOn { TwinStub.notBuilt("workspace row option") }
+    syncRow()
     needsLayout = true
+  }
+
+  /// The workspace row option: on, the column's views (applets to the list, and the update card) move into the swipe view's
+  /// live column and the row's title takes the workspace title's place, the row lying over the column; off, back here.
+  private func syncRow() {
+    let on = app.workspaceRow.isOn
+    guard on != (swipeView != nil) else { return }
+    let row: WorkspaceRowController = app.workspaceRow
+    let column: [NSView] = [applets, actionsRow, list] + (updateCard.map { [$0] } ?? [])
+    if on {
+      let swipe = TwinWorkspaceSwipeView(app: app, swipe: row.swipe)
+      let title = TwinWorkspaceRowTitle(app: app)
+      let view = TwinWorkspaceRowView()
+      addSubview(swipe, positioned: .above, relativeTo: workspaceColumn)
+      for part in column { swipe.live.addSubview(part) }
+      swipe.live.addSubview(title, positioned: .below, relativeTo: actionsRow)
+      workspaceTitle.removeFromSuperview()
+      addSubview(view, positioned: .below, relativeTo: panelHeader)
+      swipeView = swipe
+      rowTitle = title
+      rowView = view
+      row.sidebarAnchor = self
+      row.swipe.view = swipe
+      view.install(app: app, controller: row)
+      row.view = view
+    } else {
+      rowView?.uninstall()
+      rowView?.removeFromSuperview()
+      swipeView?.uninstall()
+      if row.swipe.view === swipeView { row.swipe.view = nil }
+      for part in column { addSubview(part, positioned: .below, relativeTo: panelHeader) }
+      addSubview(workspaceTitle, positioned: .below, relativeTo: actionsRow)
+      rowTitle?.removeFromSuperview()
+      swipeView?.removeFromSuperview()
+      swipeView = nil
+      rowTitle = nil
+      rowView = nil
+    }
   }
 
   /// Places the sidebar (SidebarContainer's body): docked, its column; floating, the panel; hidden, past the window's left
@@ -230,15 +277,15 @@ final class TwinSidebar: NSView {
     let motion = animated ? AnimationPolicy.app(.fastSnap) : nil
     if let old = updateCard {
       updateCard = nil
-      TwinLayerMotion.set(old, frame: old.frame.offsetBy(dx: 0, dy: old.frame.height + 8), animation: motion)
+      TwinLayerMotion.set(old, frame: old.frame.offsetBy(dx: 0, dy: old.frame.height + 8), animation: motion)  // in its own host
       TwinLayerMotion.set(old.layer!, "opacity", to: 0, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.6)) { [weak old] in old?.removeFromSuperview() }
     }
     if let card: NSView = note.map({ TwinCrashNoteCard(app: app, note: $0) }) ?? version.map({ TwinUpdateReadyCard(app: app, version: $0) }) {
-      addSubview(card)
+      columnHost.addSubview(card)
       updateCard = card
       let place = updateCardFrame(below: columnBottom)
-      card.frame = place.offsetBy(dx: 0, dy: place.height + 8)
+      card.frame = place.offsetBy(dx: -columnOrigin.x, dy: place.height + 8 - columnOrigin.y)
       card.layer?.opacity = 0
       card.layoutSubtreeIfNeeded()
       TwinLayerMotion.set(card.layer!, "opacity", to: 1, animation: motion)
@@ -323,6 +370,18 @@ final class TwinSidebar: NSView {
     workspaceColumn.frame = CGRect(x: c.minX + 8 - 3, y: c.minY + 1 - 3, width: Metrics.workspaceTilePitch, height: c.height - 1 + 3)
     let columnWidth = max(0, c.maxX - left - 8)
     var y: CGFloat = c.minY + 1
+    // The workspace row on: the column's views are in the swipe view, which is the column above the player card
+    // (`WorkspaceSwipeCarousel` around `TabColumnView`); their frames are from its corner. The row over it at its frame.
+    var o = CGPoint.zero
+    if let swipeView {
+      let end = nowPlaying.map { cardFrame($0).minY - 8 } ?? c.maxY - 8
+      let frame = CGRect(x: left, y: y, width: columnWidth, height: max(0, end - y))
+      // Moved (docked ↔ floating): the title reports again, so the controller's row frame follows (it adds this origin).
+      if swipeView.frame.origin != frame.origin { rowTitle?.needsLayout = true }
+      swipeView.frame = frame
+      o = swipeView.frame.origin
+      rowView?.frame = app.workspaceRow.rowFrame
+    }
     // TabColumnView: the applets (when shown) and 16 pt, the title (36), 2 pt, the actions row (22), then 8 − 2 pt to the
     // list (its rows' pills are 2 pt inside them).
     if let workspace = app.currentWorkspace, app.actions.showsApplets(in: workspace) {
@@ -330,15 +389,16 @@ final class TwinSidebar: NSView {
       applets.isHidden = false
       y += row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2
       let h = applets.height(width: columnWidth)
-      applets.frame = CGRect(x: left, y: y, width: columnWidth, height: h)
+      applets.frame = CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h)
       y += h + 16
     } else {
       applets.isHidden = true
       if !row { y += (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2 }
     }
-    workspaceTitle.frame = CGRect(x: left, y: y, width: columnWidth, height: Metrics.tabPillHeight)
+    workspaceTitle.frame = CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: Metrics.tabPillHeight)
+    rowTitle?.frame = workspaceTitle.frame
     y += Metrics.tabPillHeight + 2
-    actionsRow.frame = CGRect(x: left, y: y, width: columnWidth, height: 22)
+    actionsRow.frame = CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22)
     y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let bleed = TabListContainerView.bleed
     // The player card under the list, 8 pt below it.
@@ -353,10 +413,10 @@ final class TwinSidebar: NSView {
     }
     if let card = updateCard {
       let place = updateCardFrame(below: bottom)
-      TwinLayerMotion.set(card, frame: place, animation: layoutMotion)
+      TwinLayerMotion.set(card, frame: place.offsetBy(dx: -o.x, dy: -o.y), animation: layoutMotion)
       bottom = place.minY - 8
     }
-    TwinLayerMotion.set(list, frame: CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, bottom - y)),
+    TwinLayerMotion.set(list, frame: CGRect(x: left - bleed - o.x, y: y - o.y, width: columnWidth + 2 * bleed, height: max(0, bottom - y)),
                         animation: layoutMotion)
     reportFrame()
   }
