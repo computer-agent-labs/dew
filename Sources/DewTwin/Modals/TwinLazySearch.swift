@@ -20,7 +20,7 @@ final class TwinLazySearch: NSView {
   private let app: AppState
   let model: LazySearchModel
   private let sessionID: UUID?
-  private let clip = NSView()
+  private let clip = TwinSettingsPage.Flipped()  // top-down: its children are framed from the top
   private let glass: TwinPanelGlass
   private let outline = CAShapeLayer()
   private let headerIcon = CALayer()

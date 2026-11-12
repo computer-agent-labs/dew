@@ -11,7 +11,7 @@ final class TwinErrorPage: NSView {
   let tab: BrowserTab
   private let error: LoadError
   private let seed = UInt64.random(in: .min ... .max)
-  private let column = NSView()
+  private let column = TwinSettingsPage.Flipped()  // top-down, as the layout below places it
   private let emoji = TwinLabel(labelWithString: "")
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
