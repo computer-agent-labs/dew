@@ -1,0 +1,544 @@
+import AppKit
+import DewCore
+
+/// The toast stack at the bottom centre (Content/Feedback/ToastStackView.swift and DewCore's `ToastStack`, in AppKit and
+/// Core Animation): 350 pt cards, oldest first, the newest on top; at rest each older card peeks above the next, scaled
+/// down 5 % a step from its top edge and faded the same, gone past the third; hovered, they fan out 10 pt apart
+/// (`ToastStackLayout`, shared). The stack comes up from below the window on a 0.55-damped spring; later cards slide up
+/// inside the stack's clip with a fade (0.8-damped; 0.55 for the only one); hover fans out on a 0.5 s 0.55-damped
+/// interactive spring. "Clear all" shows above the cards after a short hover. Only the cards and Clear all take clicks.
+///
+/// A card: the icon (18 pt bold rounded, in a 30 pt column), the title (body medium), ✕; then the text, the struck text,
+/// the key caps, the action pills and the progress bar, 30 pt in; 15 pt above and below, 18 at the sides; on the frame's
+/// glass with the page rows' emboss, or the frame colour with a 0.5 pt hairline.
+///
+/// Not built yet: the solid stack's three shadows, the glass peek mask of older cards, Clear all's glass (`TwinStub`).
+@MainActor
+final class TwinToasts: NSView {
+  private let app: AppState
+  private let clip = FlippedView()
+  private let clearAll = ClearAllButton()
+  private var cards: [String: Card] = [:]
+  private var order: [String] = []
+  private var observation: TwinObservation?
+  private var shownStack = false
+  private var lastHovered = false
+  private var tracking: NSTrackingArea?
+
+  static let width: CGFloat = 350
+  static let clipMargin: CGFloat = 20
+  static let bottomMargin: CGFloat = ToastStackLayout.margin + 5
+  static let glassShadowRoom: CGFloat = 8
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    clip.wantsLayer = true
+    clip.layer?.masksToBounds = true
+    addSubview(clip)
+    clearAll.alphaValue = 0
+    clearAll.action = { [weak app] in app?.toasts.clearAll() }
+    clip.addSubview(clearAll)
+    setAccessibilityIdentifier("content.toastStack")
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      for toast in self.app.toasts.visibleToasts { _ = toast }
+      _ = self.app.toasts.isHovered
+      _ = self.app.toasts.showsClearAll
+      _ = self.app.palette.glassFrame
+      _ = self.app.palette.background
+      _ = self.app.palette.accent
+      _ = self.app.isKeyWindow
+    }, changed: { [weak self] _ in self?.update(animated: true) })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Only the cards and Clear all take the pointer.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard app.isKeyWindow else { return nil }
+    let hit = super.hitTest(point)
+    return hit === self || hit === clip ? nil : hit
+  }
+
+  /// The window's size: the stack stays at its bottom centre (a resize moves it at once, as SwiftUI's frame did).
+  func place(size: CGSize) {
+    guard frame.size != size else { return }
+    frame = CGRect(origin: .zero, size: size)
+    update(animated: false)
+  }
+
+  private func update(animated: Bool) {
+    let toasts = app.toasts.visibleToasts
+    let glass = app.palette.glassFrame
+    let hovered = app.toasts.isHovered
+    let appearance = effectiveAppearance
+    alphaValue = app.isKeyWindow ? 1 : 0
+    // The cards: made for new toasts, refreshed for the rest.
+    var inserted: [String] = []
+    for toast in toasts {
+      let card = cards[toast.id] ?? {
+        let card = Card(app: app)
+        clip.addSubview(card)
+        cards[toast.id] = card
+        inserted.append(toast.id)
+        return card
+      }()
+      card.show(toast, glass: glass, appearance: appearance)
+    }
+    let ids = toasts.map(\.id)
+    let removed = order.filter { !ids.contains($0) }
+    order = ids
+    // The clip: the stack and 20 pt above and beside it, and the glass cards' shadow room below.
+    let width = Self.width
+    let heights = toasts.map { cards[$0.id]?.height(width: width) ?? 0 }
+    let frames = Self.depthFrames(heights: heights, hovered: hovered)
+    let clearRow: CGFloat = clearAll.fittingSize.height
+    let stackHeight = clearRow + 5 + frames.height
+    let room = glass ? Self.glassShadowRoom : 0
+    let clipFrame = CGRect(x: ((bounds.width - width) / 2).rounded() - Self.clipMargin,
+                           y: bounds.height - Self.bottomMargin - stackHeight - Self.clipMargin,
+                           width: width + 2 * Self.clipMargin, height: stackHeight + Self.clipMargin + room)
+    let countSpring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: toasts.count <= 1 ? 0.55 : 0.8))
+    let hoverSpring = AnimationPolicy.app(.interactiveSpring(response: 0.5, dampingFraction: 0.55))
+    let motion: Animation? = !animated ? nil : (hovered != lastHovered ? hoverSpring : countSpring)
+    lastHovered = hovered
+    // The stack comes up from below the window when the first card arrives, and goes back down after the last.
+    let stackShown = !toasts.isEmpty
+    if stackShown != shownStack {
+      shownStack = stackShown
+      let below = clipFrame.offsetBy(dx: 0, dy: bounds.height - clipFrame.minY)
+      let enter = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.55))
+      if stackShown {
+        clip.frame = below
+        TwinLayerMotion.set(clip, frame: clipFrame, animation: animated ? enter : nil)
+      } else {
+        TwinLayerMotion.set(clip, frame: below, animation: animated ? enter : nil)
+      }
+    } else if stackShown {
+      TwinLayerMotion.set(clip, frame: clipFrame, animation: motion)
+    }
+    // Clear all, right-aligned on its row.
+    let ca = clearAll.fittingSize
+    clearAll.frame = CGRect(x: Self.clipMargin + width - ca.width, y: Self.clipMargin, width: ca.width, height: ca.height)
+    TwinLayerMotion.set(clearAll.layer!, "opacity", to: app.toasts.showsClearAll ? 1 : 0,
+                        animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
+    clearAll.isEnabled = app.toasts.showsClearAll
+    clearAll.restyle(palette: app.palette, appearance: appearance)
+    if !glass { TwinStub.notBuilt("toast stack's shadows on a solid frame") }
+    // Each card at its depth.
+    let top = Self.clipMargin + clearRow + 5
+    for (index, toast) in toasts.enumerated() {
+      guard let card = cards[toast.id] else { continue }
+      let position = ToastStackLayout.position(index: index, count: toasts.count)
+      let scale = ToastStackLayout.scale(position: position, hovered: hovered)
+      let opacity = ToastStackLayout.opacity(position: position, hovered: hovered)
+      let target = CGRect(x: Self.clipMargin, y: top + frames.tops[index], width: width, height: heights[index])
+      if glass && position > 0 && !hovered { TwinStub.notBuilt("glass toast peek mask") }
+      if inserted.contains(toast.id) {
+        // `.move(edge: .bottom).combined(with: .opacity)`, inside the clip.
+        card.frame = target.offsetBy(dx: 0, dy: clipFrame.height - target.minY)
+        card.layer?.opacity = 0
+        card.setScale(scale, animation: nil)
+        TwinLayerMotion.set(card, frame: target, animation: motion)
+        TwinLayerMotion.set(card.layer!, "opacity", to: CGFloat(opacity), animation: motion)
+      } else {
+        TwinLayerMotion.set(card, frame: target, animation: motion)
+        TwinLayerMotion.set(card.layer!, "opacity", to: CGFloat(opacity), animation: motion)
+        card.setScale(scale, animation: motion)
+      }
+    }
+    for id in removed {
+      guard let card = cards[id] else { continue }
+      cards[id] = nil
+      let gone = card.frame.offsetBy(dx: 0, dy: clipFrame.height - card.frame.minY)
+      TwinLayerMotion.set(card, frame: gone, animation: motion)
+      TwinLayerMotion.set(card.layer!, "opacity", to: 0, animation: motion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { card.removeFromSuperview() }
+    }
+  }
+
+  /// `ToastDepthStack.frames`: each card's top and the stack's height; a card's slot is its height plus
+  /// `ToastStackLayout.bottomPadding`, never negative.
+  static func depthFrames(heights: [CGFloat], hovered: Bool) -> (tops: [CGFloat], height: CGFloat) {
+    var tops: [CGFloat] = []
+    var y: CGFloat = 0
+    for (index, height) in heights.enumerated() {
+      tops.append(y)
+      y += max(0, height + ToastStackLayout.bottomPadding(index: index, count: heights.count, hovered: hovered, height: height))
+    }
+    return (tops, y)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { clip.removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    clip.addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { app.toasts.isHovered = true }
+  override func mouseExited(with event: NSEvent) { app.toasts.isHovered = false }
+
+  final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+  }
+
+  /// "Clear all" (`ToastClearAllButton`): 12 pt secondary at 70 % (90 % hovered) in a capsule, 4 pt above and below and 8 at
+  /// the sides, the frame colour with a 0.5 pt primary 30 % line; 2 % bigger hovered.
+  final class ClearAllButton: NSView {
+    var action: (() -> Void)?
+    var isEnabled = false
+    private let label = NSTextField(labelWithString: "Clear all")
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      label.font = .systemFont(ofSize: 12)
+      addSubview(label)
+      setAccessibilityIdentifier("toastStack.clearAll")
+      setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize {
+      let s = label.intrinsicContentSize
+      return NSSize(width: s.width - 4 + 16, height: s.height + 8)
+    }
+
+    func restyle(palette: Palette, appearance: NSAppearance) {
+      if palette.glassFrame { TwinStub.notBuilt("Clear all's glass") }
+      layer?.cornerRadius = fittingSize.height / 2
+      layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      layer?.borderWidth = 0.5
+      layer?.borderColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+      label.textColor = NSColor.secondaryLabelColor.opacity(hovering ? 0.9 : 0.7)
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: 8 - 2, y: 4, width: s.width, height: s.height)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; label.textColor = NSColor.secondaryLabelColor.opacity(0.9) }
+    override func mouseExited(with event: NSEvent) { hovering = false; label.textColor = NSColor.secondaryLabelColor.opacity(0.7) }
+    override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      action?()
+    }
+  }
+
+  /// One toast's card (`ToastCardView`, `ToastCardBackground`).
+  final class Card: NSView {
+    private let app: AppState
+    private var toast: Toast?
+    private var glass: NSView?
+    private let fill = CALayer()
+    private let hairline = CAShapeLayer()
+    private let emboss = TwinEmboss()
+    private let content = FlippedView()
+    private let icon = CALayer()
+    private let title = NSTextField(labelWithString: "")
+    private let text = NSTextField(wrappingLabelWithString: "")
+    private let struck = NSTextField(labelWithString: "")
+    private let keysLabel = NSTextField(labelWithString: "")
+    private let dismiss = PillButton()
+    private let primary = PillButton()
+    private let secondary = PillButton()
+    private let progressTrack = CALayer()
+    private let progressBar = CALayer()
+    private var caps: [CALayer] = []
+    private var scale: CGFloat = 1
+
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
+      wantsLayer = true
+      layerUsesCoreImageFilters = true
+      content.wantsLayer = true
+      addSubview(content)
+      content.layer?.addSublayer(icon)
+      for label in [title, struck, keysLabel] { label.maximumNumberOfLines = 1; label.lineBreakMode = .byTruncatingTail }
+      struck.lineBreakMode = .byTruncatingMiddle
+      text.maximumNumberOfLines = 3
+      text.isSelectable = false
+      for view in [title, text, struck, keysLabel, dismiss, primary, secondary] as [NSView] { content.addSubview(view) }
+      for l in [progressTrack, progressBar] { l.cornerRadius = 1.5; content.layer?.addSublayer(l) }
+      dismiss.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.dismiss(id: id) } }
+      primary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performAction(id: id) } }
+      secondary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performSecondaryAction(id: id) } }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// Scaled from its top edge, about its middle (`scaleEffect(anchor: .top)`).
+    func setScale(_ scale: CGFloat, animation: Animation?) {
+      self.scale = scale
+      guard let layer = content.layer else { return }
+      let w = bounds.width
+      let transform = CATransform3DConcat(CATransform3DMakeScale(scale, scale, 1), CATransform3DMakeTranslation(w * (1 - scale) / 2, 0, 0))
+      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
+    }
+
+    private var inner: CGFloat { TwinToasts.width - 36 - 30 }
+
+    /// Its height at `width`: its rows and its padding.
+    func height(width: CGFloat) -> CGFloat {
+      guard let toast else { return 0 }
+      var h: CGFloat = 15 + max(22, ceil(title.intrinsicContentSize.height))
+      if !toast.text.isEmpty { text.preferredMaxLayoutWidth = inner; h += 5 + ceil(text.intrinsicContentSize.height) }
+      if let s = toast.struckText, !s.isEmpty { h += 5 + ceil(struck.intrinsicContentSize.height) }
+      if !toast.keys.isEmpty { h += 5 + 20 }
+      if toast.action != nil { h += 5 + ceil(primary.fittingSize.height) }
+      if toast.progress != nil { h += 5 + 5 + 3 }
+      return h + 15
+    }
+
+    func show(_ toast: Toast, glass onGlass: Bool, appearance: NSAppearance) {
+      self.toast = toast
+      setAccessibilityIdentifier("toast.\(toast.id)")
+      E2EViewFramesTwin.tag(self, "toast.\(toast.id)")
+      let palette = app.palette
+      let scale = window?.backingScaleFactor ?? 2
+      let iconColor: NSColor = switch toast.iconColorRole {
+      case .success: .success
+      case .failure: .alert
+      case .accent: palette.accent
+      case .accentAlt: palette.accentAlt
+      }
+      if let symbol = TwinSymbols.image(toast.icon, pointSize: 18, weight: .bold, color: iconColor, appearance: appearance, scale: scale) {
+        icon.contents = symbol.image
+        icon.contentsScale = symbol.scale
+        icon.bounds = CGRect(origin: .zero, size: symbol.size)
+      }
+      title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                                                                                         .foregroundColor: NSColor.labelColor])
+      text.stringValue = toast.text
+      text.font = .systemFont(ofSize: 13)
+      text.textColor = .secondaryLabelColor
+      text.isHidden = toast.text.isEmpty
+      if let s = toast.struckText, !s.isEmpty {
+        struck.isHidden = false
+        struck.attributedStringValue = NSAttributedString(string: s, attributes: [
+          .font: NSFont.systemFont(ofSize: 12), .strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.tertiaryLabelColor,
+        ])
+      } else {
+        struck.isHidden = true
+      }
+      keysLabel.isHidden = toast.keysLabel == nil || toast.keys.isEmpty
+      keysLabel.stringValue = toast.keysLabel ?? ""
+      keysLabel.font = .systemFont(ofSize: 13)
+      keysLabel.textColor = .secondaryLabelColor
+      dismiss.isHidden = !toast.showsDismissButton
+      dismiss.style(symbol: "multiply", title: nil, color: NSColor.secondaryLabelColor.opacity(0.9), appearance: appearance)
+      if let action = toast.action {
+        primary.isHidden = false
+        if !action.shortcutHint.isEmpty { TwinStub.notBuilt("toast action key caps") }
+        primary.style(symbol: action.plain ? nil : "arrow.right", title: action.title, color: palette.accent, appearance: appearance)
+      } else {
+        primary.isHidden = true
+      }
+      if let action = toast.secondaryAction {
+        secondary.isHidden = false
+        secondary.style(symbol: nil, title: action.title, color: .secondaryLabelColor, appearance: appearance)
+      } else {
+        secondary.isHidden = true
+      }
+      progressTrack.isHidden = toast.progress == nil
+      progressBar.isHidden = toast.progress == nil
+      progressTrack.backgroundColor = palette.background.highlighted(.low).cgColor(in: appearance)
+      progressBar.backgroundColor = palette.accent.cgColor(in: appearance)
+      // The ground.
+      let radius = Metrics.tabRowCornerRadius
+      let dark = ColorMath.isDark(appearance)
+      if onGlass, #available(macOS 26, *) {
+        let view = (self.glass as? NSGlassEffectView) ?? {
+          let view = NSGlassEffectView()
+          let fillView = NSView()
+          fillView.wantsLayer = true
+          view.contentView = fillView
+          content.addSubview(view, positioned: .below, relativeTo: nil)
+          self.glass = view
+          return view
+        }()
+        view.cornerRadius = radius
+        view.contentView?.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+        view.contentView?.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        fill.removeFromSuperlayer()
+        hairline.removeFromSuperlayer()
+        if emboss.shadow.superlayer == nil { content.layer?.insertSublayer(emboss.shadow, at: 0); content.layer?.addSublayer(emboss.light) }
+      } else {
+        self.glass?.removeFromSuperview()
+        self.glass = nil
+        emboss.shadow.removeFromSuperlayer()
+        emboss.light.removeFromSuperlayer()
+        fill.cornerRadius = radius
+        fill.cornerCurve = .continuous
+        fill.backgroundColor = palette.background.cgColor(in: appearance)
+        hairline.fillColor = nil
+        hairline.lineWidth = 0.5
+        hairline.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+        if fill.superlayer == nil { content.layer?.insertSublayer(fill, at: 0); content.layer?.addSublayer(hairline) }
+      }
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      guard let toast else { return }
+      content.frame = bounds
+      setScale(scale, animation: nil)
+      let radius = Metrics.tabRowCornerRadius
+      glass?.frame = bounds
+      fill.frame = bounds
+      hairline.frame = bounds
+      hairline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: radius - 0.25)
+      emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(effectiveAppearance), isOn: true)
+      emboss.light.zPosition = 5
+      let x: CGFloat = 18
+      var y: CGFloat = 15
+      let rowHeight = max(22, ceil(title.intrinsicContentSize.height))
+      icon.position = CGPoint(x: x + icon.bounds.width / 2, y: y + rowHeight / 2)
+      let ds = dismiss.fittingSize
+      dismiss.frame = CGRect(x: bounds.width - 18 - ds.width, y: y + (rowHeight - ds.height) / 2, width: ds.width, height: ds.height)
+      let ts = title.intrinsicContentSize
+      let titleEnd = toast.showsDismissButton ? dismiss.frame.minX - 8 : bounds.width - 18
+      title.frame = CGRect(x: x + 30 - 2, y: y + (rowHeight - ts.height) / 2, width: min(ts.width, max(0, titleEnd - x - 30 + 4)), height: ts.height)
+      y += rowHeight
+      let left = x + 30
+      if !toast.text.isEmpty {
+        text.preferredMaxLayoutWidth = inner
+        let s = text.intrinsicContentSize
+        y += 5
+        text.frame = CGRect(x: left - 2, y: y, width: inner + 4, height: ceil(s.height))
+        y += ceil(s.height)
+      }
+      if !struck.isHidden {
+        let s = struck.intrinsicContentSize
+        y += 5
+        struck.frame = CGRect(x: left - 2, y: y, width: min(s.width, inner + 4), height: s.height)
+        y += s.height
+      }
+      caps.forEach { $0.removeFromSuperlayer() }
+      caps = []
+      if !toast.keys.isEmpty {
+        y += 5
+        var cx = left
+        if !keysLabel.isHidden {
+          let s = keysLabel.intrinsicContentSize
+          keysLabel.frame = CGRect(x: cx - 2, y: y + (20 - s.height) / 2, width: s.width, height: s.height)
+          cx += s.width - 4 + 6
+        }
+        let drawn = toast.keys.compactMap {
+          TwinKeycap.image($0, size: 20, style: .secondary, palette: app.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+        }
+        if let host = content.layer { TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2) }
+        if drawn.count > 1 { TwinStub.notBuilt("toast key caps' 3 pt spacing") }
+        y += 20
+      }
+      if toast.action != nil {
+        y += 5
+        let ps = primary.fittingSize
+        primary.frame = CGRect(x: left, y: y, width: ps.width, height: ps.height)
+        if !secondary.isHidden {
+          let ss = secondary.fittingSize
+          secondary.frame = CGRect(x: primary.frame.maxX + 16, y: y, width: ss.width, height: ss.height)
+        }
+        y += ps.height
+      }
+      if let progress = toast.progress {
+        y += 5 + 5
+        let w = bounds.width - 36
+        progressTrack.frame = CGRect(x: x, y: y, width: w, height: 3)
+        progressBar.frame = CGRect(x: x, y: y, width: w * max(0, min(1, progress)), height: 3)
+      }
+    }
+  }
+
+  /// The ✕ and the action pills (`ToastActionPill`): 12 pt semibold rounded title and its arrow, 4 pt apart.
+  final class PillButton: NSView {
+    var action: (() -> Void)?
+    private let label = NSTextField(labelWithString: "")
+    private let glyph = CALayer()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      addSubview(label)
+      layer?.addSublayer(glyph)
+      setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private var glyphSize = CGSize.zero
+    private var hasTitle = false
+
+    func style(symbol: String?, title: String?, color: NSColor, appearance: NSAppearance) {
+      hasTitle = title != nil
+      label.isHidden = title == nil
+      if let title {
+        let base = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let rounded = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: 12) ?? base
+        label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: rounded, .foregroundColor: color])
+        setAccessibilityLabel(title)
+      } else {
+        setAccessibilityLabel("Dismiss")
+      }
+      if let symbol, let image = TwinSymbols.image(symbol, pointSize: title == nil ? 13 : 12, weight: .semibold, color: color,
+                                                   appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+        glyph.isHidden = false
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyphSize = image.size
+      } else {
+        glyph.isHidden = true
+        glyphSize = .zero
+      }
+      needsLayout = true
+    }
+
+    override var fittingSize: NSSize {
+      let s = hasTitle ? label.intrinsicContentSize : .zero
+      let w = (hasTitle ? s.width - 4 : 0) + (glyphSize.width > 0 ? (hasTitle ? 4 : 0) + glyphSize.width : 0)
+      return NSSize(width: w, height: max(s.height, glyphSize.height))
+    }
+
+    override func layout() {
+      super.layout()
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      let gx = hasTitle ? s.width - 4 + 4 : 0
+      glyph.frame = CGRect(x: gx, y: (bounds.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height)
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      action?()
+    }
+  }
+}

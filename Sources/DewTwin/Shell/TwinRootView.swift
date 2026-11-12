@@ -25,6 +25,7 @@ final class TwinRootView: NSView {
   private var modalLayer: TwinModalLayer?
   /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
+  private let toasts: TwinToasts
   private let sidebarDivider: TwinSidebarDivider
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
@@ -42,6 +43,7 @@ final class TwinRootView: NSView {
     sideViews = TwinSideViews(app: app)
     splitHandle = TwinSplitHandle(app: app)
     sidebarDivider = TwinSidebarDivider(app: app)
+    toasts = TwinToasts(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -55,6 +57,7 @@ final class TwinRootView: NSView {
     addSubview(splitHandle)
     addSubview(sidebar)
     addSubview(sidebarDivider)
+    addSubview(toasts)
     addSubview(keyDim)
     observeState()
   }
@@ -120,6 +123,8 @@ final class TwinRootView: NSView {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
     placeModalLayer(geo)
+    // ToastStackView, over the modal layer, under the not-key dim.
+    toasts.place(size: bounds.size)
     keyDim.frame = bounds
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
@@ -131,7 +136,7 @@ final class TwinRootView: NSView {
     if let system = wanted {
       let layer = modalLayer ?? {
         let layer = TwinModalLayer(app: app, system: system)
-        addSubview(layer, positioned: .below, relativeTo: keyDim)
+        addSubview(layer, positioned: .below, relativeTo: toasts)
         modalLayer = layer
         return layer
       }()
