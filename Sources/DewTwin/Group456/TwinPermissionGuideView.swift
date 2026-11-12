@@ -53,9 +53,9 @@ enum TwinPermissionGuideContent {
     return out
   }
 
-  /// A wrapping label's height at `width` (laid out wider by the cell's padding, `TwinLabelPadding`).
+  /// A wrapping label's height at `width` (laid out 4 pt wider: the cell pads its text 2 pt either side).
   static func height(_ label: NSTextField, width: CGFloat) -> CGFloat {
-    ceil(label.sizeThatFits(NSSize(width: max(0, width) + TwinLabelPadding.width, height: .greatestFiniteMagnitude)).height)
+    ceil(label.sizeThatFits(NSSize(width: max(0, width) + 4, height: .greatestFiniteMagnitude)).height)
   }
 
   /// A wrapping label's width on one line.
@@ -483,7 +483,7 @@ final class TwinGuideLine: NSView, TwinGuidePiece {
     }
     let tw = textWidth(bounds.width)
     let th = TwinPermissionGuideContent.height(label, width: tw)
-    label.frame = CGRect(x: x - TwinLabelPadding.half, y: (h - th) / 2, width: tw + TwinLabelPadding.width, height: th)
+    label.frame = CGRect(x: x - 2, y: (h - th) / 2, width: tw + 4, height: th)
     if let dots {
       let ds = dots.fittingSize
       dots.frame = CGRect(x: bounds.width - ds.width, y: (h - ds.height) / 2, width: ds.width, height: ds.height)
@@ -579,7 +579,7 @@ final class TwinGuideNote: NSView, TwinGuidePiece {
 
   override func layout() {
     super.layout()
-    label.frame = CGRect(x: -TwinLabelPadding.half, y: 0, width: bounds.width + TwinLabelPadding.width, height: bounds.height)
+    label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: bounds.height)
   }
 }
 
@@ -590,7 +590,7 @@ final class TwinGuideLink: NSView, TwinGuidePiece {
   private let action: () -> Void
 
   init(title: String, accent: NSColor, action: @escaping () -> Void) {
-    label = NSTextField(labelWithString: title)
+    label = TwinLabel(labelWithString: title)
     self.action = action
     super.init(frame: .zero)
     label.font = .systemFont(ofSize: 11.5, weight: .semibold)
@@ -607,11 +607,11 @@ final class TwinGuideLink: NSView, TwinGuidePiece {
   override var isFlipped: Bool { true }
 
   func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) }
-  func width(in available: CGFloat) -> CGFloat { min(available, ceil(label.intrinsicContentSize.width) - TwinLabelPadding.width) }
+  func width(in available: CGFloat) -> CGFloat { min(available, ceil(label.intrinsicContentSize.width) - 4) }
 
   override func layout() {
     super.layout()
-    label.frame = CGRect(x: -TwinLabelPadding.half, y: 0, width: bounds.width + TwinLabelPadding.width, height: bounds.height)
+    label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: bounds.height)
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -665,7 +665,7 @@ final class TwinGuideActions: NSView, TwinGuidePiece {
 /// the title (`ModalActionButtonView`'s).
 @MainActor
 final class TwinGuideActionButton: NSView {
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let glyph = CALayer()
   private let role: ActionButtonRole?
   private let symbol: String?
@@ -727,7 +727,7 @@ final class TwinGuideActionButton: NSView {
   var naturalSize: CGSize {
     let s = label.intrinsicContentSize
     let capsWidth = caps.measure(shownKeys, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-    let width = glyphWidth + ceil(s.width - TwinLabelPadding.width) + 30 + (capsWidth > 0 ? (skinny ? 2 : 1) * (capsWidth + 5) : 0)
+    let width = glyphWidth + ceil(s.width - 4) + 30 + (capsWidth > 0 ? (skinny ? 2 : 1) * (capsWidth + 5) : 0)
     return CGSize(width: skinny ? max(200, width) : width, height: ceil(s.height) + 24)
   }
 
@@ -750,7 +750,7 @@ final class TwinGuideActionButton: NSView {
     let s = label.intrinsicContentSize
     let capsWidth = caps.update(shownKeys, hovering: hovering, ink: c.ink, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
     let capsRoom = capsWidth > 0 ? (skinny ? 2 : 1) * (capsWidth + 5) : 0
-    let textWidth = min(ceil(s.width - TwinLabelPadding.width), max(0, bounds.width - 30 - glyphWidth - capsRoom))
+    let textWidth = min(ceil(s.width - 4), max(0, bounds.width - 30 - glyphWidth - capsRoom))
     // Skinny: the icon and title centred in the whole width (the hints' invisible copy balances them), the hints 15 pt
     // from the trailing edge. Else icon, title and hints as one group, centred.
     let x = skinny ? (bounds.width - glyphWidth - textWidth) / 2 : (bounds.width - glyphWidth - textWidth - capsRoom) / 2
@@ -762,7 +762,7 @@ final class TwinGuideActionButton: NSView {
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyph.frame = g.frame.offsetBy(dx: x + 2.5, dy: (bounds.height - 15) / 2)
     }
-    label.frame = CGRect(x: x + glyphWidth - TwinLabelPadding.half, y: (bounds.height - s.height) / 2, width: textWidth + TwinLabelPadding.width, height: s.height)
+    label.frame = CGRect(x: x + glyphWidth - 2, y: (bounds.height - s.height) / 2, width: textWidth + 4, height: s.height)
   }
 
   private func setPressed(_ on: Bool) {
@@ -1047,7 +1047,7 @@ final class TwinStepDots: NSView {
   private let index: Int
   private let count: Int
   private let accent: NSColor
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private var capsules: [CALayer] = []
 
   init(index: Int, count: Int, accent: NSColor) {
@@ -1084,7 +1084,7 @@ final class TwinStepDots: NSView {
 
   override var fittingSize: NSSize {
     let s = label.intrinsicContentSize
-    return NSSize(width: ceil(s.width - TwinLabelPadding.width) + 6 + capsulesWidth, height: max(ceil(s.height), 5))
+    return NSSize(width: ceil(s.width - 4) + 6 + capsulesWidth, height: max(ceil(s.height), 5))
   }
 
   override var intrinsicContentSize: NSSize { fittingSize }
@@ -1093,8 +1093,8 @@ final class TwinStepDots: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let s = label.intrinsicContentSize
-    label.frame = CGRect(x: -TwinLabelPadding.half, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-    var x = ceil(s.width - TwinLabelPadding.width) + 6
+    label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    var x = ceil(s.width - 4) + 6
     for (k, capsule) in capsules.enumerated() {
       let i = k + 1
       let w: CGFloat = i == index ? 12 : 5
@@ -1125,7 +1125,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
   private let card = CALayer()
   private let edge = CAShapeLayer()
   private let icon = CALayer()
-  private let name = NSTextField(labelWithString: "")
+  private let name = TwinLabel(labelWithString: "")
   private let handle = CALayer()
   private var badge: TwinSuccessBadge?
   private var drag: TwinAppDragView?
@@ -1273,7 +1273,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     }
     let ns = name.intrinsicContentSize
     let nameX = iconFrame.maxX + 10
-    name.frame = CGRect(x: nameX - TwinLabelPadding.half, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, right - nameX + TwinLabelPadding.width)), height: ns.height)
+    name.frame = CGRect(x: nameX - 2, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, right - nameX + 4)), height: ns.height)
     drag?.frame = bounds
   }
 
@@ -1375,7 +1375,7 @@ final class TwinActionKeyCaps: NSView {
           layer?.addSublayer(l)
         case .text(let field):
           let fs = field.intrinsicContentSize
-          field.frame = CGRect(x: x - TwinLabelPadding.half, y: (Self.height - fs.height) / 2, width: fs.width, height: fs.height)
+          field.frame = CGRect(x: x - 2, y: (Self.height - fs.height) / 2, width: fs.width, height: fs.height)
           addSubview(field)
         }
         x += piece.width + 2
@@ -1405,9 +1405,9 @@ final class TwinActionKeyCaps: NSView {
       return (.image(image), image.size.width)
     }
     let single = !special.contains(symbol)
-    let field = NSTextField(labelWithAttributedString: NSAttributedString(string: single ? symbol.uppercased() : symbol, attributes: [
+    let field = TwinLabel(labelWithAttributedString: NSAttributedString(string: single ? symbol.uppercased() : symbol, attributes: [
       .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,
     ]))
-    return (.text(field), field.intrinsicContentSize.width - TwinLabelPadding.width)
+    return (.text(field), field.intrinsicContentSize.width - 4)
   }
 }

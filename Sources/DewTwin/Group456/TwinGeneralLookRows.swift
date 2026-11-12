@@ -250,7 +250,7 @@ extension TwinSettings.Row {
 /// the subtitle (11 pt, primary 62 %, wrapping), in the Settings kit's fonts and colours.
 @MainActor
 final class TwinSettingsRowText: NSView {
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let subtitle = NSTextField(wrappingLabelWithString: "")
 
   init(title: String, subtitle: String?) {
@@ -269,12 +269,12 @@ final class TwinSettingsRowText: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Its height with the subtitle wrapped at `width` (the text's own width; labels are laid out wider by their cell's
-  /// padding, `TwinLabelPadding`).
+  /// Its height with the subtitle wrapped at `width` (the text's own width; labels are laid out 4 pt wider: their cell pads the
+  /// text 2 pt either side).
   func height(width: CGFloat) -> CGFloat {
     var h = ceil(title.intrinsicContentSize.height)
     if !subtitle.isHidden {
-      h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: max(0, width) + TwinLabelPadding.width, height: .greatestFiniteMagnitude)).height)
+      h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: max(0, width) + 4, height: .greatestFiniteMagnitude)).height)
     }
     return h
   }
@@ -284,10 +284,10 @@ final class TwinSettingsRowText: NSView {
     title.textColor = .labelColor
     subtitle.textColor = TwinSettings.secondaryText
     let ts = title.intrinsicContentSize
-    let pad = TwinLabelPadding.width
-    title.frame = CGRect(x: -TwinLabelPadding.half, y: 0, width: min(ts.width, bounds.width + pad), height: ts.height)
+    let pad: CGFloat = 4
+    title.frame = CGRect(x: -2, y: 0, width: min(ts.width, bounds.width + pad), height: ts.height)
     let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: bounds.width + pad, height: .greatestFiniteMagnitude))
-    subtitle.frame = CGRect(x: -TwinLabelPadding.half, y: ceil(ts.height) + 3, width: bounds.width + pad, height: ss.height)
+    subtitle.frame = CGRect(x: -2, y: ceil(ts.height) + 3, width: bounds.width + pad, height: ss.height)
   }
 }
 

@@ -1773,7 +1773,7 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
 /// the sign-in's three strokes (`SignInSpark` at 50: grape, raspberry and mandarin capsules) at its top right.
 @MainActor
 private final class TwinSetupWelcomeTitle: TwinSetupDecor {
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private var strokes: [CAShapeLayer] = []
   private let size: CGFloat = 50
   private(set) var firstName: String
@@ -1834,8 +1834,8 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
     apply(width: bounds.width)
     label.textColor = .labelColor
     let s = label.intrinsicContentSize
-    let textW = min(bounds.width, max(0, s.width - TwinLabelPadding.width))
-    label.frame = CGRect(x: -TwinLabelPadding.half, y: 40, width: textW + TwinLabelPadding.width, height: s.height)
+    let textW = min(bounds.width, max(0, s.width - 4))
+    label.frame = CGRect(x: -2, y: 40, width: textW + 4, height: s.height)
     // The spark (`SignInSpark`): its 0.06 × 0.22 box at the text's top right, moved (0.22, −0.08) × size; each capsule
     // 0.06 × size wide, turned about its middle.
     let box = CGPoint(x: textW - size * 0.03 + size * 0.22, y: 40 + size * 0.11 - size * 0.08)

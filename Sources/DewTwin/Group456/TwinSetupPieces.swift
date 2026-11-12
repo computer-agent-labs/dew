@@ -104,13 +104,14 @@ enum TwinSetupLayers {
   }
 }
 
-/// SwiftUI's `Text` as AppKit labels: a label's frame can pad its text either side (`TwinLabelPadding`), so the text's
+/// SwiftUI's `Text` as AppKit labels: a label's cell pads its text 2 pt either side (one-line ones are `TwinLabel`,
+/// whose natural width keeps that on macOS 27), so the text's
 /// own box is placed and measured here.
 @MainActor
 enum TwinSetupText {
   /// One line (`lineLimit(1)`), cut short at its end.
   static func line(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
-    let label = NSTextField(labelWithString: text)
+    let label = TwinLabel(labelWithString: text)
     label.font = font
     label.textColor = color
     label.lineBreakMode = .byTruncatingTail
@@ -148,17 +149,17 @@ enum TwinSetupText {
   /// The text's own size on one line.
   static func size(_ label: NSTextField) -> CGSize {
     let s = label.intrinsicContentSize
-    return CGSize(width: max(0, s.width - TwinLabelPadding.width), height: s.height)
+    return CGSize(width: max(0, s.width - 4), height: s.height)
   }
 
   /// The text's height wrapped at `width`.
   static func height(_ label: NSTextField, width: CGFloat) -> CGFloat {
-    ceil(label.sizeThatFits(NSSize(width: width + TwinLabelPadding.width, height: .greatestFiniteMagnitude)).height)
+    ceil(label.sizeThatFits(NSSize(width: width + 4, height: .greatestFiniteMagnitude)).height)
   }
 
   /// Puts the text's box at `x`, `y`, `width` wide (its own height unless given).
   static func place(_ label: NSTextField, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat? = nil) {
-    label.frame = CGRect(x: x - TwinLabelPadding.half, y: y, width: width + TwinLabelPadding.width, height: height ?? size(label).height)
+    label.frame = CGRect(x: x - 2, y: y, width: width + 4, height: height ?? size(label).height)
   }
 
   /// `Text(LocalizedStringKey(text))`'s markdown as the setup uses it: `**bold**` runs.

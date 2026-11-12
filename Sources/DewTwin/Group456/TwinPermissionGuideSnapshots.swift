@@ -77,14 +77,14 @@ final class TwinStandInSettingsView: NSView {
   private let sidebarCard = CAShapeLayer()
   private let searchBox = CAShapeLayer()
   private let searchGlyph = CALayer()
-  private let searchLabel = NSTextField(labelWithString: "Search")
+  private let searchLabel = TwinLabel(labelWithString: "Search")
   private var sidebarRows: [(label: NSTextField, fill: CAShapeLayer)] = []
-  private let title = NSTextField(labelWithString: "")
-  private let caption = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
+  private let caption = TwinLabel(labelWithString: "")
   private let listCard = CAShapeLayer()
   private var rows: [(icon: CALayer, label: NSTextField, track: CAShapeLayer, knob: CAShapeLayer, dew: Bool)] = []
-  private let plusMinus = NSTextField(labelWithString: "+   −")
-  private let note = NSTextField(labelWithString: "stand-in for System Settings")
+  private let plusMinus = TwinLabel(labelWithString: "+   −")
+  private let note = TwinLabel(labelWithString: "stand-in for System Settings")
 
   private static let panes = ["Wi-Fi", "Bluetooth", "Network", "General", "Appearance", "Privacy & Security", "Desktop & Dock", "Displays"]
 
@@ -119,7 +119,7 @@ final class TwinStandInSettingsView: NSView {
     searchLabel.textColor = .secondaryLabelColor
     addSubview(searchLabel)
     for name in Self.panes {
-      let label = NSTextField(labelWithString: name)
+      let label = TwinLabel(labelWithString: name)
       label.font = .systemFont(ofSize: 12.5)
       label.textColor = name == "Privacy & Security" ? .white : .labelColor
       let fill = CAShapeLayer()
@@ -138,7 +138,7 @@ final class TwinStandInSettingsView: NSView {
     layer?.addSublayer(listCard)
     for row in appRows {
       let icon = CALayer()
-      let label = NSTextField(labelWithString: row.0)
+      let label = TwinLabel(labelWithString: row.0)
       label.font = .systemFont(ofSize: 12.5)
       let track = CAShapeLayer()
       let knob = CAShapeLayer()
@@ -183,14 +183,14 @@ final class TwinStandInSettingsView: NSView {
       x += g.size.width + 5
     }
     let ss = searchLabel.intrinsicContentSize
-    searchLabel.frame = CGRect(x: x - TwinLabelPadding.half, y: search.midY - ss.height / 2, width: ss.width, height: ss.height)
+    searchLabel.frame = CGRect(x: x - 2, y: search.midY - ss.height / 2, width: ss.width, height: ss.height)
     y = search.maxY + 10
     for (k, row) in sidebarRows.enumerated() {
       let ls = row.label.intrinsicContentSize
       let box = CGRect(x: inner.minX, y: y, width: inner.width, height: ls.height + 6)
       row.fill.path = TwinShapes.circular(box, radius: 6)
       row.fill.fillColor = (Self.panes[k] == "Privacy & Security" ? NSColor.controlAccentColor : .clear).cgColor(in: appearance)
-      row.label.frame = CGRect(x: box.minX + 6 - TwinLabelPadding.half, y: box.minY + 3, width: ls.width, height: ls.height)
+      row.label.frame = CGRect(x: box.minX + 6 - 2, y: box.minY + 3, width: ls.width, height: ls.height)
       y = box.maxY + 10
     }
     // The pane, 20 pt in.
@@ -198,10 +198,10 @@ final class TwinStandInSettingsView: NSView {
     let width = bounds.width - left - 20
     y = 14
     let ts = title.intrinsicContentSize
-    title.frame = CGRect(x: left - TwinLabelPadding.half, y: y, width: min(ts.width, width + TwinLabelPadding.width), height: ts.height)
+    title.frame = CGRect(x: left - 2, y: y, width: min(ts.width, width + 4), height: ts.height)
     y += ts.height + 12
     let cs = caption.intrinsicContentSize
-    caption.frame = CGRect(x: left - TwinLabelPadding.half, y: y, width: min(cs.width, width + TwinLabelPadding.width), height: cs.height)
+    caption.frame = CGRect(x: left - 2, y: y, width: min(cs.width, width + 4), height: cs.height)
     y += cs.height + 12
     let listTop = y
     for row in rows {
@@ -221,7 +221,7 @@ final class TwinStandInSettingsView: NSView {
         row.icon.frame = CGRect(x: rx + (20 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
       }
       rx += 20 + 8
-      row.label.frame = CGRect(x: rx - TwinLabelPadding.half, y: mid - ls.height / 2, width: ls.width, height: ls.height)
+      row.label.frame = CGRect(x: rx - 2, y: mid - ls.height / 2, width: ls.width, height: ls.height)
       let trackRect = CGRect(x: left + width - 10 - 30, y: mid - 9, width: 30, height: 18)
       row.track.path = CGPath(roundedRect: trackRect, cornerWidth: 9, cornerHeight: 9, transform: nil)
       row.track.fillColor = (row.dew ? NSColor.labelColor.opacity(0.15) : NSColor.controlAccentColor).cgColor(in: appearance)
@@ -232,12 +232,12 @@ final class TwinStandInSettingsView: NSView {
     }
     if showsPlusMinus {
       let ps = plusMinus.intrinsicContentSize
-      plusMinus.frame = CGRect(x: left + 10 - TwinLabelPadding.half, y: y + 5, width: ps.width, height: ps.height)
+      plusMinus.frame = CGRect(x: left + 10 - 2, y: y + 5, width: ps.width, height: ps.height)
       y += ps.height + 10
     }
     listCard.path = TwinShapes.circular(CGRect(x: left, y: listTop, width: width, height: y - listTop), radius: 10)
     listCard.fillColor = NSColor.labelColor.opacity(0.04).cgColor(in: appearance)
     let ns = note.intrinsicContentSize
-    note.frame = CGRect(x: bounds.width - 6 - ns.width + TwinLabelPadding.half, y: bounds.height - 6 - ns.height, width: ns.width, height: ns.height)
+    note.frame = CGRect(x: bounds.width - 6 - ns.width + 2, y: bounds.height - 6 - ns.height, width: ns.width, height: ns.height)
   }
 }
