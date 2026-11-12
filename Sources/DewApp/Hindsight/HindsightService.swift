@@ -48,7 +48,10 @@ final class HindsightService: HindsightControlling {
     if isOn || FileManager.default.fileExists(atPath: databaseURL.path) { openStore() }
     // History's Remove and clears hold back the pages they took, as Forget this page does.
     services.history.hindsightLink.setDidForget { [weak self] urls in
-      Task { @MainActor in self?.holdBack(urls) }
+      Task { @MainActor in
+        self?.holdBack(urls)
+        self?.noteForgot()
+      }
     }
   }
 
@@ -159,6 +162,7 @@ final class HindsightService: HindsightControlling {
     try? FileManager.default.removeItem(at: pendingURL)
     deleteLockedCopies()
     keyStore.delete()
+    noteForgot()
     if isOn { openStore() }
   }
 
@@ -195,6 +199,7 @@ final class HindsightService: HindsightControlling {
     guard let store = await openedStore() else { return 0 }
     holdBack(Set(urls))
     let removed = (try? await store.forget(urls: urls)) ?? HindsightStore.Removed()
+    noteForgot()
     return removed.count
   }
 
@@ -203,6 +208,7 @@ final class HindsightService: HindsightControlling {
     guard let store = await openedStore() else { return 0 }
     let removed = (try? await store.forget(from: since, until: nil)) ?? HindsightStore.Removed()
     holdBack(removed.urls)
+    noteForgot()
     return removed.count
   }
 
@@ -210,6 +216,7 @@ final class HindsightService: HindsightControlling {
     guard let site = AgentSite.site(of: url) else { return }
     preferences.settings.excludedSites.insert(site)
     _ = try? await openedStore()?.forget(sites: [site])
+    noteForgot()
   }
 
   /// Open pages at a forgotten address that aren't kept again until they move to another one: Forget this page on the
@@ -246,6 +253,19 @@ final class HindsightService: HindsightControlling {
       Task { await self?.forget(urls: [url]) }
     }
     return true
+  }
+
+  /// Posted once something Hindsight kept was forgotten (a page, a range, a site, the keep period, history's clears,
+  /// everything): Dew Agent's "From what you read" checks its rows again.
+  static let didForget = Notification.Name("HindsightService.didForget")
+
+  private func noteForgot() { NotificationCenter.default.post(name: Self.didForget, object: self) }
+
+  /// Which of these kept versions are still there (Dew Agent's "From what you read" quotes only those). None while
+  /// Hindsight is off, since turning it off deletes what it kept; nil while it's on but its store isn't open.
+  func kept(ids: [String]) async -> Set<String>? {
+    guard let store = await openedStore() else { return isOn ? nil : [] }
+    return try? await store.kept(ids)
   }
 
   /// Export as Markdown: a folder the person picks gets a file per kept page.
@@ -399,7 +419,10 @@ final class HindsightService: HindsightControlling {
   /// The keep period over what's kept now (once open at launch, when it changes, and once a day while Dew runs).
   func prune() {
     guard let cutoff = preferences.settings.cutoff(now: Date()) else { return }
-    Task { guard let store = await openedStore() else { return }; _ = try? await store.prune(before: cutoff) }
+    Task {
+      guard let store = await openedStore(), let pruned = try? await store.prune(before: cutoff), pruned > 0 else { return }
+      noteForgot()
+    }
   }
 
   // MARK: Watching

@@ -126,6 +126,8 @@ public struct HindsightHit: Sendable, Equatable, Identifiable {
   public var snippet: String
   /// The page has every word of the search; false for the any-word fallback's (`HindsightSearch.anyWord`), listed after.
   public var matchesAllWords = true
+  /// Passages on the page that read like instructions to an AI (`DewPageText.flags`, counted when it was kept).
+  public var flags = 0
 }
 
 /// What a search asks for.
@@ -428,11 +430,11 @@ public actor HindsightStore {
     var sql: String
     if terms.isEmpty, let partial {
       // Only a word being typed: the pages with a word starting so, latest first.
-      sql = "SELECT c.id, c.uuid, c.url, c.capturedAt, c.content, 0.0 AS rank FROM capture c WHERE " + partial.sql
+      sql = "SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, 0.0 AS rank FROM capture c WHERE " + partial.sql
       arguments += partial.arguments
     } else {
       sql = """
-        SELECT c.id, c.uuid, c.url, c.capturedAt, c.content, bm25(captureWords, 4.0, 1.0) AS rank
+        SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, bm25(captureWords, 4.0, 1.0) AS rank
         FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
         """
       arguments.append(terms.joined(separator: " AND "))
@@ -464,7 +466,8 @@ public actor HindsightStore {
         let relevance = -(row["rank"] as Double? ?? 0)   // bm25 is lower for better
         let score = (relevance + 1) / (1 + days / 60)
         let hit = HindsightHit(id: uuid, url: address, title: content.title, capturedAt: capturedAt,
-                               snippet: HindsightSnippet.make(content.text, words: words), matchesAllWords: allWords)
+                               snippet: HindsightSnippet.make(content.text, words: words), matchesAllWords: allWords,
+                               flags: row["flags"] ?? 0)
         scored.append((hit, score))
       }
       return scored
@@ -475,7 +478,7 @@ public actor HindsightStore {
     let anyTerms = Self.anyWordTerms(query)
     if search.anyWord, found.count < search.limit, words.count >= 2, !anyTerms.isEmpty {
       var anySQL = """
-        SELECT c.id, c.uuid, c.url, c.capturedAt, c.content, bm25(captureWords, 4.0, 1.0) AS rank
+        SELECT c.id, c.uuid, c.url, c.capturedAt, c.flags, c.content, bm25(captureWords, 4.0, 1.0) AS rank
         FROM captureWords JOIN capture c ON c.id = captureWords.rowid WHERE captureWords MATCH ?
         """
       var anyArguments: [any DatabaseValueConvertible] = [anyTerms.joined(separator: " OR ")]
@@ -513,6 +516,15 @@ public actor HindsightStore {
     }
     if let partial = query.partial, partial.count >= 4, !HindsightWords.isCommon(partial) { terms.append(term(partial) + "*") }
     return terms
+  }
+
+  /// Which of these versions are still kept (Dew Agent's "From what you read" quotes a passage only of those).
+  public func kept(_ ids: [String]) throws -> Set<String> {
+    guard !ids.isEmpty else { return [] }
+    return try database.writer.read { db in
+      let marks = ids.map { _ in "?" }.joined(separator: ",")
+      return Set(try String.fetchAll(db, sql: "SELECT uuid FROM capture WHERE uuid IN (\(marks))", arguments: StatementArguments(ids)))
+    }
   }
 
   /// A kept page, whole.
