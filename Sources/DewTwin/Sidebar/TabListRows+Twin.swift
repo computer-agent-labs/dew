@@ -14,7 +14,8 @@ struct RowContent {
     case sectionLabel(TabListSection, atTop: Bool)
     case createPage(TabListSection?)
     case divider(PageDivider, PageFolder, card: SidebarRow.CardEdges?)
-    /// A drop area: not built yet.
+    case emptyDropArea(TabListSection)
+    case folderDropArea(PageFolder, card: SidebarRow.CardEdges)
     case notBuilt(String)
   }
 
@@ -63,10 +64,22 @@ struct RowContent {
         return row
       }
       return TwinDividerRow(app: app, divider: divider, folder: folder, card: card)
+    case .emptyDropArea(let section):
+      if let area = current as? TwinEmptyDropArea {
+        area.show(section)
+        return area
+      }
+      return TwinEmptyDropArea(app: app, section: section)
+    case let .folderDropArea(folder, card):
+      if let area = current as? TwinFolderDropArea {
+        area.show(folder, card: card)
+        return area
+      }
+      return TwinFolderDropArea(app: app, folder: folder, card: card)
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
       return current.flatMap { $0 is TwinTabRow || $0 is TwinCardedTabRow || $0 is TwinFolderRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow
-        || $0 is TwinDividerRow ? nil : $0 } ?? NSView()
+        || $0 is TwinDividerRow || $0 is TwinEmptyDropArea || $0 is TwinFolderDropArea ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -133,10 +146,10 @@ extension TabListController {
       return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
-    case .emptyDropArea: return RowContent(app: app, kind: .notBuilt("sidebar empty drop area"))
+    case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
-    case .folderDropArea: return RowContent(app: app, kind: .notBuilt("sidebar folder drop area"))
+    case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
     }
   }
 }
