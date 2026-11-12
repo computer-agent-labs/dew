@@ -1,0 +1,1726 @@
+import AppKit
+import DewCore
+import QuartzCore
+
+// The parts of the setup's steps (Onboarding/SetupPieces.swift, in AppKit and Core Animation): the sign-in's card,
+// with the step on the left (its header, title, content, then the actions at the
+// bottom) and the app as glass on the right. The look is the sign-in card's (`TwinSignInCard`): its glass, type, colours
+// and press. Every view here is flipped, layer-backed and laid out by hand; a sublayer's shadow offset is top-down.
+
+/// The setup's colours beyond the card's (`SetupColors`, as NSColor): the accent and what sits on it, the glass fills'
+/// ink and paper.
+enum TwinSetupColors {
+  /// `SignInCardColors.grape`.
+  static let grape = NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1)
+  /// A badge's, a radio's, a check's, a switch's and the current step's fill; the picked card's ring (the design system's
+  /// mandarin, `TwinSignInCard.accent`).
+  static let accent = BrandColor.mandarin.nsColor
+  /// A badge's symbol, a radio's and a check's tick (`TwinSignInCard.onAccent`).
+  static let onAccent = NSColor.staticBackground
+  /// The card's static backgrounds (`Palette`), for glass filled like the frame.
+  static let paper = NSColor(srgbRed: 1, green: 252 / 255, blue: 250 / 255, alpha: 1)
+  static let ink = NSColor(srgbRed: 21 / 255, green: 23 / 255, blue: 30 / 255, alpha: 1)
+}
+
+/// The setup's sizes (`SetupMetrics`).
+enum TwinSetupMetrics {
+  /// The card (the window).
+  static let cardSize = Metrics.signInWindowSize
+  /// `SignInCardMetrics.columnWidth` (`TwinSignInCard.columnWidth`).
+  static let columnWidth: CGFloat = 310
+  /// The room kept under the main action for a quiet one, so the main action sits in one place on every step.
+  static let secondaryRoom: CGFloat = 34
+}
+
+// MARK: - The kit the setup's views share
+
+/// A setup view: flipped, layer-backed, laid out again when the appearance changes (its layers' colours are resolved in
+/// it), and a stack row (`TwinListRow`) at the height it asks for.
+@MainActor
+class TwinSetupBox: NSView, TwinListRow {
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  var isDark: Bool { ColorMath.isDark(effectiveAppearance) }
+  var scale: CGFloat { window?.backingScaleFactor ?? 2 }
+
+  /// Its height at `width` (SwiftUI's ideal size): its intrinsic height, else its fitting size's.
+  func height(width: CGFloat) -> CGFloat {
+    let h = intrinsicContentSize.height
+    return h == NSView.noIntrinsicMetric ? fittingSize.height : h
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    needsLayout = true
+  }
+}
+
+/// A setup view that never takes a click (a background, a picture, a glyph).
+@MainActor
+class TwinSetupDecor: TwinSetupBox {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Layers without implicit animations (a change shows at once unless the twin animates it, `TwinLayerMotion`).
+@MainActor
+enum TwinSetupLayers {
+  private static let keys = ["bounds", "position", "frame", "path", "fillColor", "strokeColor", "backgroundColor", "opacity", "hidden",
+                             "contents", "contentsScale", "shadowPath", "shadowColor", "shadowOpacity", "shadowRadius", "shadowOffset",
+                             "colors", "locations", "startPoint", "endPoint", "transform", "cornerRadius", "lineWidth", "mask", "sublayers",
+                             "borderColor", "borderWidth", "filters", "compositingFilter"]
+
+  @discardableResult
+  static func quiet<Layer: CALayer>(_ layer: Layer) -> Layer {
+    var actions: [String: any CAAction] = [:]
+    for key in keys { actions[key] = NSNull() }
+    layer.actions = actions
+    return layer
+  }
+
+  /// SwiftUI's `strokeBorder(lineWidth:)`: the line inside `rect`'s continuous rounded shape.
+  static func border(_ rect: CGRect, radius: CGFloat, lineWidth: CGFloat) -> CGPath {
+    TwinShapes.continuous(rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2), radius: max(0, radius - lineWidth / 2))
+  }
+
+  /// A rotation by `degrees` (clockwise on screen, as SwiftUI's `rotationEffect`) about the middle of a `size` layer.
+  static func rotation(_ degrees: CGFloat, of layer: CALayer, size: CGSize) -> CATransform3D {
+    let pivot = CGPoint(x: (0.5 - layer.anchorPoint.x) * size.width, y: (0.5 - layer.anchorPoint.y) * size.height)
+    var t = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
+    t = CATransform3DRotate(t, degrees * .pi / 180, 0, 0, 1)
+    return CATransform3DTranslate(t, -pivot.x, -pivot.y, 0)
+  }
+}
+
+/// SwiftUI's `Text` as AppKit labels: a label's frame has 2 pt of padding either side of its text, so the text's own
+/// box is placed and measured here.
+@MainActor
+enum TwinSetupText {
+  /// One line (`lineLimit(1)`), cut short at its end.
+  static func line(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
+    let label = NSTextField(labelWithString: text)
+    label.font = font
+    label.textColor = color
+    label.lineBreakMode = .byTruncatingTail
+    label.maximumNumberOfLines = 1
+    label.cell?.truncatesLastVisibleLine = true
+    return label
+  }
+
+  /// Wrapping text (no line limit, `fixedSize(horizontal: false, vertical: true)`).
+  static func wrapping(_ text: String, font: NSFont, color: NSColor = .labelColor, lineSpacing: CGFloat = 0) -> NSTextField {
+    let label = NSTextField(wrappingLabelWithString: "")
+    set(label, text, font: font, color: color, lineSpacing: lineSpacing)
+    return label
+  }
+
+  static func wrapping(_ attributed: NSAttributedString) -> NSTextField {
+    let label = NSTextField(wrappingLabelWithString: "")
+    label.attributedStringValue = attributed
+    return label
+  }
+
+  /// Sets a wrapping label's text (with `lineSpacing`, SwiftUI's `.lineSpacing`).
+  static func set(_ label: NSTextField, _ text: String, font: NSFont, color: NSColor, lineSpacing: CGFloat = 0) {
+    if lineSpacing == 0 {
+      label.font = font
+      label.textColor = color
+      label.stringValue = text
+    } else {
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineSpacing = lineSpacing
+      label.attributedStringValue = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+    }
+  }
+
+  /// The text's own size on one line.
+  static func size(_ label: NSTextField) -> CGSize {
+    let s = label.intrinsicContentSize
+    return CGSize(width: max(0, s.width - 4), height: s.height)
+  }
+
+  /// The text's height wrapped at `width`.
+  static func height(_ label: NSTextField, width: CGFloat) -> CGFloat {
+    ceil(label.sizeThatFits(NSSize(width: width + 4, height: .greatestFiniteMagnitude)).height)
+  }
+
+  /// Puts the text's box at `x`, `y`, `width` wide (its own height unless given).
+  static func place(_ label: NSTextField, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat? = nil) {
+    label.frame = CGRect(x: x - 2, y: y, width: width + 4, height: height ?? size(label).height)
+  }
+
+  /// `Text(LocalizedStringKey(text))`'s markdown as the setup uses it: `**bold**` runs.
+  static func markdown(_ text: String, font: NSFont, color: NSColor) -> NSAttributedString {
+    let bold = NSFont.systemFont(ofSize: font.pointSize, weight: .bold)
+    let out = NSMutableAttributedString()
+    for (k, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
+      out.append(NSAttributedString(string: part, attributes: [.font: k % 2 == 1 ? bold : font, .foregroundColor: color]))
+    }
+    return out
+  }
+
+  /// `minimumScaleFactor`: `font` shrunk (no further than `minimumScale`) until each of `lines` fits `width`.
+  static func fitting(_ lines: [String], font: NSFont, width: CGFloat, minimumScale: CGFloat) -> NSFont {
+    let widest = lines.map { NSAttributedString(string: $0, attributes: [.font: font]).size().width }.max() ?? 0
+    guard widest > width, widest > 0 else { return font }
+    let factor = max(minimumScale, width / widest)
+    return NSFont(descriptor: font.fontDescriptor, size: font.pointSize * factor) ?? font
+  }
+}
+
+/// The marker a column sets while it fades out: its main action stops answering Return.
+@MainActor
+protocol TwinSetupLeavable: AnyObject {
+  var isLeaving: Bool { get set }
+}
+
+/// A column's content that stretches (a `frame(maxHeight:)`, a scroll view): the column gives it the room between the
+/// title and the actions, less the spacer's 10 pt, within this range.
+@MainActor
+protocol TwinSetupFlexible: NSView {
+  func heightRange(width: CGFloat) -> ClosedRange<CGFloat>
+}
+
+/// SwiftUI's transitions on Core Animation: a view fades (and moves, or scales from its middle) in when it's added, and
+/// out before it's taken away.
+@MainActor
+enum TwinSetupTransition {
+  /// Fades `view` in from `dx` across and `scale` (at once with no animation, or animations off).
+  static func insert(_ view: NSView, animation: Animation?, dx: CGFloat = 0, scale: CGFloat = 1) {
+    guard let animation, AnimationPolicy.app.enabled, let layer = view.layer else { return }
+    let fade = animation.caAnimation(keyPath: "opacity")
+    if let basic = fade as? CABasicAnimation {
+      basic.fromValue = 0
+      basic.toValue = layer.opacity
+      basic.fillMode = .backwards
+      layer.add(basic, forKey: "twin.transition.opacity")
+    }
+    if dx != 0 || scale != 1 {
+      let from = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer, size: view.bounds.size)
+      let move = animation.caAnimation(keyPath: "transform")
+      if let basic = move as? CABasicAnimation {
+        basic.fromValue = NSValue(caTransform3D: CATransform3DConcat(from, CATransform3DMakeTranslation(dx, 0, 0)))
+        basic.toValue = NSValue(caTransform3D: layer.transform)
+        basic.fillMode = .backwards
+        layer.add(basic, forKey: "twin.transition.transform")
+      }
+    }
+  }
+
+  /// Fades `view` out (to `scale` from its middle), then takes it away; at once with no animation or animations off.
+  static func remove(_ view: NSView, animation: Animation?, scale: CGFloat = 1) {
+    guard let animation, AnimationPolicy.app.enabled, let layer = view.layer else {
+      view.removeFromSuperview()
+      return
+    }
+    let shown = layer.presentation()?.opacity ?? layer.opacity
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { view.removeFromSuperview() }
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    let fade = animation.caAnimation(keyPath: "opacity")
+    if let basic = fade as? CABasicAnimation {
+      basic.fromValue = shown
+      basic.toValue = 0
+      layer.add(basic, forKey: "twin.transition.opacity")
+    }
+    if scale != 1 {
+      let target = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer, size: view.bounds.size)
+      let move = animation.caAnimation(keyPath: "transform")
+      if let basic = move as? CABasicAnimation {
+        basic.fromValue = NSValue(caTransform3D: layer.transform)
+        basic.toValue = NSValue(caTransform3D: target)
+        layer.transform = target
+        layer.add(basic, forKey: "twin.transition.transform")
+      }
+    }
+    CATransaction.commit()
+  }
+
+  /// A view's content swapped for another under `animation`: the new one fades in as the old one fades out.
+  static func crossfade(from old: NSView?, to new: NSView, animation: Animation?) {
+    insert(new, animation: animation)
+    if let old { remove(old, animation: animation) }
+  }
+}
+
+/// The Dew logo's picture (`DewLogoImage`): the full tile of the icon picked in Settings › App icon, in the Mac's Light or
+/// Dark as on the Dock (`TwinSignInLogo`'s).
+@MainActor
+enum TwinSetupLogo {
+  static func image() -> CGImage? {
+    let icons = AppIconController.shared
+    let choice = icons.choice.rawValue
+    guard let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") else { return nil }
+    var cg: CGImage?
+    NSAppearance(named: icons.macDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+      cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+    return cg
+  }
+
+  /// Reads what the logo shows (for an observation).
+  static func observe() {
+    _ = AppIconController.shared.choice
+    _ = AppIconController.shared.macDark
+  }
+}
+
+/// An SF Symbol (`Image(systemName:)` with `.font(.system(size:weight:))`, a colour and an optional `.frame(width:)`),
+/// centred in its box.
+@MainActor
+final class TwinSetupSymbol: TwinSetupDecor {
+  var name: String { didSet { changed() } }
+  var pointSize: CGFloat { didSet { changed() } }
+  var weight: NSFont.Weight { didSet { changed() } }
+  var color: NSColor { didSet { needsLayout = true } }
+  var frameWidth: CGFloat?
+  private let glyph = TwinSetupLayers.quiet(CALayer())
+
+  init(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frameWidth: CGFloat? = nil) {
+    self.name = name
+    self.pointSize = pointSize
+    self.weight = weight
+    self.color = color
+    self.frameWidth = frameWidth
+    super.init(frame: .zero)
+    layer?.addSublayer(glyph)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  private func changed() {
+    invalidateIntrinsicContentSize()
+    needsLayout = true
+  }
+
+  private func render() -> TwinSymbols.Rendered? {
+    TwinSymbols.image(name, pointSize: pointSize, weight: weight, color: color, appearance: effectiveAppearance, scale: scale)
+  }
+
+  override var intrinsicContentSize: NSSize {
+    let size = render()?.size ?? CGSize(width: pointSize, height: pointSize)
+    return NSSize(width: frameWidth ?? size.width, height: size.height)
+  }
+
+  override func layout() {
+    super.layout()
+    guard let g = render() else { glyph.contents = nil; return }
+    glyph.contents = g.image
+    glyph.contentsScale = g.scale
+    glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+  }
+}
+
+/// A button the setup draws itself: pressed while held with the pointer on it, acting on release (SwiftUI's `Button`).
+/// `press` is its style's pressed look: `SignInPressStyle` (82 %, 0.97; 50 % when off), the card's main action (85 %,
+/// 0.985), its quiet one (60 %; 40 % when off), or `.plain` (none).
+@MainActor
+class TwinSetupButton: TwinSetupBox {
+  enum Press { case signIn, action, quiet, plain }
+
+  let press: Press
+  var action: () -> Void
+  var isEnabledButton = true { didSet { applyPress() } }
+  /// `allowsHitTesting`: false lets clicks through (a row while the import runs, the main action with its progress).
+  var allowsHits = true
+  private(set) var isPressed = false
+
+  init(press: Press, action: @escaping () -> Void) {
+    self.press = press
+    self.action = action
+    super.init(frame: .zero)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard allowsHits, !isHidden, frame.contains(point) else { return nil }
+    return self
+  }
+
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  override func accessibilityPerformPress() -> Bool {
+    if isEnabledButton { action() }
+    return true
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    guard isEnabledButton else { return }
+    setPressed(true)
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard isEnabledButton else { return }
+    setPressed(bounds.contains(convert(event.locationInWindow, from: nil)))
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    setPressed(false)
+    if isEnabledButton, inside { action() }
+  }
+
+  private func setPressed(_ pressed: Bool) {
+    guard pressed != isPressed else { return }
+    isPressed = pressed
+    applyPress()
+  }
+
+  /// The style's pressed (and off) look, at once (a ButtonStyle's press doesn't animate).
+  func applyPress() {
+    let alpha: CGFloat
+    let s: CGFloat
+    switch press {
+    case .signIn:
+      alpha = isEnabledButton ? (isPressed ? 0.82 : 1) : 0.5
+      s = isPressed ? 0.97 : 1
+    case .action:
+      alpha = isPressed ? 0.85 : 1
+      s = isPressed ? 0.985 : 1
+    case .quiet:
+      alpha = isEnabledButton ? (isPressed ? 0.6 : 1) : 0.4
+      s = 1
+    case .plain:
+      alpha = 1
+      s = 1
+    }
+    alphaValue = alpha
+    guard let layer else { return }
+    layer.transform = PeekSpring.transform(scale: CGSize(width: s, height: s), of: layer, size: bounds.size)
+  }
+
+  override func layout() {
+    super.layout()
+    if isPressed, let layer {
+      let s: CGFloat = press == .signIn ? 0.97 : press == .action ? 0.985 : 1
+      layer.transform = PeekSpring.transform(scale: CGSize(width: s, height: s), of: layer, size: bounds.size)
+    }
+  }
+}
+
+/// A button whose label is one view, filling it (SwiftUI's `Button { … } label: { row }`).
+@MainActor
+final class TwinSetupHostButton: TwinSetupButton {
+  let child: NSView
+
+  init(press: Press, child: NSView, action: @escaping () -> Void) {
+    self.child = child
+    super.init(press: press, action: action)
+    addSubview(child)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { child.intrinsicContentSize }
+
+  override func height(width: CGFloat) -> CGFloat {
+    if let row = child as? TwinListRow { return row.height(width: width) }
+    return child.fittingSize.height
+  }
+
+  override func layout() {
+    super.layout()
+    child.frame = bounds
+  }
+}
+
+// MARK: - The step header
+
+/// Back, then the steps as dots, the current one a short mandarin bar, where the sign-in has its logo (SetupPieces.swift's
+/// `SetupStepHeader`, in AppKit): the chevron (13 pt semibold, grey, on a 26 pt disc of primary at 6 %; 50 % while it
+/// can't go back) 12 pt before the dots (6 pt high, 5 apart, 18 pt wide for the current step; the ones done primary at
+/// 35 %, the rest 14 %). A change of step or count moves the dots on ease-in-out 0.25 s; without a way back the chevron
+/// goes and the dots sit on the title's edge.
+@MainActor
+final class TwinSetupStepHeader: TwinSetupBox {
+  private(set) var step: Int
+  private(set) var count: Int
+  private(set) var canGoBack: Bool
+  private(set) var showsBack: Bool
+  private let backButton: TwinSetupBackButton
+  private let dotsView = TwinSetupDotsView()
+  private var dots: [CALayer] = []
+  private var dotColors: [CGColor?] = []
+
+  init(step: Int, count: Int, canGoBack: Bool = true, showsBack: Bool = true, back: @escaping () -> Void) {
+    self.step = step
+    self.count = count
+    self.canGoBack = canGoBack
+    self.showsBack = showsBack
+    backButton = TwinSetupBackButton(action: back)
+    super.init(frame: .zero)
+    backButton.isEnabledButton = canGoBack
+    backButton.isHidden = !showsBack
+    addSubview(backButton)
+    addSubview(dotsView)
+    E2EViewFramesTwin.tag(backButton, "setup.back")
+    E2EViewFramesTwin.tag(dotsView, "setup.steps")
+    place(animation: nil)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: (showsBack ? 26 + 12 : 0) + dotsWidth, height: 26) }
+  override func height(width: CGFloat) -> CGFloat { 26 }
+
+  private var dotsCount: Int { max(1, count) }
+  private var dotsWidth: CGFloat { (1...dotsCount).map { $0 == step ? 18 : 6 }.reduce(0, +) + CGFloat(dotsCount - 1) * 5 }
+
+  func update(step: Int, count: Int, canGoBack: Bool, showsBack: Bool, animation: Animation?) {
+    let moved = step != self.step || count != self.count
+    let backChanged = showsBack != self.showsBack
+    self.step = step
+    self.count = count
+    self.canGoBack = canGoBack
+    backButton.isEnabledButton = canGoBack
+    if backChanged {
+      self.showsBack = showsBack
+      if showsBack {
+        backButton.isHidden = false
+        TwinSetupTransition.insert(backButton, animation: animation)
+      } else if let animation, AnimationPolicy.app.enabled, let layer = backButton.layer {
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
+        DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self] in
+          guard let self, !self.showsBack else { return }
+          self.backButton.isHidden = true
+          self.backButton.layer?.opacity = 1
+        }
+      } else {
+        backButton.isHidden = true
+      }
+    }
+    // `.animationWrapper(.easeInOut(duration: 0.25), value: step / count)`: the dots' own curve when they change.
+    place(animation: moved ? AnimationPolicy.app(.easeInOut(duration: 0.25)) : animation)
+    invalidateIntrinsicContentSize()
+  }
+
+  private func place(animation: Animation?) {
+    let appearance = effectiveAppearance
+    backButton.frame = CGRect(x: 0, y: 0, width: 26, height: 26)
+    TwinLayerMotion.set(dotsView, frame: CGRect(x: showsBack ? 38 : 0, y: 0, width: dotsWidth, height: 26), animation: animation)
+    dotsView.setAccessibilityLabel("Step \(step) of \(count)")
+    // Dots added fade in, dots gone fade out (ForEach's default transition).
+    while dots.count < dotsCount {
+      let dot = TwinSetupLayers.quiet(CALayer())
+      dot.cornerRadius = 3
+      dotsView.layer?.addSublayer(dot)
+      dots.append(dot)
+      dotColors.append(nil)
+      if let animation, AnimationPolicy.app.enabled, dots.count > 1 {
+        dot.opacity = 1
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = animation.duration
+        dot.add(fade, forKey: "twin.transition.opacity")
+      }
+    }
+    while dots.count > dotsCount {
+      let dot = dots.removeLast()
+      dotColors.removeLast()
+      if let animation, AnimationPolicy.app.enabled {
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { dot.removeFromSuperlayer() }
+        TwinLayerMotion.set(dot, "opacity", to: 0, animation: animation)
+        CATransaction.commit()
+      } else {
+        dot.removeFromSuperlayer()
+      }
+    }
+    var x: CGFloat = 0
+    for (k, dot) in dots.enumerated() {
+      let index = k + 1
+      let w: CGFloat = index == step ? 18 : 6
+      let frame = CGRect(x: x, y: 10, width: w, height: 6)
+      if dot.bounds.size == .zero {
+        dot.frame = frame
+      } else {
+        TwinLayerMotion.set(dot, frame: frame, animation: animation)
+      }
+      x += w + 5
+      let color = (index == step ? TwinSetupColors.accent : NSColor.labelColor.opacity(index < step ? 0.35 : 0.14)).cgColor(in: appearance)
+      if dotColors[k] != color {
+        if dotColors[k] == nil { dot.backgroundColor = color } else {
+          TwinLayerMotion.replace(dot, "backgroundColor", to: color, animation: animation)
+        }
+        dotColors[k] = color
+      }
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    dotColors = dotColors.map { _ in nil }
+  }
+
+  override func layout() {
+    super.layout()
+    place(animation: nil)
+  }
+}
+
+/// The dots' view: one accessibility element, "Step 2 of 6".
+@MainActor
+private final class TwinSetupDotsView: TwinSetupDecor {
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+}
+
+/// The header's chevron: 13 pt semibold, grey, on a 26 pt disc of primary at 6 %, pressed as `SignInPressStyle`.
+@MainActor
+private final class TwinSetupBackButton: TwinSetupButton {
+  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(CALayer())
+
+  init(action: @escaping () -> Void) {
+    super.init(press: .signIn, action: action)
+    layer?.addSublayer(disc)
+    layer?.addSublayer(glyph)
+    setAccessibilityLabel("Back")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    disc.frame = bounds
+    disc.path = CGPath(ellipseIn: bounds, transform: nil)
+    disc.fillColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+    if let g = TwinSymbols.image("chevron.left", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      glyph.contents = g.image
+      glyph.contentsScale = g.scale
+      glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+}
+
+// MARK: - Title and actions
+
+/// A step's title (the brand font 32 bold, one line, never cut) and the line under it (13.5 pt grey, 2 pt between lines), 8 pt
+/// apart (SetupPieces.swift's `SetupTitle`).
+@MainActor
+final class TwinSetupTitle: TwinSetupBox {
+  private let titleLabel = TwinSetupText.line("", font: TwinSignInFonts.display(32, bold: true))
+  private let subtitleLabel = TwinSetupText.wrapping("", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
+  private(set) var title: String
+  private(set) var subtitle: String
+
+  init(title: String, subtitle: String) {
+    self.title = title
+    self.subtitle = subtitle
+    super.init(frame: .zero)
+    titleLabel.lineBreakMode = .byClipping
+    addSubview(titleLabel)
+    addSubview(subtitleLabel)
+    apply()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func update(title: String, subtitle: String) {
+    guard title != self.title || subtitle != self.subtitle else { return }
+    self.title = title
+    self.subtitle = subtitle
+    apply()
+    needsLayout = true
+    superview?.needsLayout = true
+  }
+
+  private func apply() {
+    titleLabel.stringValue = title
+    titleLabel.setAccessibilityLabel(title)
+    TwinSetupText.set(subtitleLabel, subtitle, font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor, lineSpacing: 2)
+  }
+
+  override func height(width: CGFloat) -> CGFloat {
+    TwinSetupText.size(titleLabel).height + 8 + TwinSetupText.height(subtitleLabel, width: width)
+  }
+
+  override func layout() {
+    super.layout()
+    titleLabel.textColor = .labelColor
+    let ts = TwinSetupText.size(titleLabel)
+    TwinSetupText.place(titleLabel, x: 0, y: 0, width: ts.width)
+    let sh = TwinSetupText.height(subtitleLabel, width: bounds.width)
+    TwinSetupText.place(subtitleLabel, x: 0, y: ts.height + 8, width: bounds.width, height: sh)
+  }
+}
+
+/// The step's main action (SetupPieces.swift's `SetupPrimaryButton` in `SignInCardButtonStyle(.action)`): flat mandarin,
+/// full width, 40 pt, r9, a soft mandarin shadow (30 %, r8, 3 down), its title 14 pt semibold in the paper/ink that sits
+/// on the accent, an optional symbol 7 pt after it (12 pt bold); never faded; Return presses it. While something runs,
+/// its progress fills it from the left in white at 22 % (ease-out 0.3 s), and it takes no clicks.
+@MainActor
+final class TwinSetupPrimaryButton: TwinSetupButton {
+  private(set) var title: String
+  private(set) var icon: String?
+  private(set) var progress: Double?
+  let id: String
+  private let fill = TwinSetupLayers.quiet(CALayer())
+  private let progressClip = TwinSetupLayers.quiet(CALayer())
+  private let progressBar = TwinSetupLayers.quiet(CALayer())
+  private let label = TwinSetupText.line("", font: .systemFont(ofSize: 14, weight: .semibold))
+  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private var monitor: Any?
+
+  init(title: String, icon: String? = nil, progress: Double? = nil, id: String = "setup.primary", action: @escaping () -> Void) {
+    self.title = title
+    self.icon = icon
+    self.progress = progress
+    self.id = id
+    super.init(press: .action, action: action)
+    fill.cornerCurve = .continuous
+    fill.cornerRadius = 9
+    fill.shadowOpacity = 1
+    fill.shadowRadius = 8
+    fill.shadowOffset = CGSize(width: 0, height: 3)
+    layer?.addSublayer(fill)
+    progressClip.cornerCurve = .continuous
+    progressClip.cornerRadius = 9
+    progressClip.masksToBounds = true
+    progressBar.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor
+    progressClip.addSublayer(progressBar)
+    layer?.addSublayer(progressClip)
+    addSubview(label)
+    layer?.addSublayer(glyph)
+    E2EViewFramesTwin.tag(self, id)
+    apply()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func height(width: CGFloat) -> CGFloat { 40 }
+  override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 40) }
+
+  /// A new title, symbol, progress (or action); a changed progress moves the fill on ease-out 0.3 s.
+  func update(title: String, icon: String? = nil, progress: Double?, action: (() -> Void)? = nil, animation: Animation?) {
+    if let action { self.action = action }
+    let old = self.progress
+    let changed = title != self.title || icon != self.icon
+    self.title = title
+    self.icon = icon
+    self.progress = progress
+    if changed {
+      apply()
+      needsLayout = true
+    }
+    allowsHits = progress == nil
+    if old != progress {
+      // `.animationWrapper(.easeOut(duration: 0.3), value: progress)` on the fill; appearing, it's there at once.
+      placeBar(animation: old != nil && progress != nil ? AnimationPolicy.app(.easeOut(duration: 0.3)) : nil)
+    }
+  }
+
+  private func apply() {
+    label.stringValue = title
+    setAccessibilityLabel(title)
+    allowsHits = progress == nil
+  }
+
+  private func placeBar(animation: Animation?) {
+    progressClip.isHidden = progress == nil
+    let fraction = CGFloat(min(1, max(0, progress ?? 0)))
+    let frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
+    if progressBar.bounds.size == .zero && progressBar.position == .zero {
+      progressBar.frame = frame
+    } else {
+      TwinLayerMotion.set(progressBar, frame: frame, animation: animation)
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let accent = TwinSetupColors.accent.cgColor(in: appearance)
+    fill.frame = bounds
+    fill.backgroundColor = accent
+    fill.shadowColor = TwinSetupColors.accent.opacity(0.3).cgColor(in: appearance)
+    fill.shadowPath = TwinShapes.continuous(bounds, radius: 9)
+    progressClip.frame = bounds
+    placeBar(animation: nil)
+    let ink = TwinSetupColors.onAccent
+    label.textColor = ink
+    var glyphSize = CGSize.zero
+    if let icon, let g = TwinSymbols.image(icon, pointSize: 12, weight: .bold, color: ink, appearance: appearance, scale: scale) {
+      glyph.contents = g.image
+      glyph.contentsScale = g.scale
+      glyphSize = g.size
+      glyph.isHidden = false
+    } else {
+      glyph.isHidden = true
+    }
+    let room = bounds.width - (glyphSize.width > 0 ? glyphSize.width + 7 : 0)
+    let ts = TwinSetupText.size(label)
+    let tw = min(ts.width, max(0, room))
+    let total = tw + (glyphSize.width > 0 ? 7 + glyphSize.width : 0)
+    let x = (bounds.width - total) / 2
+    TwinSetupText.place(label, x: x, y: (bounds.height - ts.height) / 2, width: tw)
+    if glyphSize.width > 0 {
+      glyph.frame = CGRect(x: x + tw + 7, y: (bounds.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height)
+    }
+  }
+
+  // MARK: Return (`.keyboardShortcut(.defaultAction)`)
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard window != nil else { return }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window, event.keyCode == 36 || event.keyCode == 76,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, self.answersReturn else { return event }
+      self.action()
+      return nil
+    }
+  }
+
+  /// On screen in a column that isn't fading out.
+  private var answersReturn: Bool {
+    guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+    var view = superview
+    while let current = view {
+      if let leavable = current as? TwinSetupLeavable, leavable.isLeaving { return false }
+      view = current.superview
+    }
+    return true
+  }
+}
+
+/// A quiet action under the main one ("Start fresh", "Not now"; `SetupSecondaryButton` in `SignInCardButtonStyle(.quiet)`):
+/// 13 pt medium grey, full width, 30 pt; pressed 60 %.
+@MainActor
+final class TwinSetupSecondaryButton: TwinSetupButton {
+  let title: String
+  let id: String
+  private let label: NSTextField
+
+  init(title: String, id: String = "setup.secondary", action: @escaping () -> Void) {
+    self.title = title
+    self.id = id
+    label = TwinSetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor)
+    super.init(press: .quiet, action: action)
+    addSubview(label)
+    setAccessibilityLabel(title)
+    E2EViewFramesTwin.tag(self, id)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func height(width: CGFloat) -> CGFloat { 30 }
+
+  override func layout() {
+    super.layout()
+    label.textColor = .secondaryLabelColor
+    let s = TwinSetupText.size(label)
+    let w = min(s.width, bounds.width)
+    TwinSetupText.place(label, x: (bounds.width - w) / 2, y: (bounds.height - s.height) / 2, width: w)
+  }
+}
+
+// MARK: - Column and card
+
+/// The left column of a step (SetupPieces.swift's `SetupColumn`): 310 pt wide, 34 pt in, 30 from the top and 24 from the
+/// bottom; the header 26 pt down, the title 22 under it, the content 16 under that, then (after at least 10 pt) the main
+/// action, always in the same place, and the quiet one 4 pt under it (its 34 pt room kept when there's none).
+@MainActor
+class TwinSetupColumn: TwinSetupBox, TwinSetupLeavable {
+  let header: TwinSetupStepHeader
+  let titleView: TwinSetupTitle
+  let primary: TwinSetupPrimaryButton
+  private(set) var secondary: TwinSetupSecondaryButton?
+  private(set) var content: NSView
+  /// Fading out: it takes no clicks and its main action no Return.
+  var isLeaving = false
+
+  init(header: TwinSetupStepHeader, title: String, subtitle: String, primary: TwinSetupPrimaryButton, secondary: TwinSetupSecondaryButton? = nil,
+       content: NSView) {
+    self.header = header
+    titleView = TwinSetupTitle(title: title, subtitle: subtitle)
+    self.primary = primary
+    self.secondary = secondary
+    self.content = content
+    super.init(frame: .zero)
+    addSubview(header)
+    addSubview(titleView)
+    addSubview(content)
+    addSubview(primary)
+    if let secondary { addSubview(secondary) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
+
+  /// The content changed: the new one in its place (crossfading under `animation`).
+  func setContent(_ view: NSView, animation: Animation?) {
+    let old = content
+    content = view
+    addSubview(view, positioned: .below, relativeTo: primary)
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    TwinSetupTransition.crossfade(from: old, to: view, animation: animation)
+  }
+
+  func setSecondary(_ button: TwinSetupSecondaryButton?) {
+    guard button !== secondary else { return }
+    secondary?.removeFromSuperview()
+    secondary = button
+    if let button { addSubview(button) }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let x: CGFloat = 34
+    let w = TwinSetupMetrics.columnWidth
+    header.frame = CGRect(x: x, y: 30 + 26, width: w, height: 26)
+    let th = titleView.height(width: w)
+    titleView.frame = CGRect(x: x, y: header.frame.maxY + 22, width: w, height: th)
+    let top = titleView.frame.maxY + 16
+    let primaryY = bounds.height - 24 - TwinSetupMetrics.secondaryRoom - 40
+    primary.frame = CGRect(x: x, y: primaryY, width: w, height: 40)
+    secondary?.frame = CGRect(x: x, y: primary.frame.maxY + 4, width: w, height: 30)
+    // The spacer under the content keeps 10 pt; a stretching content takes the rest (as the stack gives it).
+    let room = max(0, primaryY - 10 - top)
+    let h: CGFloat
+    if let flexible = content as? TwinSetupFlexible {
+      let range = flexible.heightRange(width: w)
+      h = min(range.upperBound, max(range.lowerBound, room))
+    } else if let row = content as? TwinListRow {
+      h = row.height(width: w)
+    } else {
+      h = content.fittingSize.height
+    }
+    content.frame = CGRect(x: x, y: top, width: w, height: h)
+  }
+}
+
+/// A step's card (SetupPieces.swift's `SetupCard`): its column on the left (the column's 310 pt and 34 either side), the
+/// app (or the member card) on the right, 20 pt in, on the window's glass (`SignInGlass`: the static background in
+/// Liquid Glass with its rim, `TwinPanelGlass`, as the sign-in card).
+@MainActor
+final class TwinSetupCard: TwinSetupBox {
+  let columnSlot = TwinSetupSlot()
+  let rightSlot = TwinSetupSlot()
+  private let glass: TwinPanelGlass
+  var cornerRadius: CGFloat { didSet { needsLayout = true } }
+
+  init(app: AppState, cornerRadius: CGFloat) {
+    self.cornerRadius = cornerRadius
+    glass = TwinPanelGlass(app: app)
+    super.init(frame: .zero)
+    glass.fillColor = .staticBackground
+    addSubview(glass)
+    addSubview(columnSlot)
+    addSubview(rightSlot)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    glass.cornerRadius = cornerRadius
+    glass.frame = bounds
+    let columnWidth = TwinSetupMetrics.columnWidth + 68
+    columnSlot.frame = CGRect(x: 0, y: 0, width: columnWidth, height: bounds.height)
+    rightSlot.frame = CGRect(x: columnWidth + 20, y: 20, width: max(0, bounds.width - columnWidth - 40), height: max(0, bounds.height - 40))
+  }
+}
+
+/// A slot whose views each fill it (a ZStack).
+@MainActor
+final class TwinSetupSlot: TwinSetupBox {
+  override func layout() {
+    super.layout()
+    for view in subviews { view.frame = bounds }
+  }
+}
+
+/// One view centred at its own size (`frame(maxWidth: .infinity, maxHeight: .infinity)` around it).
+@MainActor
+final class TwinSetupCentered: TwinSetupBox {
+  let child: NSView
+
+  init(child: NSView) {
+    self.child = child
+    super.init(frame: .zero)
+    addSubview(child)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    let s = child.intrinsicContentSize
+    child.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+  }
+}
+
+// MARK: - Cards, rows and controls
+
+/// The selected page's and the applet tiles' raised fill (Account/SignInAppPreview.swift's `PreviewEmbossed`): the shape
+/// in `fill`, light just inside its top edge (a 1 pt line, white at 55 % fading out by the middle), a shadow past its
+/// bottom and right edges (black 14 %, r1.5, 0.5 right and 1 down). Layers of their own, added to a host layer.
+@MainActor
+final class TwinSetupEmbossed {
+  let shape = TwinSetupLayers.quiet(CAShapeLayer())
+  let rim = TwinSetupLayers.quiet(CAGradientLayer())
+  private let rimMask = TwinSetupLayers.quiet(CAShapeLayer())
+
+  init() {
+    shape.shadowColor = NSColor.black.cgColor
+    shape.shadowOpacity = 0.14
+    shape.shadowRadius = 1.5
+    shape.shadowOffset = CGSize(width: 0.5, height: 1)
+    rimMask.fillColor = nil
+    rimMask.lineWidth = 1
+    rimMask.strokeColor = NSColor.black.cgColor
+    rim.mask = rimMask
+    rim.colors = [NSColor.white.withAlphaComponent(0.55).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
+    rim.startPoint = CGPoint(x: 0.5, y: 0)
+    rim.endPoint = CGPoint(x: 0.5, y: 0.5)
+  }
+
+  func install(in host: CALayer) {
+    host.addSublayer(shape)
+    host.addSublayer(rim)
+  }
+
+  var isHidden: Bool {
+    get { shape.isHidden }
+    set {
+      shape.isHidden = newValue
+      rim.isHidden = newValue
+    }
+  }
+
+  func update(rect: CGRect, cornerRadius: CGFloat, fill: CGColor) {
+    let path = TwinShapes.continuous(rect, radius: cornerRadius)
+    shape.frame = CGRect(origin: .zero, size: CGSize(width: rect.maxX, height: rect.maxY))
+    shape.path = path
+    shape.shadowPath = path
+    shape.fillColor = fill
+    rim.frame = rect
+    rimMask.frame = rim.bounds
+    rimMask.path = TwinSetupLayers.border(rim.bounds, radius: cornerRadius, lineWidth: 1)
+  }
+}
+
+/// A choice's card (SetupPieces.swift's `SetupSelectableCard`): faint glass when not picked (white at 55 % with a black
+/// 7 % hairline in light; 8 % with a white 10 % one in dark), raised with the mandarin ring (1.5 pt) when picked (white at
+/// 85 % / 13 %, the accent at 10 % over it in dark).
+@MainActor
+final class TwinSetupSelectableCard: TwinSetupDecor {
+  var selected: Bool { didSet { if selected != oldValue { needsLayout = true } } }
+  var cornerRadius: CGFloat { didSet { needsLayout = true } }
+  private let embossed = TwinSetupEmbossed()
+  private let tint = TwinSetupLayers.quiet(CAShapeLayer())
+  private let ring = TwinSetupLayers.quiet(CAShapeLayer())
+  private let plain = TwinSetupLayers.quiet(CAShapeLayer())
+  private let hairline = TwinSetupLayers.quiet(CAShapeLayer())
+
+  init(selected: Bool, cornerRadius: CGFloat = 12) {
+    self.selected = selected
+    self.cornerRadius = cornerRadius
+    super.init(frame: .zero)
+    layer?.addSublayer(plain)
+    layer?.addSublayer(hairline)
+    if let layer { embossed.install(in: layer) }
+    layer?.addSublayer(tint)
+    layer?.addSublayer(ring)
+    for line in [ring, hairline] { line.fillColor = nil }
+    ring.lineWidth = 1.5
+    hairline.lineWidth = 0.5
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = isDark
+    let path = TwinShapes.continuous(bounds, radius: cornerRadius)
+    for l in [plain, hairline, tint, ring] { l.frame = bounds }
+    embossed.isHidden = !selected
+    tint.isHidden = !(selected && dark)
+    ring.isHidden = !selected
+    plain.isHidden = selected
+    hairline.isHidden = selected
+    if selected {
+      embossed.update(rect: bounds, cornerRadius: cornerRadius, fill: NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor)
+      tint.path = path
+      tint.fillColor = TwinSetupColors.accent.opacity(0.1).cgColor(in: appearance)
+      ring.path = TwinSetupLayers.border(bounds, radius: cornerRadius, lineWidth: 1.5)
+      ring.strokeColor = TwinSetupColors.accent.cgColor(in: appearance)
+    } else {
+      plain.path = path
+      plain.fillColor = NSColor.white.withAlphaComponent(dark ? 0.08 : 0.55).cgColor
+      hairline.path = TwinSetupLayers.border(bounds, radius: cornerRadius, lineWidth: 0.5)
+      hairline.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.07)).cgColor
+    }
+  }
+}
+
+/// A row to pick in the column (SetupPieces.swift's `SetupChoiceRow`): 56 pt, 10 pt in, its icon, 11 pt, a bold line
+/// (13.5 pt semibold) over a plain one (11.5 pt grey) 1 pt apart, then a radio or a chevron on the right; on a choice's
+/// card.
+@MainActor
+final class TwinSetupChoiceRow: TwinSetupBox {
+  let leading: NSView
+  let trailing: NSView
+  private let card: TwinSetupSelectableCard
+  private let titleLabel: NSTextField
+  private let detailLabel: NSTextField?
+  /// Picked: its card raised with the ring (a change redraws the card in place).
+  var selected: Bool {
+    get { card.selected }
+    set { card.selected = newValue }
+  }
+
+  init(selected: Bool = false, title: String, detail: String? = nil, leading: NSView, trailing: NSView) {
+    self.leading = leading
+    self.trailing = trailing
+    card = TwinSetupSelectableCard(selected: selected, cornerRadius: 12)
+    titleLabel = TwinSetupText.line(title, font: .systemFont(ofSize: 13.5, weight: .semibold))
+    detailLabel = detail.map { TwinSetupText.line($0, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor) }
+    super.init(frame: .zero)
+    addSubview(card)
+    addSubview(leading)
+    addSubview(titleLabel)
+    if let detailLabel { addSubview(detailLabel) }
+    addSubview(trailing)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 56) }
+  override func height(width: CGFloat) -> CGFloat { 56 }
+
+  override func layout() {
+    super.layout()
+    card.frame = bounds
+    titleLabel.textColor = .labelColor
+    detailLabel?.textColor = .secondaryLabelColor
+    let ls = leading.intrinsicContentSize
+    leading.frame = CGRect(x: 10, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    let ts = trailing.intrinsicContentSize
+    trailing.frame = CGRect(x: bounds.width - 10 - ts.width, y: (bounds.height - ts.height) / 2, width: ts.width, height: ts.height)
+    let textX = leading.frame.maxX + 11
+    let textW = max(0, trailing.frame.minX - 11 - 4 - 11 - textX)
+    let th = TwinSetupText.size(titleLabel).height
+    let dh = detailLabel.map { TwinSetupText.size($0).height } ?? 0
+    let block = th + (detailLabel == nil ? 0 : 1 + dh)
+    var y = (bounds.height - block) / 2
+    TwinSetupText.place(titleLabel, x: textX, y: y, width: min(textW, TwinSetupText.size(titleLabel).width))
+    y += th + 1
+    if let detailLabel { TwinSetupText.place(detailLabel, x: textX, y: y, width: min(textW, TwinSetupText.size(detailLabel).width)) }
+  }
+}
+
+/// A single choice (SetupPieces.swift's `SetupRadio`). On: a mandarin disc with a heavy check (half its size) in the colour
+/// on the accent; off: an empty ring, primary at 22 %, 1.5 pt.
+@MainActor
+final class TwinSetupRadio: TwinSetupDecor {
+  var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
+  let size: CGFloat
+  private let ring = TwinSetupLayers.quiet(CAShapeLayer())
+  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
+  private let check = TwinSetupLayers.quiet(CALayer())
+
+  init(on: Bool, size: CGFloat = 18) {
+    self.on = on
+    self.size = size
+    super.init(frame: .zero)
+    ring.fillColor = nil
+    ring.lineWidth = 1.5
+    for l in [ring, disc, check] { layer?.addSublayer(l) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: size, height: size) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+    ring.frame = bounds
+    ring.path = CGPath(ellipseIn: box.insetBy(dx: 0.75, dy: 0.75), transform: nil)
+    ring.strokeColor = NSColor.labelColor.opacity(on ? 0 : 0.22).cgColor(in: appearance)
+    disc.frame = bounds
+    disc.path = CGPath(ellipseIn: box, transform: nil)
+    disc.fillColor = TwinSetupColors.accent.cgColor(in: appearance)
+    disc.isHidden = !on
+    check.isHidden = !on
+    if on, let g = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
+      check.contents = g.image
+      check.contentsScale = g.scale
+      check.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+}
+
+/// A multiple-choice tick (SetupPieces.swift's `SetupCheckbox`): a rounded square (r 28 % of its size), so it never reads as
+/// the rows' symbol discs. On: mandarin with a heavy check (55 % of its size); off: a 1.5 pt line, primary at 45 %
+/// (strong enough to hold in a dimmed row).
+@MainActor
+final class TwinSetupCheckbox: TwinSetupDecor {
+  var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
+  let size: CGFloat
+  private let box = TwinSetupLayers.quiet(CAShapeLayer())
+  private let check = TwinSetupLayers.quiet(CALayer())
+
+  init(on: Bool, size: CGFloat = 14) {
+    self.on = on
+    self.size = size
+    super.init(frame: .zero)
+    box.lineWidth = 1.5
+    layer?.addSublayer(box)
+    layer?.addSublayer(check)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: size, height: size) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let rect = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+    box.frame = bounds
+    if on {
+      box.path = TwinShapes.continuous(rect, radius: size * 0.28)
+      box.fillColor = TwinSetupColors.accent.cgColor(in: appearance)
+      box.strokeColor = nil
+    } else {
+      box.path = TwinSetupLayers.border(rect, radius: size * 0.28, lineWidth: 1.5)
+      box.fillColor = nil
+      box.strokeColor = NSColor.labelColor.opacity(0.45).cgColor(in: appearance)
+    }
+    check.isHidden = !on
+    if on, let g = TwinSymbols.image("checkmark", pointSize: size * 0.55, weight: .heavy, color: TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
+      check.contents = g.image
+      check.contentsScale = g.scale
+      check.frame = CGRect(x: rect.midX - g.size.width / 2, y: rect.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+}
+
+/// A switch, macOS's shape (SetupPieces.swift's `SetupSwitch`): 30 × 18, mandarin when on (primary at 18 % off), the
+/// white 14 pt knob 2 pt in (black 20 % shadow, r1, 0.5 down); a flip slides it on ease-in-out 0.18 s.
+@MainActor
+final class TwinSetupSwitch: TwinSetupDecor {
+  private(set) var on: Bool
+  private let track = TwinSetupLayers.quiet(CALayer())
+  private let knob = TwinSetupLayers.quiet(CAShapeLayer())
+  private var trackColor: CGColor?
+
+  init(on: Bool) {
+    self.on = on
+    super.init(frame: .zero)
+    track.cornerRadius = 9
+    layer?.addSublayer(track)
+    knob.fillColor = NSColor.white.cgColor
+    knob.shadowColor = NSColor.black.cgColor
+    knob.shadowOpacity = 0.2
+    knob.shadowRadius = 1
+    knob.shadowOffset = CGSize(width: 0, height: 0.5)
+    knob.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil)
+    knob.shadowPath = knob.path
+    layer?.addSublayer(knob)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: 30, height: 18) }
+
+  func update(on: Bool, animation: Animation?) {
+    guard on != self.on else { return }
+    self.on = on
+    // `.animationWrapper(.easeInOut(duration: 0.18), value: on)`.
+    place(animation: AnimationPolicy.app(.easeInOut(duration: 0.18)) ?? animation)
+  }
+
+  private func place(animation: Animation?) {
+    track.frame = CGRect(x: 0, y: 0, width: 30, height: 18)
+    let color = (on ? TwinSetupColors.accent : NSColor.labelColor.opacity(0.18)).cgColor(in: effectiveAppearance)
+    if trackColor == nil {
+      track.backgroundColor = color
+    } else if trackColor != color {
+      TwinLayerMotion.replace(track, "backgroundColor", to: color, animation: animation)
+    }
+    trackColor = color
+    let frame = CGRect(x: on ? 30 - 2 - 14 : 2, y: 2, width: 14, height: 14)
+    if knob.bounds.size == .zero {
+      knob.frame = frame
+    } else {
+      TwinLayerMotion.set(knob, frame: frame, animation: animation)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    trackColor = nil
+  }
+
+  override func layout() {
+    super.layout()
+    place(animation: nil)
+  }
+}
+
+/// A row's symbol on an 18 pt disc (SetupPieces.swift's `SetupRowBadge`, 9.5 pt semibold): the accent with the colour on
+/// it (the same badge marks its part of the app on the right); once it landed, green at 18 % with a green symbol.
+@MainActor
+final class TwinSetupRowBadge: TwinSetupDecor {
+  let symbol: String
+  let done: Bool
+  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(CALayer())
+
+  init(symbol: String, done: Bool = false) {
+    self.symbol = symbol
+    self.done = done
+    super.init(frame: .zero)
+    layer?.addSublayer(disc)
+    layer?.addSublayer(glyph)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: 18, height: 18) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let box = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
+    disc.frame = bounds
+    disc.path = CGPath(ellipseIn: box, transform: nil)
+    disc.fillColor = (done ? NSColor.systemGreen.opacity(0.18) : TwinSetupColors.accent).cgColor(in: appearance)
+    if let g = TwinSymbols.image(symbol, pointSize: 9.5, weight: .semibold, color: done ? .systemGreen : TwinSetupColors.onAccent,
+                                 appearance: appearance, scale: scale) {
+      glyph.contents = g.image
+      glyph.contentsScale = g.scale
+      glyph.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+}
+
+/// A small text button in a callout ("Try again", "Open Settings"; `SetupCalloutAction`).
+struct TwinSetupCalloutAction: Identifiable {
+  let title: String
+  let id: String
+  let run: () -> Void
+}
+
+/// What macOS is about to ask, said before it asks (or, green, what happened; or what went wrong and what to do)
+/// (SetupPieces.swift's `SetupPromptCallout`): the icon (12 pt bold) on a 22 pt disc, 7 pt, a bold line (12.5 pt
+/// semibold) over a plain one (11.5 pt grey; it takes **bold**), its actions under them (12 pt semibold mandarin, 14
+/// apart, 5 down); 8 pt in on the left, 11 on the right, 9 above and below, on the list's own neutral glass (r11, white
+/// 55 % light / 6 % dark) with only its edge tinted (the disc's colour at 35 %, 1 pt).
+@MainActor
+final class TwinSetupPromptCallout: TwinSetupBox {
+  let icon: String
+  let done: Bool
+  private let backdrop = TwinSetupLayers.quiet(CAShapeLayer())
+  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
+  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let titleLabel: NSTextField
+  private let detailLabel: NSTextField
+  private let actionButtons: [TwinSetupTextButton]
+
+  init(icon: String, title: String, detail: String, done: Bool = false, actions: [TwinSetupCalloutAction] = []) {
+    self.icon = icon
+    self.done = done
+    titleLabel = TwinSetupText.wrapping(title, font: .systemFont(ofSize: 12.5, weight: .semibold))
+    detailLabel = TwinSetupText.wrapping(TwinSetupText.markdown(detail, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
+    actionButtons = actions.map { action in
+      let button = TwinSetupTextButton(title: action.title, action: action.run)
+      E2EViewFramesTwin.tag(button, "setup.callout.\(action.id)")
+      return button
+    }
+    super.init(frame: .zero)
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    for l in [backdrop, edge, disc, glyph] { layer?.addSublayer(l) }
+    addSubview(titleLabel)
+    addSubview(detailLabel)
+    for button in actionButtons { addSubview(button) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  private func textBlock(width: CGFloat) -> (title: CGFloat, detail: CGFloat, actions: CGFloat) {
+    let tw = max(0, width - 8 - 22 - 7 - 11)
+    let actions = actionButtons.map { $0.intrinsicContentSize.height }.max().map { $0 + 5 } ?? 0
+    return (TwinSetupText.height(titleLabel, width: tw), TwinSetupText.height(detailLabel, width: tw), actions)
+  }
+
+  override func height(width: CGFloat) -> CGFloat {
+    let t = textBlock(width: width)
+    return max(22, t.title + 1 + t.detail + t.actions) + 18
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = isDark
+    let tint: NSColor = done ? .systemGreen : TwinSetupColors.accent
+    backdrop.frame = bounds
+    backdrop.path = TwinShapes.continuous(bounds, radius: 11)
+    backdrop.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor
+    edge.frame = bounds
+    edge.path = TwinSetupLayers.border(bounds, radius: 11, lineWidth: 1)
+    edge.strokeColor = tint.opacity(0.35).cgColor(in: appearance)
+    let t = textBlock(width: bounds.width)
+    let block = t.title + 1 + t.detail + t.actions
+    let rowH = max(22, block)
+    let top: CGFloat = 9
+    // The disc and the text on the lists' columns (disc centre 19 pt in, text 37 pt in).
+    let discRect = CGRect(x: 8, y: top + (rowH - 22) / 2, width: 22, height: 22)
+    disc.frame = bounds
+    disc.path = CGPath(ellipseIn: discRect, transform: nil)
+    disc.fillColor = tint.cgColor(in: appearance)
+    if let g = TwinSymbols.image(icon, pointSize: 12, weight: .bold, color: done ? .white : TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
+      glyph.contents = g.image
+      glyph.contentsScale = g.scale
+      glyph.frame = CGRect(x: discRect.midX - g.size.width / 2, y: discRect.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+    }
+    let x: CGFloat = 8 + 22 + 7
+    let w = max(0, bounds.width - x - 11)
+    var y = top + (rowH - block) / 2
+    titleLabel.textColor = .labelColor
+    TwinSetupText.place(titleLabel, x: x, y: y, width: w, height: t.title)
+    y += t.title + 1
+    TwinSetupText.place(detailLabel, x: x, y: y, width: w, height: t.detail)
+    y += t.detail + 5
+    var ax = x
+    for button in actionButtons {
+      let s = button.intrinsicContentSize
+      button.frame = CGRect(x: ax, y: y, width: s.width, height: s.height)
+      ax += s.width + 14
+    }
+  }
+}
+
+/// A plain text button in the accent (a callout's actions: 12 pt semibold).
+@MainActor
+final class TwinSetupTextButton: TwinSetupButton {
+  private let label: NSTextField
+
+  init(title: String, action: @escaping () -> Void) {
+    label = TwinSetupText.line(title, font: .systemFont(ofSize: 12, weight: .semibold), color: TwinSetupColors.accent)
+    super.init(press: .plain, action: action)
+    addSubview(label)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { TwinSetupText.size(label) }
+
+  override func layout() {
+    super.layout()
+    label.textColor = TwinSetupColors.accent
+    TwinSetupText.place(label, x: 0, y: 0, width: bounds.width, height: bounds.height)
+  }
+}
+
+/// An app's icon, a browser's or Dew's (SetupPieces.swift's `SetupAppIcon`). macOS 26 icons have a translucent plate (it
+/// goes grey over dark glass): a white one under it (92 % in dark), 80 % of its size in the icon's shape, and a soft edge
+/// (black 14 %) so a white plate still holds on a white row. No image: a rounded well (primary at 8 %) with a symbol.
+@MainActor
+final class TwinSetupAppIcon: TwinSetupDecor {
+  var image: NSImage? { didSet { if image !== oldValue { needsLayout = true } } }
+  let size: CGFloat
+  let fallback: String
+  private let body = TwinSetupLayers.quiet(CALayer())
+  private let plate = TwinSetupLayers.quiet(CAShapeLayer())
+  private let picture = TwinSetupLayers.quiet(CALayer())
+  private let well = TwinSetupLayers.quiet(CAShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(CALayer())
+
+  init(image: NSImage?, size: CGFloat = 28, fallback: String = "globe") {
+    self.image = image
+    self.size = size
+    self.fallback = fallback
+    super.init(frame: .zero)
+    body.addSublayer(plate)
+    body.addSublayer(picture)
+    picture.contentsGravity = .resize
+    layer?.addSublayer(body)
+    layer?.addSublayer(well)
+    layer?.addSublayer(glyph)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: size, height: size) }
+
+  /// The app at `url`'s icon (Launch Services).
+  static func image(at url: URL?) -> NSImage? {
+    guard let url else { return nil }
+    return NSWorkspace.shared.icon(forFile: url.path)
+  }
+
+  /// Dew's own.
+  static var dew: NSImage? { NSApp.applicationIconImage }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+    body.isHidden = image == nil
+    well.isHidden = image != nil
+    glyph.isHidden = image != nil
+    if let image {
+      body.frame = bounds
+      body.shadowColor = NSColor.black.cgColor
+      body.shadowOpacity = 0.14
+      body.shadowRadius = size / 40 + 0.6
+      body.shadowOffset = CGSize(width: 0, height: size / 60 + 0.3)
+      let plateSide = size * 0.8
+      plate.frame = bounds
+      plate.path = TwinShapes.continuous(CGRect(x: box.midX - plateSide / 2, y: box.midY - plateSide / 2, width: plateSide, height: plateSide),
+                                         radius: plateSide * 0.225)
+      plate.fillColor = NSColor.white.withAlphaComponent(isDark ? 0.92 : 1).cgColor
+      picture.frame = box
+      picture.contents = image.layerContents(forContentsScale: scale)
+      picture.contentsScale = scale
+    } else {
+      well.frame = bounds
+      well.path = TwinShapes.continuous(box, radius: size * 0.22)
+      well.fillColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      if let g = TwinSymbols.image(fallback, pointSize: size * 0.45, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        glyph.contents = g.image
+        glyph.contentsScale = g.scale
+        glyph.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+      }
+    }
+  }
+}
+
+/// The first three of the browsers it stands for, fanned out and overlapping in an icon's place (SetupPieces.swift's
+/// `SetupIconCluster`; the "More browsers" row; 2026-11-12: the 2 × 2 grid looked dull): the first in front, lower
+/// and centred, the next two tilted 9° behind it, left and right. Sized so a tilted back icon's corner stays inside the
+/// slot: its half-diagonal reach is icon/2 × (cos 9° + sin 9°) ≈ 0.332 × size, plus its 0.168 × size offset = 0.5 × size.
+@MainActor
+final class TwinSetupIconCluster: TwinSetupDecor {
+  let size: CGFloat
+  private var holders: [(view: TwinSetupDecor, angle: CGFloat, center: CGPoint)] = []
+
+  init(images: [NSImage?], size: CGFloat = 32) {
+    self.size = size
+    super.init(frame: .zero)
+    let icon = size * 0.58
+    // Back left, back right, then the first one in front.
+    let slots: [(x: CGFloat, y: CGFloat, angle: CGFloat)] = [(-0.168, -0.09, -9), (0.168, -0.09, 9), (0, 0.12, 0)]
+    for index in [1, 2, 0] where index < images.count {
+      let slot = slots[index == 0 ? 2 : index - 1]
+      let holder = TwinSetupDecor()
+      holder.layer?.shadowColor = NSColor.black.cgColor
+      holder.layer?.shadowOpacity = index == 0 ? 0.22 : 0.12
+      holder.layer?.shadowRadius = index == 0 ? 1.6 : 1
+      holder.layer?.shadowOffset = CGSize(width: 0, height: 0.8)
+      let app = TwinSetupAppIcon(image: images[index], size: icon, fallback: "globe")
+      app.frame = CGRect(x: 0, y: 0, width: icon, height: icon)
+      holder.addSubview(app)
+      addSubview(holder)
+      holders.append((holder, slot.angle, CGPoint(x: size / 2 + slot.x * size, y: size / 2 + slot.y * size)))
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: size, height: size) }
+
+  override func layout() {
+    super.layout()
+    let icon = size * 0.58
+    let origin = CGPoint(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2)
+    for holder in holders {
+      holder.view.frame = CGRect(x: origin.x + holder.center.x - icon / 2, y: origin.y + holder.center.y - icon / 2, width: icon, height: icon)
+      if let layer = holder.view.layer {
+        layer.transform = TwinSetupLayers.rotation(holder.angle, of: layer, size: holder.view.bounds.size)
+      }
+    }
+  }
+}
+
+/// A list's well (SetupPieces.swift's `SetupListWell`: What comes over's rows): r12, white at 55 % with a black 7 %
+/// hairline in light, 5 % with a white 8 % one in dark.
+@MainActor
+final class TwinSetupListWell: TwinSetupDecor {
+  private let shape = TwinSetupLayers.quiet(CAShapeLayer())
+  private let hairline = TwinSetupLayers.quiet(CAShapeLayer())
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    hairline.fillColor = nil
+    hairline.lineWidth = 0.5
+    layer?.addSublayer(shape)
+    layer?.addSublayer(hairline)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    let dark = isDark
+    shape.frame = bounds
+    shape.path = TwinShapes.continuous(bounds, radius: 12)
+    shape.fillColor = NSColor.white.withAlphaComponent(dark ? 0.05 : 0.55).cgColor
+    hairline.frame = bounds
+    hairline.path = TwinSetupLayers.border(bounds, radius: 12, lineWidth: 0.5)
+    hairline.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.07)).cgColor
+  }
+}
+
+/// A favicon as the app preview draws them (Account/SignInAppPreview.swift's `PreviewFavicon`, for the setup's column:
+/// Pick your apps' tiles, The basics' values): a bundled one (`signin-fav-<name>`), a page's (the app's favicon cache, else
+/// Google's service for the site, as the sidebar's rows; `app.fill` at 10 % while there's none), or Dew's; clipped to the
+/// favicon's continuous corner (3.2 pt at 15 pt). Marks that vanish on dark glass get a small white plate under them in
+/// dark (`forcesLight`: never, as under `.environment(\.colorScheme, .light)`).
+@MainActor
+final class TwinSetupFaviconView: TwinSetupDecor {
+  var icon: SetupPreviewSpec.Icon { didSet { if icon != oldValue { observe() } } }
+  var size: CGFloat { didSet { needsLayout = true; invalidateIntrinsicContentSize() } }
+  let forcesLight: Bool
+  private let clip = TwinSetupLayers.quiet(CALayer())
+  private let plate = TwinSetupLayers.quiet(CALayer())
+  private let picture = TwinSetupLayers.quiet(CALayer())
+  private var observation: TwinObservation?
+
+  /// Favicons that vanish on dark glass (a dark mark on no plate).
+  private static let darkInk: Set<String> = ["verge", "perplexity", "x", "github", "notion"]
+
+  init(_ icon: SetupPreviewSpec.Icon, size: CGFloat = Metrics.faviconSize, forcesLight: Bool = false) {
+    self.icon = icon
+    self.size = size
+    self.forcesLight = forcesLight
+    super.init(frame: .zero)
+    clip.masksToBounds = true
+    clip.cornerCurve = .continuous
+    plate.backgroundColor = NSColor.white.cgColor
+    picture.contentsGravity = .resize
+    clip.addSublayer(plate)
+    clip.addSublayer(picture)
+    layer?.addSublayer(clip)
+    observe()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize { NSSize(width: size, height: size) }
+
+  override func removeFromSuperview() {
+    observation?.cancel()
+    observation = nil
+    super.removeFromSuperview()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil, observation == nil { observe() }
+  }
+
+  private func observe() {
+    observation?.cancel()
+    observation = nil
+    if case .site = icon {
+      observation = TwinObservation(read: { [weak self] in _ = self?.siteImage }, changed: { [weak self] _ in self?.needsLayout = true })
+    } else if case .dew = icon {
+      observation = TwinObservation(read: { TwinSetupLogo.observe() }, changed: { [weak self] _ in self?.needsLayout = true })
+    }
+    needsLayout = true
+  }
+
+  private var siteImage: NSImage? {
+    guard case let .site(page, favicon) = icon else { return nil }
+    return FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false)
+  }
+
+  private var needsPlate: Bool {
+    switch icon {
+    case .asset(let name): return Self.darkInk.contains(name)
+    case .site(let page, _): return SetupPreviewSpec.bundledFavicon(for: page).map(Self.darkInk.contains) ?? false
+    case .dew: return false
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+    let plated = !forcesLight && isDark && needsPlate
+    clip.frame = box
+    clip.cornerRadius = Metrics.faviconCornerRadius * size / Metrics.faviconSize
+    plate.isHidden = !plated
+    plate.frame = clip.bounds
+    let side = plated ? size * 0.78 : size
+    picture.frame = CGRect(x: (size - side) / 2, y: (size - side) / 2, width: side, height: side)
+    picture.opacity = 1
+    switch icon {
+    case .asset(let name):
+      picture.contents = NSImage(named: "signin-fav-\(name)")?.layerContents(forContentsScale: scale)
+    case .dew:
+      picture.contents = TwinSetupLogo.image()
+    case .site:
+      if let image = siteImage {
+        picture.contents = image.layerContents(forContentsScale: scale)
+      } else {
+        let appearance = forcesLight ? (NSAppearance(named: .aqua) ?? effectiveAppearance) : effectiveAppearance
+        picture.contents = TwinSymbols.image("app.fill", pointSize: side, color: .labelColor, appearance: appearance, scale: scale)?.image
+        picture.opacity = 0.1
+      }
+    }
+    picture.contentsScale = scale
+  }
+}

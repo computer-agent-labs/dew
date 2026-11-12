@@ -1322,18 +1322,3 @@ final class TwinSignInIntroCapture {
     CGImageDestinationFinalize(destination)
   }
 }
-
-/// The setup's colours beyond the card's (`SetupColors`, as NSColor): the accent and what sits on it, the glass fills'
-/// ink and paper.
-enum TwinSetupColors {
-  /// `SignInCardColors.grape`.
-  static let grape = NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1)
-  /// A badge's, a radio's, a check's, a switch's and the current step's fill; the picked card's ring (the design system's
-  /// mandarin, `TwinSignInCard.accent`).
-  static let accent = BrandColor.mandarin.nsColor
-  /// A badge's symbol, a radio's and a check's tick (`TwinSignInCard.onAccent`).
-  static let onAccent = NSColor.staticBackground
-  /// The card's static backgrounds (`Palette`), for glass filled like the frame.
-  static let paper = NSColor(srgbRed: 1, green: 252 / 255, blue: 250 / 255, alpha: 1)
-  static let ink = NSColor(srgbRed: 21 / 255, green: 23 / 255, blue: 30 / 255, alpha: 1)
-}
