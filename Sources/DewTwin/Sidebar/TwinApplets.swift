@@ -9,7 +9,8 @@ import DewCore
 ///
 /// ⌥ held, the current set's tiles show their number; a click bounces a tile (0.95, the add box 0.98).
 ///
-/// Not built yet: dragging tiles within the set, its drop outline, the fastSnap as the set changes (`TwinStub`).
+/// A tile dragged 10 pt is picked up (its place faded to 35 % as the set makes room, on fastSnap); a page dragged over
+/// the set is pinned there (one outline around it, lit while it's over it).
 @MainActor
 final class TwinApplets: NSView {
   private let app: AppState
@@ -20,6 +21,11 @@ final class TwinApplets: NSView {
   private var slotTip: TwinToolTip?
   private var addTip: TwinToolTip?
   private var observation: TwinObservation?
+  /// A page dragged that this set can take: one outline around the set (r13, 3 pt out), lit while the page is over it.
+  private let dropOutline = TwinDropOutline()
+  private var wasDragging = false
+  /// The tiles' order last laid out: a change moves them on fastSnap.
+  private var lastOrder: [UUID] = []
 
   init(app: AppState) {
     self.app = app
@@ -27,6 +33,9 @@ final class TwinApplets: NSView {
     wantsLayer = true
     addSubview(slot)
     addSubview(addBox)
+    dropOutline.layer.zPosition = 5
+    dropOutline.layer.opacity = 0
+    layer?.addSublayer(dropOutline.layer)
     slot.action = { [weak self] in self?.openPicker() }
     addBox.action = { [weak self] in self?.openPicker() }
     slotTip = TwinToolTip(on: slot, app: app, text: { "Add an applet" })
@@ -39,7 +48,9 @@ final class TwinApplets: NSView {
       guard let self, let ws = self.workspace else { return }
       _ = self.app.library.applets(for: ws).map(\.id)
       _ = self.app.sidebar.isDragging
-      _ = self.app.sidebar.appletDrag != nil
+      _ = self.app.sidebar.appletDrag.map { $0.projected(self.app.library.applets(for: ws)).map(\.id) }
+      _ = self.app.sidebar.tabDrag?.hoveredTarget
+      _ = self.app.sidebar.tabDrag?.draggingTab.id
       _ = self.app.activeApplet?.id
       _ = self.app.palette.accent
       _ = self.app.commandSystem?.env.keyboard.appletBadgePlaces
@@ -79,21 +90,42 @@ final class TwinApplets: NSView {
       let r = convert(bounds, to: nil)
       app.sidebar.dropFrames.applets = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
     }
-    let applets = app.library.applets(for: workspace)
-    if app.sidebar.tabDrag != nil || app.sidebar.appletDrag != nil { TwinStub.notBuilt("applets drag and drop") }
+    // While a tile of this set is dragged, the set as it would be with the tile at its place.
+    let applets = app.sidebar.appletDrag.map { $0.projected(app.library.applets(for: workspace)) } ?? app.library.applets(for: workspace)
+    let isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
+    // A page being dragged that this set can take (none in a private workspace: it only opens the shared set).
+    let dragging = app.sidebar.tabDrag.map { session in
+      workspace.editableAppletScope.map { session.draggingTab.workspace?.editableAppletScope == $0 } == true
+        && app.actions.canPinAsApplet(session.draggingTab)
+    } ?? false
+    let room = applets.count < BrowserLibrary.maxApplets
+    let order = applets.map(\.id)
+    let reorder = order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
+    lastOrder = order
     // ⌥-hold badges number the current workspace's set.
     let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
     let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
     let width = bounds.width
     addBox.isHidden = !applets.isEmpty
+    // The drop outline fades in and out over 0.12 s.
+    let showsOutline = dragging && (applets.isEmpty || room)
+    if showsOutline != wasDragging {
+      wasDragging = showsOutline
+      TwinLayerMotion.set(dropOutline.layer, "opacity", to: showsOutline ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.12)))
+    }
     if applets.isEmpty {
       for tile in tiles.values { tile.removeFromSuperview() }
       tiles = [:]
       slot.isHidden = true
       addBox.frame = CGRect(x: 0, y: 0, width: width, height: AppletGrid.tileHeight)
+      addBox.dragging = dragging
+      addBox.isDropTarget = isDropTarget
       addBox.needsLayout = true
+      dropOutline.update(addBox.frame, in: bounds, color: app.palette.accent, lit: isDropTarget, appearance: effectiveAppearance)
       return
     }
+    dropOutline.update(bounds.insetBy(dx: -3, dy: -3), in: bounds, color: app.palette.accent, lit: isDropTarget,
+                       cornerRadius: Metrics.tabRowCornerRadius + 3, appearance: effectiveAppearance)
     let fitsFour = AppletGrid.fitsFourInARow(width: width)
     let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
     let showPlus = places > applets.count && !app.sidebar.isDragging && app.actions.editsApplets(in: workspace)
@@ -110,7 +142,8 @@ final class TwinApplets: NSView {
       seen.insert(tab.id)
       let shown = AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
       tile.isHidden = !shown
-      if index < frames.count { tile.frame = frames[index] }
+      if index < frames.count { TwinLayerMotion.set(tile, frame: frames[index], animation: reorder) }
+      tile.isPlaceholder = app.sidebar.appletDrag?.draggingApplet === tab
       E2EViewFramesTwin.tag(tile, shown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
       // A hidden tile has no badge (nor its E2E frame).
       tile.number = shown && numbered.contains(index) ? index + 1 : nil
@@ -137,6 +170,9 @@ final class TwinApplets: NSView {
     private let badge = TwinNumberBadge()
     /// ⌥ held: the number ⌥ and it takes (1…6).
     var number: Int?
+    /// This tile is being dragged: its place shows it faded.
+    var isPlaceholder = false { didSet { if isPlaceholder != oldValue { alphaValue = isPlaceholder ? 0.35 : 1 } } }
+    private var mouseDownPoint: CGPoint?
 
     init(app: AppState, tab: BrowserTab, workspace: Workspace) {
       self.app = app
@@ -202,8 +238,20 @@ final class TwinApplets: NSView {
     override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
     override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
     private let press = TwinPress(scale: 0.95)
-    override func mouseDown(with event: NSEvent) { press.down(self) }
-    override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+    override func mouseDown(with event: NSEvent) {
+      mouseDownPoint = convert(event.locationInWindow, from: nil)
+      press.down(self)
+    }
+    override func mouseDragged(with event: NSEvent) {
+      press.dragged(event, in: self)
+      guard let start = mouseDownPoint, !app.sidebar.isDragging else { return }
+      let at = convert(event.locationInWindow, from: nil)
+      if hypot(at.x - start.x, at.y - start.y) >= 10 {
+        mouseDownPoint = nil
+        press.up(self)
+        app.dragController.beginAppletDrag(tab)
+      }
+    }
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -325,6 +373,9 @@ final class TwinApplets: NSView {
   /// No applet yet (`AppletAddBox`): "Add applets +" over "or drag a page here to pin it" (11 pt), the second line
   /// shortened, then gone, then only the "+", as it narrows; primary at 38 % (60 % hovered).
   final class AddBox: Dashed {
+    /// A page this set can take is being dragged: the drop outline in the dashed box's place (the set's own layer draws it).
+    var dragging = false
+    var isDropTarget = false
     private let first = NSTextField(labelWithString: "Add applets")
     private let second = NSTextField(labelWithString: "")
     private let plus = CALayer()
@@ -346,7 +397,8 @@ final class TwinApplets: NSView {
 
     override func layout() {
       super.layout()
-      let ink = NSColor.labelColor.opacity(hovered ? 0.6 : 0.38)
+      outline.isHidden = dragging
+      let ink = NSColor.labelColor.opacity(hovered || isDropTarget ? 0.6 : 0.38)
       first.textColor = ink
       second.textColor = ink
       let plusImage = TwinSymbols.image("plus", pointSize: 12, color: ink, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
