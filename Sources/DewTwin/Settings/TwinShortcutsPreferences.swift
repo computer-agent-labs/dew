@@ -460,7 +460,11 @@ final class TwinBasicButton: NSView {
     needsLayout = true
   }
 
+  /// `.buttonStyle(.plain)`: always at full strength.
+  var plain = false { didSet { layer?.opacity = plain ? 1 : 0.7 } }
+
   private func refresh() {
+    guard !plain else { return }
     let opacity: CGFloat = hovering ? (pressed ? 1 : 0.9) : 0.7
     TwinLayerMotion.set(layer!, "opacity", to: opacity, animation: AnimationPolicy.app(.interactiveSpring()))
   }
@@ -473,8 +477,12 @@ final class TwinBasicButton: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; refresh() }
-  override func mouseExited(with event: NSEvent) { hovering = false; refresh() }
+  /// The pointer came or went (a button that changes its look on hover).
+  var onHover: ((Bool) -> Void)?
+  var isHovering: Bool { hovering }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; refresh(); onHover?(true) }
+  override func mouseExited(with event: NSEvent) { hovering = false; refresh(); onHover?(false) }
   override func mouseDown(with event: NSEvent) { pressed = true; refresh() }
   override func mouseUp(with event: NSEvent) {
     pressed = false
