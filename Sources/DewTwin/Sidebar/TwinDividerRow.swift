@@ -34,6 +34,8 @@ final class TwinDividerRow: NSView {
   private var observation: TwinObservation?
   /// The row's peek, beside it while the app shows it (`FolderPeekAnchor`).
   private let peek = TwinFolderPeekPresenter()
+  /// Change Icon…'s picker, beside the row.
+  private let iconPicker = TwinIconPickerPresenter()
   private var wasCollapsed: Bool?
   private var wasHovered: Bool?
   private var mouseDownPoint: CGPoint?
@@ -137,6 +139,7 @@ final class TwinDividerRow: NSView {
       _ = self.app.palette.neutralSelection == nil
       _ = self.app.preferences.colorScheme
       _ = self.app.sidebar.peekItemID
+      _ = self.app.sidebar.iconPickerItemID
     }, changed: { [weak self] _ in self?.needsLayout = true })
     needsLayout = true
   }
@@ -144,6 +147,11 @@ final class TwinDividerRow: NSView {
   override func layout() {
     super.layout()
     peek.update(anchor: self, id: divider.id, isPresented: FolderPeek.isShown(divider.id, app: app), app: app)
+    let item = divider
+    iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
+      guard let self, let item else { return }
+      self.app.actions.setIcon(icon, for: item)
+    })
     let appearance = effectiveAppearance
     let palette = app.palette
     let dark = ColorMath.isDark(appearance)
@@ -327,7 +335,6 @@ final class TwinDividerRow: NSView {
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
-    if app.sidebar.iconPickerItemID == divider.id { TwinStub.notBuilt("folder icon picker") }
     return TwinMenus.menu(TwinDividerMenu.items(for: divider, folder: folder, app: app))
   }
 }

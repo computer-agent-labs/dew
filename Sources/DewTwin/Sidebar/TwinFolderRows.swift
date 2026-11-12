@@ -26,6 +26,8 @@ final class TwinFolderRow: NSView {
   private var observation: TwinObservation?
   /// The row's peek, beside it while the app shows it (`FolderPeekAnchor`).
   private let peek = TwinFolderPeekPresenter()
+  /// Change Icon…'s picker, beside the row.
+  private let iconPicker = TwinIconPickerPresenter()
   private var wasCollapsed: Bool?
   /// On hover: ⋯ (the folder's menu) and ✓ (mark its pages done); renaming: the field and Save / Cancel.
   private let more = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
@@ -123,6 +125,7 @@ final class TwinFolderRow: NSView {
       _ = self.isDragged
       _ = self.app.sidebar.tabDrag?.draggedPosition
       _ = self.app.sidebar.peekItemID
+      _ = self.app.sidebar.iconPickerItemID
     }, changed: { [weak self] _ in self?.needsLayout = true })
     needsLayout = true
   }
@@ -134,6 +137,11 @@ final class TwinFolderRow: NSView {
   override func layout() {
     super.layout()
     peek.update(anchor: self, id: folder.id, isPresented: FolderPeek.isShown(folder.id, app: app), app: app)
+    let item = folder
+    iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
+      guard let self, let item else { return }
+      self.app.actions.setIcon(icon, for: item)
+    })
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let palette = app.palette
@@ -305,7 +313,6 @@ final class TwinFolderRow: NSView {
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
-    if app.sidebar.iconPickerItemID != nil { TwinStub.notBuilt("folder icon picker") }
     return TwinMenus.menu(TwinFolderMenu.items(for: folder, app: app))
   }
 }

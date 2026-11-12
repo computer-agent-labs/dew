@@ -8,7 +8,9 @@ import DewCore
 /// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…) and Incognito. Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
-/// Not built yet: the icon picker, the extensions' settings (`TwinStub`).
+/// The icon button opens the emoji and icon picker over the settings (`TwinIconPicker`), the popover growing for it.
+///
+/// Not built yet: the extensions' settings (`TwinStub`).
 @MainActor
 final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -26,6 +28,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private let incognitoHelp = HelpIcon()
   private let incognito = NSSwitch()
   private var tips: [TwinToolTip] = []
+  /// The icon picker, laid over the settings while it's open.
+  private var picker: TwinIconPicker?
   private var newTitle: String
   private var observation: TwinObservation?
   static let width: CGFloat = 310
@@ -117,7 +121,18 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   }
 
   private func update() {
-    if editing == .icon { TwinStub.notBuilt("workspace icon picker") }
+    if editing == .icon, picker == nil {
+      let view = TwinIconPicker(app: app, sections: true, hasDefault: false, width: Self.width - 30, selected: { [weak workspace] in workspace?.icon },
+                                onPick: { [weak self] icon in
+                                  guard let self, let icon else { return }
+                                  self.app.actions.editWorkspace(self.workspace, icon: icon, iconURL: .some(nil))
+                                })
+      addSubview(view)
+      picker = view
+    } else if editing != .icon, let view = picker {
+      view.removeFromSuperview()
+      picker = nil
+    }
     TwinStub.notBuilt("extensions settings in workspace settings")
     incognito.state = workspace.isPrivate ? .on : .off
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
@@ -235,6 +250,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognito] as [NSView] {
       view.alphaValue = showsPicker ? 0 : 1
     }
+    picker?.frame = CGRect(x: 15 - 12, y: y - 12, width: Self.width - 30 + 24, height: max(settingsHeight, 220) + 12)
     let ps = preferences.intrinsicContentSize
     preferences.frame = CGRect(x: 15 - 2, y: y, width: ps.width, height: ps.height)
     y += 18 + 12

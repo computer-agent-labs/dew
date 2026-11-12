@@ -1,0 +1,319 @@
+import AppKit
+import DewCore
+
+/// The emoji and icon picker (Rows/FolderRowViews.swift's `FolderIconPicker` and Rows/WorkspaceViews.swift's
+/// `WorkspaceIconEditor`, in AppKit): tabs (Emojis, Icons; headline medium, the accent on the accent at 10 % for the one
+/// shown), Default for a folder, a search field (on the background a step lighter, r5), and the grid: 33 pt columns,
+/// seven across, each cell 35 pt (the emoji at title size, the symbol at title 2), the accent at 20 % hovered and 50 %
+/// for the picked one (r8). The workspace's picker heads its emoji groups with their names.
+///
+/// Not built yet: the workspace's Custom tab (an image file or link), the tab highlight's slide (`TwinStub`).
+@MainActor
+final class TwinIconPicker: NSView, NSTextFieldDelegate {
+  private let app: AppState
+  private let selected: () -> String?
+  private let onPick: (String?) -> Void
+  private let sections: Bool
+  private let hasDefault: Bool
+  private var tab = 0
+  private var query = ""
+  private var tabButtons: [TabButton] = []
+  private let defaultButton = NSButton()
+  private let searchBox = CALayer()
+  private let glass = CALayer()
+  private let field = NSTextField()
+  private let scroll = NSScrollView()
+  private let grid: Grid
+  let width: CGFloat
+
+  init(app: AppState, sections: Bool, hasDefault: Bool, width: CGFloat, selected: @escaping () -> String?, onPick: @escaping (String?) -> Void) {
+    self.app = app
+    self.selected = selected
+    self.onPick = onPick
+    self.sections = sections
+    self.hasDefault = hasDefault
+    self.width = width
+    grid = Grid(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    for (i, title) in (sections ? ["Emojis", "Icons", "Custom"] : ["Emojis", "Icons"]).enumerated() {
+      let button = TabButton(title: title)
+      button.action = { [weak self] in self?.select(tab: i) }
+      addSubview(button)
+      tabButtons.append(button)
+    }
+    defaultButton.isBordered = false
+    defaultButton.attributedTitle = NSAttributedString(string: "Default", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
+    defaultButton.target = self
+    defaultButton.action = #selector(pickDefault)
+    defaultButton.isHidden = !hasDefault
+    addSubview(defaultButton)
+    searchBox.cornerRadius = 5
+    searchBox.cornerCurve = .continuous
+    layer?.addSublayer(searchBox)
+    layer?.addSublayer(glass)
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.font = .systemFont(ofSize: 13)
+    field.delegate = self
+    addSubview(field)
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.documentView = grid
+    addSubview(scroll)
+    grid.pick = { [weak self] value in self?.onPick(value) }
+    grid.selected = selected
+    reload()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  @objc private func pickDefault() { onPick(nil) }
+
+  private func select(tab: Int) {
+    self.tab = tab
+    if tab == 2 { TwinStub.notBuilt("workspace icon picker's Custom tab") }
+    reload()
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    query = field.stringValue
+    reload()
+  }
+
+  private func reload() {
+    field.placeholderString = tab == 0 ? "Search emojis by keyword" : "Search icons"
+    if tab == 0 {
+      grid.sections = sections ? EmojiCatalog.sections(matching: query).map { ($0.title, $0.items) } : [(nil, EmojiCatalog.uniqueItems(matching: query))]
+      grid.isEmoji = true
+    } else {
+      grid.sections = [(sections ? "Icons" : nil, SymbolCatalog.symbols(matching: query))]
+      grid.isEmoji = false
+    }
+    grid.needsLayout = true
+    grid.needsDisplay = true
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let accent = app.palette.accent
+    var y: CGFloat = 12
+    let tabsWidth = bounds.width - 24 - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
+    let tabWidth = tabsWidth / CGFloat(tabButtons.count)
+    let tabHeight: CGFloat = sections ? 30 : 28
+    for (i, button) in tabButtons.enumerated() {
+      button.frame = CGRect(x: 12 + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
+      button.show(selected: i == tab, accent: accent, appearance: appearance)
+    }
+    if hasDefault {
+      let ds = defaultButton.intrinsicContentSize
+      defaultButton.frame = CGRect(x: bounds.width - 12 - 8 - ds.width, y: y + (tabHeight - ds.height) / 2, width: ds.width, height: ds.height)
+    }
+    y += tabHeight + 8
+    let showsGrid = tab < 2
+    for view in [field, scroll] as [NSView] { view.isHidden = !showsGrid }
+    searchBox.isHidden = !showsGrid
+    glass.isHidden = !showsGrid
+    guard showsGrid else { return }
+    let fh = field.intrinsicContentSize.height
+    let box = CGRect(x: 12, y: y, width: bounds.width - 24, height: fh + 12)
+    searchBox.frame = box
+    searchBox.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+      glass.contents = image.image
+      glass.contentsScale = image.scale
+      glass.frame = CGRect(x: box.minX + 6, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+    }
+    field.frame = CGRect(x: glass.frame.maxX + 5 - 2, y: box.minY + 6, width: box.maxX - 6 - glass.frame.maxX - 5, height: fh)
+    y = box.maxY + 8
+    scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
+    grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
+  }
+
+  /// A tab: its title, the accent on the accent at 10 % (r5) while shown.
+  final class TabButton: NSView {
+    var action: (() -> Void)?
+    private let label = NSTextField(labelWithString: "")
+    init(title: String) {
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 5
+      layer?.cornerCurve = .continuous
+      label.stringValue = title
+      label.font = .systemFont(ofSize: 13, weight: .medium)
+      addSubview(label)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(title)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    func show(selected: Bool, accent: NSColor, appearance: NSAppearance) {
+      layer?.backgroundColor = selected ? accent.opacity(0.1).cgColor(in: appearance) : nil
+      label.textColor = selected ? accent : .secondaryLabelColor
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() } }
+  }
+
+  /// The cells, drawn where they show (the emoji catalogue runs to thousands).
+  final class Grid: NSView {
+    private let app: AppState
+    var sections: [(title: String?, items: [String])] = [] { didSet { recompute() } }
+    var isEmoji = true
+    var selected: (() -> String?)?
+    var pick: ((String) -> Void)?
+    private var cells: [(rect: CGRect, value: String)] = []
+    private var headers: [(rect: CGRect, title: String)] = []
+    private var hovered: Int?
+    private var tracking: NSTrackingArea?
+    private(set) var contentHeight: CGFloat = 0
+    static let column: CGFloat = 33
+    static let spacing: CGFloat = 1
+    static let cell: CGFloat = 35
+    var columnsWidth: CGFloat { 7 * Self.column + 6 * Self.spacing + 2 }
+
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    private func recompute() {
+      cells = []
+      headers = []
+      var y: CGFloat = 0
+      for section in sections {
+        if let title = section.title {
+          headers.append((CGRect(x: 1, y: y + 3, width: columnsWidth, height: 16), title))
+          y += 22
+        }
+        for (i, value) in section.items.enumerated() {
+          let col = i % 7, row = i / 7
+          let x = 1 + CGFloat(col) * (Self.column + Self.spacing) + (Self.column - Self.cell) / 2
+          cells.append((CGRect(x: x, y: y + CGFloat(row) * (Self.column + Self.spacing), width: Self.cell, height: Self.cell), value))
+        }
+        let rows = (section.items.count + 6) / 7
+        y += CGFloat(rows) * (Self.column + Self.spacing)
+      }
+      contentHeight = y + 2
+      hovered = nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+      let accent = app.palette.accent
+      let current = selected?()
+      let emojiFont = NSFont.preferredFont(forTextStyle: .title1)
+      for (rect, title) in headers where rect.intersects(dirtyRect) {
+        (title as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize,
+                                                                                      weight: .medium),
+                                                            .foregroundColor: NSColor.secondaryLabelColor])
+      }
+      for (k, cell) in cells.enumerated() where cell.rect.intersects(dirtyRect) {
+        let isSelected = current == cell.value
+        if isSelected || hovered == k {
+          accent.withAlphaComponent(isSelected ? 0.5 : 0.2).setFill()
+          NSBezierPath(roundedRect: cell.rect, xRadius: 8, yRadius: 8).fill()
+        }
+        if isEmoji {
+          let text = cell.value as NSString
+          let size = text.size(withAttributes: [.font: emojiFont])
+          text.draw(at: CGPoint(x: cell.rect.midX - size.width / 2, y: cell.rect.midY - size.height / 2), withAttributes: [.font: emojiFont])
+        } else if let image = NSImage(systemSymbolName: cell.value, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(textStyle: .title2).applying(.init(paletteColors: [.labelColor]))) {
+          let s = image.size
+          image.draw(in: CGRect(x: cell.rect.midX - s.width / 2, y: cell.rect.midY - s.height / 2, width: s.width, height: s.height))
+        }
+      }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    private func cellIndex(_ event: NSEvent) -> Int? {
+      let point = convert(event.locationInWindow, from: nil)
+      return cells.firstIndex { $0.rect.contains(point) }
+    }
+
+    private func setHovered(_ index: Int?) {
+      guard index != hovered else { return }
+      if let old = hovered, cells.indices.contains(old) { setNeedsDisplay(cells[old].rect) }
+      hovered = index
+      if let index, cells.indices.contains(index) { setNeedsDisplay(cells[index].rect) }
+    }
+
+    override func mouseMoved(with event: NSEvent) { setHovered(cellIndex(event)) }
+    override func mouseExited(with event: NSEvent) { setHovered(nil) }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard let index = cellIndex(event) else { return }
+      pick?(cells[index].value)
+      needsDisplay = true
+    }
+  }
+}
+
+/// A folder's or divider's icon picker in a popover beside its row (`FolderIconPicker`, 270 pt; its arrow at the row),
+/// shown while the app asks for it (`iconPickerItemID`).
+@MainActor
+final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
+  private var popover: NSPopover?
+  private var shownID: UUID?
+  private weak var app: AppState?
+
+  func update(anchor: NSView, id: UUID, app: AppState, selected: @escaping () -> String?, pick: @escaping (String?) -> Void) {
+    self.app = app
+    let shows = app.sidebar.iconPickerItemID == id && anchor.window != nil
+    guard shows else {
+      if shownID == id { close() }
+      return
+    }
+    guard popover == nil else { return }
+    let picker = TwinIconPicker(app: app, sections: false, hasDefault: true, width: 270, selected: selected, onPick: pick)
+    let controller = NSViewController()
+    controller.view = picker
+    picker.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
+    let popover = NSPopover()
+    popover.contentViewController = controller
+    popover.contentSize = picker.frame.size
+    popover.behavior = .transient
+    popover.animates = app.preferences.enableAnimations
+    popover.delegate = self
+    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    self.popover = popover
+    shownID = id
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+  }
+
+  private func close() {
+    guard let popover else { return }
+    self.popover = nil
+    shownID = nil
+    popover.delegate = nil
+    popover.performClose(nil)
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    guard popover != nil else { return }
+    let id = shownID
+    popover = nil
+    shownID = nil
+    if let app, app.sidebar.iconPickerItemID == id { app.sidebar.iconPickerItemID = nil }
+  }
+}
