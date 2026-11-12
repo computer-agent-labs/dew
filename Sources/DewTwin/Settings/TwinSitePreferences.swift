@@ -1,0 +1,511 @@
+import AppKit
+import DewCore
+
+/// Settings › Websites (`WebsitePreferencesView`, in AppKit): what applies everywhere (the ad blocker, notifications,
+/// third-party cookies), then each website's own settings beside the list of sites, and "Website data ›".
+@MainActor
+enum TwinWebsitePreferences {
+  /// The workspace-notification choices as Settings words (`WebsitePreferencesView.workspacesTitle`).
+  static func workspacesTitle(_ setting: WebNotificationSetting) -> String {
+    switch setting {
+    case .all: return "Every workspace"
+    case .currentWorkspace: return "The one you're in"
+    case .none: return "None"
+    }
+  }
+
+  static func page(env: CommandEnvironment, app: AppState, navigate: @escaping (PreferencesCategory) -> Void) -> NSView {
+    let ctx = env.context
+    let provider = env.extensions as? any ExtensionDefaultsProviding
+    let sites = app.commandSystem?.sitePreferences
+    // The list keeps its selection while the page is built again.
+    let list = sites.map { TwinSitePreferencesList(sites: $0, env: env, app: app, initialSelection: .defaultRow, showsTitle: false) }
+    return TwinSettingsPage(app: app, id: "websites") {
+      var across: [TwinSettings.Row] = []
+      if let provider {
+        let choices = provider.adBlockerChoices
+        across.append(TwinSettings.Row(title: "Ad blocker", subtitle: "Blocks ads and trackers. Each website can turn it off below.",
+                                       control: .picker(id: nil, titles: choices.map(\.title),
+                                                        selected: { choices.firstIndex { $0.id == provider.currentAdBlocker } ?? 0 },
+                                                        pick: { provider.setDefaultAdBlocker(choices[$0].id) })))
+      }
+      let settings = WebNotificationSetting.allCases
+      across.append(TwinSettings.Row(title: "Notifications from workspaces",
+                                     subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
+                                     control: .picker(id: nil, titles: settings.map(Self.workspacesTitle),
+                                                      selected: { settings.firstIndex(of: ctx.notificationSetting) ?? 0 },
+                                                      pick: { ctx.notificationSetting = settings[$0] })))
+      across.append(TwinSettings.Row(title: "Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
+                                     control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.allowThirdPartyCookies) },
+                                                      set: { value in
+                                                        ctx.setBoolPreference(.allowThirdPartyCookies, value)
+                                                        env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
+                                                                                       large: false))
+                                                      })))
+      var each: [TwinSettings.Row] = []
+      if let list {
+        each.append(TwinSettings.Row(title: "Each website", custom: { _ in (list, 300) }))
+      } else {
+        each.append(TwinSettings.Row(title: "Website settings aren't in this build."))
+      }
+      each.append(TwinSettings.Row(title: "Website data", subtitle: "See and clear the cookies and storage websites keep on this Mac.",
+                                   control: .link(value: nil, id: "websites.data") { navigate(.websiteSettings(.manageWebsiteData)) }))
+      return [
+        TwinSettings.Group(title: "Across all websites", footer: nil, rows: across),
+        TwinSettings.Group(title: "Each website", footer: nil, rows: each),
+      ]
+    }
+  }
+}
+
+/// "All websites" beside the chosen site's settings (`SitePreferencesListView`): the sites in a 150 pt column, 10 pt in, on
+/// the theme's background a step lighter at 50 %; Settings puts "Default" first with a hairline under it, the Website
+/// settings modal its big title over the list and "Default" at the bottom. The chosen site whose row goes away (Reset,
+/// or an edit that matches the default again) stays listed where it was while it's chosen.
+@MainActor
+final class TwinSitePreferencesList: NSView {
+  enum InitialSelection { case firstSite, defaultRow }
+
+  private let sites: SitePreferencesHost
+  private let env: CommandEnvironment
+  private let app: AppState
+  private let showsTitle: Bool
+  private let side = NSView()
+  private let title = NSTextField(labelWithString: "All websites")
+  private let divider = CALayer()
+  private let listScroll = NSScrollView()
+  private let listColumn = TwinSettingsPage.Flipped()
+  private var defaultRow: TwinSitePreferenceRow?
+  private var rows: [TwinSitePreferenceRow] = []
+  private let editorScroll = NSScrollView()
+  private var editorView: TwinSitePreferencesView?
+  /// Selected host ("" = Default).
+  private var selected: String?
+  private var kept: (host: String, index: Int)?
+  private var lastHosts: [String] = []
+  private var observing: SitePreferenceStore?
+
+  init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState, initialSelection: InitialSelection, showsTitle: Bool) {
+    self.sites = sites
+    self.env = env
+    self.app = app
+    self.showsTitle = showsTitle
+    super.init(frame: .zero)
+    wantsLayer = true
+    side.wantsLayer = true
+    side.layer?.cornerRadius = 0
+    addSubview(side)
+    title.font = .systemFont(ofSize: 17, weight: .semibold)
+    title.isHidden = !showsTitle
+    side.addSubview(title)
+    side.layer?.addSublayer(divider)
+    listScroll.drawsBackground = false
+    listScroll.hasVerticalScroller = false
+    listScroll.documentView = listColumn
+    side.addSubview(listScroll)
+    editorScroll.drawsBackground = false
+    editorScroll.hasVerticalScroller = false
+    addSubview(editorScroll)
+    let hosts = self.hosts
+    lastHosts = hosts
+    selected = initialSelection == .defaultRow ? "" : hosts.first ?? ""
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var hosts: [String] { sites.store.sitePreferences.compactMap(\.host) }
+
+  /// `hosts`, with the chosen site kept in its place once its row went away (`SitePreferencesListView.listedHosts`).
+  private var listedHosts: [String] {
+    guard let kept, kept.host == selected else { return hosts }
+    var listed = hosts.filter { $0 != kept.host }
+    listed.insert(kept.host, at: min(kept.index, listed.count))
+    return listed
+  }
+
+  private func select(_ host: String) {
+    if kept?.host != host { kept = nil }
+    selected = host
+    rebuild()
+  }
+
+  /// An edit: the chosen site's row going away keeps it listed where it was.
+  private func edited() {
+    let new = hosts
+    if let selected, !selected.isEmpty, !new.contains(selected), kept?.host != selected, let index = lastHosts.firstIndex(of: selected) {
+      kept = (selected, index)
+    }
+    lastHosts = new
+    rebuildList()
+  }
+
+  private func rebuild() {
+    rebuildList()
+    editorView?.removeFromSuperview()
+    editorView = nil
+    if let selected {
+      let store = TwinSitePreferenceStoreObserver(sites.store) { [weak self] in self?.edited() }
+      let editor = SitePreferenceEditor(host: selected.isEmpty ? nil : selected, store: store, engine: sites.engine)
+      let view = TwinSitePreferencesView(editor: editor, env: env, app: app)
+      editorScroll.documentView = view
+      editorView = view
+    }
+    needsLayout = true
+  }
+
+  private func rebuildList() {
+    defaultRow?.removeFromSuperview()
+    for r in rows { r.removeFromSuperview() }
+    let app = self.app
+    let make = { [weak self] (host: String) -> TwinSitePreferenceRow in
+      TwinSitePreferenceRow(app: app, host: host, selected: self?.selected == host) { self?.select(host) }
+    }
+    let d = make("")
+    defaultRow = d
+    side.addSubview(d)
+    rows = listedHosts.map(make)
+    for r in rows { listColumn.addSubview(r) }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    // The column: 150 pt + 10 pt in on every side; 8 pt to the settings.
+    let sideWidth: CGFloat = 150 + 20
+    side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
+    side.layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    var y: CGFloat = 10
+    let rowHeight: CGFloat = 15 + 20 + 4
+    if showsTitle {
+      let ts = title.intrinsicContentSize
+      title.frame = CGRect(x: 10 + 10 - 2, y: y + 10, width: ts.width, height: ts.height)
+      y += ts.height + 20 + 4
+    } else if let d = defaultRow {
+      d.frame = CGRect(x: 10, y: y, width: 150, height: rowHeight)
+      y += rowHeight + 4
+      divider.frame = CGRect(x: 10, y: y + 2, width: 150, height: 1)
+      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+      y += 5 + 4
+    }
+    var bottom = bounds.height - 10
+    if showsTitle, let d = defaultRow {
+      bottom -= rowHeight + 10
+      d.frame = CGRect(x: 10, y: bottom + 10, width: 150, height: rowHeight)
+      divider.frame = CGRect(x: 0, y: bottom, width: sideWidth, height: 1)
+      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+    }
+    let listHeight = min(450, max(0, bottom - y))
+    listScroll.frame = CGRect(x: 10, y: y, width: 150, height: listHeight)
+    var ry: CGFloat = 0
+    for r in rows {
+      r.frame = CGRect(x: 0, y: ry, width: 150, height: rowHeight)
+      ry += rowHeight
+    }
+    listColumn.frame = CGRect(x: 0, y: 0, width: 150, height: max(listHeight, ry))
+    let ex = sideWidth + 8
+    editorScroll.frame = CGRect(x: ex, y: 0, width: max(0, bounds.width - ex), height: bounds.height)
+    if let editorView {
+      let h = editorView.height(width: editorScroll.frame.width) + 8
+      editorView.frame = CGRect(x: 0, y: 0, width: editorScroll.frame.width, height: max(h, bounds.height))
+    }
+  }
+}
+
+/// A site in the list (`SitePreferenceRow`): its icon (15 pt; a globe for Default) 10 pt before its name ("www."
+/// dropped; primary when chosen, else grey), 10 pt in, the accent at 16 % chosen or 8 % hovered, r5, 2 pt above and below.
+@MainActor
+final class TwinSitePreferenceRow: NSView {
+  private let app: AppState
+  private let host: String
+  private let selected: Bool
+  private let select: () -> Void
+  private let fill = CALayer()
+  private let icon = CALayer()
+  private let label = NSTextField(labelWithString: "")
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+
+  init(app: AppState, host: String, selected: Bool, select: @escaping () -> Void) {
+    self.app = app
+    self.host = host
+    self.selected = selected
+    self.select = select
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.cornerRadius = 5
+    fill.cornerCurve = .continuous
+    layer?.addSublayer(fill)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    label.font = TwinSettings.titleFont
+    label.lineBreakMode = .byTruncatingTail
+    label.stringValue = host.isEmpty ? "Default" : PagePreference.normalizedHost(host) ?? host
+    addSubview(label)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(label.stringValue)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let box = bounds.insetBy(dx: 0, dy: 2)
+    fill.frame = box
+    fill.backgroundColor = app.palette.accent.opacity(selected ? 0.16 : hovering ? 0.08 : 0).cgColor(in: appearance)
+    let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
+    if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
+                                      appearance: appearance, scale: scale) {
+      icon.contents = drawn.image
+      icon.contentsScale = scale
+      icon.frame = drawn.frame.offsetBy(dx: 10, dy: box.minY + (box.height - 15) / 2)
+    }
+    label.textColor = selected ? .labelColor : .secondaryLabelColor
+    let ls = label.intrinsicContentSize
+    let x: CGFloat = 10 + 15 + 10
+    label.frame = CGRect(x: x - 2, y: box.minY + (box.height - ls.height) / 2, width: min(ls.width, bounds.width - x - 10 + 4), height: ls.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { select() }
+  }
+}
+
+/// Forwards to a store and reports edits (`SitePreferenceStoreObserver`): the list refreshes when rows come and go.
+@MainActor
+final class TwinSitePreferenceStoreObserver: SitePreferenceStore {
+  let base: any SitePreferenceStore
+  let changed: () -> Void
+  init(_ base: any SitePreferenceStore, changed: @escaping () -> Void) { self.base = base; self.changed = changed }
+  var defaultPreference: PagePreference { base.defaultPreference }
+  var sitePreferences: [PagePreference] { base.sitePreferences }
+  func add(_ preference: PagePreference) { base.add(preference) }
+  func remove(_ preference: PagePreference) { base.remove(preference) }
+  func row(forEditing current: PagePreference, host: String) -> PagePreference { base.row(forEditing: current, host: host) }
+  func didChange(_ preference: PagePreference?) {
+    base.didChange(preference)
+    changed()
+  }
+}
+
+/// A site's settings (`SitePreferencesView`, as Settings shows it): its icon and "Settings for …" (13 pt semibold) with
+/// Reset; Preferences (Dew Ad Blocker, Zoom), Permissions, Compatibility ("Load page as"), each under an 11 pt semibold
+/// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below.
+///
+/// Not built yet: the site menu's tweaks and Website data sections (`TwinStub`).
+@MainActor
+final class TwinSitePreferencesView: NSView {
+  private let editor: SitePreferenceEditor
+  private let env: CommandEnvironment
+  private let app: AppState
+  private let favicon = CALayer()
+  private let title = NSTextField(labelWithString: "")
+  private let reset = TwinStandardButton()
+  private let resetLabel = NSTextField(labelWithString: "Reset")
+  private var items: [Item] = []
+  private var observation: TwinObservation?
+
+  private enum Item {
+    case section(NSTextField)
+    case row(NSTextField, NSView, CGFloat)
+  }
+
+  init(editor: SitePreferenceEditor, env: CommandEnvironment, app: AppState) {
+    self.editor = editor
+    self.env = env
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    favicon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(favicon)
+    title.font = .systemFont(ofSize: 13, weight: .semibold)
+    addSubview(title)
+    resetLabel.font = .systemFont(ofSize: 12)
+    reset.content.addSubview(resetLabel)
+    reset.action = { [weak self] in
+      guard let self, self.editor.canReset else { return }
+      self.editor.reset()
+    }
+    reset.setAccessibilityLabel("Reset")
+    addSubview(reset)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.editor.revision
+      _ = self.editor.preference
+    }, changed: { [weak self] _ in self?.refresh() })
+    build()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func section(_ text: String) {
+    let label = NSTextField(labelWithString: text)
+    label.font = .systemFont(ofSize: 11, weight: .semibold)
+    addSubview(label)
+    items.append(.section(label))
+  }
+
+  private func row(_ text: String, control: NSView, width: CGFloat) {
+    let label = NSTextField(labelWithString: text)
+    label.font = TwinSettings.titleFont
+    addSubview(label)
+    addSubview(control)
+    items.append(.row(label, control, width))
+  }
+
+  private func popup(_ titles: [String], selected: Int, label: String, pick: @escaping (Int) -> Void) -> NSPopUpButton {
+    let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+    popup.addItems(withTitles: titles)
+    popup.selectItem(at: selected)
+    let target = TwinSettingsRowView.ActionTarget { [weak popup] in
+      guard let popup else { return }
+      pick(popup.indexOfSelectedItem)
+    }
+    popup.target = target
+    popup.action = #selector(TwinSettingsRowView.ActionTarget.run)
+    objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+    popup.setAccessibilityLabel(label)
+    return popup
+  }
+
+  private func build() {
+    TwinStub.notBuilt("site settings' tweaks and website data sections")
+    title.stringValue = editor.title
+    section("Preferences")
+    let provider = env.extensions as? any ExtensionDefaultsProviding
+    if (provider?.currentAdBlocker ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn {
+      let toggle = NSSwitch()
+      toggle.controlSize = .small
+      toggle.state = editor.adBlockOn ? .on : .off
+      let target = TwinSettingsRowView.ActionTarget { [weak toggle, editor] in editor.setAdBlock(toggle?.state == .on) }
+      toggle.target = target
+      toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)
+      objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+      toggle.setAccessibilityLabel("Dew Ad Blocker")
+      row("Dew Ad Blocker", control: toggle, width: toggle.intrinsicContentSize.width)
+    }
+    let zooms = Array(5..<21).map { $0 * 10 }
+    row("Zoom", control: popup(zooms.map { "\($0)%" }, selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5, label: "Zoom") { [editor] in
+      editor.setZoomPercent(zooms[$0])
+    }, width: 80)
+    section("Permissions")
+    for kind in SitePermissionKind.allCases {
+      let options = kind.options
+      row(kind.rawValue, control: popup(options.map(\.text), selected: options.firstIndex(of: editor.permission(kind)) ?? 0, label: kind.rawValue) { [editor] in
+        editor.setPermission(kind, options[$0])
+      }, width: 120)
+    }
+    section("Compatibility")
+    let agents: [String?] = [nil] + SiteUserAgent.titles.map { $0 as String? }
+    row("Load page as", control: popup(agents.map { $0 ?? "Dew" }, selected: agents.firstIndex(of: editor.userAgent) ?? 0, label: "Load page as") { [editor] in
+      editor.setUserAgent(agents[$0])
+    }, width: 120)
+    refresh()
+  }
+
+  /// The values again after an edit (Reset puts every control back).
+  private func refresh() {
+    let zooms = Array(5..<21).map { $0 * 10 }
+    let agents: [String?] = [nil] + SiteUserAgent.titles.map { $0 as String? }
+    for item in items {
+      guard case let .row(_, control, _) = item else { continue }
+      if let toggle = control as? NSSwitch { toggle.state = editor.adBlockOn ? .on : .off; continue }
+      guard let popup = control as? NSPopUpButton else { continue }
+      switch popup.accessibilityLabel() {
+      case "Zoom": popup.selectItem(at: zooms.firstIndex(of: editor.zoomPercent) ?? 5)
+      case "Load page as": popup.selectItem(at: agents.firstIndex(of: editor.userAgent) ?? 0)
+      default:
+        if let kind = SitePermissionKind.allCases.first(where: { $0.rawValue == popup.accessibilityLabel() }) {
+          popup.selectItem(at: kind.options.firstIndex(of: editor.permission(kind)) ?? 0)
+        }
+      }
+    }
+    needsLayout = true
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), 15)
+    for item in items {
+      switch item {
+      case let .section(label): h += 10 + 10 + ceil(label.intrinsicContentSize.height)
+      case let .row(_, control, _): h += 10 + max(26, control.intrinsicContentSize.height)
+      }
+    }
+    // Rows under one section title are 10 pt apart too (one VStack's spacing): counted above.
+    return h + 12
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let inner = bounds.width - 28
+    var y: CGFloat = 12
+    // The header: icon, title, Reset at the end (callout, slim; the alert colour while hovered when it can reset).
+    var x: CGFloat = 14
+    if let host = editor.host, let url = URL(string: "https://\(host)") {
+      let spec: IconSpec = editor.isPrivate ? .symbol("globe") : .favicon(page: url, fallback: "globe")
+      if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: editor.isPrivate,
+                                        appearance: appearance, scale: scale) {
+        favicon.contents = drawn.image
+        favicon.contentsScale = scale
+        favicon.frame = drawn.frame.offsetBy(dx: x, dy: y)
+      }
+      x += 15 + 6
+    }
+    let rl = resetLabel.intrinsicContentSize
+    let rs = CGSize(width: rl.width - 4 + 20, height: rl.height + 4)
+    reset.frame = CGRect(x: 14 + inner - rs.width, y: y, width: rs.width, height: rs.height)
+    resetLabel.frame = CGRect(x: 8, y: 2, width: rl.width, height: rl.height)
+    resetLabel.textColor = .secondaryLabelColor
+    reset.color = NSColor.secondaryLabelColor.opacity(0.3)
+    reset.hoveredColor = (editor.canReset ? NSColor.mildDanger : NSColor.secondaryLabelColor).opacity(0.2)
+    reset.alphaValue = editor.canReset ? 1 : 0.5
+    title.textColor = .labelColor
+    let ts = title.intrinsicContentSize
+    title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, max(0, reset.frame.minX - 6 - x + 4)), height: ts.height)
+    y += max(ts.height, rs.height, 15)
+    for item in items {
+      switch item {
+      case let .section(label):
+        label.textColor = NSColor.labelColor.opacity(0.4)
+        let ls = label.intrinsicContentSize
+        y += 10 + 10
+        label.frame = CGRect(x: 14 - 2, y: y, width: ls.width, height: ls.height)
+        y += ls.height
+      case let .row(label, control, width):
+        y += 10
+        let ch = control.intrinsicContentSize.height
+        let h = max(26, ch)
+        control.frame = CGRect(x: 14 + inner - width, y: y + (h - ch) / 2, width: width, height: ch)
+        label.textColor = .labelColor
+        let ls = label.intrinsicContentSize
+        label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, control.frame.minX - 10 - 14 + 4)), height: ls.height)
+        y += h
+      }
+    }
+  }
+}

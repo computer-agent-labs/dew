@@ -94,6 +94,8 @@ final class TwinPreferences: NSView {
       } else {
         view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "No tweaks yet.")])] }
       }
+    case .websiteSettings(.settings):
+      view = TwinWebsitePreferences.page(env: env, app: app) { [weak self] in self?.select($0) }
     case .websiteSettings(.manageWebsiteData):
       view = TwinWebsiteDataPreferences.page(env: env, app: app) { [weak self] in self?.select(.websiteSettings(.settings)) }
     case .agentAccess:
