@@ -132,7 +132,7 @@ final class TwinModalLayer: NSView {
       height = dimensions.height ?? search.fittingHeight
     } else if content is TwinPromptCard {
       height = content.fittingSize.height
-    } else if content is TwinModalSearchList {
+    } else if content is TwinModalSearchList || content is TwinRenameTabModal {
       height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height

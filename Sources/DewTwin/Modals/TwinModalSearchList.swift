@@ -561,6 +561,8 @@ enum TwinListModals {
                           searchOptionsOverride: search, hint: hint)
     }
     switch modal {
+    case .renameTab(let tabID):
+      return TwinRenameTabModal(env: env, app: app, tabID: tabID)
     case .clearTabs:
       // "Free pages": unload the web content of every loaded page in a set of workspaces, keeping the pages.
       let all = env.context.visibleWorkspaces.map(\.id)
@@ -678,5 +680,118 @@ enum TwinListModals {
         }
       }]
     }, nil)
+  }
+}
+
+/// Rename a page (Modals/Views/RenameTabModalView.swift's `RenameTabModalView`, in AppKit): one 60 pt field row on the
+/// theme's background (r14, the panel outline): the page's icon (25 pt, secondary while the field is empty) in a 31 pt
+/// well (the background a step lighter, r5), 12 pt before the field (20 pt light, the page's title as placeholder). ⏎
+/// renames it (trimmed), "Done 🎉" slides in, and the modal closes 0.5 s later; ⎋ closes it.
+@MainActor
+final class TwinRenameTabModal: NSView {
+  private let env: CommandEnvironment
+  private let app: AppState
+  private let tabID: UUID
+  private var text: String
+  private var taskComplete = false
+  private let well = CALayer()
+  private let icon = CALayer()
+  private let outline = CAShapeLayer()
+  private let done = NSTextField(labelWithString: "Done 🎉")
+  private var navigable: TwinNavigableField!
+
+  init(env: CommandEnvironment, app: AppState, tabID: UUID) {
+    self.env = env
+    self.app = app
+    self.tabID = tabID
+    text = env.context.tab(tabID)?.overriddenTitle ?? ""
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 14
+    layer?.cornerCurve = .continuous
+    for l in [well, icon] {
+      l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      layer?.addSublayer(l)
+    }
+    well.cornerRadius = 5
+    well.cornerCurve = .continuous
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    layer?.addSublayer(outline)
+    done.font = .systemFont(ofSize: 14)
+    done.isHidden = true
+    addSubview(done)
+    navigable = TwinNavigableField(config())
+    addSubview(navigable.field)
+    setAccessibilityIdentifier("modal.renameTab")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { NSSize(width: 548, height: 60) }
+
+  private func config() -> TwinNavigableField.Config {
+    TwinNavigableField.Config(placeholder: env.context.tab(tabID)?.title ?? "", text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
+      guard let self, value != self.text else { return }
+      let wasEmpty = self.text.isEmpty
+      self.text = value
+      if wasEmpty != value.isEmpty { self.needsLayout = true }
+    }, fontSize: 20, fontWeight: .light, insertionColor: app.palette.accent, numberOfOptions: 1, wrapAround: false,
+    highlightedIndex: { 0 }, setHighlightedIndex: { _ in }, allowComplete: false, choose: { [weak self] _ in self?.commit() },
+    cancel: { [weak self] in self?.env.modals.dismiss() }, disabled: taskComplete)
+  }
+
+  private func commit() {
+    guard !taskComplete else { return }
+    env.context.renameTab(tabID, title: text.trimmingCharacters(in: .whitespaces))
+    taskComplete = true
+    navigable.update(config())
+    done.isHidden = false
+    if let layer = done.layer ?? { done.wantsLayer = true; return done.layer }() {
+      let slide = CABasicAnimation(keyPath: "transform.translation.x")
+      slide.fromValue = 60
+      slide.toValue = 0
+      slide.duration = AnimationPolicy.app.enabled ? 0.1 : 0
+      slide.timingFunction = CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1)
+      layer.add(slide, forKey: "twin.done")
+    }
+    let modalID = env.modals.modalID
+    let env = self.env
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+      // Another modal opened meanwhile (⌘K) stays up.
+      if env.modals.modalID == modalID { env.modals.dismiss() }
+    }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let background = app.palette.background
+    layer?.backgroundColor = background.cgColor(in: appearance)
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    let mid = bounds.height / 2
+    well.frame = CGRect(x: 20.5, y: mid - 15.5, width: 31, height: 31)
+    well.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
+    let tab = env.context.tab(tabID)
+    let spec: IconSpec = tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari")
+    if let drawn = TwinIconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: 25, size: 25, height: 25),
+                                      cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: appearance, scale: scale) {
+      icon.contents = drawn.image
+      icon.contentsScale = scale
+      icon.frame = drawn.frame.offsetBy(dx: well.frame.midX - 12.5, dy: well.frame.midY - 12.5)
+    }
+    let x = well.frame.maxX + 12
+    let end = bounds.width - (taskComplete ? done.intrinsicContentSize.width + 10 + 8 : 16)
+    let fh = navigable.field.intrinsicContentSize.height
+    navigable.field.frame = CGRect(x: x, y: mid - fh / 2, width: max(0, end - x), height: fh)
+    let ds = done.intrinsicContentSize
+    done.frame = CGRect(x: bounds.width - 10 - ds.width + 2, y: mid - ds.height / 2, width: ds.width, height: ds.height)
   }
 }
