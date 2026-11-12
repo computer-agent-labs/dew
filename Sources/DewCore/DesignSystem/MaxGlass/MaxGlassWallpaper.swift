@@ -273,9 +273,11 @@ public final class MaxGlassWallpaperView: NSView {
       case .wallpaper:
         let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark)
         image = drawn.image
+        let setting = MaxGlassDesktop.setting(for: screen)
+        let from = setting.isEmpty ? "" : " [\(setting)]"
         (shows, why, brief) = drawn.image == nil
-          ? ("live", "fallback, \(drawn.source)", "the desktop can't be drawn: \(drawn.source.brief)")
-          : ("wallpaper", "\(drawn.source)", drawn.source.brief)
+          ? ("live", "fallback, \(drawn.source)\(from)", "the desktop can't be drawn: \(drawn.source.brief)")
+          : ("wallpaper", "\(drawn.source)\(from)", drawn.source.brief)
       }
     }
     CATransaction.begin()
@@ -289,7 +291,13 @@ public final class MaxGlassWallpaperView: NSView {
     Self.shown[window.windowNumber] = Shown(shows: shows, why: why, brief: brief)
     if line != proof {
       proof = line
-      NSLog("MaxGlass: window %ld %@", window.windowNumber, line)
+      MaxGlass.log("window \(window.windowNumber) \(line)")
+    }
+    if MaxGlass.strict, shows != backdrop.rawValue {
+      // A measured run asked for one backdrop and this window draws another: void, loudly (`MaxGlass.strict`).
+      MaxGlass.log("VOID window \(window.windowNumber): asked backdrop=\(backdrop.rawValue), drew \(line)")
+      fflush(stderr)
+      _exit(78)   // not exit(): no teardown while WebKit, Metal and Core Animation threads still run
     }
     let nowBacked = shows != "live"
     if nowBacked != backed {

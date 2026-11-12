@@ -61,7 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     #if DEW_MAX_GLASS
-    NSLog("MaxGlass: %@", MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    if MaxGlass.strict, MaxGlass.fellBack {
+      MaxGlass.log("VOID: our glass was asked for, and this macOS draws Apple's (unsupported)")
+      fflush(stderr)
+      _exit(78)
+    }
     if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
     #endif
     MaxGlassCensus.startIfAsked()

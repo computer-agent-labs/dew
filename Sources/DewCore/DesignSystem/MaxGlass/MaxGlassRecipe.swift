@@ -14,7 +14,7 @@ enum MaxGlassRecipe {
   static let isSupported: Bool = {
     let ok = NSClassFromString("CABackdropLayer") != nil && filterClass != nil
       && (NSClassFromString("CABackdropLayer") as? NSObject.Type)?.instancesRespond(to: NSSelectorFromString("setWindowServerAware:")) == true
-    if !ok { NSLog("MaxGlass: CABackdropLayer/CAFilter missing; this run draws Apple's glass (unsupported)") }
+    if !ok { MaxGlass.log("CABackdropLayer/CAFilter missing; this run draws Apple's glass (unsupported)") }
     return ok
   }()
 

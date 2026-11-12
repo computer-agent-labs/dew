@@ -38,6 +38,9 @@ public enum MaxGlass {
   /// release build asks before an agent may drive a page). Never set in normal use.
   public static let glowAlways = ProcessInfo.processInfo.environment["DEW_SHELL_AGENT_GLOW_ALWAYS"] == "1"
 
+  /// `own` was asked for but this macOS lacks what it needs, so the run draws Apple's glass (`mode`).
+  public static var fellBack: Bool { mode != requestedMode }
+
   /// The backdrop the twin starts with (`MaxGlassBackdrop.shared` holds the one showing now).
   public static let initialBackdrop: Backdrop = value("--dew-glass-backdrop=").flatMap(Backdrop.init(rawValue:)) ?? .wallpaper
 
@@ -53,7 +56,7 @@ public enum MaxGlass {
   @MainActor public static var arm: String {
     let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
     return "DewMaxGlass=1 glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
-      + (glowAlways ? " glowAlways=1" : "")
+      + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
   }
 
   /// The backdrop part of `arm`: the one asked for and the main screen's desktop (each window then logs what it shows,
@@ -62,6 +65,35 @@ public enum MaxGlass {
     guard mode == .own else { return "" }
     let desktop = NSScreen.main.map { " desktop=\"\(MaxGlassDesktop.source(for: $0))\"" } ?? ""
     return " backdrop=\(initialBackdrop.rawValue)" + desktop
+  }
+
+  /// Measurement only (`--dew-glass-strict`, `DEW_GLASS_STRICT=1`): a window that can't draw the backdrop asked for (the
+  /// desktop picture falling back to live glass, Reduce Transparency's solid) ends the run, exit code 78, after a
+  /// `MaxGlass: VOID …` line, so a fallen-back arm can never pass as a result (a test Mac's desktop picture
+  /// arm ran as live glass all evening).
+  public static let strict = ProcessInfo.processInfo.arguments.contains("--dew-glass-strict")
+    || ProcessInfo.processInfo.environment["DEW_GLASS_STRICT"] == "1"
+
+  /// Measurement only (`--dew-glass-proof=<file>`, `DEW_GLASS_PROOF`): every `MaxGlass:` line is appended there too,
+  /// for runners that don't keep the app's output.
+  public static let proofFile: String? = value("--dew-glass-proof=")
+
+  /// Logs a `MaxGlass:` line, and appends it to the proof file when one is asked for.
+  public static func log(_ line: String) {
+    NSLog("MaxGlass: %@", line)
+    guard let proofFile, let data = "\(Date().ISO8601Format()) MaxGlass: \(line)\n".data(using: .utf8) else { return }
+    do {
+      if !FileManager.default.fileExists(atPath: proofFile),
+         !FileManager.default.createFile(atPath: proofFile, contents: nil) {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: proofFile))
+      defer { try? handle.close() }
+      try handle.seekToEnd()
+      try handle.write(contentsOf: data)
+    } catch {
+      NSLog("MaxGlass: can't write the proof file %@: %@", proofFile, "\(error)")
+    }
   }
 
   /// `--dew-glass-scale=` → the argument, else `DEW_GLASS_SCALE`.
@@ -102,7 +134,7 @@ public final class MaxGlassBackdrop {
   public func next() {
     let all = MaxGlass.Backdrop.allCases
     backdrop = all[(all.firstIndex(of: backdrop)! + 1) % all.count]
-    NSLog("MaxGlass: backdrop switched to %@", backdrop.rawValue)
+    MaxGlass.log("backdrop switched to \(backdrop.rawValue)")
     NotificationCenter.default.post(name: Self.didChange, object: nil)
   }
 }
