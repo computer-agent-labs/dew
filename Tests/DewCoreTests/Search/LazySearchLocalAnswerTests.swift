@@ -69,6 +69,15 @@ final class LazySearchLocalAnswerTests: XCTestCase {
     XCTAssertNil(answer("time in narnia"))
   }
 
+  func testEachKindHasItsGlyph() {
+    let glyphs = ["18 * 23": "function", "15% of 240": "percent", "5 km in miles": "ruler", "2 kg in lb": "scalemass",
+                  "72 f in c": "thermometer.medium", "1 cup in ml": "drop", "60 mph in kph": "gauge.with.needle",
+                  "time in tokyo": "clock", "days until christmas": "calendar"]
+    for (text, glyph) in glyphs {
+      XCTAssertEqual(answer(text)?.symbol, glyph, text)
+    }
+  }
+
   func testDaysUntil() {
     XCTAssertEqual(answer("days until christmas")?.value, "45 days")
     XCTAssertEqual(answer("how many days until new year")?.value, "52 days")

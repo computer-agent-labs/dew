@@ -246,6 +246,61 @@ extension LazySearchPassageRow: Equatable {
 
 /// Rows whose inputs are unchanged skip re-rendering when the list updates (their observed model state still updates
 /// them).
+/// An answer worked out on the Mac, as Spotlight and Raycast show a sum: 52 pt,
+/// its kind's glyph, what it answers small and muted, then the answer large and bold at the end, before Copy.
+struct LazySearchAnswerRow: View {
+  let option: LazySearchOption
+  let highlighted: Bool
+  let highlightColor: Color
+  let actionText: String
+  var wantsAccent = false
+
+  var body: some View {
+    HStack(spacing: 12) {
+      CommandRowIcon(icon: option.icon, color: nil, wantsAccent: wantsAccent)
+      Text(verbatim: option.subtitle ?? "")
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .font(.system(size: 13))
+        .foregroundColor(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Text(verbatim: option.title)
+        .lineLimit(1)
+        .font(.system(size: 22, weight: .semibold).monospacedDigit())
+        .foregroundColor(.primary)
+        .layoutPriority(1)
+      if highlighted {
+        HStack(spacing: 4) {
+          Text(actionText).foregroundColor(highlightColor).fontWeight(.medium)
+          Image(systemName: "chevron.right").font(.body.weight(.semibold)).foregroundColor(highlightColor).frame(width: 16, height: 16)
+        }
+        .padding(.leading, 15)
+      }
+    }
+    .padding(.vertical, 4)
+    .frame(height: 52)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 16)
+    .background {
+      if highlighted { HoveredSurface(tint: highlightColor).smoothCornerRadius(ModalOptionRow.highlightRadius) }
+    }
+    .padding(.horizontal, 8)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(option.title), \(option.subtitle ?? "")")
+    .e2eFrame("lazySearch.answer")
+  }
+}
+
+extension LazySearchAnswerRow: Equatable {
+  nonisolated static func == (lhs: LazySearchAnswerRow, rhs: LazySearchAnswerRow) -> Bool {
+    MainActor.assumeIsolated {
+      lhs.option == rhs.option && lhs.highlighted == rhs.highlighted && lhs.highlightColor == rhs.highlightColor
+        && lhs.actionText == rhs.actionText && lhs.wantsAccent == rhs.wantsAccent
+    }
+  }
+}
+
 extension LazySearchRow: Equatable {
   nonisolated static func == (lhs: LazySearchRow, rhs: LazySearchRow) -> Bool {
     MainActor.assumeIsolated {

@@ -18,7 +18,7 @@ extension UISuites {
       }
 
       // The subtitle is what it read: the sum as typed, a conversion's amount.
-      let cases = [("15% of 240", "36", "36", "– 15% of 240"), ("5 km in miles", "3.11 mi", "3.11", "– 5 km")]
+      let cases = [("15% of 240", "36", "36", "15% of 240"), ("5 km in miles", "3.11 mi", "3.11", "5 km")]
       for (i, (text, value, copied, subtitle)) in cases.enumerated() {
         system.env.modals.dismiss()
         try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }

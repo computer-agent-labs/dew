@@ -14,9 +14,21 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   public var question: String
   /// What Copy puts on the clipboard.
   public var copyText: String
+  /// The row's SF Symbol: a function for sums, percent, a ruler, scale, thermometer, drop or gauge for units, a
+  /// clock for a city's time, a calendar for days until.
+  public var symbol: String
 
-  public init(kind: Kind, value: String, question: String, copyText: String) {
+  public init(kind: Kind, value: String, question: String, copyText: String, symbol: String? = nil) {
     self.kind = kind; self.value = value; self.question = question; self.copyText = copyText
+    self.symbol = symbol ?? {
+      switch kind {
+      case .sum: return "function"
+      case .percentage: return "percent"
+      case .unit: return "ruler"
+      case .time: return "clock"
+      case .days: return "calendar"
+      }
+    }()
   }
 
   /// The answer for `text`, if it's a sum, a percentage, a unit conversion, a city's time or days until a date.
@@ -262,8 +274,10 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
     formatter.numberFormatter.maximumFractionDigits = 2
     let shown = formatter.string(from: converted)
     let asked = formatter.string(from: Measurement(value: amount, unit: fromUnit))
+    let symbols = [0: "ruler", 1: "scalemass", 2: "thermometer.medium", 3: "drop", 4: "gauge.with.needle"]
     return LazySearchLocalAnswer(kind: .unit, value: shown, question: asked,
-                                 copyText: formatter.numberFormatter.string(from: NSNumber(value: converted.value)) ?? shown)
+                                 copyText: formatter.numberFormatter.string(from: NSNumber(value: converted.value)) ?? shown,
+                                 symbol: kind(of: toUnit).flatMap { symbols[$0] })
   }
 
   /// Which kind of measure a unit is (Foundation's own units are private subclasses, so their types don't compare).
