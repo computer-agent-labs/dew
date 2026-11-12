@@ -108,7 +108,8 @@ final class TwinSectionLabel: NSView {
 @MainActor
 final class TwinCreatePageRow: NSView {
   private let app: AppState
-  private(set) var section: TabListSection
+  /// nil: the empty workspace's button.
+  private(set) var section: TabListSection?
   private let plus = CALayer()
   private let label = NSTextField(labelWithString: "")
   private let chip = CALayer()
@@ -116,7 +117,7 @@ final class TwinCreatePageRow: NSView {
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
 
-  init(app: AppState, section: TabListSection) {
+  init(app: AppState, section: TabListSection?) {
     self.app = app
     self.section = section
     super.init(frame: .zero)
@@ -143,7 +144,7 @@ final class TwinCreatePageRow: NSView {
 
   override var isFlipped: Bool { true }
 
-  func show(_ section: TabListSection) {
+  func show(_ section: TabListSection?) {
     self.section = section
     needsLayout = true
   }

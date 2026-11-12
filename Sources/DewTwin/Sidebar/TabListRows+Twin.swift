@@ -11,7 +11,7 @@ struct RowContent {
   enum Kind {
     case page(BrowserTab, TabListSection, isSubTab: Bool)
     case sectionLabel(TabListSection, atTop: Bool)
-    case createPage(TabListSection)
+    case createPage(TabListSection?)
     /// A folder, a divider, a drop area: not built yet.
     case notBuilt(String)
   }
@@ -108,8 +108,7 @@ extension TabListController {
     case .tab(let tab, let section):
       return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab))
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
-    case .createPage(let section?): return RowContent(app: app, kind: .createPage(section))
-    case .createPage(nil): return RowContent(app: app, kind: .notBuilt("sidebar empty workspace New Page row"))
+    case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea: return RowContent(app: app, kind: .notBuilt("sidebar empty drop area"))
     case .folder: return RowContent(app: app, kind: .notBuilt("sidebar folder row"))
     case .divider: return RowContent(app: app, kind: .notBuilt("sidebar divider row"))
