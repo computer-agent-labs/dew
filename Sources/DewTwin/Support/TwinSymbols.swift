@@ -30,12 +30,13 @@ enum TwinSymbols {
                   color: "\(resolved.redComponent),\(resolved.greenComponent),\(resolved.blueComponent),\(resolved.alphaComponent)",
                   scale: scale)
     if let cached = cache[key] { return cached }
+    // Monochrome, as SwiftUI's `foregroundColor` draws a symbol: one colour over the whole glyph, its cut-outs left clear
+    // (a one-colour palette painted every layer: `questionmark.circle.fill` came out a plain disc with no "?").
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
-      // Opaque here, its alpha once at the draw: a palette colour's alpha was applied twice (50 % drew at 25 %).
-      .applying(NSImage.SymbolConfiguration(paletteColors: [resolved.withAlphaComponent(1)]))
     guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
       return nil
     }
+    symbol.isTemplate = true
     let size = symbol.size
     let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
@@ -45,7 +46,8 @@ enum TwinSymbols {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     appearance.performAsCurrentDrawingAppearance {
-      symbol.draw(in: CGRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: resolved.alphaComponent)
+      // The template's coverage at the colour's alpha, then the colour over it (`TwinTint`).
+      TwinTint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved)
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let cg = rep.cgImage else { return nil }

@@ -230,10 +230,12 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
           let text = cell.value as NSString
           let size = text.size(withAttributes: [.font: emojiFont])
           text.draw(at: CGPoint(x: cell.rect.midX - size.width / 2, y: cell.rect.midY - size.height / 2), withAttributes: [.font: emojiFont])
-        } else if let image = NSImage(systemSymbolName: cell.value, accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(textStyle: .title2).applying(.init(paletteColors: [.labelColor]))) {
-          let s = image.size
-          image.draw(in: CGRect(x: cell.rect.midX - s.width / 2, y: cell.rect.midY - s.height / 2, width: s.width, height: s.height))
+        } else if let drawn = TwinSymbols.image(cell.value, pointSize: NSFont.preferredFont(forTextStyle: .title2).pointSize, color: .labelColor,
+                                                appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+          // Monochrome (its own picture, so the tint can't reach the cell's highlight): a one-colour palette filled cut-outs.
+          let s = drawn.size
+          NSImage(cgImage: drawn.image, size: s).draw(in: CGRect(x: cell.rect.midX - s.width / 2, y: cell.rect.midY - s.height / 2, width: s.width, height: s.height),
+                                                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
       }
     }

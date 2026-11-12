@@ -27,6 +27,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private let incognitoLabel = TwinLabel(labelWithString: "Incognito")
   private let incognitoHelp = HelpIcon()
   private let incognito = NSSwitch()
+  /// The switch at 80 %, as SwiftUI's `scaleEffect(0.8, anchor: .trailing)` draws it: laid out at its full size, drawn
+  /// smaller toward its trailing edge (an NSSwitch draws its own size whatever its frame).
+  private let incognitoBox = NSView()
   private var tips: [TwinToolTip] = []
   /// The icon picker, laid over the settings while it's open.
   private var picker: TwinIconPicker?
@@ -58,6 +61,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     nameBox.cornerRadius = 10
     nameBox.cornerCurve = .continuous
     layer?.addSublayer(nameBox)
+    // Today's `focusOnDemand` (without autoFocus): focus only from a click in the field or Tab, not because the popover
+    // opening picked its first field (that selected the name on every open).
+    field.focusOnDemand = workspace.liveState.editingAttribute != .title
     field.drawsBackground = false
     field.isBezeled = false
     field.isBordered = false
@@ -75,7 +81,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     preferences.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
     preferences.textColor = .secondaryLabelColor
     for label in [profileLabel, incognitoLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
-    for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognito] as [NSView] { addSubview(view) }
+    incognitoBox.wantsLayer = true
+    incognitoBox.addSubview(incognito)
+    for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox] as [NSView] { addSubview(view) }
     profileButton.action = { [weak self] in self?.openProfiles() }
     E2EViewFramesTwin.tag(profileButton, "profilePicker.\(workspace.id.uuidString)")
     profileButton.setAccessibilityIdentifier("profilePicker.\(workspace.id.uuidString)")
@@ -124,7 +132,12 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     return h > 0 ? 12 + h : 0
   }
 
-  private var settingsHeight: CGFloat { 18 + 12 + 24 + 12 + 24 + extensionsHeight }
+  /// SwiftUI's VStack (spacing 12): "Preferences" at its text's height, each row as tall as its tallest part (the label,
+  /// the 16 pt "?", the menu or the switch at its full size).
+  private var preferencesHeight: CGFloat { ceil(preferences.intrinsicContentSize.height) }
+  private var profileRowHeight: CGFloat { max(ceil(profileLabel.intrinsicContentSize.height), 16, ceil(profileButton.fittingSize.height)) }
+  private var incognitoRowHeight: CGFloat { max(ceil(incognitoLabel.intrinsicContentSize.height), 16, ceil(incognito.intrinsicContentSize.height)) }
+  private var settingsHeight: CGFloat { preferencesHeight + 12 + profileRowHeight + 12 + incognitoRowHeight + extensionsHeight }
 
   override var fittingSize: NSSize {
     let iconPicker = editing == .icon
@@ -146,6 +159,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     _ = extensionsSection
     incognito.state = workspace.isPrivate ? .on : .off
+    field.focusOnDemand = editing != .title
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
     needsLayout = true
   }
@@ -258,29 +272,37 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     y += h + 12
     // The settings (hidden under the icon picker).
     let showsPicker = editing == .icon
-    for view in ([preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognito] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
+    for view in ([preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
       view.alphaValue = showsPicker ? 0 : 1
     }
     picker?.frame = CGRect(x: 15 - 12, y: y - 12, width: Self.width - 30 + 24, height: max(settingsHeight, 220) + 12)
     let ps = preferences.intrinsicContentSize
     preferences.frame = CGRect(x: 15 - 2, y: y, width: ps.width, height: ps.height)
-    y += 18 + 12
-    func row(_ label: NSTextField, _ help: HelpIcon, dimmed: Bool, _ trailing: NSView, _ size: CGSize) {
+    y += preferencesHeight + 12
+    func row(_ label: NSTextField, _ help: HelpIcon, dimmed: Bool, _ trailing: NSView, _ size: CGSize, height: CGFloat) {
       let ls = label.intrinsicContentSize
-      label.frame = CGRect(x: 15 - 2, y: y + (24 - ls.height) / 2, width: ls.width, height: ls.height)
+      label.frame = CGRect(x: 15 - 2, y: y + (height - ls.height) / 2, width: ls.width, height: ls.height)
       label.alphaValue = showsPicker ? 0 : (dimmed ? 0.5 : 1)
-      help.frame = CGRect(x: label.frame.maxX - 2 + 8, y: y + 4, width: 16, height: 16)
-      trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (24 - size.height) / 2, width: size.width, height: size.height)
-      y += 24 + 12
+      help.frame = CGRect(x: label.frame.maxX - 2 + 8, y: y + (height - 16) / 2, width: 16, height: 16)
+      trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (height - size.height) / 2, width: size.width, height: size.height)
+      y += height + 12
     }
     profileLabel.textColor = .labelColor
     let profile = app.library.profile(of: workspace)
     profileButton.show(profile, appearance: appearance, scale: scale)
     profileButton.isEnabledButton = !workspace.isPrivate
-    row(profileLabel, profileHelp, dimmed: workspace.isPrivate, profileButton, profileButton.fittingSize)
+    row(profileLabel, profileHelp, dimmed: workspace.isPrivate, profileButton, profileButton.fittingSize, height: profileRowHeight)
     incognitoLabel.textColor = workspace.isPrivate ? .labelColor : .secondaryLabelColor
     let ss = incognito.intrinsicContentSize
-    row(incognitoLabel, incognitoHelp, dimmed: false, incognito, CGSize(width: ss.width * 0.8, height: ss.height * 0.8))
+    row(incognitoLabel, incognitoHelp, dimmed: false, incognitoBox, ss, height: incognitoRowHeight)
+    incognito.frame = CGRect(origin: .zero, size: ss)
+    // 80 % about the trailing edge's middle. The sublayer transform turns about the layer's anchor point `a`: a point p
+    // draws at a + 0.8 (p − a) + t, and it should draw at (0.2 w, 0.1 h) + 0.8 p, so t = (0.2 w, 0.1 h) − 0.2 a.
+    if let box = incognitoBox.layer {
+      let a = CGPoint(x: box.anchorPoint.x * ss.width, y: box.anchorPoint.y * ss.height)
+      box.sublayerTransform = CATransform3DConcat(CATransform3DMakeScale(0.8, 0.8, 1),
+                                                  CATransform3DMakeTranslation(0.2 * ss.width - 0.2 * a.x, 0.1 * ss.height - 0.2 * a.y, 0))
+    }
     incognito.contentFilters = []
     if let extensionsSection {
       let h = extensionsSection.height(width: Self.width - 30)

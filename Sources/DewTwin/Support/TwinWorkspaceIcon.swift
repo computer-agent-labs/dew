@@ -56,7 +56,8 @@ enum TwinWorkspaceIcon {
     case .symbol(let name):
       guard var image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: fontSize, weight: weight)) else { return nil }
-      image = image.withSymbolConfiguration(.init(paletteColors: [ink])) ?? image
+      // Monochrome, as SwiftUI's foreground colour draws it (a one-colour palette filled a symbol's cut-outs).
+      image.isTemplate = true
       var size = image.size
       if let maxGlyphWidth, size.width > maxGlyphWidth {
         let target = maxGlyphWidth - 6
@@ -65,7 +66,8 @@ enum TwinWorkspaceIcon {
       let drawSize = size
       return render(CGSize(width: max(box, ceil(drawSize.width)), height: max(box, ceil(drawSize.height))), box: boxSize, appearance: appearance,
                     scale: scale) { rect in
-        image.draw(in: CGRect(x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height))
+        TwinTint.draw(image, in: CGRect(x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height),
+                      color: ink)
       }
     case .custom(let symbol):
       guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }

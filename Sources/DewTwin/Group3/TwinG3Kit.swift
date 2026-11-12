@@ -198,7 +198,9 @@ final class TwinG3Stack: NSView {
 @MainActor
 func twinG3Label(_ text: String, font: NSFont = .systemFont(ofSize: 13), color: NSColor = .labelColor, alignment: NSTextAlignment = .left,
                  lines: Int = 0) -> NSTextField {
-  let label = NSTextField(wrappingLabelWithString: text)
+  // The kit's labels (macOS 27): one line at its cell's width (a bare NSTextField's cut "Extensions" to "Extensi…"),
+  // more lines broken as SwiftUI's Text breaks them.
+  let label: NSTextField = lines == 1 ? TwinLabel(labelWithString: text) : TwinWrapLabel(wrappingLabelWithString: text)
   label.font = font
   label.textColor = color
   label.alignment = alignment
