@@ -112,6 +112,13 @@ final class TwinTitlePill: NSView {
     return typing ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
   }
 
+  /// The curve the next layout's moves run on (the top bar's, while it moves the pill with a shell change).
+  var layoutMotion: Animation?
+
+  private func put(_ view: NSView, _ frame: CGRect) {
+    TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
+  }
+
   override func layout() {
     super.layout()
     guard let tab else { return }
@@ -125,7 +132,7 @@ final class TwinTitlePill: NSView {
       button.isHidden = !shown
       button.ink = ink
       if shown {
-        button.frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: 28, height: Metrics.topBarButtonHeight)
+        put(button, CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: 28, height: Metrics.topBarButtonHeight))
         left += 28
       }
     }
@@ -153,7 +160,7 @@ final class TwinTitlePill: NSView {
       button.accent = side ? app.palette.accentAlt : app.palette.accent
       guard shown else { continue }
       right -= Self.iconWidth
-      button.frame = CGRect(x: right, y: 0, width: Self.iconWidth, height: height)
+      put(button, CGRect(x: right, y: 0, width: Self.iconWidth, height: height))
     }
     reload.symbol = tab.liveState.displaysLoading ? "xmark" : "arrow.clockwise"
     // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
@@ -172,10 +179,10 @@ final class TwinTitlePill: NSView {
     var x = (bounds.width - groupWidth) / 2
     x = max(x, leftMin + 5)
     x = min(x, bounds.width - rightMin - 5 - groupWidth)
-    titleGroup.frame = CGRect(x: x, y: 0, width: groupWidth, height: height)
-    favicon.frame = CGRect(x: 0, y: (height - 15) / 2, width: 15, height: 15)
+    put(titleGroup, CGRect(x: x, y: 0, width: groupWidth, height: height))
+    put(favicon, CGRect(x: 0, y: (height - 15) / 2, width: 15, height: 15))
     let textHeight = ceil(title.intrinsicContentSize.height)
-    title.frame = CGRect(x: 19, y: (height - textHeight) / 2, width: max(0, groupWidth - 19), height: textHeight)
+    put(title, CGRect(x: 19, y: (height - textHeight) / 2, width: max(0, groupWidth - 19), height: textHeight))
   }
 
   // MARK: Hover and click

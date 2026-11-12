@@ -107,8 +107,26 @@ final class TwinTopBar: NSView {
 
   func place(_ geometry: ShellGeometry, motion: Animation?) {
     self.geometry = geometry
+    layoutMotion = motion
     TwinLayerMotion.set(self, frame: geometry.topBar, animation: motion)
     needsLayout = true
+    // At once, under the change's curve: SwiftUI moves the bar's insides with it on every frame.
+    layoutSubtreeIfNeeded()
+    layoutMotion = nil
+  }
+
+  /// The curve the next layout's moves run on (the shell's change), nil otherwise.
+  private var layoutMotion: Animation?
+
+  private func put(_ view: NSView, _ frame: CGRect) {
+    TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
+    // A pill lays its insides out on the same curve.
+    if let pill = view as? TwinTitlePill, layoutMotion != nil {
+      pill.layoutMotion = layoutMotion
+      pill.needsLayout = true
+      pill.layoutSubtreeIfNeeded()
+      pill.layoutMotion = nil
+    }
   }
 
   private func readState() {
@@ -150,14 +168,14 @@ final class TwinTopBar: NSView {
       lights.isHidden = app.isFullScreen
       if !app.isFullScreen {
         let size = lights.intrinsicContentSize
-        lights.frame = CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+        put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
         x = lights.frame.maxX + 5 + 10
       }
       let segmentInk = sidebarVisible ? nil : mainInk
       sidebarToggle.ink = segmentInk
       lazySearch.ink = segmentInk
       let toggleSize = sidebarToggle.intrinsicContentSize
-      sidebarToggle.frame = CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height)
+      put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
       let searchSize = lazySearch.intrinsicContentSize
       let searchX: CGFloat
       if let width = geometry.topBarLeftSegmentWidth {
@@ -167,15 +185,15 @@ final class TwinTopBar: NSView {
       } else {
         searchX = sidebarToggle.frame.maxX + 10
       }
-      lazySearch.frame = CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height)
+      put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
     }
 
     let leftWidth = showsLeft ? max(geometry.topBarLeftSegmentWidth ?? 0, lazySearch.isHidden ? sidebarToggle.frame.maxX + Metrics.appMargin
                                                                                           : lazySearch.frame.maxX + Metrics.appMargin) : 0
     leftChrome.isHidden = !showsLeft
     mainChrome.isHidden = !geometry.showsTopBarMainSegment
-    leftChrome.frame = CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height)
-    mainChrome.frame = CGRect(x: leftWidth, y: 0, width: max(0, bounds.width - leftWidth), height: bounds.height)
+    put(leftChrome, CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height))
+    put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, bounds.width - leftWidth), height: bounds.height))
     for chrome in [leftChrome, mainChrome] { chrome.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar }
 
     // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
@@ -194,7 +212,7 @@ final class TwinTopBar: NSView {
       guard showsMain, shown else { continue }
       let size = button.intrinsicContentSize
       right -= size.width
-      button.frame = CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+      put(button, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       // The two groups (focus + Dew Agent, then split screen) are 8 pt apart (SwiftUI's HStack spacing).
       if button === splitScreen { right -= 8 }
     }
@@ -212,7 +230,7 @@ final class TwinTopBar: NSView {
       let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
       sidePill.tab = sideTab
       sidePill.ink = sideInk
-      sidePill.frame = CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)
+      put(sidePill, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight))
     }
     mainPill.isHidden = !showsMain
     if showsMain {
@@ -220,7 +238,7 @@ final class TwinTopBar: NSView {
       let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
       mainPill.tab = split ? app.mainPaneTab : app.focusedTab
       mainPill.ink = mainInk
-      mainPill.frame = CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight)
+      put(mainPill, CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight))
     }
   }
 }

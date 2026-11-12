@@ -8,7 +8,8 @@ import QuartzCore
 ///
 /// A change while a motion of the same property runs is added on top of it (`isAdditive`, from old − new to 0), so
 /// overlapping springs sum, as SwiftUI's interpolating springs do; the curve itself is the animation's
-/// (`Animation.caAnimation`). With no animation the value changes at once, and any motion of it stops.
+/// (`Animation.caAnimation`). With no animation a changed value changes at once, and any motion of it stops; an
+/// unchanged one leaves its motion running.
 @MainActor
 enum TwinLayerMotion {
   /// The layer's frame (in its superlayer's coordinates): bounds size and position, each animated.
@@ -17,6 +18,8 @@ enum TwinLayerMotion {
     let oldPosition = layer.position
     let newBounds = CGRect(origin: oldBounds.origin, size: frame.size)
     let newPosition = CGPoint(x: frame.minX + layer.anchorPoint.x * frame.width, y: frame.minY + layer.anchorPoint.y * frame.height)
+    // Unchanged: a motion under way goes on (an update that changes nothing here never ends a slide, as in SwiftUI).
+    guard oldBounds.size != newBounds.size || oldPosition != newPosition else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.bounds = newBounds
