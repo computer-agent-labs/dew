@@ -359,7 +359,7 @@ final class TwinFolderIcon: NSView {
 /// 60 %, very slightly carved in: a soft dark line just inside its top and left (black 13 % light / 55 % dark, 3 pt,
 /// blurred 1.6, 0.6 right and 1.1 down) and a thin light inside its bottom edge (white to 60 % light / 9 % dark).
 ///
-/// Not built yet: a divider's box mark (`TwinStub`).
+/// A divider's rows draw their part of its box over it.
 @MainActor
 final class TwinCardSlice: NSView {
   private let shape = CAShapeLayer()
@@ -367,12 +367,13 @@ final class TwinCardSlice: NSView {
   private let carveMask = CAShapeLayer()
   private let light = CAGradientLayer()
   private let lightMask = CAShapeLayer()
+  private let box = CAShapeLayer()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     layerUsesCoreImageFilters = true
-    for l in [shape, carve, carveMask, light, lightMask] as [CALayer] {
+    for l in [shape, carve, carveMask, light, lightMask, box] as [CALayer] {
       l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
                    "colors": NSNull(), "hidden": NSNull()]
     }
@@ -386,6 +387,7 @@ final class TwinCardSlice: NSView {
     lightMask.lineWidth = 0.75
     lightMask.strokeColor = NSColor.black.cgColor
     layer?.addSublayer(light)
+    layer?.addSublayer(box)
   }
 
   @available(*, unavailable)
@@ -406,7 +408,19 @@ final class TwinCardSlice: NSView {
     shape.fillColor = palette.frameHighlight.opacity(edges.tinted ? 0.6 : 0).cgColor(in: appearance)
     carve.isHidden = !edges.tinted
     light.isHidden = !(edges.tinted && edges.bottom)
-    if edges.inDivider && edges.tinted { TwinStub.notBuilt("divider box mark") }
+    // A divider's box (`DividerBoxMark`): the accent at 5 % (4 % dark) from a point before the pills to a point past
+    // them, rounded like the pills at the box's first row and its last, a point inside them there.
+    box.isHidden = !(edges.inDivider && edges.tinted)
+    if !box.isHidden {
+      let br = Metrics.tabRowCornerRadius
+      let topInset = (edges.dividerStart ? 1 : 0) + edges.paddingTop
+      let bottomInset = (edges.dividerEnd ? 1 : 0) + edges.paddingBottom
+      let boxRect = CGRect(x: FolderMetrics.indent - 1, y: topInset, width: max(0, bounds.width - (FolderMetrics.indent - 1) - (FolderMetrics.cardInset - 1)),
+                           height: max(0, bounds.height - topInset - bottomInset))
+      box.frame = bounds
+      box.path = Self.path(boxRect, top: edges.dividerStart ? br : 0, bottom: edges.dividerEnd ? br : 0)
+      box.fillColor = palette.accent.opacity(dark ? 0.04 : 0.05).cgColor(in: appearance)
+    }
     guard edges.tinted else { return }
     // The carve: the shape's outline, 3 pt, its open ends run 8 pt past the row, blurred, nudged, inside the shape only.
     let open: CGFloat = -8
@@ -529,13 +543,17 @@ final class TwinTabActionButton: NSView {
   var isEnabled = true
   private let symbol: String
   private let rotation: CGFloat
+  private let managesTransform: Bool
   private let glyph = CALayer()
+  /// The glyph, for a row that turns it itself (a caret).
+  var glyphLayer: CALayer { glyph }
   private var hovering = false
   private var tracking: NSTrackingArea?
 
-  init(symbol: String, rotation: CGFloat = 0) {
+  init(symbol: String, rotation: CGFloat = 0, managesTransform: Bool = true) {
     self.symbol = symbol
     self.rotation = rotation
+    self.managesTransform = managesTransform
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = Metrics.tabActionCornerRadius
@@ -561,7 +579,7 @@ final class TwinTabActionButton: NSView {
       glyph.contentsScale = image.scale
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation))
+      if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation)) }
       glyph.opacity = hovering ? 1 : 0.85
     }
   }

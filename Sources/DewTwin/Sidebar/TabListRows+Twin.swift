@@ -13,7 +13,8 @@ struct RowContent {
     case folder(PageFolder, card: SidebarRow.CardEdges?)
     case sectionLabel(TabListSection, atTop: Bool)
     case createPage(TabListSection?)
-    /// A folder, a divider, a drop area: not built yet.
+    case divider(PageDivider, PageFolder, card: SidebarRow.CardEdges?)
+    /// A drop area: not built yet.
     case notBuilt(String)
   }
 
@@ -56,9 +57,16 @@ struct RowContent {
         return row
       }
       return TwinCreatePageRow(app: app, section: section)
+    case let .divider(divider, folder, card):
+      if let row = current as? TwinDividerRow {
+        row.show(divider, folder: folder, card: card)
+        return row
+      }
+      return TwinDividerRow(app: app, divider: divider, folder: folder, card: card)
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
-      return current.flatMap { $0 is TwinTabRow || $0 is TwinCardedTabRow || $0 is TwinFolderRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow ? nil : $0 } ?? NSView()
+      return current.flatMap { $0 is TwinTabRow || $0 is TwinCardedTabRow || $0 is TwinFolderRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow
+        || $0 is TwinDividerRow ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -127,7 +135,7 @@ extension TabListController {
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea: return RowContent(app: app, kind: .notBuilt("sidebar empty drop area"))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
-    case .divider: return RowContent(app: app, kind: .notBuilt("sidebar divider row"))
+    case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea: return RowContent(app: app, kind: .notBuilt("sidebar folder drop area"))
     }
   }

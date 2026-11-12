@@ -239,3 +239,42 @@ enum TwinFolderMenu {
     return items
   }
 }
+
+/// A divider row's menu (Rows/FolderRowViews.swift's `DividerMenuContent`).
+@MainActor
+enum TwinDividerMenu {
+  static func items(for divider: PageDivider, folder: PageFolder, app: AppState) -> [DewMenuItem] {
+    // Its folder now: a row kept after the divider was dragged into another folder may still name the one it left.
+    let own = divider.folder ?? folder
+    var items: [DewMenuItem] = [
+      .button("New Page Under Divider", systemImage: "plus") { app.actions.newPage(in: own, divider: divider) },
+      .button("Paste Link Under Divider", systemImage: "doc.on.clipboard") { FolderLinkActions.paste(into: own, divider: divider, app: app) },
+    ]
+    if let workspace = folder.workspace {
+      let others = FolderLayout.shownFolders(of: workspace).filter { $0 !== own }
+      if !others.isEmpty {
+        items.append(.menu("Move to Folder", systemImage: "folder", others.map { target in
+          .menu(target.displayName, [
+            .button("As Pages") { app.actions.moveDivider(divider, into: target, asDivider: false) },
+            .button("As a Divider") { app.actions.moveDivider(divider, into: target) },
+          ])
+        }))
+      }
+      items.append(.button("Turn into Folder", systemImage: "folder.badge.plus") { app.actions.makeFolder(of: divider) })
+    }
+    items += [
+      .divider,
+      .button("Rename", systemImage: "character.cursor.ibeam") { app.sidebar.renamingFolderItemID = divider.id },
+      .button("Change Icon…", systemImage: "face.smiling") { app.sidebar.iconPickerItemID = divider.id },
+      .button(divider.isCollapsed ? "Open Divider" : "Close Divider", systemImage: divider.isCollapsed ? "chevron.down" : "chevron.right") {
+        app.actions.toggleCollapse(divider)
+      },
+      .button("Copy All Links", systemImage: "link") {
+        FolderLinkActions.copy(app.actions.links(in: own, divider: divider), from: divider.name.isEmpty ? "this divider" : divider.name, app: app)
+      },
+      .divider,
+      .button("Remove Divider", systemImage: "minus.circle") { app.actions.removeDivider(divider) },
+    ]
+    return items
+  }
+}
