@@ -7,8 +7,8 @@ import DewCore
 /// mini-window belongs to that window's host; otherwise to its pane.
 ///
 /// Built so far: the page, the card's faint fill under it and its outline over it, the typing ring (PaneCard's
-/// `PeekCardEdges`, the same Core Animation view), the toolbar band (`ToolbarBandFillView`, shared). Not yet: the new
-/// page, the error and popped-out cards, and what's drawn over the page (`TwinStub`).
+/// `PeekCardEdges`, the same Core Animation view), the toolbar band (`ToolbarBandFillView`, shared), a new page's backdrop
+/// (`TwinNewPage`). Not yet: the incognito new page, the error and popped-out cards, and what's drawn over the page (`TwinStub`).
 @MainActor
 final class TwinPageCard: NSView {
   enum Pane { case main, side }
@@ -16,6 +16,8 @@ final class TwinPageCard: NSView {
   private let app: AppState
   private let pane: Pane
   private let container = BrowserContainerView()
+  /// A new page's backdrop, up under the band (made when first needed).
+  private var newPage: TwinNewPage?
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
@@ -74,6 +76,7 @@ final class TwinPageCard: NSView {
     // Its insides move with it, on the same curve: SwiftUI animates every frame inside the card together.
     let inside = CGRect(origin: .zero, size: CGSize(width: max(0, clip.width), height: max(0, clip.height)))
     TwinLayerMotion.set(container, frame: inside, animation: motion)
+    newPage?.place(inside, cornerRadius: contentRadius, animation: motion)
     fill.place(inside, animation: motion)
     outline.place(inside, animation: motion)
     TwinLayerMotion.set(self.band, frame: CGRect(x: 0, y: 0, width: inside.width, height: bandHeight), animation: motion)
@@ -121,11 +124,27 @@ final class TwinPageCard: NSView {
   private func readPage() {
     guard let tab else { return }
     _ = tab.isNewPage
+    _ = app.palette.incognito
     _ = tab.liveState.miniWindowID
     _ = tab.liveState.inFullscreenWindow
     _ = tab.liveState.loadState.error
     _ = tab.liveState.pendingDeletion
     _ = tab.liveState.browserGeneration
+  }
+
+  /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
+  private func showNewPage(_ shown: Bool) {
+    let wanted = shown && !app.palette.incognito
+    if shown, app.palette.incognito { TwinStub.notBuilt("incognito new page") }
+    if wanted, newPage == nil {
+      let view = TwinNewPage(app: app)
+      addSubview(view, positioned: .below, relativeTo: band)
+      newPage = view
+      view.place(CGRect(origin: .zero, size: bounds.size), cornerRadius: contentRadius, animation: nil)
+    } else if !wanted, let view = newPage {
+      view.removeFromSuperview()
+      newPage = nil
+    }
   }
 
   /// BrowserHostView's `updateBrowser`.
@@ -134,10 +153,11 @@ final class TwinPageCard: NSView {
     let generation = updateGeneration
     container.layer?.cornerRadius = contentRadius
     guard let tab, !tab.isNewPage else {
-      if tab?.isNewPage == true { TwinStub.notBuilt("new page") }
       container.show(nil, frame: contentInClip)
+      showNewPage(true)
       return
     }
+    showNewPage(false)
     if tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow { TwinStub.notBuilt("popped-out page card") }
     if tab.liveState.loadState.error != nil { TwinStub.notBuilt("error page") }
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
