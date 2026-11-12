@@ -7,14 +7,15 @@ import DewCore
 /// (with a hole for a shown sidebar when a page asks a question), a click there answers no / closes / asks to close a
 /// pop-up (`backdropTapped`), then the modal's card.
 ///
-/// Built so far: Peek. Not built yet: the prompts' and pop-ups' cards (a placeholder says so), Peek's find bar (`TwinStub`).
+/// Built so far: Peek, and the page questions on today's card (`TwinPrompts`). Not built yet: the pop-ups' cards (a
+/// placeholder says so), Peek's find bar (`TwinStub`).
 @MainActor
 final class TwinShellModalLayer: NSView {
   private let app: AppState
   private let backdrop = Backdrop()
   private var blurs: [TwinPeekBlur] = []
   private var peek: TwinPeek?
-  private var stub: TwinModalStub?
+  private var stub: NSView?
   private var shownModalID: String?
   private var observation: TwinObservation?
   private var geometry: ShellGeometry?
@@ -115,17 +116,22 @@ final class TwinShellModalLayer: NSView {
       backdrop.showTone(effectiveAppearance, hole: hole)
       if shownModalID != modalID || stub == nil {
         stub?.removeFromSuperview()
-        let title: String = if case .popup = modal { "Pop-up" } else { "Question" }
-        let view = TwinModalStub(app: app, title: title) { [weak self] in
-          guard let self, let modal = self.app.modals.current else { return }
-          Self.backdropTapped(modal, in: self.app.modals, app: self.app)
+        let view: NSView
+        if case .popup = modal {
+          TwinStub.notBuilt("shell modal pop-up")
+          view = TwinModalStub(app: app, title: "Pop-up") { [weak self] in
+            guard let self, let modal = self.app.modals.current else { return }
+            Self.backdropTapped(modal, in: self.app.modals, app: self.app)
+          }
+        } else {
+          view = TwinPrompts.view(for: modal, presenter: app.modals, app: app)
         }
-        TwinStub.notBuilt("shell modal \(title.lowercased())")
         addSubview(view)
         stub = view
       }
       let size = stub?.fittingSize ?? .zero
-      stub?.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2 + (modal.isPopup ? Metrics.topBarHeight / 2 : 0),
+      stub?.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(),
+                           y: ((bounds.height - size.height) / 2 + (modal.isPopup ? Metrics.topBarHeight / 2 : 0)).rounded(),
                            width: size.width, height: size.height)
     }
     shownModalID = modalID

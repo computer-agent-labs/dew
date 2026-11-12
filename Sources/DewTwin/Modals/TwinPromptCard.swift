@@ -1,0 +1,420 @@
+import AppKit
+import DewCore
+
+/// A modal card (Content/Components/ContentModalCard.swift's `ContentModalCard`, `ContentModalPageContent` and
+/// `ContentModalActionButton`, in AppKit): 300 pt wide, 20 pt in; the icon (30 pt semibold in the accent, 10 above, 12
+/// below), the title (title bold, centred, wrapping), the text (body in secondary, 18 above and below, 220 pt wide),
+/// any content, then the buttons full width 8 apart (Return and Esc on the main and cancel ones' key caps); on the panel
+/// glass (r18, rim 1 pt in) with the panel outline. Return and Esc, and any button's own keys, press its button.
+///
+/// Not built yet: markdown in the text, buttons side by side, the key caps on the buttons, key caps under the title,
+/// image icons (`TwinStub`).
+@MainActor
+final class TwinPromptCard: NSView {
+  struct Button {
+    var title: String
+    var role: ActionButtonRole
+    var keys: [String] = []
+    var testID: String?
+    var action: () -> Void
+
+    /// `ContentModalButton.triggerShortcuts`.
+    var triggerKeys: [String] {
+      guard keys.isEmpty else { return keys }
+      switch role {
+      case .mainAction: return ["return"]
+      case .cancelAction: return ["esc"]
+      default: return []
+      }
+    }
+  }
+
+  private let app: AppState
+  private let glass: TwinPanelGlass
+  private let outline = CAShapeLayer()
+  private let icon = CALayer()
+  private let title = NSTextField(wrappingLabelWithString: "")
+  private let text = NSTextField(wrappingLabelWithString: "")
+  private var buttons: [ActionButton] = []
+  private var specs: [Button] = []
+  private let content: NSView?
+  private let contentSpacing: CGFloat?
+  private var monitor: Any?
+  private let iconName: String?
+  private let iconFlipped: Bool
+  static let width = Metrics.modalWidthSkinny
+
+  init(app: AppState, title: String?, icon: String?, iconFlipped: Bool = false, text: String?, buttons: [Button], content: NSView? = nil,
+       contentSpacing: CGFloat? = nil, identifier: String) {
+    self.app = app
+    glass = TwinPanelGlass(app: app)
+    self.content = content
+    self.contentSpacing = contentSpacing
+    iconName = icon
+    self.iconFlipped = iconFlipped
+    specs = buttons
+    super.init(frame: .zero)
+    wantsLayer = true
+    glass.cornerRadius = 18
+    glass.rimInset = 1
+    addSubview(glass)
+    layer?.addSublayer(self.icon)
+    self.title.stringValue = title ?? ""
+    self.title.font = .boldSystemFont(ofSize: 22)
+    self.title.alignment = .center
+    self.title.isHidden = (title ?? "").isEmpty
+    self.text.stringValue = text ?? ""
+    if let text, text.contains("**") || text.contains("](") { TwinStub.notBuilt("markdown in prompt text") }
+    self.text.font = .systemFont(ofSize: 13)
+    self.text.textColor = .secondaryLabelColor
+    self.text.alignment = .center
+    self.text.isHidden = (text ?? "").isEmpty
+    for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
+    if let content { addSubview(content) }
+    self.buttons = buttons.map { spec in
+      let button = ActionButton(app: app, spec: spec)
+      addSubview(button)
+      return button
+    }
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    layer?.addSublayer(outline)
+    setAccessibilityIdentifier(identifier)
+    setAccessibilityRole(.group)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Return / Esc / a button's own keys press it (`modalKeyHandling`), while the card is in a window.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard window != nil else { return }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window else { return event }
+      for spec in self.specs where !spec.triggerKeys.isEmpty {
+        if event.matches(keyCapTokens: spec.triggerKeys) {
+          spec.action()
+          return nil
+        }
+      }
+      return event
+    }
+  }
+
+  private var inner: CGFloat { Self.width - 40 }
+
+  private func measure() -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
+    title.preferredMaxLayoutWidth = 220
+    text.preferredMaxLayoutWidth = 220
+    let iconSize = iconName.flatMap { TwinSymbols.image($0, pointSize: 30, weight: .semibold, color: .labelColor, appearance: effectiveAppearance, scale: 2)?.size }
+    return (iconSize, title.isHidden ? 0 : ceil(title.intrinsicContentSize.height), text.isHidden ? 0 : ceil(text.intrinsicContentSize.height),
+            content?.fittingSize.height ?? 0, buttons.isEmpty ? 0 : CGFloat(buttons.count) * ActionButton.height + CGFloat(buttons.count - 1) * 8)
+  }
+
+  override var fittingSize: NSSize {
+    let m = measure()
+    var h: CGFloat = 20
+    h += (m.iconSize != nil ? 10 + 30 : 0) + 12
+    h += m.title
+    if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
+    if content != nil { h += (contentSpacing ?? 20) + m.content }
+    if m.buttons > 0 { h += 20 + m.buttons }
+    return NSSize(width: Self.width, height: h + 20)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    glass.frame = bounds
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    let m = measure()
+    var y: CGFloat = 20
+    if let iconName, let image = TwinSymbols.image(iconName, pointSize: 30, weight: .semibold, color: app.palette.accent, appearance: appearance, scale: scale) {
+      icon.contents = image.image
+      icon.contentsScale = image.scale
+      let box = CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
+      let s = image.size
+      let k = min(30 / s.width, 30 / s.height, 1)
+      icon.setAffineTransform(.identity)
+      icon.frame = CGRect(x: box.midX - s.width * k / 2, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
+      if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
+      y += 10 + 30
+    }
+    y += 12
+    let textX = (bounds.width - 220) / 2 - 2
+    if !title.isHidden {
+      title.frame = CGRect(x: textX, y: y, width: 224, height: m.title)
+      y += m.title
+    }
+    if !text.isHidden {
+      y += 18
+      text.frame = CGRect(x: textX, y: y, width: 224, height: m.text)
+      y += m.text + (contentSpacing == nil ? 18 : 0)
+    }
+    if let content {
+      y += contentSpacing ?? 20
+      content.frame = CGRect(x: 20, y: y, width: inner, height: m.content)
+      y += m.content
+    }
+    if !buttons.isEmpty {
+      y += 20
+      for (index, button) in buttons.enumerated() {
+        button.frame = CGRect(x: 20, y: y, width: inner, height: ActionButton.height)
+        y += ActionButton.height + 8
+        if buttons.count > 2 && index == buttons.count - 2 && specs[index].role != .cancelAction { y += 7 }
+      }
+    }
+  }
+
+  /// `ActionButtonStyle` on `StandardButtonStyle`: 13 pt semibold, 15 × 12 pt in, r8, its role's colours, lighter
+  /// hovered, 98 % pressed (springs as today's).
+  final class ActionButton: NSView {
+    static let height: CGFloat = 16 + 24
+    private let app: AppState
+    private let spec: Button
+    private let label = NSTextField(labelWithString: "")
+    private var hovering = false
+    private var pressed = false
+    private var tracking: NSTrackingArea?
+
+    init(app: AppState, spec: Button) {
+      self.app = app
+      self.spec = spec
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 8
+      layer?.cornerCurve = .continuous
+      label.font = .systemFont(ofSize: 13, weight: .semibold)
+      label.lineBreakMode = .byTruncatingTail
+      addSubview(label)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(spec.title)
+      let id = spec.testID ?? "promptModal.button.\(spec.title)"
+      setAccessibilityIdentifier(id)
+      E2EViewFramesTwin.tag(self, id)
+      if !spec.triggerKeys.isEmpty { TwinStub.notBuilt("key caps on prompt buttons") }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func colors() -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
+      let background = app.palette.background, accent = app.palette.accent
+      let fill: NSColor
+      switch spec.role {
+      case .mainAction: fill = accent
+      case .secondaryAction: fill = accent.saturate(by: 5).lighten(by: 7)
+      case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
+      case .touchIdAction: fill = .labelColor
+      case .slackAction: fill = Swatch.slack
+      case .mildDanger: fill = .mildDanger
+      }
+      let hovered: NSColor
+      switch spec.role {
+      case .mainAction, .secondaryAction: hovered = fill.highlighted(.low)
+      case .cancelAction: hovered = background.highlighted(.mild)
+      case .touchIdAction: hovered = NSColor.labelColor.opacity(0.8)
+      case .slackAction: hovered = Swatch.slack.opacity(0.8)
+      case .mildDanger, .surpriseDanger: hovered = NSColor.mildDanger.opacity(0.8)
+      }
+      let ink: NSColor
+      switch spec.role {
+      case .mainAction, .secondaryAction, .mildDanger: ink = background
+      case .cancelAction, .surpriseDanger: ink = NSColor.secondaryLabelColor.opacity(0.7)
+      case .touchIdAction: ink = .staticBackground
+      case .slackAction: ink = .white
+      }
+      return (fill, hovered, ink, spec.role == .surpriseDanger ? background : ink)
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let c = colors()
+      // `currentColor(pressed:hovered:)`.
+      let fill = pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
+      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(.interactiveSpring()))
+      label.textColor = hovering ? c.hoveredInk : c.ink
+      label.stringValue = spec.title
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - 26), height: s.height)
+    }
+
+    private func setPressed(_ on: Bool) {
+      pressed = on
+      let scale: CGFloat = on ? 0.98 : 1
+      let transform = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer!, size: bounds.size)
+      TwinLayerMotion.replace(layer!, "transform", to: NSValue(caTransform3D: transform),
+                              animation: AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
+      needsLayout = true
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) { setPressed(true) }
+    override func mouseUp(with event: NSEvent) {
+      setPressed(false)
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
+    }
+  }
+}
+
+/// The page questions on `TwinPromptCard` (Content/Modals/PromptModalViews.swift's `PromptModalView`, and
+/// PageDialogModalViews.swift's): a confirmation, a page's alert / confirm / prompt, a permission and a camera,
+/// microphone or screen request. The rest (sign-in, external apps, certificates, devices, files, What's new, agents'
+/// questions) are not built yet: a placeholder card says so and closes.
+@MainActor
+enum TwinPrompts {
+  static func view(for modal: ModalPresenter.Modal, presenter: ModalPresenter, app: AppState) -> NSView {
+    let dismiss: () -> Void = { [weak presenter] in presenter?.remove(id: modal.id) }
+    switch modal {
+    case .confirmation(let request):
+      if !request.items.isEmpty { TwinStub.notBuilt("confirmation items") }
+      let buttons = request.buttons.map { button in
+        TwinPromptCard.Button(title: button.title, role: role(for: button.style), keys: button.keyboardShortcut ?? [], action: button.action)
+      }
+      return TwinPromptCard(app: app, title: request.title, icon: request.icon, iconFlipped: request.flipsIcon,
+                            text: request.message.isEmpty ? nil : request.message, buttons: buttons, identifier: "modal.confirmation")
+    case .jsDialog(let request, let tabTitle):
+      var field: NSTextField?
+      if request.kind == .prompt {
+        let f = NSTextField(string: request.defaultPrompt)
+        f.font = .systemFont(ofSize: 13)
+        field = f
+        TwinStub.notBuilt("prompt() field's spacious look")
+        DispatchQueue.main.async { f.window?.makeFirstResponder(f) }
+      }
+      let respond = { (accept: Bool) in
+        request.respond(accept: accept, text: request.kind == .prompt ? field?.stringValue : nil)
+        dismiss()
+      }
+      var buttons = [TwinPromptCard.Button(title: "Got it!", role: .mainAction) { respond(true) }]
+      if request.kind != .alert { buttons.append(TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }) }
+      return TwinPromptCard(app: app, title: PromptCopy.alertTitle(tabTitle: tabTitle, origin: request.origin), icon: PromptCopy.fallbackAlertIcon,
+                            text: request.message, buttons: buttons, content: field, identifier: "modal.jsDialog")
+    case .permission(let request, _):
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: true, note: nil)
+      let buttons = [
+        TwinPromptCard.Button(title: "Allow", role: .mainAction) { request.respond(.allow, remember: rows.remember); dismiss() },
+        TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { request.respond(.deny, remember: rows.remember); dismiss() },
+      ]
+      return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.permissionIcon(for: request.kinds),
+                            text: PromptCopy.permissionText(for: request.kinds), buttons: buttons, content: rows, contentSpacing: 12,
+                            identifier: "modal.permission")
+    case .mediaCapture(let request, _, let isPrivate):
+      let screen = PromptCopy.isScreenShare(request.kinds)
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: screen, note: nil)
+      let respond = { (allow: Bool) in
+        request.respond(allowed: allow ? request.kinds : [], remember: screen && rows.remember)
+        dismiss()
+      }
+      TwinStub.notBuilt("media capture's macOS note")
+      let buttons = screen
+        ? [TwinPromptCard.Button(title: "Allow", role: .mainAction) { respond(true) },
+           TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { respond(false) }]
+        : [TwinPromptCard.Button(title: isPrivate ? "Allow" : "Always allow", role: .mainAction) { respond(true) },
+           TwinPromptCard.Button(title: "Not now", role: .cancelAction) { respond(false) }]
+      return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.mediaCaptureIcon(for: request.kinds),
+                            text: "This website would like to:", buttons: buttons, content: rows, contentSpacing: 12,
+                            identifier: "modal.mediaCapture")
+    default:
+      TwinStub.notBuilt("page question \(String(describing: modal).prefix(40))")
+      return TwinModalStub(app: app, title: "Question", dismiss: dismiss)
+    }
+  }
+
+  static func role(for style: ConfirmationRequest.Button.Style) -> ActionButtonRole {
+    switch style {
+    case .main: return .mainAction
+    case .secondary: return .secondaryAction
+    case .cancel: return .cancelAction
+    case .danger: return .mildDanger
+    }
+  }
+}
+
+/// `PermissionRowsView`: each kind's symbol in a 20 pt column, its label (body, secondary) and detail (callout, tertiary),
+/// 8 pt apart; "Remember for this site" under them.
+@MainActor
+final class TwinPermissionRows: NSView {
+  private var labels: [NSTextField] = []
+  private var icons: [CALayer] = []
+  private let rows: [PromptCopy.Row]
+  private let check: NSButton?
+  var remember: Bool { check?.state == .on }
+
+  init(rows: [PromptCopy.Row], remember: Bool, note: String?) {
+    self.rows = rows
+    check = remember ? NSButton(checkboxWithTitle: "Remember for this site", target: nil, action: nil) : nil
+    super.init(frame: .zero)
+    wantsLayer = true
+    for row in rows {
+      let label = NSTextField(wrappingLabelWithString: row.label + (row.detail.map { "\n" + $0 } ?? ""))
+      label.font = .systemFont(ofSize: 13)
+      label.textColor = .secondaryLabelColor
+      label.isSelectable = false
+      addSubview(label)
+      labels.append(label)
+      let icon = CALayer()
+      layer?.addSublayer(icon)
+      icons.append(icon)
+    }
+    if rows.contains(where: { $0.detail != nil }) { TwinStub.notBuilt("permission row details' callout style") }
+    if let check { check.font = .systemFont(ofSize: 13); addSubview(check) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    var h: CGFloat = 0
+    for label in labels {
+      label.preferredMaxLayoutWidth = TwinPromptCard.width - 40 - 28
+      h += max(18, ceil(label.intrinsicContentSize.height)) + 8
+    }
+    if let check { h += 4 + check.intrinsicContentSize.height } else if h > 0 { h -= 8 }
+    return NSSize(width: TwinPromptCard.width - 40, height: h)
+  }
+
+  override func layout() {
+    super.layout()
+    var y: CGFloat = 0
+    for (index, label) in labels.enumerated() {
+      label.preferredMaxLayoutWidth = bounds.width - 28
+      let h = max(18, ceil(label.intrinsicContentSize.height))
+      label.frame = CGRect(x: 28 - 2, y: y, width: bounds.width - 28 + 4, height: h)
+      if let image = TwinSymbols.image(rows[index].icon, pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        icons[index].contents = image.image
+        icons[index].contentsScale = image.scale
+        icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: y + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      }
+      y += h + 8
+    }
+    if let check {
+      if !labels.isEmpty { y += 4 - 8 + 8 }
+      check.frame = CGRect(x: 0, y: y, width: bounds.width, height: check.intrinsicContentSize.height)
+    }
+  }
+}
