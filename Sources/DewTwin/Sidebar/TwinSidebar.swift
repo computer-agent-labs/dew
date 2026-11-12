@@ -175,13 +175,20 @@ final class TwinSidebar: NSView {
     let placement = shown ? current : (shownPlacement ?? current)
     // `.transaction(value: placement)`: a placement swapped while off screen doesn't animate.
     let placementChanged = placement != (shownPlacement ?? placement)
+    // The slide in from past the edge keeps its curve; only what the new placement changes (its frame, its panel) is put
+    // there at once, off screen, first: the twin dropped the whole motion and the sidebar popped in where today's slides.
+    let slide = motion
     let motion = placementChanged && !wasShown ? nil : motion
     let panel: CGRect? = placement == .floating ? geometry.floatingSidebarPanel : nil
     let column = placement == .floating ? geometry.floatingSidebarColumn : geometry.dockedSidebarColumn
     let frame = panel ?? column
     placeHeader(geometry, panel: panel, motion: motion)
-    let x = shown ? frame.minX : -(frame.maxX + Self.shadowReach)
-    TwinLayerMotion.set(self, frame: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), animation: motion)
+    let hiddenX = -(frame.maxX + Self.shadowReach)
+    let x = shown ? frame.minX : hiddenX
+    if placementChanged && !wasShown {
+      TwinLayerMotion.set(self, frame: CGRect(x: hiddenX, y: frame.minY, width: frame.width, height: frame.height), animation: nil)
+    }
+    TwinLayerMotion.set(self, frame: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), animation: slide)
     columnRect = CGRect(x: column.minX - frame.minX, y: column.minY - frame.minY, width: column.width, height: column.height)
     let radius = geometry.sidebarPanelCornerRadius
     panelBackground.isHidden = panel == nil
