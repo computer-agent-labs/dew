@@ -15,6 +15,8 @@ import DewCore
 /// (`TwinStub`).
 @MainActor
 final class TwinDividerRow: NSView {
+  /// The pointing hand (`TwinPointer`).
+  private var pointer: TwinPointer?
   private let app: AppState
   private(set) var divider: PageDivider
   private(set) var folder: PageFolder
@@ -46,6 +48,7 @@ final class TwinDividerRow: NSView {
     self.folder = folder
     self.card = card
     super.init(frame: .zero)
+    pointer = TwinPointer(on: self)
     wantsLayer = true
     addSubview(slice)
     for l in [fill, dropOutline, dashes] {
@@ -329,10 +332,7 @@ final class TwinDividerRow: NSView {
     app.actions.toggleCollapse(divider)
   }
 
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
-  }
+
 
   override func menu(for event: NSEvent) -> NSMenu? {
     return TwinMenus.menu(TwinDividerMenu.items(for: divider, folder: folder, app: app))

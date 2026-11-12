@@ -12,6 +12,8 @@ import DewCore
 /// drag source, the done preview, the rename nudge (`TwinStub`).
 @MainActor
 final class TwinTabRow: NSView {
+  /// The pointing hand (`TwinPointer`).
+  private var pointer: TwinPointer?
   private let app: AppState
   private(set) var tab: BrowserTab
   private var section: TabListSection
@@ -35,6 +37,7 @@ final class TwinTabRow: NSView {
     self.isSubTab = isSubTab
     favicon = TwinFavicon(app: app)
     super.init(frame: .zero)
+    pointer = TwinPointer(on: self, wants: { [unowned self] in !self.tab.isActiveInTabList(appletOpen: self.appletOpen) })
     wantsLayer = true
     layerUsesCoreImageFilters = true
     fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -232,10 +235,6 @@ final class TwinTabRow: NSView {
     app.clickTabRow(tab, appletOpen: appletOpen)
   }
 
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    if !tab.isActiveInTabList(appletOpen: appletOpen) { addCursorRect(bounds, cursor: .pointingHand) }
-  }
 }
 
 extension TwinTabRow: NSTextFieldDelegate {

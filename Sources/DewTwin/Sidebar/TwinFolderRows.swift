@@ -17,6 +17,8 @@ import DewCore
 /// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
 @MainActor
 final class TwinFolderRow: NSView {
+  /// The pointing hand (`TwinPointer`).
+  private var pointer: TwinPointer?
   private let app: AppState
   private(set) var folder: PageFolder
   private let fill = CAShapeLayer()
@@ -50,6 +52,7 @@ final class TwinFolderRow: NSView {
     self.app = app
     self.folder = folder
     super.init(frame: .zero)
+    pointer = TwinPointer(on: self)
     wantsLayer = true
     fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     caret.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -276,10 +279,7 @@ final class TwinFolderRow: NSView {
     app.actions.toggleCollapse(folder)
   }
 
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
-  }
+
 
   /// FolderRowView's rename: the name's field (13 pt semibold, the accent's caret), then Save, or Cancel while it's the
   /// name it had; Return or a click away renames, Esc cancels.
@@ -646,6 +646,8 @@ extension TwinFolderRow: NSTextFieldDelegate {
 /// until hovered; hovered, on primary 8 % (r6), easing over 0.1 s.
 @MainActor
 final class TwinTabActionButton: NSView {
+  /// The pointing hand (`TwinPointer`).
+  private var pointer: TwinPointer?
   var action: (() -> Void)?
   var onHover: ((Bool) -> Void)?
   var isEnabled = true
@@ -675,6 +677,7 @@ final class TwinTabActionButton: NSView {
     self.rotation = rotation
     self.managesTransform = managesTransform
     super.init(frame: .zero)
+    pointer = TwinPointer(on: self)
     wantsLayer = true
     layer?.cornerRadius = Metrics.tabActionCornerRadius
     layer?.cornerCurve = .continuous
@@ -749,10 +752,7 @@ final class TwinTabActionButton: NSView {
     if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
-  }
+
 }
 
 /// Save / Cancel beside a rename field (Rows/SidebarRowSupport.swift's `SaveFromTextFieldButton` on `.tabRename`): the
