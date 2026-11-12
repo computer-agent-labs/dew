@@ -7,6 +7,9 @@ import DewCore
 /// them pixel-identical.
 ///
 /// Not built yet: focus mode's accent-tinted glass, the Custom theme's gradient and grain (`TwinStub`).
+///
+/// `DEW_TWIN_BARE=1` in the environment: no glass, the frame's colour solid (scored bare and with
+/// glass; the gap between the two is AppKit glass's cost). A measuring switch only.
 @MainActor
 final class TwinFrameBackground: NSView {
   private let app: AppState
@@ -31,6 +34,7 @@ final class TwinFrameBackground: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   private var cornerRadius: CGFloat = 16
+  private static let bare = ProcessInfo.processInfo.environment["DEW_TWIN_BARE"] == "1"
 
   func update(windowCornerRadius: CGFloat) {
     cornerRadius = windowCornerRadius
@@ -52,7 +56,7 @@ final class TwinFrameBackground: NSView {
     let palette = app.palette
     if palette.frameGradient != nil || palette.frameGrain > 0 { TwinStub.notBuilt("Custom theme frame gradient and grain") }
     let dark = ColorMath.isDark(effectiveAppearance)
-    if palette.glassFrame, #available(macOS 26, *) {
+    if palette.glassFrame, !Self.bare, #available(macOS 26, *) {
       let glassView: NSGlassEffectView
       if let existing = glass as? NSGlassEffectView {
         glassView = existing
