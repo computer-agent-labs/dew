@@ -6,7 +6,7 @@ import DewCore
 /// the accent for the chosen one on the accent at 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt
 /// in; 15 pt around, on the panel glass (r18) with the panel outline.
 ///
-/// Built so far: the sheet, the tabs, General, Advanced and Pages & Links. Not built yet: the other tabs' pages, General's look pictures and app
+/// Built so far: the sheet, the tabs, General, Advanced, Pages & Links and AI. Not built yet: the other tabs' pages, General's look pictures and app
 /// icons (`TwinStub`).
 @MainActor
 final class TwinPreferences: NSView {
@@ -81,6 +81,10 @@ final class TwinPreferences: NSView {
     case .general: view = TwinGeneralPreferences.page(env: env, app: app)
     case .advanced: view = TwinGeneralPreferences.advanced(env: env, app: app)
     case .pagesAndLinks: view = TwinGeneralPreferences.pagesAndLinks(env: env, app: app) { [weak self] in self?.select($0) }
+    case .dewAgent:
+      // A build without AI has no AI tab: Advanced, where its agents' settings are.
+      view = AppExtras.settings?.aiPage(env: env, app: app) { [weak self] in self?.select($0) }
+        ?? TwinGeneralPreferences.advanced(env: env, app: app)
     default:
       TwinStub.notBuilt("Settings › \(selected.name)")
       view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "\(self.selected.name) isn't in this build yet.")])] }
@@ -392,6 +396,7 @@ enum TwinGeneralPreferences {
       ]
     }
   }
+
 
   /// The setup's order (Magic first), then Custom.
   enum ThemeLooks {

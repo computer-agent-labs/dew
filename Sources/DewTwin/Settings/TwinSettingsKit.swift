@@ -30,6 +30,8 @@ enum TwinSettings {
     var control: Control = .none
     /// A row made by hand (the theme's tiles), its height at a width.
     var custom: ((CGFloat) -> (view: NSView, height: CGFloat))?
+    /// A row that belongs to the one above it, 20 pt further in (`SettingsMetrics.nestedIndent`).
+    var indent: CGFloat = 0
   }
 
   struct Group {
@@ -304,7 +306,7 @@ final class TwinSettingsRowView: NSView {
 
   func height(width: CGFloat) -> CGFloat {
     if let make = row.custom { return make(width).height }
-    let textWidth = max(0, width - 28 - controlSize.width - 12)
+    let textWidth = max(0, width - 28 - row.indent - controlSize.width - 12)
     var h = ceil(title.intrinsicContentSize.height)
     if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height) }
     return max(40, h + 20)
@@ -347,12 +349,13 @@ final class TwinSettingsRowView: NSView {
     title.textColor = .labelColor
     subtitle.textColor = TwinSettings.secondaryText
     let ts = title.intrinsicContentSize
-    let textWidth = max(0, end - 14)
+    let lead = 14 + row.indent
+    let textWidth = max(0, end - lead)
     let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
     let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
     let top = (bounds.height - block) / 2
-    title.frame = CGRect(x: 14 - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
-    subtitle.frame = CGRect(x: 14 - 2, y: top + ts.height + 3, width: textWidth + 4, height: ss.height)
+    title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
+    subtitle.frame = CGRect(x: lead - 2, y: top + ts.height + 3, width: textWidth + 4, height: ss.height)
   }
 
   override func updateTrackingAreas() {
