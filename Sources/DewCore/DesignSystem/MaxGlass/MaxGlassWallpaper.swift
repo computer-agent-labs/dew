@@ -22,13 +22,26 @@ public enum MaxGlassWallpaper {
 
   /// The desktop picture for `screen`, blurred and coloured for light or dark glass; nil if it can't be read.
   static func picture(for screen: NSScreen, dark: Bool) -> CGImage? {
-    let url = NSWorkspace.shared.desktopImageURL(for: screen)
+    let source = MaxGlassDesktop.source(for: screen)
+    let url: URL? = if case let .file(file) = source { file } else { nil }
     let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-    let key = Key(screen: screen.displayID, url: url, modified: modified, size: screen.frame.size, dark: dark)
+    let key = Key(screen: screen.displayID, source: "\(source)", modified: modified, size: screen.frame.size, dark: dark)
     if let hit = cache[key] { return hit }
-    guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let raw = CGImageSourceCreateImageAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) else {
-      NSLog("MaxGlass: desktop picture unreadable for screen \(key.screen)")
+    NSLog("MaxGlass: desktop of screen \(key.screen): \(source)")
+    let raw: CGImage
+    switch source {
+    case let .file(file):
+      guard let image = CGImageSourceCreateWithURL(file as CFURL, nil)
+        .flatMap({ CGImageSourceCreateImageAtIndex($0, CGImageSourceGetPrimaryImageIndex($0), nil) }) else {
+        NSLog("MaxGlass: desktop picture unreadable for screen \(key.screen): \(file.path)")
+        return nil
+      }
+      raw = image
+    case let .colour(colour):
+      guard let image = flat(colour) else { return nil }
+      raw = image
+    case let .unreadable(why):
+      NSLog("MaxGlass: desktop of screen \(key.screen) can't be read (\(why)); live glass instead")
       return nil
     }
     let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
@@ -45,13 +58,23 @@ public enum MaxGlassWallpaper {
 
   private struct Key: Hashable {
     let screen: UInt32
-    let url: URL?
+    let source: String
     let modified: Date?
     let size: CGSize
     let dark: Bool
   }
 
   private static var cache: [Key: CGImage] = [:]
+  /// A one-pixel picture of a solid-colour desktop.
+  private static func flat(_ colour: CGColor) -> CGImage? {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    ctx.setFillColor(colour)
+    ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+    return ctx.makeImage()
+  }
+
   /// The colour cubes, per appearance (`MaxGlassColour`'s fit sampled 17 steps a channel).
   private static let cubes: [Bool: Data] = [false: MaxGlassColour.cube(size: 17, dark: false),
                                             true: MaxGlassColour.cube(size: 17, dark: true)]
