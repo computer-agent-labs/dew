@@ -24,6 +24,8 @@ final class TwinPageCard: NSView {
   private var findBar: TwinFindBar?
   /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
   private var slowPage: TwinSlowPageOverlay?
+  /// A stuck or crashed page's cover, over the slow page and under the find bar.
+  private var trouble: TwinPageTroubleOverlay?
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
@@ -186,6 +188,18 @@ final class TwinPageCard: NSView {
     slowPage?.topInset = max(0, bandHeight - frame.minY)
   }
 
+  /// PaneContent's trouble cover (one per page; it fades itself in and out).
+  private func showTrouble(_ tab: BrowserTab, frame: CGRect) {
+    if trouble?.tab !== tab {
+      trouble?.removeFromSuperview()
+      let view = TwinPageTroubleOverlay(app: app, tab: tab)
+      if let findBar { addSubview(view, positioned: .below, relativeTo: findBar) } else { addSubview(view, positioned: .below, relativeTo: band) }
+      trouble = view
+    }
+    trouble?.frame = frame
+    trouble?.topInset = max(0, bandHeight - frame.minY)
+  }
+
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
   private func showNewPage(_ shown: Bool) {
     let wanted = shown && !app.palette.incognito
@@ -215,6 +229,8 @@ final class TwinPageCard: NSView {
       findBar = nil
       slowPage?.removeFromSuperview()
       slowPage = nil
+      trouble?.removeFromSuperview()
+      trouble = nil
       return
     }
     showNewPage(false)
@@ -235,6 +251,7 @@ final class TwinPageCard: NSView {
     }
     if tab.liveState.loadState.error != nil { TwinStub.notBuilt("error page") }
     showSlowPage(tab, frame: contentInClip)
+    showTrouble(tab, frame: contentInClip)
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
       container.show(nil, frame: contentInClip)
       return

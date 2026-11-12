@@ -12,6 +12,8 @@ final class TwinPanelGlass: NSView {
   var rimInset: CGFloat = 0 { didSet { needsLayout = true } }
   /// The colour inside the glass instead of the theme's frame colour (the sign-in card's: the static background).
   var fillColor: NSColor? { didSet { needsLayout = true } }
+  /// Without the rim (`PageFrost`: the frame's glass over a stuck page, a plain rectangle).
+  var showsRim = true { didSet { needsLayout = true } }
   private let fill = NSView()
   private var glass: NSView?
   private let darkRim = CAShapeLayer()
@@ -70,8 +72,8 @@ final class TwinPanelGlass: NSView {
       let opacity = app.palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       fill.layer?.backgroundColor = (fillColor ?? app.palette.background).cgColor(in: appearance)
       fill.alphaValue = opacity
-      darkRim.isHidden = false
-      lightRim.isHidden = false
+      darkRim.isHidden = !showsRim
+      lightRim.isHidden = !showsRim
     } else {
       fill.frame = bounds
       fill.layer?.backgroundColor = (fillColor ?? app.palette.background).cgColor(in: appearance)

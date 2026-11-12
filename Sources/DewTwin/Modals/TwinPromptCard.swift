@@ -19,6 +19,8 @@ final class TwinPromptCard: NSView {
     var testID: String?
     /// ⏎ / ⎋ (or its own keys) press it (`ModalButton.shortcutEnabled`).
     var shortcutEnabled = true
+    /// A symbol 5 pt before the title (12 pt semibold: a page's Reload).
+    var symbol: String? = nil
     var action: () -> Void
 
     /// `ContentModalButton.triggerShortcuts`.
@@ -249,6 +251,7 @@ final class TwinPromptCard: NSView {
     private let app: AppState
     private let spec: Button
     private let label = NSTextField(labelWithString: "")
+    private let glyph = CALayer()
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
@@ -290,7 +293,18 @@ final class TwinPromptCard: NSView {
       label.textColor = hovering ? c.hoveredInk : c.ink
       label.stringValue = spec.title
       let s = label.intrinsicContentSize
-      label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - 26), height: s.height)
+      var glyphWidth: CGFloat = 0
+      if let symbol = spec.symbol, let g = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: hovering ? c.hoveredInk : c.ink,
+                                                             appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+        if glyph.superlayer == nil { layer?.addSublayer(glyph) }
+        glyph.contents = g.image
+        glyph.contentsScale = g.scale
+        glyphWidth = g.size.width + 5
+        let x = (bounds.width - glyphWidth - (s.width - 4)) / 2
+        glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      }
+      let labelX = glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
+      label.frame = CGRect(x: labelX, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - 26), height: s.height)
     }
 
     private func setPressed(_ on: Bool) {
