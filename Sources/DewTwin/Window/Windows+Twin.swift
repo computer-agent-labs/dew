@@ -14,8 +14,7 @@ extension MiniWindowController {
 
 extension HTMLFullscreenWindowController {
   static func makeRootView(tab: BrowserTab, state: HTMLFullscreenWindowState, app: AppState, window: NSWindow) -> NSView {
-    TwinStub.notBuilt("HTML full screen window")
-    return NSView()
+    TwinHTMLFullscreenRoot(app: app, tab: tab, state: state, window: window)
   }
 }
 
