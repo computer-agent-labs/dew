@@ -51,6 +51,17 @@ final class ToolbarBandFillView: NSView {
     if let layer { cutBackMask.place(on: layer) }
   }
 
+  /// The frames the fills and the divider take at `size`, for a caller that moves them on its own curve while the band
+  /// slides (the AppKit twin, whose slides run on the render server: `layout()` runs once, at the end size). Unused by
+  /// today's app, whose SwiftUI lays the band out on every frame.
+  func insideFrames(at size: CGSize) -> [(layer: CALayer, frame: CGRect)] {
+    (layer?.sublayers ?? []).map { sublayer in
+      sublayer === divider
+        ? (sublayer, CGRect(x: 0, y: size.height - dividerHeight, width: size.width, height: dividerHeight))
+        : (sublayer, CGRect(origin: .zero, size: size))
+    }
+  }
+
   /// The divider in `color` (nil: none), one pixel at `scale`.
   func showDivider(_ color: CGColor?, scale: CGFloat) {
     CATransaction.begin()

@@ -89,6 +89,10 @@ final class TwinPageCard: NSView {
     outline.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     container.cutBack(by: peekInset, cornerRadius: contentRadius)
     TwinLayerMotion.set(self.band, frame: CGRect(x: 0, y: 0, width: inside.width, height: bandHeight), animation: motion)
+    // Its fills and divider on the same curve (the divider rides the band's edge as it opens or closes).
+    for (layer, frame) in self.band.insideFrames(at: CGSize(width: inside.width, height: bandHeight)) {
+      TwinLayerMotion.set(layer, frame: frame, animation: motion)
+    }
     updateBand()
     updateEdges()
     updatePage(animated: motion != nil)
