@@ -13,8 +13,8 @@ import DewCore
 /// shadow too; a placement change while hidden doesn't animate.
 ///
 /// Built so far: the docked column and the floating panel, the workspace column's tiles, the applets, the workspace's
-/// title and actions row, the page list, the floating panel's header, the player card, the update card. Not yet: the
-/// crash note under the list, the workspace row option, the swipe between workspaces
+/// title and actions row, the page list, the floating panel's header, the player card, the update card and the crash
+/// note. Not yet: the workspace row option, the swipe between workspaces
 /// (`TwinStub`; their room is kept).
 @MainActor
 final class TwinSidebar: NSView {
@@ -43,8 +43,9 @@ final class TwinSidebar: NSView {
   /// The player card under the column, and one on its way out.
   private var nowPlaying: TwinNowPlayingCard?
   private var shownCardID: UUID?
-  /// "Update ready" under the list while a downloaded update waits for the restart.
-  private var updateCard: TwinUpdateReadyCard?
+  /// "Update ready" under the list while a downloaded update waits for the restart, or the note after a crash before it.
+  private var updateCard: NSView?
+  private var shownCard: String?
   /// The curve the next layout's moves run on (a card coming, going or growing), nil otherwise.
   private var layoutMotion: Animation?
   /// On screen (not hidden past the window's edge).
@@ -221,9 +222,11 @@ final class TwinSidebar: NSView {
   /// `TabColumnView`'s card: the note after a crash (not built yet), else a downloaded update's card until the restart. It
   /// pushes the list up and takes the bottom place, sliding up from the bottom edge and fading in (fastSnap).
   private func updateUpdateCard(animated: Bool = true) {
-    if app.crashNote != nil { TwinStub.notBuilt("crash note card") }
-    let version = app.crashNote == nil ? app.readyUpdateVersion : nil
-    guard version != updateCard?.version else { return }
+    let note = app.crashNote
+    let version = note == nil ? app.readyUpdateVersion : nil
+    let key = note.map { "note:\($0.kind):\($0.runLaunchedAt.timeIntervalSince1970)" } ?? version.map { "update:\($0)" }
+    guard key != shownCard else { return }
+    shownCard = key
     let motion = animated ? AnimationPolicy.app(.fastSnap) : nil
     if let old = updateCard {
       updateCard = nil
@@ -231,8 +234,7 @@ final class TwinSidebar: NSView {
       TwinLayerMotion.set(old.layer!, "opacity", to: 0, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.6)) { [weak old] in old?.removeFromSuperview() }
     }
-    if let version {
-      let card = TwinUpdateReadyCard(app: app, version: version)
+    if let card: NSView = note.map({ TwinCrashNoteCard(app: app, note: $0) }) ?? version.map({ TwinUpdateReadyCard(app: app, version: $0) }) {
       addSubview(card)
       updateCard = card
       let place = updateCardFrame(below: columnBottom)
@@ -257,7 +259,9 @@ final class TwinSidebar: NSView {
     let c = columnRect.width > 0 ? columnRect : bounds
     let left: CGFloat = c.minX + 8 + (app.workspaceRow.isOn ? 0 : Metrics.workspaceTilePitch + 8)
     let inset = app.workspaceRow.isOn || nowPlaying != nil ? 0 : Self.cardBottomInset
-    return CGRect(x: left, y: bottom - inset - TwinUpdateReadyCard.height, width: max(0, c.maxX - left - 8), height: TwinUpdateReadyCard.height)
+    let width = max(0, c.maxX - left - 8)
+    let height = (updateCard as? TwinCrashNoteCard)?.height(for: width) ?? TwinUpdateReadyCard.height
+    return CGRect(x: left, y: bottom - inset - height, width: width, height: height)
   }
 
   /// Under the list, the slot's room above it: 8 pt, level with the last workspace tile (2 pt over the column's

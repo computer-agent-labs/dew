@@ -210,32 +210,7 @@ final class TwinPromptCard: NSView {
     override var isFlipped: Bool { true }
 
     private func colors() -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
-      let background = app.palette.background, accent = app.palette.accent
-      let fill: NSColor
-      switch spec.role {
-      case .mainAction: fill = accent
-      case .secondaryAction: fill = accent.saturate(by: 5).lighten(by: 7)
-      case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
-      case .touchIdAction: fill = .labelColor
-      case .slackAction: fill = Swatch.slack
-      case .mildDanger: fill = .mildDanger
-      }
-      let hovered: NSColor
-      switch spec.role {
-      case .mainAction, .secondaryAction: hovered = fill.highlighted(.low)
-      case .cancelAction: hovered = background.highlighted(.mild)
-      case .touchIdAction: hovered = NSColor.labelColor.opacity(0.8)
-      case .slackAction: hovered = Swatch.slack.opacity(0.8)
-      case .mildDanger, .surpriseDanger: hovered = NSColor.mildDanger.opacity(0.8)
-      }
-      let ink: NSColor
-      switch spec.role {
-      case .mainAction, .secondaryAction, .mildDanger: ink = background
-      case .cancelAction, .surpriseDanger: ink = NSColor.secondaryLabelColor.opacity(0.7)
-      case .touchIdAction: ink = .staticBackground
-      case .slackAction: ink = .white
-      }
-      return (fill, hovered, ink, spec.role == .surpriseDanger ? background : ink)
+      TwinActionColors.colors(for: spec.role, background: app.palette.background, accent: app.palette.accent)
     }
 
     override func layout() {
@@ -416,5 +391,37 @@ final class TwinPermissionRows: NSView {
       if !labels.isEmpty { y += 4 - 8 + 8 }
       check.frame = CGRect(x: 0, y: y, width: bounds.width, height: check.intrinsicContentSize.height)
     }
+  }
+}
+
+/// `ActionButtonStyle.colors(for:background:accent:)` on NSColor: a role's fill, hovered fill, ink and hovered ink.
+@MainActor
+enum TwinActionColors {
+  static func colors(for role: ActionButtonRole, background: NSColor, accent: NSColor) -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
+    let fill: NSColor
+    switch role {
+    case .mainAction: fill = accent
+    case .secondaryAction: fill = accent.saturate(by: 5).lighten(by: 7)
+    case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
+    case .touchIdAction: fill = .labelColor
+    case .slackAction: fill = Swatch.slack
+    case .mildDanger: fill = .mildDanger
+    }
+    let hovered: NSColor
+    switch role {
+    case .mainAction, .secondaryAction: hovered = fill.highlighted(.low)
+    case .cancelAction: hovered = background.highlighted(.mild)
+    case .touchIdAction: hovered = NSColor.labelColor.opacity(0.8)
+    case .slackAction: hovered = Swatch.slack.opacity(0.8)
+    case .mildDanger, .surpriseDanger: hovered = NSColor.mildDanger.opacity(0.8)
+    }
+    let ink: NSColor
+    switch role {
+    case .mainAction, .secondaryAction, .mildDanger: ink = background
+    case .cancelAction, .surpriseDanger: ink = NSColor.secondaryLabelColor.opacity(0.7)
+    case .touchIdAction: ink = .staticBackground
+    case .slackAction: ink = .white
+    }
+    return (fill, hovered, ink, role == .surpriseDanger ? background : ink)
   }
 }
