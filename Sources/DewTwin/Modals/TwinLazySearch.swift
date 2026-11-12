@@ -6,7 +6,7 @@ import DewCore
 /// sectioned list as tall as its rows up to 430 pt, on the panel glass (r14, rim 1 pt in), clipped 1 pt in, with its
 /// faint outline. The same model (`LazySearchModel`) drives it: typing, ↑ ↓ ⇥ ⏎ ⎋, hover and click.
 ///
-/// Not built yet: the incognito banner, the filter chips, passage rows, the secondary action's pill and its hint, the mini-window's ×, the history slides (`TwinStub`).
+/// Not built yet: the incognito banner, the filter chips, passage rows, the mini-window's ×, the history slides (`TwinStub`).
 @MainActor
 final class TwinLazySearch: NSView {
   static let maxContentHeight: CGFloat = 430
@@ -453,9 +453,11 @@ final class TwinLazySearch: NSView {
     private let right = NSTextField(labelWithString: "")
     private let action = NSTextField(labelWithString: "")
     private let chevron = CALayer()
+    private let subtitleIcon = CALayer()
     private var caps: [CALayer] = []
     private var tracking: NSTrackingArea?
     private var surfaceKey = ""
+    private var pill: SecondaryPill?
 
     init(owner: TwinLazySearch) {
       self.owner = owner
@@ -465,7 +467,10 @@ final class TwinLazySearch: NSView {
       surface.cornerRadius = 6
       surface.cornerCurve = .continuous
       layer?.addSublayer(surface)
-      for l in [icon, chevron] { l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]; layer?.addSublayer(l) }
+      for l in [icon, chevron, subtitleIcon] {
+        l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(l)
+      }
       for label in [title, subtitle, right, action] {
         label.font = .systemFont(ofSize: 13)
         label.lineBreakMode = .byTruncatingTail
@@ -521,7 +526,6 @@ final class TwinLazySearch: NSView {
       caps = []
       let showsAction = option.style == .standard && !option.disabled && highlighted
       if showsAction {
-        if option.secondaryAction != nil { TwinStub.notBuilt("Lazy Search secondary action pill") }
         let ink = highlightColor.opacity(secondarySelected ? 0.3 : 1)
         if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
           chevron.isHidden = false
@@ -538,9 +542,27 @@ final class TwinLazySearch: NSView {
         end -= 4 + s.width
         action.frame = CGRect(x: end, y: (height - s.height) / 2, width: s.width, height: s.height)
         end -= 15
+        // The secondary action's pill before it ("Duplicate ⌘↩").
+        if let secondary = option.secondaryAction {
+          let pill = self.pill ?? {
+            let pill = SecondaryPill(model: model)
+            addSubview(pill)
+            self.pill = pill
+            return pill
+          }()
+          pill.isHidden = false
+          pill.show(secondary, selected: secondarySelected, tint: highlightColor, appearance: appearance, scale: scale)
+          let size = pill.fittingSize
+          end -= size.width
+          pill.frame = CGRect(x: end, y: (height - size.height) / 2, width: size.width, height: size.height)
+          end -= 5
+        } else {
+          pill?.isHidden = true
+        }
       } else {
         chevron.isHidden = true
         action.isHidden = true
+        pill?.isHidden = true
       }
       if let keycaps = option.keycaps {
         let size = CGFloat(option.style.keycapSize)
@@ -585,12 +607,26 @@ final class TwinLazySearch: NSView {
         subtitle.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .secondaryLabelColor
         let ss = subtitle.intrinsicContentSize
         let sx = title.frame.maxX - 2 + 5 - 2
-        subtitle.frame = CGRect(x: sx, y: (height - ss.height) / 2, width: max(0, min(ss.width, end - sx + 2)), height: ss.height)
-        if option.subtitleIcon != nil { TwinStub.notBuilt("Lazy Search subtitle icons") }
+        // Its icon 3 pt after it (`IconGlyph`, 12 pt in a 16 pt box, secondary): a workspace's, after its name.
+        var iconRoom: CGFloat = 0
+        subtitleIcon.isHidden = true
+        if let spec = option.subtitleIcon,
+           let drawn = TwinIconGlyph.draw(spec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16),
+                                          cache: cache, offline: model.isPrivate, appearance: appearance, scale: scale) {
+          iconRoom = 3 + 16
+          subtitleIcon.isHidden = false
+          subtitleIcon.contents = drawn.image
+          subtitleIcon.contentsScale = scale
+          let textWidth = max(0, min(ss.width - 4, end - sx - 2 - iconRoom))
+          subtitleIcon.frame = drawn.frame.offsetBy(dx: sx + 2 + textWidth + 3, dy: (height - 16) / 2)
+        }
+        subtitle.frame = CGRect(x: sx, y: (height - ss.height) / 2, width: max(0, min(ss.width, end - sx + 2 - iconRoom)), height: ss.height)
       } else {
         subtitle.isHidden = true
+        subtitleIcon.isHidden = true
       }
     }
+
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
@@ -606,6 +642,92 @@ final class TwinLazySearch: NSView {
     override func mouseUp(with event: NSEvent) {
       guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       owner?.clicked(index, option: option)
+    }
+  }
+
+  /// The highlighted row's secondary action (`LazySearchRow.secondaryPill`): its words (body medium) and ⌘↩ (body
+  /// semibold, 1 pt apart, 16 pt tall), 4 pt apart, 10 pt in and 6 above and below, on the highlight colour at 10 %
+  /// (50 % while it's the chosen action, its ink then primary, else secondary), r5. The pointer on it chooses it.
+  final class SecondaryPill: NSView {
+    private let model: LazySearchModel
+    private let label = NSTextField(labelWithString: "")
+    private let command = CALayer()
+    private let ret = CALayer()
+    private var tracking: NSTrackingArea?
+
+    init(model: LazySearchModel) {
+      self.model = model
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 5
+      layer?.cornerCurve = .continuous
+      label.font = .systemFont(ofSize: 13, weight: .medium)
+      addSubview(label)
+      for l in [command, ret] {
+        l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.addSublayer(l)
+      }
+      setAccessibilityElement(true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private var symbolsWidth: CGFloat = 0
+
+    override var fittingSize: NSSize {
+      let s = label.intrinsicContentSize
+      return NSSize(width: 10 + (s.width - 4) + 4 + symbolsWidth + 10, height: 16 + 12)
+    }
+
+    func show(_ secondary: LazySearchSecondaryAction, selected: Bool, tint: NSColor, appearance: NSAppearance, scale: CGFloat) {
+      let text = model.secondaryText(secondary)
+      label.stringValue = text
+      let ink: NSColor = selected ? .labelColor : .secondaryLabelColor
+      label.textColor = ink
+      layer?.backgroundColor = tint.opacity(selected ? 0.5 : 0.1).cgColor(in: appearance)
+      var width: CGFloat = 0
+      for (l, name) in [(command, "command"), (ret, "return")] {
+        guard let image = TwinSymbols.image(name, pointSize: 13, weight: .semibold, color: ink, appearance: appearance, scale: scale) else { continue }
+        l.contents = image.image
+        l.contentsScale = image.scale
+        l.bounds = CGRect(origin: .zero, size: image.size)
+        width += image.size.width + (width > 0 ? 1 : 0)
+      }
+      symbolsWidth = width
+      setAccessibilityLabel("\(text), Command Return")
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: 10 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      var x = label.frame.maxX - 2 + 4
+      for l in [command, ret] {
+        l.position = CGPoint(x: x + l.bounds.width / 2, y: bounds.height / 2)
+        x += l.bounds.width + 1
+      }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { model.manualUseSecondaryAction = true }
+    override func mouseExited(with event: NSEvent) { model.manualUseSecondaryAction = false }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { model.manualUseSecondaryAction = false }
+    }
+    override var isHidden: Bool {
+      didSet { if isHidden && !oldValue { model.manualUseSecondaryAction = false } }
     }
   }
 
