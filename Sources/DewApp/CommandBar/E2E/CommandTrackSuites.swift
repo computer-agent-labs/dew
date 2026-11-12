@@ -1385,6 +1385,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "import-extensions-adding")
           try await ctx.waitUntil("all tried", timeout: 20) { installer.handledCount == installer.total }
           ctx.expectEqual(installer.items.map(\.state), [.added, .added, .notOnStore, .needsApproval(more), .storePage], "states")
+          ctx.expectEqual(installer.shown.map(\.ext.name), ["Tab Notes", "Reading Ruler", "Page Marker", "Color Picker"],
+                          "the one not on the store has no row")
+          ctx.expectEqual(installer.total, 4, "nor is it counted")
           ctx.expectEqual(store.installed, [ids[0], ids[1]], "the two installed so far, the one asking for more not yet")
           ctx.expectEqual(storePages(ids[4]).count, 1, "the store unreachable: its page, as before")
           ctx.expect(storePages(ids[2]).isEmpty && storePages(ids[3]).isEmpty, "no page for the others")
@@ -1406,9 +1409,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("installed with the current version", timeout: 10) { installer.isFinished }
           ctx.expectEqual(installer.items[3].state, .added, "added")
           ctx.expectEqual(store.installedWith[ids[3]], "current:\(ids[3])", "with the store's current manifest")
-          ctx.expectEqual(installer.notAdded.map(\.ext.name), ["Old Helper", "Color Picker"], "what didn't come")
-          ctx.expectEqual(ImportSystem.notAddedText(installer.notAdded),
-                          "Not in the Chrome Web Store: Old Helper. Opened in the Chrome Web Store: Color Picker.", "the toast says so")
+          ctx.expectEqual(installer.notAdded.map(\.ext.name), ["Color Picker"], "what didn't come (the one not on the store unnamed)")
+          ctx.expectEqual(ImportSystem.notAddedText(installer.notAdded), "Opened in the Chrome Web Store: Color Picker.", "the toast says so")
         }
       }
 

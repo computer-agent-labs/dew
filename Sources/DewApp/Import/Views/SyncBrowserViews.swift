@@ -429,7 +429,7 @@ struct ImportExtensionsListView: View {
   private var browserName: String { flow.browser?.displayName ?? "your browser" }
 
   var body: some View {
-    let items = flow.installer?.items ?? flow.extensions.map { ImportExtensionInstaller.Item(ext: $0, state: .waiting) }
+    let items = flow.installer?.shown ?? flow.extensions.map { ImportExtensionInstaller.Item(ext: $0, state: .waiting) }
     let anyOff = items.contains { !$0.ext.isEnabled }
     let adding = flow.installer.map { !$0.isFinished && $0.handledCount < $0.total } ?? true
     VStack(spacing: 18) {
@@ -448,13 +448,6 @@ struct ImportExtensionsListView: View {
       }
       .frame(maxHeight: min(CGFloat(items.count) * 44 - 6, 262)) // rows of 38 and 6 between: five whole, then it scrolls
       .e2eFrame("import.extensions.list")
-
-      if let installer = flow.installer, !installer.awaitingApproval.isEmpty {
-        Text("Dew asks about \(installer.awaitingApproval.count == 1 ? "the one" : "those") asking for more access when you're done here.")
-          .font(.system(size: 12))
-          .foregroundColor(.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
 
       HStack(spacing: 8) {
         Spacer(minLength: 0)
@@ -490,16 +483,14 @@ struct ImportExtensionsListView: View {
     switch item.state {
     case .waiting:
       Text("Waiting").foregroundColor(.secondary)
-    case .adding:
+    case .adding, .needsApproval: // one asking for more: pending until Dew's prompt for it is answered
       ProgressView().controlSize(.small)
     case .added:
       Label(item.landsOn ? "Added" : "Added, off", systemImage: "checkmark").foregroundColor(.secondary)
-    case .needsApproval:
-      Text("Asks for more access").foregroundColor(.secondary)
-    case .declined, .stopped:
+    case .declined, .notOnStore: // its prompt answered no: nothing to say (one not on the store has no row)
+      EmptyView()
+    case .stopped:
       Text("Not added").foregroundColor(.secondary)
-    case .notOnStore:
-      Text("Not in the Chrome Web Store").foregroundColor(.secondary)
     case .storePage:
       Button("Open in Web Store") { importer.context.openWebStorePage(item.id, switchToTab: true) }
         .buttonStyle(.simple(theme.accent, slim: true))

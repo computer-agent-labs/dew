@@ -50,7 +50,7 @@ public enum ImportExtensionState: Equatable, Sendable {
 /// version when it asks for no permission that copy didn't (an older copy is fine). When it asks for more, Chrome
 /// refuses ("Manifest file is invalid"): the current version's manifest is read from the store, and what it asks for
 /// beyond the copy (Chrome's lines for each) goes to Dew's prompt, after the others are in; Allow installs it.
-/// Not on the store: listed as such. The store unreachable (or another failure): its store page opens, the old path, and
+/// Not on the store: left out of what's shown (`shown`). The store unreachable (or another failure): its store page opens, the old path, and
 /// once the store is unreachable the rest go straight to theirs (each try would wait out the store page and the fetch).
 /// The engine answering that the account closed (or Dew is quitting) stops it there: nothing opens, `onFinished` isn't
 /// called (the account it was for is gone).
@@ -82,11 +82,14 @@ public final class ImportExtensionInstaller {
   /// the engine), or Dew is quitting.
   public static let stoppingResults: Set<String> = ["account closed", "account data closed", "quitting", "engine gone"]
 
-  public var total: Int { items.count }
+  /// What the person sees: one the store has no extension by that id can't come over, so it gets no row, isn't counted
+  /// and isn't named (it drops out once the store says so).
+  public var shown: [Item] { items.filter { $0.state != .notOnStore } }
+  public var total: Int { shown.count }
   public var addedCount: Int { items.filter { $0.state == .added }.count }
   /// Gone past the first try (added, waiting for the person's OK, or not coming): "Adding 3 of 6…" counts these.
-  public var handledCount: Int { items.filter { $0.state != .waiting && $0.state != .adding }.count }
-  public var notAdded: [Item] { items.filter { $0.state.isSettled && $0.state != .added } }
+  public var handledCount: Int { shown.filter { $0.state != .waiting && $0.state != .adding }.count }
+  public var notAdded: [Item] { shown.filter { $0.state.isSettled && $0.state != .added } }
   /// Still to install: not tried yet, under way, waiting for the person's OK, or cut off by the account closing or Dew
   /// quitting (what a later launch picks up).
   public var unfinished: [Item] { items.filter { !$0.state.isSettled || $0.state == .stopped } }

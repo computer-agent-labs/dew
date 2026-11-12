@@ -76,7 +76,10 @@ final class ImportExtensionInstallerTests: XCTestCase {
     ])
     XCTAssertEqual(installer.items.map(\.state), [.added, .added, .notOnStore, .added])
     XCTAssertEqual(installer.addedCount, 3)
-    XCTAssertEqual(installer.notAdded.map(\.id), ["gone"])
+    XCTAssertEqual(installer.shown.map(\.id), ["same", "more", "older"], "the one not on the store has no row")
+    XCTAssertEqual(installer.total, 3, "and isn't counted")
+    XCTAssertEqual(installer.handledCount, 3)
+    XCTAssertTrue(installer.notAdded.isEmpty, "nor named in the end toast")
     XCTAssertTrue(store.calls.contains("install more Read history,Change all websites"), "installed with the current manifest")
   }
 
