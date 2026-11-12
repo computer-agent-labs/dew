@@ -444,6 +444,68 @@ extension DewAccountSuites {
       ctx.expect(again.store.load().completed && again.store.load().resumePage == nil, "done: nothing left to resume")
     }
 
+    // Resuming after an import must not work Pick your apps' place out again from the library, which by then holds the
+    // apps setup added: it would drop off the path (and a setup saved on it would reopen on the browsers).
+    s.test("setup: quit after an import and its picked apps, opened again, Pick your apps is still on the path",
+           requires: [.fixtures, .shellDriver]) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-resume-import@example.com", name: "Import Tester", newAccount: true)
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      guard app.library.applets(for: app.currentWorkspace).isEmpty else {
+        try ctx.skip("this profile has applets: Pick your apps isn't on an import's path")
+      }
+      let first = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      first.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = first
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.pick(.chrome, first, in: w, ctx)
+      await first.showWhatComesOver()
+      let flow = try ctx.unwrap(first.importFlow, "flow")
+      // No Keychain on the way: what comes over without passwords.
+      flow.selectedTypes.subtract([.passwords, .cookies])
+      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "what comes over")
+      try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      try await ctx.waitUntil("Chrome's tabs and history came in", timeout: 30) { first.model.importStage == .done && flow.stage != .importing }
+      ctx.expect(first.model.showsApps, "Chrome brings no applets: Pick your apps on the path")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+      try await Self.click("setup.app.github", "GitHub", in: w, ctx)
+      try await Self.click("setup.primary", "Add 1 app", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
+      // The app quits on Look; the next launch's setup reads the same folder.
+      app.onboarding = nil
+      let again = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx,
+                                     directory: first.store.url.deletingLastPathComponent())
+      again.allowsDockChange = false
+      app.onboarding = again
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again", timeout: 5)
+      ctx.expect(again.importLanded, "the import is remembered: the preview keeps the user's library")
+      ctx.expectEqual(again.model.stepCount, 6, "Pick your apps still on the path, though the library has GitHub now")
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Back to Pick your apps")
+      ctx.expectEqual(again.pickedApps, ["github"], "GitHub shows picked")
+      // Saved on Pick your apps itself, it reopens there (not on the browsers).
+      app.onboarding = nil
+      let third = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx,
+                                     directory: first.store.url.deletingLastPathComponent())
+      third.allowsDockChange = false
+      app.onboarding = third
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps after a quit on it", timeout: 5)
+      third.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
     s.test("setup: while macOS asks about the default browser, Not now and Back wait for the answer",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)

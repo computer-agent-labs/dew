@@ -116,13 +116,16 @@ public struct OnboardingStateStore: Sendable {
     public var startedFresh: Bool?
     /// An import brought something in (the preview shows the user's own library from then on).
     public var importLanded: Bool?
+    /// Pick your apps was on the path. Kept, not worked out again: the apps setup itself added would count against it.
+    public var showsApps: Bool?
     public init(completed: Bool = false, completedAt: Date? = nil, page: String? = nil, startedFresh: Bool? = nil,
-                importLanded: Bool? = nil) {
+                importLanded: Bool? = nil, showsApps: Bool? = nil) {
       self.completed = completed
       self.completedAt = completedAt
       self.page = page
       self.startedFresh = startedFresh
       self.importLanded = importLanded
+      self.showsApps = showsApps
     }
 
     /// Where setup picks up: a page past the import's (the import page itself starts over, its flow isn't kept).
@@ -144,10 +147,10 @@ public struct OnboardingStateStore: Sendable {
   }
 
   /// Setup is on `page` (not done yet): kept for a relaunch.
-  public func saveProgress(page: OnboardingPage, startedFresh: Bool, importLanded: Bool) {
+  public func saveProgress(page: OnboardingPage, startedFresh: Bool, importLanded: Bool, showsApps: Bool? = nil) {
     guard !load().completed else { return }
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let state = State(page: page.rawValue, startedFresh: startedFresh, importLanded: importLanded)
+    let state = State(page: page.rawValue, startedFresh: startedFresh, importLanded: importLanded, showsApps: showsApps)
     try? JSONEncoder().encode(state).write(to: url, options: .atomic)
   }
 

@@ -29,6 +29,8 @@ final class OnboardingSystem {
   private(set) var startedFresh = false
   /// An import landed before a relaunch (the flow's summary is gone with it): the preview keeps the user's library.
   private(set) var importLanded = false
+  /// Pick your apps' place on the path as it was before a relaunch (nil: none kept).
+  @ObservationIgnored private var keptShowsApps: Bool?
   @ObservationIgnored private var importPrepared = false
   /// Follows the flow while it imports, waits for a permission or shows a problem (`followImport`).
   @ObservationIgnored private var importFollower: Task<Void, Never>?
@@ -156,6 +158,7 @@ final class OnboardingSystem {
     guard let page = state.resumePage, !model.completed else { return }
     startedFresh = state.startedFresh ?? false
     importLanded = state.importLanded ?? false
+    keptShowsApps = state.showsApps
     updatePath()
     model.go(to: page)
   }
@@ -163,7 +166,8 @@ final class OnboardingSystem {
   /// The page changed: what it needs.
   func pageDidAppear() {
     if !model.completed {
-      store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil)
+      store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil,
+                         showsApps: model.showsApps)
     }
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
@@ -198,7 +202,9 @@ final class OnboardingSystem {
     if startedFresh { model.showsApps = true; return }
     if let summary = importSummary { model.showsApps = summary.applets == 0 && libraryAppletCount == 0; return }
     // Before a relaunch: what it brought is in the library now.
-    if importLanded { model.showsApps = libraryAppletCount == 0; return }
+    // Before a relaunch: the path as it was (the library now holds the apps setup added, which mustn't take Pick your
+    // apps away), else what it brought.
+    if importLanded { model.showsApps = keptShowsApps ?? (libraryAppletCount == 0); return }
     model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
   }
 
