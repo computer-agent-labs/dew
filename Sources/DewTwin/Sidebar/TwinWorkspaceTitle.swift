@@ -1,0 +1,121 @@
+import AppKit
+import DewCore
+
+/// The workspace's title above its pages (Rows/WorkspaceViews.swift's `WorkspaceTitleView`, in AppKit): its name at 15 pt
+/// semibold, kerned 0.1, primary at 90 % (a quick workspace's italic at 70 %), its first letter on the page favicons'
+/// edge, its icon 5 pt after; a 36 pt pill that fills with the frame's highlight while hovered (60 % while held), and the
+/// workspace settings' ⋯ at its end while hovered (0.12 s ease). A click opens the workspace's settings.
+///
+/// Not built yet: the incognito hat, image icons, the extensions' pinned icons, the settings popover, the context menu,
+/// tooltips (`TwinStub`).
+@MainActor
+final class TwinWorkspaceTitle: NSView {
+  private let app: AppState
+  private let fill = CAShapeLayer()
+  private let title = NSTextField(labelWithString: "")
+  private let icon = NSTextField(labelWithString: "")
+  private let more = CALayer()
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+  private var observation: TwinObservation?
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.actions = ["path": NSNull(), "fillColor": NSNull()]
+    layer?.addSublayer(fill)
+    title.lineBreakMode = .byTruncatingTail
+    title.maximumNumberOfLines = 1
+    icon.font = .systemFont(ofSize: 14)
+    addSubview(title)
+    addSubview(icon)
+    more.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    more.opacity = 0
+    layer?.addSublayer(more)
+    setAccessibilityIdentifier("workspaceTitle.settings")
+    E2EViewFramesTwin.tag(self, "workspaceTitle.settings")
+    observation = TwinObservation(read: { [weak self] in
+      guard let self, let ws = self.app.currentWorkspace else { return }
+      _ = ws.displayTitle
+      _ = ws.isPrivate
+      _ = ws.workspaceIcon
+      _ = ws.liveState.editingAttribute
+      _ = self.app.palette.frameHighlight
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    guard let ws = app.currentWorkspace else { return }
+    let appearance = effectiveAppearance
+    let editing = ws.liveState.editingAttribute != nil
+    fill.frame = bounds
+    fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
+    fill.fillColor = (editing || hovering && !app.sidebar.isDragging ? app.palette.frameHighlight : .clear).cgColor(in: appearance)
+    if ws.isPrivate { TwinStub.notBuilt("incognito title hat") }
+    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    let italic = false
+    title.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
+      .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+      .kern: 0.1,
+      .foregroundColor: NSColor.labelColor.opacity(0.9),
+    ])
+    let alpha: CGFloat = italic ? 0.7 : 1
+    title.alphaValue = alpha
+    icon.alphaValue = alpha
+    // The icon: an emoji or text glyph at 14 pt (images and symbols are not built yet).
+    switch ws.workspaceIcon {
+    case .symbolOrEmoji(let text) where NSImage(systemSymbolName: text, accessibilityDescription: nil) == nil:
+      icon.stringValue = text
+    default:
+      icon.stringValue = ""
+      TwinStub.notBuilt("workspace title symbol and image icons")
+    }
+    let moreWidth: CGFloat = hovering || editing ? Metrics.leftIconWidth : 0
+    let leading = Metrics.tabContentInset - 1
+    let iconSize = icon.stringValue.isEmpty ? .zero : icon.intrinsicContentSize
+    let textSize = title.intrinsicContentSize
+    let available = bounds.width - leading - Metrics.tabPadding - moreWidth - (iconSize.width > 0 ? 5 + iconSize.width : 0)
+    let textWidth = min(ceil(textSize.width), max(0, available))
+    title.frame = CGRect(x: leading, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
+    icon.frame = CGRect(x: title.frame.maxX + 5, y: (bounds.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+    // ⋯ turned upright, in the page rows' icon slot at the end.
+    if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .regular, color: .secondaryLabelColor, appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      more.contents = image.image
+      more.contentsScale = image.scale
+      more.bounds = CGRect(origin: .zero, size: image.size)
+      more.position = CGPoint(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth / 2, y: bounds.midY)
+      more.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
+    }
+    TwinLayerMotion.set(more, "opacity", to: hovering || editing ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.12)))
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)), let ws = app.currentWorkspace else { return }
+    ws.liveState.editingAttribute = ws.liveState.editingAttribute == nil ? .settings : nil
+    if ws.liveState.editingAttribute != nil { TwinStub.notBuilt("workspace settings popover") }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+}

@@ -15,6 +15,7 @@ final class TwinSidebar: NSView {
   private let app: AppState
   private let controller: TabListController
   private let list: TabListContainerView
+  private let workspaceTitle: TwinWorkspaceTitle
   private var observation: TwinObservation?
   private var workspaceID: UUID?
 
@@ -24,6 +25,7 @@ final class TwinSidebar: NSView {
     let (scroll, table) = Self.makeList(controller)
     let (sideScroll, sideTable) = Self.makeList(controller)
     list = TabListContainerView(scroll: scroll, sideScroll: sideScroll)
+    workspaceTitle = TwinWorkspaceTitle(app: app)
     controller.table = table
     controller.sideTable = sideTable
     controller.container = list
@@ -31,6 +33,7 @@ final class TwinSidebar: NSView {
     controller.trackPointer(in: sideTable)
     super.init(frame: .zero)
     wantsLayer = true
+    addSubview(workspaceTitle)
     addSubview(list)
     app.dragController.tabList = controller
     observation = TwinObservation(read: { [weak self] in
@@ -81,8 +84,10 @@ final class TwinSidebar: NSView {
     } else if !row {
       y += (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2
     }
-    TwinStub.notBuilt("workspace title and actions row")
-    y += Metrics.tabPillHeight + 2 + 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    workspaceTitle.frame = CGRect(x: left, y: y, width: columnWidth, height: Metrics.tabPillHeight)
+    y += Metrics.tabPillHeight + 2
+    TwinStub.notBuilt("workspace actions row")
+    y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let bleed = TabListContainerView.bleed
     list.frame = CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, bounds.height - y - 8))
   }
