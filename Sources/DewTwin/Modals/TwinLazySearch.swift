@@ -6,7 +6,9 @@ import DewCore
 /// sectioned list as tall as its rows up to 430 pt, on the panel glass (r14, rim 1 pt in), clipped 1 pt in, with its
 /// faint outline. The same model (`LazySearchModel`) drives it: typing, ↑ ↓ ⇥ ⏎ ⎋, hover and click.
 ///
-/// Not built yet: the incognito banner, the filter chips, the mini-window's ×, the history slides (`TwinStub`).
+/// Incognito's banner on top; ⌥⌘N's bar has an × at its end.
+///
+/// Not built yet: the filter chips, the history slides (`TwinStub`).
 @MainActor
 final class TwinLazySearch: NSView {
   static let maxContentHeight: CGFloat = 430
@@ -99,7 +101,17 @@ final class TwinLazySearch: NSView {
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
     layer?.shadowOffset = CGSize(width: 0, height: 1)
-    if model.isPrivate { TwinStub.notBuilt("Lazy Search incognito banner") }
+    if model.isPrivate {
+      let view = IncognitoBanner()
+      clip.addSubview(view)
+      banner = view
+    }
+    if model.opensInMiniWindow {
+      let button = CloseButton()
+      button.action = { [weak self] in self?.model.env.modals.clickOut(keyboardShortcut: true) }
+      clip.addSubview(button)
+      closeButton = button
+    }
     setAccessibilityIdentifier("lazySearch")
     observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.update() })
     blockHoverBriefly()
@@ -207,7 +219,6 @@ final class TwinLazySearch: NSView {
     }
     field.update(Self.fieldConfig(model, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count))
     if model.filter != nil || model.omniboxExtension != nil { TwinStub.notBuilt("Lazy Search filter chips") }
-    if model.opensInMiniWindow { TwinStub.notBuilt("Lazy Search mini-window close button") }
     layOutList()
     needsLayout = true
     superview?.needsLayout = true
@@ -251,7 +262,11 @@ final class TwinLazySearch: NSView {
   // MARK: Size and layout
 
   /// The card's height for its width: the header and the list (its rows up to 430 pt).
-  var fittingHeight: CGFloat { Self.headerHeight + listHeight + footerHeight }
+  var fittingHeight: CGFloat { bannerHeight + Self.headerHeight + listHeight + footerHeight }
+  /// Incognito's banner over the header (`IncognitoSearchBanner`), and ⌥⌘N's ×.
+  private var banner: IncognitoBanner?
+  private var closeButton: CloseButton?
+  private var bannerHeight: CGFloat { banner?.fittingSize.height ?? 0 }
 
   private func layOutList() {
     let width = max(0, bounds.width > 0 ? bounds.width : 822)
@@ -365,8 +380,11 @@ final class TwinLazySearch: NSView {
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     layer?.shadowPath = TwinShapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
-    // The header, in the clip's coordinates (1 pt in).
-    let headerY: CGFloat = -1
+    // Incognito's banner on the card's top, then the header, in the clip's coordinates (1 pt in).
+    if let banner {
+      banner.frame = CGRect(x: -1, y: -1, width: size.width, height: bannerHeight)
+    }
+    let headerY: CGFloat = -1 + bannerHeight
     let iconX: CGFloat = 20.5 + 4 - 1
     if let drawn = model.headerIcon.flatMap({ icon in
       TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 18, weight: .medium, size: 20, height: 20, imageCornerRadius: 3),
@@ -383,9 +401,16 @@ final class TwinLazySearch: NSView {
     }
     // The chips at the trailing end, 20 pt in, 8 apart.
     let chipModifiers = model.isPickingHistory ? [] : model.modifierChips
+    let chipModifiersCount = chipModifiers.count
     while chips.count < chipModifiers.count { let chip = ModifierChipView(model: model); clip.addSubview(chip); chips.append(chip) }
     while chips.count > chipModifiers.count { chips.removeLast().removeFromSuperview() }
     var trailing = clip.bounds.width + 1 - 20 - 1
+    // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in.
+    if let closeButton {
+      let end = clip.bounds.width + 1 - 16 - 1
+      closeButton.frame = CGRect(x: end - 24, y: headerY + (Self.headerHeight - 24) / 2, width: 24, height: 24)
+      trailing = closeButton.frame.minX - (chipModifiersCount > 0 || model.isPickingHistory ? 20 : 0)
+    }
     for (chip, modifier) in zip(chips, chipModifiers).reversed() {
       chip.show(modifier, locked: model.lockedModifiers.contains(modifier), pressed: model.pressedModifiers.contains(modifier),
                 palette: palette, appearance: appearance)
@@ -659,6 +684,129 @@ final class TwinLazySearch: NSView {
     override func mouseUp(with event: NSEvent) {
       guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       owner?.clicked(index, option: option)
+    }
+  }
+
+  /// Incognito's banner (`IncognitoSearchBanner`): the hat and glasses (13 pt), "Incognito" (12 pt bold) and "Nothing you
+  /// type or open here is saved." (12 pt, secondary), 8 pt apart, 16 pt in and 8 above and below, on the incognito
+  /// frame's lavender at 14 % in the card's top corners.
+  final class IncognitoBanner: NSView {
+    private let fill = CALayer()
+    private let hat = CALayer()
+    private let name = NSTextField(labelWithString: "Incognito")
+    private let note = NSTextField(labelWithString: "Nothing you type or open here is saved.")
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      fill.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+      fill.cornerRadius = 14
+      fill.cornerCurve = .continuous
+      layer?.addSublayer(fill)
+      layer?.addSublayer(hat)
+      name.font = .boldSystemFont(ofSize: 12)
+      note.font = .systemFont(ofSize: 12)
+      note.textColor = .secondaryLabelColor
+      note.lineBreakMode = .byTruncatingTail
+      addSubview(name)
+      addSubview(note)
+      setAccessibilityElement(true)
+      setAccessibilityLabel("Incognito. Nothing you type or open here is saved.")
+      setAccessibilityIdentifier("lazySearch.incognitoBanner")
+      E2EViewFramesTwin.tag(self, "lazySearch.incognitoBanner")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize { NSSize(width: 0, height: ceil(max(name.intrinsicContentSize.height, 13)) + 16) }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      fill.frame = bounds
+      fill.backgroundColor = InkGlass.searchBanner.cgColor(in: appearance)
+      var x: CGFloat = 16
+      if let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) {
+        let scale = window?.backingScaleFactor ?? 2
+        let aspect = image.size.width / max(1, image.size.height)
+        let size = CGSize(width: 13 * aspect, height: 13)
+        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+          rep.size = size
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+          appearance.performAsCurrentDrawingAppearance {
+            image.draw(in: NSRect(origin: .zero, size: size))
+            NSColor.labelColor.set()
+            NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+          }
+          NSGraphicsContext.restoreGraphicsState()
+          hat.contents = rep.cgImage
+          hat.contentsScale = scale
+          hat.frame = CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+          x += size.width + 8
+        }
+      }
+      let ns = name.intrinsicContentSize
+      name.frame = CGRect(x: x - 2, y: (bounds.height - ns.height) / 2, width: ns.width, height: ns.height)
+      x += ns.width - 4 + 8
+      let ts = note.intrinsicContentSize
+      note.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: max(0, min(ts.width, bounds.width - 16 - x + 4)), height: ts.height)
+    }
+  }
+
+  /// ⌥⌘N's ×: 11 pt bold, primary at 45 % (70 % hovered) on primary 7 % (12 %), 24 pt, r6; closes the bar as Esc does.
+  final class CloseButton: NSView {
+    var action: (() -> Void)?
+    private let glyph = CALayer()
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.cornerRadius = Metrics.tabActionCornerRadius
+      layer?.cornerCurve = .continuous
+      layer?.addSublayer(glyph)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel("Close")
+      setAccessibilityIdentifier("lazySearch.close")
+      E2EViewFramesTwin.tag(self, "lazySearch.close")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.12 : 0.07).cgColor(in: appearance)
+      if let image = TwinSymbols.image("xmark", pointSize: 11, weight: .bold, color: NSColor.labelColor.opacity(hovering ? 0.7 : 0.45),
+                                       appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
+                             height: image.size.height)
+      }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
   }
 
