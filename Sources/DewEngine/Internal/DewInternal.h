@@ -352,7 +352,7 @@ void DewForgetProfileExtensionStates(void);
 - (void)installWebStoreExtensionInSharedProfile:(NSString*)identifier
                                        manifest:(NSString*)manifest
                                            name:(NSString*)name
-                                     completion:(void (^)(BOOL installed))completion;
+                                     completion:(void (^)(BOOL installed, NSString* result))completion;
 // Shared-profile extension data (DewExtensions.mm).
 @property(nonatomic, readonly) BOOL sharedExtensionListValid;
 - (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier;

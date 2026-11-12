@@ -527,7 +527,8 @@ final class ExtensionsSystem {
 
   // MARK: An extension's own requests (Chrome's confirmations)
 
-  private func presentExtensionPrompt(_ request: any ExtensionPromptRequest) {
+  /// Shows Dew's prompt for an extension's request (queued behind one on screen); an import's own requests come here too.
+  func presentExtensionPrompt(_ request: any ExtensionPromptRequest) {
     request.onEnd = { [weak self, weak request] in
       guard let self, let request else { return }
       self.queuedPrompts.removeAll { $0 === request }

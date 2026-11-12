@@ -110,14 +110,21 @@ enum SetupImport {
     }
     if supported.contains(.extensions) {
       rows.append(SetupImportRow(id: "extensions", types: [.extensions], symbol: "puzzlepiece.extension.fill", title: "Extensions",
-                                 count: landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
+                                 count: extensionsCount(flow) ?? landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
     }
     return rows
   }
 
-  /// What the setup ticks when a browser is picked: everything it has but its extensions (their Web Store pages open).
+  /// Once the import is over its extensions install behind the setup: "Adding 2 of 6…", then how many came in.
+  static func extensionsCount(_ flow: ImportFlow) -> String? {
+    guard let installer = flow.installer else { return nil }
+    if installer.isFinished || installer.handledCount == installer.total { return format(installer.addedCount) }
+    return "Adding \(format(installer.handledCount + 1)) of \(format(installer.total))…"
+  }
+
+  /// What the setup ticks when a browser is picked: everything it has, its extensions too (they install by themselves).
   static func initialTypes(_ browser: ImportBrowser) -> [ImportDataType] {
-    browser.supportedTypes.filter { $0 != .extensions }
+    browser.supportedTypes
   }
 
   static func format(_ n: Int) -> String { n.formatted(.number) }

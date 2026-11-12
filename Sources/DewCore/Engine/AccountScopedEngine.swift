@@ -226,6 +226,14 @@ final class AccountScopedExtensions: ExtensionsController {
     try await wrapped.uninstall(id)
   }
 
+  func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
+    guard isOpen else {
+      refused()
+      return (false, "account data closed")
+    }
+    return await wrapped.installFromWebStore(id, manifest: manifest, name: name)
+  }
+
   func loadUnpacked(at url: URL) async throws -> String {
     try open()
     return try await wrapped.loadUnpacked(at: url)

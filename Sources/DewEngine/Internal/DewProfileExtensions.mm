@@ -823,22 +823,22 @@ static BOOL StoreResultMayInstall(NSString* result) {
 - (void)installWebStoreExtensionInSharedProfile:(NSString*)identifier
                                        manifest:(NSString*)manifest
                                            name:(NSString*)name
-                                     completion:(void (^)(BOOL installed))completion {
+                                     completion:(void (^)(BOOL installed, NSString* result))completion {
   __weak DewEngineCore* weakSelf = self;
   NSString* manifestCopy = [manifest copy];
   NSString* nameCopy = [name copy];
-  void (^finish)(BOOL) = [completion copy];
+  void (^finish)(BOOL, NSString*) = [completion copy];
   EnqueueJob(^(void (^done)(void)) {
     DewEngineCore* s = weakSelf;
     if (!s || s.isQuitting || s.isShutDown) {
-      finish(NO);
+      finish(NO, @"quitting");
       done();
       return;
     }
     [s refreshExtensionsWithCompletion:^{
       DewEngineCore* s2 = weakSelf;
       if (!s2 || [s2 extensionWithIdentifier:identifier]) {
-        finish(s2 != nil);
+        finish(s2 != nil, @"already installed");
         done();
         return;
       }
@@ -852,7 +852,7 @@ static BOOL StoreResultMayInstall(NSString* result) {
                              Log("extensions: install of %s from a private page: no store page in the shared profile",
                                  identifier.UTF8String);
                              [s3 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
-                             finish(NO);
+                             finish(NO, @"no store page");
                              done();
                              return;
                            }
@@ -871,13 +871,20 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                                         result.UTF8String, NowMs() - t0);
                                                     [s4 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
                                                     [s4.delegate engineExtensionsDidChange:s4];
-                                                    finish(installed);
+                                                    finish(installed, result);
                                                     done();
                                                   }];
                                       }];
                          }];
     }];
   });
+}
+
+- (void)installWebStoreExtension:(NSString*)identifier
+                        manifest:(NSString*)manifest
+                            name:(NSString*)name
+                      completion:(void (^)(BOOL installed, NSString* result))completion {
+  [self installWebStoreExtensionInSharedProfile:identifier manifest:manifest name:name completion:completion];
 }
 
 /// Polls the shared profile's list until `identifier` is installed (or the deadline passes).

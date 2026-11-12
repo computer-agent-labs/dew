@@ -611,6 +611,32 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertFalse(scan.summary.contains("passwords"), scan.summary)
   }
 
+  /// Each extension carries its manifest (without the `key` Chrome adds) for the store's install call, and whether it's on
+  /// there: Chrome's `disable_reasons` (a list now, a bit mask before) or an older `state`.
+  func testExtensionsCarryTheirManifestAndWhetherTheyreOn() throws {
+    let profile = "Library/Application Support/Google/Chrome/Default"
+    let on = String(repeating: "a", count: 32), offList = String(repeating: "b", count: 32)
+    let offMask = String(repeating: "c", count: 32), offState = String(repeating: "d", count: 32), noEntry = String(repeating: "e", count: 32)
+    for id in [on, offList, offMask, offState, noEntry] {
+      try fixture.writeJSON(["name": "Ext \(id.prefix(1))", "version": "1.0", "manifest_version": 3, "key": "MIIB",
+                             "host_permissions": ["<all_urls>"], "update_url": "https://clients2.google.com/service/update2/crx"],
+                            to: "\(profile)/Extensions/\(id)/1.0_0/manifest.json")
+    }
+    try fixture.writeJSON(["extensions": ["settings": [
+      on: ["location": 1, "disable_reasons": [] as [Int]],
+      offList: ["location": 1, "disable_reasons": [1]],
+      offMask: ["location": 1, "disable_reasons": 1],
+      offState: ["location": 1, "state": 0],
+    ]]], to: "\(profile)/Secure Preferences")
+    let found = try ChromiumImportReader.extensions(profile: fixture.url(profile))
+    XCTAssertEqual(found.map(\.id), [on, offList, offMask, offState, noEntry])
+    XCTAssertEqual(found.map(\.isEnabled), [true, false, false, false, true])
+    let manifest = try XCTUnwrap(found.first?.manifest.flatMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] })
+    XCTAssertNil(manifest["key"], "Chrome's key stays behind")
+    XCTAssertEqual(manifest["host_permissions"] as? [String], ["<all_urls>"])
+    XCTAssertEqual(manifest["version"] as? String, "1.0")
+  }
+
   /// Opera's own extensions (and Edge Add-ons') update from their own stores: they aren't offered from the Web Store.
   func testExtensionsFromAnotherStoreAreNotOffered() throws {
     let profile = "Library/Application Support/com.operasoftware.Opera/Default"
