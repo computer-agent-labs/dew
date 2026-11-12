@@ -241,10 +241,16 @@ extension UISuites {
       backend.reports.drafts[.problem] = "The page went blank."
       env.run(.openFeedbackForm)
       try await ctx.waitUntil("the sheet, its log still being read", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
+      await ctx.sleep(0.6)
       ctx.expect(E2EViewFrames.frame("report.includeLog", in: w) == nil, "the log's row isn't in yet")
       let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
       await E2EInput.click(at: NSPoint(x: send.midX, y: send.midY), in: w)
-      try await ctx.waitUntil("Send says it's reading the log", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
+      do {
+        try await ctx.waitUntil("Send says it's reading the log", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
+      } catch {
+        ctx.capture(w, "reports-send-waits-for-log-missing")
+        throw error
+      }
       await ctx.sleep(0.4)
       ctx.capture(w, "reports-send-waits-for-log-light")
       app.colorScheme = .dark
@@ -265,6 +271,7 @@ extension UISuites {
       backend.reports.drafts[.problem] = "Still blank."
       env.run(.openFeedbackForm)
       try await ctx.waitUntil("the sheet again", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
+      await ctx.sleep(0.6)
       let again = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
       await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
       try await ctx.waitUntil("Send waits", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }

@@ -98,18 +98,33 @@ final class ReportBundle {
   func waitForLog(timeout: Duration? = nil) async -> Bool {
     let timeout = timeout ?? Self.logWait
     guard includeLog, log == nil, let reading = logReading else { return true }
-    let arrived = await withTaskGroup(of: Bool.self) { group in
-      group.addTask { await reading.value; return true }
-      group.addTask { try? await Task.sleep(for: timeout); return false }
-      let first = await group.next() ?? false
-      group.cancelAll()
-      return first
+    // Whichever comes first. Not a task group: it would wait for the log anyway (awaiting the read can't be cancelled).
+    let arrived: Bool = await withCheckedContinuation { continuation in
+      let race = Race()
+      Task { @MainActor in
+        await reading.value
+        race.finish(true, continuation)
+      }
+      Task { @MainActor in
+        try? await Task.sleep(for: timeout)
+        race.finish(false, continuation)
+      }
     }
     if !arrived || log == nil {
       logFile = DewReportAttachment(kind: .log, name: "dew-log.txt", text: Self.logNotReady(after: timeout))
       return false
     }
     return true
+  }
+
+  /// The first of two to finish resumes the wait; the other does nothing.
+  private final class Race {
+    private var done = false
+    func finish(_ value: Bool, _ continuation: CheckedContinuation<Bool, Never>) {
+      guard !done else { return }
+      done = true
+      continuation.resume(returning: value)
+    }
   }
 
   static func logNotReady(after timeout: Duration) -> String {
