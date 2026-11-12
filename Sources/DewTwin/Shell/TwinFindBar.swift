@@ -8,7 +8,9 @@ import DewCore
 /// Magic, else the title bar's). Typing searches 0.2 s later from the top (the Find pasteboard gets the query, not from
 /// a private page); Return steps forward (⇧Return back), Esc or Done ends the search.
 ///
-/// Not built yet: Peek's and the mini-window's bars, Done's bouncy press, the slide in from the top (`TwinStub`).
+/// In a mini-window it sits on the frame's colour.
+///
+/// Not built yet: Peek's bar, Done's bouncy press, the slide in from the top (`TwinStub`).
 @MainActor
 final class TwinFindBar: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -26,10 +28,13 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private var lastFocusRequests: Int
   private var tips: [TwinToolTip] = []
   static let height: CGFloat = 50
+  /// In a mini-window: on the frame's colour (`PaneToolbarTint.frame`), never the band's.
+  private let onFrame: Bool
 
-  init(app: AppState, tab: BrowserTab) {
+  init(app: AppState, tab: BrowserTab, inMiniWindow: Bool = false) {
     self.app = app
     self.tab = tab
+    onFrame = inMiniWindow
     lastFocusRequests = tab.liveState.findFocusRequests
     if #available(macOS 26, *) { glass = NSGlassEffectView() } else { glass = NSView() }
     super.init(frame: .zero)
@@ -72,10 +77,14 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private var browser: (any BrowserHandle)? { app.runtime.browser(for: tab) }
   private var hasQuery: Bool { !tab.liveState.findQuery.isEmpty }
 
-  /// `FindBarView.tint`: in Magic the page's band look, else the title bar's.
+  /// In Magic the bar is the page's (the band's look), never on the frame.
+  private var followsBand: Bool { !onFrame && app.palette.setting == .magic && !app.palette.incognito }
+
+  /// `FindBarView.tint`: on the frame, the frame's; in Magic the page's band look, else the title bar's.
   private var tint: PaneToolbarTint {
     let palette = app.palette
-    return palette.setting == .magic && !palette.incognito ? PaneToolbarTint(tab: tab, palette: palette)
+    if onFrame { return .frame(palette) }
+    return followsBand ? PaneToolbarTint(tab: tab, palette: palette)
       : PaneToolbarTint(color: palette.titleBar, colorScheme: palette.titleBarColorScheme)
   }
 
@@ -120,7 +129,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     }
     var x = bounds.width - 10
     // Done.
-    done.style(color: app.palette.setting == .magic && !app.palette.incognito ? tint.color : app.palette.background.highlighted(.low),
+    done.style(color: followsBand ? tint.color : app.palette.background.highlighted(.low),
                appearance: appearance)
     x -= 60
     done.frame = CGRect(x: x, y: (bounds.height - 26) / 2, width: 60, height: 26)

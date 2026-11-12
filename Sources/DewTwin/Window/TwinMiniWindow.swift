@@ -6,8 +6,11 @@ import DewCore
 /// edges, built like the main window's (rounded by the same rule, its page 1 pt inside a faint outline, Apple's small
 /// shadow under it). Its page in HTML fullscreen: the window goes full screen with the page edge to edge on black.
 ///
-/// Not built yet: the find bar, "Still waiting for…", the stuck or crashed page's card, the page's questions and
-/// modals, a Peek over the page, the command modals, the toasts, Done's strikethrough of the title (`TwinStub`).
+/// ⌘F's bar slides in over the page's top from under the header; the page's questions (and "Open subpage?") show over a
+/// 10 % scrim on the page, fading over 0.2 s.
+///
+/// Not built yet: "Still waiting for…", the stuck or crashed page's card, the page's pop-ups and a Peek over the page,
+/// the command modals, the toasts, Done's strikethrough of the title (`TwinStub`).
 @MainActor
 final class TwinMiniWindowRoot: NSView {
   private let app: AppState
@@ -19,6 +22,12 @@ final class TwinMiniWindowRoot: NSView {
   private let ground = CALayer()
   private let outline = CAShapeLayer()
   private var tip: TwinMiniWindowTip?
+  /// ⌘F: over the top of the page, as in a pane.
+  private var findBar: TwinFindBar?
+  /// "Open subpage?" or the page's question, over a 10 % scrim on the page.
+  private let questionLayer = QuestionLayer()
+  private var question: NSView?
+  private var questionKey: String?
   private var observation: TwinObservation?
   private var wasFullscreen: Bool?
   private var wasQuestion = false
@@ -49,6 +58,15 @@ final class TwinMiniWindowRoot: NSView {
     outline.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
     outline.zPosition = 5
     layer?.addSublayer(outline)
+    addSubview(questionLayer)
+    questionLayer.tap = { [weak self] in
+      guard let self else { return }
+      if self.controller.prompt.request != nil {
+        self.controller.prompt.answer(false)
+      } else if let modal = self.controller.modals.current {
+        TwinShellModalLayer.backdropTapped(modal, in: self.controller.modals, app: self.app)
+      }
+    }
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.tab.liveState.isFullscreen
@@ -95,10 +113,58 @@ final class TwinMiniWindowRoot: NSView {
       wasQuestion = question
       controller.questionDidChange(showing: question)
     }
-    if tab.liveState.isFinding { TwinStub.notBuilt("mini-window find bar") }
     if tab.liveState.trouble != nil { TwinStub.notBuilt("mini-window page trouble card") }
-    if question { TwinStub.notBuilt("mini-window page questions and modals") }
+    updateFindBar(fullscreen: fullscreen)
+    updateQuestion()
     needsLayout = true
+  }
+
+  /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
+  private func updateFindBar(fullscreen: Bool) {
+    let shows = tab.liveState.isFinding && !fullscreen
+    let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
+    if shows, findBar == nil {
+      let bar = TwinFindBar(app: app, tab: tab, inMiniWindow: true)
+      addSubview(bar, positioned: .above, relativeTo: host)
+      findBar = bar
+      bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - TwinFindBar.height, width: host.frame.width, height: TwinFindBar.height)
+      TwinLayerMotion.set(bar, frame: findFrame, animation: motion)
+    } else if !shows, let bar = findBar {
+      findBar = nil
+      TwinLayerMotion.set(bar, frame: findFrame.offsetBy(dx: 0, dy: -TwinFindBar.height), animation: motion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.25)) { [weak bar] in bar?.removeFromSuperview() }
+    }
+  }
+
+  private var findFrame: CGRect { CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: TwinFindBar.height) }
+
+  /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
+  /// covers the find bar too, not the header. A tap on the scrim answers no (or does what the main window's would).
+  private func updateQuestion() {
+    let request = controller.prompt.request
+    let modal = request == nil ? controller.modals.current : nil
+    let key: String? = request.map { "prompt:\($0.title)" } ?? modal.map { "modal:\($0.id)" }
+    let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
+    if key != questionKey {
+      questionKey = key
+      question?.removeFromSuperview()
+      question = nil
+      if let request {
+        let view = TwinPrompts.view(for: .confirmation(request), presenter: controller.modals, app: app)
+        questionLayer.addSubview(view)
+        question = view
+      } else if let modal {
+        if modal.isPopup {
+          TwinStub.notBuilt("mini-window pop-ups and Peek")
+        } else {
+          let view = TwinPrompts.view(for: modal, presenter: controller.modals, app: app)
+          questionLayer.addSubview(view)
+          question = view
+        }
+      }
+      TwinLayerMotion.set(questionLayer.layer!, "opacity", to: key == nil ? 0 : 1, animation: motion)
+    }
+    questionLayer.takesClicks = key != nil
   }
 
   override func layout() {
@@ -127,6 +193,14 @@ final class TwinMiniWindowRoot: NSView {
     outline.frame = bounds
     outline.path = TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
+    questionLayer.frame = page
+    questionLayer.cornerRadius = max(0, radius - inset)
+    if let question {
+      let size = question.fittingSize
+      question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
+                              height: size.height)
+    }
     // The first link from another app: under the header's right end, pointing at its ways out.
     let state = controller.state
     let showsTip = state.showsTip && !fullscreen && !pageQuestionShowing && !state.showWorkspaceList
@@ -643,5 +717,31 @@ final class TwinMiniWindowTip: NSView {
       keysLabel.frame = CGRect(x: 12 - 2, y: titleLabel.frame.maxY + 2, width: ks.width, height: ks.height)
     }
     close.frame = CGRect(x: bounds.width - 8 - 14, y: 8, width: 14, height: 14)
+  }
+}
+
+extension TwinMiniWindowRoot {
+  /// The page's question layer: black at 10 % over the page (its corners), taking clicks only while a question shows.
+  final class QuestionLayer: NSView {
+    var tap: (() -> Void)?
+    var takesClicks = false
+    var cornerRadius: CGFloat = 0 { didSet { layer?.cornerRadius = cornerRadius } }
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+      layer?.masksToBounds = true
+      layer?.cornerCurve = .continuous
+      layer?.opacity = 0
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { tap?() }
   }
 }
