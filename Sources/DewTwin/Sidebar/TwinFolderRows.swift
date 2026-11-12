@@ -6,7 +6,7 @@ import DewCore
 /// 60 % bold at 85 %) in the pages' icon column, the folder's icon (open or closed outline in the accent, or its emoji or
 /// symbol) one column right, then its name, 13 pt semibold at 85 %, and closed, "· N pages". A click opens or closes it.
 ///
-/// Not built yet: rename, ⋯ and ✓ on hover, the drag, the icon picker, the peek, the drop-in glow and
+/// Not built yet: the ✓'s strikethrough of the name, the drag, the icon picker, the peek, the drop-in glow and
 /// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
 @MainActor
 final class TwinFolderRow: NSView {
@@ -20,6 +20,14 @@ final class TwinFolderRow: NSView {
   private let count = NSTextField(labelWithString: "")
   private var observation: TwinObservation?
   private var wasCollapsed: Bool?
+  /// On hover: ⋯ (the folder's menu) and ✓ (mark its pages done); renaming: the field and Save / Cancel.
+  private let more = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
+  private let doneButton = TwinTabActionButton(symbol: "checkmark")
+  private var renameField: SidebarNSTextField?
+  private var renameText = ""
+  private let save = TwinRenameButton()
+  private var doneTip: TwinToolTip?
+  private var actionsShown: Bool?
 
   init(app: AppState, folder: PageFolder) {
     self.app = app
@@ -38,6 +46,28 @@ final class TwinFolderRow: NSView {
       label.maximumNumberOfLines = 1
       addSubview(label)
     }
+    for view in [more, doneButton, save] as [NSView] { addSubview(view) }
+    more.setAccessibilityLabel("Folder options")
+    more.setAccessibilityIdentifier("folderRow.options")
+    doneButton.setAccessibilityLabel("Mark folder as done")
+    doneButton.setAccessibilityIdentifier("folderRow.done")
+    more.action = { [weak self] in
+      guard let self else { return }
+      TwinMenus.menu(TwinFolderMenu.items(for: self.folder, app: self.app)).popUp(positioning: nil, at: CGPoint(x: 0, y: self.more.bounds.maxY + 2),
+                                                                                   in: self.more)
+    }
+    doneButton.action = { [weak self] in
+      guard let self else { return }
+      self.app.actions.requestMarkFolderAsDone(self.folder)
+    }
+    doneButton.onHover = { [weak self] on in
+      guard let self else { return }
+      if on { self.app.sidebar.folderButtonHoverID = self.folder.id }
+      else if self.app.sidebar.folderButtonHoverID == self.folder.id { self.app.sidebar.folderButtonHoverID = nil }
+      FolderPeek.hoverChanged(self.app)
+    }
+    doneTip = TwinToolTip(on: doneButton, app: app, text: { "Mark the folder's pages as done" }, side: .trailing)
+    save.action = { [weak self] in self?.commitRename() }
     observe()
   }
 
@@ -80,7 +110,6 @@ final class TwinFolderRow: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let palette = app.palette
-    if app.sidebar.renamingFolderItemID == folder.id { TwinStub.notBuilt("folder rename field") }
     let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
     fill.frame = bounds
     fill.path = TwinShapes.continuous(pill, radius: Metrics.tabRowCornerRadius)
@@ -89,7 +118,6 @@ final class TwinFolderRow: NSView {
     let hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 / 3) : palette.frameHighlight
     fill.fillColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered)
-    if hovered { TwinStub.notBuilt("folder row ⋯ and ✓") }
     // The caret: in the 25 pt column after 5 pt of padding, the inner box 5 pt in from the pill's top and bottom.
     let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
                         height: pill.height - 2 * Metrics.tabPadding)
@@ -112,9 +140,31 @@ final class TwinFolderRow: NSView {
     let side = Metrics.faviconSize + 2
     icon.frame = CGRect(x: iconColumn.midX - side / 2, y: iconColumn.midY - side / 2, width: side, height: side)
     icon.show(icon: folder.icon, fallback: PageFolder.defaultSymbol, tint: palette.accent, open: !folder.isCollapsed)
-    // The name and, closed, its count.
+    // ⋯ and ✓ while hovered (sliding in 10 pt and fading), in the pill's 5 pt padding at its end.
+    let renaming = app.sidebar.renamingFolderItemID == folder.id
+    let showsActions = hovered && !renaming
+    let actionsWidth: CGFloat = 2 * Metrics.leftIconWidth
+    var actionsX = pill.maxX - Metrics.tabPadding - actionsWidth
+    for button in [more, doneButton] {
+      button.frame = CGRect(x: actionsX, y: column.minY, width: Metrics.leftIconWidth, height: column.height)
+      actionsX += Metrics.leftIconWidth
+      button.needsLayout = true
+    }
+    if showsActions != actionsShown {
+      let motion = actionsShown == nil ? nil : AnimationPolicy.app(.interactiveSpring())
+      actionsShown = showsActions
+      for button in [more, doneButton] {
+        button.isHidden = false
+        TwinLayerMotion.set(button.layer!, "opacity", to: showsActions ? 1 : 0, animation: motion)
+        TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: showsActions ? 0 : 10, animation: motion)
+      }
+    }
+    more.isEnabled = showsActions
+    doneButton.isEnabled = showsActions
+    // The name and, closed, its count (or, renaming, the field and Save / Cancel).
     let textX = iconColumn.maxX + Metrics.tabPadding
-    let available = max(0, pill.maxX - Metrics.tabPadding - textX)
+    let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))
+    updateRename(renaming, x: textX, width: pill.maxX - Metrics.tabPadding - textX, midY: pill.midY)
     title.attributedStringValue = NSAttributedString(string: folder.displayName, attributes: [
       .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
     ])
@@ -148,10 +198,7 @@ final class TwinFolderRow: NSView {
   }
 
   override func mouseDown(with event: NSEvent) {
-    if event.clickCount >= 2 {
-      TwinStub.notBuilt("folder rename by double-click")
-      app.sidebar.renamingFolderItemID = folder.id
-    }
+    if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = folder.id }
   }
 
   override func mouseUp(with event: NSEvent) {
@@ -162,6 +209,46 @@ final class TwinFolderRow: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: .pointingHand)
+  }
+
+  /// FolderRowView's rename: the name's field (13 pt semibold, the accent's caret), then Save, or Cancel while it's the
+  /// name it had; Return or a click away renames, Esc cancels.
+  private func updateRename(_ renaming: Bool, x: CGFloat, width: CGFloat, midY: CGFloat) {
+    title.isHidden = renaming
+    if renaming { count.isHidden = true }
+    save.isHidden = !renaming
+    guard renaming else {
+      renameField?.removeFromSuperview()
+      renameField = nil
+      return
+    }
+    let field = renameField ?? {
+      let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: true, accent: app.palette.accent)
+      field.endsOnClickAway = true
+      field.drawsBackground = false
+      field.isBezeled = false
+      field.isBordered = false
+      field.focusRingType = .none
+      field.usesSingleLineMode = true
+      field.cell?.isScrollable = true
+      field.placeholderString = PageFolder.defaultName
+      renameText = folder.name
+      field.stringValue = renameText
+      field.delegate = self
+      addSubview(field)
+      renameField = field
+      return field
+    }()
+    save.show(cancel: renameText.trimmingCharacters(in: .whitespaces) == folder.name, palette: app.palette, appearance: effectiveAppearance)
+    let saveSize = save.fittingSize
+    save.frame = CGRect(x: x + width - saveSize.width, y: midY - saveSize.height / 2, width: saveSize.width, height: saveSize.height)
+    field.frame = CGRect(x: x - 2, y: midY - 8, width: max(0, width - saveSize.width - Metrics.tabPadding + 2), height: 16)
+  }
+
+  private func commitRename() {
+    app.actions.renameFolder(folder, as: renameText)
+    let app = self.app
+    DispatchQueue.main.async { app.sidebar.renamingFolderItemID = nil }
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
@@ -398,5 +485,174 @@ final class TwinCardedTabRow: NSView {
     slice.show(edges, palette: app.palette)
     row.frame = CGRect(x: FolderMetrics.indent, y: edges.paddingTop, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
                        height: max(0, bounds.height - edges.paddingTop - edges.paddingBottom))
+  }
+}
+
+extension TwinFolderRow: NSTextFieldDelegate {
+  func controlTextDidBeginEditing(_ notification: Notification) {
+    (notification.object as? SidebarNSTextField)?.configureEditor()
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    renameText = (notification.object as? NSTextField)?.stringValue ?? renameText
+    needsLayout = true
+  }
+
+  /// A click away keeps what was typed, as Return does.
+  func controlTextDidEndEditing(_ notification: Notification) {
+    guard app.sidebar.renamingFolderItemID == folder.id else { return }
+    app.actions.renameFolder(folder, as: renameText)
+    app.sidebar.renamingFolderItemID = nil
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    switch selector {
+    case #selector(NSResponder.insertNewline(_:)):
+      commitRename()
+      return true
+    case #selector(NSResponder.cancelOperation(_:)):
+      renameText = folder.name
+      app.sidebar.renamingFolderItemID = nil
+      return true
+    default:
+      return false
+    }
+  }
+}
+
+/// A row's icon button (DesignSystem/ButtonStyles.swift's `tabActionStyle(.icon)`): 13 pt bold, primary at 60 %, at 85 %
+/// until hovered; hovered, on primary 8 % (r6), easing over 0.1 s.
+@MainActor
+final class TwinTabActionButton: NSView {
+  var action: (() -> Void)?
+  var onHover: ((Bool) -> Void)?
+  var isEnabled = true
+  private let symbol: String
+  private let rotation: CGFloat
+  private let glyph = CALayer()
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+
+  init(symbol: String, rotation: CGFloat = 0) {
+    self.symbol = symbol
+    self.rotation = rotation
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = Metrics.tabActionCornerRadius
+    layer?.cornerCurve = .continuous
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+    layer?.addSublayer(glyph)
+    setAccessibilityRole(.button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+    if let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      glyph.contents = image.image
+      glyph.contentsScale = image.scale
+      glyph.bounds = CGRect(origin: .zero, size: image.size)
+      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation))
+      glyph.opacity = hovering ? 1 : 0.85
+    }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  private func setHover(_ on: Bool) {
+    hovering = on
+    onHover?(on)
+    let fade = CATransition()
+    fade.duration = AnimationPolicy.app.enabled ? 0.1 : 0
+    fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer?.add(fade, forKey: "twin.hover")
+    needsLayout = true
+  }
+
+  override func mouseEntered(with event: NSEvent) { setHover(true) }
+  override func mouseExited(with event: NSEvent) { setHover(false) }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+}
+
+/// Save / Cancel beside a rename field (Rows/SidebarRowSupport.swift's `SaveFromTextFieldButton` on `.tabRename`): the
+/// title on its colour at 30 % (50 % hovered), r5, 5 pt above and below; Save in the accent, Cancel in secondary at 50 %.
+@MainActor
+final class TwinRenameButton: NSView {
+  var action: (() -> Void)?
+  private let label = NSTextField(labelWithString: "Save")
+  private var color: NSColor = .labelColor
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.cornerRadius = 5
+    layer?.cornerCurve = .continuous
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    addSubview(label)
+    setAccessibilityRole(.button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize {
+    let s = label.intrinsicContentSize
+    return NSSize(width: s.width - 4 + 20, height: s.height + 10)
+  }
+
+  func show(cancel: Bool, palette: Palette, appearance: NSAppearance) {
+    label.stringValue = cancel ? "Cancel" : "Save"
+    color = cancel ? NSColor.secondaryLabelColor.opacity(0.5) : palette.accent
+    layer?.backgroundColor = color.opacity(hovering ? 0.5 : 0.3).cgColor(in: appearance)
+    label.textColor = .labelColor
+    setAccessibilityLabel(label.stringValue)
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; layer?.backgroundColor = color.opacity(0.5).cgColor(in: effectiveAppearance) }
+  override func mouseExited(with event: NSEvent) { hovering = false; layer?.backgroundColor = color.opacity(0.3).cgColor(in: effectiveAppearance) }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 }
