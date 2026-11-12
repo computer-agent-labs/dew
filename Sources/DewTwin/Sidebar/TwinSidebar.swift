@@ -12,8 +12,8 @@ import DewCore
 /// placement it had on screen (a docked column slides out as the column), and sits past the window's left edge, its
 /// shadow too; a placement change while hidden doesn't animate.
 ///
-/// Built so far: the docked column and the floating panel, the workspace column's tiles, the workspace's title and
-/// actions row, the page list. Not yet: the floating panel's header (stoplights, toggle), the applets, the cards under the
+/// Built so far: the docked column and the floating panel, the workspace column's tiles, the applets, the workspace's
+/// title and actions row, the page list. Not yet: the floating panel's header (stoplights, toggle), the cards under the
 /// list, the player card, the workspace row option, the swipe between workspaces
 /// (`TwinStub`; their room is kept).
 @MainActor
@@ -24,6 +24,7 @@ final class TwinSidebar: NSView {
   private let workspaceTitle: TwinWorkspaceTitle
   private let workspaceColumn: TwinWorkspaceColumn
   private let actionsRow: TwinWorkspaceActions
+  private let applets: TwinApplets
   private var observation: TwinObservation?
   private var workspaceID: UUID?
   /// The floating panel's glass and outline, and its shadow on the page.
@@ -48,6 +49,7 @@ final class TwinSidebar: NSView {
     workspaceTitle = TwinWorkspaceTitle(app: app)
     workspaceColumn = TwinWorkspaceColumn(app: app)
     actionsRow = TwinWorkspaceActions(app: app)
+    applets = TwinApplets(app: app)
     panelBackground = TwinFloatingPanel(app: app)
     controller.table = table
     controller.sideTable = sideTable
@@ -59,6 +61,7 @@ final class TwinSidebar: NSView {
     addSubview(panelShadow)
     addSubview(panelBackground)
     addSubview(workspaceColumn)
+    addSubview(applets)
     addSubview(workspaceTitle)
     addSubview(actionsRow)
     addSubview(list)
@@ -67,6 +70,7 @@ final class TwinSidebar: NSView {
       _ = self?.app.currentWorkspace?.id
       _ = self?.app.workspaceRow.isOn
       _ = self?.app.actions.showsApplets(in: self?.app.currentWorkspace)
+      if let ws = self?.app.currentWorkspace { _ = self?.app.library.applets(for: ws).count }
     }, changed: { [weak self] _ in self?.updateWorkspace() })
     updateWorkspace()
     E2EViewFramesTwin.tag(self, "sidebar")
@@ -80,6 +84,7 @@ final class TwinSidebar: NSView {
   private func updateWorkspace() {
     if let workspace = app.currentWorkspace {
       controller.setWorkspace(workspace)
+      applets.show(workspace)
     }
     if app.workspaceRow.isOn { TwinStub.notBuilt("workspace row option") }
     needsLayout = true
@@ -167,9 +172,15 @@ final class TwinSidebar: NSView {
     // TabColumnView: the applets (when shown) and 16 pt, the title (36), 2 pt, the actions row (22), then 8 − 2 pt to the
     // list (its rows' pills are 2 pt inside them).
     if let workspace = app.currentWorkspace, app.actions.showsApplets(in: workspace) {
-      TwinStub.notBuilt("applets")
-    } else if !row {
-      y += (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2
+      // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 16 pt above the title.
+      applets.isHidden = false
+      y += row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2
+      let h = applets.height(width: columnWidth)
+      applets.frame = CGRect(x: left, y: y, width: columnWidth, height: h)
+      y += h + 16
+    } else {
+      applets.isHidden = true
+      if !row { y += (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2 }
     }
     workspaceTitle.frame = CGRect(x: left, y: y, width: columnWidth, height: Metrics.tabPillHeight)
     y += Metrics.tabPillHeight + 2

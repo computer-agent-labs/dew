@@ -1,0 +1,358 @@
+import AppKit
+import DewCore
+
+/// The applets above the workspace's title (Sidebar/AppletsSectionView.swift's `AppletsSectionView`, in AppKit): the
+/// set's tiles laid out by today's `AppletGrid` (rows of three, four sharing one row while they fit, columns that no
+/// longer fit hidden), then the "+" place while the last row has room; with no applet, the dashed "Add applets +" box.
+/// A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 % light / 6 % dark) with the rows' emboss, the
+/// open applet's tint at 28 % (14 % hovered), easing over 0.1 s. A click opens the applet; its menu as today's.
+///
+/// Not built yet: the ⌥ number badges, dragging tiles and pages onto the set, its drop outline, the bouncy press, the
+/// fastSnap as the set changes (`TwinStub`).
+@MainActor
+final class TwinApplets: NSView {
+  private let app: AppState
+  private var workspace: Workspace?
+  private var tiles: [UUID: Tile] = [:]
+  private let slot = Slot()
+  private let addBox = AddBox()
+  private var slotTip: TwinToolTip?
+  private var addTip: TwinToolTip?
+  private var observation: TwinObservation?
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(slot)
+    addSubview(addBox)
+    slot.action = { [weak self] in self?.openPicker() }
+    addBox.action = { [weak self] in self?.openPicker() }
+    slotTip = TwinToolTip(on: slot, app: app, text: { "Add an applet" })
+    addTip = TwinToolTip(on: addBox, app: app, text: { [weak self] in
+      self?.workspace?.appletScope != .shared ? "Pin web apps for this workspace (it has its own profile, so its own applets)"
+        : "Pin web apps above your pages, in every workspace"
+    })
+    E2EViewFramesTwin.tag(self, "applets")
+    observation = TwinObservation(read: { [weak self] in
+      guard let self, let ws = self.workspace else { return }
+      _ = self.app.library.applets(for: ws).map(\.id)
+      _ = self.app.sidebar.isDragging
+      _ = self.app.sidebar.appletDrag != nil
+      _ = self.app.activeApplet?.id
+      _ = self.app.palette.accent
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(_ workspace: Workspace) {
+    guard workspace !== self.workspace else { return }
+    self.workspace = workspace
+    needsLayout = true
+  }
+
+  /// The grid's height at `width`.
+  func height(width: CGFloat) -> CGFloat {
+    guard let workspace else { return 0 }
+    let applets = app.library.applets(for: workspace)
+    if applets.isEmpty { return AppletGrid.tileHeight }
+    let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
+    return AppletGrid.height(places: places, width: width)
+  }
+
+  private func openPicker() {
+    guard let workspace, app.actions.appletPlacesLeft(in: workspace) > 0 else { return }
+    app.commandSystem?.env.modals.present(.appletPicker)
+  }
+
+  override func layout() {
+    super.layout()
+    guard let workspace else { return }
+    let applets = app.library.applets(for: workspace)
+    if app.sidebar.tabDrag != nil || app.sidebar.appletDrag != nil { TwinStub.notBuilt("applets drag and drop") }
+    if !(app.commandSystem?.env.keyboard.appletBadgePlaces ?? []).isEmpty { TwinStub.notBuilt("applet number badges") }
+    let width = bounds.width
+    addBox.isHidden = !applets.isEmpty
+    if applets.isEmpty {
+      for tile in tiles.values { tile.removeFromSuperview() }
+      tiles = [:]
+      slot.isHidden = true
+      addBox.frame = CGRect(x: 0, y: 0, width: width, height: AppletGrid.tileHeight)
+      addBox.needsLayout = true
+      return
+    }
+    let fitsFour = AppletGrid.fitsFourInARow(width: width)
+    let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
+    let showPlus = places > applets.count && !app.sidebar.isDragging && app.actions.editsApplets(in: workspace)
+    let shownColumns = AppletGrid.shownColumns(width: width)
+    let frames = AppletGrid.frames(places: places, width: width, shownColumns: shownColumns)
+    var seen = Set<UUID>()
+    for (index, tab) in applets.enumerated() {
+      let tile = tiles[tab.id] ?? {
+        let tile = Tile(app: app, tab: tab, workspace: workspace)
+        addSubview(tile)
+        tiles[tab.id] = tile
+        return tile
+      }()
+      seen.insert(tab.id)
+      let shown = AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
+      tile.isHidden = !shown
+      if index < frames.count { tile.frame = frames[index] }
+      E2EViewFramesTwin.tag(tile, shown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
+      tile.needsLayout = true
+    }
+    for (id, tile) in tiles where !seen.contains(id) { tile.removeFromSuperview(); tiles[id] = nil }
+    slot.isHidden = !(showPlus && AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns))
+    if applets.count < frames.count { slot.frame = frames[applets.count] }
+    slot.needsLayout = true
+  }
+
+  /// One applet's tile.
+  final class Tile: NSView {
+    private let app: AppState
+    let tab: BrowserTab
+    private let workspace: Workspace
+    private let chip = CAShapeLayer()
+    private let tint = CAShapeLayer()
+    private let emboss = TwinEmboss()
+    private let favicon: TwinFavicon
+    private var hovered = false
+    private var tracking: NSTrackingArea?
+    private var toolTip2: TwinToolTip?
+
+    init(app: AppState, tab: BrowserTab, workspace: Workspace) {
+      self.app = app
+      self.tab = tab
+      self.workspace = workspace
+      favicon = TwinFavicon(app: app)
+      super.init(frame: .zero)
+      wantsLayer = true
+      layerUsesCoreImageFilters = true
+      for l in [chip, tint] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      layer?.addSublayer(emboss.shadow)
+      layer?.addSublayer(chip)
+      layer?.addSublayer(tint)
+      layer?.addSublayer(emboss.light)
+      favicon.tab = tab
+      favicon.size = 18
+      favicon.cornerRadius = 3.8
+      addSubview(favicon)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(tab.titleForTabRow)
+      toolTip2 = TwinToolTip(on: self, app: app, text: { [weak tab] in tab?.titleForTabRow ?? "" })
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let dark = ColorMath.isDark(appearance)
+      let radius = Metrics.tabRowCornerRadius
+      let path = TwinShapes.continuous(bounds, radius: radius)
+      chip.frame = bounds
+      chip.path = path
+      chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+      tint.frame = bounds
+      tint.path = path
+      let active = app.activeApplet === tab && workspace === app.currentWorkspace
+      let lit: CGFloat = active ? 0.28 : (hovered && !app.sidebar.isDragging ? 0.14 : 0)
+      // `appletTint`: the accent in Magic, else Main's colour (the accent).
+      TwinLayerMotion.replace(tint, "fillColor", to: app.palette.accent.opacity(lit).cgColor(in: appearance),
+                              animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
+      favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      app.actions.goToApplet(tab)
+    }
+
+    override func resetCursorRects() {
+      super.resetCursorRects()
+      if !(app.activeApplet === tab && workspace === app.currentWorkspace) { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+      var items: [DewMenuItem] = []
+      if app.actions.editsApplets(in: workspace) {
+        items.append(.button("Unpin", systemImage: "pin.slash") { [app, tab, workspace] in app.actions.unpinApplet(tab, otherwise: workspace) })
+      }
+      items.append(.button("Reload", systemImage: "arrow.clockwise", enabled: tab.liveState.hasBrowser) { [app, tab] in app.runtime.reload(tab) })
+      items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: tab.liveState.hasBrowser) { [app, tab] in app.effects.unload(tab) })
+      items.append(.divider)
+      items.append(.button("Copy Link", systemImage: "link", enabled: tab.url != nil) { [tab] in
+        guard let url = tab.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+      })
+      return TwinMenus.menu(items)
+    }
+  }
+
+  /// The dashed outline (`AppletDashedShape`): primary at 20 %, 1 pt, 3 on 3 off; solid at 32 % while hovered.
+  class Dashed: NSView {
+    var action: (() -> Void)?
+    let outline = CAShapeLayer()
+    var hovered = false
+    private var tracking: NSTrackingArea?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      outline.fillColor = nil
+      outline.lineWidth = 1
+      outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "lineDashPattern": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(outline)
+      setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      outline.frame = bounds
+      outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabRowCornerRadius - 0.5)
+      outline.strokeColor = NSColor.labelColor.opacity(hovered ? 0.32 : 0.2).cgColor(in: effectiveAppearance)
+      outline.lineDashPattern = hovered ? nil : [3, 3]
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true; ease() }
+    override func mouseExited(with event: NSEvent) { hovered = false; ease() }
+
+    private func ease() {
+      let fade = CATransition()
+      fade.duration = AnimationPolicy.app.enabled ? 0.1 : 0
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      layer?.add(fade, forKey: "twin.hover")
+      needsLayout = true
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+
+    override func resetCursorRects() {
+      super.resetCursorRects()
+      addCursorRect(bounds, cursor: .pointingHand)
+    }
+  }
+
+  /// A free place (`AppletSlot`): "+", 13 pt, primary at 28 % (50 % hovered).
+  final class Slot: Dashed {
+    private let plus = CALayer()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      layer?.addSublayer(plus)
+      setAccessibilityLabel("Add an applet")
+      E2EViewFramesTwin.tag(self, "applets.slot.0")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+      super.layout()
+      if let image = TwinSymbols.image("plus", pointSize: 13, color: NSColor.labelColor.opacity(hovered ? 0.5 : 0.28),
+                                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        plus.contents = image.image
+        plus.contentsScale = image.scale
+        plus.bounds = CGRect(origin: .zero, size: image.size)
+        plus.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      }
+    }
+  }
+
+  /// No applet yet (`AppletAddBox`): "Add applets +" over "or drag a page here to pin it" (11 pt), the second line
+  /// shortened, then gone, then only the "+", as it narrows; primary at 38 % (60 % hovered).
+  final class AddBox: Dashed {
+    private let first = NSTextField(labelWithString: "Add applets")
+    private let second = NSTextField(labelWithString: "")
+    private let plus = CALayer()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      first.font = .systemFont(ofSize: 13)
+      second.font = .systemFont(ofSize: 11)
+      addSubview(first)
+      addSubview(second)
+      layer?.addSublayer(plus)
+      setAccessibilityLabel("Add applets")
+      E2EViewFramesTwin.tag(self, "applets.add")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+      super.layout()
+      let ink = NSColor.labelColor.opacity(hovered ? 0.6 : 0.38)
+      first.textColor = ink
+      second.textColor = ink
+      let plusImage = TwinSymbols.image("plus", pointSize: 12, color: ink, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+      let plusSize = plusImage?.size ?? .zero
+      plus.contents = plusImage?.image
+      plus.contentsScale = plusImage?.scale ?? 2
+      let fs = first.intrinsicContentSize
+      let addWidth = fs.width - 4 + 6 + plusSize.width
+      // `ViewThatFits`: the longest that fits.
+      var secondText: String?
+      for candidate in ["or drag a page here to pin it", "or drag a page here"] {
+        second.stringValue = candidate
+        if second.intrinsicContentSize.width - 4 <= bounds.width, addWidth <= bounds.width { secondText = candidate; break }
+      }
+      let showsAdd = addWidth <= bounds.width
+      first.isHidden = !showsAdd
+      second.isHidden = secondText == nil
+      let lineGap: CGFloat = 1
+      let ss = second.intrinsicContentSize
+      let block = (showsAdd ? fs.height : plusSize.height) + (secondText != nil ? lineGap + ss.height : 0)
+      var y = (bounds.height - block) / 2
+      if showsAdd {
+        let x = (bounds.width - addWidth) / 2
+        first.frame = CGRect(x: x - 2, y: y, width: fs.width, height: fs.height)
+        plus.bounds = CGRect(origin: .zero, size: plusSize)
+        plus.position = CGPoint(x: x + fs.width - 4 + 6 + plusSize.width / 2, y: y + fs.height / 2)
+        y += fs.height + lineGap
+      } else {
+        plus.bounds = CGRect(origin: .zero, size: plusSize)
+        plus.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      }
+      if secondText != nil {
+        second.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
+      }
+    }
+  }
+}
