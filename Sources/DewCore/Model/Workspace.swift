@@ -382,8 +382,15 @@ extension Workspace {
 }
 
 extension String {
-  /// True when the string is exactly one emoji grapheme.
+  /// True when the string is exactly one emoji grapheme: one shown as emoji by default (🥔, ⛩, 🇪🇸, 👩‍💻), or a text-style
+  /// emoji asked for as emoji, its base followed by U+FE0F (⌨️, ©️, ‼️, ↔️) or a keycap (1️⃣, #️⃣). Not such a base at
+  /// or below U+238C alone (⌨, ©, a digit; one above it, like ☺ or ✈, passes as before), a digit, # or * with U+FE0F but
+  /// no keycap (shown as text), text, two emoji, or mojibake.
   public var isSingleEmoji: Bool {
-    count == 1 && unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }
+    guard count == 1 else { return false }
+    let scalars = Array(unicodeScalars)
+    if scalars.contains(where: { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }) { return true }
+    guard scalars.count >= 2, scalars[0].properties.isEmoji, scalars[1].value == 0xFE0F else { return false }
+    return scalars[0].value > 0x7F || scalars.last?.value == 0x20E3
   }
 }
