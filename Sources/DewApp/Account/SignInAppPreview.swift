@@ -233,6 +233,20 @@ struct PreviewWindow: View {
       }
     }
     .frame(width: size.width, height: size.height, alignment: .topLeading)
+    // Variant A: the window blurs under its note, as behind a sheet.
+    .blur(radius: dimmedForMacOS ? 6 : 0)
+    .overlay {
+      if case .macOSAsking(let asking) = spec.overlay {
+        MacOSAskingOverlay(asking: asking)
+          .frame(width: size.width, height: size.height)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+    }
+  }
+
+  private var dimmedForMacOS: Bool {
+    if case .macOSAsking(let asking) = spec.overlay { return asking.style == .dim }
+    return false
   }
 
   private func accent(_ t: PreviewTheme) -> Color {
@@ -472,7 +486,7 @@ private struct PreviewHighlightRing: View {
   }
 }
 
-/// Dew's new page: today's gradient (the new page's own, `NewPageBackdrop`) and the search bar on glass.
+/// Dew's new page: today's gradient (the new page's own, `NewPageBackdrop`) and the search bar.
 private struct PreviewNewPage: View {
   let theme: PreviewTheme
 
@@ -487,9 +501,12 @@ private struct PreviewNewPage: View {
       }
       .padding(.horizontal, 22)
       .frame(width: 440, height: 60)
+      // Drawn, not Liquid Glass: the glass followed a switch between light and dark on its own clock, 0.25–0.35 s after
+      // the rest of the preview (2026-11-12). At rest the glass under the old fill read as the fill's colour,
+      // opaque, with a soft shadow; this is that.
       .background {
-        shape.fill((theme.dark ? SetupColors.ink : SetupColors.paper).opacity(theme.dark ? 0.8 : 0.72))
-          .liquidGlass(in: shape)
+        shape.fill(theme.dark ? SetupColors.ink : SetupColors.paper)
+          .shadow(color: .black.opacity(theme.dark ? 0.3 : 0.1), radius: 10, y: 3)
       }
     }
     .clipped()

@@ -1,0 +1,93 @@
+import Foundation
+import os
+
+/// Setup's wait for macOS's answer to "Make Dew my default", ended by the first sign of it (a fixed check for a change
+/// would wait out its whole 6 s after Keep, since a no never brings one).
+///
+/// - macOS's call (`ask`) returns once its prompt is answered: a no (Keep) is the answer at once; after a yes the change
+///   can take a moment to read back, so the wait goes on until it does (up to `afterYes`).
+/// - The prompt going away is the other sign: once it's been gone for `settle`, the wait ends with what the default
+///   browser is then, without waiting for the call. If the call comes back later, `onAnswer` runs, so a yes that was
+///   slow to show still counts.
+/// - While the prompt is up the wait goes on, so Back waits for it, until `stopped` says to stop (Cancel:
+///   the prompt stays, and `onAnswer` still runs when it's answered).
+@MainActor
+public struct DefaultBrowserWait {
+  nonisolated private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "onboarding")
+
+  /// macOS's call: `false` when it said no (Keep, or it couldn't ask).
+  public var ask: @MainActor () async -> Bool
+  public var isDefault: @MainActor () -> Bool
+  public var promptShowing: @MainActor () -> Bool
+  /// Stop waiting (Cancel): the wait ends with what the default browser is now.
+  public var stopped: @MainActor () -> Bool = { false }
+  /// How long the prompt stays gone before the page reads the default browser (its fade is about 0.2 s).
+  public var settle: Duration = .milliseconds(250)
+  /// After a yes, how long to wait for the change to read back.
+  public var afterYes: Duration = .seconds(6)
+  public var tick: Duration = .milliseconds(50)
+  /// Once macOS's call is back (and after a yes, the change has read back or `afterYes` is up), even when the wait
+  /// ended before it.
+  public var onAnswer: @MainActor () -> Void = {}
+
+  public init(ask: @escaping @MainActor () async -> Bool, isDefault: @escaping @MainActor () -> Bool,
+              promptShowing: @escaping @MainActor () -> Bool, stopped: @escaping @MainActor () -> Bool = { false },
+              onAnswer: @escaping @MainActor () -> Void = {}) {
+    self.ask = ask
+    self.isDefault = isDefault
+    self.promptShowing = promptShowing
+    self.stopped = stopped
+    self.onAnswer = onAnswer
+  }
+
+  /// Whether Dew is the default browser once the answer is known.
+  public func run() async -> Bool {
+    let clock = ContinuousClock()
+    let start = clock.now
+    let answer = Answer()
+    let ask = ask, isDefault = isDefault, afterYes = afterYes, tick = tick, onAnswer = onAnswer
+    Task { @MainActor in
+      let yes = await ask()
+      answer.yes = yes
+      Self.log.notice("default browser: macOS answered \(yes ? "yes" : "no", privacy: .public) after \(Self.seconds(clock.now - start), privacy: .public)")
+      if yes {
+        let asked = clock.now
+        while !isDefault(), clock.now - asked < afterYes { try? await Task.sleep(for: tick) }
+      }
+      answer.done = true
+      onAnswer()
+    }
+    var seenPrompt = false
+    var goneSince: ContinuousClock.Instant?
+    while true {
+      if isDefault() { return true }
+      if answer.yes == false || answer.done { return isDefault() }
+      if stopped() {
+        Self.log.notice("default browser: stopped waiting \(Self.seconds(clock.now - start), privacy: .public) in; macOS's prompt stays until it's answered")
+        return isDefault()
+      }
+      if promptShowing() {
+        seenPrompt = true
+        goneSince = nil
+      } else if seenPrompt, answer.yes == nil {
+        let since = goneSince ?? clock.now
+        goneSince = since
+        if clock.now - since >= settle {
+          Self.log.notice("default browser: the prompt went away \(Self.seconds(since - start), privacy: .public) in; the page reads it now")
+          return isDefault()
+        }
+      }
+      try? await Task.sleep(for: tick)
+    }
+  }
+
+  nonisolated private static func seconds(_ duration: Duration) -> String {
+    String(format: "%.2f s", Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18)
+  }
+}
+
+@MainActor
+private final class Answer {
+  var yes: Bool?
+  var done = false
+}

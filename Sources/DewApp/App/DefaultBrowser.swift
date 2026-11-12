@@ -1,9 +1,12 @@
 import AppKit
 import DewCore
+import os
 
 /// Whether Dew handles http(s) links, and asking macOS to make it so.
 @MainActor
 enum DefaultBrowser {
+  nonisolated private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "onboarding")
+
   static func systemDefaultBrowser() -> URL? {
     NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)
   }
@@ -23,13 +26,25 @@ enum DefaultBrowser {
     return executable.map(browserPrompters.contains) == true ? .linkRouter : .other
   }
 
-  /// Asks macOS to make Dew the http(s) handler (the system shows its confirmation), then waits up to `timeout`
-  /// for the change like the old flow. Returns whether Dew is the default browser.
+  /// Asks macOS to make Dew the http(s) handler: it shows its prompt ("Use “Dew”" / "Keep “Safari”"), and the call
+  /// returns once that's answered. `false` when macOS said no (Keep, or it couldn't ask): https isn't asked after a no.
+  static func askMacOS() async -> Bool {
+    for scheme in ["http", "https"] {
+      do {
+        try await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme)
+      } catch {
+        log.notice("default browser: macOS didn't make Dew the \(scheme, privacy: .public) handler: \(error.localizedDescription, privacy: .public)")
+        return false
+      }
+    }
+    return true
+  }
+
+  /// Asks macOS (`askMacOS`), then after a yes waits up to `timeout` for the change; after a no it
+  /// doesn't wait for a change that won't come. Returns whether Dew is the default browser.
   static func makeDewDefault(timeout: TimeInterval = 6) async -> Bool {
     if isDew { return true }
-    for scheme in ["http", "https"] {
-      try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme)
-    }
+    guard await askMacOS() else { return isDew }
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
       if isDew { return true }

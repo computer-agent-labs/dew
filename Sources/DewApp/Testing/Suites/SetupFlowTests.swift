@@ -528,7 +528,7 @@ extension DewAccountSuites {
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
-    s.test("setup: while macOS asks about the default browser, Not now and Back wait for the answer",
+    s.test("setup: while macOS asks about the default browser, Back waits, the preview waits with it (dim or point), and Cancel goes on",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
@@ -536,12 +536,16 @@ extension DewAccountSuites {
       let app = try ctx.unwrap(E2EDew.app, "app")
       try await E2EDew.signIn(ctx, email: "setup-default@example.com", name: "Default Tester")
       let restore = SetupRestore(app: app)
+      let styleKey = "SetupDefaultPromptStyle"
+      let style = UserDefaults.standard.object(forKey: styleKey)
       ctx.onCleanup {
         app.onboarding = nil
         restore.restore()
+        UserDefaults.standard.set(style, forKey: styleKey)
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
+      UserDefaults.standard.removeObject(forKey: styleKey)
       // Dew run from where the Dock doesn't keep apps: the welcome card doesn't offer it, and Let's go adds nothing.
       let dock = RecordingDock()
       dock.canAddApps = false
@@ -559,17 +563,31 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Make it the default")
       try await Self.click("setup.primary", "Make Dew my default", in: w, ctx)
       try await ctx.waitUntil("macOS is asking", timeout: 3) { setup.askingForDefault && answer != nil }
-      try await Self.click("setup.notNow", "Not now", in: w, ctx)
       try await Self.click("setup.back", "Back", in: w, ctx)
       try await Task.sleep(for: .milliseconds(400))
-      ctx.expectEqual(setup.model.page, .defaultBrowser, "Not now and Back wait while macOS asks")
-      ctx.expect(setup.previewSpec.overlay == nil, "the preview's picture of the prompt is gone while the real one is up")
-      ctx.capture(w, "setup-default-asking")
+      ctx.expectEqual(setup.model.page, .defaultBrowser, "Back waits while macOS asks")
+      ctx.expect(setup.previewSpec.overlay == .macOSAsking(.init(style: .dim)),
+                 "the preview's picture of the prompt gives way to A, dimmed, while the real one is up", "\(String(describing: setup.previewSpec.overlay))")
+      ctx.capture(w, "setup-default-asking-dim")
+      UserDefaults.standard.set("point", forKey: styleKey)
+      try await ctx.waitUntil("C, the note pointing at the prompt", timeout: 3) {
+        setup.previewSpec.overlay == .macOSAsking(.init(style: .point))
+      }
+      try await Task.sleep(for: .milliseconds(300))
+      ctx.capture(w, "setup-default-asking-point")
       answer?.resume()
       answer = nil
       try await ctx.waitUntil("answered: declined", timeout: 3) { !setup.askingForDefault && setup.defaultDeclined }
-      try await Self.click("setup.notNow", "Not now", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.welcome", in: w, "on to the welcome card")
+      ctx.expect(setup.previewSpec.overlay == .defaultBrowserAlert(current: "Safari"), "the picture is back once it's answered")
+      // Asked again and never answered: Cancel goes on, macOS's prompt left to its answer.
+      try await Self.click("setup.primary", "Make Dew my default", in: w, ctx)
+      try await ctx.waitUntil("macOS is asking again", timeout: 3) { setup.askingForDefault && answer != nil }
+      try await Self.click("setup.notNow", "Cancel", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.welcome", in: w, "Cancel: on to the welcome card")
+      answer?.resume()
+      answer = nil
+      try await ctx.waitUntil("the late answer", timeout: 3) { !setup.askingForDefault }
+      ctx.expect(!setup.defaultDeclined, "after Cancel, a late no doesn't say declined")
       ctx.expect(!setup.offersKeepInDock && E2EViewFrames.frame("setup.keepInDock", in: w) == nil,
                  "not in an Applications folder: no Keep Dew in the Dock")
       try await Self.click("setup.primary", "Let's go", in: w, ctx)
