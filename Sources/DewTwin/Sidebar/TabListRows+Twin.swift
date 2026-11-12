@@ -10,7 +10,9 @@ import DewCore
 struct RowContent {
   enum Kind {
     case page(BrowserTab, TabListSection, isSubTab: Bool)
-    /// A section label, the New Page row, a folder, a divider, a drop area: not built yet.
+    case sectionLabel(TabListSection, atTop: Bool)
+    case createPage(TabListSection)
+    /// A folder, a divider, a drop area: not built yet.
     case notBuilt(String)
   }
 
@@ -26,9 +28,21 @@ struct RowContent {
         return row
       }
       return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab)
+    case let .sectionLabel(section, atTop):
+      if let label = current as? TwinSectionLabel {
+        label.show(section, atTop: atTop)
+        return label
+      }
+      return TwinSectionLabel(app: app, section: section, atTop: atTop)
+    case .createPage(let section):
+      if let row = current as? TwinCreatePageRow {
+        row.show(section)
+        return row
+      }
+      return TwinCreatePageRow(app: app, section: section)
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
-      return current.flatMap { $0 is TwinTabRow ? nil : $0 } ?? NSView()
+      return current.flatMap { $0 is TwinTabRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -82,19 +96,20 @@ final class HostingCellView: NSTableCellView {
 
 extension TabListController {
   func makeCreatePageRow(_ section: TabListSection) -> RowContent {
-    RowContent(app: app, kind: .notBuilt("sidebar New Page row"))
+    RowContent(app: app, kind: .createPage(section))
   }
 
   func makeSectionLabelRow(_ section: TabListSection, atTop: Bool) -> RowContent {
-    RowContent(app: app, kind: .notBuilt("sidebar section label"))
+    RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
   }
 
   func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
     switch row.kind {
     case .tab(let tab, let section):
       return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab))
-    case .header: return RowContent(app: app, kind: .notBuilt("sidebar section label"))
-    case .createPage: return RowContent(app: app, kind: .notBuilt("sidebar New Page row"))
+    case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
+    case .createPage(let section?): return RowContent(app: app, kind: .createPage(section))
+    case .createPage(nil): return RowContent(app: app, kind: .notBuilt("sidebar empty workspace New Page row"))
     case .emptyDropArea: return RowContent(app: app, kind: .notBuilt("sidebar empty drop area"))
     case .folder: return RowContent(app: app, kind: .notBuilt("sidebar folder row"))
     case .divider: return RowContent(app: app, kind: .notBuilt("sidebar divider row"))

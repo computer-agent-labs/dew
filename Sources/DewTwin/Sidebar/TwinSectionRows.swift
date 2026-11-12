@@ -1,0 +1,213 @@
+import AppKit
+import DewCore
+
+/// A section's label in the page list (Rows/TabListRowsViews.swift's `TabListDividerView`, in AppKit): "Main" or "Side"
+/// at 12 pt semibold, primary at 60 %, the section's colour (accent, accentAlt for Side) while that area has the
+/// focus, and then its symbol 6 pt after it, coming in at 80 % on the interactive spring; on the frame's fill, its text
+/// 1 pt short of the page rows' inset, 11 pt down (3 at the list's top).
+@MainActor
+final class TwinSectionLabel: NSView {
+  private let app: AppState
+  private(set) var section: TabListSection
+  private(set) var atTop: Bool
+  private let label = NSTextField(labelWithString: "")
+  private let icon = CALayer()
+  private var observation: TwinObservation?
+  private var wasFocused: Bool?
+
+  init(app: AppState, section: TabListSection, atTop: Bool) {
+    self.app = app
+    self.section = section
+    self.atTop = atTop
+    super.init(frame: .zero)
+    wantsLayer = true
+    label.font = .systemFont(ofSize: 12, weight: .semibold)
+    label.lineBreakMode = .byTruncatingTail
+    addSubview(label)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.app.currentWorkspace?.liveState.focusedOn
+      _ = self.app.splitScreenShowsSideTab
+      _ = self.app.palette.accent
+      _ = self.app.palette.accentAlt
+      _ = self.app.palette.frameFill
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(_ section: TabListSection, atTop: Bool) {
+    if section != self.section { wasFocused = nil }
+    self.section = section
+    self.atTop = atTop
+    needsLayout = true
+  }
+
+  private var title: String {
+    switch section {
+    case .main: return "Main"
+    case .side: return "Side"
+    }
+  }
+
+  private var symbol: String {
+    switch section {
+    case .main: return app.splitScreenShowsSideTab ? "rectangle.lefthalf.inset.fill" : "rectangle.inset.fill"
+    case .side: return "rectangle.righthalf.inset.fill"
+    }
+  }
+
+  private var isFocused: Bool {
+    let focus = app.currentWorkspace?.liveState.focusedOn
+    switch section {
+    case .main: return focus == .primary
+    case .side: return focus == .secondary
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    layer?.backgroundColor = app.palette.frameFill.cgColor(in: appearance)
+    let focused = isFocused
+    let color: NSColor = focused ? (section == .side ? app.palette.accentAlt : app.palette.accent) : NSColor.labelColor.opacity(0.6)
+    label.stringValue = title
+    label.textColor = color
+    let s = label.intrinsicContentSize
+    let x = Metrics.tabContentInset - 1 - 2
+    let top: CGFloat = atTop ? 3 : 11
+    label.frame = CGRect(x: x, y: top, width: min(s.width, max(0, bounds.width - x - Metrics.tabContentInset)), height: s.height)
+    // The symbol, on the title's line, coming in and out at 80 % (`.opacity.combined(with: .scale(0.8))`).
+    let scale = window?.backingScaleFactor ?? 2
+    if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
+      icon.contents = image.image
+      icon.contentsScale = image.scale
+      let side = max(image.size.width, image.size.height)
+      icon.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+      icon.contentsGravity = .resizeAspect
+      icon.position = CGPoint(x: label.frame.maxX - 2 + 6 + side / 2, y: label.frame.midY)
+    }
+    let animation = wasFocused == nil || wasFocused == focused ? nil : AnimationPolicy.app(.interactiveSpring())
+    wasFocused = focused
+    TwinLayerMotion.set(icon, "opacity", to: focused ? 1 : 0, animation: animation)
+    TwinLayerMotion.replace(icon, "transform.scale", to: focused ? 1 : 0.8, animation: animation)
+  }
+}
+
+/// "New Page" / "New Side Page" at the end of a section (Rows/TabListRowsViews.swift's `CreatePageButtonView`, in
+/// AppKit): a pill-tall row 2 pt in from top and bottom, ＋ (15 pt medium in a 15 pt column) then the name in secondary,
+/// at 80 % until hovered; hovered, the ＋ takes the accent (accentAlt in Side) and the row its colour at 10 % (r10);
+/// 0.2 s ease between. Hidden during a drag; not there when the section already holds a fresh New Page.
+///
+/// Not built yet: its tooltip (`TwinStub`).
+@MainActor
+final class TwinCreatePageRow: NSView {
+  private let app: AppState
+  private(set) var section: TabListSection
+  private let plus = CALayer()
+  private let label = NSTextField(labelWithString: "")
+  private let chip = CALayer()
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+  private var observation: TwinObservation?
+
+  init(app: AppState, section: TabListSection) {
+    self.app = app
+    self.section = section
+    super.init(frame: .zero)
+    wantsLayer = true
+    chip.cornerRadius = 10
+    chip.cornerCurve = .continuous
+    for l in [chip, plus] { l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
+    label.font = .systemFont(ofSize: 13)
+    label.lineBreakMode = .byTruncatingTail
+    label.maximumNumberOfLines = 1
+    addSubview(label)
+    setAccessibilityRole(.button)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.hasFreshNewPage
+      _ = self.app.sidebar.isDragging
+      _ = self.app.palette.accent
+      _ = self.app.palette.accentAlt
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(_ section: TabListSection) {
+    self.section = section
+    needsLayout = true
+  }
+
+  private var inSide: Bool { section == .side }
+  private var hasFreshNewPage: Bool { app.currentWorkspace?.holdsFreshNewPage(inSide: inSide) ?? false }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let hidden = hasFreshNewPage
+    for view in [label] { view.isHidden = hidden }
+    plus.isHidden = hidden
+    chip.isHidden = hidden
+    setAccessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
+    setAccessibilityLabel("New \(inSide ? "Side " : "")Page")
+    guard !hidden else { return }
+    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
+    let iconColor: NSColor = hovering ? (inSide ? app.palette.accentAlt : app.palette.accent) : .secondaryLabelColor
+    chip.frame = pill
+    chip.backgroundColor = iconColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
+    if let image = TwinSymbols.image("plus", pointSize: 15, weight: .medium, color: iconColor, appearance: appearance, scale: scale) {
+      plus.contents = image.image
+      plus.contentsScale = image.scale
+      plus.bounds = CGRect(origin: .zero, size: image.size)
+      plus.position = CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY)
+    }
+    label.stringValue = "New \(inSide ? "Side " : "")Page"
+    label.textColor = .secondaryLabelColor
+    let s = label.intrinsicContentSize
+    let x = Metrics.tabContentInset + 15 + 10 - 2
+    label.frame = CGRect(x: x, y: pill.midY - s.height / 2, width: min(s.width, max(0, bounds.width - x)), height: s.height)
+    // Quiet until hovered; gone during a drag.
+    layer?.opacity = app.sidebar.isDragging ? 0 : 1
+    chip.opacity = 1
+    for l in [plus, label.layer].compactMap({ $0 }) { l.opacity = hovering ? 1 : 0.8 }
+  }
+
+  private func setHover(_ on: Bool) {
+    let on = on && !app.sidebar.isDragging
+    guard on != hovering else { return }
+    hovering = on
+    let fade = CATransition()
+    fade.duration = AnimationPolicy.app.enabled ? 0.2 : 0
+    fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer?.add(fade, forKey: "twin.hover")
+    TwinStub.notBuilt("New Page row tooltip")
+    needsLayout = true
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { setHover(true) }
+  override func mouseExited(with event: NSEvent) { setHover(false) }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    guard !hasFreshNewPage, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    app.actions.newPage(inSide: inSide)
+  }
+}
