@@ -77,7 +77,10 @@ final class TwinRootView: NSView {
     nextMotion = nil
     geometry = geo
     frameBackground.frame = bounds
-    frameBackground.update(windowCornerRadius: app.layout.windowCornerRadius)
+    // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
+    let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !app.palette.incognito
+      && !geo.input.sidebarVisible && !geo.input.topBarVisible
+    frameBackground.update(windowCornerRadius: app.layout.windowCornerRadius, focusGlass: focusGlass, motion: motion)
     cardShadow.frame = bounds
     // SidePaneCard: the side page's card, or a side view on the panel glass; hover mode (a page dragged over) not built.
     let sideShowsPage = PaneToolbarTint.sideShowsPage(app)
@@ -204,6 +207,9 @@ final class TwinRootView: NSView {
       _ = app.layout.windowCornerRadius
       _ = PaneToolbarTint.sideShowsPage(app)
       _ = app.rightPanel.showHover
+      _ = app.focus.focusMode
+      _ = app.preferences.colorScheme
+      _ = app.palette.incognito
     }, changed: { [weak self] motion in
       guard let self else { return }
       let keys = ImplicitKeys(self.input(size: self.bounds.size), app)

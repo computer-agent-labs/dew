@@ -6,7 +6,11 @@ import DewCore
 /// else the solid frame colour. The same glass as SwiftUI's `.glassEffect(.regular)`: the twin's glass spike measured
 /// them pixel-identical.
 ///
-/// Not built yet: focus mode's accent-tinted glass, the Custom theme's gradient and grain (`TwinStub`).
+/// In Magic + focus mode with the chrome hidden (`focusGlass`), it fades (slowSmooth) to the accent at 35 % in Liquid
+/// Glass: on the glass frame the frame colour fades out under it; on a solid frame the glass comes in behind the colour as
+/// it fades.
+///
+/// Not built yet: the Custom theme's gradient and grain, focus glass before macOS 26 (`TwinStub`).
 ///
 /// `DEW_TWIN_BARE=1` in the environment: no glass, the frame's colour solid (scored bare and with
 /// glass; the gap between the two is AppKit glass's cost). A measuring switch only.
@@ -15,6 +19,15 @@ final class TwinFrameBackground: NSView {
   private let app: AppState
   private let fill = NSView()
   private var glass: NSView?
+  /// The accent at 35 % over the frame colour, inside the glass frame (focus glass).
+  private let accent = CALayer()
+  /// The glass frame's content: the frame colour and the accent over it.
+  private let glassContent = NSView()
+  /// A solid frame's focus glass, behind the colour.
+  private var focusGlassView: NSView?
+  private let focusAccent = NSView()
+  private var focusGlass = false
+  private var motion: Animation?
   private var observation: TwinObservation?
 
   init(app: AppState) {
@@ -22,6 +35,11 @@ final class TwinFrameBackground: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
+    accent.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull()]
+    accent.opacity = 0
+    focusAccent.wantsLayer = true
+    glassContent.wantsLayer = true
+    glassContent.layer?.addSublayer(accent)
     observation = TwinObservation(read: { [weak self] in self?.readInputs() }, changed: { [weak self] _ in
       self?.needsLayout = true
     })
@@ -36,8 +54,13 @@ final class TwinFrameBackground: NSView {
   private var cornerRadius: CGFloat = 16
   private static let bare = ProcessInfo.processInfo.environment["DEW_TWIN_BARE"] == "1"
 
-  func update(windowCornerRadius: CGFloat) {
+  func update(windowCornerRadius: CGFloat, focusGlass: Bool, motion: Animation?) {
     cornerRadius = windowCornerRadius
+    if focusGlass != self.focusGlass {
+      self.focusGlass = focusGlass
+      // `animationWrapper(.slowSmooth, value: focusGlass)`.
+      self.motion = AnimationPolicy.app(.slowSmooth)
+    }
     needsLayout = true
   }
 
@@ -49,6 +72,7 @@ final class TwinFrameBackground: NSView {
     _ = palette.frameGradient
     _ = palette.frameGrain
     _ = palette.frameGlassBoost
+    _ = palette.accent
   }
 
   override func layout() {
@@ -64,17 +88,26 @@ final class TwinFrameBackground: NSView {
         glass?.removeFromSuperview()
         fill.removeFromSuperview()
         glassView = NSGlassEffectView()
-        glassView.contentView = fill
-        addSubview(glassView)
+        glassContent.addSubview(fill)
+        glassView.contentView = glassContent
+        addSubview(glassView, positioned: .above, relativeTo: focusGlassView)
         glass = glassView
       }
       glassView.frame = bounds
       glassView.cornerRadius = cornerRadius
-      fill.frame = glassView.bounds
+      glassContent.frame = glassView.bounds
+      fill.frame = glassContent.bounds
       fill.layer?.cornerRadius = cornerRadius
       fill.layer?.cornerCurve = WindowCorners.layerCurve
       fill.layer?.backgroundColor = palette.background.cgColor(in: effectiveAppearance)
-      fill.alphaValue = palette.frameGlassFillOpacity(dark: dark)
+      accent.zPosition = 1
+      accent.frame = glassContent.bounds
+      accent.cornerRadius = cornerRadius
+      accent.cornerCurve = WindowCorners.layerCurve
+      accent.backgroundColor = palette.accent.opacity(0.35).cgColor(in: effectiveAppearance)
+      TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : palette.frameGlassFillOpacity(dark: dark), animation: motion)
+      TwinLayerMotion.set(accent, "opacity", to: focusGlass ? 1 : 0, animation: motion)
+      removeFocusGlassView()
     } else {
       if glass != nil {
         glass?.removeFromSuperview()
@@ -84,8 +117,47 @@ final class TwinFrameBackground: NSView {
       fill.frame = bounds
       fill.layer?.cornerRadius = 0
       fill.layer?.backgroundColor = palette.background.cgColor(in: effectiveAppearance)
-      fill.alphaValue = 1
+      layOutSolidFocusGlass(palette)
+      TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : 1, animation: motion)
     }
+    motion = nil
+  }
+
+  /// A solid frame's focus glass: the accent at 35 % in Liquid Glass behind the frame colour, faded in with it, gone once
+  /// faded out.
+  private func layOutSolidFocusGlass(_ palette: Palette) {
+    guard focusGlass || focusGlassView != nil else { return }
+    guard !Self.bare, #available(macOS 26, *) else {
+      if focusGlass { TwinStub.notBuilt("focus glass before macOS 26") }
+      return
+    }
+    let view: NSGlassEffectView
+    if let existing = focusGlassView as? NSGlassEffectView {
+      view = existing
+    } else {
+      view = NSGlassEffectView()
+      view.contentView = focusAccent
+      view.alphaValue = 0
+      addSubview(view, positioned: .below, relativeTo: fill)
+      focusGlassView = view
+    }
+    view.frame = bounds
+    view.cornerRadius = cornerRadius
+    focusAccent.frame = view.bounds
+    focusAccent.layer?.backgroundColor = palette.accent.opacity(0.35).cgColor(in: effectiveAppearance)
+    TwinLayerMotion.set(view.layer!, "opacity", to: focusGlass ? 1 : 0, animation: motion)
+    if !focusGlass {
+      let duration = motion?.duration ?? 0
+      DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+        guard let self, !self.focusGlass else { return }
+        self.removeFocusGlassView()
+      }
+    }
+  }
+
+  private func removeFocusGlassView() {
+    focusGlassView?.removeFromSuperview()
+    focusGlassView = nil
   }
 
   override func viewDidChangeEffectiveAppearance() {
