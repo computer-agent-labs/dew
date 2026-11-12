@@ -1080,7 +1080,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   CGFloat _acceptedBacking;
   double _acceptedGutter;
   NSUInteger _topSampleRefresh;      // the pending verification of an accepted measurement
-  NSUInteger _topSampleReuses, _topSampleInputDeferrals, _topSampleProtectedHolds;
+  NSUInteger _topSampleReuses, _topSampleInputDeferrals, _topSampleProtectedHolds, _topSampleMotionHolds;
   BOOL _topEdgeSampled;
   CGFloat _topEdgeWidth;  // host width (pt) the current measurement was captured at
   double _topEdgeZoom;     // and zoom level
@@ -2199,8 +2199,14 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   }
   [windows removeObject:window];
   for (DewBrowser* browser in LiveBrowsers().allObjects) {
-    if (browser->_ghostMoveHeld && browser->_hostView.window == window) {
+    if (browser->_hostView.window != window) {
+      continue;
+    }
+    if (browser->_ghostMoveHeld) {
       [browser syncGeometry];
+    }
+    if (browser->_topSampleWanted) {
+      [browser pumpTopSample];  // a top-colour capture held through the slide
     }
   }
 }
@@ -2406,6 +2412,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   }
   if (_wantsFocus && _hostView.window) {
     [self focusContent];
+  }
+  if (_topSampleWanted && _hostView.window && [self shouldShowGhost]) {
+    [self pumpTopSample];  // a capture held through the old window's slide; held again if this window is sliding
   }
 }
 
@@ -4359,6 +4368,13 @@ static NSColor* ParseCSSColor(NSString* s) {
     ++_topSampleProtectedHolds;  // still due: taken once the page has no protected video (-recomputeMedia)
     return;
   }
+  // The window's shell is sliding (focus mode, the sidebar, split screen, the side panel): a whole-page capture costs the
+  // main thread tens of ms in the middle of the slide. Still due: taken when the slide has ended
+  // (+setGhostMovesHeld:forWindow:), when the page under the bar is the one the slide arrives at.
+  if (_hostView.window && [GhostMovesHeldWindows() containsObject:_hostView.window]) {
+    ++_topSampleMotionHolds;  // counts pumps held, not captures: one slide can count several
+    return;
+  }
   const NSTimeInterval now = DewUptime();
   // One full-surface capture a second; less often amid churn that changes nothing (DewTopSampleBackoff.h).
   const double interval = [self topChurning] ? MAX(1.0, _topChurnInterval) : 1.0;
@@ -6279,6 +6295,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"topChurnInterval"] = @(_topChurnInterval);
   d[@"topSampleInputDeferrals"] = @(_topSampleInputDeferrals);
   d[@"topSampleProtectedHolds"] = @(_topSampleProtectedHolds);
+  d[@"topSampleMotionHolds"] = @(_topSampleMotionHolds);
   d[@"hasProtectedVideo"] = @(_hasProtectedVideo);
   d[@"topSampleWanted"] = @(_topSampleWanted);
   d[@"lastTopSampleSurfaceWidth"] = @(_lastTopSampleSurfaceWidth);
