@@ -17,8 +17,9 @@ enum E2EDew {
   /// Whether Dew Agent names the password manager `name` as the one in use in `app`; set as `stopDewAgent` is.
   static var dewAgentNamesPasswordManager: (@MainActor (AppState, String) -> Bool)?
 
-  /// AI's settings as a fresh profile has them: every feature at its default.
+  /// AI's settings as a fresh profile has them: the default model, every feature at its default.
   static func resetAISettings(_ settings: DewAgentSettings) {
+    settings.modelID = DewAgentSettings.defaultModelID
     settings.ai.enabled = true
     for feature in AIFeature.allCases { settings.ai.set(feature, on: feature.defaultOn) }
   }
