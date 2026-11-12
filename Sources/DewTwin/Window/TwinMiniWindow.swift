@@ -10,7 +10,7 @@ import DewCore
 /// 10 % scrim on the page, fading over 0.2 s.
 ///
 /// Not built yet: "Still waiting for…", the stuck or crashed page's card, the page's pop-ups and a Peek over the page,
-/// the command modals, the toasts, Done's strikethrough of the title (`TwinStub`).
+/// the command modals, Done's strikethrough of the title (`TwinStub`). The toasts show over the card while it's key.
 @MainActor
 final class TwinMiniWindowRoot: NSView {
   private let app: AppState
@@ -28,6 +28,8 @@ final class TwinMiniWindowRoot: NSView {
   private let questionLayer = QuestionLayer()
   private var question: NSView?
   private var questionKey: String?
+  /// "Copied link" and co. over the page while this is the key window (the main window hides its own then).
+  private let toasts: TwinToasts
   private var observation: TwinObservation?
   private var wasFullscreen: Bool?
   private var wasQuestion = false
@@ -39,6 +41,8 @@ final class TwinMiniWindowRoot: NSView {
     background = TwinMiniWindowBackground(app: app)
     header = TwinMiniWindowHeader(app: app, tab: tab, state: controller.state, workspaceList: controller.workspaceList)
     host = TwinBrowserHost(app: app, tab: tab, role: .miniWindow)
+    let state = controller.state
+    toasts = TwinToasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
@@ -59,6 +63,7 @@ final class TwinMiniWindowRoot: NSView {
     outline.zPosition = 5
     layer?.addSublayer(outline)
     addSubview(questionLayer)
+    addSubview(toasts)
     questionLayer.tap = { [weak self] in
       guard let self else { return }
       if self.controller.prompt.request != nil {
@@ -194,6 +199,8 @@ final class TwinMiniWindowRoot: NSView {
     outline.path = TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
+    // The toasts over the card, at its bottom centre.
+    toasts.place(size: card.size, origin: card.origin)
     questionLayer.frame = page
     questionLayer.cornerRadius = max(0, radius - inset)
     if let question {

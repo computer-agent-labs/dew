@@ -30,8 +30,19 @@ final class TwinToasts: NSView {
   static let bottomMargin: CGFloat = ToastStackLayout.margin + 5
   static let glassShadowRoom: CGFloat = 8
 
-  init(app: AppState) {
+  /// Shown while this window looks key (the main window's: it's key; a mini-window's: `MiniWindowState.looksKey`, fading
+  /// over 0.2 s).
+  private let isShown: () -> Bool
+  private let fades: Bool
+
+  convenience init(app: AppState) {
+    self.init(app: app, isShown: { [weak app] in app?.isKeyWindow ?? false }, fades: false)
+  }
+
+  init(app: AppState, isShown: @escaping () -> Bool, fades: Bool) {
     self.app = app
+    self.isShown = isShown
+    self.fades = fades
     super.init(frame: .zero)
     wantsLayer = true
     clip.wantsLayer = true
@@ -49,7 +60,7 @@ final class TwinToasts: NSView {
       _ = self.app.palette.glassFrame
       _ = self.app.palette.background
       _ = self.app.palette.accent
-      _ = self.app.isKeyWindow
+      _ = self.isShown()
     }, changed: { [weak self] _ in self?.update(animated: true) })
   }
 
@@ -60,16 +71,17 @@ final class TwinToasts: NSView {
 
   /// Only the cards and Clear all take the pointer.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard app.isKeyWindow else { return nil }
+    guard isShown() else { return nil }
     let hit = super.hitTest(point)
     return hit === self || hit === clip ? nil : hit
   }
 
   /// The window's size: the stack stays at its bottom centre (a resize moves it at once, as SwiftUI's frame did).
-  func place(size: CGSize) {
-    guard frame.size != size else { return }
-    frame = CGRect(origin: .zero, size: size)
-    update(animated: false)
+  func place(size: CGSize, origin: CGPoint = .zero) {
+    guard frame.size != size || frame.origin != origin else { return }
+    let resized = frame.size != size
+    frame = CGRect(origin: origin, size: size)
+    if resized { update(animated: false) }
   }
 
   private func update(animated: Bool) {
@@ -77,7 +89,11 @@ final class TwinToasts: NSView {
     let glass = app.palette.glassFrame
     let hovered = app.toasts.isHovered
     let appearance = effectiveAppearance
-    alphaValue = app.isKeyWindow ? 1 : 0
+    if fades {
+      TwinLayerMotion.set(layer!, "opacity", to: isShown() ? 1 : 0, animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil)
+    } else {
+      alphaValue = isShown() ? 1 : 0
+    }
     // The cards: made for new toasts, refreshed for the rest.
     var inserted: [String] = []
     for toast in toasts {
