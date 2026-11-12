@@ -118,6 +118,49 @@ struct DefaultBrowserAlert: View {
   }
 }
 
+/// While macOS's real default-browser prompt is up, over the preview (`SetupPreviewSpec.Overlay.macOSAsking`): the
+/// window dims (and blurs, `PreviewWindow`) under "Answer macOS's prompt" with a spinner. Drawn in the preview window's
+/// points (`SetupPreviewSpec.windowSize`), scaled with it.
+struct MacOSAskingOverlay: View {
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    ZStack {
+      Color.black.opacity(dark ? 0.35 : 0.18)
+      HStack(spacing: 12) {
+        MacOSAskingSpinner().frame(width: 22, height: 22)
+        Text(verbatim: "Answer macOS’s prompt")
+      }
+      .font(.system(size: 22, weight: .semibold))
+      .foregroundStyle(dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85))
+      .padding(.horizontal, 24)
+      .frame(height: 54)
+      .background {
+        Capsule().fill(dark ? SetupColors.ink : SetupColors.paper)
+          .overlay { Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
+          .shadow(color: .black.opacity(dark ? 0.4 : 0.18), radius: 16, y: 6)
+      }
+    }
+  }
+}
+
+/// A small spinner that draws at any scale (the system's is AppKit's, which a scaled preview doesn't scale); still with
+/// Reduce Motion.
+private struct MacOSAskingSpinner: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    TimelineView(.animation(paused: reduceMotion)) { context in
+      let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+      Circle()
+        .trim(from: 0, to: 0.72)
+        .stroke(SetupColors.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+        .rotationEffect(.degrees(reduceMotion ? 0 : turn * 360))
+    }
+  }
+}
+
 /// The app, small and real, in one look (Look's tiles, and Settings › General › Theme's): the preview at about a quarter
 /// of its size, its sidebar (what the look changes) with its applets and title, the page's top and its search bar; no
 /// rows, so nothing is cut in half.

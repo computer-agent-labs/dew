@@ -81,6 +81,15 @@ extension Commands {
         for workspace in inv.context.workspaces where workspace.tabCount == 0 && !workspace.isSpecial { inv.context.deleteWorkspace(workspace.id, undoable: true) }
       },
 
+      // A workspace viewer: every workspace with its pages, in one sheet.
+      CommandDefinition(.showAllWorkspaces, row: { _ in
+        CommandRow(title: "Show all workspaces", subtitle: "every page, to jump to or move", icon: .symbol("square.grid.2x2.fill"),
+                   category: .workspaces, keywords: "overview manage spaces viewer library move pages", priority: .medium)
+      }) { inv in
+        // Its keys and its tile close it again.
+        inv.modals.toggle(.workspaceOverview) { $0 == .workspaceOverview }
+      },
+
       CommandDefinition(.viewArchivedWorkspacesToggle, row: { _ in
         CommandRow(title: "Show archived workspaces", icon: .symbol("tray.full.fill"), category: .workspaces, keywords: "view deleted removed", priority: .medium)
       }) { inv in

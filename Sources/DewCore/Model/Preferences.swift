@@ -39,10 +39,19 @@ public final class Preferences {
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
-  /// Settings › Advanced › Experimental › "Workspace row" (2026-11-07): the sidebar's workspace column gives way to
-  /// a row of workspaces that drops under the workspace's title on hover or while ⌘ is held (`WorkspaceRowController`).
-  /// Off by default while it's tried out.
-  public var enableWorkspaceRow: Bool { didSet { defaults.set(enableWorkspaceRow, forKey: Keys.enableWorkspaceRow) } }
+  /// Settings › Advanced › Experimental › "Classic sidebar" (2026-11-12): on, the sidebar stays as it was before
+  /// the changes still being tried out (`enableWorkspaceRow`); off brings them in. On by default. It took over the
+  /// "Workspace row" switch (2026-11-07 to 11-12): a Mac that had that on comes in with this off (`moveLegacyKeys`).
+  public var classicSidebar: Bool { didSet { defaults.set(classicSidebar, forKey: Keys.classicSidebar) } }
+  /// The workspace row, with Classic sidebar off: the sidebar's workspace column gives way to a row of
+  /// workspaces that drops under the workspace's title on hover or while ⌘ is held (`WorkspaceRowController`).
+  public var enableWorkspaceRow: Bool {
+    get { !classicSidebar }
+    set { classicSidebar = !newValue }
+  }
+  /// The sidebar's Locked section, with Classic sidebar off. Observable like the switch; a flip also reaches
+  /// `AppState.preferenceDidChange(.classicSidebar)`.
+  public var lockedSectionEnabled: Bool { !classicSidebar }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
   /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS` (default: prefer 60 FPS).
@@ -93,7 +102,7 @@ public final class Preferences {
     pagePreviews = defaults.object(forKey: Keys.pagePreviews) as? Bool ?? true
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     downloadsFolder = Self.storedDownloadsFolder(defaults)
-    enableWorkspaceRow = defaults.object(forKey: Keys.enableWorkspaceRow) as? Bool ?? false
+    classicSidebar = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? true
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
@@ -127,7 +136,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: return allowThirdPartyCookies
     case .showLinksOnHover: return showLinksOnHover
-    case .enableWorkspaceRow: return enableWorkspaceRow
+    case .classicSidebar: return classicSidebar
     case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
     case .enableAutoHideTopbar: return enableAutoHideTopBar
     case .enableAnimations: return enableAnimations
@@ -150,7 +159,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: allowThirdPartyCookies = value
     case .showLinksOnHover: showLinksOnHover = value
-    case .enableWorkspaceRow: enableWorkspaceRow = value
+    case .classicSidebar: classicSidebar = value
     case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
     case .enableAnimations: enableAnimations = value
@@ -178,7 +187,8 @@ public final class Preferences {
       (DewAgentSettings.Keys.model, "chatBotModel"),
   ]
 
-  /// Earlier builds' values move to Dew's keys (once: the old keys go). "prefer60FPS" was stored inverted.
+  /// Earlier builds' values move to Dew's keys (once: the old keys go). "prefer60FPS" was stored inverted, and so is
+  /// "enableWorkspaceRow" (its switch became Classic sidebar: the row on is Classic sidebar off).
   static func moveLegacyKeys(in defaults: UserDefaults) {
     for (key, legacy) in legacyKeys {
       guard let value = defaults.object(forKey: legacy) else { continue }
@@ -188,6 +198,10 @@ public final class Preferences {
     if let prefer60 = defaults.object(forKey: "prefer60FPS") as? Bool {
       if defaults.object(forKey: Keys.highRefreshRate) == nil { defaults.set(!prefer60, forKey: Keys.highRefreshRate) }
       defaults.removeObject(forKey: "prefer60FPS")
+    }
+    if let workspaceRow = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool {
+      if defaults.object(forKey: Keys.classicSidebar) == nil { defaults.set(!workspaceRow, forKey: Keys.classicSidebar) }
+      defaults.removeObject(forKey: Keys.legacyWorkspaceRow)
     }
   }
 
@@ -204,7 +218,9 @@ public final class Preferences {
     public static let pagePreviews = "pagePreviews"
     public static let showLinksOnHover = "showLinksOnHover"
     public static let downloadsFolder = "downloadsFolder"
-    public static let enableWorkspaceRow = "enableWorkspaceRow"
+    public static let classicSidebar = "classicSidebar"
+    /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).
+    public static let legacyWorkspaceRow = "enableWorkspaceRow"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"
     /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
     public static let highRefreshRate = "highRefreshRate"

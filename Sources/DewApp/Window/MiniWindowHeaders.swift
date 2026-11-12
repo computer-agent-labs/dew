@@ -172,6 +172,7 @@ struct MiniWindowActionButtonStyle: ButtonStyle {
       .tabActionStyle(style, hovering: $hovering)
       // The click area stays the button's full size while its label shrinks.
       .contentShape(Rectangle())
+      .dewButtonPointer()
   }
 }
 
@@ -204,7 +205,7 @@ struct MiniWindowExternalTip: View {
     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.accent))
     .overlay(alignment: .topTrailing) {
       Button(action: dismiss) { Image(systemName: "xmark").font(.caption.weight(.bold)) }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .foregroundStyle(Color.white.readable(on: palette.accent, minimum: Contrast.icon, opacity: 0.8).opacity(0.8))
         .padding(8)
         .accessibilityIdentifier("miniWindow.tip.dismiss")
@@ -260,7 +261,7 @@ private struct MiniWindowTrafficLightButton: View {
     Group {
       if let action {
         Button(action: action) { light }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .onHover { hovered = $0 }
           .accessibilityLabel(label ?? "")
       } else {

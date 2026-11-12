@@ -109,18 +109,28 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   public var rightText: String?
   /// The passage of a `.passage` row: the text around the words that found the page.
   public var passage: String?
+  /// A row of what Hindsight kept (History's "In page text", the bar's "From pages you read"): set where it's built.
+  /// It's the person's reading, so `dew ui state` leaves it out and an agent's window screenshot isn't taken over it.
+  public var fromHindsight: Bool
 
   public init(id: String, action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, title: String, subtitle: String? = nil,
               subtitleIcon: IconSpec? = nil, icon: IconSpec, iconTint: IconTint? = nil, url: URL? = nil,
               disabled: Bool = false, keycaps: [String]? = nil, style: Style = .standard, newFeature: Bool = false, shiftOption: Bool = false,
               category: CommandCategory? = nil, colorOnHighlight: Bool = true, priority: CommandPriority? = nil, rightText: String? = nil,
-              passage: String? = nil) {
+              passage: String? = nil, fromHindsight: Bool = false) {
     self.id = id; self.action = action; self.secondaryAction = secondaryAction; self.title = title; self.subtitle = subtitle
     self.subtitleIcon = subtitleIcon; self.icon = icon; self.iconTint = iconTint; self.url = url; self.disabled = disabled
     self.keycaps = keycaps; self.style = style; self.newFeature = newFeature; self.shiftOption = shiftOption; self.category = category
     self.colorOnHighlight = colorOnHighlight; self.priority = priority; self.rightText = rightText; self.passage = passage
+    self.fromHindsight = fromHindsight
   }
 
+
+  /// The subtitle `dew ui state` gives: without the "– " command rows start theirs with on screen. (Rows of what
+  /// Hindsight kept aren't listed at all: `fromHindsight`.)
+  public var stateSubtitle: String? {
+    subtitle.map { $0.hasPrefix("– ") ? String($0.dropFirst(2)) : $0 }
+  }
 
   /// Modifiers a row accepts.
   public func allowedModifiers(hasTargetTab: Bool) -> LazySearchModifiers {

@@ -84,6 +84,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     case lazySearch(LazySearch)
     /// macOS's "change your default web browser" prompt, naming the current default (Default browser).
     case defaultBrowserAlert(current: String)
+    /// macOS's real prompt is up (Default browser): the preview dims and blurs under "Answer macOS's prompt", rather
+    /// than leaving a bare window, which is confusing.
+    case macOSAsking
   }
 
   /// What Lazy Search shows over the page on The basics: a search in the engine picked, and Dew Agent's while AI is on.

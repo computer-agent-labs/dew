@@ -767,11 +767,18 @@ public final class BrowserActions {
   }
 
   /// Moves a page (and its non-side children) to another workspace; undoable.
-  public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true) {
+  ///
+  /// `inPlace`: a move made where the page isn't looked at (the Workspaces sheet, `WorkspaceOverview`): the pages that
+  /// had a browser open again in their new workspace's profile when it has other cookies (as a link moved by its rule
+  /// does: left as it was, the page would stay signed in to the old profile's accounts until its next reload), a locked
+  /// page takes its place among the workspace's locked pages, and the undo puts the page back without going to it (the
+  /// sheet stays up over the workspace it was opened on).
+  public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true, inPlace: Bool = false) {
     guard let source = tab.workspace, source !== target, canMove(tab, to: target) else { return }
     let primary = !tab.displayInSideView
     var continuation: (@MainActor () -> Void)?
-    if tab === (primary ? source.primaryTab : source.secondaryTab) {
+    // In place the page isn't followed, and its pane is given away once its whole family has left (below).
+    if !inPlace, tab === (primary ? source.primaryTab : source.secondaryTab) {
       continuation = goToSubsequentTabAfterRemoving(tab, action: .move)
     }
     guard let index = source.tabsArray.firstIndex(of: tab) else { return }
@@ -779,19 +786,32 @@ public final class BrowserActions {
     let children = tab.childTabs.filter { !$0.liveState.pendingDeletion }
       .compactMap { c in source.tabsArray.firstIndex(of: c).map { ($0, c) } }
       .sorted { $0.0 < $1.0 }.map(\.1)
+    let moved = [tab] + children.filter { !$0.displayInSideView }
+    // In place: the pages of the family the workspace's panes show (its page, or a subpage going with it).
+    let shownMain = inPlace ? moved.first { $0 === source.primaryTab } : nil
+    let shownSide = inPlace && tab === source.secondaryTab ? tab : nil
+    // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`); Undo gives them back.
+    let held = target.isQuick ? moved.map { ($0, $0.locked, $0.lockedURL) } : []
     source.removeFromTabs(tab)
     target.addToTabs(tab)
     if parent != nil { tab.parent = nil }
     for child in children {
       if child.displayInSideView { child.parent = nil; continue }
-      if source.primaryTab === child { source.primaryTab = nil }
+      if !inPlace, source.primaryTab === child { source.primaryTab = nil }
       source.removeFromTabs(child)
       target.addToTabs(child)
     }
+    let mainTaken = shownMain != nil ? showNeighbour(in: source, at: index, primary: true) : nil
+    let sideTaken = shownSide != nil ? showNeighbour(in: source, at: index, primary: false) : nil
     if primary && target.primaryTab == nil { target.primaryTab = tab } else if !primary && target.secondaryTab == nil { target.secondaryTab = tab }
     tab.collapseChildren = false
     checkToClosePrivateWorkspace(source)
     continuation?()
+    var reopened = false
+    if inPlace {
+      reorderForLockedList(tab)
+      reopened = fx.reopenInWorkspaceProfile(moved)
+    }
     guard canUndo else { return }
     fx.registerUndo(title: "Page moved", stack: stackUndo, undo: { [weak self] in
       guard let self else { return }
@@ -808,9 +828,66 @@ public final class BrowserActions {
         source.insertIntoTabs(child, at: index + 1 + offset)
         child.parent = tab
       }
-      self.goToTab(tab, userInitiated: false)
+      for (page, locked, lockedURL) in held where page.workspace === source {
+        page.locked = locked
+        page.lockedURL = lockedURL
+      }
+      if !held.isEmpty { FolderLayout.normalize(source) }
+      guard inPlace else {
+        self.goToTab(tab, userInitiated: false)
+        return
+      }
+      // Nothing is gone to: the panes are put back as the move changed them, where they are. The workspace the pages
+      // left doesn't show one of them any more. Their own workspace shows the page it showed again while its pane is
+      // as the move left it (empty, or on the page that took it); a page gone to since stays. The split screen the move
+      // closed (the workspace's last Side page left) opens again with that page.
+      for page in moved {
+        if target.primaryTab === page { target.primaryTab = nil }
+        if target.secondaryTab === page { target.secondaryTab = nil }
+      }
+      if let shownMain, source.primaryTab == nil || source.primaryTab === mainTaken?.page {
+        self.setPrimary(shownMain, in: source)
+      }
+      if let shownSide, source.secondaryTab == nil || source.secondaryTab === sideTaken?.page {
+        self.setSecondary(shownSide, in: source)
+        if sideTaken?.closedSplit == true, self.library.currentWorkspace === source { self.fx.setSplitScreen(open: true) }
+      }
+      _ = self.fx.reopenInWorkspaceProfile(moved)
     }, cleanup: nil)
-    fx.present(toast: .init(title: "Page moved to \(target.titleWithIcon())", icon: "arrow.left.arrow.right", primary: primary, showsUndo: true))
+    fx.present(toast: .init(title: "Page moved to \(target.titleWithIcon())",
+                            subtitle: reopened ? "Opened again in \(library.profile(of: target).name)" : nil,
+                            icon: "arrow.left.arrow.right", primary: primary, showsUndo: true))
+  }
+
+  /// A pane whose page just left the workspace (a move in place) shows the nearest page still in that part of the list:
+  /// the next one, else the one before, and not one a closed folder or divider hides while another can take it (as ↑ / ↓
+  /// skip them); none left, the pane is empty. Returns the page that took it, and whether it closed the window's split
+  /// screen (the current workspace's last Side page left with the split screen open), for the undo. Not through
+  /// `goToSubsequentTabAfterRemoving`: it picks while the page and its subpages are still in the list (an open page's
+  /// first subpage, which leaves with it), and closes the window's split screen for any workspace.
+  private func showNeighbour(in workspace: Workspace, at index: Int, primary: Bool) -> (page: BrowserTab?, closedSplit: Bool) {
+    var pages = workspace.tabsArray.enumerated().filter {
+      $0.element.displayInSideView != primary && !$0.element.liveState.pendingDeletion
+    }
+    if primary, !workspace.folders.isEmpty {
+      let open = Set(FolderLayout.shownOrder(of: workspace).map(ObjectIdentifier.init))
+      let shown = pages.filter { open.contains(ObjectIdentifier($0.element)) }
+      if !shown.isEmpty { pages = shown }
+    }
+    let neighbour = pages.first { $0.offset >= index }?.element ?? pages.last?.element
+    if primary {
+      if let neighbour { setPrimary(neighbour, in: workspace) } else { workspace.primaryTab = nil }
+      return (neighbour, false)
+    }
+    if let neighbour {
+      setSecondary(neighbour, in: workspace)
+      return (neighbour, false)
+    }
+    workspace.secondaryTab = nil
+    // Only the split screen that is open on this workspace closes (not a panel showing Dew Agent, nor one already shut).
+    guard library.currentWorkspace === workspace, fx.isSplitScreenOpen else { return (nil, false) }
+    fx.setSplitScreen(open: false)
+    return (nil, true)
   }
 
   // MARK: - Selection (multi-select)

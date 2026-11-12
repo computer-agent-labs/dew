@@ -63,7 +63,7 @@ private struct TrafficLightButton: View {
     Group {
       if let action {
         Button(action: action) { light }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .onHover { hover($0) }
           .accessibilityLabel(label ?? "")
       } else {

@@ -146,7 +146,6 @@ struct TabRowView: View {
         .onChange(of: mouseDown) { _, down in press(down) }
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
-        .dewPointerStyle(isActiveRow ? nil : .link)
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
@@ -165,6 +164,8 @@ struct TabRowView: View {
     }
     .frame(height: Metrics.tabRowPitch)
     .dewToolTipLane()
+    // Its title, lock and mini-window button keep a tooltip only while the list has the row under the pointer.
+    .dewToolTipRowHovered(hovered)
     // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
     // when it has none, so the title shows as the placeholder.
     .onChange(of: isRenaming) { _, renaming in
@@ -731,7 +732,7 @@ struct LockToggle: View {
       .tabActionStyle(.icon, hovering: $hovered)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .dewToolTip([DewToolTip(tab.locked ? "Unlock page" : "Lock page")], side: .trailing)
     .accessibilityLabel(tab.locked ? "Unlock page" : "Lock page")
     .accessibilityIdentifier("tabRow.lock")
@@ -758,5 +759,5 @@ struct MiniWindowButton: View {
 
 /// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`).
 private struct PillButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { configuration.label }
+  func makeBody(configuration: Configuration) -> some View { configuration.label.dewButtonPointer() }
 }

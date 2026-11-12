@@ -30,6 +30,16 @@ struct ArchivedWorkspacesModalView: View {
         .font(.title.weight(.bold))
 
         HStack {
+          // Back to the Workspaces sheet (`WorkspaceOverviewModalView`), which has the way here.
+          Button { env.modals.present(.workspaceOverview) } label: {
+            HStack(spacing: 5) {
+              Image(systemName: "chevron.left")
+              Text("All workspaces")
+            }
+            .font(.system(size: 13, weight: .medium))
+          }
+          .buttonStyle(.standard(color: Color.secondary.opacity(0.12), hoveredColor: Color.secondary.opacity(0.2), radius: 10))
+          .e2eFrame("archivedWorkspaces.allWorkspaces")
           Spacer()
           if !archived.isEmpty {
             Button { env.modals.present(.deleteWorkspace(.multiple(workspacesCount: archived.count))) } label: {

@@ -176,7 +176,7 @@ struct SignInModalView: View {
           LoadingEllipsisText(text: providers.isWaitingForSafari ? "Finish signing in with Apple in Safari"
             : providers.appleWebView != nil ? "Finish signing in with Apple" : "Waiting for Google")
           Button("Cancel") { providers.cancel() }
-            .buttonStyle(.plain)
+            .buttonStyle(.dewPlain)
             .foregroundStyle(.secondary)
             .underline()
             .e2eFrame("signin.cancelProvider")
@@ -234,7 +234,7 @@ struct SignInModalView: View {
           .e2eFrame("signin.back")
       }
       .disabled(account.isSubmittingCode)
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .font(.system(size: 12.5))
       .foregroundStyle(.secondary)
       .underline()
@@ -301,7 +301,7 @@ struct SignInModalView: View {
         .font(.system(size: 12.5))
         .padding(.top, 8)
       Button("Skip") { skipName(account) }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .font(.system(size: 12.5))
         .foregroundStyle(.secondary)
         .underline()
@@ -366,7 +366,7 @@ struct SignInModalView: View {
           env?.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions())
           env?.modals.dismiss()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .foregroundColor(.secondary)
         .underline()
       }
@@ -438,7 +438,7 @@ struct SignInModalView: View {
           .e2eFrame("signin.back")
       }
       .disabled(account.isSubmittingCode)
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .font(.callout)
       .foregroundColor(.secondary)
     }
@@ -620,9 +620,10 @@ struct SignInModalView: View {
     }
   }
 
-  private static func complete(_ link: DewMagicLink, account: DewAccount, backend: DewBackend?, env: CommandEnvironment?) async {
+  private static func complete(_ link: DewMagicLink, account: DewAccount, backend: DewBackend?, env: CommandEnvironment?,
+                               app: AppState?) async {
     guard await account.completeMagicLink(link), account.signInStep != .askForName else { return }
-    finish(backend: backend, env: env)
+    finish(backend: backend, env: env, app: app)
   }
 
   /// Signed in: done, unless a new account is asked for its name first.
@@ -635,10 +636,11 @@ struct SignInModalView: View {
     guard let backend, let account, let item = items.first else { return false }
     let apiBase = backend.config.apiBase
     let env = self.env
+    let app = appState
     let accept: @Sendable (String) -> Void = { text in
       Task { @MainActor in
         guard let link = DewMagicLink.parse(text: text, apiBase: apiBase) else { return }
-        await Self.complete(link, account: account, backend: backend, env: env)
+        await Self.complete(link, account: account, backend: backend, env: env, app: app)
       }
     }
     if item.canLoadObject(ofClass: NSURL.self) {
@@ -683,12 +685,24 @@ struct SignInModalView: View {
     }
   }
 
-  private func finishSignIn() { Self.finish(backend: backend, env: env) }
+  private func finishSignIn() { Self.finish(backend: backend, env: env, app: appState) }
 
-  private static func finish(backend: DewBackend?, env: CommandEnvironment?) {
+  /// Signed in: a toast says so, unless setup follows in the card (on a Mac that hasn't been set up: an account the
+  /// server routes through setup, whole or short, or a new one where it doesn't say): its first page says it, and the
+  /// toast landed across the card's bottom edge.
+  private static func finish(backend: DewBackend?, env: CommandEnvironment?, app: AppState?) {
     guard let backend else { return }
-    backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    if postsSignedInToast(account: backend.account, app: app) {
+      backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    }
     if env?.modals.modal == .signIn { env?.modals.dismiss() }
+  }
+
+  /// Whether a sign-in says so with a toast: not when setup follows in the card (an account the server routes through
+  /// setup, whole or short, or a new one where it doesn't say).
+  static func postsSignedInToast(account: DewAccount, app: AppState?) -> Bool {
+    let routed = account.setupRoute.map { $0 != .serverWithoutFlag } ?? false
+    return !(app?.onboarding != nil && (routed || account.isNewAccount))
   }
 
   private func openMail() {

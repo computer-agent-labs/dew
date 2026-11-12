@@ -278,6 +278,7 @@ struct FolderRowView: View {
       .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
       .dewToolTipLane()
+      .dewToolTipRowHovered(hovered)
       // On the ✓, its tooltip, not the peek (`FolderPeek.restedRow`).
       .onChange(of: hoveringDone) { _, onDone in
         if onDone {
@@ -441,7 +442,7 @@ struct DividerRowView: View {
         if !isRenaming { app.dragController.beginDividerDrag(divider) }
       })
     }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .opacity(dragged != nil ? 0 : 1)
       .overlay {
         if let dragged {
@@ -460,6 +461,7 @@ struct DividerRowView: View {
       .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
       .dewToolTipLane()
+      .dewToolTipRowHovered(hovered)
       // As a closed folder's row: its peek comes out where its tooltips would.
       .dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
@@ -824,10 +826,10 @@ struct FolderIconPicker: View {
               .background { if tab == i { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.accent.opacity(0.1)) } }
               .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
         }
         Button("Default") { onPick(nil) }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .foregroundColor(.secondary)
           .padding(.horizontal, 8)
       }

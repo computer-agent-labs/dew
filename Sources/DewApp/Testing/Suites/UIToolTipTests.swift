@@ -127,6 +127,16 @@ extension UISuites {
       // Beside a workspace tile: on the tile's right, level with it.
       let tile = try await ctx.visibleWorkspaceTile(d, w, try ctx.unwrap(d.e2eCurrentWorkspaceID(), "workspace"))
       (layout, control) = try await hover("workspace tile", tile)
+      // What the cursor reads over a button known to show the hand (`dewPointerStyle(.link)` on the tile itself).
+      @MainActor func handShown() -> Bool {
+        let hand = NSCursor.pointingHand.image.tiffRepresentation
+        return [NSCursor.current, NSCursor.currentSystem].contains { $0 === NSCursor.pointingHand || $0?.image.tiffRepresentation == hand }
+      }
+      var tileHand = false
+      if !E2EBackground.enabled {
+        await ctx.sleep(0.3)
+        tileHand = handShown()
+      }
       ctx.expect(layout.side == .trailing && abs(layout.bubble.minX - control.maxX - gap) < 4, "the tile's tooltip is right by its right side",
                  "\(layout)")
       ctx.expect(abs(layout.bubble.midY - control.midY) < 1, "level with the tile", "\(layout)")
@@ -193,6 +203,23 @@ extension UISuites {
                  "\(layout) card \(card)")
       ctx.expect(abs(layout.bubble.midX - control.midX) < 1 || layout.bubble.minX <= visible.minX + DewToolTipMetrics.screenMargin + 1,
                  "centred over the button", "\(layout)")
+      // The pointing hand over it, like over every button. Not in hidden-desktop
+      // runs: they never own the pointer and set no cursor (`dewPointerStyle`).
+      if !E2EBackground.enabled {
+        await ctx.sleep(0.3)
+        let atFirst = handShown()
+        // A person's pointer keeps moving: one more move within the button (the card's views change as the pointer
+        // comes in, which can reset the cursor until the next move).
+        await E2EInput.hover(to: NSPoint(x: restart.midX + 1, y: restart.midY + 1), in: w)
+        await ctx.sleep(0.3)
+        let onButton = handShown()
+        ctx.log("pointer over the update card's button: hand \(atFirst) at first, \(onButton) after a move (over the workspace tile: \(tileHand)); key \(w.isKeyWindow), active \(NSApp.isActive)")
+        if tileHand {
+          ctx.expect(onButton, "the pointing hand over the update card's button")
+        } else {
+          ctx.log("no hand over the workspace tile either: the cursor can't be read here, not checked")
+        }
+      }
 
     }
 
@@ -244,6 +271,16 @@ extension UISuites {
       if let image = E2ECapture.screenImage(in: onScreen.union(tip.frame).insetBy(dx: -24, dy: -24)), let png = E2ECapture.pngData(image) {
         ctx.attach(png, name: "tooltip-cut-off-title.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
       }
+
+      // The list takes the hover off the row with no exit event (what a missed exit looks like: the pointer went down
+      // from the last page onto the Update card and the page's title tooltip stayed up beside the card's): the title's
+      // tooltip goes with the row's hover.
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      app.sidebar.hover.clear()
+      try await ctx.waitUntil("the title's tooltip goes with its row's hover", timeout: 2) { shown() == nil }
+      // The row has the hover again with the pointer still on the title (no enter event comes): its tooltip is back.
+      app.dragController.tabList?.reconcileHover()
+      try await ctx.waitUntil("the title's tooltip is back with its row's hover", timeout: 3) { shown()?.rows.first?.title == long }
 
       // Shown whole in its row: no tooltip.
       row = try await rest(on: short)
@@ -332,8 +369,9 @@ extension UISuites {
     // Found (2026-11-05): with Traditional shortcuts the tooltips still showed Modern's keys (a fixed table of
     // Modern's defaults). They show the command's hint shortcut now (`ShortcutStore.displayShortcut`): the mapping in
     // use, the user's remaps, none for an unbound command; and follow a change without a relaunch.
+    // Foreground: in background mode Go back's tooltip never showed (a test Mac, 2026-11-12, on main's build too).
     s.test("tooltips: Go back shows [ in Modern, ⌘[ in Traditional, a rebound key, and none when unbound",
-           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

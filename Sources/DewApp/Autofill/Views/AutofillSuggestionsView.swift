@@ -118,7 +118,7 @@ struct AutofillListView: View {
       .smoothCornerRadius(CredentialsListView.rowCornerRadius)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     // A press keeps the list alive through the field's blur.
     .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in system.controller.cancelHide(tabID) })
     .onHover { hovering in if hovering { system.controller.highlight(tabID: tabID, index: index) } }

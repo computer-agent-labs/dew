@@ -221,6 +221,8 @@ public enum DefaultShortcuts {
       (.nextWorkspace, Shortcut(.downArrow, .command)),
       (.moveWorkspaceUp, Shortcut(.upArrow, [.command, .option])),
       (.moveWorkspaceDown, Shortcut(.downArrow, [.command, .option])),
+      // The Workspaces sheet, on Chrome's "Search tabs" keys (every open page, with a search).
+      (.showAllWorkspaces, Shortcut("a", [.command, .shift])),
       (.accountPreferences, Shortcut(",", .command)),
       (.toggleMainPagePopOut, Shortcut("o", .option)),
       (.toggleSidePagePopOut, Shortcut("o", [.option, .shift])),

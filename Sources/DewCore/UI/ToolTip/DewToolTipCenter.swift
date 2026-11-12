@@ -64,6 +64,29 @@ public final class DewToolTipCenter {
     updateMonitor()
   }
 
+  /// One bubble at a time (else the Update card's tooltip and the last page's title tooltip can show together, the
+  /// title's hover having missed its exit): `session`'s is about to show while another is up. The one whose control
+  /// the pointer is on stays; the other goes (`session`'s doesn't show: false). With the pointer on neither, or in
+  /// hidden-desktop test runs (which never move the real pointer), the newer one wins.
+  func mayPresent(_ session: DewToolTipSession) -> Bool {
+    let others = active.allObjects.filter { $0 !== session && $0.presented }
+    guard !others.isEmpty else { return true }
+    if !Self.hiddenDesktopTest, session.pointerIsOver?() != true, others.contains(where: { $0.pointerIsOver?() == true }) {
+      return false
+    }
+    for other in others {
+      // Its window goes now; its state after this view update (it is another view's).
+      other.closeNow?()
+      Task { @MainActor [weak self, weak other] in
+        guard let self, let other else { return }
+        self.dismiss(other)
+      }
+    }
+    return true
+  }
+
+  private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+
   /// A hint other than `session`'s is up: `session`'s shows at once.
   func anotherShown(than session: DewToolTipSession) -> Bool {
     active.allObjects.contains { $0 !== session && $0.presented && !$0.alwaysWaits }

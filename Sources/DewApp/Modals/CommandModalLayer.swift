@@ -243,7 +243,8 @@ struct CommandModalContent: View {
   let modal: Modal
   let modalID: UUID
   let windowSize: CGSize
-  /// The top bar above the layer's modals (the report sheet keeps clear of it: `ReportSheetRoom`).
+  /// The top bar above the layer's modals (the report sheet keeps clear of it: `ReportSheetRoom`; the Workspaces sheet
+  /// sizes itself from the window less it).
   var topBarHeight: CGFloat = 0
 
   private var env: CommandEnvironment { system.env }
@@ -280,6 +281,17 @@ struct CommandModalContent: View {
 
     case .archivedWorkspaces:
       ArchivedWorkspacesModalView(env: env)
+
+    case .workspaceOverview:
+      if let app = env.context as? AppState {
+        WorkspaceOverviewModalView(app: app, env: env, size: WorkspaceOverviewLayout.size(in: windowSize, topBarHeight: topBarHeight))
+      }
+
+    case .shelves:
+      ShelvesModalView(env: env)
+
+    case .shelfPicker(let request):
+      ShelfPickerModalView(request: request)
 
     case .appletPicker:
       AppletPickerModalView(env: env)
@@ -348,8 +360,8 @@ struct CommandModalContent: View {
       ReportSheetView(request: request, room: ReportSheetRoom(windowHeight: windowSize.height, topBar: topBarHeight,
                                                               top: ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)))
 
-    case .reports(let number):
-      ReportsModalView(number: number)
+    case .reports(let code):
+      ReportsModalView(code: code)
 
     case .workspaceMoveView(let target):
       WorkspaceMoveModalView(target: target)

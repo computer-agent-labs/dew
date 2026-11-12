@@ -125,7 +125,7 @@ struct SidebarView: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    // Settings › Advanced › Experimental › "Workspace row": no column; the workspaces drop under the title
+    // Settings › Advanced › Experimental › "Classic sidebar" off: no column; the workspaces drop under the title
     // (`WorkspaceRowController`), and the column lists the current workspace.
     let row = app.workspaceRow.isOn
     HStack(alignment: .top, spacing: 0) {
@@ -144,6 +144,15 @@ struct SidebarView: View {
             TabColumnView(workspace: workspace)
           }
           NowPlayingSlot()
+          // The workspace row has no column to end with the All workspaces tile: it sits in the sidebar's bottom-left
+          // corner instead.
+          if row {
+            HStack(spacing: 0) {
+              AllWorkspacesButton(compact: true)
+              Spacer(minLength: 0)
+            }
+            .padding(.top, 6)
+          }
         }
         .animationWrapper(.fastSnap, value: app.nowPlaying.cardID)
         .padding(.trailing, 8)
@@ -196,7 +205,7 @@ struct TabColumnView: View {
   static let titleToActions: CGFloat = 2
   static let actionsToFirstPage: CGFloat = titleToFirstPage - 4
   /// No footer under the column (sync went, as auto-sync does it; ⌘ went to the top bar, then into Lazy Search): what's
-  /// last in it ends level with the last workspace tile (Shared with me). The column ends 8 pt above the sidebar's
+  /// last in it ends level with the workspace column's last tile (All workspaces, under Shared with me). The column ends 8 pt above the sidebar's
   /// bottom (`SidebarView`), the tiles 10 pt above it (7 pt under the workspace column and their 3 pt padding). A pinned
   /// New Page row's pill is 2 pt inside its 40 pt row, so it's level as it is; a card takes the other 2 pt.
   static let bottomInset: CGFloat = 10 - 8
@@ -298,9 +307,53 @@ struct WorkspaceListView: View {
         ForEach(special) { ws in
           WorkspaceTileButton(workspace: ws, number: nil, inScrollingList: false)
         }
+        // The column's last tile, in the sidebar's bottom-left corner (after Arc's Library button
+        // there): every workspace with its pages.
+        AllWorkspacesButton()
       }
     }
     .padding(.bottom, 7)
+  }
+}
+
+/// The workspace column's last tile: opens the Workspaces sheet (`WorkspaceOverviewModalView`). Quiet at rest as "+" is,
+/// on the frame's hover chip under the pointer and while the sheet is up.
+struct AllWorkspacesButton: View {
+  /// The workspace row's size (its tiles' 28 pt cell) in the sidebar's bottom-left corner; else a workspace tile's.
+  var compact = false
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  @State private var hovering = false
+
+  var body: some View {
+    // Lit in the window the sheet is up in (the key one), not in every window's sidebar.
+    let isOpen = app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview
+    let lit = (hovering && !app.sidebar.isDragging) || isOpen
+    Button {
+      app.commandSystem?.env.run(.showAllWorkspaces)
+    } label: {
+      ZStack {
+        RoundedRectangle(cornerRadius: compact ? WorkspaceRowSlots.cellRadius : 10, style: .continuous)
+          .foregroundColor(palette.frameHighlight)
+          .opacity(lit ? 1 : 0)
+        // Three cards side by side: the sheet's strip.
+        Image(systemName: "rectangle.split.3x1")
+          .font(.system(size: compact ? 14 : 16, weight: .medium))
+          .foregroundColor(.secondary)
+          .opacity(lit ? 1 : 0.5)
+      }
+      .frame(width: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize,
+             height: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize)
+      // The whole tile takes the click (its chip is clear at rest), as a workspace's tile does.
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(BouncyButtonStyle.workspace)
+    .dewPointerStyle(.link)
+    .onHover { hovering = $0 }
+    .accessibilityLabel("All workspaces")
+    .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
+    .e2eFrame("sidebar.allWorkspaces")
+    .padding(compact ? 0 : 3)
   }
 }
 
@@ -405,6 +458,8 @@ struct WorkspaceContextMenuContent: View {
         .disabled(AppExtras.appChat?.canOrganize(workspace, in: app) != true)
       Button("Clear") { app.actions.confirmClearWorkspace(workspace) }
         .disabled(workspace.tabs.allSatisfy(\.locked))
+      Divider()
+      Button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) }
     } else {
       settings
     }
@@ -424,6 +479,9 @@ struct WorkspaceContextMenuContent: View {
     } else {
       Button("Archive") { app.actions.archiveWorkspace(workspace) }.disabled(workspace.isSpecial)
     }
+    Divider()
+    // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).
+    Button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) }
   }
 }
 

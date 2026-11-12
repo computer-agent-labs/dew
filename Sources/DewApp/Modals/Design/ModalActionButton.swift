@@ -17,7 +17,7 @@ struct ModalActionButtonView: View {
   @ViewBuilder private var hints: some View {
     if hovering || [.mainAction, .cancelAction].contains(button.style), !triggerShortcuts.isEmpty {
       HStack(spacing: 0) {
-        ForEach(Array(triggerShortcuts.enumerated()), id: \.offset) { _, token in
+        ForEach(Array(ShortcutModifiers.menuOrdered(triggerShortcuts).enumerated()), id: \.offset) { _, token in
           KeycapView(token: token, highlighted: hovering, size: 17, style: .actionButton(button.style))
         }
       }

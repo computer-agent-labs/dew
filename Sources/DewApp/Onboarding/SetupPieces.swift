@@ -121,11 +121,13 @@ struct SetupPrimaryButton: View {
 struct SetupSecondaryButton: View {
   let title: String
   var id = "setup.secondary"
+  var disabled = false
   let action: () -> Void
 
   var body: some View {
     Button(title, action: action)
       .buttonStyle(SignInCardButtonStyle(.quiet))
+      .disabled(disabled)
       .e2eFrame(id)
   }
 }
@@ -325,7 +327,7 @@ struct SetupPromptCallout: View {
           HStack(spacing: 14) {
             ForEach(actions) { action in
               Button(action.title, action: action.run)
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(SetupColors.accent)
                 .e2eFrame("setup.callout.\(action.id)")

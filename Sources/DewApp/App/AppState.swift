@@ -109,7 +109,7 @@ final class AppState {
   @ObservationIgnored private(set) var dragController: DragController!
   @ObservationIgnored private(set) var edgeReveal: EdgeRevealController!
   @ObservationIgnored private(set) var commandHold: CommandHoldMonitor!
-  /// Settings › Advanced › Experimental › "Workspace row": the row of workspaces under the title.
+  /// Settings › Advanced › Experimental › "Classic sidebar" off: the row of workspaces under the title.
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
   @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
@@ -602,7 +602,7 @@ final class AppState {
       // YouTube pages loaded from now on get the script (or no longer do).
       PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
-    case .enableWorkspaceRow:
+    case .classicSidebar:
       for app in allWindows { app.workspaceRowSettingChanged() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,

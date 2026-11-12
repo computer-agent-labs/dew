@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// Tokens: modifiers ("command", "option", "control", "shift", "function"), named keys ("return", "esc", "space",
 /// "arrow.right", …) or a character. Single characters are upper-cased rounded text, a few words are drawn as text
-/// ("shift", "space", "esc", …), everything else is an SF Symbol ("command" → ⌘).
+/// ("space", "esc", …), everything else is an SF Symbol ("command" → ⌘, "shift" → ⇧).
 struct ContentKeyCapView: View {
   enum Style: Equatable {
     case primary, secondary, plain, text
@@ -23,7 +23,7 @@ struct ContentKeyCapView: View {
   var style: Style = .primary
   var filled = true
 
-  static let specialCharacters: Set<String> = [";", "[", "]", ",", "space", "tab", "esc", "shift"]
+  static let specialCharacters: Set<String> = [";", "[", "]", ",", "space", "tab", "esc"]
 
   static func symbol(for token: String) -> String {
     switch token {
@@ -124,7 +124,7 @@ struct ContentKeyCapView: View {
         .shadow(color: .primary.opacity(0.5), radius: 1, y: 1)
         .shadow(color: .black.opacity(0.02), radius: 2)
     }
-    .padding(.horizontal, style == .text ? 0 : 2)
+    .padding(.horizontal, 2)
   }
 
   @ViewBuilder
@@ -150,7 +150,8 @@ struct ContentKeyCapView: View {
   }
 }
 
-/// A row of key caps (`ForEach(shortcuts) { KeyboardShortcutView(...) }`).
+/// A row of key caps (`ForEach(shortcuts) { KeyboardShortcutView(...) }`), modifiers in macOS's order (⌥⌘←); `.text`
+/// keys as one tight line of text (DewCore's `KeycapText`, as Settings › Shortcuts draws them).
 struct ContentKeyCapRow: View {
   let keys: [String]
   var highlighted = false
@@ -159,9 +160,14 @@ struct ContentKeyCapRow: View {
   var spacing: CGFloat = 0
 
   var body: some View {
-    HStack(spacing: spacing) {
-      ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
-        ContentKeyCapView(keyboardShortcut: key, highlighted: highlighted, size: size, style: style)
+    if style == .text {
+      // One run of text, not a cap per key: "⌘Z", not "⌘  Z".
+      KeycapText(tokens: keys, size: size, highlighted: highlighted)
+    } else {
+      HStack(spacing: spacing) {
+        ForEach(Array(ShortcutModifiers.menuOrdered(keys).enumerated()), id: \.offset) { _, key in
+          ContentKeyCapView(keyboardShortcut: key, highlighted: highlighted, size: size, style: style)
+        }
       }
     }
   }

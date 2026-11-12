@@ -1,0 +1,372 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+/// A workspace's card in the Workspaces sheet (`WorkspaceOverviewModalView`), in the Archived Workspaces cards' family:
+/// its name and icon (as the sidebar's workspace title) over its pages, as the sidebar lists them (folders and dividers, subpages, Side). The
+/// header opens the workspace; the whole card takes a dragged page. No archiving or deleting from here: their undos go
+/// to the workspace, which the sheet never does.
+struct WorkspaceOverviewCardView: View {
+  let state: WorkspaceOverviewState
+  let card: WorkspaceOverview.Card
+  /// The workspaces its pages' menus offer (its own kind's; its own is left out there).
+  let moveTargets: [Workspace]
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+  private var theme: CommandTheme { CommandTheme(palette) }
+  @State private var hoveringHeader = false
+
+  private var workspace: Workspace { card.workspace }
+
+  var body: some View {
+    let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius)
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    let verdict = state.verdict(for: workspace)
+    let isTarget = state.dropTarget == workspace.id
+    // A page is being dragged that this card can't take (and isn't from here): it steps back.
+    let refuses = verdict != nil && verdict != .allowed && verdict != .sameWorkspace
+    let raised = card.isCurrent
+    VStack(alignment: .leading, spacing: 0) {
+      header
+      list
+    }
+    .frame(width: WorkspaceOverviewLayout.cardWidth)
+    .frame(maxHeight: .infinity, alignment: .top)
+    // The window's own workspace is the raised card, as the page a workspace shows is the raised row in the sidebar
+    // (no ring; "embossed or raised similar to page rows"): its fill whole and the rows' emboss
+    // around it, the other cards a step back.
+    .background {
+      shape.fill(theme.background.opacity(raised ? 1 : (colorScheme == .dark ? 0.55 : 0.6)))
+      // In the dark a whole fill is hardly lighter than a faint one: the raised card is a shade up.
+      if raised && colorScheme == .dark { shape.fill(Color.white.opacity(0.055)) }
+    }
+    .overlay {
+      if verdict == .allowed {
+        // Where a dragged page can go (bold, as every drop area in Dew).
+        PageDropOutline(color: theme.accent, isLit: isTarget, cornerRadius: radius)
+          .allowsHitTesting(false)
+      } else if !raised {
+        shape.strokeBorder(Color.secondary.opacity(0.14), lineWidth: 0.5)
+          .allowsHitTesting(false)
+      }
+    }
+    .overlay(alignment: .bottom) {
+      if verdict == .allowed {
+        Text("Drop pages here")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundColor(theme.accent.highlighted(.mild))
+          .frame(maxWidth: .infinity)
+          .frame(height: 36)
+          // The card's own colour behind the words (lit with the card), so the list's last rows don't show through.
+          .background {
+            let pill = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+            pill.fill(theme.background).overlay(pill.fill(theme.accent.opacity(isTarget ? 0.12 : 0)))
+          }
+          .padding(10)
+          .allowsHitTesting(false)
+          .transition(.opacity)
+      }
+    }
+    .clipShape(shape)
+    .contentShape(shape)
+    .embossed(raised && verdict != .allowed, cornerRadius: radius)
+    // The lift under it: the emboss's own shadow is a row's, too slight under a card.
+    .shadow(color: .black.opacity(raised ? (colorScheme == .dark ? 0.35 : 0.1) : 0), radius: 7, y: 3)
+    .opacity(refuses ? 0.45 : 1)
+    .animationWrapper(.easeOut(duration: 0.15), value: verdict)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(accessibilityTitle)
+    .e2eFrame("workspaceOverview.card.\(workspace.id.uuidString)")
+  }
+
+  private var accessibilityTitle: String {
+    var parts = [workspace.displayTitle, "\(card.pageCount) \("page".pluralize(count: card.pageCount))"]
+    if card.isCurrent { parts.append("current workspace") }
+    if workspace.isPrivate { parts.append("incognito") }
+    if state.app.isShownInAnotherWindow(workspace) { parts.append("in another window") }
+    return parts.joined(separator: ", ")
+  }
+
+  // MARK: Header
+
+  private var header: some View {
+    let elsewhere = state.app.isShownInAnotherWindow(workspace)
+    return Button { state.open(workspace) } label: {
+     VStack(alignment: .leading, spacing: 3) {
+      // The sidebar's workspace title (`WorkspaceTitleView`): the hat and glasses first on an incognito one, the name,
+      // its icon right after it with nothing behind; how many pages underneath.
+      HStack(spacing: 5) {
+        if workspace.isPrivate {
+          DewImage.symbol(.incognito)
+            .font(.system(size: 14))
+            .foregroundColor(Color.primary.opacity(0.8))
+            .frame(height: Metrics.workspaceTitleIconSize)
+            .accessibilityLabel("Incognito")
+        }
+        Text(workspace.displayTitle)
+          .font(.system(size: 15, weight: .semibold))
+          .kerning(0.1)
+          .foregroundColor(Color.primary.opacity(hoveringHeader ? 1 : 0.9))
+          .lineLimit(1)
+          .truncationMode(.tail)
+        if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) {
+          SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                          ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+            .frame(height: Metrics.workspaceTitleIconSize)
+        }
+        Spacer(minLength: 0)
+      }
+      HStack(spacing: 5) {
+        Text("\(card.pageCount) \("page".pluralize(count: card.pageCount))")
+          .font(.caption.weight(.medium))
+          .foregroundColor(Color.secondary.opacity(0.8))
+        if let profile = profileName { chip(profile, symbol: "person.crop.circle") }
+        if elsewhere { chip("In another window", symbol: "macwindow.on.rectangle").dewToolTip("Opens in its window") }
+      }
+      .lineLimit(1)
+    }
+     // The name's first letter on the page icons' edge, as in the sidebar.
+     .padding(.horizontal, 15)
+     .padding(.top, 12)
+     .padding(.bottom, 10)
+     .contentShape(Rectangle())
+    }
+    .buttonStyle(WorkspaceOverviewLabelButtonStyle())
+    .onHover { hoveringHeader = $0 }
+    .accessibilityLabel("Open \(workspace.displayTitle)")
+    .e2eFrame("workspaceOverview.header.\(workspace.id.uuidString)")
+  }
+
+  /// The profile's name, for a workspace on another one than Personal (when there is more than one).
+  private var profileName: String? {
+    let library = state.app.library
+    guard !workspace.isPrivate, workspace.profileID != nil, library.profiles.count > 1 else { return nil }
+    return library.profile(of: workspace).name
+  }
+
+  private func chip(_ title: String, symbol: String) -> some View {
+    HStack(spacing: 3) {
+      Image(systemName: symbol).font(.system(size: 8, weight: .semibold))
+      Text(title).font(.system(size: 10.5, weight: .medium))
+    }
+    .foregroundColor(.secondary)
+    .padding(.horizontal, 5)
+    .frame(height: 16)
+    .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06)))
+  }
+
+  // MARK: Pages
+
+  @ViewBuilder private var list: some View {
+    if card.hidesPages {
+      placeholder(title: "\(card.pageCount) incognito \("page".pluralize(count: card.pageCount))",
+                  text: "Open this workspace to see its pages", custom: .incognito)
+    } else if card.rows.isEmpty {
+      placeholder(title: "No pages yet", text: nil, custom: nil)
+    } else {
+      ScrollViewReader { proxy in
+        ScrollView(.vertical, showsIndicators: false) {
+          LazyVStack(alignment: .leading, spacing: 2) {
+            ForEach(card.rows) { row in
+              rowView(row).id(row.id)
+            }
+          }
+          .padding(.horizontal, 8)
+          .padding(.bottom, 10)
+        }
+        .onChange(of: state.highlight) { _, id in
+          guard let id, state.highlightCard == workspace.id else { return }
+          withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id.uuidString) }
+        }
+      }
+    }
+  }
+
+  private func placeholder(title: String, text: String?, custom: DewSymbol?) -> some View {
+    VStack(spacing: 5) {
+      if let custom { DewImage.symbol(custom).font(.system(size: 22)).foregroundColor(.secondary).padding(.bottom, 2) }
+      Text(title).font(.body.weight(.medium)).foregroundColor(Color.primary.opacity(0.7))
+      if let text { Text(text).font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center) }
+    }
+    .padding(.horizontal, 16)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  @ViewBuilder private func rowView(_ row: WorkspaceOverview.Row) -> some View {
+    switch row.kind {
+    case .page(let tab):
+      WorkspaceOverviewPageRow(state: state, tab: tab, row: row,
+                               isShown: tab === workspace.primaryTab || tab === workspace.secondaryTab,
+                               moveTargets: moveTargets)
+    case .folder(let folder, let pages):
+      HStack(spacing: 8) {
+        folderIcon(folder)
+          .frame(width: Metrics.faviconSize, height: Metrics.faviconSize)
+        Text(folder.displayName).fontWeight(.medium).lineLimit(1)
+        Text("\(pages)").font(.caption).foregroundColor(.secondary)
+        Spacer(minLength: 0)
+      }
+      .foregroundColor(Color.primary.opacity(0.8))
+      .padding(.horizontal, 8)
+      .frame(height: 30)
+      .padding(.top, 4)
+      .accessibilityElement(children: .combine)
+      .accessibilityLabel("Folder \(folder.displayName), \(pages) \("page".pluralize(count: pages))")
+    case .divider(let divider):
+      label(divider.name.isEmpty ? "Divider" : divider.name, color: theme.accent.opacity(0.9))
+        .padding(.leading, WorkspaceOverviewPageRow.folderIndent)
+    case .label:
+      label("Side", symbol: "rectangle.righthalf.inset.fill", color: theme.accentAlt)
+    }
+  }
+
+  @ViewBuilder private func folderIcon(_ folder: PageFolder) -> some View {
+    if let icon = folder.icon, icon.isSingleEmoji {
+      Text(verbatim: icon).font(.system(size: 12))
+    } else {
+      Image(systemName: folder.icon ?? "folder.fill").font(.system(size: 12, weight: .medium)).foregroundColor(theme.accent)
+    }
+  }
+
+  private func label(_ title: String, symbol: String? = nil, color: Color) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 5) {
+      Text(title).lineLimit(1)
+      if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .medium)) }
+      Spacer(minLength: 0)
+    }
+    .font(.system(size: 12, weight: .semibold))
+    .foregroundColor(color)
+    .padding(.horizontal, 8)
+    .frame(height: 24)
+    .padding(.top, 4)
+  }
+}
+
+/// A page's row on a card: its icon and title (one step in for a subpage, one more in a folder), its lock, and a mark
+/// while it's out in a mini-window. A click opens it; a drag moves it to another card; its menu does both.
+struct WorkspaceOverviewPageRow: View {
+  let state: WorkspaceOverviewState
+  let tab: BrowserTab
+  let row: WorkspaceOverview.Row
+  /// The page its workspace shows (in its main or side pane).
+  let isShown: Bool
+  let moveTargets: [Workspace]
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var hovering = false
+
+  static let subpageIndent: CGFloat = 16
+  static let folderIndent: CGFloat = 14
+
+  var body: some View {
+    let theme = CommandTheme(palette)
+    let highlighted = state.highlight == tab.id
+    let dragged = state.dragging?.tabID == tab.id
+    let canMove = WorkspaceOverview.canMove(tab)
+    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+    let poppedOut = tab.liveState.miniWindowID != nil
+    // A button with the drag on its label, as the sidebar's rows are (`TabRowView`): a button takes the click that also
+    // brings the window forward, which a bare tap gesture doesn't get.
+    Button { state.open(tab.id) } label: {
+     HStack(spacing: 8) {
+      WorkspaceOverviewFavicon(tab: tab)
+      Text(WorkspaceOverview.title(of: tab))
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .foregroundColor(row.isContext ? .secondary : Color.primary.opacity(highlighted || isShown ? 1 : 0.82))
+        .fontWeight(isShown ? .medium : .regular)
+        // The page's whole title while the row cuts it off or shows another name, as in the sidebar's rows.
+        .dewToolTipReveal(tab.title ?? tab.urlString, shown: WorkspaceOverview.title(of: tab),
+                          font: .system(size: 13, weight: isShown ? .medium : .regular))
+      Spacer(minLength: 0)
+      if poppedOut {
+        Image(systemName: "pip").font(.system(size: 11)).foregroundColor(.secondary)
+          .dewToolTip("In a mini-window")
+      }
+      if tab.locked {
+        Image(systemName: "lock.fill").font(.system(size: 10)).foregroundColor(.secondary)
+      }
+    }
+    .font(.system(size: 13))
+    .padding(.leading, 8 + (row.isSubpage ? Self.subpageIndent : 0) + (row.folderID != nil ? Self.folderIndent : 0))
+    .padding(.trailing, 8)
+    .frame(height: 32)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background {
+      if highlighted {
+        shape.fill(theme.accent.opacity(0.25))
+      } else if isShown {
+        shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.1 : 0.07))
+      } else if hovering && state.dragging == nil {
+        shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+      }
+    }
+     .contentShape(shape)
+     // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
+     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { state.beginDrag(tab, at: $0.location) },
+              isEnabled: canMove)
+    }
+    .buttonStyle(WorkspaceOverviewLabelButtonStyle())
+    .opacity(dragged ? 0.35 : 1)
+    .onHover { hovering = $0 }
+    .contextMenu {
+      Button("Open") { state.open(tab.id) }
+      if canMove {
+        let targets = moveTargets.filter { $0 !== tab.workspace }
+        Menu("Move to") {
+          ForEach(targets) { target in
+            Button(target.titleWithIcon()) { state.move(tab.id, to: target.id) }
+          }
+        }
+        .disabled(targets.isEmpty)
+      }
+    }
+    .accessibilityLabel(accessibilityTitle)
+    .e2eFrame("workspaceOverview.page.\(tab.id.uuidString)")
+  }
+
+  private var host: String? {
+    guard let host = tab.url?.host(), !host.isEmpty else { return nil }
+    return host
+  }
+
+  private var accessibilityTitle: String {
+    var parts = [WorkspaceOverview.title(of: tab)]
+    if let host { parts.append(host) }
+    if tab.locked { parts.append("locked") }
+    if row.isSubpage { parts.append("subpage") }
+    return parts.joined(separator: ", ")
+  }
+}
+
+/// A row or a card's name as a button: its label as drawn (the hover and the highlight are the label's own), a little
+/// lighter while pressed.
+private struct WorkspaceOverviewLabelButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(configuration.isPressed ? 0.75 : 1).dewButtonPointer()
+  }
+}
+
+/// A page's icon on its row, as the sidebar's rows find it (`FaviconLoader.rowImage`: an incognito page's from this Mac
+/// only), read from what's cached: the sheet opens no page to get one.
+private struct WorkspaceOverviewFavicon: View {
+  let tab: BrowserTab
+  @Environment(\.faviconLoader) private var loader
+
+  var body: some View {
+    let size = Metrics.faviconSize
+    if let emoji = tab.liveState.pageReport?.emoji {
+      Text(verbatim: emoji).font(.system(size: 13)).frame(width: size, height: size)
+    } else if let image = loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                           isPrivate: tab.isPrivatePage) {
+      Image(nsImage: image)
+        .resizable()
+        .interpolation(.high)
+        .frame(width: size, height: size)
+        .smoothCornerRadius(3.2)
+    } else {
+      // As the sidebar's rows: the Dew mark.
+      DewMarkImage(size: size)
+    }
+  }
+}

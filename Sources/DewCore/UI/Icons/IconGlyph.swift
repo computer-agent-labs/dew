@@ -352,13 +352,13 @@ public struct IconGlyph: View {
   @ViewBuilder private func shortcuts(_ keys: [String], changedTo: [String]?) -> some View {
     let keySize = (size ?? 24) * (2 / 3)
     HStack(spacing: 2) {
-      ForEach(Array(keys.enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: keySize, style: .primary) }
+      ForEach(Array(ShortcutModifiers.menuOrdered(keys).enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: keySize, style: .primary) }
       if let changedTo {
         Text("is now")
           .font(.system(size: keySize * 0.5, weight: .semibold, design: .rounded))
           .foregroundColor(.secondary)
           .padding(.horizontal, 4)
-        ForEach(Array(changedTo.enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: keySize, style: .primary) }
+        ForEach(Array(ShortcutModifiers.menuOrdered(changedTo).enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: keySize, style: .primary) }
       }
     }
     .padding(.vertical, keySize / 6)

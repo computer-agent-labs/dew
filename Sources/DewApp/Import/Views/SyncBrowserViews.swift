@@ -145,7 +145,7 @@ struct MigrateBrowserView: View {
         }
         .buttonStyle(.simple(importer.accent(for: browser) ?? theme.accent))
         .layoutPriority(2)
-        .disabled(busy || !hasData || flow.selectedTypes.isEmpty)
+        .disabled(busy || !hasData || flow.nothingSelected)
         .accessibilityIdentifier("import.start")
 
         Button {
@@ -155,7 +155,7 @@ struct MigrateBrowserView: View {
         }
         .opacity(hoveredOptions || flow.showOptions ? 0.6 : 1)
         .rotationEffect(.degrees(90))
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .font(.system(size: 20).weight(.semibold))
         .frame(maxWidth: .infinity, alignment: .trailing)
         .cmdHover { hoveredOptions = $0 }
@@ -366,7 +366,7 @@ struct MigrateBrowserView: View {
   }
 }
 
-/// Options popover (old: profile picker "Import from:" + one toggle per data type), 320 pt wide. Each kind shows how
+/// Options popover (old: profile picker "Import from:"; now a tick per profile, then one toggle per data type), 320 pt wide. Each kind shows how
 /// much there is and what macOS asks for it. Esc closes it.
 struct ImportOptionsView: View {
   @Environment(Palette.self) private var palette: Palette?
@@ -378,19 +378,18 @@ struct ImportOptionsView: View {
     ZStack {
       Color.clear.popoverFill(theme.background)
       VStack(alignment: .leading, spacing: 14) {
-        if flow.profiles.count > 1 {
-          HStack(alignment: .center, spacing: 10) {
-            Text("Import from:")
-              .foregroundColor(.secondary)
-            Picker(selection: Binding(get: { flow.profile }, set: { profile in if let profile { importer.selectProfile(profile, in: flow) } })) {
-              ForEach(flow.profiles) { profile in
-                Text(profile.name).tag(Optional(profile))
-              }
-            } label: {
-              EmptyView()
+        if flow.showsProfiles {
+          // Every profile comes over by default; untick one to leave it. The first ticked goes into Personal, the others
+          // into Dew profiles of their names.
+          VStack(alignment: .leading, spacing: 8) {
+            Text("Profiles").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+            ForEach(Array(flow.profiles.enumerated()), id: \.element.id) { _, profile in
+              PrefToggleRow(title: profile.name, subtitle: nil, disabled: false,
+                            note: flow.isIncluded(profile) ? importer.destination(of: profile, in: flow) ?? "Its own profile" : nil,
+                            isOn: Binding(get: { flow.isIncluded(profile) }, set: { _ in importer.toggleProfile(profile, in: flow) }))
             }
-            .accentColor(theme.accent)
           }
+          Divider()
         }
         ForEach(flow.kinds) { kind in
           PrefToggleRow(title: kind.title, subtitle: subtitle(kind), disabled: kind.count == 0, note: countText(kind), isOn: Binding(

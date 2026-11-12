@@ -112,6 +112,9 @@ public final class DewAgentSettings {
   /// it is, even an id this build doesn't know (another Mac's newer pick), so a build never rewrites a choice it can't
   /// read; what it stands for is the private side's (`DewExtras`).
   public var modelID: String { didSet { defaults.set(modelID, forKey: Keys.model) } }
+  /// Settings › AI › Tidy pages › "How Tidy sorts": how the person wants Tidy to sort, in their words. Synced; kept while
+  /// Tidy is off.
+  public var tidyInstructions: String { didSet { defaults.set(tidyInstructions, forKey: Keys.tidyInstructions) } }
 
   /// The model id of a person who hasn't picked one.
   public static let defaultModelID = "default"
@@ -167,10 +170,12 @@ public final class DewAgentSettings {
     // Off until the seal says the stored "on" is Dew's own (`installAutoModeSeal`).
     autoMode = false
     ai = AIControls(defaults: defaults)
+    tidyInstructions = defaults.string(forKey: Keys.tidyInstructions) ?? ""
   }
 
   public enum Keys {
     public static let model = "dewAgentModel"
+    public static let tidyInstructions = "tidyInstructions"
     public static let autoMode = "dewAgentAutoMode"
     public static let autoModeSeal = "dewAgentAutoModeSeal"
   }

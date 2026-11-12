@@ -63,7 +63,7 @@ struct AppIconPickerRow: View {
             selection = option.id
             choices.select(option.id)
           } label: { tile(option) }
-            .buttonStyle(.plain)
+            .buttonStyle(.dewPlain)
             .cmdHover { hovered = $0 ? option.id : nil }
             .accessibilityLabel("\(option.title) app icon")
             .accessibilityAddTraits(selection == option.id ? .isSelected : [])

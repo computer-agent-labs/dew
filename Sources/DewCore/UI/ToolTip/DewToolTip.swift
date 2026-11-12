@@ -57,6 +57,8 @@ public extension EnvironmentValues {
   @Entry var dewToolTipsHidden = false
   /// The views inside are a row's (`dewToolTipLane`).
   @Entry var dewToolTipInLane = false
+  /// The list row the views are in has the list's hover (`dewToolTipRowHovered`); nil: not in one.
+  @Entry var dewToolTipRowHovered: Bool? = nil
 }
 
 public extension View {
@@ -92,6 +94,12 @@ public extension View {
   /// lock tooltip goes out past the row, not over its ✓).
   func dewToolTipLane() -> some View { modifier(DewToolTipLaneModifier()) }
 
+  /// Marks a sidebar list row (page, folder, divider) with whether the list's own hover tracking has it under the pointer
+  /// (`TabListController.reconcileHover`). SwiftUI's hover misses the exit in a list row (the pointer going down from the
+  /// last page onto the Update card left the page's title tooltip up beside the card's, 2026-11-12): the tooltips
+  /// inside show only while the row has the hover too, and go when it loses it.
+  func dewToolTipRowHovered(_ hovered: Bool) -> some View { environment(\.dewToolTipRowHovered, hovered) }
+
   /// Which layer the tooltips inside are on (default: the window's own controls).
   func dewToolTipLayer(_ layer: DewToolTipLayer) -> some View { environment(\.dewToolTipLayer, layer) }
 
@@ -125,6 +133,8 @@ final class DewToolTipSession {
   /// This window moved or changed size: whether that took the control from under the pointer
   /// (`DewToolTipAnchor.Coordinator`).
   @ObservationIgnored var leftPointer: ((ObjectIdentifier) -> Bool)?
+  /// The pointer is over the control (`DewToolTipAnchor.Coordinator`): which of two bubbles stays (`mayPresent`).
+  @ObservationIgnored var pointerIsOver: (() -> Bool)?
   /// It takes no part in tooltips showing at once after one another: a cut-off text, a control inside a row.
   var alwaysWaits: Bool { kind == .reveal || inLane }
   @ObservationIgnored private var task: Task<Void, Never>?
@@ -237,13 +247,17 @@ private struct DewToolTipModifier: ViewModifier {
   @Environment(\.dewToolTipLayer) private var layer
   @Environment(\.dewToolTipsHidden) private var hidden
   @Environment(\.dewToolTipInLane) private var inLane
+  @Environment(\.dewToolTipRowHovered) private var rowHovered
   @State private var session = DewToolTipSession()
+  /// The row's hover went while SwiftUI still had the pointer on the control (`rowHovered`).
+  @State private var droppedByRow = false
 
   func body(content: Content) -> some View {
     let shows = shouldShow
     content
       .onHover { inside in
         guard externalHover == nil else { return }
+        droppedByRow = false
         hoverChanged(inside)
       }
       .onChange(of: externalHover) { _, inside in
@@ -258,11 +272,24 @@ private struct DewToolTipModifier: ViewModifier {
       }
       // Hidden under a still pointer (the sidebar slid out): no exit comes, and it would be back as the sidebar is.
       .onChange(of: hidden) { _, hidden in if hidden { DewToolTipCenter.shared.dismiss(session) } }
+      // The row lost the hover where SwiftUI's own exit may never come: the control isn't hovered any more. (Not the
+      // other way: SwiftUI's enter starts the wait, whichever of the two hears the pointer first.) Back on the row with
+      // SwiftUI still holding the pointer on the control, no enter comes either: hovered again (SwiftUI's next hover
+      // check, on the pointer's first move in the row, sends the exit if it's elsewhere in the row).
+      .onChange(of: rowHovered) { _, rowHovered in
+        if rowHovered == false, session.hovering {
+          hoverChanged(false)
+          droppedByRow = true
+        } else if rowHovered == true, droppedByRow {
+          droppedByRow = false
+          hoverChanged(true)
+        }
+      }
       .onDisappear { session.end() }
   }
 
   private var shouldShow: Bool {
-    (showWhen ?? session.hovering) && session.ready && !session.expired && !rows.isEmpty && !hidden
+    (showWhen ?? session.hovering) && session.ready && !session.expired && !rows.isEmpty && !hidden && rowHovered != false
   }
 
   private func hoverChanged(_ inside: Bool) {
@@ -298,8 +325,11 @@ private struct DewToolTipRevealModifier: ViewModifier {
   let lines: Int
   let side: DewToolTipSide
   @Environment(\.font) private var environmentFont
+  @Environment(\.dewToolTipRowHovered) private var rowHovered
   @State private var hovering = false
   @State private var truncated = false
+  /// As `DewToolTipModifier.droppedByRow`.
+  @State private var droppedByRow = false
 
   func body(content: Content) -> some View {
     content
@@ -320,8 +350,19 @@ private struct DewToolTipRevealModifier: ViewModifier {
         }
       }
       .onHover { inside in
+        droppedByRow = false
         hovering = inside
         if !inside { truncated = false }
+      }
+      .onChange(of: rowHovered) { _, rowHovered in
+        if rowHovered == false, hovering {
+          hovering = false
+          truncated = false
+          droppedByRow = true
+        } else if rowHovered == true, droppedByRow {
+          droppedByRow = false
+          hovering = true
+        }
       }
       .modifier(DewToolTipModifier(rows: (truncated || shown != text) && !text.isEmpty ? [DewToolTip(text)] : [], side: side,
                                    kind: .reveal, lines: lines, externalHover: nil, showWhen: nil, anchorsOnHover: true))

@@ -77,6 +77,25 @@ final class LazySearchHindsightTests: XCTestCase {
     XCTAssertEqual(hindsight.searches.last, "bread")
   }
 
+  func testHindsightRowsAreMarked() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://www.notes.example/hydration", "Hydration notes", "…75% hydration dough…")]
+    context.hindsight = hindsight
+    let history = model()
+    history.searchText = "hydration"
+    await settle(history) { history.sections.contains { $0.title == LazySearchModel.keptSectionTitle } }
+    let bar = barModel()
+    bar.searchText = "hydration"
+    await settle(bar) { bar.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    let rows = (history.flatOptions + bar.flatOptions).filter { $0.url?.host == "www.notes.example" }
+    XCTAssertEqual(rows.count, 2, "History's In page text row and the bar's From pages you read row")
+    XCTAssertTrue(rows.allSatisfy(\.fromHindsight), "marked where they're built: dew ui state leaves them out")
+    XCTAssertFalse((history.flatOptions + bar.flatOptions).contains { $0.fromHindsight && $0.url?.host != "www.notes.example" },
+                   "only Hindsight's rows")
+    let command = LazySearchOption(id: "c", action: .setUpHindsight, title: "Do", subtitle: "– Does it", icon: .symbol("star"), style: .command)
+    XCTAssertEqual(command.stateSubtitle, "Does it", "other rows as before, without the command row's dash")
+  }
+
   // MARK: The default mode: "From pages you read"
 
   private func barModel(_ request: LazySearchRequest = LazySearchRequest()) -> LazySearchModel {

@@ -46,6 +46,7 @@ final class LiveSyncStateTests: XCTestCase {
     mac.preferences.showLinksOnHover = true
     mac.preferences.colorScheme = .dark
     mac.preferences.prefer60FPS = false
+    mac.backend.dewAgentSettings.tidyInstructions = "By project."
     mac.backend.ai.set(.names, on: false)
     mac.backend.ai.set(.voice, on: false)
     mac.backend.ai.set(.tidyDownloads, on: false)
@@ -88,6 +89,7 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertTrue(b.preferences.showLinksOnHover)
     XCTAssertEqual(b.preferences.colorScheme, .dark)
     XCTAssertTrue(b.preferences.prefer60FPS, "120 FPS is this Mac's own")
+    XCTAssertEqual(b.backend.dewAgentSettings.tidyInstructions, "By project.")
     XCTAssertFalse(b.backend.ai.isSwitchedOn(.names), "Page Rename goes with the account")
     XCTAssertFalse(b.backend.ai.isSwitchedOn(.voice), "and each AI switch")
     XCTAssertFalse(b.backend.ai.isSwitchedOn(.tidyDownloads), "Rename downloads too")
@@ -166,6 +168,7 @@ final class LiveSyncStateTests: XCTestCase {
   /// turns it on here, while the record's other switches apply. An older build's Look it up switch is let go.
   func testUseYourFilesIsNeverTakenFromAnotherMac() async throws {
     try await a.start()
+    a.backend.dewAgentSettings.tidyInstructions = "By project."
     try await Task.sleep(for: .milliseconds(20))
     try await a.round()
     server.inject(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID, device: "old-mac", fields: ["dewAgentFiles": true, "dewAgentLookItUp": false, "dewAgentSummaries": false,
@@ -180,9 +183,11 @@ final class LiveSyncStateTests: XCTestCase {
     try await b.start()
     a.preferences.reduceHints = true
     a.preferences.languagesWithTranslationDisabled = ["fr"]
+    a.backend.dewAgentSettings.tidyInstructions = "Group by project, not by site."
     try await Task.sleep(for: .milliseconds(20))
     try await a.round()
     try await b.round()
+    XCTAssertEqual(b.backend.dewAgentSettings.tidyInstructions, "Group by project, not by site.", "Tidy's instructions go with the account")
     XCTAssertTrue(b.preferences.reduceHints)
     XCTAssertEqual(b.preferences.languagesWithTranslationDisabled, ["fr"])
     // The tone, role and Custom instructions an older build synced are no longer written.

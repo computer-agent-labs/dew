@@ -143,7 +143,7 @@ struct HistoryPickBar: View {
         .background(tint.opacity(hoveringRemove ? 0.3 : 0.12).smoothCornerRadius(5))
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .cmdHover { hoveringRemove = $0 }
       .dewToolTip("Remove the picked pages from history", shortcut: Shortcut(.delete, .command).strings, side: .above)
       .accessibilityIdentifier("lazySearch.historyRemovePicked")
@@ -157,7 +157,7 @@ struct HistoryPickBar: View {
           .background(Color.primary.opacity(hoveringCancel ? 0.08 : 0).smoothCornerRadius(Metrics.tabActionCornerRadius))
           .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .cmdHover { hoveringCancel = $0 }
       .dewToolTip("Unpick all", shortcut: ["esc"], side: .above)
       .accessibilityIdentifier("lazySearch.historyCancelPicks")
@@ -181,7 +181,7 @@ struct HistoryRemoveResultsButton: View {
         .background(Color.primary.opacity(hovering ? 0.08 : 0).smoothCornerRadius(Metrics.tabActionCornerRadius))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .cmdHover { hovering = $0 }
     .dewToolTip("Remove every page this search finds from history")
     .accessibilityIdentifier("lazySearch.historyRemoveResults")

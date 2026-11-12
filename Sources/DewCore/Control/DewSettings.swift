@@ -23,6 +23,8 @@ public struct DewSetting {
   public var preference: AppPreference?
   /// Kept in `CommandSettings` (the keyboard and search settings), which live sync carries but for the override key.
   public var inCommandSettings = false
+  /// A text setting's own check (`DewSettings.check`): the value as kept, or why not. Without it, any text but none.
+  public var clean: (@Sendable (String) throws -> String)?
 
   init(_ key: String, section: String, title: String, kind: Kind,
        get: @escaping @MainActor (CommandEnvironment) -> String, set: @escaping @MainActor (CommandEnvironment, String) throws -> Void) {
@@ -149,9 +151,27 @@ public enum DewSettings {
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate (120 FPS; after a restart)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
-    .bool("workspace-row", section: "Advanced", title: "Workspace row", .enableWorkspaceRow),
+    .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row)", .classicSidebar),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
+    tidyInstructions,
   ] + aiSwitches
+
+  /// Settings › AI › Tidy pages › "How Tidy sorts" (`DewAgentSettings.tidyInstructions`): text, cleaned
+  /// (`AISettingsSheets.Tidy.clean`), at most `AISettingsSheets.Tidy.maximumLength` characters; empty clears it.
+  static var tidyInstructions: DewSetting {
+    var setting = DewSetting("tidy-instructions", section: "AI", title: "How Tidy sorts", kind: .text,
+                             get: { $0.backend?.dewAgentSettings.tidyInstructions ?? "" },
+                             set: { env, value in env.backend?.dewAgentSettings.tidyInstructions = value })
+    setting.clean = { value in
+      let cleaned = AISettingsSheets.Tidy.clean(value)
+      guard cleaned.count <= AISettingsSheets.Tidy.maximumLength else {
+        throw DewSettingError.invalidValue(key: "tidy-instructions", value: value,
+                                           expected: "at most \(AISettingsSheets.Tidy.maximumLength) characters, or nothing to clear it")
+      }
+      return cleaned
+    }
+    return setting
+  }
 
   /// Settings › AI: "ai" (every feature) and "ai-<feature>" for each one (`AIControls`).
   static var aiSwitches: [DewSetting] {
@@ -198,6 +218,8 @@ public enum DewSettings {
   /// engine, the translation language, Shortcuts' mapping, conflicts and modifiers, and Advanced's
   /// performance switches. Never cookies, notifications from pages, AI's switches, agents' access (`command-line`),
   /// sync or anything else a page's injected text would want changed.
+  /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
+  /// only shapes how Tidy sorts, within Tidy's own rules.
   public static let helpCardKeys: Set<String> = [
     "theme", "animations", "always-show-top-bar", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
     "locked-pages-first", "downloads-folder",
@@ -205,6 +227,7 @@ public enum DewSettings {
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier",
     "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
+    "tidy-instructions",
   ]
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
@@ -248,7 +271,7 @@ public enum DewSettings {
   /// translation language and the preference switches that aren't the Mac's own (`LiveSyncRecords.preferencesRecord`),
   /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
   public static func syncs(_ key: String) -> Bool {
-    if ["theme", "notifications", "translation-language"].contains(key) { return true }
+    if ["theme", "notifications", "translation-language", "tidy-instructions"].contains(key) { return true }
     if key == "override-modifier" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     guard let setting = setting(key) else { return false }
@@ -286,6 +309,10 @@ public enum DewSettings {
       }
       normalized = match
     case .text:
+      if let clean = setting.clean {
+        normalized = try clean(value)
+        break
+      }
       guard !value.isEmpty else { throw DewSettingError.invalidValue(key: setting.key, value: value, expected: "a value") }
       normalized = value
     }

@@ -199,7 +199,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expect(!arrivedInQuick.locked && arrivedInQuick.lockedURL == nil, "unlocked in Quick")
         ctx.expect(quick.primaryTabs.contains(arrivedInQuick), "shown in Quick's list though snoozed there")
 
-        // History is records too: a visit here goes up; the other Mac's visit comes down.
+        // History and settings are records too: a visit here goes up; the other Mac's visit and its Dew Agent Tidy instructions come down.
         let visitURL = try ctx.fixture("/nav/a.html", ["live": "visit"])
         try await app.history.recordVisit(.init(url: visitURL, title: "Live visit", workspaceId: ws.id, tabId: a.id))
         live.visitRecorded()
@@ -208,13 +208,16 @@ final class DewSyncSuites: E2ESuiteProvider {
           return records.contains { $0["collection"].string == "visit" && $0["fields"]["url"].string == visitURL.absoluteString }
         }
         let theirVisit = try ctx.fixture("/nav/b.html", ["live": "theirs"])
+        let savedTidy = backend.dewAgentSettings.tidyInstructions
+        ctx.onCleanup { backend.dewAgentSettings.tidyInstructions = savedTidy }
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "visit", "id": UUID().uuidString, "create": true, "set": set([
             "url": theirVisit.absoluteString, "title": "Their visit", "time": Date().timeIntervalSince1970 - 60])],
+          ["collection": "settings", "id": LiveSyncRecords.dewAgentID, "set": set(["tidyInstructions": "E2E by topic"])],
         ]])
-        try await ctx.waitUntil("their visit is here", timeout: 10) {
+        try await ctx.waitUntil("their visit and Tidy instructions are here", timeout: 10) {
           let visits = try await app.history.visits(for: theirVisit)
-          return !visits.isEmpty
+          return !visits.isEmpty && backend.dewAgentSettings.tidyInstructions == "E2E by topic"
         }
 
         // The keyboard and search settings: the other Mac's come down as they are (the shortcuts rebuilt with them), and

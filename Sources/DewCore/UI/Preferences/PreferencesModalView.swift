@@ -91,7 +91,7 @@ public struct PreferencesModalView: View {
       .padding(.bottom, 5)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .background(theme.accent.opacity(isSelected ? 0.1 : (hovered == category ? 0.05 : 0)))
     .smoothCornerRadius(8)
     .cmdHover { hovered = $0 ? category : nil }

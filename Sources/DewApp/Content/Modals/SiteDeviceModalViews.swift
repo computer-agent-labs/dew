@@ -82,7 +82,7 @@ struct DeviceChooserModalView: View {
           }
           if state.canRescan && !state.isScanning {
             Button("Look again") { request.rescan() }
-              .buttonStyle(.link)
+              .buttonStyle(.link).dewButtonPointer()
               .accessibilityIdentifier("modal.deviceChooser.rescan")
           }
         }
@@ -143,7 +143,7 @@ struct DeviceChooserModalView: View {
       .contentShape(Rectangle())
       .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor.opacity(0.12) : .clear))
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .accessibilityIdentifier("modal.deviceChooser.option.\(index)")
   }

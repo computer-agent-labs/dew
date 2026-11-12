@@ -1,0 +1,497 @@
+import XCTest
+@testable import DewCore
+
+/// The Workspaces sheet (`WorkspaceOverview`): which workspaces get a card, what a card lists, what a search leaves, where
+/// a dragged page may go, and the move made from it (`BrowserActions.moveTab(…inPlace:)`).
+@MainActor
+final class WorkspaceOverviewTests: XCTestCase {
+  private var library: BrowserLibrary!
+  private var home: Workspace!
+  private var work: Workspace!
+  private var actions: BrowserActions!
+  private var effects: RecordingEffects!
+  private var preferences: Preferences!
+
+  override func setUp() async throws {
+    library = Fixture.library()
+    home = Fixture.workspace("Home", in: library)
+    work = Fixture.workspace("Work", in: library)
+    library.currentWorkspace = home
+    effects = RecordingEffects()
+    preferences = Preferences(defaults: UserDefaults(suiteName: "overview-\(UUID())")!)
+    actions = BrowserActions(library: library, preferences: preferences, effects: effects)
+  }
+
+  @discardableResult
+  private func tab(_ name: String, in workspace: Workspace? = nil, parent: BrowserTab? = nil) -> BrowserTab {
+    // Its address: the name's plain letters ("Café menu" → cafmenu.example).
+    let host = name.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    return Fixture.tab("https://\(host).example", title: name, in: workspace ?? home, parent: parent)
+  }
+
+  private func card(_ workspace: Workspace, query: String = "") -> WorkspaceOverview.Card? {
+    WorkspaceOverview.card(for: workspace, current: library.currentWorkspace, query: query)
+  }
+
+  /// A card's rows: "a" a page, "·a" a subpage, ">a" in a folder, "a?" kept only to place a match; "[F 2]" a folder and
+  /// its pages, "-D" a divider, "#side" a label.
+  private func shown(_ card: WorkspaceOverview.Card?) -> [String] {
+    (card?.rows ?? []).map { row in
+      switch row.kind {
+      case .page(let tab):
+        return (row.folderID != nil ? ">" : "") + (row.isSubpage ? "·" : "") + (tab.title ?? "") + (row.isContext ? "?" : "")
+      case .folder(let folder, let pages): return "[\(folder.name) \(pages)]"
+      case .divider(let divider): return "-\(divider.name)"
+      case .label(let section): return "#\(section.rawValue)"
+      }
+    }
+  }
+
+  // MARK: Which workspaces
+
+  /// Quick has a card like any other, empty or not; an empty Shared with me and an archived
+  /// workspace don't.
+  func testEveryShownWorkspaceHasACardQuickTooButHiddenOnesDont() {
+    let shared = Fixture.sharedWithMe(in: library)
+    let quick = library.ensureQuick()
+    let archived = Workspace(title: "Old")
+    library.addToArchivedWorkspaces(archived)
+
+    XCTAssertEqual(WorkspaceOverview.workspaces(in: library).map(\.displayTitle), ["Home", "Work", Workspace.quickTitle],
+                   "not an empty Shared with me, or an archived workspace")
+    Fixture.tab("https://shared.example", in: shared)
+    XCTAssertEqual(WorkspaceOverview.workspaces(in: library).map(\.displayTitle), ["Home", "Work", Workspace.quickTitle, "Shared with me"],
+                   "Shared with me shown once it has a page, after Quick")
+    XCTAssertTrue(WorkspaceOverview.workspaces(in: library).last === shared)
+    XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home).map(\.isCurrent), [true, false, false, false])
+  }
+
+  // MARK: What a card lists
+
+  func testACardListsItsWorkspaceAsTheSidebarDoesWithEverythingOpen() {
+    let a = tab("a"); let a1 = tab("a1", parent: a)
+    let b = tab("b"); let c = tab("c"); let d = tab("d")
+    let side = tab("s"); side.displayInSideView = true
+    let folder = PageFolder(name: "F")
+    home.insertFolder(folder)
+    folder.insertDivider(PageDivider(name: "D"), at: 0)
+    b.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
+    c.setMembership(FolderMembership(folderID: folder.id, dividerID: folder.dividers[0].id))
+    // Closed in the sidebar: the sheet shows them all the same, and leaves the sidebar as it is.
+    folder.isCollapsed = true
+    a.collapseChildren = true
+
+    XCTAssertEqual(shown(card(home)), ["a", "·a1", "[F 2]", ">b", "-D", ">c", "d", "#side", "s"])
+    XCTAssertEqual(card(home)?.pageCount, 6)
+    XCTAssertEqual(card(home)?.pages, [a, a1, b, c, d, side], "the pages the keys walk, top to bottom")
+    XCTAssertTrue(folder.isCollapsed)
+    XCTAssertTrue(a.collapseChildren)
+    XCTAssertEqual(shown(card(work)), [], "an empty workspace has a card with no rows")
+    XCTAssertEqual(card(work)?.pageCount, 0)
+  }
+
+  func testFreshNewPagesAndPagesBeingClosedAreLeftOut() {
+    let a = tab("a")
+    home.addToTabs(BrowserTab(url: URL(string: BrowserTab.newPageURLPrefix)!))
+    let closing = tab("closing")
+    closing.liveState.pendingDeletion = true
+    XCTAssertEqual(card(home)?.pages, [a])
+    XCTAssertEqual(card(home)?.pageCount, 1)
+  }
+
+  func testAnIncognitoCardKeepsItsPagesBackUnlessAnIncognitoWorkspaceIsShown() {
+    let incognito = Fixture.workspace("Hat", in: library)
+    incognito.isPrivate = true
+    tab("secret", in: incognito)
+    tab("a")
+
+    let hidden = card(incognito)
+    XCTAssertEqual(hidden?.hidesPages, true)
+    XCTAssertEqual(hidden?.pageCount, 1, "how many, nothing of them")
+    XCTAssertEqual(shown(hidden), [])
+    XCTAssertNil(card(incognito, query: "secret"), "a search finds nothing of an incognito page")
+    XCTAssertNotNil(card(incognito, query: "hat"), "its name is on its tile anyway")
+    XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "secret").count, 0)
+
+    library.currentWorkspace = incognito
+    XCTAssertEqual(card(incognito)?.hidesPages, false)
+    XCTAssertEqual(shown(card(incognito)), ["secret"])
+    XCTAssertEqual(shown(card(incognito, query: "SECRET")), ["secret"])
+    XCTAssertEqual(shown(card(home)), ["a"], "normal workspaces show there too")
+  }
+
+  // MARK: Search
+
+  func testASearchLeavesTheMatchesInTheirPlaces() {
+    let a = tab("Alpha"); tab("Café menu", parent: a); tab("other", parent: a)
+    let b = tab("Beta")
+    let c = tab("Gamma")
+    let folder = PageFolder(name: "F")
+    home.insertFolder(folder)
+    folder.insertDivider(PageDivider(name: "D"), at: 0)
+    b.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
+    c.setMembership(FolderMembership(folderID: folder.id, dividerID: folder.dividers[0].id))
+    tab("Roadmap", in: work)
+
+    XCTAssertEqual(shown(card(home, query: "cafe")), ["Alpha?", "·Café menu"], "accents and case don't count; its page places it")
+    XCTAssertEqual(shown(card(home, query: "alpha")), ["Alpha"], "a page without its subpages that don't match")
+    XCTAssertEqual(shown(card(home, query: "gamma")), ["[F 2]", "-D", ">Gamma"], "under its folder and divider")
+    XCTAssertEqual(shown(card(home, query: "beta")), ["[F 2]", ">Beta"])
+    XCTAssertEqual(shown(card(home, query: "gamma.example")), ["[F 2]", "-D", ">Gamma"], "by address")
+    XCTAssertNil(card(home, query: "roadmap"), "no match, no card")
+    XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "roadmap").map(\.workspace), [work])
+    XCTAssertEqual(shown(card(work, query: " work ")), ["Roadmap"], "a workspace found by its name shows all its pages")
+    XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "nothing here").count, 0)
+    XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "   ").count, 2, "blank is no search")
+  }
+
+  // MARK: Where a page may go
+
+  func testDropVerdicts() {
+    let a = tab("a")
+    let incognito = Fixture.workspace("Hat", in: library)
+    incognito.isPrivate = true
+    let secret = tab("secret", in: incognito)
+    let shared = Fixture.sharedWithMe(in: library)
+    let fromShared = tab("shared", in: shared)
+    let archived = Workspace(title: "Old")
+    library.addToArchivedWorkspaces(archived)
+    let quick = library.ensureQuick()
+
+    func verdict(_ tab: BrowserTab, _ target: Workspace) -> WorkspaceOverview.DropVerdict {
+      WorkspaceOverview.verdict(moving: tab, to: target, in: library)
+    }
+    XCTAssertEqual(verdict(a, work), .allowed)
+    XCTAssertEqual(verdict(a, home), .sameWorkspace)
+    XCTAssertEqual(verdict(a, incognito), .incognitoBoundary)
+    XCTAssertEqual(verdict(secret, work), .incognitoBoundary)
+    XCTAssertEqual(verdict(a, shared), .sharedWithMe, "Shared with me takes no pages")
+    XCTAssertEqual(verdict(fromShared, work), .allowed, "but they can leave it")
+    XCTAssertEqual(verdict(a, quick), .allowed, "Quick takes pages")
+    XCTAssertEqual(verdict(secret, quick), .incognitoBoundary, "never an incognito one")
+    XCTAssertEqual(verdict(a, archived), .unavailable)
+    a.liveState.pendingDeletion = true
+    XCTAssertEqual(verdict(a, work), .unavailable, "closed since the drag began")
+
+    XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: false), [home, work, quick],
+                   "a page's Move to: the normal workspaces with a card, Quick too, but Shared with me")
+    XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: true), [incognito])
+    for target in WorkspaceOverview.moveTargets(in: library, incognito: false) where target !== home {
+      XCTAssertEqual(verdict(tab("x"), target), .allowed, "what the menu offers, a drop allows")
+    }
+  }
+
+  func testAMoveTakesThePageAndItsSubpagesInTheSamePart() {
+    let a = tab("a"); let a2 = tab("a2", parent: a); let a1 = tab("a1", parent: a)
+    home.insertIntoTabs(a1, at: 1)
+    let aside = tab("aside", parent: a); aside.displayInSideView = true
+    let closing = tab("closing", parent: a); closing.liveState.pendingDeletion = true
+    XCTAssertEqual(WorkspaceOverview.movingPages(a), [a, a1, a2], "in the list's order; not its split-screen or closing subpage")
+    XCTAssertEqual(WorkspaceOverview.movingPages(a1), [a1])
+  }
+
+  // MARK: The drag's geometry
+
+  func testTheCardUnderThePointerAndTheStripsEdgeScroll() {
+    let one = UUID(), two = UUID(), three = UUID()
+    let frames = [one: CGRect(x: -200, y: 0, width: 280, height: 400), two: CGRect(x: 94, y: 0, width: 280, height: 400),
+                  three: CGRect(x: 388, y: 0, width: 280, height: 400)]
+    XCTAssertEqual(WorkspaceOverview.card(at: CGPoint(x: 100, y: 10), frames: frames), two)
+    XCTAssertNil(WorkspaceOverview.card(at: CGPoint(x: 85, y: 10), frames: frames), "between two cards")
+    XCTAssertNil(WorkspaceOverview.card(at: CGPoint(x: 100, y: 500), frames: frames))
+
+    XCTAssertEqual(WorkspaceOverview.edgeScrollDirection(at: 10, minX: 0, maxX: 600), -1)
+    XCTAssertEqual(WorkspaceOverview.edgeScrollDirection(at: 300, minX: 0, maxX: 600), 0)
+    XCTAssertEqual(WorkspaceOverview.edgeScrollDirection(at: 590, minX: 0, maxX: 600), 1)
+    XCTAssertEqual(WorkspaceOverview.edgeScrollDirection(at: 57, minX: 0, maxX: 600), 0, "past the band")
+    XCTAssertEqual(WorkspaceOverview.edgeScrollDirection(at: 50, minX: 0, maxX: 90), 0, "a strip too narrow keeps a middle")
+
+    let order = [one, two, three]
+    XCTAssertEqual(WorkspaceOverview.edgeScrollTarget(direction: 1, order: order, frames: frames, minX: 0, maxX: 600), three,
+                   "the first card cut off at the end")
+    XCTAssertEqual(WorkspaceOverview.edgeScrollTarget(direction: -1, order: order, frames: frames, minX: 0, maxX: 600), one)
+    XCTAssertNil(WorkspaceOverview.edgeScrollTarget(direction: 1, order: order, frames: frames, minX: 0, maxX: 700), "at its end")
+    XCTAssertNil(WorkspaceOverview.edgeScrollTarget(direction: 0, order: order, frames: frames, minX: 0, maxX: 600))
+  }
+
+  // MARK: The move made from the sheet
+
+  func testAMoveInPlaceIsUndoneWithoutGoingToThePage() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b")
+    tab("w", in: work)
+    actions.goToTab(b)
+    effects.reopensPages = false
+
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertEqual(work.tabs.map { $0.title ?? "" }, ["w", "a", "a1"], "at the end, with its subpage")
+    XCTAssertTrue(library.currentWorkspace === home)
+    XCTAssertEqual(effects.reopenRequests.map { $0.map { $0.title ?? "" } }, [["a", "a1"]], "asked to open again where cookies differ")
+    XCTAssertEqual(effects.toasts.last?.title, "Page moved to \(work.titleWithIcon())")
+    XCTAssertNil(effects.toasts.last?.subtitle)
+    XCTAssertEqual(effects.toasts.last?.showsUndo, true)
+
+    effects.performUndo()
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["a", "a1", "b"], "back in its place")
+    XCTAssertTrue(a1.parent === a)
+    XCTAssertTrue(library.currentWorkspace === home)
+    XCTAssertTrue(home.primaryTab === b, "the page shown stays the page shown")
+    XCTAssertEqual(effects.reopenRequests.count, 2, "and opens again in the profile it came from")
+  }
+
+  func testTheShownPageMovedInPlaceIsNotFollowedAndItsUndoPutsThePanesRight() {
+    let a = tab("a"); let b = tab("b")
+    actions.goToTab(a)
+    // After a switch that wasn't the person's own, a plain move goes with the page (its successor is the page itself).
+    actions.voluntaryChange = false
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertTrue(library.currentWorkspace === home, "the window stays on its workspace")
+    XCTAssertTrue(home.primaryTab === b, "the next page takes its pane")
+    XCTAssertTrue(work.primaryTab === a, "an empty workspace shows the page it got")
+
+    effects.performUndo()
+    XCTAssertTrue(library.currentWorkspace === home)
+    XCTAssertNil(work.primaryTab, "the workspace it left doesn't show it any more")
+    XCTAssertTrue(home.primaryTab === a, "its pane still showed the page that took it: it shows the page again")
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["a", "b"])
+
+    // Another page gone to since the move: the undo leaves it shown.
+    let c = tab("c")
+    actions.moveTab(a, to: work, inPlace: true)
+    actions.goToTab(c)
+    effects.performUndo()
+    XCTAssertTrue(home.primaryTab === c)
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["a", "b", "c"])
+  }
+
+  func testTheOnlyPageMovedInPlaceIsShownAgainAfterItsUndo() {
+    let only = tab("only")
+    actions.goToTab(only)
+    actions.moveTab(only, to: work, inPlace: true)
+    XCTAssertNil(home.primaryTab)
+    XCTAssertTrue(library.currentWorkspace === home)
+    effects.performUndo()
+    XCTAssertTrue(home.primaryTab === only, "nothing took its pane: it shows again")
+    XCTAssertNil(work.primaryTab)
+    XCTAssertTrue(library.currentWorkspace === home)
+  }
+
+  func testAShownPageMovedInPlaceWithItsSubpagesGivesItsPaneToThePageAfterThem() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b")
+    actions.goToTab(a)
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertTrue(home.primaryTab === b, "not its own subpage, which leaves with it")
+    effects.performUndo()
+    XCTAssertTrue(home.primaryTab === a)
+
+    // Its subpage is the page shown: the same, and the undo shows the subpage again.
+    actions.goToTab(a1)
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertTrue(home.primaryTab === b)
+    XCTAssertEqual(work.tabs.map { $0.title ?? "" }, ["a", "a1"])
+    effects.performUndo()
+    XCTAssertTrue(home.primaryTab === a1)
+
+    // They are all the workspace has: the pane is empty, and the undo shows the subpage it showed.
+    actions.moveTab(b, to: work, inPlace: true)
+    actions.goToTab(a1)
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertNil(home.primaryTab)
+    effects.performUndo()
+    XCTAssertTrue(home.primaryTab === a1)
+    XCTAssertTrue(library.currentWorkspace === home)
+  }
+
+  func testAPaneGivenAwayInPlaceSkipsThePagesAClosedFolderHides() {
+    let a = tab("a"); let hidden = tab("hidden"); let c = tab("c")
+    let folder = PageFolder(name: "F")
+    home.insertFolder(folder)
+    hidden.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
+    folder.isCollapsed = true
+    actions.goToTab(a)
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertTrue(home.primaryTab === c, "the next page that shows, not the one its closed folder hides")
+    actions.moveTab(c, to: work, inPlace: true)
+    XCTAssertTrue(home.primaryTab === hidden, "nothing else is left: the hidden page rather than an empty pane")
+  }
+
+  func testASidePageMovedInPlaceLeavesAnotherWorkspacesSplitScreenAlone() {
+    // Another workspace's only Side page, the one it shows: the window's split screen (this workspace's) stays as it is.
+    let aside = tab("aside", in: work); aside.displayInSideView = true
+    work.secondaryTab = aside
+    tab("a")
+    actions.moveTab(aside, to: home, inPlace: true)
+    XCTAssertNil(work.secondaryTab)
+    XCTAssertNil(effects.splitScreenOpen, "nothing closed the split screen of the window the sheet is over")
+    effects.performUndo()
+    XCTAssertTrue(work.secondaryTab === aside, "its pane was left empty: it shows again")
+
+    // This workspace's own: its split screen closes with its last Side page, and the next Side page takes the pane.
+    let mine = tab("mine"); mine.displayInSideView = true
+    let other = tab("other"); other.displayInSideView = true
+    home.secondaryTab = mine
+    effects.setSplitScreen(open: true)
+    actions.moveTab(mine, to: work, inPlace: true)
+    XCTAssertTrue(home.secondaryTab === other)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    actions.moveTab(other, to: work, inPlace: true)
+    XCTAssertNil(home.secondaryTab)
+    XCTAssertEqual(effects.splitScreenOpen, false)
+    effects.performUndo()
+    XCTAssertTrue(home.secondaryTab === other)
+    XCTAssertEqual(effects.splitScreenOpen, true, "the undo opens the split screen the move closed")
+
+    // The split screen was shut already (the Side page kept its pane): the move leaves it, and so does its undo.
+    effects.setSplitScreen(open: false)
+    actions.moveTab(other, to: work, inPlace: true)
+    XCTAssertNil(home.secondaryTab)
+    effects.performUndo()
+    XCTAssertTrue(home.secondaryTab === other)
+    XCTAssertEqual(effects.splitScreenOpen, false, "nothing opens a split screen the move didn't close")
+  }
+
+  func testAPlainMovesUndoStillGoesToThePage() {
+    let a = tab("a"); let b = tab("b")
+    actions.goToTab(b)
+    actions.moveTab(a, to: work)
+    XCTAssertTrue(effects.reopenRequests.isEmpty, "only a move in place opens pages again")
+    effects.performUndo()
+    XCTAssertTrue(home.primaryTab === a)
+  }
+
+  func testAMoveInPlaceSaysWhenThePageOpenedAgainInAnotherProfile() {
+    let profile = BrowserProfile(name: "Client", color: .blue)
+    library.addProfile(profile)
+    work.profileID = profile.id
+    let a = tab("a"); tab("b")
+    effects.reopensPages = true
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertEqual(effects.toasts.last?.subtitle, "Opened again in Client")
+  }
+
+  func testALockedPageMovedInPlaceJoinsTheLockedPagesWhenTheyAreKeptFirst() {
+    preferences.orderedLockedTabList = true
+    let pinned = tab("pinned", in: work); pinned.locked = true
+    tab("loose", in: work)
+    let a = tab("a"); a.locked = true
+    tab("b")
+    actions.moveTab(a, to: work, inPlace: true)
+    XCTAssertEqual(work.tabs.map { $0.title ?? "" }, ["pinned", "a", "loose"])
+    effects.performUndo()
+    XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["a", "b"])
+    XCTAssertEqual(work.tabs.map { $0.title ?? "" }, ["pinned", "loose"])
+  }
+
+  /// Quick isn't deleted when a move empties it; Undo puts the page back.
+  func testQuickEmptiedByAMoveStaysAndItsUndoBringsThePageBack() {
+    let quick = library.ensureQuick()
+    let only = tab("only", in: quick)
+    actions.noteNavigation(in: quick)
+    actions.moveTab(only, to: work, inPlace: true)
+    XCTAssertTrue(library.workspaces.contains(quick))
+    XCTAssertTrue(WorkspaceOverview.workspaces(in: library).contains(quick), "its card stays, empty")
+    effects.performUndo()
+    XCTAssertEqual(quick.tabs, [only])
+  }
+
+  // MARK: The sheet's modal
+
+  func testTheSheetsSizeFollowsTheWindow() {
+    XCTAssertEqual(WorkspaceOverviewLayout.size(in: CGSize(width: 1440, height: 900), topBarHeight: 40), CGSize(width: 1180, height: 760))
+    XCTAssertEqual(WorkspaceOverviewLayout.size(in: CGSize(width: 900, height: 600), topBarHeight: 40), CGSize(width: 852, height: 512))
+    XCTAssertEqual(WorkspaceOverviewLayout.size(in: CGSize(width: 300, height: 300), topBarHeight: 40), CGSize(width: 300, height: 320),
+                   "never wider than the window; a list still fits")
+    XCTAssertEqual(ModalLayout.topOffset(for: .workspaceOverview, windowHeight: 900), WorkspaceOverviewLayout.margin)
+    XCTAssertNil(ModalLayout.dimensions(for: .workspaceOverview).width)
+    XCTAssertEqual(Modal.workspaceOverview, Modal.workspaceOverview)
+    XCTAssertFalse(Modal.workspaceOverview.canShowInMiniWindow(miniWindowTabID: UUID()))
+  }
+
+  func testEscClearsTheSheetsSearchBeforeItClosesAndTheCommandOpensIt() {
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    env.run(.showAllWorkspaces)
+    XCTAssertEqual(env.modals.modal, .workspaceOverview)
+    var searching = true
+    env.modals.escapeOverride = { if searching { searching = false; return true }; return false }
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertEqual(env.modals.modal, .workspaceOverview, "the first Esc clears the search")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+
+    env.run(.showAllWorkspaces)
+    searching = true
+    env.modals.escapeOverride = { searching }
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertNil(env.modals.modal, "a click outside closes it, search or not")
+
+    env.run(.showAllWorkspaces)
+    env.run(.showAllWorkspaces)
+    XCTAssertNil(env.modals.modal, "the command again closes it (its keys, its tile)")
+    env.modals.present(.archivedWorkspaces)
+    env.run(.showAllWorkspaces)
+    XCTAssertEqual(env.modals.modal, .workspaceOverview, "over another sheet it opens")
+  }
+
+  func testTheKeysStartOnThePageThisWorkspaceShows() {
+    let a = UUID(), b = UUID()
+    let pages = (0..<5).map { _ in UUID() }
+    let cards = [a, a, b, b, b]
+    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: b, shown: pages[3]), 3, "the shown page")
+    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: b, shown: UUID()), 2,
+                   "its card's first page when the shown one isn't listed (a fresh New Page)")
+    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: b, shown: nil), 2)
+    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: UUID(), shown: pages[3]), 0,
+                   "the sheet's first page when this workspace has no card (a search left it out)")
+    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: nil, shown: nil), 0)
+    XCTAssertNil(WorkspaceOverview.keyStart(cards: [], pages: [], current: a, shown: nil))
+  }
+
+  func testLeftAndRightGoToTheCardBesideOnTheNearestLineAndTabToItsFirstPage() {
+    let a = UUID(), b = UUID(), c = UUID()
+    //            0  1  2  3  4  5  6
+    let cards = [a, a, a, b, c, c, c]
+    // Plain lists: each page's line is its place in its card.
+    let rows = [0, 1, 2, 0, 0, 1, 2]
+    func step(_ at: Int, _ forward: Bool, level: Bool = true, cards: [UUID]? = nil, rows r: [Int]? = nil) -> Int? {
+      WorkspaceOverview.cardStep(from: at, cards: cards ?? [a, a, a, b, c, c, c], rows: r ?? rows, forward: forward, level: level)
+    }
+    // → / ←: level with the highlighted page, the card's last page when it has fewer.
+    XCTAssertEqual(step(1, true), 3, "b has one page")
+    XCTAssertEqual(step(3, true), 4)
+    XCTAssertEqual(step(6, false), 3)
+    XCTAssertEqual(step(3, false), 0)
+    XCTAssertEqual(step(2, true, cards: [a, a, a, c, c, c], rows: [0, 1, 2, 0, 1, 2]), 5, "the same line")
+    XCTAssertEqual(step(4, false, cards: [a, a, a, c, c, c], rows: [0, 1, 2, 0, 1, 2]), 1)
+    // Folder names and dividers have lines: a page under a folder's name (line 1) is level with the second page of
+    // the card beside, and a page on line 4 goes to the nearest line, the upper of two as near.
+    let folders = [a, a, a, c, c, c], lines = [1, 2, 4, 0, 1, 2]
+    XCTAssertEqual(step(0, true, cards: folders, rows: lines), 4, "line 1 → line 1")
+    XCTAssertEqual(step(2, true, cards: folders, rows: lines), 5, "line 4 → the last, line 2")
+    XCTAssertEqual(step(3, false, cards: folders, rows: lines), 0, "line 0 → the nearest, line 1")
+    XCTAssertEqual(step(0, true, cards: [a, c, c], rows: [3, 2, 4]), 1, "as near above as below: the upper one")
+    // ⇥ / ⇧⇥: the card's first page.
+    XCTAssertEqual(step(1, true, level: false), 3)
+    XCTAssertEqual(step(6, false, level: false), 3)
+    XCTAssertEqual(step(3, false, level: false), 0)
+    // The strip's ends, a place that isn't one, lines that don't go with the pages.
+    XCTAssertNil(step(5, true))
+    XCTAssertNil(step(2, false, level: false))
+    XCTAssertNil(step(9, true))
+    XCTAssertNil(WorkspaceOverview.cardStep(from: 0, cards: cards, rows: [0], forward: true, level: true))
+  }
+
+  func testShiftCommandAOpensTheSheetInBothMappings() {
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      let store = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence(settings)),
+                                remappableOrder: CommandRegistry.standard.remappableOrder, layoutID: nil)
+      let keys = Shortcut("a", [.command, .shift])
+      XCTAssertEqual(store.shortcuts(for: .showAllWorkspaces), [keys], "\(mode)")
+      XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut == keys }.map(\.id), [.showAllWorkspaces],
+                     "nothing else is on those keys (\(mode))")
+      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "\(mode)")
+      XCTAssertTrue(store.remappableIDs.contains(.showAllWorkspaces), "and it can be changed in Settings")
+    }
+  }
+}

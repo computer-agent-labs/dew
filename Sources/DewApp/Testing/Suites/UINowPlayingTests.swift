@@ -273,7 +273,7 @@ extension UISuites {
       try await ctx.waitUntil("and comes back from it", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
     }
 
-    s.test("now playing: the player is the sidebar's last card, under the update card, level with Shared with me's tile, whole at the narrowest and the widest sidebar; hidden with the sidebar it comes back out with it",
+    s.test("now playing: the player is the sidebar's last card, under the update card, level with the workspace column's last tile, whole at the narrowest and the widest sidebar; hidden with the sidebar it comes back out with it",
            requires: web) { ctx in
       let p = try await NowPlayingScene(ctx)
       let app = p.app
@@ -288,8 +288,8 @@ extension UISuites {
       try await p.play()
       try await p.leave()
       _ = try await p.waitForCard()
-      let shared = app.library.visibleWorkspaces.last(where: \.isSpecial)
-      @MainActor func tile() -> NSRect? { shared.flatMap { p.d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) } }
+      // The workspace column's last tile: All workspaces, under Dew's own (the Workspaces sheet's).
+      @MainActor func tile() -> NSRect? { p.frame("sidebar.allWorkspaces") }
       for width in [LayoutState.minLeftPanelWidth, LayoutState.maxLeftPanelWidth] {
         app.layout.leftPanelWidth = width
         try await ctx.waitUntil("the sidebar is \(Int(width)) pt", timeout: 3) { p.frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true }

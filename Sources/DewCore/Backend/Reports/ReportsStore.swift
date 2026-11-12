@@ -29,7 +29,10 @@ public final class ReportsStore {
   public static let refreshInterval: TimeInterval = 60 * 60
   /// The first look after launch waits this long, for the check-in and sign-in to settle.
   public static let firstLook: TimeInterval = 20
-  static let noticedKey = "reports.noticed"
+  /// By the server's id for each report (`DewReport.key`), which doesn't change when an old report gets its code.
+  /// Before codes it was `reports.noticed`, by number: left alone, so the first look after the update to codes takes
+  /// what's there without a notice each.
+  static let noticedKey = "reports.noticedIDs"
 
   public init(api: DewAPIClient, token: @escaping () -> String?, accountID: @escaping () -> String? = { nil }, defaults: UserDefaults) {
     self.api = api
@@ -75,30 +78,30 @@ public final class ReportsStore {
     guard let token = token() else { throw DewAPIError.http(status: 401, message: "Sign in to send a report.") }
     let report = try await api.sendReport(submission, token: token)
     drafts[submission.kind] = nil
-    noticed[report.number] = report.updatedAt
-    apply([report] + reports.filter { $0.number != report.number })
+    noticed[report.key] = report.updatedAt
+    apply([report] + reports.filter { $0.key != report.key })
     return report
   }
 
   /// One report and its thread; reading it counts as seeing what changed.
-  public func thread(_ number: Int) async throws -> DewAPIClient.ReportThread {
+  public func thread(_ code: String) async throws -> DewAPIClient.ReportThread {
     guard let token = token() else { throw DewAPIError.http(status: 401, message: "Sign in to see your reports.") }
-    var thread = try await api.report(number, token: token)
-    if thread.ticket.unread, let seen = try? await api.markReportSeen(number, token: token) { thread.ticket = seen }
+    var thread = try await api.report(ref(code), token: token)
+    if thread.ticket.unread, let seen = try? await api.markReportSeen(thread.ticket.ref, token: token) { thread.ticket = seen }
     update(thread.ticket)
     return thread
   }
 
-  public func reply(_ number: Int, text: String) async throws -> DewAPIClient.ReportThread {
+  public func reply(_ code: String, text: String) async throws -> DewAPIClient.ReportThread {
     guard let token = token() else { throw DewAPIError.http(status: 401, message: "Sign in to answer.") }
-    let thread = try await api.replyToReport(number, text: text, token: token)
+    let thread = try await api.replyToReport(ref(code), text: text, token: token)
     update(thread.ticket)
     return thread
   }
 
-  public func deleteAttachments(_ number: Int) async throws -> DewReport {
+  public func deleteAttachments(_ code: String) async throws -> DewReport {
     guard let token = token() else { throw DewAPIError.http(status: 401, message: "Sign in to change your reports.") }
-    let report = try await api.deleteReportAttachments(number, token: token)
+    let report = try await api.deleteReportAttachments(ref(code), token: token)
     update(report)
     return report
   }
@@ -106,8 +109,13 @@ public final class ReportsStore {
   // MARK: Keeping the list
 
   private func update(_ report: DewReport) {
-    noticed[report.number] = max(noticed[report.number] ?? 0, report.updatedAt)
-    apply(reports.map { $0.number == report.number ? report : $0 })
+    noticed[report.key] = max(noticed[report.key] ?? 0, report.updatedAt)
+    apply(reports.map { $0.key == report.key ? report : $0 })
+  }
+
+  /// A report named by the code the person sees, in the server's routes: its number while it has no code yet.
+  private func ref(_ code: String) -> String {
+    reports.first { $0.code == code }?.ref ?? code
   }
 
   /// Fixes in these builds raise no notice in the next look that answers: What's new lists them (after an update, from
@@ -119,13 +127,13 @@ public final class ReportsStore {
   func apply(_ list: [DewReport]) {
     var seen = noticed
     let firstLook = defaults.object(forKey: noticedKey) == nil
-    for report in list where report.unread && report.updatedAt > (seen[report.number] ?? 0) {
+    for report in list where report.unread && report.updatedAt > (seen[report.key] ?? 0) {
       // The first look on this Mac (a new install, or a Mac just signed in) takes what's there without a notice each.
       let listedInWhatsNew = report.status == .fixed && report.fixedInBuild.map { quietFixes?.contains($0) ?? false } ?? false
       if !firstLook, !listedInWhatsNew { onNotice?(report) }
-      seen[report.number] = report.updatedAt
+      seen[report.key] = report.updatedAt
     }
-    for report in list where seen[report.number] == nil { seen[report.number] = report.updatedAt }
+    for report in list where seen[report.key] == nil { seen[report.key] = report.updatedAt }
     noticed = seen
     reports = list.sorted { $0.updatedAt > $1.updatedAt }
     unread = reports.filter(\.unread).count
@@ -173,13 +181,10 @@ public final class ReportsStore {
   /// Where the signed-in account's `noticed` is kept.
   private var noticedKey: String { accountID().map { "\(Self.noticedKey).\($0)" } ?? Self.noticedKey }
 
-  /// The change time of each report already noticed, by number (kept with the account's settings, per account).
-  private var noticed: [Int: Double] {
-    get {
-      let stored = defaults.dictionary(forKey: noticedKey) as? [String: Double] ?? [:]
-      return Dictionary(stored.compactMap { key, value in Int(key).map { ($0, value) } }, uniquingKeysWith: max)
-    }
-    set { defaults.set(Dictionary(uniqueKeysWithValues: newValue.map { (String($0.key), $0.value) }), forKey: noticedKey) }
+  /// The change time of each report already noticed, by `DewReport.key` (kept with the account's settings, per account).
+  private var noticed: [String: Double] {
+    get { defaults.dictionary(forKey: noticedKey) as? [String: Double] ?? [:] }
+    set { defaults.set(newValue, forKey: noticedKey) }
   }
 
   /// What the notice says about a report that changed.
@@ -189,7 +194,7 @@ public final class ReportsStore {
     case .fixed:
       // "Fixed in 0.0.41: Pages go blank", the person's own words for which report it is.
       return "\(report.statusTitle(currentBuild: currentBuild)): \(report.title)"
-    default: return "\(report.reference): \(report.statusTitle(currentBuild: currentBuild))"
+    default: return "\(report.code): \(report.statusTitle(currentBuild: currentBuild))"
     }
   }
 }

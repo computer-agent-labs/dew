@@ -44,7 +44,7 @@ public struct DewKeyCap: View {
 
   private var kind: Kind {
     let s = symbol
-    if [";", "[", "]", ",", "space", "tab", "esc", "shift"].contains(s) { return .specialCharacter }
+    if [";", "[", "]", ",", "space", "tab", "esc"].contains(s) { return .specialCharacter }
     if s == "/" { return .slash }
     if s.count == 1 || s.allSatisfy(\.isNumber) { return .singleCharacter }
     return .symbol

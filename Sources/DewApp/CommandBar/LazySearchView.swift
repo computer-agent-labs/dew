@@ -52,7 +52,7 @@ struct LazySearchView: View {
             Spacer()
             if !model.allMatchingHistoryFound {
               Button { model.incrementHistoryOptions() } label: { Text("View more…").foregroundColor(.secondary) }
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
             }
             if results > 0 {
               HistoryRemoveResultsButton(count: results) { model.removeAllHistoryResults() }
@@ -329,7 +329,7 @@ private struct CloseBarButton: View {
           .fill(Color.primary.opacity(hovering ? 0.12 : 0.07)))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
     // No tooltip: this is ⌥⌘N's bar, where none shows (`ToolTipGate`).
     .accessibilityLabel("Close")

@@ -483,7 +483,7 @@ struct LazySearchOptionsBuilder {
         let site = Self.historySite(hit.url)
         return LazySearchOption(id: LazySearchModel.keptRowIDPrefix + hit.url.absoluteString, action: .historyVisit(url: hit.url), title: hit.title.isEmpty ? site : hit.title,
                                 subtitle: hit.snippet.isEmpty ? site : hit.snippet, icon: Self.pageIcon(favicon: nil, page: hit.url),
-                                url: hit.url, style: .history, rightText: RelativeTime.full(hit.capturedAt))
+                                url: hit.url, style: .history, rightText: RelativeTime.full(hit.capturedAt), fromHindsight: true)
       }
       if !rows.isEmpty { sections.append(section(LazySearchModel.keptSectionTitle, rows)) }
     } else if groups.isEmpty, model.hasHindsight {
@@ -504,7 +504,8 @@ struct LazySearchOptionsBuilder {
       return LazySearchOption(
         id: "\(LazySearchModel.readSectionTitle)|\(hit.url.absoluteString)", action: .historyVisit(url: hit.url),
         title: hit.title.isEmpty ? site : hit.title, subtitle: site, icon: Self.pageIcon(favicon: nil, page: hit.url, isPrivate: model.isPrivate),
-        url: hit.url, style: .passage, rightText: RelativeTime.full(hit.capturedAt, now: model.env.now()), passage: hit.snippet)
+        url: hit.url, style: .passage, rightText: RelativeTime.full(hit.capturedAt, now: model.env.now()), passage: hit.snippet,
+        fromHindsight: true)
     }
     return rows.isEmpty ? nil : section(LazySearchModel.readSectionTitle, Array(rows))
   }

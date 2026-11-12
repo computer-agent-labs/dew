@@ -6,12 +6,41 @@ import DewCore
 /// `AppState+DewAgentChat.swift` (chat panel, explain, voice), `AppState+DewAgentReport.swift` (summaries) and
 /// `AppState+DewAgentRewrite.swift` (rewording and translating pages in place).
 extension AppState {
-  /// An existing account skips setup; one the server made during this setup's sign-in (`isNew`) goes through it.
+  /// The signed-in account's setup on this Mac (`DewAccount.SetupRoute`): never finished anywhere
+  /// (or finished with nothing synced), the whole setup; finished on another Mac with a synced library, the short one.
+  /// A server from before the flag: as before, an existing account skips setup and one the server made during this
+  /// setup's sign-in (`isNew`) goes through it.
   func reconcileAccountOnboarding() {
-    guard let account = backend?.account, account.isSignedIn, account.profile != nil, !account.isNewAccount, let onboarding else { return }
+    guard let account = backend?.account, account.isSignedIn, account.profile != nil, let route = account.setupRoute else { return }
+    syncLibraryOnNewMac(account)
+    // Set up on this Mac before the server kept the flag: it's finished, so the next Mac gets the short setup.
+    if route != .serverWithoutFlag, account.profile?.setupFinished == false,
+       OnboardingStateStore(userDataDirectory: services.dataDirectory).load().completed {
+      account.reportSetupFinished()
+    }
+    guard let onboarding else { return }
+    guard route == .serverWithoutFlag else { return onboarding.follow(route) }
+    guard !account.isNewAccount else { return }
     onboarding.completeForReturningAccount()
     self.onboarding = nil
     refreshDisplayedTabs(immediately: true)
+  }
+
+  /// A returning account with a synced library, signing in on a new Mac (its own folder, setup pending here):
+  /// auto-sync's Workspaces & Pages turns on by itself, so its workspaces come without asking. Once per account and
+  /// folder: turned off later, it stays off. Data the account doesn't own (a shared Mac, another account's) keeps the
+  /// guard (`SyncService.accountSeen`).
+  func syncLibraryOnNewMac(_ account: DewAccount) {
+    // No sync yet (launch, before `installCloudSync`): nothing is marked done, and installing it comes back here.
+    // Only while setup is pending in this window (signing in on a new Mac): never for a sign-in elsewhere (tests that
+    // plant synced records included).
+    guard onboarding != nil, account.profile?.hasSyncedLibrary == true, account.ownsOpenData, let sync = backend?.sync,
+          let id = account.profile?.userID else { return }
+    let key = "sync.autoOnForSyncedLibrary.\(id)"
+    guard !defaults.bool(forKey: key), !OnboardingStateStore(userDataDirectory: services.dataDirectory).load().completed else { return }
+    defaults.set(true, forKey: key)
+    guard !sync.autoSync.contains(.session) else { return }
+    sync.setAutoSync(sync.autoSync.union(.session), showNotification: false)
   }
 
   func performBackendAction(_ action: BackendAction) {
