@@ -235,6 +235,8 @@ extension UISuites {
       }
       env.diagnostics = slow
       app.colorScheme = .light
+      // Earlier tests' toasts would cover Send in the screenshots.
+      for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
       Logger(subsystem: "com.dewbrowser.macos", category: "e2e").notice("e2e reports: a line for the log Send waited for")
       func sent() async -> [JSONValue] { (try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array ?? [] }
 
