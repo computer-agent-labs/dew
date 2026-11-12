@@ -1,0 +1,760 @@
+import AppKit
+import DewCore
+
+/// The column between workspaces, as desktop Spaces (Sidebar/WorkspaceRow/WorkspaceSwipe.swift's `WorkspaceSwipeCarousel`
+/// and `WorkspaceSwipeView`, in AppKit): the current column is the real one (`live`: the sidebar puts the column's views,
+/// applets to the list, in it; its table never laid out again while it moves); the neighbours (two each way) are live,
+/// read-only previews (`TwinWorkspaceColumnPreview`) that wait just outside the column, laid out and drawn, clipped away.
+/// A swipe only moves two layers (Core Animation transforms): nothing is built, laid out or drawn per trackpad packet, and
+/// nothing is ever rendered into a bitmap. A missing preview is built at idle, one per run-loop turn, never during a press,
+/// a drag, a swipe or the row's drip.
+///
+/// Its frame is the column's (the swipe's pitch is its width + 8, `WorkspaceSwipeState.pitch`). The controller's swipe
+/// state talks to it under today's name (`WorkspaceSwipeView`).
+@MainActor
+final class TwinWorkspaceSwipeView: NSView {
+  weak var swipe: WorkspaceSwipeState?
+  private let app: AppState
+  /// The real column: the sidebar adds the column's views here, in this view's coordinates.
+  let live = Flipped()
+  /// Clips the waiting neighbours away (they sit at ± one column and more).
+  private let viewport = Viewport()
+  /// Carries the neighbours across with the fingers.
+  private let strip = Flipped()
+  /// The neighbours' previews, by workspace, at their offset from the current one (−2…2; 0 is the current workspace's,
+  /// hidden behind the real column unless it stands in for it, `cover`).
+  private var previews: [UUID: TwinWorkspaceColumnPreview] = [:]
+  private var offsets: [UUID: Int] = [:]
+  private var previewSize: CGSize = .zero
+  private var warmup: DispatchWorkItem?
+  private var handingOff = false
+  private var lastFrame: CFTimeInterval = 0
+  private(set) var maxFrameGap: CFTimeInterval = 0
+  private var maxTrackingFrameGap: CFTimeInterval = 0
+  private var samplingMotion = false
+  private var motionSampleLastFrame: CFTimeInterval = 0
+  private(set) var maxMovingFrameGap: CFTimeInterval = 0
+  private(set) var motionUpdates = 0
+  private(set) var tableLayoutsDuringMotion = 0
+  private var initialLayouts = 0
+  private var displayLink: CADisplayLink?
+  private var observation: TwinObservation?
+  private var scheme: ColorScheme?
+  var isCompositing: Bool { layer?.masksToBounds == true }
+  var liveIsHidden: Bool { live.isHidden }
+  /// A landed workspace's preview standing in for the real column until its list shows that workspace (a quick next swipe,
+  /// or a click, ended the hand-over before it had).
+  private var cover: (id: UUID, host: TwinWorkspaceColumnPreview)?
+  var isCovered: Bool { cover != nil }
+  override var isFlipped: Bool { true }
+
+  init(app: AppState, swipe: WorkspaceSwipeState) {
+    self.app = app
+    self.swipe = swipe
+    super.init(frame: .zero)
+    wantsLayer = true
+    clipsToBounds = false
+    live.wantsLayer = true
+    live.clipsToBounds = false
+    addSubview(live)
+    viewport.wantsLayer = true
+    viewport.clipsToBounds = true
+    viewport.layer?.masksToBounds = true
+    addSubview(viewport)
+    strip.wantsLayer = true
+    strip.clipsToBounds = false
+    viewport.addSubview(strip)
+    // The neighbours follow the current workspace and the list; the previews take a new look (light / dark) at once.
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.app.workspaceRow.isOn
+      _ = self.app.currentWorkspace?.id
+      _ = self.app.library.visibleWorkspacesInThisWindow.map(\.id)
+      _ = self.app.palette.resolvedColorScheme
+    }, changed: { [weak self] _ in self?.sync() })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// `WorkspaceSwipeCarousel.dismantleNSView`: the swipe ends with the view.
+  func uninstall() {
+    observation?.cancel()
+    swipe?.end()
+  }
+
+  /// `canWarm`: no build during a press, a drag, a swipe, or the row opening or closing.
+  private var canWarm: Bool {
+    let row: WorkspaceRowController = app.workspaceRow
+    return !row.pointerPressed && !app.sidebar.isDragging && !row.swipe.isActive && (row.state.phase == .hidden || row.state.phase == .open)
+  }
+
+  /// Offsets from the current workspace to the ones that should be waiting. 0: the current workspace's own preview, parked
+  /// out of sight behind the real column; after a switch it is the one just left, so a switch builds one preview, not two.
+  private var neighbours: [Int: Workspace] {
+    guard app.workspaceRow.isOn, let current = app.currentWorkspace else { return [:] }
+    let list = app.library.visibleWorkspacesInThisWindow
+    guard let index = list.firstIndex(of: current) else { return [:] }
+    var wanted: [Int: Workspace] = [:]
+    for k in [-2, -1, 0, 1, 2] where list.indices.contains(index + k) { wanted[k] = list[index + k] }
+    return wanted
+  }
+
+  private func sync() {
+    let scheme = app.palette.resolvedColorScheme
+    if self.scheme != scheme {
+      self.scheme = scheme
+      for preview in previews.values { preview.needsLayout = true; preview.refresh() }
+    }
+    if swipe?.isActive != true { placePreviews() }
+  }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    live.frame = bounds
+    viewport.frame = bounds
+    strip.frame = viewport.bounds
+    CATransaction.commit()
+    if previewSize != bounds.size {
+      previewSize = bounds.size
+      // A new height shows a different number of pages.
+      for preview in previews.values { preview.size = bounds.size }
+    }
+    if swipe?.isActive != true { placePreviews() }
+  }
+
+  /// Each neighbour at its offset (at ± one column the swipe brings it in); the ones no longer needed go, the missing ones
+  /// are built at idle.
+  private func placePreviews() {
+    let wanted = neighbours
+    var next: [UUID: Int] = [:]
+    for (k, workspace) in wanted { next[workspace.id] = k }
+    if let cover { next[cover.id] = 0 }
+    for (id, preview) in previews where next[id] == nil {
+      preview.removeFromSuperview()
+      previews[id] = nil
+    }
+    offsets = next
+    let pitch = bounds.width + 8
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (id, preview) in previews {
+      let k = offsets[id] ?? 0
+      preview.frame = bounds.offsetBy(dx: CGFloat(k) * pitch, dy: 0)
+      preview.isHidden = k == 0 && cover?.id != id
+    }
+    CATransaction.commit()
+    if previews.count < wanted.count { scheduleWarmup() }
+  }
+
+  private func scheduleWarmup(after delay: TimeInterval = 0.25) {
+    warmup?.cancel()
+    let work = DispatchWorkItem { [weak self] in self?.warmOne() }
+    warmup = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  /// One missing neighbour, nearest first; then the next on a later turn.
+  private func warmOne() {
+    guard !bounds.isEmpty, window != nil else { return }
+    guard swipe?.isActive != true, canWarm else { scheduleWarmup(); return }
+    let wanted = neighbours
+    // The next ones first, then the current one's (the next switch's "just left"), then the far ones.
+    func rank(_ k: Int) -> Int { k == 0 ? 1 : abs(k) == 1 ? 0 : 2 }
+    guard let pick = wanted.filter({ previews[$0.value.id] == nil }).min(by: { rank($0.key) < rank($1.key) }) else { return }
+    build(pick.value, at: pick.key)
+    if wanted.contains(where: { previews[$0.value.id] == nil }) { scheduleWarmup(after: 0.05) }
+  }
+
+  @discardableResult
+  private func build(_ workspace: Workspace, at k: Int) -> TwinWorkspaceColumnPreview? {
+    let started = CACurrentMediaTime()
+    SwitchCost.count("preview.build")
+    let preview = TwinWorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    preview.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
+    preview.isHidden = k == 0 && cover?.id != workspace.id
+    strip.addSubview(preview)
+    preview.layoutSubtreeIfNeeded()
+    CATransaction.commit()
+    previews[workspace.id] = preview
+    offsets[workspace.id] = k
+    SwitchCost.add("layout.preview", ms: (CACurrentMediaTime() - started) * 1000)
+    return preview
+  }
+
+  func begin(previous: Workspace?, next: Workspace?) {
+    warmup?.cancel()
+    layoutSubtreeIfNeeded()
+    placePreviews()
+    // A neighbour not built yet (a swipe right after a switch) is built once the fingers head its way, once (never per
+    // packet), so a swipe the other way never pays for it.
+    pending = [-1: previous, 1: next].compactMapValues { workspace in
+      workspace.flatMap { previews[$0.id] == nil ? $0 : nil }
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    // The moving column stays inside the sidebar's column.
+    layer?.masksToBounds = true
+    CATransaction.commit()
+    initialLayouts = SidebarCellCounters.layouts
+    motionUpdates = 0
+    maxFrameGap = 0
+    maxTrackingFrameGap = 0
+    handingOff = false
+    lastFrame = 0
+    let link = displayLink(target: TwinSwipeDisplayLink(self), selector: #selector(TwinSwipeDisplayLink.tick(_:)))
+    link.add(to: .main, forMode: .common)
+    displayLink = link
+  }
+
+  /// Neighbours this swipe still lacks, by side.
+  private var pending: [Int: Workspace] = [:]
+
+  func move(to x: CGFloat) {
+    if x != 0, let workspace = pending.removeValue(forKey: x > 0 ? -1 : 1) { build(workspace, at: x > 0 ? -1 : 1) }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let t = CATransform3DMakeTranslation(x, 0, 0)
+    strip.layer?.transform = t
+    live.layer?.transform = t
+    CATransaction.commit()
+    motionUpdates += 1
+    ShellPerfCounters.touch()
+  }
+
+  /// The synthetic progress test samples continuous movement separately from its deliberate stationary hold.
+  func beginMotionSample() {
+    maxMovingFrameGap = 0
+    motionSampleLastFrame = 0
+    samplingMotion = true
+  }
+
+  func endMotionSample() { samplingMotion = false }
+
+  fileprivate func frameTick(_ link: CADisplayLink) {
+    if samplingMotion {
+      if motionSampleLastFrame > 0 { maxMovingFrameGap = max(maxMovingFrameGap, link.timestamp - motionSampleLastFrame) }
+      motionSampleLastFrame = link.timestamp
+    }
+    if lastFrame > 0 {
+      let gap = link.timestamp - lastFrame
+      maxFrameGap = max(maxFrameGap, gap)
+      if !handingOff { maxTrackingFrameGap = max(maxTrackingFrameGap, gap) }
+    }
+    lastFrame = link.timestamp
+  }
+
+  /// Landed: the neighbour's preview stays where the fingers left it, filling the column, while the real column (now one
+  /// column off to the side, clipped away, still drawing) switches to that workspace out of sight.
+  func land(previous: Bool) {
+    handingOff = true
+    move(to: (previous ? 1 : -1) * (bounds.width + 8))
+  }
+
+  /// The landed workspace's preview (in the column now, as the swipe left it) stays over the real column, in place.
+  func coverLive(with workspace: Workspace) {
+    guard let preview = previews[workspace.id] ?? build(workspace, at: 0) else { return }
+    cover = (workspace.id, preview)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    preview.isHidden = false
+    live.isHidden = true
+    CATransaction.commit()
+  }
+
+  /// The real column shows again (one transaction); the stand-in waits as a neighbour if it's one now (parked out of sight
+  /// if it's the current one's), or goes.
+  func uncover(_ id: UUID) {
+    guard let cover, cover.id == id else { return }
+    self.cover = nil
+    let k = neighbours.first(where: { $0.value.id == id })?.key
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    live.isHidden = false
+    if let k {
+      offsets[id] = k
+      cover.host.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
+      cover.host.isHidden = k == 0
+    } else {
+      cover.host.removeFromSuperview()
+      previews[id] = nil
+      offsets[id] = nil
+    }
+    CATransaction.commit()
+  }
+
+  func prepareLive() {
+    live.layoutSubtreeIfNeeded()
+    live.displayIfNeeded()
+  }
+
+  func end() {
+    displayLink?.invalidate()
+    displayLink = nil
+    tableLayoutsDuringMotion = SidebarCellCounters.layouts - initialLayouts
+    live.layoutSubtreeIfNeeded()
+    live.displayIfNeeded()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    // One transaction: the real column back in place as the preview leaves.
+    live.layer?.transform = CATransform3DIdentity
+    strip.layer?.transform = CATransform3DIdentity
+    layer?.masksToBounds = false
+    live.isHidden = cover != nil
+    CATransaction.commit()
+    handingOff = false
+    pending = [:]
+    placePreviews()
+    // The missing one (the far one ahead) is built once things are quiet: not during the hand-over, and a quick next swipe
+    // finds its neighbours already waiting.
+    if offsets.contains(where: { previews[$0.key] == nil }) { scheduleWarmup(after: 0.25) }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if swipe?.isActive == true, bounds.contains(convert(point, from: superview)) { return self }
+    let hit = super.hitTest(point)
+    // The waiting neighbours never take the pointer.
+    if let hit, hit === viewport || hit.isDescendant(of: viewport) { return nil }
+    return hit
+  }
+
+  final class Flipped: NSView {
+    override var isFlipped: Bool { true }
+  }
+
+  /// Clips the neighbours away and never takes the pointer.
+  final class Viewport: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+}
+
+@MainActor
+private final class TwinSwipeDisplayLink: NSObject {
+  weak var view: TwinWorkspaceSwipeView?
+  init(_ view: TwinWorkspaceSwipeView) { self.view = view }
+  @objc func tick(_ link: CADisplayLink) { view?.frameTick(link) }
+}
+
+/// A workspace's column as the sidebar would show it, read-only (WorkspaceSwipe.swift's `WorkspaceColumnPreview`,
+/// `WorkspaceTitlePreview`, `WorkspaceActionsPreview` and `PreviewRow`): its applets, its title, the actions row at rest, and
+/// the page rows that fit, drawn with the list's own row views (`RowContent`) in the list's row heights. Never interactive:
+/// no clicks, hovers, cursors or tooltips (it waits beside the column, over the page); never built past its size.
+@MainActor
+final class TwinWorkspaceColumnPreview: NSView {
+  private let app: AppState
+  weak var workspace: Workspace?
+  var size: CGSize { didSet { if size != oldValue { refresh() } } }
+  private var applets: PreviewApplets?
+  private let title = TitlePreview()
+  private let actions = ActionsPreview()
+  private var rows: [NSView] = []
+  private var observation: TwinObservation?
+
+  init(app: AppState, workspace: Workspace, size: CGSize) {
+    self.app = app
+    self.workspace = workspace
+    self.size = size
+    super.init(frame: CGRect(origin: .zero, size: size))
+    wantsLayer = true
+    layer?.masksToBounds = true
+    identifier = NSUserInterfaceItemIdentifier(E2EViewFrames.previewIdentifier)
+    setAccessibilityElement(false)
+    addSubview(title)
+    addSubview(actions)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self, let ws = self.workspace else { return }
+      _ = ws.displayTitle
+      _ = ws.workspaceIcon
+      _ = ws.isPrivate
+      _ = ws.tabs.map(\.id)
+      _ = self.app.actions.showsApplets(in: ws)
+      _ = self.app.library.applets(for: ws).count
+    }, changed: { [weak self] _ in self?.refresh() })
+    refresh()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func resetCursorRects() {}
+  override var acceptsFirstResponder: Bool { false }
+  override func isAccessibilityElement() -> Bool { false }
+
+  /// The rows again (its pages changed, or its height).
+  func refresh() {
+    guard let workspace else { return }
+    if app.actions.showsApplets(in: workspace) {
+      let view = applets ?? {
+        let view = PreviewApplets(app: app)
+        addSubview(view, positioned: .below, relativeTo: title)
+        applets = view
+        return view
+      }()
+      view.show(workspace)
+    } else {
+      applets?.removeFromSuperview()
+      applets = nil
+    }
+    title.workspace = workspace
+    title.app = app
+    actions.workspace = workspace
+    actions.app = app
+    for row in rows { row.removeFromSuperview() }
+    rows = []
+    let built = SidebarRowsBuilder.rows(for: workspace, drag: nil)
+      .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
+    for (index, row) in built.enumerated() {
+      let view = Self.content(for: row, atTop: index == 0, app: app).view(reusing: nil)
+      view.setAccessibilityElement(false)
+      addSubview(view)
+      rows.append(view)
+    }
+    rowsBuilt = Array(built)
+    needsLayout = true
+  }
+
+  private var rowsBuilt: [SidebarRow] = []
+
+  /// `TabListController.makeRowContent`.
+  static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent {
+    switch row.kind {
+    case .tab(let tab, let section): return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
+    case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
+    case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
+    case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
+    case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
+    case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
+    case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
+    }
+  }
+
+  /// `PreviewRow`'s heights: the list's.
+  static func height(_ row: SidebarRow, atTop: Bool) -> CGFloat {
+    let card = (row.card?.paddingTop ?? 0) + (row.card?.paddingBottom ?? 0)
+    switch row.kind {
+    case .header: return TabListRowMetrics.dividerHeight(atTop: atTop)
+    case .tab, .folder: return Metrics.tabRowPitch + card
+    case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch
+    case .divider: return FolderMetrics.dividerRowHeight + card
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    guard workspace != nil else { return }
+    let width = bounds.width
+    var y: CGFloat = 0
+    // The applets, 16 pt above the title (the row on: no tile to centre on).
+    if let applets {
+      let h = applets.height(width: width)
+      applets.frame = CGRect(x: 0, y: y, width: width, height: h)
+      y += h + 16
+    }
+    title.frame = CGRect(x: 0, y: y, width: width, height: Metrics.tabPillHeight)
+    y += Metrics.tabPillHeight + 2
+    actions.frame = CGRect(x: 0, y: y, width: width, height: 22)
+    y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    // The rows at the column's width (the list's insets put them there).
+    for (index, (view, row)) in zip(rows, rowsBuilt).enumerated() {
+      let h = Self.height(row, atTop: index == 0)
+      view.frame = CGRect(x: 0, y: y, width: width, height: h)
+      y += h
+    }
+    // Read-only: no hover areas (they would answer the pointer while it waits beside the column).
+    Self.stripTracking(self)
+  }
+
+  private static func stripTracking(_ view: NSView) {
+    for area in view.trackingAreas where area.owner !== nil { view.removeTrackingArea(area) }
+    for sub in view.subviews { stripTracking(sub) }
+  }
+
+  // MARK: Pieces
+
+  /// The applets as `TwinApplets` draws them at rest, drawn only (`AppletsSectionView` under `sidebarPreview`): no drop
+  /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on a light chip in the applets'
+  /// emboss; a free place's dashed "+"; no applet yet, the dashed "Add applets +" box.
+  final class PreviewApplets: NSView {
+    private let app: AppState
+    private var workspace: Workspace?
+    private var tiles: [(chip: CAShapeLayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
+    private let dashes = CAShapeLayer()
+    private let plus = CALayer()
+    private let addTitle = NSTextField(labelWithString: "Add applets")
+    private let addHint = NSTextField(labelWithString: "")
+
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
+      wantsLayer = true
+      dashes.fillColor = nil
+      dashes.lineWidth = 1
+      dashes.lineDashPattern = [3, 3]
+      for l in [dashes, plus] as [CALayer] { l.actions = ["path": NSNull(), "contents": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      layer?.addSublayer(dashes)
+      layer?.addSublayer(plus)
+      addTitle.font = .systemFont(ofSize: 13)
+      addHint.font = .systemFont(ofSize: 11)
+      addSubview(addTitle)
+      addSubview(addHint)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ workspace: Workspace) {
+      self.workspace = workspace
+      needsLayout = true
+    }
+
+    /// `TwinApplets.height(width:)`.
+    func height(width: CGFloat) -> CGFloat {
+      guard let workspace else { return 0 }
+      let applets = app.library.applets(for: workspace)
+      if applets.isEmpty { return AppletGrid.tileHeight }
+      let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
+      return AppletGrid.height(places: places, width: width)
+    }
+
+    override func layout() {
+      super.layout()
+      guard let workspace else { return }
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let dark = ColorMath.isDark(appearance)
+      let applets = app.library.applets(for: workspace)
+      while tiles.count > applets.count {
+        let gone = tiles.removeLast()
+        gone.chip.removeFromSuperlayer(); gone.emboss.shadow.removeFromSuperlayer(); gone.emboss.light.removeFromSuperlayer()
+        gone.favicon.removeFromSuperview()
+      }
+      while tiles.count < applets.count {
+        let chip = CAShapeLayer()
+        chip.actions = ["path": NSNull(), "fillColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        let emboss = TwinEmboss()
+        layer?.addSublayer(emboss.shadow)
+        layer?.addSublayer(chip)
+        layer?.addSublayer(emboss.light)
+        let favicon = TwinFavicon(app: app)
+        favicon.size = 18
+        favicon.cornerRadius = 3.8
+        addSubview(favicon)
+        tiles.append((chip, emboss, favicon))
+      }
+      let ink = NSColor.labelColor
+      if applets.isEmpty {
+        // No applet yet: the dashed box, "Add applets +" over "or drag a page here to pin it" (11 pt), primary at 38 %.
+        let box = CGRect(x: 0, y: 0, width: bounds.width, height: AppletGrid.tileHeight)
+        dashes.isHidden = false
+        plus.isHidden = false
+        dashes.frame = bounds
+        dashes.path = TwinShapes.continuous(box.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabRowCornerRadius - 0.5)
+        dashes.strokeColor = ink.opacity(0.2).cgColor(in: appearance)
+        let color = ink.opacity(0.38)
+        addTitle.textColor = color
+        addHint.textColor = color
+        let plusImage = TwinSymbols.image("plus", pointSize: 12, color: color, appearance: appearance, scale: scale)
+        let ps = plusImage?.size ?? .zero
+        plus.contents = plusImage?.image
+        plus.contentsScale = plusImage?.scale ?? scale
+        let fs = addTitle.intrinsicContentSize
+        let addWidth = fs.width - 4 + 6 + ps.width
+        var hint: String?
+        for candidate in ["or drag a page here to pin it", "or drag a page here"] {
+          addHint.stringValue = candidate
+          if addHint.intrinsicContentSize.width - 4 <= box.width, addWidth <= box.width { hint = candidate; break }
+        }
+        let showsAdd = addWidth <= box.width
+        addTitle.isHidden = !showsAdd
+        addHint.isHidden = hint == nil
+        let hs = addHint.intrinsicContentSize
+        let block = (showsAdd ? fs.height : ps.height) + (hint != nil ? 1 + hs.height : 0)
+        var y = (box.height - block) / 2
+        if showsAdd {
+          let x = (box.width - addWidth) / 2
+          addTitle.frame = CGRect(x: x - 2, y: y, width: fs.width, height: fs.height)
+          plus.bounds = CGRect(origin: .zero, size: ps)
+          plus.position = CGPoint(x: x + fs.width - 4 + 6 + ps.width / 2, y: y + fs.height / 2)
+          y += fs.height + 1
+        } else {
+          plus.bounds = CGRect(origin: .zero, size: ps)
+          plus.position = CGPoint(x: box.midX, y: box.midY)
+        }
+        if hint != nil { addHint.frame = CGRect(x: (box.width - hs.width) / 2, y: y, width: hs.width, height: hs.height) }
+        return
+      }
+      addTitle.isHidden = true
+      addHint.isHidden = true
+      let width = bounds.width
+      let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
+      let shownColumns = AppletGrid.shownColumns(width: width)
+      let frames = AppletGrid.frames(places: places, width: width, shownColumns: shownColumns)
+      let radius = Metrics.tabRowCornerRadius
+      for (index, (tab, tile)) in zip(applets, tiles).enumerated() {
+        let shown = index < frames.count && AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
+        tile.chip.isHidden = !shown
+        tile.favicon.isHidden = !shown
+        tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown)
+        guard shown else { continue }
+        let frame = frames[index]
+        tile.chip.frame = bounds
+        tile.chip.path = TwinShapes.continuous(frame, radius: radius)
+        tile.chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+        tile.favicon.tab = tab
+        tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
+      }
+      // A free place: the dashed "+" (13 pt, primary at 28 %), when this set can take more.
+      let showPlus = places > applets.count && app.actions.editsApplets(in: workspace)
+        && AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns) && applets.count < frames.count
+      dashes.isHidden = !showPlus
+      plus.isHidden = !showPlus
+      if showPlus {
+        let slot = frames[applets.count]
+        dashes.frame = bounds
+        dashes.path = TwinShapes.continuous(slot.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
+        dashes.strokeColor = ink.opacity(0.2).cgColor(in: appearance)
+        if let image = TwinSymbols.image("plus", pointSize: 13, color: ink.opacity(0.28), appearance: appearance, scale: scale) {
+          plus.contents = image.image
+          plus.contentsScale = image.scale
+          plus.bounds = CGRect(origin: .zero, size: image.size)
+          plus.position = CGPoint(x: slot.midX, y: slot.midY)
+        }
+      }
+    }
+  }
+
+  /// The title as `TwinWorkspaceRowTitle` draws it at rest (the icon in the favicon column, then the name), without its
+  /// controls.
+  final class TitlePreview: NSView {
+    weak var app: AppState?
+    weak var workspace: Workspace? { didSet { needsLayout = true } }
+    private let icon = CALayer()
+    private let hat = CALayer()
+    private let name = NSTextField(labelWithString: "")
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      for l in [icon, hat] {
+        l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(l)
+      }
+      name.lineBreakMode = .byTruncatingTail
+      name.maximumNumberOfLines = 1
+      addSubview(name)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+      super.layout()
+      guard let ws = workspace else { return }
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let box = Metrics.workspaceTitleIconSize
+      let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
+      if let drawn = TwinWorkspaceIcon.draw(ws.workspaceIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
+        let w = max(box, drawn.frame.width)
+        icon.contents = drawn.image
+        icon.contentsScale = scale
+        icon.frame = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
+      }
+      var x = column.maxX + TwinWorkspaceRowTitle.nameGap
+      hat.isHidden = !(ws.isPrivate && ws.icon != Workspace.incognitoIcon)
+      if !hat.isHidden, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
+         let tinted = TwinWorkspaceRowTile.tint(image, NSColor.labelColor.opacity(0.8), pointSize: 14, appearance: appearance, scale: scale) {
+        hat.contents = tinted.image
+        hat.contentsScale = scale
+        hat.frame = CGRect(x: x, y: (bounds.height - tinted.size.height) / 2, width: tinted.size.width, height: tinted.size.height)
+        x += tinted.size.width - 3 + TwinWorkspaceRowTitle.nameGap
+      }
+      let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+      let italic = false
+      name.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
+        .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+        .kern: 0.1,
+        .foregroundColor: NSColor.labelColor.opacity(0.9),
+      ])
+      name.alphaValue = italic ? 0.7 : 1
+      let s = name.intrinsicContentSize
+      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, min(ceil(s.width), bounds.width - Metrics.tabPadding - x + 2)),
+                          height: ceil(s.height))
+    }
+  }
+
+  /// The workspace's actions row at rest (`WorkspaceActionsRow`: the hairline, Tidy's broom, Clear), drawn only.
+  final class ActionsPreview: NSView {
+    weak var app: AppState?
+    weak var workspace: Workspace? { didSet { needsLayout = true } }
+    private let hairline = CALayer()
+    private let broom = CALayer()
+    private let clear = NSTextField(labelWithString: "Clear")
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      for l in [hairline, broom] {
+        l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "opacity": NSNull(),
+                     "backgroundColor": NSNull()]
+        layer?.addSublayer(l)
+      }
+      clear.font = .systemFont(ofSize: 12, weight: .medium)
+      addSubview(clear)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+      super.layout()
+      guard let app, let workspace else { return }
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
+      let showsTidy = tidy != nil
+      let canTidy = tidy?.canTidy ?? false
+      let canClear = workspace.tabs.contains { !$0.locked }
+      let ink = NSColor.labelColor.opacity(0.65)
+      // From the right: Clear (12 pt medium, 7 pt each side), 4 pt, the broom in a 26 pt box; the hairline before them.
+      let right = bounds.width - (Metrics.tabContentInset - 10)
+      clear.textColor = ink
+      let cs = clear.intrinsicContentSize
+      let clearBox = CGRect(x: right - (cs.width - 4) - 14, y: 0, width: (cs.width - 4) + 14, height: bounds.height)
+      clear.frame = CGRect(x: clearBox.minX + 7 - 2, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
+      clear.alphaValue = canClear ? 1 : 0.45
+      var left = clearBox.minX
+      broom.isHidden = !showsTidy
+      if showsTidy, let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
+         let tinted = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+        let box = CGRect(x: clearBox.minX - 4 - 26, y: 0, width: 26, height: bounds.height)
+        broom.contents = tinted.image
+        broom.contentsScale = scale
+        broom.frame = CGRect(x: box.midX - 7.5, y: box.midY - 7.5, width: 15, height: 15)
+        broom.opacity = canTidy ? 1 : 0.45
+        left = box.minX
+      }
+      // `TidyWaveLine`'s resting hairline: primary at 14 %, 0.5 pt, 7 pt in from the row's start, 8 pt before the buttons.
+      let start = Metrics.tabContentInset - 7 + 7
+      hairline.backgroundColor = NSColor.labelColor.opacity(0.14).cgColor(in: appearance)
+      hairline.frame = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)
+    }
+  }
+}
