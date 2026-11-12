@@ -10,7 +10,8 @@ import os
 ///   browser is then, without waiting for the call. If the call comes back later, `onAnswer` runs, so a yes that was
 ///   slow to show still counts.
 /// - Once the change has begun (`changing`: http is Dew's, https not yet), the prompt going away doesn't end it: a second
-///   prompt (for https) or the rest of the change can follow; it waits for the call, up to `afterYes`.
+///   prompt (for https) or the rest of the change can follow; it waits for the call, up to `afterYes` with no prompt on
+///   screen (a prompt left up holds it, as the first one did).
 /// - While the prompt is up the wait goes on, so Back waits for it, until `stopped` says to stop (Not now:
 ///   the prompt stays, and `onAnswer` still runs when it's answered).
 @MainActor
@@ -64,7 +65,8 @@ public struct DefaultBrowserWait {
     }
     var seenPrompt = false
     var goneSince: ContinuousClock.Instant?
-    var changingSince: ContinuousClock.Instant?
+    var changingStarted = false
+    var quietSince: ContinuousClock.Instant?
     while true {
       if isDefault() { return true }
       if answer.yes == false || answer.done { return isDefault() }
@@ -72,12 +74,21 @@ public struct DefaultBrowserWait {
         Self.log.notice("default browser: stopped waiting \(Self.seconds(clock.now - start), privacy: .public) in; macOS's prompt stays until it's answered")
         return isDefault()
       }
-      if changingSince == nil, changing() { changingSince = clock.now }
-      if let since = changingSince, clock.now - since >= afterYes { return isDefault() }
-      if promptShowing() {
+      let showing = promptShowing()
+      if !changingStarted, changing() { changingStarted = true }
+      if changingStarted {
+        if showing {
+          quietSince = nil
+        } else {
+          let since = quietSince ?? clock.now
+          quietSince = since
+          if clock.now - since >= afterYes { return isDefault() }
+        }
+      }
+      if showing {
         seenPrompt = true
         goneSince = nil
-      } else if seenPrompt, answer.yes == nil, changingSince == nil {
+      } else if seenPrompt, answer.yes == nil, !changingStarted {
         let since = goneSince ?? clock.now
         goneSince = since
         if clock.now - since >= settle {

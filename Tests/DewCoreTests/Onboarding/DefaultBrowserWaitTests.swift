@@ -14,14 +14,14 @@ final class DefaultBrowserWaitTests: XCTestCase {
     var changingFrom: Double?     // when http is Dew's
   }
 
-  private func wait(_ mac: Mac, stopAt: Double? = nil, onAnswer: @escaping @MainActor (Double) -> Void = { _ in }) async -> (Bool, Double) {
+  private func wait(_ mac: Mac, stopAt: Double? = nil, afterYes: Duration? = nil, onAnswer: @escaping @MainActor (Double) -> Void = { _ in }) async -> (Bool, Double) {
     let clock = ContinuousClock()
     let start = clock.now
     func now() -> Double {
       let d = clock.now - start
       return Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
-    let wait = DefaultBrowserWait(
+    var wait = DefaultBrowserWait(
       ask: {
         guard let at = mac.answersAt else {
           try? await Task.sleep(for: .seconds(30))
@@ -35,6 +35,7 @@ final class DefaultBrowserWaitTests: XCTestCase {
       changing: { mac.changingFrom.map { now() >= $0 } ?? false },
       stopped: { stopAt.map { now() >= $0 } ?? false },
       onAnswer: { onAnswer(now()) })
+    if let afterYes { wait.afterYes = afterYes }
     let result = await wait.run()
     return (result, now())
   }
@@ -100,5 +101,16 @@ final class DefaultBrowserWaitTests: XCTestCase {
     let (isDefault, at) = await wait(mac)
     XCTAssertTrue(isDefault, "the gap between the two prompts isn't a no")
     XCTAssertEqual(at, 1.2, accuracy: 0.15)
+  }
+
+  func testASecondPromptLeftUpPastTheLimitStillHoldsTheWait() async {
+    // http is Dew's at 0.2; the https prompt stays up from 0.4 to 1.5, past a 0.5 s limit: the limit counts only with
+    // no prompt on screen, so the wait holds until the answer.
+    var mac = Mac(answersAt: 1.5, says: true, promptUntil: 0.2, defaultFrom: 1.5)
+    mac.promptAgain = 0.4...1.5
+    mac.changingFrom = 0.2
+    let (isDefault, at) = await wait(mac, afterYes: .milliseconds(500))
+    XCTAssertTrue(isDefault, "not a no while macOS's second prompt is up")
+    XCTAssertEqual(at, 1.5, accuracy: 0.15)
   }
 }
