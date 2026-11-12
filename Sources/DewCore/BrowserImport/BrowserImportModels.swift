@@ -229,7 +229,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .passwords: return "Passwords"
     case .bookmarks: return "Bookmarks"
     case .session: return "Open tabs"
-    case .extensions: return "Extensions (beta)"
+    case .extensions: return "Extensions"
     }
   }
 
