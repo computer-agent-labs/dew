@@ -23,6 +23,9 @@ final class TwinTabRow: NSView {
   private var observation: TwinObservation?
   /// Rename (TabRowView's `SidebarTextField`): the field over the title, and what's typed.
   private var renameField: SidebarNSTextField?
+  /// The dragged page's place in the list (TabRowCell): a dashed outline, lit where it lands.
+  private let dropOutline = CAShapeLayer()
+  private var mouseDownPoint: CGPoint?
   private var renameText = ""
 
   init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
@@ -38,6 +41,11 @@ final class TwinTabRow: NSView {
     layer?.addSublayer(emboss.shadow)
     layer?.addSublayer(fill)
     layer?.addSublayer(emboss.light)
+    dropOutline.lineWidth = 2
+    dropOutline.lineCap = .round
+    dropOutline.lineDashPattern = [4, 6]
+    dropOutline.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
+    layer?.addSublayer(dropOutline)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
     addSubview(favicon)
@@ -81,6 +89,8 @@ final class TwinTabRow: NSView {
     _ = app.palette.neutralSelection == nil
     _ = app.preferences.colorScheme
     _ = app.sidebar.renamingTabID
+    _ = tab.liveState.isDraggedInSidebar
+    if tab.liveState.isDraggedInSidebar { _ = app.sidebar.tabDrag?.draggedPosition; _ = app.sidebar.tabDrag?.draggedIsSubTab }
   }
 
   // MARK: State (TabRowView's)
@@ -91,7 +101,7 @@ final class TwinTabRow: NSView {
 
   private var pill: TabRowPill {
     TabRowPill(tab: tab, currentWorkspace: app.currentWorkspace, appletOpen: app.activeApplet != nil,
-               sideShown: app.splitScreenShowsSideTab, hovered: hovered, isDragPlaceholder: false)
+               sideShown: app.splitScreenShowsSideTab, hovered: hovered, isDragPlaceholder: app.sidebar.tabDrag != nil && tab.liveState.isDraggedInSidebar)
   }
 
   /// `tabColor(opaqueAccent: false)`.
@@ -120,6 +130,19 @@ final class TwinTabRow: NSView {
     fill.path = TwinShapes.continuous(pillRect, radius: Metrics.tabRowCornerRadius)
     fill.fillColor = fillColor.cgColor(in: appearance)
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: pill.isEmbossed)
+    // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
+    let dragged = tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil
+    let lit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+    for view in [favicon, title] as [NSView] { view.isHidden = dragged }
+    fill.isHidden = dragged
+    dropOutline.isHidden = !dragged
+    if dragged {
+      let color = section == .side ? app.palette.accentAlt : app.palette.accent
+      dropOutline.frame = bounds
+      dropOutline.path = TwinShapes.continuous(pillRect.insetBy(dx: 1, dy: 1), radius: Metrics.tabRowCornerRadius - 1)
+      dropOutline.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
+      dropOutline.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+    }
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: Metrics.leftIconWidth, height: pillRect.height)
     favicon.frame = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
@@ -182,7 +205,18 @@ final class TwinTabRow: NSView {
 
   // MARK: Click
 
+  override func mouseDragged(with event: NSEvent) {
+    // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
+    guard let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
+    let point = convert(event.locationInWindow, from: nil)
+    if hypot(point.x - start.x, point.y - start.y) >= 10 {
+      mouseDownPoint = nil
+      app.dragController.beginTabDrag(tab)
+    }
+  }
+
   override func mouseDown(with event: NSEvent) {
+    mouseDownPoint = convert(event.locationInWindow, from: nil)
     // A double click renames (TabRowView's `startRename`), not in select mode.
     if event.clickCount == 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
   }
@@ -193,7 +227,8 @@ final class TwinTabRow: NSView {
   }
 
   override func mouseUp(with event: NSEvent) {
-    guard bounds.contains(convert(event.locationInWindow, from: nil)), event.clickCount == 1 else { return }
+    defer { mouseDownPoint = nil }
+    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)), event.clickCount == 1 else { return }
     app.clickTabRow(tab, appletOpen: appletOpen)
   }
 

@@ -1,21 +1,286 @@
 import AppKit
+import DewCore
 
-// The twin's side of DragController+SwiftUI.swift: the drag previews are a later surface, so for
-// now a drag shows no preview. Stub (TwinStub).
+// The twin's side of DragController+SwiftUI.swift: the drag previews and the panel that carries them, in AppKit. The
+// drag logic is today's (DragController.swift).
 
 extension DragController {
   func showPanel(for subject: PreviewSubject, in window: NSWindow) {
-    TwinStub.notBuilt("drag preview")
+    let panel = reusablePanel ?? DragPreviewPanel()
+    reusablePanel = panel
+    let scheme = app.palette.resolvedColorScheme
+    panel.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    let rowWidth = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
+    switch subject {
+    case .tab(let session):
+      let tab = session.draggingTab
+      panel.show(TwinTabDragPreview(app: app, session: session, title: tab.titleForTabRow, tab: tab, rowWidth: rowWidth),
+                 size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
+    case .folder(let session, let title, _, _, _):
+      TwinStub.notBuilt("folder drag preview's icon")
+      panel.show(TwinTabDragPreview(app: app, session: session, title: title, tab: nil, rowWidth: rowWidth),
+                 size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
+    case .workspace, .applet:
+      TwinStub.notBuilt("workspace and applet drag previews")
+      panel.show(NSView(), size: CGSize(width: 1, height: 1), cursorOffsetFromTop: 0)
+    }
+    panel.orderFront(nil)
+    self.panel = panel
   }
 }
 
-/// The panel a drag preview rides in (DragController+SwiftUI.swift's): empty in the twin until previews are built.
+/// Borderless, non-activating floating panel that follows the cursor (DragController+SwiftUI.swift's): one for the app's
+/// lifetime, in the window's appearance, its preview hanging from the cursor; a closed folder swallows it (`gulp`).
 final class DragPreviewPanel: NSPanel {
-  func follow(_ screenPoint: CGPoint) {}
-  func clear() {}
+  private let host = FlippedHost()
+  private var generation = 0
+  private var gulpTask: Task<Void, Never>?
+  private var cursorOffsetFromTop: CGFloat = 18
+
+  final class FlippedHost: NSView {
+    override var isFlipped: Bool { true }
+  }
+
+  init() {
+    super.init(contentRect: NSRect(origin: .zero, size: NSSize(width: 190, height: 175)),
+               styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView], backing: .buffered, defer: false)
+    isFloatingPanel = true
+    level = .floating
+    collectionBehavior.insert(.fullScreenAuxiliary)
+    hidesOnDeactivate = true
+    backgroundColor = .clear
+    isOpaque = false
+    hasShadow = false
+    ignoresMouseEvents = true
+    animationBehavior = .none
+    host.wantsLayer = true
+    contentView = host
+  }
+
+  func show(_ content: NSView, size: NSSize, cursorOffsetFromTop: CGFloat) {
+    generation += 1
+    gulpTask?.cancel()
+    gulpTask = nil
+    alphaValue = 1
+    host.layer?.setAffineTransform(.identity)
+    self.cursorOffsetFromTop = cursorOffsetFromTop
+    if frame.size != size { setContentSize(size) }
+    host.subviews.forEach { $0.removeFromSuperview() }
+    content.frame = CGRect(origin: .zero, size: size)
+    host.addSubview(content)
+  }
+
+  /// `gulp`: drawn into a closed folder's icon, faster as it goes, fading over the last 40 %; then hidden.
   func gulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
             landed: @escaping @MainActor @Sendable () -> Void) {
-    landed()
-    orderOut(nil)
+    generation += 1
+    let current = generation
+    let origin = frame.origin
+    let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
+    let anchor = CGPoint(x: frame.width / 2, y: cursorOffsetFromTop)
+    gulpTask?.cancel()
+    gulpTask = Task { @MainActor [weak self] in
+      var end = target() ?? cursor
+      var elapsed = 0.0
+      var last: Double?
+      var hasLanded = false
+      defer { if !hasLanded { landed() } }
+      while !Task.isCancelled {
+        guard let panel = self, panel.generation == current else { return }
+        let now = CACurrentMediaTime()
+        elapsed += min(now - (last ?? now), 1.0 / 60)
+        last = now
+        let t = min(1, elapsed / duration)
+        if let point = target() { end = point }
+        let e = t * t
+        panel.setFrameOrigin(NSPoint(x: origin.x + (end.x - cursor.x) * e, y: origin.y + (end.y - cursor.y) * e))
+        let scale = 1 - 0.88 * e
+        // Scaled about the cursor's point of the preview.
+        panel.host.layer?.setAffineTransform(CGAffineTransform(translationX: anchor.x, y: anchor.y).scaledBy(x: scale, y: scale)
+          .translatedBy(x: -anchor.x, y: -anchor.y))
+        panel.alphaValue = t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)
+        if t >= landsAt && !hasLanded {
+          hasLanded = true
+          landed()
+        }
+        if t >= 1 {
+          panel.orderOut(nil)
+          panel.clear()
+          panel.alphaValue = 1
+          panel.host.layer?.setAffineTransform(.identity)
+          return
+        }
+        try? await Task.sleep(for: .milliseconds(8))
+      }
+    }
+  }
+
+  func clear() { host.subviews.forEach { $0.removeFromSuperview() } }
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+
+  func follow(_ screenPoint: CGPoint) {
+    setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + cursorOffsetFromTop))
+  }
+}
+
+/// The floating tab-drag preview (DewCore's `TabDragPreview` and Rows' `TabDragPreviewView`, in AppKit): inside the
+/// window, the row card (36 pt, the frame colour, r10, a soft primary 20 % shadow) with the favicon and the title; a
+/// multi-drag adds a card behind, sliding out 5 pt once shown, and the count badge on the card's right edge. Outside the
+/// window, the mini-window mock (170 × 165, r5, its three lights, the favicon at 30 pt and the title), on a spring.
+@MainActor
+final class TwinTabDragPreview: NSView {
+  private let app: AppState
+  private let session: TabDragSession
+  private let rowWidth: CGFloat
+  private let row = NSView()
+  private let stackRow = CALayer()
+  private let badge = NSTextField(labelWithString: "")
+  private let badgeView = NSView()
+  private let mini = NSView()
+  private let stackMini = CALayer()
+  private let favicon: TwinFavicon
+  private let miniFavicon: TwinFavicon
+  private let title = NSTextField(labelWithString: "")
+  private let miniTitle = NSTextField(wrappingLabelWithString: "")
+  private var observation: TwinObservation?
+  private var outside: Bool?
+
+  init(app: AppState, session: TabDragSession, title: String, tab: BrowserTab?, rowWidth: CGFloat) {
+    self.app = app
+    self.session = session
+    self.rowWidth = rowWidth
+    favicon = TwinFavicon(app: app)
+    miniFavicon = TwinFavicon(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    favicon.tab = tab
+    miniFavicon.tab = tab
+    miniFavicon.size = 30
+    self.title.stringValue = title
+    self.title.font = .systemFont(ofSize: 13)
+    self.title.lineBreakMode = .byTruncatingTail
+    miniTitle.stringValue = title
+    miniTitle.font = .systemFont(ofSize: 10)
+    miniTitle.alignment = .center
+    miniTitle.maximumNumberOfLines = 2
+    for card in [stackRow, stackMini] { layer?.addSublayer(card) }
+    row.wantsLayer = true
+    mini.wantsLayer = true
+    row.addSubview(favicon)
+    row.addSubview(self.title)
+    mini.addSubview(miniFavicon)
+    mini.addSubview(miniTitle)
+    addSubview(row)
+    addSubview(mini)
+    badgeView.wantsLayer = true
+    badge.font = .systemFont(ofSize: 14)
+    badge.alignment = .center
+    badgeView.addSubview(badge)
+    addSubview(badgeView)
+    observation = TwinObservation(read: { [weak self] in _ = self?.session.isOutsideWindow }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func shadow(_ layer: CALayer, appearance: NSAppearance, opacity: CGFloat) {
+    layer.shadowColor = NSColor.labelColor.cgColor(in: appearance)
+    layer.shadowOpacity = Float(opacity)
+    layer.shadowRadius = 3
+    layer.shadowOffset = .zero
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let palette = app.palette
+    let count = session.selectedTabs.count
+    let multi = count > 1
+    let isOutside = session.isOutsideWindow
+    // The row card.
+    let card = TabDragPreviewLayout.rowCardFrame(rowWidth: rowWidth)
+    row.frame = card
+    row.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+    row.layer?.cornerRadius = TabDragPreviewLayout.rowCornerRadius
+    row.layer?.cornerCurve = .continuous
+    shadow(row.layer!, appearance: appearance, opacity: 0.2)
+    favicon.frame = CGRect(x: 5 + (Metrics.leftIconWidth - 15) / 2, y: (card.height - 15) / 2, width: 15, height: 15)
+    let ts = title.intrinsicContentSize
+    let tx = 5 + Metrics.leftIconWidth + 5 - 2
+    title.frame = CGRect(x: tx, y: (card.height - ts.height) / 2, width: max(0, card.width - tx - 10), height: ts.height)
+    stackRow.frame = card
+    stackRow.backgroundColor = palette.background.cgColor(in: appearance)
+    stackRow.cornerRadius = TabDragPreviewLayout.rowCornerRadius
+    stackRow.cornerCurve = .continuous
+    shadow(stackRow, appearance: appearance, opacity: 0.2)
+    // The mini-window mock.
+    let miniFrame = TabDragPreviewLayout.miniWindowFrame(rowWidth: rowWidth)
+    mini.frame = miniFrame
+    mini.layer?.backgroundColor = NSColor.staticBackground.darken(by: 0.2).cgColor(in: appearance)
+    mini.layer?.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
+    shadow(mini.layer!, appearance: appearance, opacity: 0.2)
+    if mini.layer?.sublayers?.contains(where: { $0.name == "light" }) != true {
+      for (index, color) in [NSColor.accentComplement, .accentMain, .accentSide].enumerated() {
+        let light = CALayer()
+        light.name = "light"
+        light.backgroundColor = color.cgColor(in: appearance)
+        light.cornerRadius = 3.5
+        light.frame = CGRect(x: 8 + CGFloat(index) * 11, y: 8, width: 7, height: 7)
+        mini.layer?.addSublayer(light)
+      }
+    }
+    miniTitle.preferredMaxLayoutWidth = miniFrame.width - 20
+    let ms = miniTitle.intrinsicContentSize
+    let block = 30 + 10 + ms.height
+    let top = 7 + 16 + (miniFrame.height - 23 - block) / 2
+    miniFavicon.frame = CGRect(x: (miniFrame.width - 30) / 2, y: top, width: 30, height: 30)
+    miniTitle.frame = CGRect(x: 10 - 2, y: top + 40, width: miniFrame.width - 16, height: ms.height)
+    stackMini.frame = miniFrame
+    stackMini.backgroundColor = palette.background.cgColor(in: appearance)
+    stackMini.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
+    shadow(stackMini, appearance: appearance, opacity: 0.3)
+    // The count badge.
+    badge.stringValue = String(count)
+    badge.textColor = palette.background
+    badgeView.layer?.backgroundColor = palette.accent.cgColor(in: appearance)
+    badgeView.layer?.cornerRadius = TabDragPreviewLayout.badgeDiameter / 2
+    let d = TabDragPreviewLayout.badgeDiameter
+    let badgeFrame = isOutside
+      ? CGRect(x: miniFrame.maxX - TabDragPreviewLayout.miniWindowBadgeInset - d, y: miniFrame.minY + TabDragPreviewLayout.miniWindowBadgeInset,
+               width: d, height: d)
+      : TabDragPreviewLayout.rowBadgeFrame(rowWidth: rowWidth)
+    let bs = badge.intrinsicContentSize
+    badge.frame = CGRect(x: (d - bs.width) / 2, y: (d - bs.height) / 2, width: bs.width, height: bs.height)
+    // Shown: inside or outside, the stack sliding out once it's on screen (`showsStack`), the switch on a spring.
+    let first = outside == nil
+    let changed = outside != nil && outside != isOutside
+    outside = isOutside
+    let spring = changed ? AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825)) : nil
+    TwinLayerMotion.set(row.layer!, "opacity", to: isOutside ? 0 : 1, animation: spring)
+    TwinLayerMotion.set(mini.layer!, "opacity", to: isOutside ? 1 : 0, animation: spring)
+    TwinLayerMotion.replace(mini.layer!, "transform.scale", to: isOutside ? 1 : 0.3, animation: spring)
+    stackRow.isHidden = !multi || isOutside
+    stackMini.isHidden = !multi || !isOutside
+    badgeView.isHidden = !multi
+    badgeView.frame = badgeFrame
+    if multi, first {
+      // The stack slides out a frame after the preview shows (`interactiveSpring`), the badge fades in.
+      let offset = TabDragPreviewLayout.rowStackOffset
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        let motion = AnimationPolicy.app(.interactiveSpring())
+        TwinLayerMotion.set(self.stackRow, frame: card.offsetBy(dx: offset, dy: offset), animation: motion)
+        TwinLayerMotion.set(self.stackMini, frame: miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset,
+                                                                      dy: TabDragPreviewLayout.miniWindowStackOffset), animation: motion)
+        TwinLayerMotion.set(self.badgeView.layer!, "opacity", to: 1, animation: AnimationPolicy.app(.spring(response: 0.1, dampingFraction: 0.825, blendDuration: 0.2)))
+      }
+      badgeView.layer?.opacity = 0
+    } else if multi {
+      stackRow.frame = card.offsetBy(dx: TabDragPreviewLayout.rowStackOffset, dy: TabDragPreviewLayout.rowStackOffset)
+      stackMini.frame = miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset, dy: TabDragPreviewLayout.miniWindowStackOffset)
+    }
   }
 }
