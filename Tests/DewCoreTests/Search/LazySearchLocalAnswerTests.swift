@@ -72,7 +72,7 @@ final class LazySearchLocalAnswerTests: XCTestCase {
   func testEachKindHasItsGlyph() {
     let glyphs = ["18 * 23": "function", "15% of 240": "percent", "5 km in miles": "ruler", "2 kg in lb": "scalemass",
                   "72 f in c": "thermometer.medium", "1 cup in ml": "drop", "60 mph in kph": "gauge.with.needle",
-                  "time in tokyo": "clock", "days until christmas": "calendar"]
+                  "time in tokyo": "globe", "days until christmas": "calendar"]
     for (text, glyph) in glyphs {
       XCTAssertEqual(answer(text)?.symbol, glyph, text)
     }

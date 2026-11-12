@@ -6,6 +6,8 @@ import Foundation
 /// the Answer row is the one ⏎ copies, so a wrong answer is worse than none.
 public struct LazySearchLocalAnswer: Equatable, Sendable {
   public enum Kind: Sendable { case sum, percentage, unit, time, days }
+  /// What a unit conversion measures.
+  public enum Measure: Sendable { case length, mass, temperature, volume, speed }
 
   public var kind: Kind
   /// What the row shows: the answer.
@@ -14,21 +16,30 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   public var question: String
   /// What Copy puts on the clipboard.
   public var copyText: String
-  /// The row's SF Symbol: a function for sums, percent, a ruler, scale, thermometer, drop or gauge for units, a
-  /// clock for a city's time, a calendar for days until.
-  public var symbol: String
+  /// A unit conversion's measure (nil for the other kinds).
+  public var measure: Measure?
 
-  public init(kind: Kind, value: String, question: String, copyText: String, symbol: String? = nil) {
-    self.kind = kind; self.value = value; self.question = question; self.copyText = copyText
-    self.symbol = symbol ?? {
-      switch kind {
-      case .sum: return "function"
-      case .percentage: return "percent"
-      case .unit: return "ruler"
-      case .time: return "clock"
-      case .days: return "calendar"
+  public init(kind: Kind, value: String, question: String, copyText: String, measure: Measure? = nil) {
+    self.kind = kind; self.value = value; self.question = question; self.copyText = copyText; self.measure = measure
+  }
+
+  /// The row's SF Symbol, from the kind of answer: a function for sums, percent, a ruler, scale, thermometer, drop or
+  /// gauge for units, a globe for a city's time (the clock is History's filter in the field), a calendar for days until.
+  public var symbol: String {
+    switch kind {
+    case .sum: return "function"
+    case .percentage: return "percent"
+    case .unit:
+      switch measure {
+      case .mass: return "scalemass"
+      case .temperature: return "thermometer.medium"
+      case .volume: return "drop"
+      case .speed: return "gauge.with.needle"
+      case .length, nil: return "ruler"
       }
-    }()
+    case .time: return "globe"
+    case .days: return "calendar"
+    }
   }
 
   /// The answer for `text`, if it's a sum, a percentage, a unit conversion, a city's time or days until a date.
@@ -274,19 +285,18 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
     formatter.numberFormatter.maximumFractionDigits = 2
     let shown = formatter.string(from: converted)
     let asked = formatter.string(from: Measurement(value: amount, unit: fromUnit))
-    let symbols = [0: "ruler", 1: "scalemass", 2: "thermometer.medium", 3: "drop", 4: "gauge.with.needle"]
     return LazySearchLocalAnswer(kind: .unit, value: shown, question: asked,
                                  copyText: formatter.numberFormatter.string(from: NSNumber(value: converted.value)) ?? shown,
-                                 symbol: kind(of: toUnit).flatMap { symbols[$0] })
+                                 measure: kind(of: toUnit))
   }
 
   /// Which kind of measure a unit is (Foundation's own units are private subclasses, so their types don't compare).
-  static func kind(of unit: Dimension) -> Int? {
-    if unit is UnitLength { return 0 }
-    if unit is UnitMass { return 1 }
-    if unit is UnitTemperature { return 2 }
-    if unit is UnitVolume { return 3 }
-    if unit is UnitSpeed { return 4 }
+  static func kind(of unit: Dimension) -> Measure? {
+    if unit is UnitLength { return .length }
+    if unit is UnitMass { return .mass }
+    if unit is UnitTemperature { return .temperature }
+    if unit is UnitVolume { return .volume }
+    if unit is UnitSpeed { return .speed }
     return nil
   }
 
