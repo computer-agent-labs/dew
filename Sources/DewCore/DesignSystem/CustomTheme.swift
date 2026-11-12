@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// The Custom theme (Arc's Theme Picker, the pick 2026-11-04):
+/// The Custom theme:
 /// one to three colour dots dragged around a picker, an intensity, a grain and light / dark / auto, and the whole app
 /// takes it: the frame (a gradient when there's more than one dot), the accent and the new page.
 ///

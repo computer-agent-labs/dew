@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The notes that lift from the player card's icon while its page plays music (Arc's own, in the help page's clip).
+/// The notes that lift from the player card's icon while its page plays music (Arc's own, from a help page clip).
 ///
 /// Three notes (♫ ♪ ♪), one after the other every 0.9 s: each comes out small at the icon's top edge, rises some 20 pt
 /// slowing down, drifts to a side and leans as it goes, grows, and fades away, the way smoke leaves. In the sidebar's
