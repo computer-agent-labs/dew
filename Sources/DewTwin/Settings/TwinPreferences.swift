@@ -6,7 +6,7 @@ import DewCore
 /// the accent for the chosen one on the accent at 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt
 /// in; 15 pt around, on the panel glass (r18) with the panel outline.
 ///
-/// Built so far: the sheet, the tabs and General. Not built yet: the other tabs' pages, General's look pictures and app
+/// Built so far: the sheet, the tabs, General and Advanced. Not built yet: the other tabs' pages, General's look pictures and app
 /// icons (`TwinStub`).
 @MainActor
 final class TwinPreferences: NSView {
@@ -79,6 +79,7 @@ final class TwinPreferences: NSView {
     let view: NSView
     switch selected {
     case .general: view = TwinGeneralPreferences.page(env: env, app: app)
+    case .advanced: view = TwinGeneralPreferences.advanced(env: env, app: app)
     default:
       TwinStub.notBuilt("Settings › \(selected.name)")
       view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "\(self.selected.name) isn't in this build yet.")])] }
@@ -301,6 +302,40 @@ enum TwinGeneralPreferences {
         ]),
       ]
     }.with { _ in TwinStub.notBuilt("Settings › General's theme pictures and app icons") }
+  }
+
+  /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages, fading their icons, 120 FPS, hardware
+  /// video on YouTube) and Experimental (the workspace row).
+  static func advanced(env: CommandEnvironment, app: AppState) -> NSView {
+    let ctx = env.context
+    let pref = { (key: AppPreference) -> TwinSettings.Control in
+      .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
+    }
+    return TwinSettingsPage(app: app, id: "advanced") {
+      [
+        TwinSettings.Group(title: "Performance", footer: nil, rows: [
+          TwinSettings.Row(title: "Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
+                           control: pref(.enableAutomaticPageSuspension)),
+          TwinSettings.Row(title: "Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", control: pref(.onlyColorLoadedTabIcons)),
+          TwinSettings.Row(title: "High refresh rate (120 FPS)", subtitle: "On ProMotion displays. Takes effect after a restart.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.prefer60FPS) }, set: { value in
+                             ctx.setBoolPreference(.prefer60FPS, !value)
+                             env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                           })),
+          TwinSettings.Row(title: "Hardware video on YouTube",
+                           subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
+                             : "Uses less battery. Reload YouTube to apply.",
+                           control: .toggle(id: nil, disabled: YouTubeVideoCodec.hardwareDecodesAV1, disabledValue: false,
+                                            get: { ctx.boolPreference(.preferHardwareVideoOnYouTube) },
+                                            set: { ctx.setBoolPreference(.preferHardwareVideoOnYouTube, $0) })),
+        ]),
+        TwinSettings.Group(title: "Experimental", footer: nil, rows: [
+          TwinSettings.Row(title: "Workspace row",
+                           subtitle: "Workspaces sit in a row under the title instead of a column: hover or click it, or hold ⌘.",
+                           control: pref(.enableWorkspaceRow)),
+        ]),
+      ]
+    }
   }
 
   /// The setup's order (Magic first), then Custom.
