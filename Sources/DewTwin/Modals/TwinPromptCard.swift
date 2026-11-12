@@ -75,8 +75,9 @@ final class TwinPromptCard: NSView {
     specs = buttons
     super.init(frame: .zero)
     wantsLayer = true
-    glass.cornerRadius = 18
-    glass.rimInset = 1
+    // `smoothCornerRadius(18, insetBy: 1)` clips the card, its glass included, 1 pt in (r17); the rim is on that edge.
+    glass.cornerRadius = 17
+    glass.rimInset = 0
     addSubview(glass)
     layer?.addSublayer(self.icon)
     // Over the glass subview's layer (a sublayer of the card's own layer is drawn under its subviews').
@@ -185,7 +186,7 @@ final class TwinPromptCard: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    glass.frame = bounds
+    glass.frame = bounds.insetBy(dx: 1, dy: 1)
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
@@ -198,9 +199,9 @@ final class TwinPromptCard: NSView {
          let image = TwinSymbols.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? app.palette.accent, appearance: appearance, scale: scale) {
         icon.contents = image.image
         icon.contentsScale = image.scale
+        // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centred on the 30 pt box, not shrunk into it.
         let s = image.size
-        let k = min(30 / s.width, 30 / s.height, 1)
-        icon.frame = CGRect(x: box.midX - s.width * k / 2, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
+        icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
       } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? app.palette.accent, fontSize: 30, weight: .semibold, size: 30, height: 30),
                                                cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
         icon.contents = drawn.image
