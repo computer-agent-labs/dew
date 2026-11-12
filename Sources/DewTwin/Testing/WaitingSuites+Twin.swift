@@ -47,4 +47,11 @@ extension UISuites {
   func addUnifiedTopBarTests(_ s: E2ESuite) {}
   func addWindowFullScreenTests(_ s: E2ESuite) {}
   func addWorkspaceRowTests(_ s: E2ESuite) {}
+  func addFloatingSidebarPanelTests(_ s: E2ESuite) {}
+  func addWindowsTests(_ s: E2ESuite) {}
+  func addWindowsPersistWriteTest(_ s: E2ESuite) {}
+  func addWindowsPersistVerifyTest(_ s: E2ESuite) {}
+  func addNewPagePinTests(_ s: E2ESuite) {}
+  func addLeftoverPagesTests(_ s: E2ESuite) {}
+  func addLazySearchAnswerTests(_ s: E2ESuite) {}
 }
