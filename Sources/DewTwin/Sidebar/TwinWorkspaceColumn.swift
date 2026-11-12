@@ -17,7 +17,7 @@ import DewCore
 ///
 /// The corner badges (the hat and glasses), the unread glow and dot, a workspace open in another window sunk.
 ///
-/// Not built yet: that sunk tile's pressed-in glass, scrolling, tooltips (`TwinStub`).
+/// Not built yet: scrolling, tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
@@ -131,6 +131,8 @@ final class TwinWorkspaceColumn: NSView {
     private let app: AppState
     let workspace: Workspace
     private let fill = CAShapeLayer()
+    /// Open in another window, pressed into the glass (`PressedInGlass`; group 2's, as the row's tile).
+    private let glass = TwinPressedInGlass()
     private let icon = CALayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -157,6 +159,8 @@ final class TwinWorkspaceColumn: NSView {
       wantsLayer = true
       fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
+      layer?.insertSublayer(glass, above: fill)
+      layerUsesCoreImageFilters = true
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       iconBox.actions = ["bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(iconBox)
@@ -254,7 +258,8 @@ final class TwinWorkspaceColumn: NSView {
       iconBox.position = CGPoint(x: bounds.midX, y: bounds.midY)
       let badge = cornerBadge
       let elsewhere = !selected && app.isShownInAnotherWindow(workspace)
-      if elsewhere { TwinStub.notBuilt("workspace tile's pressed-in glass") }
+      glass.isHidden = !elsewhere
+      if elsewhere { glass.update(rect: bounds, cornerRadius: 10, dark: ColorMath.isDark(appearance)) }
       for l in [corner, cornerGlow, cornerHalo] { l.isHidden = badge == nil }
       let lit = hovered || selected
       let motion = wasLit == nil || wasLit == lit ? nil : AnimationPolicy.app(.slowSmooth)
