@@ -1766,6 +1766,7 @@ enum WindowSnapshot {
   private typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
 
   static func image(of window: NSWindow) -> CGImage? {
+    if InAppWindowCapture.isOn { return MainActor.assumeIsolated { InAppWindowCapture.image(of: window, rect: nil) } }
     guard let handle = dlopen(nil, RTLD_NOW), let sym = dlsym(handle, "CGWindowListCreateImage") else { return nil }
     let fn = unsafeBitCast(sym, to: CreateImage.self)
     // kCGWindowListOptionIncludingWindow = 1 << 3, kCGWindowImageBoundsIgnoreFraming = 1 << 0, BestResolution = 1 << 3
@@ -1790,7 +1791,8 @@ struct UIClipFrame: @unchecked Sendable {
 
   /// Captures `rect` (screen points, top-left origin) of `windowNumber` as fast as it can for `seconds`.
   nonisolated static func record(windowNumber: Int, rect: CGRect, seconds: Double) async -> [UIClipFrame] {
-    await withCheckedContinuation { continuation in
+    if InAppWindowCapture.isOn { return await InAppWindowCapture.record(windowNumber: windowNumber, rect: rect, seconds: seconds) }
+    return await withCheckedContinuation { continuation in
       Thread.detachNewThread {
         typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return continuation.resume(returning: []) }
@@ -1807,6 +1809,62 @@ struct UIClipFrame: @unchecked Sendable {
         continuation.resume(returning: frames)
       }
     }
+  }
+}
+
+/// Frames drawn from inside the app instead of the window server (`DEW_SNAPSHOT_IN_APP=1` or `--ui-snapshot-in-app`): the
+/// window's own layer tree, as presented at that moment (animations mid-flight), rendered into a bitmap at the screen's
+/// scale. It needs no screen-recording grant, and both builds draw it the same way. What it can't show: anything the
+/// window server composes (Liquid Glass and other backdrops come out empty or flat), web pages and video drawn by the
+/// engine's own surfaces, and the window's shadow. Off by default; the window-server capture stays the default.
+enum InAppWindowCapture {
+  nonisolated static var isOn: Bool {
+    ProcessInfo.processInfo.environment["DEW_SNAPSHOT_IN_APP"] == "1" || CommandLine.arguments.contains("--ui-snapshot-in-app")
+  }
+
+  /// `rect`: a part of the window in screen points, top-left origin (as `UIClipFrame.record` takes it); nil: all of it.
+  @MainActor static func image(of window: NSWindow, rect: CGRect?) -> CGImage? {
+    guard let root = (window.contentView?.superview ?? window.contentView), let layer = root.layer else { return nil }
+    let scale = window.backingScaleFactor
+    var area = CGRect(origin: .zero, size: window.frame.size)
+    if let rect, let primary = NSScreen.screens.first {
+      // Screen top-left points to the window's own (bottom-left) points.
+      let top = primary.frame.height - window.frame.maxY
+      let x = rect.minX - window.frame.minX, yFromTop = rect.minY - top
+      area = CGRect(x: x, y: window.frame.height - yFromTop - rect.height, width: rect.width, height: rect.height)
+    }
+    let width = Int((area.width * scale).rounded()), height = Int((area.height * scale).rounded())
+    guard width > 0, height > 0,
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+    context.scaleBy(x: scale, y: scale)
+    context.translateBy(x: -area.minX, y: -area.minY)
+    // A flipped root draws top-down.
+    if root.isFlipped {
+      context.translateBy(x: 0, y: window.frame.height)
+      context.scaleBy(x: 1, y: -1)
+    }
+    (layer.presentation() ?? layer).render(in: context)
+    return context.makeImage()
+  }
+
+  /// `UIClipFrame.record`'s frames, drawn on the main thread every 8 ms at most for `seconds`.
+  nonisolated static func record(windowNumber: Int, rect: CGRect, seconds: Double) async -> [UIClipFrame] {
+    await MainActor.run {
+      FileHandle.standardError.write("ui-scenarios: frames drawn in-app (no glass, no page surfaces)\n".data(using: .utf8)!)
+    }
+    let start = Date()
+    var frames: [UIClipFrame] = []
+    while Date().timeIntervalSince(start) < seconds {
+      let image: CGImage? = await MainActor.run {
+        guard let window = NSApp.window(withWindowNumber: windowNumber) else { return nil }
+        return image(of: window, rect: rect)
+      }
+      if let image { frames.append(UIClipFrame(ms: Int(Date().timeIntervalSince(start) * 1000), image: image)) }
+      try? await Task.sleep(for: .milliseconds(8))
+    }
+    return frames
   }
 }
 
