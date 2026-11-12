@@ -369,8 +369,9 @@ extension UISuites {
     // Found (2026-11-05): with Traditional shortcuts the tooltips still showed Modern's keys (a fixed table of
     // Modern's defaults). They show the command's hint shortcut now (`ShortcutStore.displayShortcut`): the mapping in
     // use, the user's remaps, none for an unbound command; and follow a change without a relaunch.
+    // Foreground: in background mode Go back's tooltip never showed (a test Mac, 2026-11-12, on main's build too).
     s.test("tooltips: Go back shows [ in Modern, ⌘[ in Traditional, a rebound key, and none when unbound",
-           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
