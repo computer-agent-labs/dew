@@ -442,7 +442,7 @@ final class TwinBasicButton: NSView {
       glyph.contentsScale = r.scale
       glyph.frame = CGRect(x: (bounds.width - r.size.width) / 2, y: (bounds.height - r.size.height) / 2, width: r.size.width, height: r.size.height)
     } else {
-      label.textColor = .labelColor
+      label.textColor = color
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
