@@ -27,7 +27,7 @@ targets:
             - "DesignSystem/Tokens+SwiftUI.swift"
             - "DesignSystem/ToolbarInk+SwiftUI.swift"
             - "DesignSystem/Typography+SwiftUI.swift"
-            - "Onboarding/SetupPreviewSpec.swift"
+            - "Onboarding/SetupPreviewSpec+SwiftUI.swift"
             - "UI/Content/LinkPreview.swift"
             - "UI/Content/ToastStack.swift"
             - "UI/E2EViewFrames+SwiftUI.swift"

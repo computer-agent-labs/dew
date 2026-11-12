@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 
 /// What the app preview on the sign-in and setup card shows (the app's window, rebuilt at its real sizes and scaled to
 /// fit): the example profile (the sign-in's), or the user's own library once an import landed or they started fresh, and
@@ -116,10 +115,10 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var pageVeil: Double = 0
   public var overlay: Overlay?
   /// The selected page's pill and the lit workspace (taken from the page), light and dark; nil: the example's rose.
-  public var accent: Color?
-  public var accentDark: Color?
+  public var accent: SetupPreviewColor?
+  public var accentDark: SetupPreviewColor?
   /// Magic: the window's glass takes the page's colour.
-  public var frameTint: Color?
+  public var frameTint: SetupPreviewColor?
   /// A glass note over the top of the page ("Imported from Arc").
   public var toast: String?
 
