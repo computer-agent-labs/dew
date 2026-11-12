@@ -52,7 +52,7 @@ extension DewCommands {
       page: page, sidePage: side, sidebar: DewUIState.sidebar(showing: chrome.leftPanelShowing, floating: chrome.leftPanelFloating),
       topBar: chrome.topBarShowing, focusMode: chrome.focusMode,
       rightPanel: chrome.rightPanelShowing ? chrome.sideView.map(Self.panelName) ?? "showing" : nil,
-      commandBar: app.commandSystem?.currentLazySearchModel.map(Self.commandBar),
+      commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0) },
       modal: modal, questions: questionPresenters(app).flatMap(\.stack).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
       focus: focus(in: active, app: app))
@@ -89,15 +89,26 @@ extension DewCommands {
     }
   }
 
-  static func commandBar(_ model: LazySearchModel) -> DewUIState.CommandBar {
+  /// The bar as `dew ui state` gives it. What Hindsight kept (`LazySearchOption.fromHindsight`) is left out for
+  /// anyone, a count in its place; History's rows are too for a call through `dew mcp` (`forAgentTool`), which `dew
+  /// history` is kept from.
+  static func commandBar(_ model: LazySearchModel, forAgentTool: Bool = DewCommands.forAgentTool) -> DewUIState.CommandBar {
     let options = model.flatOptions
     let selected = options.isEmpty ? nil : min(max(model.highlightedIndex, 0), options.count - 1)
-    let rows = options.prefix(DewUIState.maxRows).enumerated().map { i, option in
-      DewUIState.Row(index: i + 1, section: model.sectionTitle(ofOptionAt: i), title: option.title,
-                     subtitle: option.stateSubtitle,
-                     url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
-                     disabled: option.disabled, selected: i == selected)
+    var history = false
+    if forAgentTool, case .history = model.filter { history = true }
+    var unlisted = 0
+    let rows: [DewUIState.Row] = options.prefix(DewUIState.maxRows).enumerated().compactMap { i, option in
+      if option.fromHindsight || history {
+        unlisted += 1
+        return nil
+      }
+      return DewUIState.Row(index: i + 1, section: model.sectionTitle(ofOptionAt: i), title: option.title,
+                            subtitle: option.stateSubtitle,
+                            url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
+                            disabled: option.disabled, selected: i == selected)
     }
+    let why = history ? "History is the person's (dew history isn't open to dew mcp either)" : "what Hindsight kept of pages the person read"
     let completion = model.ghostText.completion
     var filter: String?
     switch model.filter {
@@ -111,8 +122,10 @@ extension DewCommands {
     case .dataStore(_, let name): filter = name
     }
     return DewUIState.CommandBar(text: model.text, placeholder: model.placeholder, filter: filter,
-                                 completion: completion.isEmpty ? nil : model.ghostText.typed + completion, private: model.isPrivate,
-                                 selected: selected.map { $0 + 1 }, rowCount: options.count, rows: Array(rows))
+                                 // History's completion is an address it has.
+                                 completion: completion.isEmpty || history ? nil : model.ghostText.typed + completion, private: model.isPrivate,
+                                 selected: selected.map { $0 + 1 }, rowCount: options.count, rows: rows,
+                                 unlisted: unlisted > 0 ? unlisted : nil, unlistedWhy: unlisted > 0 ? why : nil)
   }
 
   /// A row's keycap tokens ("command", "arrow.up") as `dew press` takes them ("cmd+up").

@@ -372,6 +372,14 @@ final class DewLogsTests: XCTestCase {
     XCTAssertTrue(text.contains("focus       command bar \"Search or type a URL\" = \"git\""), text)
   }
 
+  func testUnlistedRowsAreCountedNotShown() {
+    let bar = DewUIState.CommandBar(text: "hydration", rowCount: 3, rows: [DewUIState.Row(index: 2, section: "History", title: "Bread basics")],
+                                    unlisted: 2, unlistedWhy: "what Hindsight kept of pages the person read")
+    let state = DewUIState(appActive: true, windows: [], scale: 2, sidebar: "hidden", commandBar: bar, focus: DewUIState.Focus(kind: "command bar", area: "app"))
+    XCTAssertTrue(state.text.contains("(2 rows not listed: what Hindsight kept of pages the person read)"), state.text)
+    XCTAssertFalse(state.text.contains("more"), "not counted twice")
+  }
+
   func testSecureFocusShowsNoText() {
     let state = DewUIState(appActive: true, windows: [], scale: 2, sidebar: "hidden",
                            focus: DewUIState.Focus(kind: "field", area: "app", label: "Password", secure: true))

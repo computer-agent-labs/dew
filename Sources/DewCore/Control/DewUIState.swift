@@ -59,12 +59,16 @@ public struct DewUIState: Codable, Equatable, Sendable {
     /// The highlighted row's index (from 1); Return runs it.
     public var selected: Int?
     public var rowCount: Int
-    /// The first `maxRows` rows.
+    /// The first `maxRows` rows, but for those `unlisted` counts: they keep their places (`index`), so a gap is one.
     public var rows: [Row]
+    /// Rows on screen that aren't listed, and why: what Hindsight kept of the person's reading (to anyone), History's
+    /// rows (to a call through `dew mcp`, which `dew history` isn't open to either).
+    public var unlisted: Int?
+    public var unlistedWhy: String?
     public init(text: String, placeholder: String? = nil, filter: String? = nil, completion: String? = nil, private: Bool = false,
-                selected: Int? = nil, rowCount: Int, rows: [Row]) {
+                selected: Int? = nil, rowCount: Int, rows: [Row], unlisted: Int? = nil, unlistedWhy: String? = nil) {
       self.text = text; self.placeholder = placeholder; self.filter = filter; self.completion = completion; self.private = `private`
-      self.selected = selected; self.rowCount = rowCount; self.rows = rows
+      self.selected = selected; self.rowCount = rowCount; self.rows = rows; self.unlisted = unlisted; self.unlistedWhy = unlistedWhy
     }
   }
 
@@ -204,7 +208,9 @@ public struct DewUIState: Codable, Equatable, Sendable {
         if row.disabled { line += "  (unavailable)" }
         lines.append("    " + line)
       }
-      if bar.rowCount > bar.rows.count { lines.append("      … \(bar.rowCount - bar.rows.count) more") }
+      let unlisted = bar.unlisted ?? 0
+      if let why = bar.unlistedWhy, unlisted > 0 { lines.append("      (\(unlisted) row\(unlisted == 1 ? "" : "s") not listed: \(why))") }
+      if bar.rowCount > bar.rows.count + unlisted { lines.append("      … \(bar.rowCount - bar.rows.count - unlisted) more") }
     }
     for (i, question) in questions.enumerated() { add(i == 0 ? "asking" : "", question) }
     for (i, toast) in toasts.enumerated() { add(i == 0 ? "toasts" : "", toast) }
