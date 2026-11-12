@@ -117,6 +117,10 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var isSubTab: Bool { parent != nil }
   public var urlString: String { url?.absoluteString ?? "" }
   public var isNewPage: Bool { urlString.hasPrefix(BrowserTab.newPageURLPrefix) }
+  /// One of Dew's own pages other than New Page (`DewPage`), drawn natively.
+  public var dewPage: DewPage? { DewPage.page(url) }
+  /// Drawn by Dew, never loaded in the engine: a New Page or a `DewPage`.
+  public var isNativePage: Bool { isNewPage || dewPage != nil }
   /// A New Page with nothing on it: a Look it up report an earlier build
   /// saved, and its sources (children), make it a page to keep.
   public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && liveState.keptReportJSON == nil && !children.contains { !$0.liveState.pendingDeletion } }
@@ -158,6 +162,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// `userFacingTitle`: New Page → override → search terms → page title.
   public var userFacingTitle: String? {
     if isNewPage { return "New Page" }
+    if let dewPage { return dewPage.title }
     if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
     if let terms = SearchTerms.extract(from: url) { return terms }
     if let title, !title.isEmpty { return title }

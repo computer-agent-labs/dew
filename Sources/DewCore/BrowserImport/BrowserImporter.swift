@@ -290,7 +290,8 @@ public struct BrowserImporter: Sendable {
     // Every profile has a `Login Data` and an `Extensions` folder (the browser's own extensions): count what's in them,
     // which reads no secret, so the list doesn't say "passwords" or "extensions" for a profile without any.
     case (.chromium, .passwords): return ((try? ChromiumImportReader.passwordCount(profile: profile.directory)) ?? 0) > 0
-    case (.chromium, .extensions): return !((try? ChromiumImportReader.extensions(profile: profile.directory)) ?? []).isEmpty
+    // Extensions from folders by their settings entries only: their folders are opened by the import, not the list.
+    case (.chromium, .extensions): return ((try? ChromiumImportReader.extensionCount(profile: profile.directory)) ?? 0) > 0
     case (.chromium, .session): return ChromeSessionParser.latestSessionFile(profile: profile.directory) != nil
     case (.firefox, .history), (.firefox, .bookmarks): return exists("places.sqlite")
     case (.firefox, .cookies): return exists("cookies.sqlite")
@@ -316,7 +317,7 @@ public struct BrowserImporter: Sendable {
     case (.chromium, .bookmarks): return try ChromiumImportReader.bookmarks(profile: directory).importableCount
     case (.chromium, .cookies): return try ChromiumImportReader.cookieSiteCount(profile: directory)
     case (.chromium, .passwords): return try ChromiumImportReader.passwordCount(profile: directory)
-    case (.chromium, .extensions): return try ChromiumImportReader.extensions(profile: directory).count
+    case (.chromium, .extensions): return try ChromiumImportReader.extensionCount(profile: directory)
     case (.chromium, .session) where browser == .arc:
       guard let sidebar = ArcSidebarParser.sidebar(from: try ImportFileAccess.readData(locator.arcSidebarFile),
                                                   profileDirectoryName: directory.lastPathComponent) else { return nil }

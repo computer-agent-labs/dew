@@ -168,8 +168,7 @@ public extension CommandID {
   static let favoriteExtensionsLauncher: CommandID = "favoriteExtensionsLauncher"
   static let toggleExtensionsManager: CommandID = "toggleExtensionsManager"
   static let importUnpackedExtension: CommandID = "importUnpackedExtension"
-  static let assignTag: CommandID = "assignTag"
-  static let assignTagSide: CommandID = "assignTagSide"
+  static let openUnpackedExtensions: CommandID = "openUnpackedExtensions"
 
   // MARK: Shelves
   static let savePage: CommandID = "savePage"
