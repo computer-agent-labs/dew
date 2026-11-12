@@ -317,6 +317,7 @@ final class TwinPeek: NSView {
     let slit = CGRect(x: card.midX - card.width * Self.slitWidthShare / 2, y: card.midY - Self.slitHeight / 2,
                       width: card.width * Self.slitWidthShare, height: Self.slitHeight)
     let open = AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction))
+    let opening = !opened
     if !opened {
       opened = true
       ground.frame = slit
@@ -327,6 +328,13 @@ final class TwinPeek: NSView {
     }
     TwinLayerMotion.set(ground, frame: card, animation: open)
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: card.size), radius: cornerRadius)
+    // `withElevation(.high)` is on the eye's own shape: its shadow opens from the slit with it, on the same spring.
+    if opening, let open, let motion = open.caAnimation(keyPath: "shadowPath") as? CABasicAnimation {
+      motion.fromValue = TwinShapes.continuous(CGRect(origin: .zero, size: slit.size), radius: min(cornerRadius, 1))
+      motion.toValue = ground.shadowPath
+      ground.add(motion, forKey: "twin.shadowPath")
+      ShellPerfCounters.motion(motion.duration)
+    }
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: open)
     let overflow = TwinPeekButtons.overflow
     buttons.frame = frames.buttons.insetBy(dx: -overflow, dy: -overflow)
@@ -616,7 +624,9 @@ final class TwinPopupStack: NSView {
     for (id, card) in cards where !ids.contains(id) { card.removeFromSuperview(); cards[id] = nil }
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let frontSize = cardSize(for: front, in: bounds.size)
-    let blockHeight = ActionBar.height + 8 + frontSize.height
+    // `ZStack(alignment: .top)`: as tall as the tallest card's container (the behind card's offset doesn't count).
+    let tallest = handles.map { cardSize(for: $0.0, in: bounds.size).height }.max() ?? frontSize.height
+    let blockHeight = ActionBar.height + 8 + tallest
     let top = (bounds.height - blockHeight) / 2 + Metrics.topBarHeight / 2
     for (handle, behind) in handles {
       let card = cards[handle.id] ?? {
@@ -626,7 +636,8 @@ final class TwinPopupStack: NSView {
         return card
       }()
       let size = cardSize(for: handle, in: bounds.size)
-      let x = ((bounds.width - frontSize.width) / 2 + frontSize.width - size.width).rounded()
+      // Centred, each on its own width (`ZStack(alignment: .top)` centres them across).
+      let x = ((bounds.width - size.width) / 2).rounded()
       let frame = CGRect(x: x, y: (top + ActionBar.height + 8 - (behind ? Self.behindOffset : 0)).rounded(), width: size.width, height: size.height)
       TwinLayerMotion.set(card, frame: frame, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
       card.show(behind: behind, cornerRadius: radius)

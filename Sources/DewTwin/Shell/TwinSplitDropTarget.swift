@@ -77,7 +77,8 @@ final class TwinSplitDropTarget: NSView {
     let ink: NSColor = hovered ? .accentSide : NSColor.secondaryLabelColor.opacity(0.4)
     if let image = TwinSymbols.image("rectangle.righthalf.inset.fill.arrow.right", pointSize: 30, weight: .medium, color: ink,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      arrow.contents = image.image
+      // `foregroundStyle` eases with the tint (`animationWrapper(.easeInOut(duration: 0.1), value: hovered)`): a crossfade.
+      TwinLayerMotion.replace(arrow, "contents", to: image.image, animation: ease)
       arrow.contentsScale = image.scale
       arrow.bounds = CGRect(origin: .zero, size: image.size)
       arrow.position = CGPoint(x: bounds.midX, y: bounds.midY)

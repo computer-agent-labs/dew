@@ -10,8 +10,10 @@ final class TwinTopBarButton: NSView {
   var action: (() -> Void)?
   var isEnabled = true { didSet { updateLook(animated: false) } }
   /// The band's ink (nil: off the band, the secondary ink).
-  var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: false) } } }
-  var symbol: String { didSet { if symbol != oldValue { updateImage() } } }
+  var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: true) } } }
+  var symbol: String { didSet { if symbol != oldValue { updateImage(animated: true) } } }
+  /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
+  var changeMotion: Animation?
 
   private let glyph = CALayer()
   /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
@@ -59,8 +61,8 @@ final class TwinTopBarButton: NSView {
     return NSSize(width: width, height: Metrics.topBarButtonHeight)
   }
 
-  private func updateImage() {
-    updateLook(animated: false)
+  private func updateImage(animated: Bool = false) {
+    updateLook(animated: animated)
     invalidateIntrinsicContentSize()
     needsLayout = true
   }
@@ -70,7 +72,13 @@ final class TwinTopBarButton: NSView {
     let ink: NSColor = self.ink?.strong == true ? .labelColor : .secondaryLabelColor
     if let image = TwinSymbols.image(symbol, pointSize: Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
+      // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server; else at once.
+      if animated, let motion = changeMotion, glyph.contents != nil {
+        TwinLayerMotion.replace(glyph, "contents", to: image.image, animation: motion)
+      } else {
+        glyph.removeAnimation(forKey: "twin.contents")
+        glyph.contents = image.image
+      }
       glyph.contentsScale = image.scale
       glyphSize = image.size
     }

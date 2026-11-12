@@ -28,6 +28,12 @@ final class TwinFrameBackground: NSView {
   private let focusAccent = NSView()
   private var focusGlass = false
   private var motion: Animation?
+  /// The change's own animation (RootView's transaction): a solid frame's focus glass has no `animationWrapper` of its
+  /// own, so it comes and goes on that (fastSnap when the sidebar or top bar brings it, none for a theme pick).
+  private var glassMotion: Animation?
+  /// `focusGlass` changed since the last layout: only then is a faded-out glass's removal timed (a later layout pass, with
+  /// no motion, removed it at once, mid-fade).
+  private var glassChanged = false
   private var observation: TwinObservation?
 
   init(app: AppState) {
@@ -60,6 +66,8 @@ final class TwinFrameBackground: NSView {
       self.focusGlass = focusGlass
       // `animationWrapper(.slowSmooth, value: focusGlass)`.
       self.motion = AnimationPolicy.app(.slowSmooth)
+      glassMotion = motion
+      glassChanged = true
     }
     needsLayout = true
   }
@@ -121,6 +129,8 @@ final class TwinFrameBackground: NSView {
       TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : 1, animation: motion)
     }
     motion = nil
+    glassMotion = nil
+    glassChanged = false
   }
 
   /// A solid frame's focus glass: the accent at 35 % in Liquid Glass behind the frame colour, faded in with it, gone once
@@ -145,9 +155,9 @@ final class TwinFrameBackground: NSView {
     view.cornerRadius = cornerRadius
     focusAccent.frame = view.bounds
     focusAccent.layer?.backgroundColor = palette.accent.opacity(0.35).cgColor(in: effectiveAppearance)
-    TwinLayerMotion.set(view.layer!, "opacity", to: focusGlass ? 1 : 0, animation: motion)
-    if !focusGlass {
-      let duration = motion?.duration ?? 0
+    TwinLayerMotion.set(view.layer!, "opacity", to: focusGlass ? 1 : 0, animation: glassMotion)
+    if !focusGlass, glassChanged {
+      let duration = glassMotion?.duration ?? 0
       DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
         guard let self, !self.focusGlass else { return }
         self.removeFocusGlassView()

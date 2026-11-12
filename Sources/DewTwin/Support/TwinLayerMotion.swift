@@ -92,6 +92,9 @@ enum TwinLayerMotion {
 
   /// A shape layer's path (paths aren't additive: a running motion starts from where it is now).
   static func set(_ layer: CAShapeLayer, path: CGPath, animation: Animation?, gated: Bool = true) {
+    // Unchanged: a motion under way goes on. A layout pass mid-motion restarted it from where it showed, with no speed;
+    // in the turn it began (no presentation yet) it removed it, and the path snapped to its end.
+    if let current = layer.path, current == path { return }
     let from = (layer.presentation() ?? layer).path
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -129,6 +132,8 @@ enum TwinLayerMotion {
   /// A property that can't add (a colour, a transform's scale): from where it shows now to `value`, replacing a motion
   /// already running (it restarts from the shown value without its speed; SwiftUI's spring keeps the speed).
   static func replace(_ layer: CALayer, _ keyPath: String, to value: Any, animation: Animation?, gated: Bool = true) {
+    // Unchanged: a motion under way goes on (a layout pass with nothing new removed it, or restarted it without its speed).
+    if let current = layer.value(forKeyPath: keyPath) as AnyObject?, current.isEqual(value) { return }
     let shown = layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
     CATransaction.begin()
     CATransaction.setDisableActions(true)

@@ -132,11 +132,26 @@ final class TwinPageCard: NSView {
     container.cutBack(by: peekInset, cornerRadius: contentRadius)
     TwinLayerMotion.set(reportLayer, frame: inside, animation: motion)
     (reportLayer as? any PageReportOverlay)?.cutBack(peekInset, cornerRadius: contentRadius, animation: peekMotion)
-    TwinLayerMotion.set(self.band, frame: CGRect(x: 0, y: 0, width: inside.width, height: bandHeight), animation: motion)
+    // PaneCard's `PixelHeight`: whole pixels, rounded up (a hair under one is that one), so the divider sits on a row.
+    let pixel = window?.backingScaleFactor ?? 2
+    let bandPixels = max(0, (bandHeight * pixel - 0.01).rounded(.up) / pixel)
+    TwinLayerMotion.set(self.band, frame: CGRect(x: 0, y: 0, width: inside.width, height: bandPixels), animation: motion)
     // Its fills and divider on the same curve (the divider rides the band's edge as it opens or closes).
-    for (layer, frame) in self.band.insideFrames(at: CGSize(width: inside.width, height: bandHeight)) {
+    for (layer, frame) in self.band.insideFrames(at: CGSize(width: inside.width, height: bandPixels)) {
       TwinLayerMotion.set(layer, frame: frame, animation: motion)
     }
+    // What's drawn over or instead of the page moves with the card on the same curve (today's are in the card's SwiftUI
+    // tree); the stand-ins cut back behind a Peek take its spring. `updatePage` then finds each where it goes.
+    let cut = contentInClip.insetBy(dx: peekInset, dy: peekInset)
+    let moving: [(NSView?, CGRect, Animation?)] = [
+      (poppedOut, cut, peekMotion), (errorPage?.view, cut, peekMotion),
+      (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
+      (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: TwinFindBar.height), motion),
+      (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
+      (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (agentCursor, contentInClip, motion),
+      (agentPoint, contentInClip, motion), (suggestions, contentInClip, motion), (agentPage, inside, motion),
+    ]
+    for case let (view?, frame, animation) in moving { TwinLayerMotion.set(view, frame: frame, animation: animation) }
     updateBand()
     updateEdges()
     updatePage(animated: motion != nil)

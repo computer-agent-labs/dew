@@ -253,6 +253,8 @@ final class TwinTopBar: NSView {
     let showsMain = geometry.showsTopBarMainSegment && !ModalLayerTwin.peekShown(app)
     let sideInk = PaneToolbarTint.side(app, palette: app.palette).ink
     let rightInk = geometry.sideCard != nil && !geometry.input.rightPanelOverlay ? sideInk : mainInk
+    // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
+    focusMode.changeMotion = layoutMotion
     focusMode.symbol = app.focus.focusMode ? "target" : "circle.circle"
     let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
@@ -271,6 +273,7 @@ final class TwinTopBar: NSView {
       // The two groups (focus + Dew Agent, then split screen) are 8 pt apart (SwiftUI's HStack spacing).
       if button === splitScreen { right -= 8 }
     }
+    focusMode.changeMotion = nil
     if showsDewAgent { TwinStub.notBuilt("Dew Agent top bar glyph") }
     // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons.
     // Split screen: the main page's (its side row is not built yet).

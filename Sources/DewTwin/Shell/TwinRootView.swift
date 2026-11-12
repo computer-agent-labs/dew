@@ -50,6 +50,8 @@ final class TwinRootView: NSView {
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
   private var nextMotion: Animation?
+  /// The Peek's state the cards' shadow was last laid out for (its own `.animation(openSpring, value: peekShown)`).
+  private var shadowPeek = false
   /// What the shell's geometry reads (`observeState`): a layout pass takes its pending change first (`fireNow`).
   private var geometryWatch: TwinObservation?
 
@@ -167,7 +169,11 @@ final class TwinRootView: NSView {
     splitDropTarget.show(app.rightPanel.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
     // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
     splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion)
-    cardShadow.show(shadows, animation: motion)
+    // RootView's `.animation(openSpring, value: peekShown)` is on the shadow alone: the rest of the shell keeps its curve.
+    let shadowMotion = peek != shadowPeek
+      ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
+    shadowPeek = peek
+    cardShadow.show(shadows, animation: shadowMotion)
     mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                    motion: motion)
     topBar.place(geo, motion: motion)
@@ -272,12 +278,29 @@ final class TwinRootView: NSView {
   static func implicitMotion(_ motion: Animation?, flags: TwinMotion.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
     if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
     if flags.contains(.disablesAnimations) { return motion }
-    // `.animation(openSpring, value: peekShown)` on the cards' shadow (the cards' own edges run the same spring).
-    if old.peek != new.peek { return AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) }
+    // The Peek's spring is the shadow's own (`layoutShell`) and the cards' (`TwinPageCard.place`), not the shell's.
     if old.sidebarVisible != new.sidebarVisible || old.sidebarDocked != new.sidebarDocked || old.rightPanelWidth != new.rightPanelWidth {
       return AnimationPolicy.app(.fastSnap)
     }
     return motion
+  }
+
+  /// RootView's `ShellMotionKey`: what a shell motion changes (sidebar shown / docked, the split's width, the top bar
+  /// shown, focus mode).
+  struct MotionKey: Equatable {
+    var sidebarVisible: Bool
+    var sidebarDocked: Bool
+    var rightWidth: CGFloat
+    var topBarVisible: Bool
+    var focus: Bool
+
+    @MainActor init(_ input: ShellGeometry.Input, _ app: AppState) {
+      sidebarVisible = input.sidebarVisible
+      sidebarDocked = input.sidebarDocked
+      rightWidth = app.rightPanel.showHover ? 0 : input.rightPanelWidth
+      topBarVisible = input.topBarVisible
+      focus = app.focus.focusMode
+    }
   }
 
   // MARK: State (RootView's modifiers)
@@ -287,6 +310,7 @@ final class TwinRootView: NSView {
     // What the geometry reads: a change lays the shell out again, under the change's animation, or RootView's implicit
     // ones (`implicitMotion`).
     var implicit = ImplicitKeys(self.input(size: bounds.size), app)
+    var shellMotion = MotionKey(self.input(size: bounds.size), app)
     var geometryObservation: TwinObservation?
     geometryObservation = TwinObservation(read: { [weak self] in
       guard let self else { return }
@@ -304,6 +328,17 @@ final class TwinRootView: NSView {
       let keys = ImplicitKeys(self.input(size: self.bounds.size), app)
       self.nextMotion = Self.implicitMotion(motion, flags: geometryObservation?.flags ?? [], old: implicit, new: keys)
       implicit = keys
+      // RootView's `onChange(of: ShellMotionKey)`: the shell is about to move, so the window holds its cursor rects and
+      // the pages' engine windows until it has settled (`MainWindow.holdCursorRects`); not for the divider dragged.
+      let moved = MotionKey(self.input(size: self.bounds.size), app)
+      if moved != shellMotion, AnimationPolicy.app.enabled {
+        var widthOnly = moved
+        widthOnly.rightWidth = shellMotion.rightWidth
+        if !(app.rightPanel.dividerDragging && widthOnly == shellMotion) {
+          (self.window as? MainWindow)?.holdCursorRects(for: shellMotion.focus != moved.focus ? 1.4 : 0.6)
+        }
+      }
+      shellMotion = moved
       self.needsLayout = true
     })
     observations.append(geometryObservation!)

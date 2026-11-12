@@ -23,6 +23,7 @@ final class TwinToasts: NSView {
   private var observation: TwinObservation?
   private var shownStack = false
   private var lastHovered = false
+  private var lastCount = 0
   private var tracking: NSTrackingArea?
 
   static let width: CGFloat = 350
@@ -36,7 +37,8 @@ final class TwinToasts: NSView {
   private let fades: Bool
 
   convenience init(app: AppState) {
-    self.init(app: app, isShown: { [weak app] in app?.isKeyWindow ?? false }, fades: false)
+    // RootView's `.opacity(isKeyWindow ? 1 : 0)` under `animationWrapper(.easeInOut(duration: 0.2), value: isKeyWindow)`.
+    self.init(app: app, isShown: { [weak app] in app?.isKeyWindow ?? false }, fades: true)
   }
 
   init(app: AppState, isShown: @escaping () -> Bool, fades: Bool) {
@@ -121,8 +123,12 @@ final class TwinToasts: NSView {
                            width: width + 2 * Self.clipMargin, height: stackHeight + Self.clipMargin + room)
     let countSpring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: toasts.count <= 1 ? 0.55 : 0.8))
     let hoverSpring = AnimationPolicy.app(.interactiveSpring(response: 0.5, dampingFraction: 0.55))
-    let motion: Animation? = !animated ? nil : (hovered != lastHovered ? hoverSpring : countSpring)
+    // The innermost `animationWrapper` whose value changed takes it: hover, else the count; neither (a toast swapped in
+    // at the visible limit, a progress tick) moves at once, as today's.
+    let hoverChanged = hovered != lastHovered
+    let motion: Animation? = !animated ? nil : hoverChanged ? hoverSpring : toasts.count != lastCount ? countSpring : nil
     lastHovered = hovered
+    lastCount = toasts.count
     // The stack comes up from below the window when the first card arrives, and goes back down after the last.
     let stackShown = !toasts.isEmpty
     if stackShown != shownStack {
@@ -142,7 +148,7 @@ final class TwinToasts: NSView {
     let ca = clearAll.fittingSize
     clearAll.frame = CGRect(x: Self.clipMargin + width - ca.width, y: Self.clipMargin, width: ca.width, height: ca.height)
     TwinLayerMotion.set(clearAll.layer!, "opacity", to: app.toasts.showsClearAll ? 1 : 0,
-                        animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
+                        animation: !animated ? nil : hoverChanged ? hoverSpring : AnimationPolicy.app(.easeInOut(duration: 0.1)))
     clearAll.isEnabled = app.toasts.showsClearAll
     clearAll.restyle(palette: app.palette, appearance: appearance)
     if !glass { TwinStub.notBuilt("toast stack's shadows on a solid frame") }
@@ -251,8 +257,16 @@ final class TwinToasts: NSView {
       tracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true; label.textColor = NSColor.secondaryLabelColor.opacity(0.9) }
-    override func mouseExited(with event: NSEvent) { hovering = false; label.textColor = NSColor.secondaryLabelColor.opacity(0.7) }
+    override func mouseEntered(with event: NSEvent) { hovering = true; label.textColor = NSColor.secondaryLabelColor.opacity(0.9); grow() }
+    override func mouseExited(with event: NSEvent) { hovering = false; label.textColor = NSColor.secondaryLabelColor.opacity(0.7); grow() }
+
+    /// `scaleEffect(hovering ? 1.02 : 1)` about its centre, on `animationWrapper(.interactiveSpring(), value: hovering)`.
+    private func grow() {
+      guard let layer else { return }
+      let scale: CGFloat = hovering ? 1.02 : 1
+      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer, size: bounds.size)),
+                              animation: AnimationPolicy.app(.interactiveSpring()))
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
