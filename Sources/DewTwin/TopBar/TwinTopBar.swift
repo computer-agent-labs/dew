@@ -17,6 +17,7 @@ final class TwinTopBar: NSView {
   private let focusMode: TwinTopBarButton
   private let dewAgent: TwinTopBarButton
   private let splitScreen: TwinTopBarButton
+  private let mainPill: TwinTitlePill
   private var geometry: ShellGeometry?
   private var observation: TwinObservation?
   /// The window's drag surface, double-click zoom and "Always show top bar" menu (`TopBarWindowChrome`), under each
@@ -37,9 +38,10 @@ final class TwinTopBar: NSView {
     focusMode = TwinTopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
     dewAgent = TwinTopBarButton(symbol: "", identifier: "topbar.dewAgent")
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
+    mainPill = TwinTitlePill(app: app, side: false)
     super.init(frame: .zero)
     wantsLayer = true
-    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, focusMode, dewAgent, splitScreen] as [NSView] { addSubview(view) }
+    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, mainPill, focusMode, dewAgent, splitScreen] as [NSView] { addSubview(view) }
     leftChrome.onHover = { [weak app] inside in
       guard let app else { return }
       app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
@@ -87,6 +89,8 @@ final class TwinTopBar: NSView {
     _ = app.backend?.ai.isOn(.chat)
     _ = PaneToolbarTint.main(app, palette: app.palette).ink
     _ = app.preferences.enableAutoHideTopBar
+    _ = app.focusedTab
+    _ = app.mainPaneTab
   }
 
   /// The row's top in the strip (TopBarView's `rowTop`).
@@ -161,7 +165,18 @@ final class TwinTopBar: NSView {
     }
     if showsDewAgent { TwinStub.notBuilt("Dew Agent top bar glyph") }
     if app.downloads.hasDownloads { TwinStub.notBuilt("downloads glyph") }
-    if showsMain { TwinStub.notBuilt("top bar page row (back / forward, title pill)") }
+    // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons.
+    // Split screen: the main page's (its side row is not built yet).
+    let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    if split { TwinStub.notBuilt("split screen side row") }
+    mainPill.isHidden = !showsMain
+    if showsMain {
+      let start = (showsLeft ? leftWidth : 0) + (sidebarVisible ? Self.cardInset : 0)
+      let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
+      mainPill.tab = split ? app.mainPaneTab : app.focusedTab
+      mainPill.ink = mainInk
+      mainPill.frame = CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight)
+    }
   }
 }
 
