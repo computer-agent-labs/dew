@@ -27,8 +27,8 @@ extension QuickSearchPanel {
 
 extension MiniWindowWorkspaceList {
   func makeListView(tab: BrowserTab, session: WorkspaceListSession) -> NSView {
-    TwinStub.notBuilt("mini-window workspace list")
-    return NSView()
+    TwinWorkspaceList(app: app, tab: tab, session: session, go: { [weak self] workspace, remember in self?.go(workspace, remember: remember) },
+                      cancel: { [weak self] in self?.close() })
   }
 }
 
