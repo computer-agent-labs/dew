@@ -9,7 +9,9 @@ import DewCore
 /// A click opens or closes it, a double-click renames it (12 pt semibold, 120 pt), a drag of 10 pt picks it up; its
 /// place is then a dashed outline, lit where it lands.
 ///
-/// Not built yet: the name's reveal tooltip, the peek, the icon picker, the drop-in bounce and glow, the count's roll
+/// Resting on a closed one shows its peek.
+///
+/// Not built yet: the name's reveal tooltip, the icon picker, the drop-in bounce and glow, the count's roll
 /// (`TwinStub`).
 @MainActor
 final class TwinDividerRow: NSView {
@@ -30,6 +32,8 @@ final class TwinDividerRow: NSView {
   private var renameField: SidebarNSTextField?
   private var renameText = ""
   private var observation: TwinObservation?
+  /// The row's peek, beside it while the app shows it (`FolderPeekAnchor`).
+  private let peek = TwinFolderPeekPresenter()
   private var wasCollapsed: Bool?
   private var wasHovered: Bool?
   private var mouseDownPoint: CGPoint?
@@ -85,6 +89,16 @@ final class TwinDividerRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      peek.close(animated: false)
+      peek.forget()
+    } else {
+      needsLayout = true
+    }
+  }
+
   func show(_ divider: PageDivider, folder: PageFolder, card: SidebarRow.CardEdges?) {
     self.card = card
     self.folder = folder
@@ -122,12 +136,14 @@ final class TwinDividerRow: NSView {
       _ = self.app.palette.frameHighlight
       _ = self.app.palette.neutralSelection == nil
       _ = self.app.preferences.colorScheme
+      _ = self.app.sidebar.peekItemID
     }, changed: { [weak self] _ in self?.needsLayout = true })
     needsLayout = true
   }
 
   override func layout() {
     super.layout()
+    peek.update(anchor: self, id: divider.id, isPresented: FolderPeek.isShown(divider.id, app: app), app: app)
     let appearance = effectiveAppearance
     let palette = app.palette
     let dark = ColorMath.isDark(appearance)

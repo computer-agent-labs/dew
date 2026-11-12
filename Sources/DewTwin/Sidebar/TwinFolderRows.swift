@@ -9,7 +9,9 @@ import DewCore
 /// A click bounces it (`BouncyButtonStyle.tab`); a drag of 10 pt picks it up with its pages, its place then a dashed outline,
 /// lit where it lands.
 ///
-/// Not built yet: the ✓'s strikethrough of the name, the icon picker, the peek, the drop-in glow and
+/// Resting on a closed one shows its peek.
+///
+/// Not built yet: the ✓'s strikethrough of the name, the icon picker, the drop-in glow and
 /// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
 @MainActor
 final class TwinFolderRow: NSView {
@@ -22,6 +24,8 @@ final class TwinFolderRow: NSView {
   private let title = NSTextField(labelWithString: "")
   private let count = NSTextField(labelWithString: "")
   private var observation: TwinObservation?
+  /// The row's peek, beside it while the app shows it (`FolderPeekAnchor`).
+  private let peek = TwinFolderPeekPresenter()
   private var wasCollapsed: Bool?
   /// On hover: ⋯ (the folder's menu) and ✓ (mark its pages done); renaming: the field and Save / Cancel.
   private let more = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
@@ -83,6 +87,16 @@ final class TwinFolderRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      peek.close(animated: false)
+      peek.forget()
+    } else {
+      needsLayout = true
+    }
+  }
+
   func show(_ folder: PageFolder) {
     guard folder !== self.folder else { return }
     self.folder = folder
@@ -108,6 +122,7 @@ final class TwinFolderRow: NSView {
       _ = self.app.sidebar.renamingFolderItemID
       _ = self.isDragged
       _ = self.app.sidebar.tabDrag?.draggedPosition
+      _ = self.app.sidebar.peekItemID
     }, changed: { [weak self] _ in self?.needsLayout = true })
     needsLayout = true
   }
@@ -118,6 +133,7 @@ final class TwinFolderRow: NSView {
 
   override func layout() {
     super.layout()
+    peek.update(anchor: self, id: folder.id, isPresented: FolderPeek.isShown(folder.id, app: app), app: app)
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let palette = app.palette

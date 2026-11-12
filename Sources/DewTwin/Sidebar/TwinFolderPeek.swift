@@ -1,0 +1,623 @@
+import AppKit
+import DewCore
+
+/// The folder peek's bubble measurements and placement (Sidebar/FolderPeekShape.swift's `FolderPeekMetrics`,
+/// `FolderPeekLayout` and `FolderPeekShape`, without SwiftUI): the same numbers and maths.
+enum TwinPeekBubble {
+  static let tipLength: CGFloat = 7
+  static let tipHalfWidth: CGFloat = 9
+  static let tailLength: CGFloat = 22
+  static let outline: CGFloat = 1
+  static let screenMargin: CGFloat = 4
+  /// Between the row's edge and the tip's point.
+  static let gap: CGFloat = 2
+  /// Room around the bubble for its shadow (`GlassPanelShadow.reach`).
+  static let margin: CGFloat = 40
+
+  enum Side { case leading, trailing }
+  enum Tip: Equatable { case centered(CGFloat), corner(atEnd: Bool) }
+
+  struct Layout: Equatable {
+    var frame: CGRect
+    var side: Side
+    var tip: Tip
+  }
+
+  /// On the row's trailing side, level with it and slid along to stay on the screen; on its leading side with no room
+  /// there (screen points, y up).
+  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, cornerRadius: CGFloat) -> Layout {
+    let margin = screenMargin, length = tipLength
+    let cornerFlat = cornerRadius * 0.8
+    let fitsTrailing = a.maxX + length + body.width <= s.maxX - margin
+    let fitsLeading = a.minX - length - body.width >= s.minX + margin
+    let trailing = fitsTrailing || !fitsLeading
+    let y = max(min(a.midY - body.height / 2, s.maxY - margin - body.height), s.minY + margin)
+    let offset = y + body.height - a.midY
+    let fits = offset >= cornerFlat + tipHalfWidth && offset <= body.height - cornerFlat - tipHalfWidth
+    let tip: Tip = fits ? .centered(offset) : .corner(atEnd: offset > body.height / 2)
+    let bubble = CGRect(x: trailing ? a.maxX : a.minX - body.width - length, y: y, width: body.width + length, height: body.height)
+    return Layout(frame: bubble.insetBy(dx: -outline, dy: -outline), side: trailing ? .leading : .trailing, tip: tip)
+  }
+
+  /// The bubble's outline in `rect` (y down): the continuous rounded body with the tip merged into the edge facing the row.
+  static func path(in rect: CGRect, side: Side, tip: Tip, cornerRadius: CGFloat) -> CGPath {
+    let t = tipLength
+    let along = rect.height
+    func p(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+      side == .leading ? CGPoint(x: rect.minX + v, y: rect.minY + u) : CGPoint(x: rect.maxX - v, y: rect.minY + u)
+    }
+    let body = side == .leading ? CGRect(x: rect.minX + t, y: rect.minY, width: rect.width - t, height: rect.height)
+      : CGRect(x: rect.minX, y: rect.minY, width: rect.width - t, height: rect.height)
+    let path = TwinShapes.continuous(body, radius: cornerRadius)
+    let extra = CGMutablePath()
+    switch tip {
+    case .centered(let c):
+      let hw = tipHalfWidth
+      extra.move(to: p(c - hw, t + 2))
+      extra.addLine(to: p(c - hw, t))
+      extra.addCurve(to: p(c, 0), control1: p(c - hw * 0.5, t), control2: p(c - hw * 0.35, 0))
+      extra.addCurve(to: p(c + hw, t), control1: p(c + hw * 0.35, 0), control2: p(c + hw * 0.5, t))
+      extra.addLine(to: p(c + hw, t + 2))
+    case .corner(let atEnd):
+      let u = { (x: CGFloat) in atEnd ? along - x : x }
+      let tail = max(tailLength, cornerRadius * 2.2), square = cornerRadius * 2
+      extra.move(to: p(u(tail), t))
+      extra.addCurve(to: p(u(0), 0), control1: p(u(tail * 0.45), t), control2: p(u(1.5), t * 0.4))
+      extra.addLine(to: p(u(0), t + square))
+      extra.addLine(to: p(u(tail), t + square))
+    }
+    extra.closeSubpath()
+    return path.union(extra)
+  }
+}
+
+/// A row's folder peek (Sidebar/FolderPeek+SwiftUI.swift's `FolderPeekAnchor` and `FolderPeekBubble`, in AppKit): its own
+/// window beside the row (`FolderPeekWindow`, today's) with the bubble, its tip at the row's middle; it fades in over
+/// 0.12 s and takes the keyboard, and goes (0.1 s) when the app closes it or another window takes the keyboard.
+@MainActor
+final class TwinFolderPeekPresenter {
+  private var window: FolderPeekWindow?
+  private var bubble: TwinFolderPeekBubble?
+  private weak var anchor: NSView?
+  private var observers: [NSObjectProtocol] = []
+  private var shown: (id: UUID, app: AppState)?
+
+  func update(anchor: NSView, id: UUID, isPresented: Bool, app: AppState) {
+    guard isPresented, let item = FolderPeek.item(id, in: app), let parent = anchor.window else {
+      close(animated: app.preferences.enableAnimations)
+      forget()
+      return
+    }
+    self.anchor = anchor
+    if window != nil, shown?.id == id {
+      place()
+      return
+    }
+    close(animated: false)
+    if shown?.id != id { forget() }
+    shown = (id, app)
+    let bubble = TwinFolderPeekBubble(app: app, item: item) { [weak self] in self?.place() }
+    let window = FolderPeekWindow()
+    window.contentView = bubble
+    window.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    window.level = parent.level
+    self.window = window
+    self.bubble = bubble
+    let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    window.setFrame(CGRect(x: row.maxX, y: row.midY - 300, width: TwinFolderPeekList.width + 2 * TwinPeekBubble.margin + 20, height: 600), display: false)
+    place()
+    let animates = app.preferences.enableAnimations
+    window.alphaValue = animates ? 0 : 1
+    parent.addChildWindow(window, ordered: .above)
+    window.makeKey()
+    bubble.focus()
+    if animates {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.12
+        window.animator().alphaValue = 1
+      }
+    }
+    observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak app] _ in
+      MainActor.assumeIsolated {
+        guard let app, app.sidebar.peekItemID == id else { return }
+        FolderPeek.close(app)
+      }
+    })
+    observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.close(animated: false) }
+    })
+  }
+
+  /// Beside the row, its tip at the row's middle.
+  private func place() {
+    guard let window, let bubble, let anchor, let parent = anchor.window, let screen = parent.screen ?? NSScreen.main else { return }
+    let size = bubble.bodySize
+    let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil)).insetBy(dx: -TwinPeekBubble.gap, dy: 0)
+    let layout = TwinPeekBubble.place(body: size, anchor: row, screen: screen.visibleFrame, cornerRadius: TwinFolderPeekList.cornerRadius)
+    bubble.layoutBubble = layout
+    let frame = layout.frame.insetBy(dx: -TwinPeekBubble.margin, dy: -TwinPeekBubble.margin)
+    if window.frame != frame { window.setFrame(frame, display: true) }
+    if !window.isVisible, window.parent != nil { window.orderFront(nil) }
+  }
+
+  func forget() {
+    guard let (id, app) = shown else { return }
+    shown = nil
+    DispatchQueue.main.async { [weak app] in
+      if let app, app.sidebar.peekItemID == id { FolderPeek.close(app) }
+    }
+  }
+
+  func close(animated: Bool) {
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    observers = []
+    bubble = nil
+    guard let window else { return }
+    self.window = nil
+    let parent = window.parent
+    parent?.removeChildWindow(window)
+    if window.isKeyWindow { parent?.makeKey() }
+    guard animated else {
+      window.orderOut(nil)
+      return
+    }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.1
+      window.animator().alphaValue = 0
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { window.orderOut(nil) }
+  }
+}
+
+/// The bubble: the list at its own size, the tip on the side facing the row, on the frame's glass (the incognito
+/// frame's fill in a private window) with the glass panels' faint shadow and the emboss on its body; without the glass
+/// frame, the frame colour with a 1 pt primary 12 % outline.
+@MainActor
+final class TwinFolderPeekBubble: NSView {
+  private let app: AppState
+  private let list: TwinFolderPeekList
+  private let shadowView = TwinCardShadow(style: .glassPanel)
+  private let fill = NSView()
+  private var glass: NSView?
+  private let glassMask = CAShapeLayer()
+  private let solid = CAShapeLayer()
+  private let emboss = TwinEmboss()
+  private let resized: () -> Void
+  var layoutBubble: TwinPeekBubble.Layout? { didSet { if layoutBubble != oldValue { needsLayout = true } } }
+
+  init(app: AppState, item: FolderPeek.Item, resized: @escaping () -> Void) {
+    self.app = app
+    self.resized = resized
+    list = TwinFolderPeekList(app: app, item: item)
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(shadowView)
+    fill.wantsLayer = true
+    if app.palette.glassFrame, #available(macOS 26, *) {
+      let view = NSGlassEffectView()
+      view.contentView = fill
+      view.wantsLayer = true
+      view.layer?.mask = glassMask
+      addSubview(view)
+      glass = view
+    }
+    solid.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
+    layer?.addSublayer(solid)
+    layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(emboss.light)
+    addSubview(list)
+    list.resized = { [weak self] in
+      self?.needsLayout = true
+      self?.resized()
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// The list's size: what the bubble is placed from.
+  var bodySize: CGSize { list.fittingSize }
+
+  func focus() { list.focus() }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let layout = layoutBubble
+    alphaValue = layout == nil ? 0 : 1
+    let side = layout?.side ?? .leading
+    let tip = layout?.tip ?? .centered(20)
+    let size = list.fittingSize
+    let t = TwinPeekBubble.tipLength
+    let origin = CGPoint(x: TwinPeekBubble.margin + TwinPeekBubble.outline, y: TwinPeekBubble.margin + TwinPeekBubble.outline)
+    let rect = CGRect(x: origin.x, y: origin.y, width: size.width + t, height: size.height)
+    // The list, with the tip's room on the row's side. The tip's offset is from the bubble's bottom in screen points;
+    // here it's from the top.
+    list.frame = CGRect(x: side == .leading ? rect.minX + t : rect.minX, y: rect.minY, width: size.width, height: size.height)
+    let tipTop: TwinPeekBubble.Tip = {
+      if case .centered(let c) = tip { return .centered(size.height - c) }
+      if case .corner(let atEnd) = tip { return .corner(atEnd: !atEnd) }
+      return tip
+    }()
+    let path = TwinPeekBubble.path(in: rect, side: side, tip: tipTop, cornerRadius: TwinFolderPeekList.cornerRadius)
+    shadowView.frame = bounds
+    shadowView.show([TwinCardShadow.Card(rect: list.frame, cornerRadius: TwinFolderPeekList.cornerRadius, coverRadius: TwinFolderPeekList.cornerRadius)],
+                    animation: nil)
+    let dark = ColorMath.isDark(appearance)
+    if let glass {
+      glass.frame = bounds
+      fill.frame = glass.bounds
+      fill.layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+      fill.alphaValue = app.palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      glassMask.frame = glass.bounds
+      glassMask.path = path
+      solid.isHidden = true
+      emboss.update(rect: list.frame, cornerRadius: TwinFolderPeekList.cornerRadius, dark: dark, isOn: true)
+    } else {
+      solid.isHidden = false
+      solid.frame = bounds
+      solid.path = path
+      solid.fillColor = app.palette.background.cgColor(in: appearance)
+      solid.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+      solid.lineWidth = 1
+      emboss.update(rect: list.frame, cornerRadius: TwinFolderPeekList.cornerRadius, dark: dark, isOn: false)
+    }
+  }
+}
+
+/// The peek's list (`FolderPeekView`): 290 pt; a search field (38 pt: the glass glyph, 12 pt medium secondary, 7 pt
+/// before "Search <folder>…", 13 pt), a hairline, then the pages (a folder's under its dividers' names), 36 pt pills 4 pt
+/// apart, 6 pt in, at most eight: the favicon (16 pt; a sub-page 14 pt in), the title (13 pt) and "site · when" (11 pt).
+/// Hovered or picked with the keys, the sidebar's hover tint; the page shown under the closed folder, its selected tint
+/// with a hairline of light along its top. Typing filters and picks the first; ↑/↓ move; ⏎ or a click opens it; Esc
+/// closes the peek.
+@MainActor
+final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
+  static let width: CGFloat = 290
+  static let rowHeight: CGFloat = Metrics.tabPillHeight
+  static let rowGap: CGFloat = 4
+  static let pillRadius: CGFloat = Metrics.tabRowCornerRadius
+  static let cornerRadius: CGFloat = pillRadius + 6
+  static let maxListHeight: CGFloat = 8 * (rowHeight + rowGap) + 12
+
+  private let app: AppState
+  private let item: FolderPeek.Item
+  private var query = ""
+  private var selected: Int?
+  private var hoveredID: UUID?
+  private let glassGlyph = CALayer()
+  private let field = NSTextField()
+  private let divider = CALayer()
+  private let scroll = NSScrollView()
+  private let content = Flipped()
+  private let empty = NSTextField(labelWithString: "No pages match")
+  private var rowViews: [NSView] = []
+  private var tracking: NSTrackingArea?
+  var resized: (() -> Void)?
+
+  init(app: AppState, item: FolderPeek.Item) {
+    self.app = app
+    self.item = item
+    super.init(frame: .zero)
+    wantsLayer = true
+    glassGlyph.actions = ["contents": NSNull(), "frame": NSNull()]
+    layer?.addSublayer(glassGlyph)
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.font = .systemFont(ofSize: 13)
+    field.placeholderString = "Search \(item.name)…"
+    field.delegate = self
+    field.setAccessibilityIdentifier("folderPeek.search")
+    addSubview(field)
+    divider.actions = ["frame": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(divider)
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = false
+    scroll.documentView = content
+    addSubview(scroll)
+    empty.font = .systemFont(ofSize: 12)
+    empty.textColor = .secondaryLabelColor
+    addSubview(empty)
+    setAccessibilityIdentifier("folderPeek")
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func focus() { DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self?.field) } }
+
+  private var rows: [FolderPeek.Row] {
+    let all = item.rows
+    let terms = query.lowercased().split(separator: " ", omittingEmptySubsequences: true)
+    guard !terms.isEmpty else { return all }
+    return all.filter { row in
+      guard let page = row.page else { return false }
+      let text = "\(Self.title(of: page)) \(page.url?.host() ?? "")".lowercased()
+      return terms.allSatisfy { text.contains($0) }
+    }
+  }
+
+  private var pages: [BrowserTab] { rows.compactMap(\.page) }
+
+  static func title(of page: BrowserTab) -> String {
+    if let custom = page.overriddenTitle, !custom.isEmpty { return custom }
+    if let title = page.title, !title.isEmpty { return title }
+    return page.url?.host() ?? "New Page"
+  }
+
+  private var listHeight: CGFloat {
+    let rows = self.rows
+    if rows.isEmpty { return 56 }
+    return min(Self.maxListHeight, rows.reduce(12) { $0 + ($1.page == nil ? 26 : Self.rowHeight) + Self.rowGap })
+  }
+
+  override var fittingSize: NSSize { NSSize(width: Self.width, height: 38 + 1 + listHeight) }
+
+  func controlTextDidChange(_ notification: Notification) {
+    query = field.stringValue
+    // Arc, 2023: "we now select the first item in the list when you start typing".
+    app.sidebar.peekEngaged = true
+    selected = query.isEmpty ? nil : (pages.isEmpty ? nil : 0)
+    rebuild()
+    resized?()
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    switch selector {
+    case #selector(NSResponder.insertNewline(_:)):
+      if let i = selected, pages.indices.contains(i) { FolderPeek.open(pages[i], app: app) }
+      return true
+    case #selector(NSResponder.moveDown(_:)):
+      move(1)
+      return true
+    case #selector(NSResponder.moveUp(_:)):
+      move(-1)
+      return true
+    case #selector(NSResponder.cancelOperation(_:)):
+      FolderPeek.close(app)
+      return true
+    default:
+      return false
+    }
+  }
+
+  private func move(_ step: Int) {
+    guard !pages.isEmpty else { return }
+    app.sidebar.peekEngaged = true
+    let current = selected ?? (step > 0 ? -1 : pages.count)
+    selected = min(max(current + step, 0), pages.count - 1)
+    rebuild()
+    if let i = selected, let row = rowViews.first(where: { ($0 as? PageRow)?.page === pages[i] }) {
+      content.scrollToVisible(row.frame)
+    }
+  }
+
+  private func rebuild() {
+    for view in rowViews { view.removeFromSuperview() }
+    rowViews = []
+    let pages = self.pages
+    for row in rows {
+      if let divider = row.divider {
+        let view = HeaderRow(app: app, divider: divider)
+        content.addSubview(view)
+        rowViews.append(view)
+      } else if let page = row.page {
+        let index = pages.firstIndex { $0 === page }
+        let view = PageRow(app: app, page: page)
+        view.isPicked = index != nil && index == selected
+        view.isHovered = hoveredID == page.id
+        view.onHover = { [weak self] on in
+          guard let self else { return }
+          self.hoveredID = on ? page.id : (self.hoveredID == page.id ? nil : self.hoveredID)
+          for case let r as PageRow in self.rowViews { r.isHovered = self.hoveredID == r.page.id }
+        }
+        view.onClick = { [weak self] in
+          guard let self else { return }
+          FolderPeek.open(page, app: self.app)
+        }
+        content.addSubview(view)
+        rowViews.append(view)
+      }
+    }
+    empty.isHidden = !rows.isEmpty
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, weight: .medium, color: .secondaryLabelColor, appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      glassGlyph.contents = image.image
+      glassGlyph.contentsScale = image.scale
+      glassGlyph.frame = CGRect(x: 12, y: (38 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+    }
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: glassGlyph.frame.maxX + 7, y: (38 - fh) / 2, width: bounds.width - 12 - glassGlyph.frame.maxX - 7, height: fh)
+    divider.frame = CGRect(x: 0, y: 38, width: bounds.width, height: 1 / max(1, window?.backingScaleFactor ?? 2))
+    divider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor(in: appearance)
+    let top: CGFloat = 39
+    scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    var y: CGFloat = 6
+    for view in rowViews {
+      let h: CGFloat = view is HeaderRow ? 26 : Self.rowHeight
+      view.frame = CGRect(x: 6, y: y, width: bounds.width - 12, height: h)
+      y += h + Self.rowGap
+    }
+    content.frame = CGRect(x: 0, y: 0, width: bounds.width, height: y - Self.rowGap + 6)
+    let es = empty.intrinsicContentSize
+    empty.frame = CGRect(x: (bounds.width - es.width) / 2, y: top + (56 - es.height) / 2, width: es.width, height: es.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { FolderPeek.pointerInPeek(true, app: app) }
+  override func mouseExited(with event: NSEvent) { FolderPeek.pointerInPeek(false, app: app) }
+
+  final class Flipped: NSView { override var isFlipped: Bool { true } }
+
+  /// A divider's name: its icon (12 pt), its name (11 pt semibold, secondary), its dashes (the accent at 70 %, 1.5 pt, 3
+  /// on 5 off); 8 pt in.
+  final class HeaderRow: NSView {
+    private let app: AppState
+    private let divider: PageDivider
+    private let icon = TwinFolderIcon()
+    private let name = NSTextField(labelWithString: "")
+    private let dashes = CAShapeLayer()
+
+    init(app: AppState, divider: PageDivider) {
+      self.app = app
+      self.divider = divider
+      super.init(frame: .zero)
+      wantsLayer = true
+      addSubview(icon)
+      name.font = .systemFont(ofSize: 11, weight: .semibold)
+      name.textColor = .secondaryLabelColor
+      name.stringValue = divider.name.isEmpty ? "Divider" : divider.name
+      addSubview(name)
+      dashes.fillColor = nil
+      dashes.lineWidth = 1.5
+      dashes.lineCap = .round
+      dashes.lineDashPattern = [3, 5]
+      layer?.addSublayer(dashes)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      icon.frame = CGRect(x: 8, y: (bounds.height - 12) / 2, width: 12, height: 12)
+      icon.show(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
+      let ns = name.intrinsicContentSize
+      name.frame = CGRect(x: 8 + 12 + 6 - 2, y: (bounds.height - ns.height) / 2, width: ns.width, height: ns.height)
+      let from = name.frame.maxX - 2 + 6
+      let line = CGMutablePath()
+      line.move(to: CGPoint(x: from + 1, y: bounds.midY))
+      line.addLine(to: CGPoint(x: bounds.width - 8 - 1, y: bounds.midY))
+      dashes.frame = bounds
+      dashes.path = line
+      dashes.strokeColor = app.palette.accent.opacity(0.7).cgColor(in: effectiveAppearance)
+    }
+  }
+
+  /// A page's pill.
+  final class PageRow: NSView {
+    let page: BrowserTab
+    private let app: AppState
+    private let fill = CAShapeLayer()
+    private let shine = CAGradientLayer()
+    private let shineMask = CAShapeLayer()
+    private let favicon: TwinFavicon
+    private let title = NSTextField(labelWithString: "")
+    private let subtitle = NSTextField(labelWithString: "")
+    var isPicked = false { didSet { needsLayout = true } }
+    var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true } } }
+    var onHover: ((Bool) -> Void)?
+    var onClick: (() -> Void)?
+    private var tracking: NSTrackingArea?
+
+    init(app: AppState, page: BrowserTab) {
+      self.app = app
+      self.page = page
+      favicon = TwinFavicon(app: app)
+      super.init(frame: .zero)
+      wantsLayer = true
+      fill.actions = ["path": NSNull(), "fillColor": NSNull()]
+      layer?.addSublayer(fill)
+      shine.mask = shineMask
+      shineMask.fillColor = nil
+      shineMask.strokeColor = NSColor.black.cgColor
+      shineMask.lineWidth = 0.5
+      shine.startPoint = CGPoint(x: 0.5, y: 0)
+      shine.endPoint = CGPoint(x: 0.5, y: 0.5)
+      layer?.addSublayer(shine)
+      favicon.tab = page
+      favicon.size = 16
+      addSubview(favicon)
+      for label in [title, subtitle] {
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        addSubview(label)
+      }
+      title.font = .systemFont(ofSize: 13)
+      setAccessibilityRole(.button)
+      setAccessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let palette = app.palette
+      let isShown = app.currentWorkspace?.activeTab === page
+      // `SidebarTint`: the accent in Magic, else Main's colour (the accent); a neutral selection stays neutral.
+      let base = palette.accent
+      let selectedTint = palette.neutralSelection?.page ?? base.opacity(0.25)
+      let hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : palette.frameHighlight
+      let path = TwinShapes.continuous(bounds, radius: TwinFolderPeekList.pillRadius)
+      fill.frame = bounds
+      fill.path = path
+      fill.fillColor = (isShown ? selectedTint : (isPicked || isHovered ? hoverTint : .clear)).cgColor(in: appearance)
+      shine.isHidden = !isShown
+      shine.frame = bounds
+      shine.colors = [NSColor.white.withAlphaComponent(0.08).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
+      shineMask.frame = bounds
+      shineMask.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: TwinFolderPeekList.pillRadius - 0.25)
+      let lead: CGFloat = 8 + (page.parent != nil ? 14 : 0)
+      favicon.frame = CGRect(x: lead, y: (bounds.height - 16) / 2, width: 16, height: 16)
+      title.stringValue = TwinFolderPeekList.title(of: page)
+      title.textColor = .labelColor
+      let site = page.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+      let when = page.lastAccessed.map { RelativeTime.full($0) }
+      let text = NSMutableAttributedString()
+      let font = NSFont.systemFont(ofSize: 11)
+      if let site { text.append(NSAttributedString(string: site, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+      if site != nil, when != nil {
+        text.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(0.35)]))
+      }
+      if let when { text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+      subtitle.attributedStringValue = text
+      subtitle.isHidden = text.length == 0
+      let x = favicon.frame.maxX + 9
+      let ts = title.intrinsicContentSize, ss = subtitle.intrinsicContentSize
+      let h = ts.height + (subtitle.isHidden ? 0 : 1 + ss.height)
+      let top = (bounds.height - h) / 2
+      title.frame = CGRect(x: x - 2, y: top, width: max(0, min(ts.width, bounds.width - 8 - x + 4)), height: ts.height)
+      subtitle.frame = CGRect(x: x - 2, y: top + ts.height + 1, width: max(0, min(ss.width, bounds.width - 8 - x + 4)), height: ss.height)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+  }
+}
