@@ -30,6 +30,8 @@ final class TwinPageCard: NSView {
   private var comeback: TwinPageComebackOverlay?
   /// The agent's pointer and target box over the page view, over everything else on the page.
   private var agentCursor: TwinAgentCursorOverlay?
+  /// What agents point out (`AgentPointOverlay`), under the pointer.
+  private var agentPoint: TwinAgentPointOverlay?
   /// The agent's marker where the card's edge has no room, Dew Agent's notice and a question's banner, over the pointer.
   private var agentPage: (any PageOverlay)?
   /// The card in the root's coordinates (`place`), for where the agent's label goes.
@@ -206,6 +208,14 @@ final class TwinPageCard: NSView {
       agentCursor = view
     }
     agentCursor?.frame = frame
+    if agentPoint?.tab !== tab {
+      agentPoint?.removeFromSuperview()
+      let view = TwinAgentPointOverlay(app: app, tab: tab)
+      addSubview(view, positioned: .below, relativeTo: agentCursor)
+      agentPoint = view
+    }
+    agentPoint?.frame = frame
+    agentPoint?.origin = frame.origin
     showAgentPage(tab, frame: frame)
   }
 
@@ -283,6 +293,8 @@ final class TwinPageCard: NSView {
       agentCursor = nil
       agentPage?.removeFromSuperview()
       agentPage = nil
+      agentPoint?.removeFromSuperview()
+      agentPoint = nil
       return
     }
     showNewPage(false)
