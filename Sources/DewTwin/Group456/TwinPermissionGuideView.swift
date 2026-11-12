@@ -658,7 +658,8 @@ final class TwinGuideActions: NSView, TwinGuidePiece {
 
 /// Dew's action buttons (DesignSystem/ButtonStyles.swift's `ActionButtonStyle(role)` on `StandardButtonStyle`: the role's
 /// colours (`TwinActionColors`), a step lighter hovered, r8, 13 pt semibold, 15 × 12 pt in, held at 98 %, both on Dew's
-/// springs), or, with no role, the quiet one beside the main one (PermissionGuideView.swift's `QuietButtonStyle`: the
+/// springs, whatever Dew's "Allow Animations" says, as today's strip, whose root sets no policy), or, with no role, the
+/// quiet one beside the main one (PermissionGuideView.swift's `QuietButtonStyle`: the
 /// same size and type in secondary, on primary at 7 %, 10 % hovered, 14 % held, tinted from the Mac's appearance like
 /// the strip, not from Dew's theme; its hover and press change at once). One line, its label centred in the width it's
 /// given; `naturalSize` is its label's (a `.fixedSize()` button). An icon (`symbol`, 12 pt, in a 20 × 15 box) goes before
@@ -673,6 +674,8 @@ final class TwinGuideActionButton: NSView {
   private let action: () -> Void
   private var hovering = false
   private var pressed = false
+  /// The curve the next fill change runs on: the press's after a press change, else the hover's.
+  private var fillMotion: Animation = .interactiveSpring()
   private var tracking: NSTrackingArea?
   private var quiet: Bool { role == nil }
   /// The keys that press it, shown after the title (`ModalActionButtonView`'s hints): on a main or cancel button always,
@@ -744,8 +747,16 @@ final class TwinGuideActionButton: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let c = colors
-    TwinLayerMotion.replace(layer!, "backgroundColor", to: c.fill.cgColor(in: appearance),
-                            animation: quiet ? nil : AnimationPolicy.app(.interactiveSpring()))
+    // `StandardButtonStyle`'s `animationWrapper`s: hover on `.interactiveSpring()`, a press change on the press curve.
+    // Not held back by Dew's "Allow Animations": the strip's SwiftUI root never sets `\.animationPolicy`, so it's the
+    // default (enabled) there. Only a changed fill moves (a layout that changes nothing leaves a motion running).
+    let fill = c.fill.cgColor(in: appearance)
+    if let layer, layer.backgroundColor != fill {
+      // The first fill is just set (nothing showed before it).
+      TwinPermissionGuideContent.animate(layer, "backgroundColor", to: fill,
+                                         animation: quiet || layer.backgroundColor == nil ? nil : fillMotion)
+    }
+    fillMotion = .interactiveSpring()
     label.textColor = c.ink
     let s = label.intrinsicContentSize
     let capsWidth = caps.update(shownKeys, hovering: hovering, ink: c.ink, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
@@ -773,8 +784,9 @@ final class TwinGuideActionButton: NSView {
     var t = CATransform3DMakeTranslation(c.x, c.y, 0)
     t = CATransform3DScale(t, scale, scale, 1)
     t = CATransform3DTranslate(t, -c.x, -c.y, 0)
-    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: t),
-                            animation: quiet ? nil : AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
+    let press: Animation = on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)
+    TwinPermissionGuideContent.animate(layer, "transform", to: NSValue(caTransform3D: t), animation: quiet ? nil : press)
+    fillMotion = press
     needsLayout = true
   }
 
@@ -1214,7 +1226,10 @@ final class TwinDewRow: NSView, TwinGuidePiece {
   private func setDragging(_ on: Bool) {
     guard on != dragging, let layer else { return }
     dragging = on
-    TwinPermissionGuideContent.animate(layer, "opacity", to: on ? 0.45 : 1, animation: .easeOut(duration: 0.15))
+    // `.animation(.easeOut(duration: 0.15), value: dragging)`; when `lifted` changes with it (a drag from under the
+    // pointer), the inner `.animation(_, value: lifted)` takes the whole change, the fade too.
+    let fade: Animation = lifted != shownLifted ? .spring(response: 0.3, dampingFraction: 0.7) : .easeOut(duration: 0.15)
+    TwinPermissionGuideContent.animate(layer, "opacity", to: on ? 0.45 : 1, animation: fade)
     updateLift()
   }
 
