@@ -1857,11 +1857,12 @@ enum InAppWindowCapture {
     let start = Date()
     var frames: [UIClipFrame] = []
     while Date().timeIntervalSince(start) < seconds {
-      let image: CGImage? = await MainActor.run {
-        guard let window = NSApp.window(withWindowNumber: windowNumber) else { return nil }
-        return image(of: window, rect: rect)
+      let ms = Int(Date().timeIntervalSince(start) * 1000)
+      let frame: UIClipFrame? = await MainActor.run {
+        guard let window = NSApp.window(withWindowNumber: windowNumber), let picture = InAppWindowCapture.image(of: window, rect: rect) else { return nil }
+        return UIClipFrame(ms: ms, image: picture)
       }
-      if let image { frames.append(UIClipFrame(ms: Int(Date().timeIntervalSince(start) * 1000), image: image)) }
+      if let frame { frames.append(frame) }
       try? await Task.sleep(for: .milliseconds(8))
     }
     return frames
