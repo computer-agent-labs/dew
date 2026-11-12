@@ -79,11 +79,9 @@ extension ImportSystem {
   /// account's services starting drops the record.
   func resumeExtensionInstalls() {
     guard let record = PendingExtensionInstalls.load(from: defaults) else { return }
-    guard record.account == accountKey, !record.items.isEmpty, Date().timeIntervalSince(record.date) < 7 * 86_400,
-          let extensions = commands.extensions, resumedInstaller == nil else {
-      if record.account != accountKey || record.items.isEmpty { PendingExtensionInstalls.clear(in: defaults) }
-      return
-    }
+    let current = record.account == accountKey && !record.items.isEmpty && Date().timeIntervalSince(record.date) < 7 * 86_400
+    guard current else { return PendingExtensionInstalls.clear(in: defaults) }  // another account's, or a week old
+    guard let extensions = commands.extensions, resumedInstaller == nil else { return }
     for item in record.items where item.defaultPick { extensions.pendingDefaultIDs.insert(item.id) }
     resumedInstaller = startInstalls(record.items.map(\.ext), extensions: extensions, flow: nil)
   }
@@ -95,7 +93,9 @@ extension ImportSystem {
     let note = { [weak self, weak installer, weak extensions] in
       guard let self, let installer else { return }
       // Cut off by an account switch: never resumed (for this account or the next).
-      if installer.stopReason == "account closed" { return PendingExtensionInstalls.clear(in: self.defaults, account: self.accountKey) }
+      if let reason = installer.stopReason, reason.hasPrefix("account") {
+        return PendingExtensionInstalls.clear(in: self.defaults, account: self.accountKey)
+      }
       PendingExtensionInstalls.note(installer.unfinished, account: self.accountKey,
                                     defaultPicks: extensions?.pendingDefaultIDs ?? [], in: self.defaults)
     }
@@ -119,8 +119,7 @@ extension ImportSystem {
     }
     installer.openStorePage = { [weak self] id in self?.context.openWebStorePage(id, switchToTab: false) }
     installer.askApproval = { [weak self, weak flow, weak extensions] ext, lines in
-      guard let self, let extensions else { return false }
-      await self.waitUntilPromptCanShow(flow)
+      guard let self, let extensions, await self.waitUntilPromptCanShow(flow) else { return false }
       return await withCheckedContinuation { continuation in
         extensions.presentExtensionPrompt(ImportApprovalRequest(ext, lines: lines) { continuation.resume(returning: $0) })
       }
@@ -137,19 +136,43 @@ extension ImportSystem {
   }
 
   /// Dew's prompt waits for the import (its list, the setup) and any other modal to be gone.
-  private func waitUntilPromptCanShow(_ flow: ImportFlow?) async {
+  /// A resumed run (no flow) waits for the setup too: its installs go on behind it, its prompt and toast don't show over
+  /// it. False once the account's data closed: nothing of it shows any more.
+  private func waitUntilPromptCanShow(_ flow: ImportFlow?) async -> Bool {
     while true {
-      let importShowing = flow.map { $0.inline ? $0.isHostShowing() : isShowingFlow($0) } ?? false
-      if env.modals.modal == nil, !importShowing { return }
+      guard accountIsOpen else { return false }
+      let importShowing = flow.map { $0.inline ? $0.isHostShowing() : isShowingFlow($0) } ?? setupIsShowing()
+      if env.modals.modal == nil, !importShowing { return true }
       try? await Task.sleep(for: .milliseconds(300))
     }
   }
 
+  /// This account's data is still open (a switch or sign-out closes it: `AccountScopedEngine`).
+  var accountIsOpen: Bool {
+    guard let engine else { return false }
+    return (engine as? AccountScopedEngine)?.isOpen ?? true
+  }
+
   /// All of them tried: when the list isn't on screen to say it, a toast does (the setup's only when some didn't come).
   private func extensionsDidFinish(_ installer: ImportExtensionInstaller, flow: ImportFlow?) {
+    guard accountIsOpen else { return }
     if let flow, flow.stage == .extensions, isShowingFlow(flow) { return }
     let notAdded = installer.notAdded
     if flow?.inline == true && notAdded.isEmpty { return }
+    if flow == nil, setupIsShowing() {
+      // Resumed after a quit mid-setup: the toast waits for the setup to be done.
+      Task { @MainActor [weak self, weak installer] in
+        while let self, self.accountIsOpen, self.setupIsShowing() { try? await Task.sleep(for: .seconds(1)) }
+        guard let self, let installer, self.accountIsOpen else { return }
+        self.showExtensionsToast(installer)
+      }
+      return
+    }
+    showExtensionsToast(installer)
+  }
+
+  private func showExtensionsToast(_ installer: ImportExtensionInstaller) {
+    let notAdded = installer.notAdded
     let added = installer.addedCount
     context.dismissToast(id: "browserImport.extensions")
     context.showToast(ToastRequest(

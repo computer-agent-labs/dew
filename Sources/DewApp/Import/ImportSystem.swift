@@ -58,6 +58,8 @@ final class ImportSystem {
   /// The open account's data folder ("" where the Mac's data isn't divided): an import's unfinished extension installs
   /// resume only for it (`resumeExtensionInstalls`).
   @ObservationIgnored var accountKey = ""
+  /// The setup is on screen (`AppState.onboarding`): a resumed install run's prompt and toast wait for it to be done.
+  @ObservationIgnored var setupIsShowing: () -> Bool = { false }
   /// The installs a launch picked up (`resumeExtensionInstalls`), kept until they're done.
   @ObservationIgnored var resumedInstaller: ImportExtensionInstaller?
 

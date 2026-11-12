@@ -304,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The profile's own preferences (a `--user-data-dir` profile has its own suite, never the installed app's).
     importer.defaults = Self.profileDefaults(options)
     importer.accountKey = options.accountDirectory?.lastPathComponent ?? ""
+    importer.setupIsShowing = { [weak app] in app?.onboarding != nil }
     importer.onImportApplied = { [weak app] summary in
       guard let app else { return }
       // Imported tab groups without a name: Dew Agent names them in the background (Name pages and workspaces on).

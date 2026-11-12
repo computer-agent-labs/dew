@@ -78,8 +78,9 @@ public final class ImportExtensionInstaller {
   public private(set) var stopReason: String?
   /// The store couldn't be reached once: the rest go to their store pages without trying.
   public private(set) var storeUnreachable = false
-  /// The engine's answers that end the run: the account's profile closed under it, or Dew is quitting.
-  public static let stoppingResults: Set<String> = ["account closed", "quitting", "engine gone"]
+  /// The engine's answers that end the run: the account's profile closed under it (or its data, before the call reached
+  /// the engine), or Dew is quitting.
+  public static let stoppingResults: Set<String> = ["account closed", "account data closed", "quitting", "engine gone"]
 
   public var total: Int { items.count }
   public var addedCount: Int { items.filter { $0.state == .added }.count }
