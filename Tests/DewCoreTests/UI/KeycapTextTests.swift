@@ -23,9 +23,10 @@ final class KeycapTextTests: XCTestCase {
     XCTAssertEqual(KeycapView.textGlyphs(["tab", "k"]), [.text("tab\u{2009}"), .text("K")])
   }
 
-  func testShiftIsAWord() {
-    XCTAssertEqual(KeycapView.textGlyphs(["shift", "space"]), [.text("shift"), .text("\u{2009}space")], "one thin space between two words")
-    XCTAssertEqual(KeycapView.textGlyphs(["shift", "arrow.right"]), [.text("shift\u{2009}"), .text("→")])
+  func testShiftIsItsSymbol() {
+    XCTAssertEqual(KeycapView.textGlyphs(["shift", "space"]), [.text("⇧"), .text("\u{2009}space")])
+    XCTAssertEqual(KeycapView.textGlyphs(["shift", "arrow.right"]), [.text("⇧"), .text("→")])
+    XCTAssertEqual(KeycapView.textGlyphs(["shift", "command", "k"]), [.text("⇧"), .text("⌘"), .text("K")])
   }
 
   func testModifiersInMenuOrderKeyLast() {

@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// Tokens: modifiers ("command", "option", "control", "shift", "function"), named keys ("return", "esc", "space",
 /// "arrow.right", …) or a character. Single characters are upper-cased rounded text, a few words are drawn as text
-/// ("shift", "space", "esc", …), everything else is an SF Symbol ("command" → ⌘).
+/// ("space", "esc", …), everything else is an SF Symbol ("command" → ⌘, "shift" → ⇧).
 struct ContentKeyCapView: View {
   enum Style: Equatable {
     case primary, secondary, plain, text
@@ -23,7 +23,7 @@ struct ContentKeyCapView: View {
   var style: Style = .primary
   var filled = true
 
-  static let specialCharacters: Set<String> = [";", "[", "]", ",", "space", "tab", "esc", "shift"]
+  static let specialCharacters: Set<String> = [";", "[", "]", ",", "space", "tab", "esc"]
 
   static func symbol(for token: String) -> String {
     switch token {

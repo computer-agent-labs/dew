@@ -64,7 +64,7 @@ public struct KeycapView: View {
   private var kind: Kind { Self.kind(of: symbol) }
 
   private static func kind(of symbol: String) -> Kind {
-    if [";", "[", "]", ",", "space", "tab", "esc", "shift"].contains(symbol) { return .special }
+    if [";", "[", "]", ",", "space", "tab", "esc"].contains(symbol) { return .special }
     if symbol == "/" { return .slash }
     if symbol.count == 1 || symbol.allSatisfy(\.isNumber) { return .singleCharacter }
     return .symbol
@@ -75,14 +75,14 @@ public struct KeycapView: View {
 
   /// The character a macOS menu writes for a key whose cap draws an SF Symbol.
   static let menuCharacters: [String: String] = [
-    "command": "⌘", "option": "⌥", "control": "⌃", "globe": "fn",
+    "command": "⌘", "option": "⌥", "control": "⌃", "shift": "⇧", "globe": "fn",
     "arrow.left": "←", "arrow.right": "→", "arrow.up": "↑", "arrow.down": "↓", "delete.left": "⌫", "return": "↩",
     "plus": "+", "minus": "-", "questionmark": "?", "exclamationmark": "!", "dollarsign": "$", "at": "@",
     "chevron.right": ">", "chevron.left": "<",
   ]
 
   /// Keys written as a word, set off from their neighbours by a thin space.
-  static let menuWords: [String: String] = ["space": "space", "tab": "tab", "esc": "esc", "escape": "esc", "shift": "shift"]
+  static let menuWords: [String: String] = ["space": "space", "tab": "tab", "esc": "esc", "escape": "esc"]
 
   /// What VoiceOver says for a key ("option E", not "⌥ E").
   static let spokenNames: [String: String] = [
