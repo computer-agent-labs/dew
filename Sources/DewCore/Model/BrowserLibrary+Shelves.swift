@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shelves in the library (`ShelfItem`). Every change goes through these, so each is logged
-/// (`ModelChangeLog.touchLibrary`) and written with the next flush.
+/// (`ModelChangeLog.touchBookmark`) and written with the next flush.
 extension BrowserLibrary {
   private static let topLevel = ""
 
@@ -121,7 +121,7 @@ extension BrowserLibrary {
 
   private func put(_ item: ShelfItem) {
     storeShelfItem(item, id: item.id)
-    changeLog.touchLibrary()
+    changeLog.touchBookmark(item.id)
   }
 
   /// Sets (or, for nil, takes out) one item, and moves it in the index if there is one.
@@ -236,7 +236,7 @@ extension BrowserLibrary {
       for child in shelfChildren(of: id) { remove(child.id) }
       guard !item.isUnsorted else { return }
       storeShelfItem(nil, id: id)
-      changeLog.touchLibrary()
+      changeLog.touchBookmark(id)
       removed.append(item)
     }
     for id in ids { remove(id) }
@@ -375,6 +375,6 @@ extension BrowserLibrary {
       shelfIndexCache = nil
     }
     // A moved row is saved where it now is (it keeps its sort key and when it was added).
-    if moved.contains(where: { items[$0] != nil }) { changeLog.touchLibrary() }
+    for id in moved where items[id] != nil { changeLog.touchBookmark(id) }
   }
 }
