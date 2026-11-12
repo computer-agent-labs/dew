@@ -578,6 +578,8 @@ extension DewCommands {
             summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
+    Command(name: "setup", usage: "setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]",
+            summary: "Set up with Dew: what setup sees (every workspace and page it may change, with ids), a plan checked or applied as Dew Agent's would be, or the last setup undone.") { dew, args in try dew.setup(args) },
     Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
     Command(name: "batch", usage: "batch [<file> | -] [--keep-going] [--timeout s] [--max-chars n]",
             summary: "Runs many commands in one call, in order: one per line as typed after dew, or JSON lines {\"args\": […]}. Stops at the first that fails (--keep-going: runs the rest).") { _, _ in

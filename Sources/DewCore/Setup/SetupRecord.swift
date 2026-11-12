@@ -1,0 +1,118 @@
+import Foundation
+
+/// What one setup did (`BrowserActions.applySetup`), so one Undo takes back that and nothing else: by ids, saved on this
+/// Mac for a week (`SetupRecordStore`), so "Put it back" still works after a relaunch. Like Tidy's Undo, it is selective:
+/// a page goes back only while it's still where setup put it, a workspace's name only while it's still setup's, and so
+/// on; what the person changed since stays as they left it.
+public struct SetupRecord: Codable, Equatable, Sendable {
+  public struct PageBefore: Codable, Equatable, Sendable {
+    public var page: UUID
+    public var workspace: UUID
+    /// The top-level page above it then (nil: it was first).
+    public var above: UUID?
+    public var folder: UUID?
+    public var divider: UUID?
+    public var locked: Bool
+    public var lockedURL: URL?
+  }
+
+  public struct PageAfter: Codable, Equatable, Sendable {
+    public var page: UUID
+    public var workspace: UUID
+    public var folder: UUID?
+    public var divider: UUID?
+    public var locked: Bool
+  }
+
+  public struct WorkspaceName: Codable, Equatable, Sendable {
+    public var workspace: UUID
+    public var title: String?
+    public var icon: String?
+    public var newTitle: String?
+    public var newIcon: String?
+  }
+
+  public struct FolderChange: Codable, Equatable, Sendable {
+    public var folder: UUID
+    /// The workspace it was in (it moved when that's not `to`).
+    public var from: UUID
+    public var to: UUID
+    public var name: String
+    public var icon: String?
+    public var newName: String
+    public var newIcon: String?
+  }
+
+  public struct PageTitle: Codable, Equatable, Sendable {
+    public var page: UUID
+    public var title: String?
+    public var newTitle: String
+  }
+
+  public struct AppletSetChange: Codable, Equatable, Sendable {
+    /// `AppletScope.storageKey`.
+    public var scope: String?
+    /// Its applets before, in order.
+    public var before: [UUID]
+    /// Pages that became applets (where they were is in `pages`).
+    public var fromPages: [UUID]
+    /// Applets setup made for a site.
+    public var made: [UUID]
+    /// Applets that went back to a workspace as pages.
+    public var removed: [UUID]
+  }
+
+  public var id = UUID()
+  public var date: Date
+  /// The order before of the workspaces setup can see (ids): private ones and Dew's own aren't setup's.
+  public var order: [UUID] = []
+  /// Their order after: Undo puts `order` back only while it's still this (the person may have reordered since).
+  public var orderAfter: [UUID] = []
+  public var pages: [PageBefore] = []
+  public var after: [PageAfter] = []
+  public var names: [WorkspaceName] = []
+  public var made: [UUID] = []
+  public var archived: [UUID] = []
+  public var folders: [FolderChange] = []
+  public var madeFolders: [UUID] = []
+  public var madeDividers: [UUID] = []
+  public var titles: [PageTitle] = []
+  public var applets: [AppletSetChange] = []
+  public var rulesAdded: [UUID] = []
+  /// The rules setup saved, as saved: one the person changed since is theirs, and stays.
+  public var rulesMade: [LinkRule] = []
+  /// Rules a new one replaced (the same text), as they were.
+  public var rulesReplaced: [LinkRule] = []
+
+  // What the toast says.
+  public var movedPages = 0
+  public var workspacesTouched = 0
+
+  public init(date: Date = Date()) { self.date = date }
+}
+
+/// The last setup's record, on this Mac: a week, or until the next setup or an Undo.
+public struct SetupRecordStore: Sendable {
+  public static let keptFor: TimeInterval = 7 * 24 * 3600
+  public let url: URL
+
+  public init(userDataDirectory: URL) {
+    url = userDataDirectory.appendingPathComponent("setup-undo.json")
+  }
+
+  public func load(now: Date = Date()) -> SetupRecord? {
+    guard let data = try? Data(contentsOf: url), let record = try? JSONDecoder().decode(SetupRecord.self, from: data) else { return nil }
+    guard now.timeIntervalSince(record.date) < Self.keptFor else {
+      clear()
+      return nil
+    }
+    return record
+  }
+
+  public func save(_ record: SetupRecord) {
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? JSONEncoder().encode(record).write(to: url, options: .atomic)
+  }
+
+  public func clear() { try? FileManager.default.removeItem(at: url) }
+}

@@ -1,0 +1,139 @@
+import Foundation
+
+/// A setup plan, checked (`SetupPlanCheck`): what Dew shows in the preview and applies (`SetupApplier`), with real
+/// objects instead of ids. Everything in it is allowed: every page is placed once, on its own profile; no page closes.
+@MainActor
+public struct SetupChange {
+  public enum Target {
+    case existing(Workspace)
+    /// A workspace setup makes, with the id it will have (so rules can name it) and its pages' profile.
+    case new(id: UUID, profileID: UUID?)
+  }
+
+  public struct DividerTarget {
+    public let existing: PageDivider?
+    public let name: String
+    public let pages: [BrowserTab]
+  }
+
+  public struct FolderTarget {
+    /// The folder there is (it comes along; from another workspace it moves over), or nil for a new one.
+    public let existing: PageFolder?
+    public let name: String
+    public let icon: String?
+    /// Pages loose in it, then the dividers with theirs.
+    public let pages: [BrowserTab]
+    public let dividers: [DividerTarget]
+
+    public var allPages: [BrowserTab] { pages + dividers.flatMap(\.pages) }
+  }
+
+  public enum Entry {
+    case page(BrowserTab)
+    case folder(FolderTarget)
+
+    public var pages: [BrowserTab] {
+      switch self {
+      case .page(let page): [page]
+      case .folder(let folder): folder.allPages
+      }
+    }
+  }
+
+  public struct WorkspaceTarget {
+    /// The plan's id for it (`w…` or `n…`).
+    public let key: String
+    public let target: Target
+    public let title: String
+    public let icon: String?
+    public let why: String?
+    /// Top of Main, locked (those not locked yet are locked).
+    public let locked: [BrowserTab]
+    public let entries: [Entry]
+
+    public var isNew: Bool { if case .new = target { true } else { false } }
+    public var workspace: Workspace? { if case .existing(let ws) = target { ws } else { nil } }
+    public var id: UUID {
+      switch target {
+      case .existing(let ws): ws.id
+      case .new(let id, _): id
+      }
+    }
+    /// Every page it places, top to bottom.
+    public var pages: [BrowserTab] { locked + entries.flatMap(\.pages) }
+  }
+
+  public enum AppletItem {
+    /// An applet it already has.
+    case keep(BrowserTab)
+    /// A page that becomes an applet (it leaves its workspace).
+    case page(BrowserTab)
+    /// A site the person has, opened as a new applet.
+    case site(host: String, url: URL)
+  }
+
+  public struct AppletSetTarget {
+    public let scope: AppletScope
+    /// Its profile's name.
+    public let name: String
+    public let items: [AppletItem]
+    /// Applets it has that the plan leaves out: they go back to their workspace as pages (never closed).
+    public let removed: [BrowserTab]
+    public let why: String?
+  }
+
+  public struct RuleTarget {
+    public let rule: LinkRule
+    /// The plan's id for its workspace.
+    public let workspaceKey: String
+    /// The rule it replaces (the same text), if any.
+    public let replacing: LinkRule?
+  }
+
+  public internal(set) var workspaces: [WorkspaceTarget] = []
+  /// Every workspace setup can see, top to bottom, as they will be (`w…` / `n…`).
+  public internal(set) var order: [String] = []
+  public internal(set) var titles: [(page: BrowserTab, title: String)] = []
+  public internal(set) var applets: [AppletSetTarget] = []
+  public internal(set) var rules: [RuleTarget] = []
+  public internal(set) var archive: [Workspace] = []
+  /// What Dew changed in the plan rather than refuse it ("Clients had 2 pages: kept them loose"), for the planner.
+  public internal(set) var notes: [String] = []
+
+  // MARK: Counts (the preview's top line, the toast)
+
+  /// Workspaces made.
+  public var newWorkspaces: Int { workspaces.filter(\.isNew).count }
+
+  /// Pages that end up in another workspace than now (applets made from pages included).
+  public var movedPages: Int {
+    var moved = 0
+    for target in workspaces {
+      moved += target.pages.filter { page in
+        guard let ws = page.workspace else { return false }
+        return ws.id != target.id
+      }.count
+    }
+    return moved + applets.flatMap(\.items).filter { if case .page = $0 { true } else { false } }.count
+  }
+
+  /// Folders it makes, or moves to another workspace.
+  public var folders: Int {
+    workspaces.reduce(0) { sum, target in
+      sum + target.entries.filter { entry in
+        guard case .folder(let folder) = entry else { return false }
+        guard let existing = folder.existing else { return true }
+        return existing.workspace?.id != target.id
+      }.count
+    }
+  }
+
+  /// Applets it adds (pages and sites).
+  public var addedApplets: Int {
+    applets.flatMap(\.items).filter { if case .keep = $0 { false } else { true } }.count
+  }
+
+  public var isEmpty: Bool {
+    workspaces.isEmpty && titles.isEmpty && applets.isEmpty && rules.isEmpty && archive.isEmpty
+  }
+}

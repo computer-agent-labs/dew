@@ -473,6 +473,9 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var unnamedFolders: [UUID] = []
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]
+  /// Where each workspace it made came from, by the workspace's id ("Chrome window 1", "Arc: Design";
+  /// `ImportSourcesStore`, for setup).
+  public var sources: [UUID: String] = [:]
 
   public init(browser: ImportBrowser) { self.browser = browser }
 

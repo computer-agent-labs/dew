@@ -305,7 +305,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     importer.defaults = Self.profileDefaults(options)
     importer.accountKey = options.accountDirectory?.lastPathComponent ?? ""
     importer.setupIsShowing = { [weak app] in app?.onboarding != nil }
+    let importSources = ImportSourcesStore(userDataDirectory: options.dataDirectory)
     importer.onImportApplied = { [weak app] summary in
+      importSources.add(summary.sources)
       guard let app else { return }
       // Imported tab groups without a name: Dew Agent names them in the background (Name pages and workspaces on).
       AppExtras.core?.importedUnnamedFolders(summary.unnamedFolders, in: app)
