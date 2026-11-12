@@ -4,7 +4,7 @@ import DewCore
 /// Settings › Passwords (`PasswordsPreferencesView` with `AutofillManagerTabs`, in AppKit): the password manager picker,
 /// 24 pt over the tab strip (Passwords, Addresses, Cards) and the chosen list.
 ///
-/// Not built yet: the Addresses and Cards lists, the toolbar's and fields' tooltips (`TwinStub`).
+/// Not built yet: the Cards list, the toolbar's and fields' tooltips (`TwinStub`).
 @MainActor
 final class TwinPasswordsPage: NSView {
   private let app: AppState
@@ -22,7 +22,7 @@ final class TwinPasswordsPage: NSView {
     section = app.passwords?.autofill == nil ? .passwords : env.autofillSection
     super.init(frame: .zero)
     wantsLayer = true
-    TwinStub.notBuilt("Settings › Passwords' Addresses and Cards lists, and its tooltips")
+    TwinStub.notBuilt("Settings › Passwords' Cards list, and its tooltips")
     rebuildGroup()
     if system?.autofill != nil {
       for tab in AutofillSection.allCases {
@@ -73,6 +73,7 @@ final class TwinPasswordsPage: NSView {
     if let system {
       switch section {
       case .passwords: view = TwinPasswordManager(app: app, system: system)
+      case .addresses where system.autofill != nil: view = TwinAddressManager(app: app, system: system.autofill!)
       case .addresses, .cards:
         view = TwinSettingsPage(app: app, id: nil) { [section] in
           [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "Saved \(section.title.lowercased()) aren't in this build yet.")])]
