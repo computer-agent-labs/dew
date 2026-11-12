@@ -9,7 +9,8 @@ import DewCore
 /// What a row shows: the list hands it to a cell (`HostingCellView.set`) or a pinned copy (`RowHost.setFresh`).
 struct RowContent {
   enum Kind {
-    case page(BrowserTab, TabListSection, isSubTab: Bool)
+    case page(BrowserTab, TabListSection, isSubTab: Bool, card: SidebarRow.CardEdges?)
+    case folder(PageFolder, card: SidebarRow.CardEdges?)
     case sectionLabel(TabListSection, atTop: Bool)
     case createPage(TabListSection?)
     /// A folder, a divider, a drop area: not built yet.
@@ -22,12 +23,27 @@ struct RowContent {
   /// Applies itself to `current` when it's the right kind, else makes a view.
   @MainActor func view(reusing current: NSView?) -> NSView {
     switch kind {
-    case let .page(tab, section, isSubTab):
+    case let .page(tab, section, isSubTab, card):
+      if let card {
+        if let carded = current as? TwinCardedTabRow {
+          carded.row.show(tab, section: section, isSubTab: isSubTab)
+          carded.show(card)
+          return carded
+        }
+        return TwinCardedTabRow(app: app, row: TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab), edges: card)
+      }
       if let row = current as? TwinTabRow {
         row.show(tab, section: section, isSubTab: isSubTab)
         return row
       }
       return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab)
+    case let .folder(folder, card):
+      if card != nil { TwinStub.notBuilt("folder on another folder's card") }
+      if let row = current as? TwinFolderRow {
+        row.show(folder)
+        return row
+      }
+      return TwinFolderRow(app: app, folder: folder)
     case let .sectionLabel(section, atTop):
       if let label = current as? TwinSectionLabel {
         label.show(section, atTop: atTop)
@@ -42,7 +58,7 @@ struct RowContent {
       return TwinCreatePageRow(app: app, section: section)
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
-      return current.flatMap { $0 is TwinTabRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow ? nil : $0 } ?? NSView()
+      return current.flatMap { $0 is TwinTabRow || $0 is TwinCardedTabRow || $0 is TwinFolderRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -106,11 +122,11 @@ extension TabListController {
   func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
     switch row.kind {
     case .tab(let tab, let section):
-      return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab))
+      return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea: return RowContent(app: app, kind: .notBuilt("sidebar empty drop area"))
-    case .folder: return RowContent(app: app, kind: .notBuilt("sidebar folder row"))
+    case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider: return RowContent(app: app, kind: .notBuilt("sidebar divider row"))
     case .folderDropArea: return RowContent(app: app, kind: .notBuilt("sidebar folder drop area"))
     }

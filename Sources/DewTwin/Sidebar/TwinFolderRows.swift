@@ -1,0 +1,397 @@
+import AppKit
+import DewCore
+
+/// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
+/// a page's hover tint while hovered (embossed); the caret (▸ squashed to half width, turned down while open, primary
+/// 60 % bold at 85 %) in the pages' icon column, the folder's icon (open or closed outline in the accent, or its emoji or
+/// symbol) one column right, then its name, 13 pt semibold at 85 %, and closed, "· N pages". A click opens or closes it.
+///
+/// Not built yet: rename, ⋯ and ✓ on hover, the drag, the context menu, the icon picker, the peek, the drop-in glow and
+/// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
+@MainActor
+final class TwinFolderRow: NSView {
+  private let app: AppState
+  private(set) var folder: PageFolder
+  private let fill = CAShapeLayer()
+  private let emboss = TwinEmboss()
+  private let caret = CALayer()
+  private let icon = TwinFolderIcon()
+  private let title = NSTextField(labelWithString: "")
+  private let count = NSTextField(labelWithString: "")
+  private var observation: TwinObservation?
+  private var wasCollapsed: Bool?
+
+  init(app: AppState, folder: PageFolder) {
+    self.app = app
+    self.folder = folder
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    caret.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(fill)
+    layer?.addSublayer(emboss.light)
+    layer?.addSublayer(caret)
+    addSubview(icon)
+    for label in [title, count] {
+      label.lineBreakMode = .byTruncatingTail
+      label.maximumNumberOfLines = 1
+      addSubview(label)
+    }
+    observe()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(_ folder: PageFolder) {
+    guard folder !== self.folder else { return }
+    self.folder = folder
+    wasCollapsed = nil
+    observe()
+  }
+
+  private func observe() {
+    setAccessibilityIdentifier("folderRow.\(folder.id.uuidString)")
+    E2EViewFramesTwin.tag(self, "folderRow.\(folder.id.uuidString)")
+    observation?.cancel()
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.folder.isCollapsed
+      _ = self.folder.displayName
+      _ = self.folder.icon
+      _ = FolderLayout.pages(in: self.folder).count
+      _ = self.hovered
+      _ = self.app.palette.accent
+      _ = self.app.palette.frameHighlight
+      _ = self.app.palette.neutralSelection == nil
+      _ = self.app.preferences.colorScheme
+      _ = self.app.sidebar.renamingFolderItemID
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+    needsLayout = true
+  }
+
+  private var hovered: Bool { app.sidebar.hoveredFolderItemID == folder.id && !app.sidebar.isDragging }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let palette = app.palette
+    if app.sidebar.renamingFolderItemID == folder.id { TwinStub.notBuilt("folder rename field") }
+    let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
+    fill.frame = bounds
+    fill.path = TwinShapes.continuous(pill, radius: Metrics.tabRowCornerRadius)
+    // `SidebarTint.headerHover` (Main's colour is the accent in every scheme).
+    let base = palette.accent
+    let hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 / 3) : palette.frameHighlight
+    fill.fillColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
+    emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered)
+    if hovered { TwinStub.notBuilt("folder row ⋯ and ✓") }
+    // The caret: in the 25 pt column after 5 pt of padding, the inner box 5 pt in from the pill's top and bottom.
+    let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
+                        height: pill.height - 2 * Metrics.tabPadding)
+    if let glyph = TwinSymbols.image("arrowtriangle.right.fill", pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.6),
+                                     appearance: appearance, scale: scale) {
+      caret.contents = glyph.image
+      caret.contentsScale = glyph.scale
+      caret.bounds = CGRect(origin: .zero, size: glyph.size)
+      caret.position = CGPoint(x: column.midX, y: column.midY)
+      caret.opacity = 0.85
+      let collapsed = folder.isCollapsed
+      let animation = wasCollapsed == nil || wasCollapsed == collapsed ? nil : AnimationPolicy.app(.interactiveSpring())
+      wasCollapsed = collapsed
+      // Squashed to half its width, then turned (SwiftUI applies the scale inside the rotation).
+      let transform = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(collapsed ? 0 : .pi / 2, 0, 0, 1))
+      TwinLayerMotion.replace(caret, "transform", to: NSValue(caTransform3D: transform), animation: animation)
+    }
+    // The icon, one column right, at the favicons' size + 2.
+    let iconColumn = column.offsetBy(dx: Metrics.leftIconWidth + Metrics.tabPadding, dy: 0)
+    let side = Metrics.faviconSize + 2
+    icon.frame = CGRect(x: iconColumn.midX - side / 2, y: iconColumn.midY - side / 2, width: side, height: side)
+    icon.show(icon: folder.icon, fallback: PageFolder.defaultSymbol, tint: palette.accent, open: !folder.isCollapsed)
+    // The name and, closed, its count.
+    let textX = iconColumn.maxX + Metrics.tabPadding
+    let available = max(0, pill.maxX - Metrics.tabPadding - textX)
+    title.attributedStringValue = NSAttributedString(string: folder.displayName, attributes: [
+      .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
+    ])
+    title.alphaValue = 0.85
+    var countWidth: CGFloat = 0
+    if folder.isCollapsed {
+      count.isHidden = false
+      let pages = FolderLayout.pages(in: folder).count
+      let dot = NSColor.labelColor.opacity(ColorMath.isDark(appearance) ? 0.45 : 0.35)
+      let text = NSMutableAttributedString(string: "· ", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: dot])
+      text.append(NSAttributedString(string: "\(pages) page\(pages == 1 ? "" : "s")",
+                                     attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
+      count.attributedStringValue = text
+      countWidth = count.intrinsicContentSize.width
+    } else {
+      count.isHidden = true
+    }
+    let ts = title.intrinsicContentSize
+    let titleWidth = min(ts.width, max(0, available - (countWidth > 0 ? countWidth - 4 + 5 : 0) + 4))
+    title.frame = CGRect(x: textX - 2, y: pill.midY - ts.height / 2, width: titleWidth, height: ts.height)
+    if countWidth > 0 {
+      let cs = count.intrinsicContentSize
+      count.frame = CGRect(x: title.frame.maxX - 4 + 5, y: pill.midY - cs.height / 2, width: min(cs.width, max(0, pill.maxX - title.frame.maxX)),
+                           height: cs.height)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if event.clickCount >= 2 {
+      TwinStub.notBuilt("folder rename by double-click")
+      app.sidebar.renamingFolderItemID = folder.id
+    }
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    app.actions.toggleCollapse(folder)
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+}
+
+/// A folder's or divider's icon (`FolderItemIcon`): an emoji a point under the box, the default folder drawn open or
+/// closed (`FolderOutline`, stroked 1.3 pt, round) in the tint, else its SF Symbol two points under the box, medium.
+@MainActor
+final class TwinFolderIcon: NSView {
+  private let outline = CAShapeLayer()
+  private let glyph = CALayer()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    outline.fillColor = nil
+    outline.lineWidth = 1.3
+    outline.lineCap = .round
+    outline.lineJoin = .round
+    for l in [outline, glyph] as [CALayer] { l.actions = ["path": NSNull(), "contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]; layer?.addSublayer(l) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(icon: String?, fallback: String, tint: NSColor?, open: Bool) {
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let size = bounds.width
+    let ink = tint ?? .secondaryLabelColor
+    if let icon, IconTextKind.isSingleEmoji(icon) {
+      outline.isHidden = true
+      if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: size - 1, size: size, height: size),
+                                        cache: nil, offline: true, appearance: appearance, scale: scale) {
+        glyph.isHidden = false
+        glyph.contents = drawn.image
+        glyph.contentsScale = scale
+        glyph.frame = drawn.frame
+      }
+    } else if icon == nil && fallback == PageFolder.defaultSymbol {
+      glyph.isHidden = true
+      outline.isHidden = false
+      outline.frame = bounds
+      outline.path = Self.folderPath(open: open, in: bounds)
+      outline.strokeColor = ink.cgColor(in: appearance)
+    } else {
+      outline.isHidden = true
+      if let image = TwinSymbols.image(icon ?? fallback, pointSize: size - 2, weight: .medium, color: ink, appearance: appearance, scale: scale) {
+        glyph.isHidden = false
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyph.bounds = CGRect(origin: .zero, size: image.size)
+        glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      }
+    }
+  }
+
+  /// `FolderOutline`: in a 17.3 × 13.7 box scaled to fit, y down.
+  static func folderPath(open: Bool, in rect: CGRect) -> CGPath {
+    let box = CGSize(width: 17.3, height: 13.7)
+    let s = min(rect.width / box.width, rect.height / box.height)
+    let ox = rect.midX - box.width * s / 2, oy = rect.midY - box.height * s / 2
+    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+    let path = CGMutablePath()
+    if open {
+      path.move(to: p(0.7, 11.8))
+      path.addLine(to: p(0.7, 2.6))
+      path.addQuadCurve(to: p(2.2, 1.1), control: p(0.7, 1.1))
+      path.addLine(to: p(5.6, 1.1))
+      path.addLine(to: p(7.3, 2.9))
+      path.addLine(to: p(13.6, 2.9))
+      path.addQuadCurve(to: p(15.1, 4.4), control: p(15.1, 2.9))
+      path.addLine(to: p(15.1, 6.6))
+      path.move(to: p(1.3, 12.6))
+      path.addLine(to: p(3.6, 7.4))
+      path.addQuadCurve(to: p(4.6, 6.6), control: p(3.9, 6.6))
+      path.addLine(to: p(16.0, 6.6))
+      path.addQuadCurve(to: p(16.5, 7.4), control: p(16.8, 6.6))
+      path.addLine(to: p(14.4, 12.0))
+      path.addQuadCurve(to: p(13.5, 12.6), control: p(14.1, 12.6))
+      path.closeSubpath()
+    } else {
+      path.move(to: p(0.7, 2.6))
+      path.addQuadCurve(to: p(2.2, 1.1), control: p(0.7, 1.1))
+      path.addLine(to: p(5.6, 1.1))
+      path.addLine(to: p(7.3, 2.9))
+      path.addLine(to: p(14.6, 2.9))
+      path.addQuadCurve(to: p(16.1, 4.4), control: p(16.1, 2.9))
+      path.addLine(to: p(16.1, 11.1))
+      path.addQuadCurve(to: p(14.6, 12.6), control: p(16.1, 12.6))
+      path.addLine(to: p(2.2, 12.6))
+      path.addQuadCurve(to: p(0.7, 11.1), control: p(0.7, 12.6))
+      path.closeSubpath()
+      path.move(to: p(0.7, 4.7))
+      path.addLine(to: p(16.1, 4.7))
+    }
+    return path
+  }
+}
+
+/// The tinted card behind a folder's pages (`FolderCardSlice`): each row draws its part, from just before the indented
+/// pills to the row's right edge, rounded (the pills' corners + 4) at the card's top and bottom; the frame's highlight at
+/// 60 %, very slightly carved in: a soft dark line just inside its top and left (black 13 % light / 55 % dark, 3 pt,
+/// blurred 1.6, 0.6 right and 1.1 down) and a thin light inside its bottom edge (white to 60 % light / 9 % dark).
+///
+/// Not built yet: a divider's box mark (`TwinStub`).
+@MainActor
+final class TwinCardSlice: NSView {
+  private let shape = CAShapeLayer()
+  private let carve = CAShapeLayer()
+  private let carveMask = CAShapeLayer()
+  private let light = CAGradientLayer()
+  private let lightMask = CAShapeLayer()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layerUsesCoreImageFilters = true
+    for l in [shape, carve, carveMask, light, lightMask] as [CALayer] {
+      l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
+                   "colors": NSNull(), "hidden": NSNull()]
+    }
+    layer?.addSublayer(shape)
+    carve.fillColor = nil
+    carve.lineWidth = 3
+    carve.mask = carveMask
+    layer?.addSublayer(carve)
+    light.mask = lightMask
+    lightMask.fillColor = nil
+    lightMask.lineWidth = 0.75
+    lightMask.strokeColor = NSColor.black.cgColor
+    layer?.addSublayer(light)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func show(_ edges: SidebarRow.CardEdges, palette: Palette) {
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let r = FolderMetrics.cardCornerRadius
+    let rect = CGRect(x: FolderMetrics.indent - FolderMetrics.cardInset, y: 0,
+                      width: max(0, bounds.width - (FolderMetrics.indent - FolderMetrics.cardInset)), height: bounds.height)
+    let path = Self.path(rect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
+    shape.frame = bounds
+    shape.path = path
+    shape.fillColor = palette.frameHighlight.opacity(edges.tinted ? 0.6 : 0).cgColor(in: appearance)
+    carve.isHidden = !edges.tinted
+    light.isHidden = !(edges.tinted && edges.bottom)
+    if edges.inDivider && edges.tinted { TwinStub.notBuilt("divider box mark") }
+    guard edges.tinted else { return }
+    // The carve: the shape's outline, 3 pt, its open ends run 8 pt past the row, blurred, nudged, inside the shape only.
+    let open: CGFloat = -8
+    let outlineRect = CGRect(x: rect.minX, y: rect.minY + (edges.top ? 0 : open), width: rect.width,
+                             height: rect.height - (edges.top ? 0 : open) - (edges.bottom ? 0 : open))
+    carve.frame = bounds
+    carve.path = Self.path(outlineRect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
+    carve.strokeColor = NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor
+    carve.shadowPath = nil
+    carve.filters = [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 1.6]) as Any].compactMap { $0 }
+    carve.setAffineTransform(CGAffineTransform(translationX: 0.6, y: 1.1))
+    carveMask.frame = CGRect(x: -0.6, y: -1.1, width: bounds.width, height: bounds.height)
+    carveMask.path = path
+    // The bottom light: a 0.75 pt line inside the edge, from clear at the middle to white at the bottom.
+    light.frame = bounds
+    light.colors = [NSColor.white.withAlphaComponent(0).cgColor, NSColor.white.withAlphaComponent(dark ? 0.09 : 0.6).cgColor]
+    light.startPoint = CGPoint(x: 0.5, y: 0.5)
+    light.endPoint = CGPoint(x: 0.5, y: 1)
+    lightMask.frame = bounds
+    let inner = outlineRect.insetBy(dx: 0.375, dy: 0.375)
+    lightMask.path = Self.path(CGRect(x: inner.minX, y: rect.minY + (edges.top ? 0.375 : open), width: inner.width,
+                                      height: rect.maxY - 0.375 - (rect.minY + (edges.top ? 0.375 : open))),
+                               top: edges.top ? r - 0.375 : 0, bottom: r - 0.375)
+  }
+
+  /// A rect with continuous-looking corners only at the top or the bottom (`UnevenRoundedRectangle`).
+  static func path(_ rect: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {
+    let path = CGMutablePath()
+    let t = min(top, rect.width / 2, rect.height / 2), b = min(bottom, rect.width / 2, rect.height / 2)
+    path.move(to: CGPoint(x: rect.minX + t, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.maxX - t, y: rect.minY))
+    if t > 0 { path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY + t), radius: t) }
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - b))
+    if b > 0 { path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - b, y: rect.maxY), radius: b) }
+    path.addLine(to: CGPoint(x: rect.minX + b, y: rect.maxY))
+    if b > 0 { path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - b), radius: b) }
+    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + t))
+    if t > 0 { path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + t, y: rect.minY), radius: t) }
+    path.closeSubpath()
+    return path
+  }
+}
+
+/// A page on a folder's card (`TabRowCell`'s card padding): the card's part behind it, the row indented a sub-page's
+/// indent, 4 pt from the right, with the card's room above its first row and under its last.
+@MainActor
+final class TwinCardedTabRow: NSView {
+  let row: TwinTabRow
+  private let slice = TwinCardSlice()
+  private let app: AppState
+  private var edges: SidebarRow.CardEdges
+
+  init(app: AppState, row: TwinTabRow, edges: SidebarRow.CardEdges) {
+    self.app = app
+    self.row = row
+    self.edges = edges
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(slice)
+    addSubview(row)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(_ edges: SidebarRow.CardEdges) {
+    self.edges = edges
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    slice.frame = bounds
+    slice.show(edges, palette: app.palette)
+    row.frame = CGRect(x: FolderMetrics.indent, y: edges.paddingTop, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
+                       height: max(0, bounds.height - edges.paddingTop - edges.paddingBottom))
+  }
+}
