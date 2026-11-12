@@ -13,6 +13,8 @@ final class TwinObservation {
   private var cancelled = false
   private var pending = false
   private var motion: Animation?
+  /// The changing transaction's flags, while `changed` runs (`TwinMotion.flags` at the time of the change).
+  private(set) var flags: TwinMotion.Flags = []
 
   /// Starts observing: `read` runs now (registering what it reads), `changed` doesn't.
   init(read: @escaping @MainActor () -> Void, changed: @escaping @MainActor (Animation?) -> Void) {
@@ -31,6 +33,7 @@ final class TwinObservation {
         guard let self, !self.cancelled, !self.pending else { return }
         self.pending = true
         self.motion = TwinMotion.current
+        self.flags = TwinMotion.flags
         TwinUpdateCycle.shared.enqueue { [weak self] in self?.fire() }
       }
     }
@@ -43,6 +46,7 @@ final class TwinObservation {
     self.motion = nil
     track()
     changed(motion)
+    flags = []
   }
 }
 

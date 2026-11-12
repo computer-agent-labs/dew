@@ -12,6 +12,6 @@ extension MainWindowController {
 
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
   func withoutShellAnimation(_ body: () -> Void) {
-    TwinMotion.with(nil, body)
+    TwinMotion.withoutAnimations(body)
   }
 }

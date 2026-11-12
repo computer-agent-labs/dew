@@ -1,0 +1,110 @@
+import AppKit
+import DewCore
+
+/// The split screen's handle between the cards (ShellChrome.swift's `SplitHandleView`, in AppKit and Core Animation): a
+/// 4 × 40 pt pill on the frame's medium highlight, the accent while hovered or dragged (at 70 % while dragged), stretched
+/// to 115 % tall then (99 % otherwise), on the interactive spring; an 80 pt tall hit area the gutter's width. Dragging
+/// it sets the side page's width directly (no animation, rubber-banded past its limits); letting go under the minimum
+/// closes the panel on a 0.5-damped interactive spring. A double click shows or hides the panel (fastSnap). The frame-
+/// resize pointer over it (none in hidden-desktop tests, as today).
+@MainActor
+final class TwinSplitHandle: NSView {
+  private let app: AppState
+  private let pill = CAShapeLayer()
+  private var hovering = false
+  private var dragStart: (width: CGFloat, x: CGFloat)?
+  private var tracking: NSTrackingArea?
+  private var observation: TwinObservation?
+  private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    pill.bounds = CGRect(x: 0, y: 0, width: 4, height: 40)
+    pill.path = TwinShapes.continuous(pill.bounds, radius: 2)
+    pill.actions = ["position": NSNull(), "bounds": NSNull(), "fillColor": NSNull(), "transform": NSNull(), "opacity": NSNull()]
+    layer?.addSublayer(pill)
+    observation = TwinObservation(read: { [weak self] in
+      _ = self?.app.palette.accent
+      _ = self?.app.palette.background
+    }, changed: { [weak self] _ in self?.update(animated: false) })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Places the handle's hit area round `frame` (the pill's), as SplitHandleView's offset does.
+  func place(handle frame: CGRect, gutterWidth: CGFloat, motion: Animation?) {
+    let area = CGRect(x: frame.minX - (gutterWidth - 4) / 2, y: frame.minY - 20, width: gutterWidth, height: 80)
+    TwinLayerMotion.set(self, frame: area, animation: motion)
+    pill.position = CGPoint(x: gutterWidth / 2, y: 40)
+    update(animated: false)
+  }
+
+  private func update(animated: Bool) {
+    let active = hovering || dragStart != nil
+    let appearance = effectiveAppearance
+    let spring = animated ? AnimationPolicy.app(.interactiveSpring()) : nil
+    TwinLayerMotion.replace(pill, "fillColor", to: (active ? app.palette.accent : app.palette.background.highlighted(.medium)).cgColor(in: appearance),
+                            animation: spring)
+    TwinLayerMotion.replace(pill, "transform.scale.y", to: active ? 1.15 : 0.99, animation: spring)
+    // The drag's own change isn't animated (only the hover is, `animationWrapper(_:value: hovering)`).
+    TwinLayerMotion.set(pill, "opacity", to: dragStart != nil ? 0.7 : 1, animation: nil)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    update(animated: false)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; update(animated: true) }
+  override func mouseExited(with event: NSEvent) { hovering = false; update(animated: true) }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    guard !Self.hiddenDesktopTest else { return }
+    addCursorRect(bounds, cursor: .frameResize(position: .left, directions: .all))
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if event.clickCount == 2 {
+      withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
+      app.refreshDisplayedTabs()
+      return
+    }
+    dragStart = (app.rightPanel.showing ? app.rightPanel.width : 0, event.locationInWindow.x)
+    update(animated: false)
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard let start = dragStart else { return }
+    app.rightPanel.dividerDragging = true
+    // The panel follows the pointer: no animation, and none of the root's implicit ones (a spring on every drag event
+    // re-laid out the window and resized both pages on each of its frames, today's comment).
+    TwinMotion.withoutAnimations {
+      app.rightPanel.width = app.rightPanel.rubberBandedWidth(start.width - (event.locationInWindow.x - start.x))
+    }
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard dragStart != nil else { return }
+    dragStart = nil
+    update(animated: false)
+    app.rightPanel.dividerDragging = false
+    withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+      if app.rightPanel.width < Metrics.rightPanelMinWidth { app.rightPanel.showing = false }
+    }
+    app.refreshDisplayedTabs()
+  }
+}

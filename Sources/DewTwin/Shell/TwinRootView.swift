@@ -5,9 +5,9 @@ import DewCore
 /// cards, and the state plumbing RootView's modifiers did (the palette's inputs, the panes' pages, the window's title and
 /// appearance). Laid out from `ShellGeometry`, as RootView is.
 ///
-/// Built so far: the frame, the cards' shadow, the main page card with its band, the top bar's left
-/// segment and right-hand buttons. The rest of the shell is a later milestone;
-/// what isn't built yet says so (`TwinStub`).
+/// Built so far: the frame, the cards' shadow, the page cards with their bands, the split's side
+/// views (the cheat sheet) and handle, the top bar, the docked sidebar, and RootView's implicit animations of the shell.
+/// What isn't built yet says so (`TwinStub`).
 @MainActor
 final class TwinRootView: NSView {
   let app: AppState
@@ -20,6 +20,7 @@ final class TwinRootView: NSView {
   private let sideCard: TwinPageCard
   private let sidePanel: TwinPanelGlass
   private let sideViews: TwinSideViews
+  private let splitHandle: TwinSplitHandle
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
@@ -34,6 +35,7 @@ final class TwinRootView: NSView {
     sideCard = TwinPageCard(app: app, pane: .side)
     sidePanel = TwinPanelGlass(app: app)
     sideViews = TwinSideViews(app: app)
+    splitHandle = TwinSplitHandle(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -44,6 +46,7 @@ final class TwinRootView: NSView {
     addSubview(sidePanel)
     addSubview(sideViews)
     addSubview(topBar)
+    addSubview(splitHandle)
     addSubview(sidebar)
     observeState()
   }
@@ -93,7 +96,8 @@ final class TwinRootView: NSView {
       sidePanel.isHidden = true
       sideViews.isHidden = true
     }
-    if geo.sideCard != nil { TwinStub.notBuilt("split handle") }
+    // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
+    splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion)
     cardShadow.show(shadows, animation: motion)
     mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                    motion: motion)
@@ -123,21 +127,53 @@ final class TwinRootView: NSView {
       hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
   }
 
+  /// What RootView's `animationWrapper(_:value:)`s watch, for the shell's geometry.
+  struct ImplicitKeys: Equatable {
+    var sidebarVisible: Bool
+    var sidebarDocked: Bool
+    var rightPanelWidth: CGFloat
+
+    @MainActor init(_ input: ShellGeometry.Input, _ app: AppState) {
+      sidebarVisible = input.sidebarVisible
+      sidebarDocked = input.sidebarDocked
+      rightPanelWidth = app.rightPanel.showHover ? 0 : input.rightPanelWidth
+    }
+  }
+
+  /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
+  /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
+  /// disables animations; a focus-mode toggle keeps its slowSmooth over them all.
+  static func implicitMotion(_ motion: Animation?, flags: TwinMotion.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
+    if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
+    if flags.contains(.disablesAnimations) { return motion }
+    if old.sidebarVisible != new.sidebarVisible || old.sidebarDocked != new.sidebarDocked || old.rightPanelWidth != new.rightPanelWidth {
+      return AnimationPolicy.app(.fastSnap)
+    }
+    return motion
+  }
+
   // MARK: State (RootView's modifiers)
 
   private func observeState() {
     let app = self.app
-    // What the geometry reads: a change lays the shell out again, under the change's animation.
-    observations.append(TwinObservation(read: { [weak self] in
+    // What the geometry reads: a change lays the shell out again, under the change's animation, or RootView's implicit
+    // ones (`implicitMotion`).
+    var implicit = ImplicitKeys(self.input(size: bounds.size), app)
+    var geometryObservation: TwinObservation?
+    geometryObservation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = ShellGeometry(self.input(size: self.bounds.size))
       _ = app.layout.windowCornerRadius
       _ = PaneToolbarTint.sideShowsPage(app)
       _ = app.rightPanel.showHover
     }, changed: { [weak self] motion in
-      self?.nextMotion = motion
-      self?.needsLayout = true
-    }))
+      guard let self else { return }
+      let keys = ImplicitKeys(self.input(size: self.bounds.size), app)
+      self.nextMotion = Self.implicitMotion(motion, flags: geometryObservation?.flags ?? [], old: implicit, new: keys)
+      implicit = keys
+      self.needsLayout = true
+    })
+    observations.append(geometryObservation!)
     // PaletteInputs.
     observations.append(TwinObservation(read: {
       _ = app.displayedPageColors

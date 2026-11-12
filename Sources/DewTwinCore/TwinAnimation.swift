@@ -101,13 +101,29 @@ public extension AnimationPolicy {
 @MainActor
 public enum TwinMotion {
   public private(set) static var current: Animation?
+  /// The rest of the transaction: SwiftUI's `disablesAnimations` (implicit animations don't take over) and the
+  /// focus-mode toggle's mark (the shell keeps its curve).
+  public private(set) static var flags: Flags = []
+
+  public struct Flags: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let disablesAnimations = Flags(rawValue: 1)
+    public static let focusModeToggle = Flags(rawValue: 2)
+  }
 
   /// Runs `body` with `animation` as the current one (nil: no animation, also inside an animated body).
-  public static func with<Result>(_ animation: Animation?, _ body: () throws -> Result) rethrows -> Result {
-    let previous = current
+  public static func with<Result>(_ animation: Animation?, flags: Flags = [], _ body: () throws -> Result) rethrows -> Result {
+    let previous = (current, self.flags)
     current = animation
-    defer { current = previous }
+    self.flags = flags
+    defer { (current, self.flags) = previous }
     return try body()
+  }
+
+  /// `withTransaction` with `disablesAnimations`: no animation, and no implicit one takes over.
+  public static func withoutAnimations<Result>(_ body: () throws -> Result) rethrows -> Result {
+    try with(nil, flags: .disablesAnimations, body)
   }
 }
 

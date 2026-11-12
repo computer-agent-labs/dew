@@ -97,6 +97,26 @@ enum TwinLayerMotion {
     add(animation, to: layer, keyPath: keyPath, delta: old - value, zero: CGFloat(0))
   }
 
+  /// A property that can't add (a colour, a transform's scale): from where it shows now to `value`, replacing a motion
+  /// already running (it restarts from the shown value without its speed; SwiftUI's spring keeps the speed).
+  static func replace(_ layer: CALayer, _ keyPath: String, to value: Any, animation: Animation?) {
+    let shown = layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.setValue(value, forKeyPath: keyPath)
+    CATransaction.commit()
+    guard let animation, AnimationPolicy.app.enabled, let shown else {
+      layer.removeAnimation(forKey: "twin.\(keyPath)")
+      return
+    }
+    let motion = animation.caAnimation(keyPath: keyPath)
+    guard let basic = motion as? CABasicAnimation else { return }
+    basic.fromValue = shown
+    basic.toValue = value
+    layer.add(basic, forKey: "twin.\(keyPath)")
+    ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
+  }
+
   private static var serial = 0
 
   /// Stops every motion of `keyPath` on the layer (the value is already at its end).
