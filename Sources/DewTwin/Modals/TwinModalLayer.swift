@@ -125,14 +125,15 @@ final class TwinModalLayer: NSView {
     }
     let dimensions = ModalLayout.dimensions(for: modal)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
-    let width = content is TwinPromptCard ? TwinPromptCard.width : dimensions.width.map { min($0, bounds.width) } ?? 480
+    let width = content is TwinPromptCard ? TwinPromptCard.width : content is TwinAppletPicker ? TwinAppletPicker.width
+      : dimensions.width.map { min($0, bounds.width) } ?? 480
     let height: CGFloat
     if let search = content as? TwinLazySearch {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
       height = dimensions.height ?? search.fittingHeight
     } else if content is TwinPromptCard {
       height = content.fittingSize.height
-    } else if content is TwinModalSearchList || content is TwinRenameTabModal {
+    } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker {
       height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height

@@ -563,6 +563,8 @@ enum TwinListModals {
     switch modal {
     case .renameTab(let tabID):
       return TwinRenameTabModal(env: env, app: app, tabID: tabID)
+    case .appletPicker:
+      return TwinAppletPicker(env: env, app: app)
     case .clearTabs:
       // "Free pages": unload the web content of every loaded page in a set of workspaces, keeping the pages.
       let all = env.context.visibleWorkspaces.map(\.id)
