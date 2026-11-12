@@ -626,7 +626,13 @@ final class TwinTabActionButton: NSView {
   private var hovering = false
   private var tracking: NSTrackingArea?
 
+  /// The glyph's size (`.font(.system(size:, weight: .bold))` on the label; 13 pt by the style).
+  var pointSize: CGFloat = 13 { didSet { needsLayout = true } }
+  /// The symbol shown (a play button's play / pause).
+  var shownSymbol: String { didSet { if shownSymbol != oldValue { needsLayout = true } } }
+
   init(symbol: String, rotation: CGFloat = 0, managesTransform: Bool = true) {
+    shownSymbol = symbol
     self.symbol = symbol
     self.rotation = rotation
     self.managesTransform = managesTransform
@@ -649,7 +655,7 @@ final class TwinTabActionButton: NSView {
     super.layout()
     let appearance = effectiveAppearance
     layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
-    if let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
+    if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = image.image
       glyph.contentsScale = image.scale

@@ -13,7 +13,8 @@ import DewCore
 /// shadow too; a placement change while hidden doesn't animate.
 ///
 /// Built so far: the docked column and the floating panel, the workspace column's tiles, the applets, the workspace's
-/// title and actions row, the page list, the floating panel's header. Not yet: the cards under the list, the player card, the workspace row option, the swipe between workspaces
+/// title and actions row, the page list, the floating panel's header, the player card. Not yet: the crash note and update
+/// cards under the list, the workspace row option, the swipe between workspaces
 /// (`TwinStub`; their room is kept).
 @MainActor
 final class TwinSidebar: NSView {
@@ -25,6 +26,7 @@ final class TwinSidebar: NSView {
   private let actionsRow: TwinWorkspaceActions
   private let applets: TwinApplets
   private var observation: TwinObservation?
+  private var cardObservation: TwinObservation?
   private var workspaceID: UUID?
   /// The floating panel's glass and outline, and its shadow on the page.
   private let panelBackground: TwinFloatingPanel
@@ -38,6 +40,13 @@ final class TwinSidebar: NSView {
   private var wasShown = true
   /// Where the column is inside this view (below a floating panel's header).
   private var columnRect = CGRect.zero
+  /// The player card under the column, and one on its way out.
+  private var nowPlaying: TwinNowPlayingCard?
+  private var shownCardID: UUID?
+  /// The curve the next layout's moves run on (a card coming, going or growing), nil otherwise.
+  private var layoutMotion: Animation?
+  /// On screen (not hidden past the window's edge).
+  var isShownOnScreen: Bool { wasShown }
   private var hoverArea: NSTrackingArea?
   /// How far a hidden panel goes past the window's edge (`FloatingSidebarShadow.reach`).
   static let shadowReach: CGFloat = 48
@@ -76,6 +85,10 @@ final class TwinSidebar: NSView {
       _ = self?.app.actions.showsApplets(in: self?.app.currentWorkspace)
       if let ws = self?.app.currentWorkspace { _ = self?.app.library.applets(for: ws).count }
     }, changed: { [weak self] _ in self?.updateWorkspace() })
+    cardObservation = TwinObservation(read: { [weak self] in
+      _ = self?.app.nowPlaying.cardID
+      _ = self?.app.nowPlaying.tab?.id
+    }, changed: { [weak self] _ in self?.updateNowPlaying() })
     updateWorkspace()
     E2EViewFramesTwin.tag(self, "sidebar")
   }
@@ -128,6 +141,8 @@ final class TwinSidebar: NSView {
         if let window, frameContainsPointer(window) { DewToolTipCenter.shared.dismissAll() }
         app.sidebar.renamingTabID = nil
         app.sidebar.hoveringCleanUp = false
+        // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
+        nowPlaying?.setHovering(false)
       }
     }
     wasShown = shown
@@ -155,6 +170,61 @@ final class TwinSidebar: NSView {
     TwinLayerMotion.replace(panelHeader.layer!, "transform.translation.x", to: shows ? 0 : away, animation: animation)
     // Gone from the keyboard and the pointer once it's out.
     panelHeader.isHiddenWhenOut = !shows
+  }
+
+  /// `NowPlayingSlot`: the window's page of the moment's card slides up from the bottom edge, fading in, and pushes the
+  /// list up; another page's slides in as a new one; gone, it slides back down (fastSnap, with the column).
+  private func updateNowPlaying() {
+    let controller = app.nowPlaying!
+    let id = controller.card != nil && controller.tab != nil ? controller.cardID : nil
+    guard id != shownCardID else { return }
+    shownCardID = id
+    let motion = AnimationPolicy.app(.fastSnap)
+    if let old = nowPlaying {
+      nowPlaying = nil
+      old.onHeightChange = nil
+      let drop = old.frame.offsetBy(dx: 0, dy: old.frame.height + 8 + TwinSidebar.cardBottomInset)
+      TwinLayerMotion.set(old, frame: drop, animation: motion)
+      TwinLayerMotion.set(old.layer!, "opacity", to: 0, animation: motion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.6)) { [weak old] in
+        guard let old, old.layer?.opacity == 0 else { return }
+        old.removeFromSuperview()
+      }
+    }
+    if let id, let tab = controller.tab {
+      let card = TwinNowPlayingCard(app: app, tab: tab, cardID: id)
+      card.onHeightChange = { [weak self] motion in self?.relayout(motion) }
+      addSubview(card)
+      nowPlaying = card
+      // From below its place, faded out.
+      let place = cardFrame(card)
+      card.frame = place.offsetBy(dx: 0, dy: place.height + 8 + TwinSidebar.cardBottomInset)
+      card.layer?.opacity = 0
+      card.layoutSubtreeIfNeeded()
+      TwinLayerMotion.set(card.layer!, "opacity", to: 1, animation: motion)
+    }
+    relayout(motion)
+  }
+
+  /// Under the list, the slot's room above it: 8 pt, level with the last workspace tile (2 pt over the column's
+  /// 8 pt bottom margin) without the workspace row.
+  static let cardBottomInset: CGFloat = 10 - 8
+
+  private func cardFrame(_ card: TwinNowPlayingCard) -> CGRect {
+    let c = columnRect.width > 0 ? columnRect : bounds
+    let left: CGFloat = c.minX + 8 + (app.workspaceRow.isOn ? 0 : Metrics.workspaceTilePitch + 8)
+    let width = max(0, c.maxX - left - 8)
+    let inset = app.workspaceRow.isOn ? 0 : Self.cardBottomInset
+    let h = card.height
+    return CGRect(x: left, y: c.maxY - 8 - inset - h, width: width, height: h)
+  }
+
+  /// The column again, now, on `motion` (the card and the list above it together).
+  private func relayout(_ motion: Animation?) {
+    layoutMotion = motion
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    layoutMotion = nil
   }
 
   private func frameContainsPointer(_ window: NSWindow) -> Bool {
@@ -213,7 +283,18 @@ final class TwinSidebar: NSView {
     actionsRow.frame = CGRect(x: left, y: y, width: columnWidth, height: 22)
     y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let bleed = TabListContainerView.bleed
-    list.frame = CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, c.maxY - y - 8))
+    // The player card under the list, 8 pt below it.
+    var bottom = c.maxY - 8
+    if let card = nowPlaying {
+      let place = cardFrame(card)
+      card.layoutMotion = layoutMotion
+      TwinLayerMotion.set(card, frame: place, animation: layoutMotion)
+      card.layoutSubtreeIfNeeded()
+      card.layoutMotion = nil
+      bottom = place.minY - 8
+    }
+    TwinLayerMotion.set(list, frame: CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, bottom - y)),
+                        animation: layoutMotion)
     reportFrame()
   }
 
