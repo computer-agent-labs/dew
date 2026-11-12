@@ -122,6 +122,16 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   }
 
 
+  /// The subtitle `dew ui state` gives agents: without the "– " command rows start theirs with on screen, and never
+  /// what Hindsight kept of a page. Agents (`dew mcp` too) can read the state, and the text of pages the person read is
+  /// theirs: History's "In page text" rows and "From pages you read" give their site instead.
+  @MainActor public var stateSubtitle: String? {
+    if style == .passage || id.hasPrefix(LazySearchModel.keptRowIDPrefix) {
+      return url.map { LazySearchOptionsBuilder.historySite($0) }
+    }
+    return subtitle.map { $0.hasPrefix("– ") ? String($0.dropFirst(2)) : $0 }
+  }
+
   /// Modifiers a row accepts.
   public func allowedModifiers(hasTargetTab: Bool) -> LazySearchModifiers {
     switch action {

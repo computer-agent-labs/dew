@@ -94,8 +94,7 @@ extension DewCommands {
     let selected = options.isEmpty ? nil : min(max(model.highlightedIndex, 0), options.count - 1)
     let rows = options.prefix(DewUIState.maxRows).enumerated().map { i, option in
       DewUIState.Row(index: i + 1, section: model.sectionTitle(ofOptionAt: i), title: option.title,
-                     // Command rows start theirs with "– " on screen.
-                     subtitle: option.subtitle.map { $0.hasPrefix("– ") ? String($0.dropFirst(2)) : $0 },
+                     subtitle: option.stateSubtitle,
                      url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
                      disabled: option.disabled, selected: i == selected)
     }
