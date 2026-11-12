@@ -17,6 +17,7 @@ final class TwinSidebar: NSView {
   private let list: TabListContainerView
   private let workspaceTitle: TwinWorkspaceTitle
   private let workspaceColumn: TwinWorkspaceColumn
+  private let actionsRow: TwinWorkspaceActions
   private var observation: TwinObservation?
   private var workspaceID: UUID?
 
@@ -28,6 +29,7 @@ final class TwinSidebar: NSView {
     list = TabListContainerView(scroll: scroll, sideScroll: sideScroll)
     workspaceTitle = TwinWorkspaceTitle(app: app)
     workspaceColumn = TwinWorkspaceColumn(app: app)
+    actionsRow = TwinWorkspaceActions(app: app)
     controller.table = table
     controller.sideTable = sideTable
     controller.container = list
@@ -37,6 +39,7 @@ final class TwinSidebar: NSView {
     wantsLayer = true
     addSubview(workspaceColumn)
     addSubview(workspaceTitle)
+    addSubview(actionsRow)
     addSubview(list)
     app.dragController.tabList = controller
     observation = TwinObservation(read: { [weak self] in
@@ -91,7 +94,7 @@ final class TwinSidebar: NSView {
     }
     workspaceTitle.frame = CGRect(x: left, y: y, width: columnWidth, height: Metrics.tabPillHeight)
     y += Metrics.tabPillHeight + 2
-    TwinStub.notBuilt("workspace actions row")
+    actionsRow.frame = CGRect(x: left, y: y, width: columnWidth, height: 22)
     y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let bleed = TabListContainerView.bleed
     list.frame = CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, bounds.height - y - 8))
