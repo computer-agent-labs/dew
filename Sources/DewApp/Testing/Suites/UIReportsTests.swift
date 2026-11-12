@@ -213,6 +213,68 @@ extension UISuites {
       try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
     }
 
+    s.test("reports: Send waits for Dew's log: while it's read Send says so and the report goes once it's in; past the wait it goes with a line saying the log wasn't ready",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "wait@example.com", name: "Wait")
+      let real = env.diagnostics
+      // The log as slow as macOS's first read can be, the rest as it is.
+      let slow = SlowLogDiagnostics(base: try ctx.unwrap(real, "the app's diagnostics"), delay: 8)
+      let wait = ReportBundle.logWait
+      let scheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        env.diagnostics = real
+        ReportBundle.logWait = wait
+        backend.reports.drafts = [:]
+        env.modals.dismiss()
+        app.colorScheme = scheme
+      }
+      env.diagnostics = slow
+      app.colorScheme = .light
+      Logger(subsystem: "com.dewbrowser.macos", category: "e2e").notice("e2e reports: a line for the log Send waited for")
+      func sent() async -> [JSONValue] { (try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array ?? [] }
+
+      backend.reports.drafts[.problem] = "The page went blank."
+      env.run(.openFeedbackForm)
+      try await ctx.waitUntil("the sheet, its log still being read", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
+      ctx.expect(E2EViewFrames.frame("report.includeLog", in: w) == nil, "the log's row isn't in yet")
+      let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
+      await E2EInput.click(at: NSPoint(x: send.midX, y: send.midY), in: w)
+      try await ctx.waitUntil("Send says it's reading the log", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "reports-send-waits-for-log-light")
+      app.colorScheme = .dark
+      await ctx.sleep(0.8)
+      ctx.capture(w, "reports-send-waits-for-log-dark")
+      app.colorScheme = .light
+      ctx.expect(E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil, "still waiting after the screenshots")
+      ctx.expectEqual(await sent().count, 0, "nothing goes while the log is read")
+      try await ctx.waitUntil("the report went once the log was in", timeout: 25) { await sent().count == 1 }
+      let first = try ctx.unwrap(await sent().first, "the report")
+      let log = first["attachments"].array?.first { $0["kind"].string == "log" }?["text"].string ?? ""
+      ctx.expect(log.contains("e2e reports: a line for the log Send waited for"), "it carries the log", String(log.suffix(300)))
+      try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
+
+      // A log that isn't in when the wait runs out: the report goes without it, and says so.
+      ReportBundle.logWait = .seconds(2)
+      slow.delay = 30
+      backend.reports.drafts[.problem] = "Still blank."
+      env.run(.openFeedbackForm)
+      try await ctx.waitUntil("the sheet again", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
+      let again = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
+      await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
+      try await ctx.waitUntil("Send waits", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
+      try await ctx.waitUntil("the report went after the wait", timeout: 8) { await sent().count == 2 }
+      let second = try ctx.unwrap(await sent().first { $0["text"].string == "Still blank." }, "the second report")
+      let note = second["attachments"].array?.first { $0["kind"].string == "log" }?["text"].string
+      ctx.expectEqual(note, ReportBundle.logNotReady(after: .seconds(2)), "its log file says the log wasn't ready")
+      try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
+    }
+
     s.test("reports: in a short window the send sheet stays inside it, the text field and Send in place, and Sent with it scrolls to its last row with a soft edge; a short list doesn't scroll",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -357,4 +419,26 @@ extension UISuites {
       ctx.capture(w, "reports-idea-sheet-short-light")
     }
   }
+}
+
+/// The app's diagnostics with the log read made slow (E2E: Send's wait for it).
+@MainActor
+private final class SlowLogDiagnostics: ReportDiagnosticsSource {
+  let base: any ReportDiagnosticsSource
+  var delay: TimeInterval
+
+  init(base: any ReportDiagnosticsSource, delay: TimeInterval) {
+    self.base = base
+    self.delay = delay
+  }
+
+  func healthSamples(since: Date) -> [HealthSample] { base.healthSamples(since: since) }
+  func journalEvents(since: Date) -> [JournalEvent] { base.journalEvents(since: since) }
+  func logText(since: Date, limit: Int) async -> String {
+    try? await Task.sleep(for: .seconds(delay))
+    return await base.logText(since: since, limit: limit)
+  }
+  func helperCrashDumps(since: Date) -> [URL] { base.helperCrashDumps(since: since) }
+  func metricKitPayloads(since: Date) -> [URL] { base.metricKitPayloads(since: since) }
+  func captureSlow() async -> [DewReportAttachment] { await base.captureSlow() }
 }

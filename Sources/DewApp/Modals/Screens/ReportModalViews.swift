@@ -21,6 +21,8 @@ struct ReportSheetView: View {
   @State private var includeCrash = false
   @State private var bundle = ReportBundle()
   @State private var sending = false
+  /// Send was pressed while Dew's log was still being read: it goes once the log is in (`ReportBundle.waitForLog`).
+  @State private var waitingForLog = false
   @State private var error: String?
   @FocusState private var editorFocused: Bool
   private let details = ReportDetails.current()
@@ -219,11 +221,12 @@ struct ReportSheetView: View {
     }
     HStack(spacing: 8) {
       if signedIn {
-        ModalActionButtonView(button: ModalButton(title: sending ? "Sending…" : "Send", keyboardShortcuts: ["command", "return"],
+        ModalActionButtonView(button: ModalButton(title: waitingForLog ? "Reading Dew's log…" : sending ? "Sending…" : "Send", keyboardShortcuts: ["command", "return"],
                                                   style: .mainAction) { send() }, skinny: false)
           .disabled(!canSend)
           .accessibilityIdentifier("report.send")
           .e2eFrame("report.send")
+          .e2eFrame(waitingForLog ? "report.sendWaitsForLog" : "report.sendReady")
       } else {
         ModalActionButtonView(button: ModalButton(title: "Sign in to send", style: .mainAction, shortcutEnabled: false) {
           env?.modals.present(.signIn)
@@ -293,17 +296,27 @@ struct ReportSheetView: View {
   /// Where Dew's crash reports are looked for (E2E points it at a made-up folder).
   static var crashDirectories: [URL] = CrashReports.directories
 
+  /// Send always carries the log when it's ticked: still being read, the button says "Reading Dew's log…" and the
+  /// report goes once it's in, or after `ReportBundle.logWait` with a line saying it wasn't ready.
   private func send() {
     guard canSend, let backend else { return }
-    let submission = DewReportSubmission(
-      kind: request.kind, text: trimmed, app: details.app, mac: details.mac,
-      attachments: isProblem ? bundle.attachments(crash: crash, includeCrash: includeCrash) : [])
     sending = true
     error = nil
     let env = self.env
     let fromNote = request.fromCrashNote
     let modalID = env?.modals.modalID
+    let bundle = self.bundle
     Task {
+      if isProblem, bundle.includeLog, bundle.log == nil {
+        waitingForLog = true
+        _ = await bundle.waitForLog()
+        waitingForLog = false
+        // Closed (or another modal opened) while waiting: nothing goes.
+        guard env?.modals.modalID == modalID else { sending = false; return }
+      }
+      let submission = DewReportSubmission(
+        kind: request.kind, text: trimmed, app: details.app, mac: details.mac,
+        attachments: isProblem ? bundle.attachments(crash: crash, includeCrash: includeCrash) : [])
       do {
         let report = try await backend.reports.send(submission)
         if fromNote { (env?.context as? AppState)?.crashNoteReported() }

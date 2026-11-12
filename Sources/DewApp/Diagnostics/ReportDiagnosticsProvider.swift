@@ -33,12 +33,31 @@ final class ReportDiagnosticsProvider: ReportDiagnosticsSource {
     return await Task.detached(priority: .userInitiated) { Self.readLog(since: from, limit: limit) }.value
   }
 
+  /// Read from the Mac's whole log store (`OSLogStore.local()`), narrowed to this process and Dew's subsystem by the
+  /// predicate: macOS then skips the files outside the time asked for. The current-process scope
+  /// (`.currentProcessIdentifier`) reads every file in the store whatever the time or predicate: measured 2026-11-12 on
+  /// a test Mac (1.1 GB of logs), 12–17 s the first time and 1.2 s after, against 3.7–4.1 s and 0.7–0.8 s. The whole
+  /// store needs an administrator account; on another account it's the current-process scope.
   nonisolated static func readLog(since: Date, limit: Int) -> String {
     let started = ContinuousClock.now
-    defer { FlightRecorder.time("log-read", main: .zero, total: ContinuousClock.now - started) }
-    guard let store = try? OSLogStore(scope: .currentProcessIdentifier),
-          let entries = try? store.getEntries(at: store.position(date: since),
-                                              matching: NSPredicate(format: "subsystem == %@", "com.dewbrowser.macos")) else { return "" }
+    var how = "local"
+    defer { FlightRecorder.time("log-read", main: .zero, total: ContinuousClock.now - started, detail: how) }
+    let subsystem = "com.dewbrowser.macos"
+    let entries: AnySequence<OSLogEntry>
+    if let store = try? OSLogStore.local(),
+       let found = try? store.getEntries(at: store.position(date: since),
+                                         matching: NSPredicate(format: "processIdentifier == %d AND subsystem == %@",
+                                                               getpid(), subsystem)) {
+      entries = found
+    } else if let store = try? OSLogStore(scope: .currentProcessIdentifier),
+              let found = try? store.getEntries(at: store.position(date: since),
+                                                matching: NSPredicate(format: "subsystem == %@", subsystem)) {
+      how = "process"
+      entries = found
+    } else {
+      how = "none"
+      return ""
+    }
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"

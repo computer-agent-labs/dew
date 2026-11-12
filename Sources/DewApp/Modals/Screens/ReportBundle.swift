@@ -49,10 +49,21 @@ final class ReportBundle {
   var dumpBytes: Int { dumps.reduce(0) { $0 + $1.bytes } }
   var payloadBytes: Int { payloads.reduce(0) { $0 + $1.bytes } }
 
+  /// The log being read, from when the sheet opens: Send waits for it (`waitForLog`).
+  private var logReading: Task<Void, Never>?
+
   func load(_ source: (any ReportDiagnosticsSource)?, slow wantsSlow: Bool, now: Date = Date()) async {
     guard let source else { log = ""; return }
     let started = ContinuousClock.now
     let since = now.addingTimeInterval(-Self.window)
+    // The log first, the slowest part (macOS's log store), and shown as soon as it's in.
+    let reading = Task { @MainActor in
+      let text = await source.logText(since: since, limit: Self.logLimit)
+      log = text
+      logFile = text.isEmpty ? nil : DewReportAttachment(kind: .log, name: "dew-log.txt", text: text)
+      FlightRecorder.time("log-ready", main: .zero, total: ContinuousClock.now - started, detail: "\(text.utf8.count) bytes")
+    }
+    logReading = reading
     takeFlight(source, since: since)
     FlightRecorder.time("sheet-rows", main: ContinuousClock.now - started, detail: "\(samples.count) samples, \(events.count) events")
     dumps = Self.sized(source.helperCrashDumps(since: now.addingTimeInterval(-Self.dumpWindow)).prefix(Self.dumpsAtMost))
@@ -65,8 +76,6 @@ final class ReportBundle {
                                    text: ReportRedaction.text(String(decoding: data, as: UTF8.self)), contentType: "application/json")
       }
     }.value
-    // Reading the log can take seconds: alongside the slow capture, not after it.
-    let logText = Task { @MainActor in await source.logText(since: since, limit: Self.logLimit) }
     if wantsSlow {
       capturingSlow = true
       slow = await source.captureSlow()
@@ -75,10 +84,36 @@ final class ReportBundle {
       // The quicker samples taken meanwhile, and the "slow" event.
       takeFlight(source, since: since)
     }
-    let text = await logText.value
-    FlightRecorder.time("sheet-ready", main: .zero, total: ContinuousClock.now - started, detail: "log \(text.utf8.count) bytes")
-    log = text
-    logFile = text.isEmpty ? nil : DewReportAttachment(kind: .log, name: "dew-log.txt", text: text)
+    await reading.value
+    FlightRecorder.time("sheet-ready", main: .zero, total: ContinuousClock.now - started, detail: "log \(log?.utf8.count ?? 0) bytes")
+  }
+
+  /// How long Send waits for a log still being read, from the press. The read starts when the sheet opens; the
+  /// slowest first read measured was 17 s (an hour back, on a Mac where only Dew's own process scope can be read).
+  /// A var for E2E.
+  static var logWait: Duration = .seconds(20)
+
+  /// Send's wait: true once the log is in (at once if it is, or isn't wanted), false if `timeout` runs out first. Then
+  /// the log row's file says so (`logNotReady`), so the report still goes.
+  func waitForLog(timeout: Duration? = nil) async -> Bool {
+    let timeout = timeout ?? Self.logWait
+    guard includeLog, log == nil, let reading = logReading else { return true }
+    let arrived = await withTaskGroup(of: Bool.self) { group in
+      group.addTask { await reading.value; return true }
+      group.addTask { try? await Task.sleep(for: timeout); return false }
+      let first = await group.next() ?? false
+      group.cancelAll()
+      return first
+    }
+    if !arrived || log == nil {
+      logFile = DewReportAttachment(kind: .log, name: "dew-log.txt", text: Self.logNotReady(after: timeout))
+      return false
+    }
+    return true
+  }
+
+  static func logNotReady(after timeout: Duration) -> String {
+    "Dew's log wasn't ready: macOS was still reading it \(timeout.components.seconds) s after Send."
   }
 
   private func takeFlight(_ source: any ReportDiagnosticsSource, since: Date) {
