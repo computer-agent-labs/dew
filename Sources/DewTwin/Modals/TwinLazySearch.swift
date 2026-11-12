@@ -6,7 +6,7 @@ import DewCore
 /// sectioned list as tall as its rows up to 430 pt, on the panel glass (r14, rim 1 pt in), clipped 1 pt in, with its
 /// faint outline. The same model (`LazySearchModel`) drives it: typing, ↑ ↓ ⇥ ⏎ ⎋, hover and click.
 ///
-/// Not built yet: the incognito banner, the filter chips, passage rows, the mini-window's ×, the history slides (`TwinStub`).
+/// Not built yet: the incognito banner, the filter chips, the mini-window's ×, the history slides (`TwinStub`).
 @MainActor
 final class TwinLazySearch: NSView {
   static let maxContentHeight: CGFloat = 430
@@ -34,6 +34,7 @@ final class TwinLazySearch: NSView {
   private let list = ListView()
   private var rows: [String: Row] = [:]
   private var historyRows: [String: HistoryRow] = [:]
+  private var passageRows: [String: PassageRow] = [:]
   private var lastHistoryEdits = 0
   private var lastLeavesFinished = 0
   private var headers: [String: NSTextField] = [:]
@@ -289,7 +290,22 @@ final class TwinLazySearch: NSView {
       }
       for (rowIndex, option) in section.options.enumerated() {
         let index = offset + rowIndex
-        if option.style == .passage { TwinStub.notBuilt("Lazy Search passage rows") }
+        if option.style == .passage {
+          let row = passageRows[option.id] ?? {
+            let row = PassageRow(owner: self)
+            list.addSubview(row)
+            passageRows[option.id] = row
+            return row
+          }()
+          seenRows.insert(option.id)
+          let isHighlighted = index == highlighted
+          row.frame = CGRect(x: 0, y: y, width: width, height: 56)
+          row.show(option, index: index, highlighted: isHighlighted, highlightColor: isHighlighted ? highlightColor(for: option) : .clear,
+                   actionText: isHighlighted ? actionText : "", model: model, palette: palette, cache: system.imageCache, appearance: appearance,
+                   scale: scale)
+          y += 56
+          continue
+        }
         if option.style == .history {
           let row = historyRows[option.id] ?? {
             let row = HistoryRow(owner: self)
@@ -328,6 +344,7 @@ final class TwinLazySearch: NSView {
     y += sections.isEmpty ? 0 : 8
     for (id, row) in rows where !seenRows.contains(id) { row.removeFromSuperview(); rows[id] = nil }
     for (id, row) in historyRows where !seenRows.contains(id) { row.removeFromSuperview(); historyRows[id] = nil }
+    for (id, row) in passageRows where !seenRows.contains(id) { row.removeFromSuperview(); passageRows[id] = nil }
     for (id, header) in headers where !seenHeaders.contains(id) { header.removeFromSuperview(); headers[id] = nil }
     contentHeight = y
     listHeight = min(y, Self.maxContentHeight)
@@ -627,6 +644,168 @@ final class TwinLazySearch: NSView {
       }
     }
 
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    override func mouseMoved(with event: NSEvent) { owner?.hovered(index) }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      owner?.clicked(index, option: option)
+    }
+  }
+
+  /// "From pages you read" (`LazySearchPassageRow`): 56 pt, two lines. The title (13 pt) and "– site" (secondary), then
+  /// the passage around the words (12 pt, secondary) with each typed word marked where it starts a word (primary on
+  /// yellow at 28 %), and when it was read at the end (12 pt, secondary; the action and its chevron while highlighted).
+  final class PassageRow: NSView {
+    private weak var owner: TwinLazySearch?
+    private var option: LazySearchOption?
+    private var index = 0
+    private let surface = TwinSurfaceLayer()
+    private let icon = CALayer()
+    private let title = NSTextField(labelWithString: "")
+    private let site = NSTextField(labelWithString: "")
+    private let passage = NSTextField(labelWithString: "")
+    private let right = NSTextField(labelWithString: "")
+    private let action = NSTextField(labelWithString: "")
+    private let chevron = CALayer()
+    private var tracking: NSTrackingArea?
+    private var surfaceKey = ""
+
+    init(owner: TwinLazySearch) {
+      self.owner = owner
+      super.init(frame: .zero)
+      wantsLayer = true
+      surface.masksToBounds = true
+      surface.cornerRadius = 6
+      surface.cornerCurve = .continuous
+      layer?.addSublayer(surface)
+      for l in [icon, chevron] {
+        l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(l)
+      }
+      for label in [title, site, passage, right, action] {
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        addSubview(label)
+      }
+      title.font = .systemFont(ofSize: 13)
+      site.font = .systemFont(ofSize: 13)
+      site.textColor = .secondaryLabelColor
+      right.font = .systemFont(ofSize: 12)
+      right.textColor = .secondaryLabelColor
+      action.font = .systemFont(ofSize: 13, weight: .medium)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// The passage with each typed word marked where it starts a word (case and accents ignored, as Hindsight matches).
+    private static func marked(_ text: String, query: String) -> NSAttributedString {
+      let out = NSMutableAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor])
+      let words = HindsightWords.query(query).allWords.filter { $0.count >= 2 }
+      for word in words {
+        var from = text.startIndex
+        while let found = text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], range: from..<text.endIndex) {
+          let startsWord = found.lowerBound == text.startIndex || !text[text.index(before: found.lowerBound)].isLetter
+          if startsWord {
+            let range = NSRange(found, in: text)
+            out.addAttributes([.foregroundColor: NSColor.labelColor, .backgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)], range: range)
+          }
+          from = found.upperBound
+        }
+      }
+      return out
+    }
+
+    func show(_ option: LazySearchOption, index: Int, highlighted: Bool, highlightColor: NSColor, actionText: String,
+              model: LazySearchModel, palette: Palette?, cache: CommandImageCache, appearance: NSAppearance, scale: CGFloat) {
+      self.option = option
+      self.index = index
+      let width = bounds.width, height = bounds.height
+      surface.isHidden = !highlighted
+      surface.frame = CGRect(x: 8, y: 0, width: width - 16, height: height)
+      let key = "\(highlighted)|\(highlightColor.rgba(for: appearance))|\(appearance.name.rawValue)"
+      if highlighted, key != surfaceKey {
+        surfaceKey = key
+        surface.show(TwinCommandSurfaces.hovered(tint: highlightColor, appearance: appearance))
+      }
+      var x: CGFloat = 8 + 16
+      let glyph = option.icon
+      let boxHeight: CGFloat = glyph.isIconLike ? 17 : 20
+      if let drawn = TwinIconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
+                                                     wantsAccent: palette?.setting == .magic),
+                                        cache: cache, offline: model.isPrivate, appearance: appearance, scale: scale) {
+        icon.isHidden = false
+        icon.contents = drawn.image
+        icon.contentsScale = scale
+        icon.frame = drawn.frame.offsetBy(dx: x, dy: (height - boxHeight) / 2)
+      } else {
+        icon.isHidden = true
+      }
+      x += 20 + 12
+      var end = width - 8 - 16
+      chevron.isHidden = !highlighted
+      action.isHidden = !highlighted
+      right.isHidden = highlighted || option.rightText == nil
+      if highlighted {
+        if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: highlightColor, appearance: appearance, scale: scale) {
+          chevron.contents = symbol.image
+          chevron.contentsScale = symbol.scale
+          end -= 16
+          chevron.frame = CGRect(x: end + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2, width: symbol.size.width,
+                                 height: symbol.size.height)
+        }
+        action.stringValue = actionText
+        action.textColor = highlightColor
+        let s = action.intrinsicContentSize
+        end -= 4 + s.width
+        action.frame = CGRect(x: end, y: (height - s.height) / 2, width: s.width, height: s.height)
+        end -= 15
+      } else if let time = option.rightText {
+        right.stringValue = time
+        let s = right.intrinsicContentSize
+        end -= s.width
+        right.frame = CGRect(x: end, y: (height - s.height) / 2, width: s.width, height: s.height)
+        end -= 12
+      } else {
+        end -= 12
+      }
+      // Two lines, 2 pt apart, centred.
+      title.stringValue = option.title
+      title.textColor = .labelColor
+      let ts = title.intrinsicContentSize
+      passage.attributedStringValue = Self.marked(option.passage ?? "", query: model.searchText)
+      let ps = passage.intrinsicContentSize
+      let block = ts.height + 2 + ps.height
+      let top = (height - block) / 2
+      let room = max(0, end - x)
+      let titleWidth = min(ts.width, room + 4)
+      title.frame = CGRect(x: x - 2, y: top, width: titleWidth, height: ts.height)
+      if let s = option.subtitle, !s.isEmpty {
+        site.isHidden = false
+        site.stringValue = "– \(s)"
+        let ss = site.intrinsicContentSize
+        let sx = title.frame.maxX - 2 + 5 - 2
+        site.frame = CGRect(x: sx, y: top, width: max(0, min(ss.width, end - sx + 2)), height: ss.height)
+      } else {
+        site.isHidden = true
+      }
+      passage.frame = CGRect(x: x - 2, y: top + ts.height + 2, width: min(ps.width, room + 4), height: ps.height)
+      setAccessibilityElement(true)
+      setAccessibilityLabel("\(option.title), \(option.passage ?? "")")
+      E2EViewFramesTwin.tag(self, "lazySearch.passage.\(option.url?.absoluteString ?? option.id)")
+    }
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
