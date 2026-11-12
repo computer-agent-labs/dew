@@ -24,6 +24,8 @@ final class TwinTitlePill: NSView {
   private let focusIndicator = CALayer()
   private let favicon: TwinFavicon
   private let title = NSTextField(labelWithString: "")
+  /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
+  private var measuredTitle: CGSize?
   private let titleGroup = NSView()
   private let reload: TwinPillIconButton
   private let copyLink: TwinPillIconButton
@@ -198,11 +200,17 @@ final class TwinTitlePill: NSView {
     // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
     let opacity = ink?.textOpacity(0.8) ?? 0.8
     let textOpacity = ink?.textOpacity(hoveringTitle ? 1 : 0.8) ?? (hoveringTitle ? 1 : 0.8)
-    title.stringValue = app.preferences.showURLInTitleBar ? (tab.url?.absoluteString ?? "") : (tab.userFacingTitle ?? "")
+    let text = app.preferences.showURLInTitleBar ? (tab.url?.absoluteString ?? "") : (tab.userFacingTitle ?? "")
+    // Set and measured only when the words change: a page loading lays the top bar out many times a second.
+    if text != title.stringValue || measuredTitle == nil {
+      title.stringValue = text
+      let size = title.intrinsicContentSize
+      measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
+    }
     if app.preferences.showURLInTitleBar { TwinStub.notBuilt("URL title") }
     title.textColor = NSColor.labelColor.opacity(textOpacity)
     titleGroup.alphaValue = opacity
-    let textWidth = ceil(title.intrinsicContentSize.width)
+    let textWidth = measuredTitle?.width ?? 0
     // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the title), 5 pt before the favicon.
     var crumbWidth: CGFloat = 0
     if let ws = breadcrumbWorkspace {
@@ -225,7 +233,7 @@ final class TwinTitlePill: NSView {
     put(titleGroup, CGRect(x: x, y: 0, width: groupWidth, height: height))
     if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
     put(favicon, CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15))
-    let textHeight = ceil(title.intrinsicContentSize.height)
+    let textHeight = measuredTitle?.height ?? 0
     put(title, CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: max(0, groupWidth - shownCrumb - 19), height: textHeight))
     if miniWindow {
       if strike.bar.superlayer == nil { titleGroup.layer?.addSublayer(strike.bar) }
