@@ -57,8 +57,8 @@ public struct LazySearchSnapshot: Sendable {
   public var commands: [CommandRowSnapshot]
   public var extensions: [ExtensionSummary]
   public var searchEngine: SearchEngine
-  /// Settings › AI has Look it up on: Dew's own research engine may be offered.
-  public var lookItUpOn = true
+  /// Settings › AI has Ask Dew on (and "AI"): Lazy Search may list its Ask Dew row.
+  public var askDewOn = true
   /// The current workspace's applets, in the tiles' order: ⌥⌘N's bar offers them (`LazySearchAction.applet`).
   public var applets: [TabSummary] = []
   public var walkthroughOnPagesStep: Bool
@@ -193,7 +193,7 @@ public struct LazySearchSnapshot: Sendable {
     cache.tabTokens = snapshot.tabTokens
     let shownIDs = Set(snapshot.workspaces.map(\.id))
     snapshot.folders = ctx.folders.filter { shownIDs.contains($0.workspaceID) }
-    snapshot.lookItUpOn = env.backend?.ai.isOn(.lookItUp) ?? true
+    snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
     snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
     return snapshot

@@ -235,6 +235,17 @@ public final class PreviewCommandContext: CommandContext {
   public var tweakLibrary: BrowserLibrary?
   public var shelfLibrary: BrowserLibrary?
   public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
+  /// Whether the app takes a question from Lazy Search (tests: false is a refusal, signed out or the like).
+  public var acceptsDewAgentQuestions = true
+  public func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool {
+    record("askDewFromSearch(\(text),tab:\(tabID.map { "\($0)" } ?? "nil")\(byAgent ? ",byAgent" : ""))")
+    return acceptsDewAgentQuestions
+  }
+  public func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool {
+    record("askHelpFromSearch(\(text)\(byAgent ? ",byAgent" : ""))")
+    return acceptsDewAgentQuestions
+  }
+  public func changeSettingFromSearch(key: String, to value: String) { record("changeSettingFromSearch(\(key),\(value))") }
   public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } }
   public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }

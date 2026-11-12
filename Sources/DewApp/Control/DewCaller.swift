@@ -71,7 +71,7 @@ final class DewCaller {
   var label: String {
     if let title = sessionTitle { return title }
     guard let identity else { return "dew" }
-    return identity.name
+    return identity.runTitle.map { "\(identity.name) · \($0)" } ?? identity.name
   }
   /// Dew Agent (or one of its chats) in this process, whatever session it runs in: its key is a session's when it has one,
   /// so its run decides.
@@ -79,9 +79,10 @@ final class DewCaller {
   /// An agent (not a person at a terminal): its pages go to an automatic session.
   var getsAutomaticSession: Bool { identity?.kind == .agent && process != nil }
 
-  /// The identity's key with its process (pid and start time) after the `#`.
+  /// A run inside the process (a Dew Agent chat) adds `~run` before the `#`: its own Stop, its process the same.
   nonisolated static func processKey(_ identity: AgentIdentity) -> String {
-    "\(identity.key)#\(identity.session.pid)-\(Int(identity.session.started))"
+    let run = identity.run.map { "~\($0)" } ?? ""
+    return "\(identity.key)\(run)#\(identity.session.pid)-\(Int(identity.session.started))"
   }
 
   /// Whether a Stop key is Dew Agent's in this process: Dew Agent itself or one of its chats.

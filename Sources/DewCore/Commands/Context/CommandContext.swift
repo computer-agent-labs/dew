@@ -247,6 +247,17 @@ public protocol CommandContext: AnyObject {
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
   func runAICommand(_ prompt: String, tabID: UUID?)
+  /// Lazy Search's Ask Dew row: the typed text as a question about `tabID`'s page (the one in front when nil), as typed
+  /// (no placeholders); `byAgent` when another agent typed it or chose the row. False when it's refused here (Ask Dew
+  /// off, signed out, a private page, Dew Agent still working on another question), having said why: the bar stays open with
+  /// the text.
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool
+  /// Lazy Search's Help row (or the Ask Dew row, on how to do something): Dew Agent's Help mode with the typed text asked,
+  /// as `askDewFromSearch` asks (whose it is, refused while a chat works, false when refused).
+  func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool
+  /// A setting's row, chosen: changes it (the person's own act, as in Settings; never another agent's, `AgentInput`),
+  /// with a toast that undoes it, kept in Help's list of changes so Dew Agent can undo it too.
+  func changeSettingFromSearch(key: String, to value: String)
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
   func makeDefaultBrowser() async -> Bool
 
@@ -368,6 +379,9 @@ public extension CommandContext {
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool { false }
+  func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool { false }
+  func changeSettingFromSearch(key: String, to value: String) {}
 }
 
 public extension CommandContext {
