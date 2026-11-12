@@ -87,6 +87,7 @@ final class TwinPreferences: NSView {
         ?? TwinGeneralPreferences.advanced(env: env, app: app)
     case .account: view = TwinAccountPreferences.page(env: env, app: app)
     case .shortcuts: view = TwinShortcutsPage(env: env, app: app)
+    case .profiles: view = TwinProfilesPage(app: app, env: env)
     case .tweaks:
       if let library = env.context.tweakLibrary {
         view = TwinTweaksPreferences.page(library: library, app: app)

@@ -384,15 +384,17 @@ final class TwinBasicButton: NSView {
   private let label = NSTextField(labelWithString: "")
   private let symbol: String?
   private let pointSize: CGFloat
+  private let weight: NSFont.Weight
   private let color: NSColor
   var action: (() -> Void)?
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
 
-  init(symbol: String, pointSize: CGFloat = 13, color: NSColor = .labelColor) {
+  init(symbol: String, pointSize: CGFloat = 13, color: NSColor = .labelColor, weight: NSFont.Weight = .regular) {
     self.symbol = symbol
     self.pointSize = pointSize
+    self.weight = weight
     self.color = color
     super.init(frame: .zero)
     commonInit()
@@ -401,6 +403,7 @@ final class TwinBasicButton: NSView {
   init(title: String, font: NSFont) {
     symbol = nil
     pointSize = font.pointSize
+    weight = .regular
     color = .labelColor
     super.init(frame: .zero)
     label.font = font
@@ -423,7 +426,7 @@ final class TwinBasicButton: NSView {
   override var isFlipped: Bool { true }
 
   private var rendered: TwinSymbols.Rendered? {
-    symbol.flatMap { TwinSymbols.image($0, pointSize: pointSize, color: color, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) }
+    symbol.flatMap { TwinSymbols.image($0, pointSize: pointSize, weight: weight, color: color, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) }
   }
 
   override var fittingSize: NSSize {
