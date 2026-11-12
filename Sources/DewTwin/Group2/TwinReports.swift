@@ -594,6 +594,101 @@ final class TwinReportSheet: NSView {
       }
       CATransaction.commit()
     }
+
+    // MARK: A focused row scrolls into view (`.onChange(of: focused) { withAnimation(.easeOut(duration: 0.2)) {
+    // proxy.scrollTo(id) } }`): the least scroll that shows it, over 0.2 s on SwiftUI's ease out, stepped by a display link.
+
+    private static let revealDuration: CFTimeInterval = 0.2
+    private var focusObservation: NSKeyValueObservation?
+    private var revealLink: CADisplayLink?
+    private var reveal: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    /// Where the last step put the list: anything else moving it (a wheel, a trackpad, the scroller) ends the reveal.
+    private var revealAt: CGFloat = 0
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      focusObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+        MainActor.assumeIsolated { self?.revealFocused(window.firstResponder as? NSView) }
+      }
+      if window == nil { stopReveal() }
+    }
+
+    private func revealFocused(_ focused: NSView?) {
+      // Only a checkbox: today's rows carry `.focused($focusedRow, equals:)` and `.id` on their Toggles alone (See everything
+      // and the crash row's Show, a button in the same row, don't scroll it).
+      guard let box = focused as? NSButton, let check = box.superview as? Check, check.box === box, check.isDescendant(of: stack) else { return }
+      // Against laid-out rows (a row added in this pass has no frame yet) in the list's laid-out height (the sheet sets it), as
+      // SwiftUI's scrollTo is.
+      if let sheet { sheet.layoutSubtreeIfNeeded() } else { layoutSubtreeIfNeeded() }
+      let clip = scroll.contentView
+      let row = stack.convert(box.bounds, from: box)
+      // Where the list is headed: a reveal under way counts as done, so a row that will be in view leaves it alone; unless
+      // something else has moved the list since its last step, which ends it.
+      if reveal != nil, abs(clip.bounds.minY - revealAt) >= 1 { stopReveal() }
+      var shown = clip.bounds
+      if let reveal { shown.origin.y = reveal.to }
+      var y = shown.minY
+      if row.minY < shown.minY { y = row.minY } else if row.maxY > shown.maxY { y = min(row.minY, row.maxY - shown.height) }
+      y = max(0, min(y, stack.frame.height - shown.height))
+      guard abs(y - shown.minY) > 0.25 else { return }
+      shown = clip.bounds
+      guard AnimationPolicy.app.enabled else {
+        stopReveal()
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(clip)
+        return
+      }
+      reveal = (shown.minY, y, CACurrentMediaTime())
+      revealAt = shown.minY
+      ShellPerfCounters.motion(Self.revealDuration)
+      if revealLink == nil {
+        let link = displayLink(target: RevealLinkProxy(self), selector: #selector(RevealLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        revealLink = link
+      }
+    }
+
+    /// The display link's target (it keeps its target alive: this keeps the list weak).
+    @MainActor
+    private final class RevealLinkProxy: NSObject {
+      weak var list: SentScroll?
+      init(_ list: SentScroll) { self.list = list }
+      @objc func tick(_ link: CADisplayLink) {
+        guard let list else { return link.invalidate() }
+        list.revealTick(link)
+      }
+    }
+
+    fileprivate func revealTick(_ link: CADisplayLink) {
+      guard let reveal else { return stopReveal() }
+      let clip = scroll.contentView
+      guard abs(clip.bounds.minY - revealAt) < 1 else { return stopReveal() }
+      let u = min(1, max(0, (link.targetTimestamp - reveal.start) / Self.revealDuration))
+      clip.scroll(to: NSPoint(x: 0, y: reveal.from + (reveal.to - reveal.from) * Self.easeOut(u)))
+      scroll.reflectScrolledClipView(clip)
+      revealAt = clip.bounds.minY
+      if u >= 1 { stopReveal() }
+    }
+
+    private func stopReveal() {
+      revealLink?.invalidate()
+      revealLink = nil
+      reveal = nil
+    }
+
+    /// SwiftUI's `.easeOut` (CAMediaTimingFunction's ease out, the cubic Bézier 0, 0, 0.58, 1) at time `u` of 0…1.
+    static func easeOut(_ u: Double) -> Double {
+      let x1 = 0.0, x2 = 0.58, y1 = 0.0, y2 = 1.0
+      func bezier(_ t: Double, _ a: Double, _ b: Double) -> Double { 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t }
+      guard u > 0 else { return 0 }
+      guard u < 1 else { return 1 }
+      var lo = 0.0, hi = 1.0
+      for _ in 0..<40 {
+        let t = (lo + hi) / 2
+        if bezier(t, x1, x2) < u { lo = t } else { hi = t }
+      }
+      return bezier((lo + hi) / 2, y1, y2)
+    }
   }
 
   /// "Sent with it" and See everything.
