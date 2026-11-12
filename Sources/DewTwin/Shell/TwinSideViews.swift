@@ -4,12 +4,15 @@ import DewCore
 /// The side view on the split's panel glass (PaneCards.swift's `SidePaneCard.sideContent`, in AppKit): the view for
 /// `rightPanel.sideViewType` below the band, clipped to the card's corners, on the frame colour where there is no glass.
 ///
-/// Built so far: the shortcuts cheat sheet, the downloads, the split home. Not built yet: Dew Agent, extensions, the band's
-/// divider over it (`TwinStub`).
+/// Built so far: the shortcuts cheat sheet, the downloads, the split home, the band's hairline over it. Not built yet:
+/// Dew Agent, extensions (`TwinStub`).
 @MainActor
 final class TwinSideViews: NSView {
   private let app: AppState
   private var current: (type: String, view: NSView)?
+  /// The band's hairline over the view (`ToolbarBandDivider`): primary at 5 %, one pixel, at the band's edge (and the
+  /// card's outline inset) as it opens or closes, never fading.
+  private let divider = CALayer()
 
   init(app: AppState) {
     self.app = app
@@ -17,6 +20,9 @@ final class TwinSideViews: NSView {
     wantsLayer = true
     layer?.masksToBounds = true
     layer?.cornerCurve = .continuous
+    divider.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
+    divider.zPosition = 10
+    layer?.addSublayer(divider)
   }
 
   @available(*, unavailable)
@@ -46,7 +52,11 @@ final class TwinSideViews: NSView {
       addSubview(view)
       current = (type, view)
     }
-    TwinStub.notBuilt("side view band divider")
     current?.view.frame = CGRect(x: 0, y: band, width: card.width, height: max(0, card.height - band))
+    let pixel = 1 / max(1, window?.backingScaleFactor ?? 2)
+    let edge = band > 0.5 ? (band + (cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0)).rounded(.up) : 0
+    divider.isHidden = edge == 0
+    divider.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+    TwinLayerMotion.set(divider, frame: CGRect(x: 0, y: edge - pixel, width: card.width, height: pixel), animation: motion)
   }
 }
