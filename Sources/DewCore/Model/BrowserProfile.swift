@@ -102,3 +102,8 @@ public enum ProfileColor: String, CaseIterable, Codable, Sendable {
     return allCases[used.count % allCases.count]
   }
 }
+
+extension ProfileColor {
+  /// "Red", "Orange"… (the profile menu's Color items).
+  public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
