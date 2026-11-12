@@ -149,7 +149,8 @@ final class TwinWorkspaceActions: NSView {
     /// Pressed, it takes no more pointer events while Tidy runs.
     override func hitTest(_ point: NSPoint) -> NSView? { sweeping ? nil : super.hitTest(point) }
     override var intrinsicContentSize: NSSize {
-      kind == .clear ? NSSize(width: ceil(label.intrinsicContentSize.width) + 14, height: 22) : NSSize(width: 26, height: 22)
+      // The text 7 pt in either side (`.padding(.horizontal, 7)`); a label's natural width carries 2 pt either side.
+      kind == .clear ? NSSize(width: ceil(label.intrinsicContentSize.width) - 4 + 14, height: 22) : NSSize(width: 26, height: 22)
     }
 
     override func layout() {
@@ -158,7 +159,7 @@ final class TwinWorkspaceActions: NSView {
       chip.frame = bounds
       if kind == .clear {
         let size = label.intrinsicContentSize
-        label.frame = CGRect(x: 7, y: (bounds.height - size.height) / 2, width: ceil(size.width), height: size.height)
+        label.frame = CGRect(x: 7 - 2, y: (bounds.height - size.height) / 2, width: ceil(size.width), height: size.height)
         label.textColor = hovering ? .mildDanger : NSColor.labelColor.opacity(0.65)
         chip.backgroundColor = NSColor.mildDanger.opacity(hovering ? 0.12 : 0).cgColor(in: appearance)
       } else {
