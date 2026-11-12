@@ -3,7 +3,7 @@ import DewCore
 
 /// Lazy Search's answers on the Mac (docs/lazy-search-rules.md, "Typing"): a sum and a conversion, typed in the bar,
 /// are the first row with Copy, and Return puts the answer on the clipboard (this app's own in background mode).
-/// Captures in light and dark.
+/// Captures in light and dark, and each kind of answer's row in both.
 extension UISuites {
   func addLazySearchAnswerTests(_ s: E2ESuite) {
     s.test("lazy search: a sum and a conversion are answered first, and Return copies the answer",
@@ -59,6 +59,39 @@ extension UISuites {
         }
         try await ctx.waitUntil("\(text): the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
         ctx.expectEqual(NSPasteboard.general.string(forType: .string), copied, "\(text): copied, without the unit")
+      }
+    }
+
+    s.test("lazy search: each kind of answer shows on its row, light and dark", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let previousScheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        app.colorScheme = previousScheme
+        system.env.modals.dismiss()
+      }
+      let cases = [("18 * 23", "sum"), ("15% of 240", "percentage"), ("5 km in miles", "length"), ("2 kg in lb", "weight"),
+                   ("time in tokyo", "time"), ("days until christmas", "days")]
+      for (text, name) in cases {
+        system.env.modals.dismiss()
+        try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+        // Earlier toasts would sit in the screenshots.
+        for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+        system.env.presentLazySearch()
+        try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
+        let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+        model.searchText = text
+        try await ctx.waitUntil("\(text): the answer first", timeout: 3) {
+          if case .copyAnswer = model.flatOptions.first?.action { return true }
+          return false
+        }
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(0.5)
+          ctx.capture(w, "lazy-search-answer-\(name)-\(scheme.rawValue)")
+        }
+        app.colorScheme = previousScheme
       }
     }
   }
