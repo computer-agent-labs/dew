@@ -305,12 +305,21 @@ enum TwinGeneralPreferences {
                                             set: { settings.settings.allowBlurBehindModals = $0 })),
         ]),
         TwinSettings.Group(title: "Look", footer: nil, rows: [
-          TwinSettings.Row(title: "Theme", subtitle: "How the window around your pages looks.", control: .picker(id: "theme",
-            titles: ThemeLooks.looks.map(\.title), selected: { ThemeLooks.looks.firstIndex(of: ctx.colorScheme) ?? 0 }, pick: { index in
-              let scheme = ThemeLooks.looks[index]
-              ctx.colorScheme = scheme
-              if scheme == .custom { ctx.showThemePicker() }
-            })),
+          // `ThemePickerRow`: the setup's pictures of each look, on its example app; Custom's card opens the theme picker.
+          TwinSettings.Row(title: "Theme", custom: { width in
+            let row = TwinThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
+                                         thumbnail: { look, w in
+                                           TwinSetupLookThumbnail(app: app, look: look, spec: .example,
+                                                                  magicTint: TwinSetupLookThumbnail.defaultMagicTint, width: w)
+                                         },
+                                         editCustom: { ctx.showThemePicker() })
+            return (row, row.height(width: width))
+          }),
+          // `AppIconPickerRow`: Dew's Dock icon, light or dark with the Mac.
+          TwinSettings.Row(title: "App icon", custom: { width in
+            let row = TwinAppIconPickerRow(app: app, choices: AppIconController.shared.choices)
+            return (row, row.height(width: width))
+          }),
           TwinSettings.Row(title: "Animations", subtitle: "Turn them off to make Dew feel snappier.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
                                             set: { ctx.setBoolPreference(.enableAnimations, $0) })),
@@ -322,7 +331,7 @@ enum TwinGeneralPreferences {
                                             set: { ctx.setBoolPreference(.showUrlInTitleBar, $0) })),
         ]),
       ]
-    }.with { _ in TwinStub.notBuilt("Settings › General's theme pictures and app icons") }
+    }
   }
 
   /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages, fading their icons, 120 FPS, hardware
