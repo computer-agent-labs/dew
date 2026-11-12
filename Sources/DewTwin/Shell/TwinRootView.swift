@@ -21,6 +21,8 @@ final class TwinRootView: NSView {
   private let sideCard: TwinPageCard
   private let sidePanel: TwinPanelGlass
   private let sideViews: TwinSideViews
+  /// Hover mode: where a dragged main page opens the split screen.
+  private let splitDropTarget: TwinSplitDropTarget
   private let splitHandle: TwinSplitHandle
   /// The command modals (⌘T), over the shell, in the active window (made when the command system is there).
   private var modalLayer: TwinModalLayer?
@@ -44,6 +46,7 @@ final class TwinRootView: NSView {
     sideCard = TwinPageCard(app: app, pane: .side)
     sidePanel = TwinPanelGlass(app: app)
     sideViews = TwinSideViews(app: app)
+    splitDropTarget = TwinSplitDropTarget(app: app)
     splitHandle = TwinSplitHandle(app: app)
     sidebarDivider = TwinSidebarDivider(app: app)
     toasts = TwinToasts(app: app)
@@ -58,6 +61,7 @@ final class TwinRootView: NSView {
     addSubview(sideCard)
     addSubview(sidePanel)
     addSubview(sideViews)
+    addSubview(splitDropTarget)
     addSubview(topBar)
     addSubview(splitHandle)
     addSubview(sidebar)
@@ -115,11 +119,12 @@ final class TwinRootView: NSView {
         sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: motion)
       }
     } else {
-      if app.rightPanel.showHover { TwinStub.notBuilt("split screen drop target") }
       sideCard.isHidden = true
       sidePanel.isHidden = true
       sideViews.isHidden = true
     }
+    // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
+    splitDropTarget.show(app.rightPanel.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
     // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
     splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion)
     cardShadow.show(shadows, animation: motion)
