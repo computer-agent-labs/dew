@@ -567,6 +567,8 @@ enum TwinListModals {
       return TwinAppletPicker(env: env, app: app)
     case .spinner(let reason):
       return TwinSpinner(app: app, reason: reason)
+    case .accountPreferences(let category):
+      return TwinPreferences(env: env, app: app, selected: category)
     case .clearTabs:
       // "Free pages": unload the web content of every loaded page in a set of workspaces, keeping the pages.
       let all = env.context.visibleWorkspaces.map(\.id)

@@ -1,0 +1,380 @@
+import AppKit
+import DewCore
+
+/// The Settings window's visual system (UI/Preferences/SettingsComponents.swift, in AppKit): a page is a scrolling
+/// column of named groups (24 pt apart) that fades over its last 24 pt; a group is a small grey label (12 pt semibold,
+/// primary 62 %, on the rows' text edge) 8 pt over a rounded card (primary 4.5 % with a primary 8 % edge, r10); a card's
+/// rows are a title (13 pt) and an optional grey subtitle (11 pt) with one control on the right edge, 14 pt in and 10
+/// above and below (at least 40 pt), split by hairlines (primary 7 %, from the text edge).
+@MainActor
+enum TwinSettings {
+  static let titleFont = NSFont.systemFont(ofSize: 13)
+  static let subtitleFont = NSFont.systemFont(ofSize: 11)
+  static let groupLabelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+  static var secondaryText: NSColor { NSColor.labelColor.opacity(0.62) }
+
+  /// A row's control.
+  enum Control {
+    case none
+    case toggle(id: String?, disabled: Bool, disabledValue: Bool, get: () -> Bool, set: (Bool) -> Void)
+    /// A menu at the picker width: its choices' titles, the chosen one's index, and what a pick does.
+    case picker(id: String?, titles: [String], selected: () -> Int, pick: (Int) -> Void)
+    case button(title: String, prominent: Bool, id: String?, action: () -> Void)
+    /// The whole row leads somewhere: its value and a chevron.
+    case link(value: String?, id: String?, action: () -> Void)
+  }
+
+  struct Row {
+    var title: String
+    var subtitle: String?
+    var control: Control = .none
+    /// A row made by hand (the theme's tiles), its height at a width.
+    var custom: ((CGFloat) -> (view: NSView, height: CGFloat))?
+  }
+
+  struct Group {
+    var title: String?
+    var footer: String?
+    var rows: [Row]
+  }
+}
+
+/// A tab's page (`SettingsPage`): the groups in a column that scrolls inside the fixed page height.
+@MainActor
+final class TwinSettingsPage: NSView {
+  private let app: AppState
+  private let scroll = NSScrollView()
+  private let column = Flipped()
+  private let fade = CAGradientLayer()
+  private let build: () -> [TwinSettings.Group]
+  private var groups: [TwinSettingsGroupView] = []
+
+  init(app: AppState, id: String?, build: @escaping () -> [TwinSettings.Group]) {
+    self.app = app
+    self.build = build
+    super.init(frame: .zero)
+    wantsLayer = true
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = false
+    scroll.documentView = column
+    addSubview(scroll)
+    // The last 24 pt fade to clear.
+    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    scroll.wantsLayer = true
+    scroll.layer?.mask = fade
+    E2EViewFramesTwin.tag(scroll, id.map { "preferences.\($0).list" } ?? "preferences.page")
+    reload()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Built again from the settings (a value changed).
+  func reload() {
+    for g in groups { g.removeFromSuperview() }
+    groups = build().map { TwinSettingsGroupView(app: app, group: $0) { [weak self] in self?.reload() } }
+    for g in groups { column.addSubview(g) }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    scroll.frame = bounds
+    fade.frame = scroll.bounds
+    let h = max(1, bounds.height)
+    fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
+    var y: CGFloat = 4
+    for (k, g) in groups.enumerated() {
+      let gh = g.height(width: bounds.width)
+      g.frame = CGRect(x: 0, y: y, width: bounds.width, height: gh)
+      y += gh + (k + 1 < groups.count ? 24 : 0)
+    }
+    column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, y + 24))
+  }
+
+  final class Flipped: NSView { override var isFlipped: Bool { true } }
+}
+
+/// A named group (`SettingsGroup`).
+@MainActor
+final class TwinSettingsGroupView: NSView {
+  private let app: AppState
+  private let group: TwinSettings.Group
+  private let label = NSTextField(labelWithString: "")
+  private let footer = NSTextField(wrappingLabelWithString: "")
+  private let card = CALayer()
+  private let edge = CAShapeLayer()
+  private var rows: [TwinSettingsRowView] = []
+  private var hairlines: [CALayer] = []
+
+  init(app: AppState, group: TwinSettings.Group, changed: @escaping () -> Void) {
+    self.app = app
+    self.group = group
+    super.init(frame: .zero)
+    wantsLayer = true
+    label.font = TwinSettings.groupLabelFont
+    label.stringValue = group.title ?? ""
+    label.isHidden = group.title == nil
+    addSubview(label)
+    card.cornerRadius = 10
+    card.cornerCurve = .continuous
+    card.masksToBounds = true
+    layer?.addSublayer(card)
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+    footer.font = TwinSettings.subtitleFont
+    footer.stringValue = group.footer ?? ""
+    footer.isHidden = group.footer == nil
+    addSubview(footer)
+    rows = group.rows.map { TwinSettingsRowView(app: app, row: $0, changed: changed) }
+    for row in rows { addSubview(row) }
+    for _ in rows.dropFirst() {
+      let line = CALayer()
+      layer?.addSublayer(line)
+      hairlines.append(line)
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    var h: CGFloat = 0
+    if !label.isHidden { h += ceil(label.intrinsicContentSize.height) + 8 }
+    h += rows.reduce(0) { $0 + $1.height(width: width) } + CGFloat(max(0, rows.count - 1))
+    if !footer.isHidden { h += 8 + ceil(footer.sizeThatFits(NSSize(width: width - 28 + 4, height: .greatestFiniteMagnitude)).height) }
+    return h
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    var y: CGFloat = 0
+    if !label.isHidden {
+      label.textColor = TwinSettings.secondaryText
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: 14 - 2, y: 0, width: ls.width, height: ls.height)
+      y += ceil(ls.height) + 8
+    }
+    let top = y
+    for (k, row) in rows.enumerated() {
+      if k > 0 {
+        hairlines[k - 1].frame = CGRect(x: 14, y: y, width: bounds.width - 14, height: 1)
+        hairlines[k - 1].backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+        y += 1
+      }
+      let h = row.height(width: bounds.width)
+      row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+      y += h
+    }
+    let cardRect = CGRect(x: 0, y: top, width: bounds.width, height: y - top)
+    card.isHidden = rows.isEmpty
+    edge.isHidden = rows.isEmpty
+    card.frame = cardRect
+    card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    edge.frame = bounds
+    edge.path = TwinShapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    if !footer.isHidden {
+      footer.textColor = TwinSettings.secondaryText
+      let fs = footer.sizeThatFits(NSSize(width: bounds.width - 28 + 4, height: .greatestFiniteMagnitude))
+      footer.frame = CGRect(x: 14 - 2, y: y + 8, width: bounds.width - 28 + 4, height: fs.height)
+    }
+  }
+}
+
+/// One row (`SettingsRow`, `SettingsToggle`, `SettingsPicker`, `SettingsButton`, `SettingsLinkRow`).
+@MainActor
+final class TwinSettingsRowView: NSView {
+  private let app: AppState
+  private let row: TwinSettings.Row
+  private let changed: () -> Void
+  private let title = NSTextField(labelWithString: "")
+  private let subtitle = NSTextField(wrappingLabelWithString: "")
+  private var control: NSView?
+  private var custom: NSView?
+  private let chevron = CALayer()
+  private let value = NSTextField(labelWithString: "")
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+
+  init(app: AppState, row: TwinSettings.Row, changed: @escaping () -> Void) {
+    self.app = app
+    self.row = row
+    self.changed = changed
+    super.init(frame: .zero)
+    wantsLayer = true
+    title.font = TwinSettings.titleFont
+    title.stringValue = row.title
+    addSubview(title)
+    subtitle.font = TwinSettings.subtitleFont
+    subtitle.stringValue = row.subtitle ?? ""
+    subtitle.isHidden = (row.subtitle ?? "").isEmpty
+    addSubview(subtitle)
+    switch row.control {
+    case .none:
+      break
+    case let .toggle(id, disabled, disabledValue, get, set):
+      let toggle = NSSwitch()
+      toggle.controlSize = .small
+      toggle.state = (disabled ? disabledValue : get()) ? .on : .off
+      toggle.isEnabled = !disabled
+      let target = ActionTarget { [weak toggle] in
+        guard let toggle else { return }
+        set(toggle.state == .on)
+        changed()
+      }
+      toggle.target = target
+      toggle.action = #selector(ActionTarget.run)
+      objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+      toggle.setAccessibilityLabel(row.title)
+      toggle.setAccessibilityIdentifier("preferences.toggle.\(id ?? row.title)")
+      E2EViewFramesTwin.tag(toggle, "preferences.toggle.\(id ?? row.title)")
+      if !disabled { TwinStub.notBuilt("settings switch tint in the accent") }
+      control = toggle
+    case let .picker(id, titles, selected, pick):
+      let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+      popup.isBordered = true
+      popup.controlSize = .regular
+      popup.addItems(withTitles: titles)
+      popup.selectItem(at: selected())
+      let target = ActionTarget { [weak popup] in
+        guard let popup else { return }
+        pick(popup.indexOfSelectedItem)
+        changed()
+      }
+      popup.target = target
+      popup.action = #selector(ActionTarget.run)
+      objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+      popup.setAccessibilityLabel(row.title)
+      popup.setAccessibilityIdentifier("preferences.picker.\(id ?? row.title)")
+      control = popup
+    case let .button(buttonTitle, prominent, id, action):
+      let button = TwinStandardButton()
+      let label = NSTextField(labelWithString: buttonTitle)
+      label.font = TwinSettings.titleFont
+      button.content.addSubview(label)
+      button.color = (prominent ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.3)
+      button.action = { action(); changed() }
+      button.setAccessibilityLabel(buttonTitle)
+      button.setAccessibilityIdentifier("preferences.button.\(id ?? buttonTitle)")
+      E2EViewFramesTwin.tag(button, "preferences.button.\(id ?? buttonTitle)")
+      control = button
+    case let .link(linkValue, id, _):
+      value.stringValue = linkValue ?? ""
+      value.font = TwinSettings.titleFont
+      value.textColor = .secondaryLabelColor
+      value.isHidden = linkValue == nil
+      addSubview(value)
+      layer?.addSublayer(chevron)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(row.title)
+      setAccessibilityIdentifier("preferences.link.\(id ?? row.title)")
+      E2EViewFramesTwin.tag(self, "preferences.link.\(id ?? row.title)")
+    }
+    if let control { addSubview(control) }
+    if let make = row.custom {
+      let made = make(600)
+      custom = made.view
+      addSubview(made.view)
+      title.isHidden = true
+      subtitle.isHidden = true
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var controlSize: CGSize {
+    guard let control else { return .zero }
+    if let button = control as? TwinStandardButton, let label = button.content.subviews.first as? NSTextField {
+      let s = label.intrinsicContentSize
+      return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
+    }
+    if control is NSPopUpButton { return CGSize(width: 180, height: control.intrinsicContentSize.height) }
+    return control.intrinsicContentSize
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    if let make = row.custom { return make(width).height }
+    let textWidth = max(0, width - 28 - controlSize.width - 12)
+    var h = ceil(title.intrinsicContentSize.height)
+    if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height) }
+    return max(40, h + 20)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    if let custom, let make = row.custom {
+      custom.frame = CGRect(x: 0, y: 0, width: bounds.width, height: make(bounds.width).height)
+      return
+    }
+    var end = bounds.width - 14
+    if case .link = row.control {
+      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.04 : 0).cgColor(in: appearance)
+      if let image = TwinSymbols.image("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        chevron.contents = image.image
+        chevron.contentsScale = image.scale
+        end -= image.size.width
+        chevron.frame = CGRect(x: end, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        end -= 8
+      }
+      if !value.isHidden {
+        let vs = value.intrinsicContentSize
+        end -= vs.width - 4
+        value.frame = CGRect(x: end - 2, y: (bounds.height - vs.height) / 2, width: vs.width, height: vs.height)
+        end -= 8
+      }
+    }
+    if let control {
+      let s = controlSize
+      control.frame = CGRect(x: end - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      if let button = control as? TwinStandardButton, let label = button.content.subviews.first as? NSTextField {
+        let ls = label.intrinsicContentSize
+        label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
+      }
+      end = control.frame.minX - 12
+    }
+    title.textColor = .labelColor
+    subtitle.textColor = TwinSettings.secondaryText
+    let ts = title.intrinsicContentSize
+    let textWidth = max(0, end - 14)
+    let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
+    let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
+    let top = (bounds.height - block) / 2
+    title.frame = CGRect(x: 14 - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
+    subtitle.frame = CGRect(x: 14 - 2, y: top + ts.height + 3, width: textWidth + 4, height: ss.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    guard case .link = row.control else { return }
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseUp(with event: NSEvent) {
+    guard case let .link(_, _, action) = row.control, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    action()
+  }
+
+  /// A control's action as a closure.
+  final class ActionTarget: NSObject {
+    let perform: () -> Void
+    init(_ perform: @escaping () -> Void) { self.perform = perform }
+    @objc func run() { perform() }
+  }
+}

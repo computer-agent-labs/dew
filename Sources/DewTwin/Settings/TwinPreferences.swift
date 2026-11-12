@@ -1,0 +1,319 @@
+import AppKit
+import DewCore
+
+/// The Settings sheet (UI/Preferences/PreferencesModalView.swift's `PreferencesModalView`, in AppKit): the red close
+/// button and "Dew Settings" (15 pt semibold), the icon tabs across 744 pt (the glyph 19 pt medium over the name 11 pt;
+/// the accent for the chosen one on the accent at 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt
+/// in; 15 pt around, on the panel glass (r18) with the panel outline.
+///
+/// Built so far: the sheet, the tabs and General. Not built yet: the other tabs' pages, General's look pictures and app
+/// icons (`TwinStub`).
+@MainActor
+final class TwinPreferences: NSView {
+  private let env: CommandEnvironment
+  private let app: AppState
+  private var selected: PreferencesCategory
+  private let glass: TwinPanelGlass
+  private let outline = CAShapeLayer()
+  private let close = CloseButton()
+  private let title = NSTextField(labelWithString: "Dew Settings")
+  private var tabs: [Tab] = []
+  private var page: NSView?
+
+  static let pageHeight = SettingsMetrics.pageHeight
+
+  init(env: CommandEnvironment, app: AppState, selected: PreferencesCategory?) {
+    self.env = env
+    self.app = app
+    let wanted = selected ?? .general
+    let missing = (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
+    self.selected = missing ? .general : wanted
+    glass = TwinPanelGlass(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    glass.cornerRadius = SettingsMetrics.sheetRadius
+    glass.rimInset = 1
+    addSubview(glass)
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    layer?.addSublayer(outline)
+    close.action = { [weak env] in env?.modals.dismiss() }
+    addSubview(close)
+    title.font = .systemFont(ofSize: 15, weight: .semibold)
+    addSubview(title)
+    for category in PreferencesCategory.allCases where isAvailable(category) {
+      let tab = Tab(app: app, category: category)
+      tab.action = { [weak self] in self?.select(category) }
+      addSubview(tab)
+      tabs.append(tab)
+    }
+    setAccessibilityIdentifier("preferences")
+    showPage()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { NSSize(width: 784 + 30, height: 15 + 22 + 12 + 60 + 12 + Self.pageHeight + 15) }
+
+  /// Tweaks shows once there's a tweak, and stays while it's open.
+  private func isAvailable(_ category: PreferencesCategory) -> Bool {
+    switch category {
+    case .tweaks: return selected == .tweaks || env.context.tweakLibrary?.tweaks.isEmpty == false
+    // AI: a build without it has no AI tab.
+    case .dewAgent: return AppExtras.settings != nil
+    default: return true
+    }
+  }
+
+  private func select(_ category: PreferencesCategory) {
+    selected = category
+    showPage()
+  }
+
+  private func showPage() {
+    env.modals.shownPreferencesCategory = selected
+    page?.removeFromSuperview()
+    let view: NSView
+    switch selected {
+    case .general: view = TwinGeneralPreferences.page(env: env, app: app)
+    default:
+      TwinStub.notBuilt("Settings › \(selected.name)")
+      view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "\(self.selected.name) isn't in this build yet.")])] }
+    }
+    addSubview(view)
+    page = view
+    for tab in tabs { tab.isSelected = tab.category.isSameTab(as: selected) }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    glass.frame = bounds
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    var y: CGFloat = 15
+    close.frame = CGRect(x: 15, y: y + 5, width: 12, height: 12)
+    let ts = title.intrinsicContentSize
+    title.frame = CGRect(x: (bounds.width - ts.width) / 2, y: y + (22 - ts.height) / 2, width: ts.width, height: ts.height)
+    y += 22 + 12
+    let tabsWidth: CGFloat = 744
+    let tabWidth = (tabsWidth - CGFloat(max(0, tabs.count - 1)) * 4) / CGFloat(max(1, tabs.count))
+    var x = (bounds.width - tabsWidth) / 2
+    for tab in tabs {
+      tab.frame = CGRect(x: x, y: y, width: tabWidth, height: 60)
+      x += tabWidth + 4
+    }
+    y += 60 + 12
+    page?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
+  }
+
+  /// A tab: its glyph over its name.
+  final class Tab: NSView {
+    let category: PreferencesCategory
+    var action: (() -> Void)?
+    var isSelected = false { didSet { needsLayout = true } }
+    private let app: AppState
+    private let glyph = CALayer()
+    private let name = NSTextField(labelWithString: "")
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init(app: AppState, category: PreferencesCategory) {
+      self.app = app
+      self.category = category
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 8
+      layer?.cornerCurve = .continuous
+      layer?.addSublayer(glyph)
+      name.font = .systemFont(ofSize: 11)
+      name.stringValue = category.name
+      addSubview(name)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(category.name)
+      setAccessibilityIdentifier("preferences.category.\(category.name)")
+      E2EViewFramesTwin.tag(self, "preferences.category.\(category.name)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let accent = app.palette.accent
+      let color = isSelected ? accent : NSColor.labelColor.opacity(0.75)
+      layer?.backgroundColor = accent.opacity(isSelected ? 0.1 : (hovering ? 0.05 : 0)).cgColor(in: appearance)
+      if let drawn = TwinIconGlyph.draw(category.icon, .init(color: color, fontSize: 19, weight: .medium, size: 26, height: 26), cache: nil, offline: true,
+                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+        glyph.contents = drawn.image
+        glyph.contentsScale = window?.backingScaleFactor ?? 2
+        glyph.frame = drawn.frame.offsetBy(dx: (bounds.width - 26) / 2, dy: 7)
+      }
+      name.textColor = color
+      let ns = name.intrinsicContentSize
+      name.frame = CGRect(x: (bounds.width - ns.width) / 2, y: 7 + 26 + 3, width: ns.width, height: ns.height)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+  }
+
+  /// `PrefCloseButton`: a 12 pt mild-danger light, its × (8 pt bold, black at 50 % multiplied) on hover.
+  final class CloseButton: NSView {
+    var action: (() -> Void)?
+    private let fill = CALayer()
+    private let glyph = CALayer()
+    private var tracking: NSTrackingArea?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      fill.cornerRadius = 6
+      layer?.addSublayer(fill)
+      glyph.compositingFilter = "multiplyBlendMode"
+      glyph.opacity = 0
+      layer?.addSublayer(glyph)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel("Close")
+      setAccessibilityIdentifier("preferences.close")
+      E2EViewFramesTwin.tag(self, "preferences.close")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      fill.frame = bounds
+      fill.backgroundColor = NSColor.mildDanger.cgColor(in: effectiveAppearance)
+      if let image = TwinSymbols.image("multiply", pointSize: 8, weight: .bold, color: NSColor.black.withAlphaComponent(0.5), appearance: effectiveAppearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
+                             height: image.size.height)
+      }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { glyph.opacity = 1 }
+    override func mouseExited(with event: NSEvent) { glyph.opacity = 0 }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+  }
+}
+
+/// Settings › General (UI/Preferences/GeneralPreferencesView.swift's `GeneralPreferencesView`): Basics (default browser,
+/// downloads, quitting, hints), Search (the engines, the blur) and Look (the theme, animations, the top bar).
+@MainActor
+enum TwinGeneralPreferences {
+  static func page(env: CommandEnvironment, app: AppState) -> NSView {
+    let ctx = env.context
+    let settings = env.settings
+    return TwinSettingsPage(app: app, id: "general") {
+      let status = ctx.defaultBrowserStatus
+      let folder = ctx.downloadsFolder
+      let engines = SearchEngine.allCases.filter(\.usableAsInitialDefault)
+      return [
+        TwinSettings.Group(title: "Basics", footer: nil, rows: [
+          TwinSettings.Row(title: "Default browser", subtitle: status.isDew ? "Dew is your default browser." : "Links from other apps open in another browser.",
+                           control: status.isDew ? .none : .button(title: "Set as default", prominent: false, id: "setDefault") {
+                             Task { @MainActor in _ = await ctx.makeDefaultBrowser() }
+                           }),
+          TwinSettings.Row(title: "Save downloads to", subtitle: nil, control: .picker(id: "advanced.downloadLocation",
+            titles: [(folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, "Other…", "Ask each time"],
+            selected: { folder != nil ? 0 : 2 }, pick: { index in
+              switch index {
+              case 0: ctx.downloadsFolder = folder ?? Preferences.defaultDownloadsFolder
+              case 2: ctx.downloadsFolder = nil
+              default:
+                let panel = DownloadFolderPanel.make(message: "Choose a new downloads folder", directory: folder)
+                panel.begin { response in
+                  MainActor.assumeIsolated {
+                    guard response == .OK, let url = panel.url else { return }
+                    ctx.downloadsFolder = url
+                  }
+                }
+              }
+            })),
+          TwinSettings.Row(title: "Ask before quitting", subtitle: "⌘Q asks first, so you don't quit by accident.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !settings.settings.blockAccidentalQuitProtection },
+                                            set: { settings.settings.blockAccidentalQuitProtection = !$0 })),
+          TwinSettings.Row(title: "Tips and shortcut hints", subtitle: "Small notes that point out features and their keys.",
+                           control: .toggle(id: "Fewer hints", disabled: false, disabledValue: false, get: { !ctx.boolPreference(.reduceHints) },
+                                            set: { ctx.setBoolPreference(.reduceHints, !$0) })),
+        ]),
+        TwinSettings.Group(title: "Search", footer: nil, rows: [
+          TwinSettings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),
+            selected: { engines.firstIndex(of: settings.settings.preferredSearchEngine) ?? 0 },
+            pick: { settings.settings.preferredSearchEngine = engines[$0] })),
+          TwinSettings.Row(title: "Blur behind Lazy Search", subtitle: "Softens the page behind it, so you can focus on the search.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { settings.settings.allowBlurBehindModals },
+                                            set: { settings.settings.allowBlurBehindModals = $0 })),
+        ]),
+        TwinSettings.Group(title: "Look", footer: nil, rows: [
+          TwinSettings.Row(title: "Theme", subtitle: "How the window around your pages looks.", control: .picker(id: "theme",
+            titles: ThemeLooks.looks.map(\.title), selected: { ThemeLooks.looks.firstIndex(of: ctx.colorScheme) ?? 0 }, pick: { index in
+              let scheme = ThemeLooks.looks[index]
+              ctx.colorScheme = scheme
+              if scheme == .custom { ctx.showThemePicker() }
+            })),
+          TwinSettings.Row(title: "Animations", subtitle: "Turn them off to make Dew feel snappier.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
+                                            set: { ctx.setBoolPreference(.enableAnimations, $0) })),
+          TwinSettings.Row(title: "Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.enableAutoHideTopbar) },
+                                            set: { ctx.setBoolPreference(.enableAutoHideTopbar, !$0) })),
+          TwinSettings.Row(title: "Website name in the top bar", subtitle: "Hover it to see the full address.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.showUrlInTitleBar) },
+                                            set: { ctx.setBoolPreference(.showUrlInTitleBar, $0) })),
+        ]),
+      ]
+    }.with { _ in TwinStub.notBuilt("Settings › General's theme pictures and app icons") }
+  }
+
+  /// The setup's order (Magic first), then Custom.
+  enum ThemeLooks {
+    static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system, .custom]
+  }
+}
+
+extension NSView {
+  /// Runs `body` on the view and hands it back (a builder's side effect).
+  @discardableResult
+  func with(_ body: (Self) -> Void) -> Self {
+    body(self)
+    return self
+  }
+}

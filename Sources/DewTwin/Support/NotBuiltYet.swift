@@ -46,6 +46,8 @@ enum SetupSnapshots {
 /// metrics are SwiftUI's), for the scenario runner's scrolls.
 enum SettingsMetrics {
   static let pageHeight: CGFloat = 470
+  /// The sheet's corners (`SettingsMetrics.sheetRadius`).
+  static let sheetRadius: CGFloat = 18
 }
 
 /// The scenario runner's check for a tooltip still up: the twin's tooltip window.
