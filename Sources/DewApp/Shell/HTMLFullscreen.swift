@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// HTML (element / video) fullscreen presentation. The engine keeps its ghost and
 /// host windows out of fullscreen and only reports `BrowserState.isFullscreen`; the shell presents it the way WebKit's
@@ -123,12 +122,7 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
     }
     super.init(window: window)
     window.delegate = self
-    let root = HTMLFullscreenRootView(tab: tab, state: state, titleDidChange: { [weak window] title in window?.title = title })
-      .environment(app)
-      .environment(app.palette)
-    let hosting = NSHostingView(rootView: root)
-    hosting.sizingOptions = []
-    window.contentView = hosting
+    window.contentView = Self.makeRootView(tab: tab, state: state, app: app, window: window)
     window.setFrame(frame, display: false)
   }
 
@@ -299,31 +293,3 @@ final class HTMLFullscreenWindow: NSWindow {
   }
 }
 
-/// The fullscreen page: black backdrop, the page edge to edge (no radius, no margins).
-struct HTMLFullscreenRootView: View {
-  let tab: BrowserTab
-  let state: HTMLFullscreenWindowState
-  var titleDidChange: (String) -> Void = { _ in }
-  @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
-
-  var body: some View {
-    GeometryReader { proxy in
-      ZStack(alignment: .topLeading) {
-        Color.black
-        if !state.isEnding {
-          BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: proxy.size), cornerRadius: 0,
-                          isFullscreenWindow: true, browserGeneration: tab.liveState.browserGeneration)
-            .frame(width: proxy.size.width, height: proxy.size.height)
-          PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: proxy.size))
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-      }
-      .frame(width: proxy.size.width, height: proxy.size.height)
-    }
-    .ignoresSafeArea()
-    .preferredColorScheme(palette.resolvedColorScheme)
-    .accessibilityIdentifier("htmlFullscreen")
-    .onChange(of: tab.titleForWindow, initial: true) { _, title in titleDidChange(title) }
-  }
-}

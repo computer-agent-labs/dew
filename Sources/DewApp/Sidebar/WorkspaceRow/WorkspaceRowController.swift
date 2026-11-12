@@ -1,16 +1,9 @@
 import AppKit
 import DewCore
 import os
-import SwiftUI
 
 /// Every open / close decision, for hand tests (`log stream --level debug --predicate 'category == "workspaceRow"'`).
 let workspaceRowLog = Logger(subsystem: "com.dewbrowser.macos", category: "workspaceRow")
-
-/// The sidebar's coordinate space the workspace title and the row lay out in (nonisolated, for geometry closures).
-enum WorkspaceRowSpace {
-  static let name = "workspaceRow.sidebar"
-  static var space: CoordinateSpace { .named(name) }
-}
 
 /// The workspace row (Settings › Advanced › Experimental › "Workspace row"; 2026-11-07): the sidebar's workspace column gives way to a row
 /// of workspaces that drops under the workspace's title, over the first pages, like a drop of water falling from the

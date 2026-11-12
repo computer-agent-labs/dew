@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import Observation
-import SwiftUI
 
 /// The Dock's Dew icon: Dew's own (the bundle's `AppIcon.icon`, which follows Light and Dark
 /// by itself) or one of the icon set's alternates, picked in Settings › General › Look. Kept per Mac.
@@ -90,12 +89,3 @@ final class AppIconController {
   }
 }
 
-/// The Dew logo in Dew's windows (the sign-in card and its intro, setup): the full tile of the icon picked in Settings ›
-/// App icon, in the Mac's Light or Dark as on the Dock. A dev build's Dock wears the dev icon; its logo stays the pick.
-struct DewLogoImage: View {
-  var body: some View {
-    let icons = AppIconController.shared
-    DewImage.logoIcon(icons.choice.rawValue).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit)
-      .environment(\.colorScheme, icons.macDark ? .dark : .light)
-  }
-}

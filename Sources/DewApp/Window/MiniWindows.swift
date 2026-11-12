@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Pop-out "mini-windows": 600×600 default (persisted size, min 400×400), borderless with a
 /// header over a frosted background (`MiniWindowHeaderView`, 43 pt; Liquid Glass from macOS 26, `MiniWindowBackground`),
@@ -165,7 +164,6 @@ final class MiniWindowRegistry {
 
   /// A link's mini-window showing the page that was already open where the link went (`MiniWindowState.alreadyOpen`).
   func showsAlreadyOpenPage(_ tab: BrowserTab) -> Bool { controllers[tab.id]?.state.alreadyOpen ?? false }
-
 
   /// Tab shown by `window` when it is a pop-out mini-window.
   func tabID(for window: NSWindow) -> UUID? {
@@ -463,21 +461,6 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private func makeRootView(tab: BrowserTab) -> NSView {
-    let root = MiniWindowRootView(tab: tab, prompt: prompt, modals: modals, window: state, workspaceList: workspaceList,
-                                  setFullScreen: { [weak self] on in
-                                    guard let window = self?.window, window.styleMask.contains(.fullScreen) != on else { return }
-                                    window.toggleFullScreen(nil)
-                                  },
-                                  questionDidChange: { [weak self] showing in self?.questionDidChange(showing: showing) })
-      .environment(app)
-      .environment(app.palette)
-      .sidebarAnimationPolicy(app)
-    let hosting = NSHostingView(rootView: root)
-    hosting.sizingOptions = []
-    return hosting
-  }
-
   /// The browser window it was opened from closed: `app` is another window's now (its palette, its questions when the
   /// page returns).
   func rehome(to app: AppState) {
@@ -509,7 +492,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   /// While a question shows, the page under the scrim gets no hover effects and gives up the keyboard (the main
   /// window: `updateMouseShield`, `modalPresentationDidChange`); afterwards the page takes the keyboard back.
-  private func questionDidChange(showing: Bool) {
+  func questionDidChange(showing: Bool) {
     guard let tab, let browser = app.runtime.browser(for: tab), let window else { return }
     browser.setIgnoresMouseMoves(showing)
     if showing {
@@ -829,187 +812,6 @@ final class MiniWindow: NSWindow {
     ExitKeyKeeper.noteInput(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }
-  }
-}
-
-struct MiniWindowRootView: View {
-  let tab: BrowserTab
-  let prompt: MiniWindowPrompt
-  let modals: ModalPresenter
-  let window: MiniWindowState
-  /// A link's ⌄ list (`MiniWindowController.workspaceList`).
-  var workspaceList: MiniWindowWorkspaceList?
-  /// HTML fullscreen in a pop-out: the mini-window goes full screen with the page edge to edge.
-  var setFullScreen: (Bool) -> Void = { _ in }
-  /// A question came up over the page (true) or the last one went away.
-  var questionDidChange: (Bool) -> Void = { _ in }
-  @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
-
-  /// "Open subpage?" or a question of the page.
-  private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil }
-
-  private var commandModalShowing: Bool {
-    app.commandSystem.map { CommandModalLayer.showsContent($0.env.modals, miniWindowTabID: tab.id) } ?? false
-  }
-
-  /// A Peek over the page (a link of its shown here, 2026-11-06), as in the main window: the page card cut back a
-  /// gutter and blurred, the Peek's card on it, its buttons beside it.
-  private var peek: (handle: any BrowserHandle, sourceID: UUID)? {
-    guard case .popup(let handle, let sourceID)? = modals.current, app.runtime.isPeek(handle) else { return nil }
-    return (handle, sourceID)
-  }
-
-  var body: some View {
-    GeometryReader { proxy in
-      let fullscreen = tab.liveState.isFullscreen
-      let header = MiniWindowHeaderView.height
-      let cardFrame = fullscreen ? CGRect(origin: .zero, size: proxy.size)
-        : CGRect(x: 8, y: header, width: proxy.size.width - 16, height: proxy.size.height - header - 8)
-      // The page card sits 8 pt in from the window's edges and is built like the main window's (`PaneCard`): rounded by
-      // the same rule (11 pt in macOS 26's 16 pt window; it was 8), its page 1 pt inside a faint outline, concentric.
-      let radius = fullscreen ? 0 : ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
-      let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
-      let pageFrame = cardFrame.insetBy(dx: inset, dy: inset)
-      let pageRadius = max(0, radius - inset)
-      let peek = fullscreen ? nil : self.peek
-      let peekInset = peek == nil ? 0 : ShellGeometry.margin
-      ZStack(alignment: .topLeading) {
-        if fullscreen {
-          Color.black
-        } else {
-          MiniWindowBackground(cornerRadius: app.layout.windowCornerRadius)
-          MiniWindowHeaderView(tab: tab, window: window, workspaceList: workspaceList)
-            .frame(width: proxy.size.width, height: header)
-        }
-        // Behind a Peek the page and its outline close in on the Peek's spring, run by Core Animation: the page's own
-        // view by its mask (`BrowserContainerView.cutBack`), the outline by `PeekCardEdges`.
-        BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: pageFrame.size),
-                        cornerRadius: pageRadius, isMiniWindow: true, cutBack: peekInset,
-                        browserGeneration: tab.liveState.browserGeneration)
-          .frame(width: pageFrame.width, height: pageFrame.height)
-          .overlay {
-            if !fullscreen {
-              PeekCardEdges(role: .outline, color: Color.primary.opacity(0.05), lineWidth: 1, cornerRadius: radius, inset: peekInset)
-            }
-          }
-          .withElevation(fullscreen ? .base : .low)
-          .offset(x: pageFrame.minX, y: pageFrame.minY)
-        // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
-        // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
-        if tab.liveState.trouble == nil {
-          SlowPageOverlay(tab: tab)
-            .id(tab.id)
-            .frame(width: pageFrame.width, height: pageFrame.height)
-            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
-            .offset(x: pageFrame.minX, y: pageFrame.minY)
-        }
-        // Stuck or crashed: only this page frosts over, with its card.
-        PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: pageFrame.size))
-          .frame(width: pageFrame.width, height: pageFrame.height)
-          .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
-          .offset(x: pageFrame.minX, y: pageFrame.minY)
-        // ⌘F: the find bar over the top of the page, as in a pane (it slides in from under the header).
-        ZStack(alignment: .top) {
-          if tab.liveState.isFinding && !fullscreen {
-            FindBarView(tab: tab, inMiniWindow: true).transition(.move(edge: .top))
-          }
-        }
-        .frame(width: pageFrame.width, height: pageFrame.height, alignment: .top)
-        .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
-        .offset(x: pageFrame.minX, y: pageFrame.minY)
-        .animationWrapper(.easeInOut(duration: 0.2), value: tab.liveState.isFinding)
-        // A question or a modal over the page covers the find bar too (not the header, whose tooltips stay).
-        .dewToolTipsHidden(pageQuestionShowing || commandModalShowing)
-        // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
-        // transition — the first click after answering would otherwise hit the fading scrim, see r6 notes).
-        ZStack {
-          if let request = prompt.request {
-            ZStack {
-              Color.black.opacity(0.1)
-                .contentShape(Rectangle())
-                .onTapGesture { prompt.answer(false) }
-              ConfirmationModalView(request: request)
-                .glassPanelShadow()
-            }
-            .transition(.opacity)
-          } else if let modal = modals.current, peek == nil {
-            // What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the
-            // page is, not in the main window.
-            ZStack {
-              Color.black.opacity(0.1)
-                .contentShape(Rectangle())
-                .onTapGesture { ModalLayer.backdropTapped(modal, in: modals, app: app) }
-              PresentedModalView(modal: modal, presenter: modals, popupSize: popupSize(in: pageFrame.size),
-                                 popupLimit: PresentedModalView.popupLimit(in: pageFrame.size))
-            }
-            .transition(.opacity)
-          }
-        }
-        .frame(width: pageFrame.width, height: pageFrame.height)
-        .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
-        .offset(x: pageFrame.minX, y: pageFrame.minY)
-        .allowsHitTesting(pageQuestionShowing)
-        .animationWrapper(.easeInOut(duration: 0.2), value: pageQuestionShowing)
-        // Peek: the page blurred behind it; a click beside it (on the page) closes it, as in the main window.
-        if let peek, prompt.request == nil {
-          let blurred = ShellGeometry.peekShrunk(cardFrame)
-          Color.clear
-            .contentShape(Rectangle())
-            .frame(width: cardFrame.width, height: cardFrame.height)
-            .offset(x: cardFrame.minX, y: cardFrame.minY)
-            .onTapGesture { if let modal = modals.current { ModalLayer.backdropTapped(modal, in: modals, app: app) } }
-          PeekBlurView(cornerRadius: radius, size: blurred.size)
-            .frame(width: blurred.width, height: blurred.height)
-            .offset(x: blurred.minX, y: blurred.minY)
-            .allowsHitTesting(false)
-          PeekModalContainer(handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals,
-                             frames: ShellGeometry.peek(over: cardFrame, buttons: 2), inMiniWindow: true)
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .id(peek.handle.id)
-            .transition(.opacity)
-        }
-        // Command modals presented while this was the key mini-window (Save password?, credentials, …).
-        if let commands = app.commandSystem {
-          CommandModalLayer(system: commands, windowSize: pageFrame.size, miniWindowTabID: tab.id)
-            .frame(width: pageFrame.width, height: pageFrame.height)
-            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
-            .offset(x: pageFrame.minX, y: pageFrame.minY)
-            .allowsHitTesting(commandModalShowing)
-        }
-        // Old `ExternalTabWindowView`: toasts over the page while this is the key window (the main window hides its
-        // own then), so "Copied link" and co. show where the click was.
-        ToastStackView()
-          .frame(width: cardFrame.width, height: cardFrame.height, alignment: .bottom)
-          .offset(x: cardFrame.minX, y: cardFrame.minY)
-          .opacity(window.looksKey ? 1 : 0)
-          .allowsHitTesting(window.looksKey)
-          .animationWrapper(.easeInOut(duration: 0.2), value: window.looksKey)
-        // The first link from another app: under the header's right end, pointing at its ways out. Back once a card or
-        // question over the page is gone: it would cover the card's ✓ / pop out / send to side.
-        if window.showsTip, !fullscreen, !pageQuestionShowing, !commandModalShowing, !window.showWorkspaceList {
-          MiniWindowExternalTip(tab: tab) { window.showsTip = false }
-            .frame(width: proxy.size.width - 10, alignment: .trailing)
-            .offset(y: header + 4)
-            .transition(.opacity)
-        }
-      }
-      .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : app.layout.windowCornerRadius, style: .continuous))
-      .onChange(of: fullscreen) { _, on in setFullScreen(on) }
-      .onChange(of: pageQuestionShowing || commandModalShowing) { _, showing in questionDidChange(showing) }
-      .onAppear { if pageQuestionShowing || commandModalShowing { questionDidChange(true) } }
-    }
-    .ignoresSafeArea()
-    // The chrome, toasts and lists follow the
-    // theme like the main window (a dark theme under a light system drew dark text on the dark toast cards).
-    .preferredColorScheme(palette.resolvedColorScheme)
-    .onAppear { app.refreshDisplayedTabs(immediately: true) }
-  }
-
-  /// The popup modal (548 × 548 in the main window) fits the page card with its action bar.
-  private func popupSize(in card: CGSize) -> CGSize {
-    CGSize(width: min(Metrics.popupModalSize.width, card.width - 32),
-           height: min(Metrics.popupModalSize.height, card.height - 32 - 38))
   }
 }
 

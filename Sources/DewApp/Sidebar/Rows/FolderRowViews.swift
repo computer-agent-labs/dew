@@ -2,31 +2,6 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Folder rows (`PageFolder`, 2026-10-23/24): indented, a tinted card for the pages only, and the favicons
-/// aligned with the folder icon. Everything sits on two icon lines: a folder's caret where every page's icon
-/// is, its icon one subpage indent right, where a subpage's favicon is; its pages indented that much, on a tinted card
-/// that starts just before them, so their favicons line up with the folder's icon.
-enum FolderMetrics {
-  /// The pages' indent on a folder's card: a subpage's (`Metrics.subTabIndent`).
-  static let indent = Metrics.subTabIndent
-  /// The card's room around the pills on it, on every side, as much as the pills' gap between each other: beside them,
-  /// and above its first row and under its last (the rows' own 2 pt, plus `cardEdgePadding`). Its corners follow the
-  /// pills' corners.
-  static let cardInset: CGFloat = 4
-  static let cardCornerRadius = Metrics.tabRowCornerRadius + cardInset
-  static let cardEdgePadding = cardInset - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
-  /// A divider's row: a page's pill, in the card's 40 pt rhythm less the pills' 4 pt gap (it was 32, squeezed against
-  /// its box's top edge).
-  static let dividerRowHeight: CGFloat = 36
-}
-
-extension SidebarRow.CardEdges {
-  /// The card's room added above its first row (`FolderMetrics.cardEdgePadding`); none without its tint.
-  var paddingTop: CGFloat { top && tinted ? FolderMetrics.cardEdgePadding : 0 }
-  /// The card's room added under its last row.
-  var paddingBottom: CGFloat { bottom && tinted ? FolderMetrics.cardEdgePadding : 0 }
-}
-
 /// The tinted card behind a folder's pages, dividers and drop area: each of its rows draws its part
 /// (`SidebarRow.CardEdges`), from just before the indented pills to the row's right edge. None under a closed folder's
 /// page peeking out. A divider's rows draw their part of its box (`DividerBoxMark`).
@@ -861,37 +836,3 @@ struct FolderIconPicker: View {
 
 // MARK: - Right-click on the list's empty space
 
-/// The list's empty space (below the pages, the New Page row, a section's label), right-clicked: "New Page", "New
-/// Folder".
-@MainActor
-enum SidebarEmptySpaceMenu {
-  static func make(app: AppState) -> NSMenu? {
-    guard let workspace = app.currentWorkspace else { return nil }
-    let menu = NSMenu()
-    menu.addItem(ClosureMenuAction.item(title: "New Page", symbol: "plus") { [weak app] in
-      app?.actions.newPage(inSide: false)
-    })
-    menu.addItem(ClosureMenuAction.item(title: "New Folder", symbol: "folder.badge.plus") { [weak app, weak workspace] in
-      guard let app, let workspace, let folder = app.actions.createFolder(in: workspace) else { return }
-      app.sidebar.renamingFolderItemID = folder.id
-    })
-    return menu
-  }
-}
-
-/// An `NSMenuItem` running a closure: its target, kept alive by the item (a menu item's target is weak).
-@MainActor
-final class ClosureMenuAction: NSObject {
-  private let handler: @MainActor () -> Void
-  init(_ handler: @escaping @MainActor () -> Void) { self.handler = handler }
-  @objc func run() { handler() }
-
-  static func item(title: String, symbol: String? = nil, handler: @escaping @MainActor () -> Void) -> NSMenuItem {
-    let action = ClosureMenuAction(handler)
-    let item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: "")
-    item.target = action
-    item.representedObject = action
-    if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-    return item
-  }
-}

@@ -25,7 +25,7 @@ public struct EmbossedEdges: ViewModifier {
 
   /// How far the shadow shows beyond the shape (offset plus blur: under half a level is left 4 pt out): a container that
   /// clips leaves this much room.
-  public static let shadowReach: CGFloat = 5
+  public static let shadowReach = EmbossMetrics.shadowReach
 
   /// The light's stops along the shape's top-left → bottom-right diagonal, placed from its size so every shape gets the
   /// light chosen for an applet tile (about 72 × 42 pt, where these are the tile's stops 0.09 / 0.75 / 0.9):
