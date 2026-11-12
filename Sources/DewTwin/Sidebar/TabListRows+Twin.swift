@@ -132,9 +132,15 @@ final class HostingCellView: NSTableCellView {
     view.frame = bounds
   }
 
+  /// Counted as today's row host counts its passes, so the shell-perf trials read both the same.
   override func layout() {
+    SidebarCellCounters.layouts += 1
+    SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
+    let t0 = CACurrentMediaTime()
     super.layout()
     content?.frame = bounds
+    SidebarCellCounters.layoutMs += (CACurrentMediaTime() - t0) * 1000
+    SwitchCost.add("layout.rows", ms: (CACurrentMediaTime() - t0) * 1000)
   }
 }
 

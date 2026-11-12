@@ -92,7 +92,16 @@ final class TwinRootView: NSView {
 
   // MARK: Layout
 
+  /// Counted as today's root host counts its passes (`RootHostingView`), so the shell-perf trials read both the same.
   override func layout() {
+    let t0 = CACurrentMediaTime()
+    layoutShell()
+    SidebarCellCounters.rootLayouts += 1
+    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
+    SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+  }
+
+  private func layoutShell() {
     super.layout()
     let geo = ShellGeometry(input(size: bounds.size))
     let motion = nextMotion
