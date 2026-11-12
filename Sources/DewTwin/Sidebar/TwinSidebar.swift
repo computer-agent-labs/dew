@@ -13,8 +13,8 @@ import DewCore
 /// shadow too; a placement change while hidden doesn't animate.
 ///
 /// Built so far: the docked column and the floating panel, the workspace column's tiles, the applets, the workspace's
-/// title and actions row, the page list, the floating panel's header, the player card. Not yet: the crash note and update
-/// cards under the list, the workspace row option, the swipe between workspaces
+/// title and actions row, the page list, the floating panel's header, the player card, the update card. Not yet: the
+/// crash note under the list, the workspace row option, the swipe between workspaces
 /// (`TwinStub`; their room is kept).
 @MainActor
 final class TwinSidebar: NSView {
@@ -43,6 +43,8 @@ final class TwinSidebar: NSView {
   /// The player card under the column, and one on its way out.
   private var nowPlaying: TwinNowPlayingCard?
   private var shownCardID: UUID?
+  /// "Update ready" under the list while a downloaded update waits for the restart.
+  private var updateCard: TwinUpdateReadyCard?
   /// The curve the next layout's moves run on (a card coming, going or growing), nil otherwise.
   private var layoutMotion: Animation?
   /// On screen (not hidden past the window's edge).
@@ -88,7 +90,17 @@ final class TwinSidebar: NSView {
     cardObservation = TwinObservation(read: { [weak self] in
       _ = self?.app.nowPlaying.cardID
       _ = self?.app.nowPlaying.tab?.id
-    }, changed: { [weak self] _ in self?.updateNowPlaying() })
+      _ = self?.app.readyUpdateVersion
+      _ = self?.app.services.updateCardState
+      _ = self?.app.services.updateCardAnswering
+      _ = self?.app.crashNote
+    }, changed: { [weak self] _ in
+      self?.updateNowPlaying()
+      self?.updateUpdateCard()
+    })
+    // As the window opens: in place, no entrance.
+    updateNowPlaying(animated: false)
+    updateUpdateCard(animated: false)
     updateWorkspace()
     E2EViewFramesTwin.tag(self, "sidebar")
   }
@@ -174,12 +186,12 @@ final class TwinSidebar: NSView {
 
   /// `NowPlayingSlot`: the window's page of the moment's card slides up from the bottom edge, fading in, and pushes the
   /// list up; another page's slides in as a new one; gone, it slides back down (fastSnap, with the column).
-  private func updateNowPlaying() {
+  private func updateNowPlaying(animated: Bool = true) {
     let controller = app.nowPlaying!
     let id = controller.card != nil && controller.tab != nil ? controller.cardID : nil
     guard id != shownCardID else { return }
     shownCardID = id
-    let motion = AnimationPolicy.app(.fastSnap)
+    let motion = animated ? AnimationPolicy.app(.fastSnap) : nil
     if let old = nowPlaying {
       nowPlaying = nil
       old.onHeightChange = nil
@@ -204,6 +216,48 @@ final class TwinSidebar: NSView {
       TwinLayerMotion.set(card.layer!, "opacity", to: 1, animation: motion)
     }
     relayout(motion)
+  }
+
+  /// `TabColumnView`'s card: the note after a crash (not built yet), else a downloaded update's card until the restart. It
+  /// pushes the list up and takes the bottom place, sliding up from the bottom edge and fading in (fastSnap).
+  private func updateUpdateCard(animated: Bool = true) {
+    if app.crashNote != nil { TwinStub.notBuilt("crash note card") }
+    let version = app.crashNote == nil ? app.readyUpdateVersion : nil
+    guard version != updateCard?.version else { return }
+    let motion = animated ? AnimationPolicy.app(.fastSnap) : nil
+    if let old = updateCard {
+      updateCard = nil
+      TwinLayerMotion.set(old, frame: old.frame.offsetBy(dx: 0, dy: old.frame.height + 8), animation: motion)
+      TwinLayerMotion.set(old.layer!, "opacity", to: 0, animation: motion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.6)) { [weak old] in old?.removeFromSuperview() }
+    }
+    if let version {
+      let card = TwinUpdateReadyCard(app: app, version: version)
+      addSubview(card)
+      updateCard = card
+      let place = updateCardFrame(below: columnBottom)
+      card.frame = place.offsetBy(dx: 0, dy: place.height + 8)
+      card.layer?.opacity = 0
+      card.layoutSubtreeIfNeeded()
+      TwinLayerMotion.set(card.layer!, "opacity", to: 1, animation: motion)
+    }
+    relayout(motion)
+  }
+
+  /// The page column's bottom: above the player card's slot (8 pt over the card), else the column's 8 pt margin.
+  private var columnBottom: CGFloat {
+    if let card = nowPlaying { return cardFrame(card).minY - 8 }
+    let c = columnRect.width > 0 ? columnRect : bounds
+    return c.maxY - 8
+  }
+
+  /// The update card, at the column's bottom (2 pt over it, level with the last workspace tile, with no player card and
+  /// no workspace row).
+  private func updateCardFrame(below bottom: CGFloat) -> CGRect {
+    let c = columnRect.width > 0 ? columnRect : bounds
+    let left: CGFloat = c.minX + 8 + (app.workspaceRow.isOn ? 0 : Metrics.workspaceTilePitch + 8)
+    let inset = app.workspaceRow.isOn || nowPlaying != nil ? 0 : Self.cardBottomInset
+    return CGRect(x: left, y: bottom - inset - TwinUpdateReadyCard.height, width: max(0, c.maxX - left - 8), height: TwinUpdateReadyCard.height)
   }
 
   /// Under the list, the slot's room above it: 8 pt, level with the last workspace tile (2 pt over the column's
@@ -291,6 +345,11 @@ final class TwinSidebar: NSView {
       TwinLayerMotion.set(card, frame: place, animation: layoutMotion)
       card.layoutSubtreeIfNeeded()
       card.layoutMotion = nil
+      bottom = place.minY - 8
+    }
+    if let card = updateCard {
+      let place = updateCardFrame(below: bottom)
+      TwinLayerMotion.set(card, frame: place, animation: layoutMotion)
       bottom = place.minY - 8
     }
     TwinLayerMotion.set(list, frame: CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, bottom - y)),

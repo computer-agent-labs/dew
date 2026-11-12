@@ -1,0 +1,629 @@
+import AppKit
+import DewCore
+
+/// The sidebar cards' look (Rows/Embossed.swift's `EmbossedCardBackground`): the frame's glass in the pills' corners
+/// (the incognito frame's fill in a private window), else the applet tiles' light chip (white 6 % dark / 42 % light);
+/// embossed.
+@MainActor
+final class TwinEmbossedCard: NSView {
+  private let app: AppState
+  private let fill = NSView()
+  private var glass: NSView?
+  private let chip = CAShapeLayer()
+  private let emboss = TwinEmboss()
+  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { needsLayout = true } }
+  /// A circle's (the restart button's): its accent wash and hover light over the glass.
+  private let wash = CAShapeLayer()
+  var washColor: NSColor? { didSet { needsLayout = true } }
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.wantsLayer = true
+    for l in [chip, wash] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()] }
+    layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(chip)
+    layer?.addSublayer(wash)
+    layer?.addSublayer(emboss.light)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let palette = app.palette
+    let path = TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
+    if palette.glassFrame, #available(macOS 26, *) {
+      let view = (glass as? NSGlassEffectView) ?? {
+        let view = NSGlassEffectView()
+        view.contentView = fill
+        addSubview(view, positioned: .below, relativeTo: nil)
+        glass = view
+        return view
+      }()
+      view.frame = bounds
+      view.cornerRadius = min(cornerRadius, bounds.height / 2)
+      fill.frame = view.bounds
+      fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      fill.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      chip.isHidden = true
+    } else {
+      glass?.removeFromSuperview()
+      glass = nil
+      chip.isHidden = false
+      chip.frame = bounds
+      chip.path = path
+      chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+    }
+    wash.isHidden = washColor == nil
+    wash.frame = bounds
+    wash.path = path
+    wash.fillColor = washColor?.cgColor(in: appearance)
+    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
+
+/// "Update ready  [↑]" under the pages (Updates/UpdateReadyCard.swift's `UpdateReadyCard`, in AppKit): 41 pt, its icon
+/// and "Update ready" (13 pt, primary 80 %; 12 pt with a tighter inset in a narrower column, shrinking a little in the
+/// narrowest), then the restart button 8.5 pt from the right edge: an arrow up (12 pt bold, the accent) on a 24 pt
+/// embossed glass circle washed with the accent at 22 % (more light on it hovered); its tooltip says what it does. The
+/// icon plays when the card comes (after its own 0.45 s entrance) and when the pointer enters it.
+///
+/// After Restart it answers in place (`UpdateCardState`, `ReadyUpdateFlow`), the same size: "Restarting…" while the
+/// feed is read and after the quit is sent, "Downloading…" while a newer build found then downloads (Dew restarts with it
+/// when it's ready), each with a small grey spinner where the button was; "Couldn't download" in the failure colour
+/// with Try again (an arrow round, on the same circle) when that download failed.
+///
+/// It answers Check for updates the same way, brought into sight (`UpdateCardReveal`): "Checking…" with the spinner,
+/// then "Downloading…", Update ready (its icon played again), "You're up to date" (a grey check where the button goes,
+/// gone after 5 s) or "Couldn't check" in the failure colour with Try again (gone after 5 s); its own answers show the
+/// icon's plain window, with no badge. The pointer over the card keeps an answer that goes by itself.
+@MainActor
+final class TwinUpdateReadyCard: NSView {
+  private let app: AppState
+  let version: String
+  private let background: TwinEmbossedCard
+  private let icon = TwinUpdateReadyIcon()
+  private let label = NSTextField(labelWithString: "Update ready")
+  private let button: RestartButton
+  private let spinner = WaitSpinner()
+  private let check = UpToDateCheck()
+  private var tip: TwinToolTip?
+  private var spinnerTip: TwinToolTip?
+  private var checkTip: TwinToolTip?
+  private var revealObservation: TwinObservation?
+  private var tracking: NSTrackingArea?
+  /// What it shows, kept from its observation: `layout()` reads only this.
+  private(set) var state: UpdateCardState
+  /// Its icon shows the update badge (E2E).
+  var iconShowsBadge: Bool { icon.showsBadge }
+  private var observation: TwinObservation?
+  static let buttonSize: CGFloat = 24
+  static let height: CGFloat = 41
+
+  init(app: AppState, version: String) {
+    self.app = app
+    self.version = version
+    state = app.services.updateCardState
+    background = TwinEmbossedCard(app: app)
+    button = RestartButton(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    for view in [background, icon, label, button, spinner, check] as [NSView] { addSubview(view) }
+    label.lineBreakMode = .byClipping
+    label.maximumNumberOfLines = 1
+    button.action = { [weak self] in self?.pressed() }
+    tip = TwinToolTip(on: button, app: app, text: { [weak self] in self?.buttonTip() ?? "" }, side: .above)
+    spinnerTip = TwinToolTip(on: spinner, app: app, text: { [weak self] in
+      guard case let .downloading(version) = self?.state else { return "" }
+      return "Downloading version \(version)."
+    }, side: .above)
+    checkTip = TwinToolTip(on: check, app: app, text: { [weak self] in
+      guard case let .upToDate(version) = self?.state else { return "" }
+      return "Dew \(version) is the newest version."
+    }, side: .above)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier("sidebar.updateReady")
+    E2EViewFramesTwin.tag(self, "sidebar.updateReady")
+    show(state)
+    observation = TwinObservation(read: { [weak app] in _ = app?.services.updateCardState }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.show(self.app.services.updateCardState)
+    })
+    // Brought into sight for Check for updates: Update ready's icon plays again.
+    revealObservation = TwinObservation(read: { [weak app] in _ = app?.services.updateCardReveals }, changed: { [weak self] _ in
+      guard let self, self.state == .ready else { return }
+      self.icon.play(lead: 0.3)
+    })
+  }
+
+  /// Try again: after a download or a check that failed.
+  private var retries: Bool {
+    switch state {
+    case .failed, .checkFailed: true
+    default: false
+    }
+  }
+
+  private func pressed() {
+    // Try again: the download again with the restart, or the check again.
+    if case .checkFailed = state { app.updater?.checkForUpdates() } else { app.updater?.restartToUpdate() }
+  }
+
+  private func buttonTip() -> String {
+    if retries { return "Try again" }
+    return "Restart to get version \(version)"
+  }
+
+  /// The words and the button (or the spinner in its place) for `new`, set once per change.
+  private func show(_ new: UpdateCardState) {
+    let old = state
+    state = new
+    icon.showsBadge = new.showsUpdateBadge
+    // Update ready as Check for updates' answer, or once a download is done: its icon plays.
+    if new == .ready, window != nil {
+      switch old {
+      case .checking, .downloading: icon.play(lead: 0.1)
+      default: break
+      }
+    }
+    let words: String
+    let waiting: Bool
+    var upToDate = false
+    switch new {
+    case .ready: words = "Update ready"; waiting = false
+    case .restarting: words = "Restarting…"; waiting = true
+    case .downloading: words = "Downloading…"; waiting = true
+    case .failed: words = "Couldn’t download"; waiting = false
+    case .checking: words = "Checking…"; waiting = true
+    case .upToDate: words = "You’re up to date"; waiting = false; upToDate = true
+    case .checkFailed: words = "Couldn’t check"; waiting = false
+    }
+    if label.stringValue != words { label.stringValue = words }
+    let retry = retries
+    button.symbol = retry ? "arrow.clockwise" : "arrow.up"
+    button.setAccessibilityLabel(retry ? "Try again" : "Restart now")
+    button.setAccessibilityIdentifier(retry ? "sidebar.updateReady.tryAgain" : "sidebar.updateReady.restart")
+    button.isHidden = waiting || upToDate
+    spinner.waiting = waiting
+    spinner.setAccessibilityLabel(waiting ? words : nil)
+    check.isHidden = !upToDate
+    if waiting {
+      E2EViewFramesTwin.tag(spinner, "sidebar.updateReady.spinner")
+    } else if upToDate {
+      E2EViewFramesTwin.tag(check, "sidebar.updateReady.upToDate")
+    } else {
+      E2EViewFramesTwin.tag(button, retry ? "sidebar.updateReady.tryAgain" : "sidebar.updateReady.restart")
+    }
+    needsLayout = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // After the card's own entrance (about 0.3 s). Check for updates' own answers show the plain window, at rest.
+    if window != nil, state.showsUpdateBadge { icon.play(lead: 0.45) }
+  }
+
+  override func layout() {
+    super.layout()
+    background.frame = bounds
+    // `ViewThatFits`: 13 pt inset 12, else 12 pt inset 9, else 12 pt inset 9 with the words shrinking to 80 %.
+    let trailing = (Self.height - Self.buttonSize) / 2
+    var chosen: (size: CGFloat, inset: CGFloat, scale: CGFloat) = (12, 9, 1)
+    for (size, inset) in [(CGFloat(13), CGFloat(12)), (12, 9)] {
+      let words = (label.stringValue as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width
+      if inset + TwinUpdateReadyIcon.size.width + 6 + words + 6 + Self.buttonSize + trailing <= bounds.width {
+        chosen = (size, inset, 1)
+        break
+      }
+      chosen = (12, 9, 0.8)
+    }
+    label.font = .systemFont(ofSize: chosen.size)
+    // Couldn't download or check: the failure colour (design rule K27).
+    label.textColor = retries ? .alert : NSColor.labelColor.opacity(0.8)
+    let ls = label.intrinsicContentSize
+    icon.frame = CGRect(x: chosen.inset, y: (bounds.height - TwinUpdateReadyIcon.size.height) / 2, width: TwinUpdateReadyIcon.size.width,
+                        height: TwinUpdateReadyIcon.size.height)
+    let room = max(0, bounds.width - icon.frame.maxX - 6 - 6 - Self.buttonSize - trailing)
+    let shown = min(ls.width - 4, room)
+    let shrink = chosen.scale < 1 && shown < ls.width - 4 ? max(0.8, shown / (ls.width - 4)) : 1
+    label.frame = CGRect(x: icon.frame.maxX + 6 - 2, y: (bounds.height - ls.height) / 2, width: (ls.width - 4) * shrink + 4, height: ls.height)
+    if shrink < 1 {
+      label.font = .systemFont(ofSize: chosen.size * shrink)
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: icon.frame.maxX + 6 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    }
+    button.frame = CGRect(x: bounds.width - trailing - Self.buttonSize, y: (bounds.height - Self.buttonSize) / 2, width: Self.buttonSize,
+                          height: Self.buttonSize)
+    spinner.frame = button.frame
+    check.frame = button.frame
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    app.services.updateCardHovered = true
+    if state.showsUpdateBadge { icon.play(lead: 0) }
+  }
+
+  override func mouseExited(with event: NSEvent) { app.services.updateCardHovered = false }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if newWindow == nil { app.services.updateCardHovered = false }
+  }
+
+  /// "You're up to date"'s mark in the button's place: a check, 12 pt bold, in the secondary colour, not a button.
+  final class UpToDateCheck: NSView {
+    private let mark = CALayer()
+
+    init() {
+      super.init(frame: .zero)
+      wantsLayer = true
+      mark.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(mark)
+      isHidden = true
+      setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      if let image = TwinSymbols.image("checkmark", pointSize: 12, weight: .bold, color: .secondaryLabelColor,
+                                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        mark.contents = image.image
+        mark.contentsScale = image.scale
+        mark.bounds = CGRect(origin: .zero, size: image.size)
+        mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+  }
+
+  /// Restarting… and Downloading…'s wait in the button's place: the system's small indeterminate spinner, grey (design rule K26).
+  // Design exception K26: one spinner for the whole wait, not a bar for the download: Sparkle's extraction and its
+  // installer's preparing follow the download with no known length, so the card shows a spinner.
+  final class WaitSpinner: NSView {
+    private let indicator = NSProgressIndicator()
+
+    var waiting = false {
+      didSet {
+        guard waiting != oldValue else { return }
+        isHidden = !waiting
+        if waiting { indicator.startAnimation(nil) } else { indicator.stopAnimation(nil) }
+      }
+    }
+
+    init() {
+      super.init(frame: .zero)
+      indicator.style = .spinning
+      indicator.controlSize = .small
+      indicator.isIndeterminate = true
+      indicator.isDisplayedWhenStopped = false
+      addSubview(indicator)
+      isHidden = true
+      setAccessibilityElement(true)
+      setAccessibilityRole(.progressIndicator)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let size = indicator.intrinsicContentSize
+      let scale = window?.backingScaleFactor ?? 2
+      indicator.frame = CGRect(x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
+                               y: ((bounds.height - size.height) / 2 * scale).rounded() / scale, width: size.width, height: size.height)
+    }
+  }
+
+  /// The arrow on its embossed, accent-washed glass circle.
+  final class RestartButton: NSView {
+    var action: (() -> Void)?
+    /// The arrow up to restart, or the arrow round for Try again.
+    var symbol = "arrow.up" { didSet { if symbol != oldValue { needsLayout = true } } }
+    private let app: AppState
+    private let circle: TwinEmbossedCard
+    private let arrow = CALayer()
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init(app: AppState) {
+      self.app = app
+      circle = TwinEmbossedCard(app: app)
+      super.init(frame: .zero)
+      wantsLayer = true
+      addSubview(circle)
+      arrow.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(arrow)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel("Restart now")
+      setAccessibilityIdentifier("sidebar.updateReady.restart")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let dark = ColorMath.isDark(appearance)
+      circle.frame = bounds
+      circle.cornerRadius = bounds.height / 2
+      // The accent's wash, and hovered a little more light: one layer of their sum (white over the wash).
+      let accent = app.palette.accent.opacity(0.22)
+      circle.washColor = hovering ? NSColor.white.opacity(dark ? 0.08 : 0.3).flattened(over: accent) : accent
+      if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .bold, color: app.palette.accent, appearance: appearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        arrow.contents = image.image
+        arrow.contentsScale = image.scale
+        arrow.bounds = CGRect(origin: .zero, size: image.size)
+        arrow.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+  }
+}
+
+/// The Update ready card's icon (Updates/UpdateReadyIcon.swift's `UpdateReadyIcon`, in Core Animation): a Fig browser
+/// window with a Mandarin page behind it and a Mandarin badge with a white arrow on its corner, drawn from the same
+/// 64-point sketch at 19 / 52 (a 19 × 14.6 pt box; the badge reaches past its top-right corner). Played: after `lead`,
+/// the page tilts out from behind the window (0.6 s, snappy and bouncy springs), then the badge pops onto the corner
+/// (to 1.2 and back, 0.75–1.2 s), then the arrow hops up in it and shows (1.15–1.6 s). Reduce Motion shows it at rest.
+@MainActor
+final class TwinUpdateReadyIcon: NSView {
+  private static let scale: CGFloat = 19 / 52
+  static let size = CGSize(width: 52 * scale, height: 40 * scale)
+  private let page = CAShapeLayer()
+  private let windowShape = CAShapeLayer()
+  private let dots = CAShapeLayer()
+  private let pane = CAShapeLayer()
+  private let badge = CALayer()
+  private let circle = CAShapeLayer()
+  private let arrowLayer = CAShapeLayer()
+
+  private static let mandarin = CGColor(red: 1, green: 0.588, blue: 0.22, alpha: 1)
+  private static let fig = CGColor(red: 0.573, green: 0.447, blue: 1, alpha: 1)
+  private static let paper = CGColor(gray: 0.984, alpha: 1)
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.masksToBounds = false
+    // Sketch points, y down, from the box's top left (sketch 6.5, 12).
+    let s = Self.scale
+    layer?.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(-6.5 * s, -12 * s, 0), s, s, 1)
+    for l in [page, windowShape, dots, pane, circle, arrowLayer] as [CAShapeLayer] {
+      l.actions = ["path": NSNull(), "transform": NSNull(), "opacity": NSNull(), "position": NSNull(), "bounds": NSNull()]
+      l.anchorPoint = .zero
+      l.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
+    }
+    badge.actions = ["transform": NSNull(), "position": NSNull(), "bounds": NSNull()]
+    badge.anchorPoint = .zero
+    badge.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
+    page.path = Self.pagePath
+    page.fillColor = Self.mandarin
+    windowShape.path = Self.windowPath
+    windowShape.fillColor = Self.fig
+    let dotsPath = CGMutablePath()
+    for (x, y) in [(14.29, 22.07), (19.76, 21.56), (25.28, 20.97)] {
+      dotsPath.addEllipse(in: CGRect(x: x - 1.875, y: y - 1.875, width: 3.75, height: 3.75))
+    }
+    dots.path = dotsPath
+    dots.fillColor = Self.paper
+    pane.path = Self.panePath
+    pane.fillColor = Self.paper
+    circle.path = CGPath(ellipseIn: CGRect(x: 36.5, y: 2.5, width: 27, height: 27), transform: nil)
+    circle.fillColor = Self.mandarin
+    circle.strokeColor = Self.paper
+    circle.lineWidth = 3
+    let arrow = CGMutablePath()
+    arrow.move(to: CGPoint(x: 50, y: 22.5))
+    arrow.addLine(to: CGPoint(x: 50, y: 10))
+    arrow.move(to: CGPoint(x: 44.6, y: 15.2))
+    arrow.addLine(to: CGPoint(x: 50, y: 9.8))
+    arrow.addLine(to: CGPoint(x: 55.4, y: 15.2))
+    arrowLayer.path = arrow
+    arrowLayer.fillColor = nil
+    arrowLayer.strokeColor = NSColor.white.cgColor
+    arrowLayer.lineWidth = 4.2
+    arrowLayer.lineCap = .round
+    arrowLayer.lineJoin = .round
+    for l in [page, windowShape, dots, pane] { layer?.addSublayer(l) }
+    badge.addSublayer(circle)
+    badge.addSublayer(arrowLayer)
+    layer?.addSublayer(badge)
+    setAccessibilityElement(false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  /// The Mandarin badge with its arrow: off for Check for updates' own answers (Checking…, You're up to date, Couldn't
+  /// check), which show the plain window (`UpdateCardState.showsUpdateBadge`).
+  var showsBadge = true {
+    didSet {
+      guard showsBadge != oldValue else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      badge.isHidden = !showsBadge
+      if !showsBadge { for l in [page, badge, arrowLayer] as [CALayer] { l.removeAllAnimations() } }
+      CATransaction.commit()
+    }
+  }
+
+  /// Plays it once, the page moving `lead` seconds from now.
+  func play(lead: Double) {
+    guard showsBadge, AnimationPolicy.app.enabled, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    let wait = max(lead, 0.001)
+    let total = wait + 1.6
+    let fps = 120.0
+    let count = Int((total * fps).rounded(.up)) + 1
+    let times = (0..<count).map { min(1, Double($0) / fps / total) }
+    func at(_ k: Int) -> Double { Double(k) / fps }
+    // The page: −12 → 0 and −16° → 0 from `wait`, on snappy (+0.12) and bouncy (+0.1) springs over 0.6 s.
+    let pageValues: [NSValue] = (0..<count).map { k in
+      let t = at(k) - wait
+      let offset = t <= 0 ? -12 : Self.spring(from: -12, t: min(t, 0.6), response: 0.5, damping: 1 - 0.27)
+      let tilt = t <= 0 ? -16 : Self.spring(from: -16, t: min(t, 0.6), response: 0.5, damping: 1 - 0.4)
+      var m = CATransform3DMakeTranslation(offset + 42.3, 49, 0)
+      m = CATransform3DRotate(m, tilt * .pi / 180, 0, 0, 1)
+      m = CATransform3DTranslate(m, -42.3, -49, 0)
+      return NSValue(caTransform3D: m)
+    }
+    // The badge: 0.01 until wait + 0.75, a cubic up to 1.2 (0.28 s) and back to 1 (0.17 s), about its centre (50, 16).
+    let badgeValues: [NSValue] = (0..<count).map { k in
+      let scale = Self.cubic(at(k), [(0, 0.01), (wait + 0.75, 0.01), (wait + 1.03, 1.2), (wait + 1.2, 1)])
+      var m = CATransform3DMakeTranslation(50, 16, 0)
+      m = CATransform3DScale(m, scale, scale, 1)
+      m = CATransform3DTranslate(m, -50, -16, 0)
+      return NSValue(caTransform3D: m)
+    }
+    // The arrow: 7 below until wait + 1.15, up past its place (−2.5, 0.3 s) and back (0.15 s); in over 0.18 s.
+    let arrowValues: [NSValue] = (0..<count).map { k in
+      NSValue(caTransform3D: CATransform3DMakeTranslation(0, Self.cubic(at(k), [(0, 7), (wait + 1.15, 7), (wait + 1.45, -2.5), (wait + 1.6, 0)]), 0))
+    }
+    let opacityValues: [Double] = (0..<count).map { k in
+      let t = at(k) - (wait + 1.15)
+      return t <= 0 ? 0 : min(1, t / 0.18)
+    }
+    func run(_ layer: CALayer, _ keyPath: String, _ values: [Any]) {
+      let animation = CAKeyframeAnimation(keyPath: keyPath)
+      animation.values = values
+      animation.keyTimes = times.map { NSNumber(value: $0) }
+      animation.duration = total
+      animation.calculationMode = .linear
+      layer.add(animation, forKey: "twin.play.\(keyPath)")
+    }
+    run(page, "transform", pageValues)
+    run(badge, "transform", badgeValues)
+    run(arrowLayer, "transform", arrowValues)
+    run(arrowLayer, "opacity", opacityValues)
+  }
+
+  /// A spring from `from` to 0 at rest, `t` seconds in (SwiftUI's response and damping fraction).
+  private static func spring(from: Double, t: Double, response: Double, damping: Double) -> Double {
+    let w0 = 2 * .pi / response
+    let zeta = damping
+    let wd = w0 * (1 - zeta * zeta).squareRoot()
+    return from * exp(-zeta * w0 * t) * (cos(wd * t) + zeta * w0 / wd * sin(wd * t))
+  }
+
+  /// Through `points` (time, value): held flat before the first move, Catmull-Rom between the moving ones (SwiftUI's
+  /// cubic keyframes pass through each value smoothly).
+  private static func cubic(_ t: Double, _ points: [(Double, Double)]) -> Double {
+    guard let first = points.first, let last = points.last else { return 0 }
+    if t <= points[1].0 { return first.1 }
+    if t >= last.0 { return last.1 }
+    var i = 1
+    while i < points.count - 1, t > points[i + 1].0 { i += 1 }
+    let p0 = points[max(1, i - 1)], p1 = points[i], p2 = points[min(points.count - 1, i + 1)], p3 = points[min(points.count - 1, i + 2)]
+    let u = (t - p1.0) / max(1e-9, p2.0 - p1.0)
+    // Tangents scaled to the segment (a non-uniform Catmull-Rom), flat at the hold and the end.
+    let m1 = i == 1 ? 0 : (p2.1 - p0.1) / max(1e-9, p2.0 - p0.0) * (p2.0 - p1.0)
+    let m2 = i + 1 >= points.count - 1 ? 0 : (p3.1 - p1.1) / max(1e-9, p3.0 - p1.0) * (p2.0 - p1.0)
+    let u2 = u * u, u3 = u2 * u
+    return (2 * u3 - 3 * u2 + 1) * p1.1 + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * p2.1 + (u3 - u2) * m2
+  }
+
+  private enum Segment {
+    case line(CGFloat, CGFloat)
+    case curve(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)
+  }
+
+  private static func sketch(start: (CGFloat, CGFloat), _ segments: [Segment]) -> CGPath {
+    let p = CGMutablePath()
+    p.move(to: CGPoint(x: start.0, y: start.1))
+    for segment in segments {
+      switch segment {
+      case let .line(x, y): p.addLine(to: CGPoint(x: x, y: y))
+      case let .curve(x, y, x1, y1, x2, y2):
+        p.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
+      }
+    }
+    p.closeSubpath()
+    return p
+  }
+
+  private static let pagePath = sketch(start: (57.01, 26.42), [
+    .curve(55.522, 39.71, 56.882, 29.068, 56.242, 33.164), .curve(54.634, 44.158, 55.322, 41.422, 55.066, 42.982),
+    .curve(47.138, 49.214, 53.338, 47.606, 50.49, 49.278), .line(42.33, 49.054), .line(49.066, 17.674),
+    .curve(57.01, 26.426, 54.538, 17.898, 57.218, 21.714),
+  ])
+
+  private static let windowPath = sketch(start: (52.34, 37.39), [
+    .curve(51.908, 42.766, 52.476, 39.454, 52.38, 41.246), .curve(43.076, 49.03, 50.74, 46.63, 47.284, 48.934),
+    .curve(17.966, 50.038, 34.636, 49.246, 25.566, 49.67), .curve(8.486, 41.478, 12.942, 50.286, 9.102, 47.15),
+    .curve(7.558, 28.948, 8.15, 38.406, 7.838, 33.134), .curve(7.918, 22.924, 7.406, 26.596, 7.502, 24.604),
+    .curve(15.982, 15.82, 8.974, 18.676, 11.878, 16.196), .curve(40.602, 13.916, 23.638, 15.1, 34.232, 14.244),
+    .curve(45.954, 14.74, 42.794, 13.804, 44.554, 14.06), .curve(50.866, 21.796, 48.626, 16.012, 50.234, 18.524),
+    .curve(51.738, 29.972, 51.282, 23.948, 51.482, 26.756), .curve(52.346, 37.388, 51.938, 32.54, 52.202, 35.26),
+  ])
+
+  private static let panePath = sketch(start: (48.98, 39.06), [
+    .curve(43.356, 45.452, 49.236, 42.78, 46.62, 45.34), .curve(17.496, 46.676, 34.772, 45.82, 23.626, 46.556),
+    .curve(11.848, 41.332, 14.496, 46.748, 12.12, 44.46), .curve(11.016, 31.132, 11.584, 38.004, 11.232, 33.692),
+    .curve(14.8, 27.156, 10.8, 28.516, 11.936, 27.412), .curve(43.59, 24.9, 23.688, 26.38, 37.44, 25.268),
+    .curve(48.166, 28.556, 46.734, 24.7, 47.982, 25.676), .curve(48.974, 39.056, 48.374, 32.204, 48.75, 36.124),
+  ])
+}
+
+/// The Update ready card's button size, as the sidebar-bottom suite reads it (`UpdateReadyCard.buttonSize`): the twin's.
+@MainActor
+enum UpdateReadyCard {
+  static var buttonSize: CGFloat { TwinUpdateReadyCard.buttonSize }
+}
