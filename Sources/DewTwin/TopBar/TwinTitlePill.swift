@@ -10,13 +10,13 @@ import DewCore
 ///
 /// While the sidebar is hidden by choice (and always in a mini-window's pill), the workspace leads the title.
 ///
-/// Not built yet: the summary button, the incognito tag, picture in picture, passwords and
-/// translator buttons, the URL title, the right-click menu, the site settings popover, tooltips (`TwinStub`).
+/// Not built yet: the incognito tag, picture in picture and passwords buttons, the URL title, the right-click menu, the
+/// site settings popover, tooltips (`TwinStub`).
 @MainActor
 final class TwinTitlePill: NSView {
   private let app: AppState
   let side: Bool
-  var tab: BrowserTab? { didSet { if tab !== oldValue { favicon.tab = tab; observe() } } }
+  var tab: BrowserTab? { didSet { if tab !== oldValue { favicon.tab = tab; summary?.tab = tab; observe() } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
 
   private let back = TwinNavButton(forward: false)
@@ -29,6 +29,13 @@ final class TwinTitlePill: NSView {
   private let titleGroup = NSView()
   private let reload: TwinPillIconButton
   private let copyLink: TwinPillIconButton
+  /// Dew Agent's Summarize, after the focus indicator (not in a mini-window's pill or a private page's).
+  private let summary: (any TitleSummaryButton)?
+  /// "Translate", before copy link: on a page in another language, while its popover shows or Dew Agent rewords the page.
+  private let translator = TwinPillIconButton(symbol: "character.bubble.fill")
+  private lazy var translatorPopover = AppExtras.topBar?.translatorPopover(app: app)
+  /// The page the translator's popover is attached for (nil: detached).
+  private weak var translatorTab: BrowserTab?
   /// "<icon> Work /" before the title while the sidebar is hidden by choice (always in a mini-window's pill): a click
   /// shows the sidebar.
   private let breadcrumb = TwinBreadcrumb()
@@ -55,6 +62,7 @@ final class TwinTitlePill: NSView {
     favicon = TwinFavicon(app: app)
     reload = TwinPillIconButton(symbol: "arrow.clockwise")
     copyLink = TwinPillIconButton(symbol: "link")
+    summary = AppExtras.topBar?.summaryButton(app: app, side: side)
     super.init(frame: .zero)
     wantsLayer = true
     titleGroup.wantsLayer = true
@@ -71,7 +79,7 @@ final class TwinTitlePill: NSView {
       guard let app else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
-    for view in [titleGroup, back, forward, reload, copyLink] as [NSView] { addSubview(view) }
+    for view in ([titleGroup, back, forward, reload, copyLink, summary, translator] as [NSView?]).compactMap { $0 } { addSubview(view) }
     focusIndicator.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(focusIndicator)
     back.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goBack(tab) } }
@@ -81,10 +89,14 @@ final class TwinTitlePill: NSView {
       tab.liveState.displaysLoading ? self.app.runtime.stop(tab) : self.app.runtime.reload(tab)
     }
     copyLink.action = { [weak self] in self?.copyLinkNow() }
+    translator.highlighted = true
+    translator.action = { [weak self] in self?.app.layout.showingTranslatorPopover = true }
     let prefix = side ? "topbar.side" : "topbar"
     E2EViewFramesTwin.tag(back, "\(prefix).back")
     E2EViewFramesTwin.tag(forward, "\(prefix).forward")
     E2EViewFramesTwin.tag(copyLink, "\(prefix).button.link")
+    E2EViewFramesTwin.tag(translator, "\(prefix).button.character.bubble.fill")
+    E2EViewFramesTwin.tag(translator, "topbar.translator")
     E2EViewFramesTwin.tag(self, side ? "topbar.side.titleBar" : "topbar.titleBar")
     setAccessibilityIdentifier("topbar.titleBar")
   }
@@ -107,6 +119,7 @@ final class TwinTitlePill: NSView {
         guard let app else { return [] }
         return [DewToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? app.keycaps(.goForwardInSideView) : app.keycaps(.goForward))]
       },
+      TwinToolTip(on: translator, app: app) { [DewToolTip("Translate")] },
     ]
     needsLayout = true
   }
@@ -127,6 +140,19 @@ final class TwinTitlePill: NSView {
     _ = app.focus.focusModeCache
     _ = tab.workspace?.title
     _ = tab.workspace?.workspaceIcon
+    _ = tab.liveState.pageReport == nil
+    _ = tab.isNewPage
+    _ = app.backend?.ai.isOn(.summaries)
+    _ = tab.liveState.pageLanguage
+    _ = tab.liveState.isDewAgentRewording
+    _ = app.layout.showingTranslatorPopover
+  }
+
+  /// TitleBarPill's `showsSummaryButton`: not in a mini-window, not on a private page (its incognito tag's place); a
+  /// report, or a page with summaries on.
+  private var showsSummary: Bool {
+    guard !miniWindow, let tab, !app.runtime.isPrivate(tab) else { return false }
+    return tab.liveState.pageReport != nil || (!tab.isNewPage && app.backend?.ai.isOn(.summaries) != false)
   }
 
   /// `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
@@ -186,9 +212,16 @@ final class TwinTitlePill: NSView {
     } else {
       focusIndicator.isHidden = true
     }
-    // Right: reload while the pointer is on the pill, then copy link; 5 pt at the end.
+    summary?.isHidden = !showsSummary
+    if showsSummary, let summary {
+      summary.ink = ink
+      put(summary, CGRect(x: left, y: (height - 30) / 2, width: Self.iconWidth, height: 30))
+      left += Self.iconWidth
+    }
+    // Right: reload while the pointer is on the pill, then the translator, then copy link; 5 pt at the end.
+    let showsTranslator = !miniWindow && AppExtras.topBar?.showsTranslator(on: tab, app: app) == true
     var right = bounds.width - 5
-    for (button, shown) in [(copyLink, true), (reload, hoveringPill)] {
+    for (button, shown) in [(copyLink, true), (translator, showsTranslator), (reload, hoveringPill)] {
       button.isHidden = !shown
       button.ink = ink
       button.accent = side ? app.palette.accentAlt : app.palette.accent
@@ -197,6 +230,14 @@ final class TwinTitlePill: NSView {
       put(button, CGRect(x: right, y: 0, width: Self.iconWidth, height: height))
     }
     reload.symbol = tab.liveState.displaysLoading ? "xmark" : "arrow.clockwise"
+    // The translator's popover hangs from its button while it shows (TitleBarPill's `dewAgentTranslatorPopover`).
+    if showsTranslator, translatorTab !== tab {
+      translatorPopover?.attach(to: translator, tab: tab)
+      translatorTab = tab
+    } else if !showsTranslator, translatorTab != nil {
+      translatorPopover?.detach()
+      translatorTab = nil
+    }
     // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
     let opacity = ink?.textOpacity(0.8) ?? 0.8
     let textOpacity = ink?.textOpacity(hoveringTitle ? 1 : 0.8) ?? (hoveringTitle ? 1 : 0.8)
@@ -236,7 +277,7 @@ final class TwinTitlePill: NSView {
     if !miniWindow, window != nil {
       let pillMinX = convert(CGPoint.zero, to: nil).x
       // `leftControlsWidth`: one icon's width, the focus indicator's, and back / forward.
-      let controls = CGFloat(1 + (focusSymbol != nil ? 1 : 0)) * Self.iconWidth + CGFloat([canBack, canForward].filter { $0 }.count) * 28
+      let controls = CGFloat(1 + (focusSymbol != nil ? 1 : 0) + (showsSummary ? 1 : 0)) * Self.iconWidth + CGFloat([canBack, canForward].filter { $0 }.count) * 28
       let leading = pillMinX + controls + 5, titleMinX = pillMinX + x
       AgentPresence.shared.setTitleGap(titleMinX > leading ? leading...titleMinX : nil, for: tab.id)
     }
@@ -283,6 +324,7 @@ final class TwinTitlePill: NSView {
     let point = convert(event.locationInWindow, from: nil)
     let overTitle = bounds.contains(point) && !back.frame.contains(point) && !forward.frame.contains(point)
       && !copyLink.frame.contains(point) && !(reload.isHidden ? false : reload.frame.contains(point))
+      && !(summary.map { $0.isHidden ? false : $0.frame.contains(point) } ?? false) && !(translator.isHidden ? false : translator.frame.contains(point))
     guard !hoveringPill || overTitle != hoveringTitle else { return }
     hoveringPill = true
     hoveringTitle = overTitle
@@ -306,6 +348,12 @@ final class TwinTitlePill: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: .pointingHand)
+  }
+
+  override func removeFromSuperview() {
+    if translatorTab != nil { translatorPopover?.detach() }
+    translatorTab = nil
+    super.removeFromSuperview()
   }
 
   private func copyLinkNow() {
@@ -389,6 +437,8 @@ final class TwinPillIconButton: NSView {
   var symbol: String { didSet { if symbol != oldValue { needsLayout = true } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   var accent: NSColor = .accentMain { didSet { needsLayout = true } }
+  /// In the accent at rest too (`TitleBarIconButton.highlighted`: the translator).
+  var highlighted = false { didSet { if highlighted != oldValue { needsLayout = true } } }
   private let glyph = CALayer()
   private var tracking: NSTrackingArea?
   private var hovering = false
@@ -409,7 +459,7 @@ final class TwinPillIconButton: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let color = hovering ? TwinInk.accent(accent, on: ink, appearance: appearance, opacity: 0.8)
+    let color = hovering || highlighted ? TwinInk.accent(accent, on: ink, appearance: appearance, opacity: 0.8)
       : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
     guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: appearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }

@@ -4,43 +4,14 @@ import DewCore
 // Surfaces the twin hasn't built yet, under the names shared code calls them by (a same-named stub that says
 // so, counted as not done, never on a measured or proven route). Each comes out of this file when its surface is built.
 
-/// The sign-in card's first-launch intro (Onboarding/Intro/SignInIntro.swift): not in the twin yet; the card shows as is.
-@MainActor final class SignInIntroModel {}
-
-@MainActor
-final class SignInIntro: NSObject {
-  var onFinished: () -> Void = {}
-
-  static func start(app: AppState, window: NSWindow?, userDataDirectory: URL, heldBack: Bool,
-                    arguments: [String] = ProcessInfo.processInfo.arguments) -> SignInIntro? {
-    TwinStub.notBuilt("sign-in intro")
-    return nil
-  }
-}
+/// The sign-in card's first-launch intro (Onboarding/Intro/SignInIntro.swift): the twin's (Group456/TwinSignInIntro.swift).
+typealias SignInIntroModel = TwinSignInIntroModel
+typealias SignInIntro = TwinSignInIntro
 
 /// The scenario runner's snapshots of the permission guide and the setup (DevTools/PermissionGuideSnapshots.swift,
-/// SetupSnapshots.swift): those screens aren't in the twin, so their scenarios take no pictures.
-@MainActor
-enum PermissionGuideSnapshots {
-  enum StandInPane { case camera, fullDiskAccess, screenRecording, filesAndFolders }
-
-  static func run(_ request: PermissionGuide.Request, phase: PermissionGuide.Phase, settingsGone: Bool = false,
-                  waitingInDew: Bool = false, asksForLater: Bool = false, pane: StandInPane, name: String, dir: URL) async {
-    TwinStub.notBuilt("permission guide snapshots")
-  }
-
-  static func compose(_ windows: [NSWindow], to url: URL) {
-    TwinStub.notBuilt("permission guide snapshots")
-  }
-}
-
-@MainActor
-enum SetupSnapshots {
-  static func makeSystem(app: AppState) -> OnboardingSystem? { TwinStub.notBuilt("setup snapshots"); return nil }
-  static func run(app: AppState, window: NSWindow) async { TwinStub.notBuilt("setup snapshots") }
-  static func runApps(app: AppState, window: NSWindow) async { TwinStub.notBuilt("setup snapshots") }
-  static func undo() {}
-}
+/// SetupSnapshots.swift): the twin's (Group456/TwinPermissionGuideSnapshots.swift, TwinSetupSnapshots.swift).
+typealias PermissionGuideSnapshots = TwinPermissionGuideSnapshots
+typealias SetupSnapshots = TwinSetupSnapshots
 
 /// Settings' scrolling page height (UI/Preferences/SettingsComponents.swift's `SettingsMetrics.pageHeight`, whose other
 /// metrics are SwiftUI's), for the scenario runner's scrolls.
@@ -127,13 +98,8 @@ enum AgentAskCard {
   }
 }
 
-/// The guide under the import folder panel (Import/ImportFolderGuide.swift).
-@MainActor
-final class ImportFolderGuide {
-  init(line: String, step: (index: Int, count: Int)?, palette: Palette?) {}
-  func show(on panel: NSOpenPanel) { TwinStub.notBuilt("import folder guide") }
-  func remove() {}
-}
+/// The guide under the import folder panel (Import/ImportFolderGuide.swift): the twin's (Group456/TwinImport.swift).
+typealias ImportFolderGuide = TwinImportFolderGuide
 
 /// The command modal layer's rule (Modals/CommandModalLayer.swift; the twin's layer is `TwinModalLayer`): whether it shows
 /// a modal.

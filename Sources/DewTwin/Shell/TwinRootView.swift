@@ -13,6 +13,8 @@ final class TwinRootView: NSView {
   let app: AppState
   private let frameBackground: TwinFrameBackground
   private let standInDesktop = TwinStandInDesktop()
+  /// Under the sign-in and setup card instead (RootView's `SetupStandInDesktop`).
+  private let setupDesktop = TwinSetupStandInDesktop()
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private let topBar: TwinTopBar
@@ -34,6 +36,10 @@ final class TwinRootView: NSView {
   private let toasts: TwinToasts
   /// While signed out the window is the sign-in card, in the shell's place (RootView's `showsWelcomeCard`).
   private var signInCard: TwinSignInCard?
+  /// Signed in and setting up: the setup card, in the shell's place (RootView's `onboarding.view`).
+  private var setupCard: TwinSetupView?
+  /// The theme picker, over the shell, under the modals (RootView's `ThemePickerPanel`).
+  private let themePicker: TwinThemePickerPanel
   /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
   private let shellModals: TwinShellModalLayer
   /// An extension's popup by its icon (group 3's layer; RootView's anchored popup layer): over the pages and the floating
@@ -62,10 +68,12 @@ final class TwinRootView: NSView {
     toasts = TwinToasts(app: app)
     shellModals = TwinShellModalLayer(app: app)
     extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
+    themePicker = TwinThemePickerPanel(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
     addSubview(standInDesktop)
+    addSubview(setupDesktop)
     addSubview(frameBackground)
     addSubview(cardShadow)
     addSubview(mainCard)
@@ -80,6 +88,7 @@ final class TwinRootView: NSView {
     addSubview(sidebar)
     addSubview(sidebarDivider)
     if let extensionPopups { addSubview(extensionPopups) }
+    addSubview(themePicker)
     addSubview(shellModals)
     addSubview(toasts)
     addSubview(keyDim)
@@ -115,8 +124,10 @@ final class TwinRootView: NSView {
     let motion = nextMotion
     nextMotion = nil
     geometry = geo
-    standInDesktop.isHidden = !app.showsStandInDesktop
+    standInDesktop.isHidden = !app.showsStandInDesktop || app.showsWelcomeCard
     standInDesktop.frame = bounds
+    setupDesktop.isHidden = !(app.showsStandInDesktop && app.showsWelcomeCard)
+    setupDesktop.frame = bounds
     frameBackground.frame = bounds
     // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
     let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !app.palette.incognito
@@ -165,6 +176,8 @@ final class TwinRootView: NSView {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
     placeWelcomeCard()
+    themePicker.isHidden = app.showsWelcomeCard
+    themePicker.frame = bounds
     // ModalLayer: not while signed out.
     if let layer = extensionPopups as? TwinExtensionAnchoredPopupLayer {
       layer.isHidden = app.requiresSignIn
@@ -347,13 +360,13 @@ final class TwinRootView: NSView {
     observations.append(TwinObservation(read: { [weak self] in _ = self?.colorScheme }, changed: { [weak self] _ in
       self?.applyAppearance()
     }))
-    observations.append(TwinObservation(read: { _ = app.showsWelcomeCard; _ = app.requiresSignIn }, changed: { [weak self] _ in
+    observations.append(TwinObservation(read: { _ = app.showsWelcomeCard; _ = app.requiresSignIn; _ = app.onboarding }, changed: { [weak self] _ in
       self?.needsLayout = true
     }))
-    if app.showsWelcomeCard, !app.requiresSignIn { TwinStub.notBuilt("setup card") }
   }
 
-  /// The sign-in card over the stand-in desktop, the shell out of sight under it; the shell back once signed in.
+  /// The sign-in card (then the setup card) over the stand-in desktop, the shell out of sight under it; the shell back once
+  /// signed in and set up.
   private func placeWelcomeCard() {
     let shows = app.showsWelcomeCard
     if app.requiresSignIn {
@@ -367,7 +380,24 @@ final class TwinRootView: NSView {
       card.removeFromSuperview()
       signInCard = nil
     }
-    for view in subviews where view !== signInCard && view !== toasts && view !== keyDim && view !== standInDesktop {
+    if shows, !app.requiresSignIn, let onboarding = app.onboarding {
+      if setupCard?.system !== onboarding {
+        setupCard?.removeFromSuperview()
+        let card = onboarding.twinView(app: app, cornerRadius: app.layout.windowCornerRadius)
+        // Under the command modals (they show over the setup).
+        let above: NSView = modalLayer ?? toasts
+        addSubview(card, positioned: .below, relativeTo: above)
+        setupCard = card
+      }
+      setupCard?.cornerRadius = app.layout.windowCornerRadius
+      setupCard?.frame = bounds
+    } else if let card = setupCard {
+      card.removeFromSuperview()
+      setupCard = nil
+    }
+    // The command modals stay over the setup (RootView shows them whenever signed in).
+    for view in subviews where view !== signInCard && view !== setupCard && view !== toasts && view !== keyDim && view !== standInDesktop
+      && view !== setupDesktop && view !== modalLayer {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
         || view === splitHandle || view === agentGlows || view === agentLabels { view.isHidden = false }

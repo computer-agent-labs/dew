@@ -33,8 +33,7 @@ extension MiniWindowWorkspaceList {
 
 extension PermissionGuide {
   func content(of panel: NSPanel) -> NSView {
-    TwinStub.notBuilt("permission guide")
-    return NSView()
+    TwinPermissionGuideContent.content(of: panel, guide: self)
   }
 }
 

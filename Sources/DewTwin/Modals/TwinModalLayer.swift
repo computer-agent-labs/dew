@@ -108,6 +108,8 @@ final class TwinModalLayer: NSView {
           view = group3
         } else if let group2 = TwinGroup2Modals.view(for: modal, env: system.env, app: app) {
           view = group2
+        } else if case .syncBrowserView(let importTypes) = modal, let importer = system.importer {
+          view = TwinSyncBrowserModalView(app: app, importer: importer, flow: importer.flow(modalID: modals.modalID, importTypes: importTypes))
         } else {
           view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
@@ -158,7 +160,9 @@ final class TwinModalLayer: NSView {
     if LiquidGlass.isAvailable {
       panelShadow.isHidden = false
       panelShadow.frame = bounds
-      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)], animation: nil)
+      // The import panel's corners are r18 (its glass's rim 1 pt in).
+      let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1 : 13
+      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: nil)
     } else {
       panelShadow.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")

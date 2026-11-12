@@ -32,6 +32,16 @@ final class TwinPageCard: NSView {
   private var trouble: TwinPageTroubleOverlay?
   /// A freed page's last picture while it comes back, under the slow page and the trouble cover.
   private var comeback: TwinPageComebackOverlay?
+  /// Dew Agent's report of the page over the whole card (PaneContent's `page.overlay`), over the trouble cover, under the find
+  /// bar; it follows the card's page itself (`ShellExtras.reportLayer`). Without one, an empty view in its place that
+  /// never shows, which the overlays above and below it are placed by.
+  private let reportLayer: NSView
+  /// "Dew Agent Explains" over the selection, under the report.
+  private var explain: (any PageOverlay)?
+  /// Magic Previews (⌘-hovered links), over the report.
+  private var magicPreview: (any PageOverlay)?
+  /// The lowest of Dew Agent's overlays: the slow page and the trouble cover go under it.
+  private var dewAgentFloor: NSView { explain.map { $0 as NSView } ?? reportLayer }
   /// The agent's pointer and target box over the page view, over everything else on the page.
   private var agentCursor: TwinAgentCursorOverlay?
   /// What agents point out (`AgentPointOverlay`), under the pointer.
@@ -63,10 +73,16 @@ final class TwinPageCard: NSView {
   init(app: AppState, pane: Pane) {
     self.app = app
     self.pane = pane
+    reportLayer = AppExtras.shell?.reportLayer(app: app) ?? {
+      let none = NSView()
+      none.isHidden = true
+      return none
+    }()
     super.init(frame: .zero)
     wantsLayer = true
     layer?.addSublayer(fill.layer)
     addSubview(container)
+    addSubview(reportLayer)
     addSubview(band)
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
@@ -114,6 +130,8 @@ final class TwinPageCard: NSView {
     fill.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     outline.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     container.cutBack(by: peekInset, cornerRadius: contentRadius)
+    TwinLayerMotion.set(reportLayer, frame: inside, animation: motion)
+    (reportLayer as? any PageReportOverlay)?.cutBack(peekInset, cornerRadius: contentRadius, animation: peekMotion)
     TwinLayerMotion.set(self.band, frame: CGRect(x: 0, y: 0, width: inside.width, height: bandHeight), animation: motion)
     // Its fills and divider on the same curve (the divider rides the band's edge as it opens or closes).
     for (layer, frame) in self.band.insideFrames(at: CGSize(width: inside.width, height: bandHeight)) {
@@ -199,7 +217,8 @@ final class TwinPageCard: NSView {
     if slowPage?.tab !== tab {
       slowPage?.removeFromSuperview()
       let view = TwinSlowPageOverlay(app: app, tab: tab)
-      if let findBar { addSubview(view, positioned: .below, relativeTo: findBar) } else { addSubview(view, positioned: .below, relativeTo: band) }
+      let under: NSView = trouble ?? dewAgentFloor
+      addSubview(view, positioned: .below, relativeTo: under)
       slowPage = view
     }
     slowPage?.frame = frame
@@ -263,11 +282,35 @@ final class TwinPageCard: NSView {
     if trouble?.tab !== tab {
       trouble?.removeFromSuperview()
       let view = TwinPageTroubleOverlay(app: app, tab: tab)
-      if let findBar { addSubview(view, positioned: .below, relativeTo: findBar) } else { addSubview(view, positioned: .below, relativeTo: band) }
+      addSubview(view, positioned: .below, relativeTo: dewAgentFloor)
       trouble = view
     }
     trouble?.frame = frame
     trouble?.topInset = max(0, bandHeight - frame.minY)
+  }
+
+  /// PaneContent's Dew Agent Explains and Magic Previews (`pageOverlays`; not over a popped-out or error page), over the page
+  /// view's frame: Explains under the report, Magic Previews over it.
+  private func showDewAgentOverlays(_ tab: BrowserTab, shown: Bool, frame: CGRect) {
+    guard shown else {
+      explain?.removeFromSuperview()
+      explain = nil
+      magicPreview?.removeFromSuperview()
+      magicPreview = nil
+      return
+    }
+    if explain?.overlayTab !== tab {
+      explain?.removeFromSuperview()
+      explain = AppExtras.shell?.pageOverlay(.explain, app: app, tab: tab)
+      if let view = explain { addSubview(view, positioned: .below, relativeTo: reportLayer) }
+    }
+    explain?.frame = frame
+    if magicPreview == nil || magicPreview?.overlayTab !== tab {
+      magicPreview?.removeFromSuperview()
+      magicPreview = AppExtras.shell?.pageOverlay(.magicPreview, app: app, tab: tab)
+      if let view = magicPreview { addSubview(view, positioned: .above, relativeTo: reportLayer) }
+    }
+    magicPreview?.frame = frame
   }
 
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
@@ -302,6 +345,7 @@ final class TwinPageCard: NSView {
     updateGeneration &+= 1
     let generation = updateGeneration
     container.layer?.cornerRadius = contentRadius
+    if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
     guard let tab, !tab.isNewPage else {
       container.show(nil, frame: contentInClip)
       poppedOut?.removeFromSuperview()
@@ -315,6 +359,10 @@ final class TwinPageCard: NSView {
       trouble = nil
       comeback?.removeFromSuperview()
       comeback = nil
+      explain?.removeFromSuperview()
+      explain = nil
+      magicPreview?.removeFromSuperview()
+      magicPreview = nil
       agentCursor?.removeFromSuperview()
       agentCursor = nil
       agentPage?.removeFromSuperview()
@@ -364,6 +412,7 @@ final class TwinPageCard: NSView {
     showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
     showTrouble(tab, frame: contentInClip)
+    showDewAgentOverlays(tab, shown: !away && tab.liveState.loadState.error == nil, frame: contentInClip)
     showAgentCursor(tab, frame: contentInClip)
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
       container.show(nil, frame: contentInClip)

@@ -6,8 +6,10 @@ import DewCore
 /// 37 pt down, the ways to sign in (or the email's step) in the middle, the footer at the bottom; the app on the right,
 /// 20 pt in. A dropped sign-in link signs in.
 ///
-/// Not built yet: the first-launch intro (it never plays in a dev copy), the app picture on the right (its glass
-/// stands in), Apple's page on the card (Apple opens in its own window) (`TwinStub`).
+/// The first-launch intro (`TwinSignInIntro`) plays on the card: its glass, Get started, the logo, the line and the footer
+/// coming in (the ways to sign in don't yet).
+///
+/// Not built yet: Apple's page on the card (Apple opens in its own window) (`TwinStub`).
 @MainActor
 final class TwinSignInCard: NSView, NSTextFieldDelegate {
   static let columnWidth: CGFloat = 310
@@ -16,8 +18,16 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   static var onAccent: NSColor { .staticBackground }
 
   private let app: AppState
-  private let glass: TwinPanelGlass
-  private let preview: TwinPanelGlass
+  private let glass: TwinSignInIntroGlass
+  /// The app on the right (`SignInAppPreview`): it sizes itself in its slot and follows the intro.
+  private let preview: TwinSignInAppPreview
+  /// The intro's Get started, over the card, and the card-at-rest mark over everything (`SignInWelcomeReady`).
+  private let welcomeButton: TwinSignInWelcomeButton
+  private let welcomeReady: TwinSignInWelcomeReady
+  /// The intro's moment (`SignInIntroScope`, while in a window); `.shown` when none plays.
+  private var introScope: TwinSignInIntroScope?
+  private var intro = TwinSignInCardReveal.shown
+  private weak var introModel: TwinSignInIntroModel?
   private let logo = TwinSignInLogo()
   private let footer = TwinSignInFooter()
   private var column: NSView?
@@ -35,18 +45,22 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
 
   init(app: AppState) {
     self.app = app
-    glass = TwinPanelGlass(app: app)
-    preview = TwinPanelGlass(app: app)
+    glass = TwinSignInIntroGlass(app: app)
+    preview = TwinSignInAppPreview(app: app)
+    welcomeButton = TwinSignInWelcomeButton(app: app)
+    welcomeReady = TwinSignInWelcomeReady(app: app)
     super.init(frame: .zero)
     wantsLayer = true
-    TwinStub.notBuilt("sign-in card's intro, its app picture and Apple's page on the card")
-    glass.fillColor = .staticBackground
+    // In the window's corners (`SignInCard`'s `clipShape`).
+    layer?.masksToBounds = true
+    layer?.cornerCurve = .continuous
+    TwinStub.notBuilt("sign-in card's Apple page on the card")
     addSubview(glass)
-    preview.fillColor = .staticBackground
-    preview.cornerRadius = 16
     addSubview(preview)
     addSubview(logo)
     addSubview(footer)
+    addSubview(welcomeButton)
+    addSubview(welcomeReady)
     E2EViewFramesTwin.tag(self, "signin.welcomeWindow")
     for field in [email, code, name] { field.field.delegate = self }
     email.field.setAccessibilityIdentifier("signin.email")
@@ -74,6 +88,45 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    introScope?.cancel()
+    introScope = nil
+    guard window != nil else { return }
+    introScope = TwinSignInIntroScope(app: app) { [weak self] reveal, model in
+      guard let self else { return }
+      self.intro = reveal
+      self.introModel = model
+      self.applyIntro()
+    }
+  }
+
+  /// In the intro only its Get started takes a click (the rest is still out of sight).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    guard !intro.isComplete else { return hit }
+    return hit.flatMap { $0.isDescendant(of: welcomeButton) ? $0 : nil }
+  }
+
+  /// The card's parts as far in as the intro has brought them (SignInCard's `signInIntroInkShadow`, `signInIntroGlide`
+  /// and `signInReveal`): the logo and the welcome's line glide in, the footer comes in.
+  private func applyIntro() {
+    let rows = columnKey.hasPrefix("welcome") ? column?.subviews ?? [] : []
+    let title = rows.first { $0 is TwinSignInWelcomeTitle }
+    let titleFrame = title.map { TwinSignInReveal.frameInCard($0, card: self) } ?? .zero
+    TwinSignInReveal.applyInkShadow(reveal: intro, to: logo)
+    TwinSignInReveal.applyGlide(.name, reveal: intro, model: introModel, frame: TwinSignInReveal.frameInCard(logo, card: self),
+                                titleFrame: titleFrame, to: logo)
+    if let title {
+      TwinSignInReveal.applyInkShadow(reveal: intro, to: title)
+      TwinSignInReveal.applyGlide(.title, reveal: intro, model: introModel, frame: titleFrame, titleFrame: titleFrame, to: title)
+    }
+    TwinSignInReveal.apply(.footer, reveal: intro, to: footer)
+    // To do: Google, Apple, "or" and the email come in with `.button(0, filled: false)`, `.button(1, filled: true)`,
+    // `.button(2, filled: false)`, `.button(3, filled: true)`; `TwinSignInButton` sets its own alpha (disabled, pressed)
+    // and transform (press), so the reveal needs composing with them before it's applied here.
+  }
 
   override func removeFromSuperview() {
     providers.cancel()
@@ -108,9 +161,10 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     columnKey = key
     column?.removeFromSuperview()
     column = view
-    addSubview(view)
+    addSubview(view, positioned: .below, relativeTo: welcomeButton)
     needsLayout = true
     layoutSubtreeIfNeeded()
+    applyIntro()
     // The field that had the keyboard keeps it.
     if let fr = firstResponder as? NSText, let owner = fr.delegate as? NSTextField, owner.window == nil || owner.isDescendant(of: view) {
       window?.makeFirstResponder(owner)
@@ -380,6 +434,9 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     super.layout()
     glass.cornerRadius = app.layout.windowCornerRadius
     glass.frame = bounds
+    layer?.cornerRadius = app.layout.windowCornerRadius
+    welcomeButton.frame = TwinSignInWelcomeButton.frame(in: bounds)
+    welcomeReady.frame = bounds
     let columnX: CGFloat = 34
     let ls = logo.fittingSize
     logo.frame = CGRect(x: columnX, y: 30 + 37, width: ls.width, height: ls.height)
@@ -393,19 +450,10 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     }
     let slotX = columnX + Self.columnWidth + 34 + 20
     let slot = CGRect(x: slotX, y: 20, width: max(0, bounds.width - slotX - 20), height: max(0, bounds.height - 40))
-    // The app picture's window keeps its shape, fitted.
-    let aspect: CGFloat = SetupPreviewSpecSize.width / SetupPreviewSpecSize.height
-    let w = min(slot.width, slot.height * aspect)
-    let h = w / aspect
-    preview.frame = CGRect(x: slot.midX - w / 2, y: slot.midY - h / 2, width: w, height: h)
-    preview.cornerRadius = 16 * (w / SetupPreviewSpecSize.width)
+    // The app picture's window keeps its shape, fitted and centred in the slot (it does that itself).
+    preview.frame = slot
+    applyIntro()
   }
-}
-
-/// The app picture's window size (`SetupPreviewSpec.windowSize`, 880 × 860; that file is SwiftUI's).
-enum SetupPreviewSpecSize {
-  static let width: CGFloat = 880
-  static let height: CGFloat = 860
 }
 
 /// The brand font, the card's display face (`DewFont.display`).
