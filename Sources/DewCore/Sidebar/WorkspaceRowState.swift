@@ -1,6 +1,7 @@
 import Foundation
 
-/// The workspace row's open / closed logic (Settings › Advanced › Experimental › "Workspace row", 2026-11-07): pure, so its races can be tested without AppKit, timers or windows.
+/// The workspace row's open / closed logic (Settings › Advanced › Experimental › "Classic sidebar" off): pure, so its
+/// races can be tested without AppKit, timers or windows.
 /// `WorkspaceRowController` (DewApp) feeds it and runs the animations it asks for.
 ///
 /// The row stays open while at least one *reason* holds it and nothing *suppresses* it. Reasons overlap (the pointer on

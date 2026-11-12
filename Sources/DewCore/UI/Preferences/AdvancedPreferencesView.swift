@@ -33,9 +33,9 @@ struct AdvancedPreferencesView: View {
                        disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
       }
       SettingsGroup("Experimental") {
-        SettingsToggle("Workspace row",
-                       subtitle: "Workspaces sit in a row under the title instead of a column: hover or click it, or hold ⌘.",
-                       isOn: pref(.enableWorkspaceRow))
+        SettingsToggle("Classic sidebar",
+                       subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title.",
+                       isOn: pref(.classicSidebar))
       }
     }
   }

@@ -125,7 +125,7 @@ struct SidebarView: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    // Settings › Advanced › Experimental › "Workspace row": no column; the workspaces drop under the title
+    // Settings › Advanced › Experimental › "Classic sidebar" off: no column; the workspaces drop under the title
     // (`WorkspaceRowController`), and the column lists the current workspace.
     let row = app.workspaceRow.isOn
     HStack(alignment: .top, spacing: 0) {

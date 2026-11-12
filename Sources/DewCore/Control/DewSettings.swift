@@ -151,7 +151,7 @@ public enum DewSettings {
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate (120 FPS; after a restart)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
-    .bool("workspace-row", section: "Advanced", title: "Workspace row", .enableWorkspaceRow),
+    .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row)", .classicSidebar),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
     tidyInstructions,
   ] + aiSwitches

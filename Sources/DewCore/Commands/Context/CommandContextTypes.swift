@@ -288,8 +288,9 @@ public struct ToastRequest: Sendable, Hashable {
 /// App-owned boolean preferences surfaced by commands and the Preferences modal.
 public enum AppPreference: String, Sendable, CaseIterable {
   case allowThirdPartyCookies, showLinksOnHover, enableAutomaticPageSuspension
-  /// Experimental: workspaces in a row under the title instead of the column (`WorkspaceRowController`).
-  case enableWorkspaceRow
+  /// Experimental "Classic sidebar": on, the sidebar stays as it was; off, the changes being tried out come in
+  /// (`Preferences.enableWorkspaceRow`).
+  case classicSidebar
   /// Stored inverted: the "Always show top bar" row shows `!enableAutoHideTopbar`.
   case enableAutoHideTopbar
   case enableAnimations, reduceHints, orderedLockedTabList, showUrlInTitleBar, prefer60FPS, enableNudges

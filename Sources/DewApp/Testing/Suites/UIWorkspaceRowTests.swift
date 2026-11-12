@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Settings › Advanced › Experimental › "Workspace row" (2026-11-07; `WorkspaceRowController`): no workspace
+/// Settings › Advanced › Experimental › "Classic sidebar" off (`WorkspaceRowController`): no workspace
 /// column; the workspaces drop in a row under the title. Resting on the title's icon or name opens it; a click on a tile
 /// goes there; the title's ⋯ edits the workspace without the row ever opening, and lists its extensions as tiles; a click
 /// on the icon or name pins it; ⌘ held opens it (a
