@@ -36,6 +36,10 @@ final class TwinCardShadow: NSView {
 
     static let levitation = Style(layers: [Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3),
                                            Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)])
+    /// The floating sidebar panel's (LiquidGlass.swift's `FloatingSidebarShadow`): 14 % light / 35 % dark, blur 18, 4
+    /// down; 8 % / 30 %, blur 2, 1 down.
+    static let floatingSidebar = Style(layers: [Layer(lightOpacity: 0.14, darkOpacity: 0.35, blur: 18, y: 4),
+                                                Layer(lightOpacity: 0.08, darkOpacity: 0.3, blur: 2, y: 1)])
     static let glassPanel = Style(layers: [Layer(lightOpacity: 0.11, darkOpacity: 0.32, blur: 16, y: 3),
                                            Layer(lightOpacity: 0.07, darkOpacity: 0.3, blur: 1.5, y: 0.5)])
   }

@@ -7,9 +7,15 @@ import DewCore
 /// today's (`TabListController` and `TabListContainerView`, made as `TabListTable` makes them); only its rows are the
 /// twin's. Hidden, it slides past the window's left edge on the shell's animation.
 ///
-/// Built so far: the docked column and its page list. Not yet: the floating panel and its header, the workspace column's
-/// tiles, the applets, the workspace's title and actions row, the cards under the list, the player card, the workspace
-/// row option, the swipe between workspaces (`TwinStub`; their room is kept).
+/// Floating (`sidebarPanel`), it's a panel over the page: the frame's glass in the window's corner style with a 1 pt
+/// primary 5 % outline and its shadow outside it only, the column inside it below the panel's header. Hidden, it keeps the
+/// placement it had on screen (a docked column slides out as the column), and sits past the window's left edge, its
+/// shadow too; a placement change while hidden doesn't animate.
+///
+/// Built so far: the docked column and the floating panel, the workspace column's tiles, the workspace's title and
+/// actions row, the page list. Not yet: the floating panel's header (stoplights, toggle), the applets, the cards under the
+/// list, the player card, the workspace row option, the swipe between workspaces
+/// (`TwinStub`; their room is kept).
 @MainActor
 final class TwinSidebar: NSView {
   private let app: AppState
@@ -20,6 +26,18 @@ final class TwinSidebar: NSView {
   private let actionsRow: TwinWorkspaceActions
   private var observation: TwinObservation?
   private var workspaceID: UUID?
+  /// The floating panel's glass and outline, and its shadow on the page.
+  private let panelBackground: TwinFloatingPanel
+  private let panelShadow = TwinCardShadow(style: .floatingSidebar)
+  private enum Placement { case docked, floating }
+  /// `SidebarContainer`'s placement when last on screen, and whether it was on screen at the last placing.
+  private var shownPlacement: Placement?
+  private var wasShown = true
+  /// Where the column is inside this view (below a floating panel's header).
+  private var columnRect = CGRect.zero
+  private var hoverArea: NSTrackingArea?
+  /// How far a hidden panel goes past the window's edge (`FloatingSidebarShadow.reach`).
+  static let shadowReach: CGFloat = 48
 
   init(app: AppState) {
     self.app = app
@@ -30,6 +48,7 @@ final class TwinSidebar: NSView {
     workspaceTitle = TwinWorkspaceTitle(app: app)
     workspaceColumn = TwinWorkspaceColumn(app: app)
     actionsRow = TwinWorkspaceActions(app: app)
+    panelBackground = TwinFloatingPanel(app: app)
     controller.table = table
     controller.sideTable = sideTable
     controller.container = list
@@ -37,6 +56,8 @@ final class TwinSidebar: NSView {
     controller.trackPointer(in: sideTable)
     super.init(frame: .zero)
     wantsLayer = true
+    addSubview(panelShadow)
+    addSubview(panelBackground)
     addSubview(workspaceColumn)
     addSubview(workspaceTitle)
     addSubview(actionsRow)
@@ -64,27 +85,85 @@ final class TwinSidebar: NSView {
     needsLayout = true
   }
 
-  /// Places the column (docked: `dockedSidebarColumn`; hidden: past the window's left edge) on the change's animation.
+  /// Places the sidebar (SidebarContainer's body): docked, its column; floating, the panel; hidden, past the window's left
+  /// edge with its shadow, keeping the placement it had on screen.
   func place(_ geometry: ShellGeometry, motion: Animation?) {
     let shown = geometry.input.sidebarVisible
-    if geometry.sidebarPanel != nil { TwinStub.notBuilt("floating sidebar panel") }
-    let column = geometry.dockedSidebarColumn
-    let frame = shown ? column : column.offsetBy(dx: -(column.maxX + 24), dy: 0)
-    TwinLayerMotion.set(self, frame: frame, animation: motion)
+    let current: Placement = geometry.sidebarPanel == nil ? .docked : .floating
+    let placement = shown ? current : (shownPlacement ?? current)
+    // `.transaction(value: placement)`: a placement swapped while off screen doesn't animate.
+    let placementChanged = placement != (shownPlacement ?? placement)
+    let motion = placementChanged && !wasShown ? nil : motion
+    let panel: CGRect? = placement == .floating ? geometry.floatingSidebarPanel : nil
+    let column = placement == .floating ? geometry.floatingSidebarColumn : geometry.dockedSidebarColumn
+    let frame = panel ?? column
+    if panel != nil { TwinStub.notBuilt("floating sidebar panel header") }
+    let x = shown ? frame.minX : -(frame.maxX + Self.shadowReach)
+    TwinLayerMotion.set(self, frame: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), animation: motion)
+    columnRect = CGRect(x: column.minX - frame.minX, y: column.minY - frame.minY, width: column.width, height: column.height)
+    let radius = geometry.sidebarPanelCornerRadius
+    panelBackground.isHidden = panel == nil
+    panelShadow.isHidden = panel == nil
+    if panel != nil {
+      let local = CGRect(origin: .zero, size: frame.size)
+      panelBackground.cornerRadius = radius
+      TwinLayerMotion.set(panelBackground, frame: local, animation: motion)
+      panelShadow.frame = local
+      panelShadow.show([TwinCardShadow.Card(rect: local, cornerRadius: radius, coverRadius: radius)], animation: motion)
+    }
     isHidden = false
     setAccessibilityElement(shown)
+    // `onChange(of: shown)`.
+    if wasShown != shown {
+      if !shown {
+        if let window, frameContainsPointer(window) { DewToolTipCenter.shared.dismissAll() }
+        app.sidebar.renamingTabID = nil
+        app.sidebar.hoveringCleanUp = false
+      }
+    }
+    wasShown = shown
+    if shown { shownPlacement = current }
+    needsLayout = true
+  }
+
+  private func frameContainsPointer(_ window: NSWindow) -> Bool {
+    let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    return bounds.contains(pointer)
+  }
+
+  // SidebarView's `onHover` and its frame (2 pt taller at the top: the applets reach above it).
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let hoverArea { removeTrackingArea(hoverArea) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    hoverArea = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { app.layout.hoveringLeftPanel = true }
+  override func mouseExited(with event: NSEvent) { app.layout.hoveringLeftPanel = false }
+
+  private func reportFrame() {
+    guard window != nil else { return }
+    var frame = convert(columnRect, to: nil)
+    // The window's top-left coordinates, as SwiftUI's global frame.
+    frame.origin.y = (window?.contentView?.bounds.height ?? 0) - frame.maxY
+    frame.origin.y -= 2
+    frame.size.height += 2
+    if app.sidebar.frameInWindow != frame { app.sidebar.frameInWindow = frame }
   }
 
   override func layout() {
     super.layout()
+    let c = columnRect.width > 0 ? columnRect : bounds
     // SidebarView: 8 pt in, 1 pt down; the workspace column 44 pt + 8 (no column with the workspace row on).
     let row = app.workspaceRow.isOn
-    let left: CGFloat = 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
+    let left: CGFloat = c.minX + 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
     workspaceColumn.isHidden = row
     // The column: 44 pt wide, from 1 pt below the top (its tiles start 3 pt above their padding) to the bottom.
-    workspaceColumn.frame = CGRect(x: 8 - 3, y: 1 - 3, width: Metrics.workspaceTilePitch, height: bounds.height - 1 + 3)
-    let columnWidth = max(0, bounds.width - left - 8)
-    var y: CGFloat = 1
+    workspaceColumn.frame = CGRect(x: c.minX + 8 - 3, y: c.minY + 1 - 3, width: Metrics.workspaceTilePitch, height: c.height - 1 + 3)
+    let columnWidth = max(0, c.maxX - left - 8)
+    var y: CGFloat = c.minY + 1
     // TabColumnView: the applets (when shown) and 16 pt, the title (36), 2 pt, the actions row (22), then 8 − 2 pt to the
     // list (its rows' pills are 2 pt inside them).
     if let workspace = app.currentWorkspace, app.actions.showsApplets(in: workspace) {
@@ -97,7 +176,8 @@ final class TwinSidebar: NSView {
     actionsRow.frame = CGRect(x: left, y: y, width: columnWidth, height: 22)
     y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let bleed = TabListContainerView.bleed
-    list.frame = CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, bounds.height - y - 8))
+    list.frame = CGRect(x: left - bleed, y: y, width: columnWidth + 2 * bleed, height: max(0, c.maxY - y - 8))
+    reportFrame()
   }
 
   /// `TabListTable.makeList`: a scroll view and its table, both driven by `controller`.
