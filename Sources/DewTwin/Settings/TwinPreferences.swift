@@ -87,6 +87,16 @@ final class TwinPreferences: NSView {
         ?? TwinGeneralPreferences.advanced(env: env, app: app)
     case .account: view = TwinAccountPreferences.page(env: env, app: app)
     case .shortcuts: view = TwinShortcutsPage(env: env, app: app)
+    case .tweaks:
+      if let library = env.context.tweakLibrary {
+        view = TwinTweaksPreferences.page(library: library, app: app)
+      } else {
+        view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "No tweaks yet.")])] }
+      }
+    case .websiteSettings(.manageWebsiteData):
+      view = TwinWebsiteDataPreferences.page(env: env, app: app) { [weak self] in self?.select(.websiteSettings(.settings)) }
+    case .agentAccess:
+      view = TwinAgentAccessPreferences.page(store: AgentGrantStore.current, app: app) { [weak self] in self?.select(.dewAgent) }
     default:
       TwinStub.notBuilt("Settings › \(selected.name)")
       view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "\(self.selected.name) isn't in this build yet.")])] }

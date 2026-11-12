@@ -1,0 +1,1038 @@
+import AppKit
+import DewCore
+
+/// A row of a `TwinSettingsListPage`'s card: its height at a width.
+@MainActor
+protocol TwinListRow: NSView {
+  func height(width: CGFloat) -> CGFloat
+}
+
+/// A page of things to find, pick and remove (`SettingsListPage`, in AppKit: Websites › Data, AI › Agent access,
+/// Tweaks): a grey intro line, a search field with a menu beside it, the list in one card that fills the page and
+/// scrolls inside, and one action at the bottom right, which works on what's picked or, with nothing picked, on all
+/// of it. Built again from `build` whenever what it reads changes, or the search does.
+@MainActor
+final class TwinSettingsListPage: NSView {
+  enum ListState {
+    case loading
+    /// Nothing to list: why, centred where the list would be.
+    case empty(String)
+    case rows
+  }
+
+  struct Content {
+    var intro: String
+    var state: ListState
+    var actionTitle: String
+    var actionID: String
+    var action: () -> Void
+    var menu: TwinSettingsMenuButton.Model
+    var rows: [TwinListRow]
+  }
+
+  private let app: AppState
+  private let build: (TwinSettingsListPage) -> Content
+  private let back: TwinBackLink?
+  private let intro = NSTextField(wrappingLabelWithString: "")
+  private let search: TwinPrefSearchField
+  let menuButton: TwinSettingsMenuButton
+  private let empty = NSTextField(labelWithString: "")
+  private let loading = TwinLoadingText(text: "loading")
+  private let scroll = NSScrollView()
+  private let column = TwinSettingsPage.Flipped()
+  private let card = CALayer()
+  private let edge = CAShapeLayer()
+  private var rows: [TwinListRow] = []
+  private var hairlines: [CALayer] = []
+  private let actionButton = TwinStandardButton()
+  private let actionLabel = NSTextField(labelWithString: "")
+  private var action: (() -> Void)?
+  private var state: ListState = .loading
+  private var observation: TwinObservation?
+  private var content: Content?
+
+  var searchText: String { search.text }
+
+  /// `back`: the title and action of the link above the page (`SettingsBackLink`), 8 pt over it.
+  init(app: AppState, placeholder: String, back: (title: String, id: String, action: () -> Void)? = nil, build: @escaping (TwinSettingsListPage) -> Content) {
+    self.app = app
+    self.build = build
+    self.back = back.map { TwinBackLink(title: $0.title, id: $0.id, action: $0.action) }
+    search = TwinPrefSearchField(app: app, placeholder: placeholder)
+    menuButton = TwinSettingsMenuButton(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    if let b = self.back { addSubview(b) }
+    intro.font = TwinSettings.subtitleFont
+    addSubview(intro)
+    search.changed = { [weak self] in self?.reload() }
+    addSubview(search)
+    addSubview(menuButton)
+    empty.font = TwinSettings.titleFont
+    empty.alignment = .center
+    addSubview(empty)
+    addSubview(loading)
+    card.cornerRadius = 10
+    card.cornerCurve = .continuous
+    layer?.addSublayer(card)
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.documentView = column
+    scroll.wantsLayer = true
+    scroll.layer?.cornerRadius = 10
+    scroll.layer?.cornerCurve = .continuous
+    scroll.layer?.masksToBounds = true
+    addSubview(scroll)
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+    actionLabel.font = TwinSettings.titleFont
+    actionButton.content.addSubview(actionLabel)
+    actionButton.action = { [weak self] in self?.action?() }
+    addSubview(actionButton)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      self.content = self.build(self)
+    }, changed: { [weak self] _ in self?.show() })
+    show()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func reload() {
+    content = build(self)
+    show()
+  }
+
+  private func show() {
+    guard let content else { return }
+    intro.stringValue = content.intro
+    state = content.state
+    action = content.action
+    menuButton.model = content.menu
+    let old = actionLabel.stringValue
+    actionLabel.stringValue = content.actionTitle
+    actionButton.setAccessibilityLabel(content.actionTitle)
+    actionButton.setAccessibilityIdentifier("preferences.button.\(content.actionID)")
+    E2EViewFramesTwin.tag(actionButton, "preferences.button.\(content.actionID)")
+    for r in rows { r.removeFromSuperview() }
+    for h in hairlines { h.removeFromSuperlayer() }
+    rows = content.rows
+    hairlines = []
+    for r in rows { column.addSubview(r) }
+    for _ in rows.dropFirst() {
+      let line = CALayer()
+      column.layer?.addSublayer(line)
+      hairlines.append(line)
+    }
+    column.wantsLayer = true
+    if case let .empty(text) = state { empty.stringValue = text }
+    loading.isHidden = { if case .loading = state { return false } else { return true } }()
+    if case .loading = state { loading.start() } else { loading.stop() }
+    // The action's width springs to its new title (`.animationWrapper(.interactiveSpring(), value: actionTitle)`).
+    layoutAction(animated: !old.isEmpty && old != content.actionTitle)
+    needsLayout = true
+  }
+
+  private var actionSize: CGSize {
+    let ls = actionLabel.intrinsicContentSize
+    return CGSize(width: ls.width - 4 + 8 + 20, height: ls.height + 4)
+  }
+
+  private func layoutAction(animated: Bool) {
+    let s = actionSize
+    let frame = CGRect(x: bounds.width - s.width, y: bounds.height - 10 - s.height, width: s.width, height: s.height)
+    TwinLayerMotion.set(actionButton, frame: frame, animation: animated ? AnimationPolicy.app(.interactiveSpring()) : nil)
+    let ls = actionLabel.intrinsicContentSize
+    actionLabel.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let width = bounds.width
+    var y: CGFloat = 0
+    if let back {
+      let bs = back.fittingSize
+      back.frame = CGRect(x: 0, y: 0, width: bs.width, height: bs.height)
+      y = bs.height + 8
+    }
+    // The intro, 6 pt above and below, 14 pt in; then 5 pt.
+    intro.textColor = TwinSettings.secondaryText
+    let ih = ceil(intro.sizeThatFits(NSSize(width: width - 28 + 4, height: .greatestFiniteMagnitude)).height)
+    intro.frame = CGRect(x: 14 - 2, y: y + 6, width: width - 28 + 4, height: ih)
+    y += 6 + ih + 6 + 5
+    // The search field and the menu (32 pt), on one baseline, 5 pt apart; 10 pt over the list.
+    let fs = search.fittingSize
+    let ms = menuButton.fittingSize
+    let lineHeight = max(fs.height, ms.height)
+    menuButton.frame = CGRect(x: width - ms.width, y: y + (lineHeight - ms.height) / 2, width: ms.width, height: ms.height)
+    search.frame = CGRect(x: 0, y: y + (lineHeight - fs.height) / 2, width: max(0, menuButton.frame.minX - 5), height: fs.height)
+    y += lineHeight + 10
+    // The action at the bottom right (10 pt under it), 5 pt under the list.
+    layoutAction(animated: false)
+    let listRect = CGRect(x: 0, y: y, width: width, height: max(0, actionButton.frame.minY - 5 - y))
+    let showsRows: Bool = { if case .rows = state { return true } else { return false } }()
+    scroll.isHidden = !showsRows
+    card.isHidden = !showsRows
+    edge.isHidden = !showsRows
+    empty.isHidden = { if case .empty = state { return false } else { return true } }()
+    if !empty.isHidden {
+      empty.textColor = TwinSettings.secondaryText
+      let es = empty.intrinsicContentSize
+      empty.frame = CGRect(x: listRect.midX - es.width / 2, y: listRect.midY - es.height / 2, width: es.width, height: es.height)
+    }
+    if !loading.isHidden {
+      let ls = loading.fittingSize
+      loading.frame = CGRect(x: listRect.midX - ls.width / 2, y: listRect.midY - ls.height / 2, width: ls.width, height: ls.height)
+    }
+    card.frame = listRect
+    card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    edge.frame = bounds
+    edge.path = TwinShapes.continuous(listRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    scroll.frame = listRect
+    // The rows, 1 pt in from the card, hairlines between them.
+    var ry: CGFloat = 1
+    let rw = width - 2
+    for (k, row) in rows.enumerated() {
+      if k > 0 {
+        hairlines[k - 1].frame = CGRect(x: 1 + 14, y: ry, width: rw - 14, height: 1)
+        hairlines[k - 1].backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+        ry += 1
+      }
+      let h = row.height(width: rw)
+      row.frame = CGRect(x: 1, y: ry, width: rw, height: h)
+      ry += h
+    }
+    column.frame = CGRect(x: 0, y: 0, width: width, height: max(listRect.height, ry + 1))
+    actionButton.color = NSColor.secondaryLabelColor.opacity(0.3)
+    actionButton.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+  }
+}
+
+/// `SettingsBackLink`: a 11 pt semibold ‹ and the tab's title in grey, 14 pt in.
+@MainActor
+final class TwinBackLink: NSView {
+  private let chevron = CALayer()
+  private let label = NSTextField(labelWithString: "")
+  private let action: () -> Void
+
+  init(title: String, id: String, action: @escaping () -> Void) {
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(chevron)
+    label.font = TwinSettings.titleFont
+    label.stringValue = title
+    addSubview(label)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+    setAccessibilityIdentifier(id)
+    E2EViewFramesTwin.tag(self, id)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var glyph: TwinSymbols.Rendered? {
+    TwinSymbols.image("chevron.left", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                      scale: window?.backingScaleFactor ?? 2)
+  }
+
+  override var fittingSize: NSSize {
+    let ls = label.intrinsicContentSize
+    let g = glyph?.size ?? .zero
+    return NSSize(width: 14 + g.width + 4 + ls.width - 4, height: max(ls.height, g.height))
+  }
+
+  override func layout() {
+    super.layout()
+    var x: CGFloat = 14
+    if let g = glyph {
+      chevron.contents = g.image
+      chevron.contentsScale = g.scale
+      chevron.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      x += g.size.width + 4
+    }
+    label.textColor = .secondaryLabelColor
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+  }
+
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if NSPointInRect(convert(event.locationInWindow, from: nil), CGRect(x: 14, y: 0, width: bounds.width - 14, height: bounds.height)) { action() }
+  }
+}
+
+/// `LoadingEllipsisText`: the word in grey with one to three dots, a dot more every 0.4 s.
+@MainActor
+final class TwinLoadingText: NSView {
+  private let label = NSTextField(labelWithString: "")
+  private let text: String
+  private var timer: Timer?
+
+  init(text: String) {
+    self.text = text
+    super.init(frame: .zero)
+    label.font = .systemFont(ofSize: NSFont.systemFontSize)
+    addSubview(label)
+    tick()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var fittingSize: NSSize {
+    // As wide as with three dots, so the word doesn't move.
+    let wide = NSTextField(labelWithString: text + "...")
+    wide.font = label.font
+    return wide.intrinsicContentSize
+  }
+
+  func start() {
+    guard timer == nil else { return }
+    timer = Timer.scheduledTimer(timeInterval: 0.4, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+  }
+
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { stop() }
+  }
+
+  @objc private func tick() {
+    let count = Int(Date().timeIntervalSinceReferenceDate / 0.4) % 4
+    label.stringValue = text + String(repeating: ".", count: count)
+    label.textColor = .secondaryLabelColor
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: 0, width: s.width, height: s.height)
+  }
+}
+
+/// A row of a list page (`SettingsSelectableRow`): an icon (17 pt), the title over a grey subtitle, and a checkmark in
+/// the accent when picked; 14 pt in, 7 above and below; the accent at 12 % when picked, 6 % while hovered.
+@MainActor
+final class TwinSelectableRow: NSView, TwinListRow {
+  private let app: AppState
+  private let icon = CALayer()
+  private let iconSpec: IconSpec
+  private let title = NSTextField(labelWithString: "")
+  private let subtitle = NSTextField(wrappingLabelWithString: "")
+  private let check = CALayer()
+  private let selected: Bool
+  private let hoverEnabled: () -> Bool
+  private let toggle: () -> Void
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+
+  init(app: AppState, icon: IconSpec, title: String, subtitle: String, selected: Bool, id: String?, hoverEnabled: @escaping () -> Bool,
+       toggle: @escaping () -> Void) {
+    self.app = app
+    iconSpec = icon
+    self.selected = selected
+    self.hoverEnabled = hoverEnabled
+    self.toggle = toggle
+    super.init(frame: .zero)
+    wantsLayer = true
+    self.icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(self.icon)
+    check.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(check)
+    self.title.font = TwinSettings.titleFont
+    self.title.stringValue = title
+    self.title.lineBreakMode = .byTruncatingTail
+    addSubview(self.title)
+    self.subtitle.font = TwinSettings.subtitleFont
+    self.subtitle.stringValue = subtitle
+    self.subtitle.isHidden = subtitle.isEmpty
+    addSubview(self.subtitle)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+    setAccessibilityIdentifier("preferences.row.\(id ?? title)")
+    E2EViewFramesTwin.tag(self, "preferences.row.\(id ?? title)")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var textWidth: CGFloat { max(0, bounds.width - 14 - 17 - 10 - 8 - 14 - (selected ? 14 : 0)) }
+
+  func height(width: CGFloat) -> CGFloat {
+    let w = max(0, width - 14 - 17 - 10 - 8 - 14 - (selected ? 14 : 0))
+    var h = ceil(title.intrinsicContentSize.height)
+    if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height) }
+    return max(17, h) + 14
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    layer?.backgroundColor = app.palette.accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
+    if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 13, size: 17, height: 17), cache: app.commandSystem?.imageCache,
+                                      offline: false, appearance: appearance, scale: scale) {
+      icon.contents = drawn.image
+      icon.contentsScale = scale
+      icon.frame = drawn.frame.offsetBy(dx: 14, dy: (bounds.height - 17) / 2)
+    }
+    var end = bounds.width - 14
+    check.isHidden = !selected
+    if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: app.palette.accent, appearance: appearance, scale: scale) {
+      check.contents = c.image
+      check.contentsScale = c.scale
+      check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
+      end = check.frame.minX
+    }
+    let lead: CGFloat = 14 + 17 + 10
+    let w = max(0, end - 8 - lead)
+    title.textColor = .labelColor
+    subtitle.textColor = TwinSettings.secondaryText
+    let ts = title.intrinsicContentSize
+    let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude))
+    let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
+    let top = (bounds.height - block) / 2
+    title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, w + 4), height: ts.height)
+    subtitle.frame = CGRect(x: lead - 2, y: top + ts.height + 3, width: w + 4, height: ss.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    guard hoverEnabled() else { return }
+    hovering = true
+    needsLayout = true
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    guard hoverEnabled() else { return }
+    hovering = false
+    needsLayout = true
+  }
+
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { toggle() }
+  }
+}
+
+/// The menu beside a list page's search field (`SettingsMenuButton`): what's chosen and a chevron in grey, 10 pt in,
+/// 32 pt high, on the theme's background a step lighter (the accent at 10 % over it while hovered), r5; a click opens
+/// the choices in a popover under it, when there's more than one.
+@MainActor
+final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
+  struct Cell {
+    var title: String
+    var selected: Bool
+    var id: String?
+    /// A profile's badge before the name.
+    var badge: BrowserProfile?
+    var select: () -> Void
+  }
+
+  struct Model {
+    var title: String
+    var hasChoices: Bool
+    var id: String
+    var cells: [Cell]
+  }
+
+  private let app: AppState
+  private let label = NSTextField(labelWithString: "")
+  private let chevron = CALayer()
+  private let hover = CALayer()
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+  private var popover: NSPopover?
+  /// The popover is open (the rows under it don't light up).
+  var isPresented: Bool { popover != nil }
+
+  var model = Model(title: "", hasChoices: false, id: "", cells: []) {
+    didSet {
+      label.stringValue = model.title
+      setAccessibilityIdentifier("preferences.menu.\(model.id)")
+      E2EViewFramesTwin.tag(self, "preferences.menu.\(model.id)")
+      if !model.hasChoices { close() }
+      needsLayout = true
+    }
+  }
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 5
+    layer?.cornerCurve = .continuous
+    layer?.masksToBounds = true
+    layer?.addSublayer(hover)
+    label.font = .systemFont(ofSize: NSFont.systemFontSize)
+    addSubview(label)
+    chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(chevron)
+    setAccessibilityRole(.popUpButton)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var glyph: TwinSymbols.Rendered? {
+    TwinSymbols.image("chevron.down", pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+  }
+
+  override var fittingSize: NSSize {
+    NSSize(width: 10 + label.intrinsicContentSize.width - 4 + 5 + (glyph?.size.width ?? 0) + 10, height: 32)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    hover.frame = bounds
+    hover.backgroundColor = app.palette.accent.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
+    label.textColor = .secondaryLabelColor
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: 10 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    if let g = glyph {
+      chevron.contents = g.image
+      chevron.contentsScale = g.scale
+      chevron.frame = CGRect(x: label.frame.maxX - 2 + 5, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)), model.hasChoices else { return }
+    if popover != nil { close() } else { open() }
+  }
+
+  private func open() {
+    let list = TwinMenuCellList(app: app, cells: model.cells) { [weak self] in self?.close() }
+    let controller = NSViewController()
+    controller.view = list
+    list.frame = CGRect(origin: .zero, size: list.fittingSize)
+    let popover = NSPopover()
+    popover.contentViewController = controller
+    popover.contentSize = list.frame.size
+    popover.behavior = .transient
+    popover.animates = app.preferences.enableAnimations
+    popover.delegate = self
+    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    self.popover = popover
+    popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+  }
+
+  func close() {
+    guard let popover else { return }
+    self.popover = nil
+    popover.delegate = nil
+    popover.performClose(nil)
+  }
+
+  func popoverDidClose(_ notification: Notification) { popover = nil }
+}
+
+/// The choices in a menu's popover (`SettingsMenuCell`s in a column): each 200 × 32, 10 pt in, its badge (18 pt) 5 pt
+/// before the name (body medium, primary when chosen or hovered, else grey).
+@MainActor
+final class TwinMenuCellList: NSView {
+  private var cells: [CellView] = []
+
+  init(app: AppState, cells: [TwinSettingsMenuButton.Cell], close: @escaping () -> Void) {
+    super.init(frame: .zero)
+    self.cells = cells.map { CellView(app: app, cell: $0, close: close) }
+    for c in self.cells { addSubview(c) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { NSSize(width: 200, height: CGFloat(cells.count) * 32) }
+
+  override func layout() {
+    super.layout()
+    for (k, c) in cells.enumerated() { c.frame = CGRect(x: 0, y: CGFloat(k) * 32, width: 200, height: 32) }
+  }
+
+  @MainActor
+  final class CellView: NSView {
+    private let cell: TwinSettingsMenuButton.Cell
+    private let close: () -> Void
+    private let label = NSTextField(labelWithString: "")
+    private let badge = CALayer()
+    private let initial = NSTextField(labelWithString: "")
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init(app: AppState, cell: TwinSettingsMenuButton.Cell, close: @escaping () -> Void) {
+      self.cell = cell
+      self.close = close
+      super.init(frame: .zero)
+      wantsLayer = true
+      label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+      label.stringValue = cell.title
+      label.lineBreakMode = .byTruncatingTail
+      addSubview(label)
+      if let profile = cell.badge {
+        badge.cornerRadius = 9
+        layer?.addSublayer(badge)
+        initial.font = NSFont(descriptor: NSFont.systemFont(ofSize: 18 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded) ?? NSFont.systemFont(ofSize: 10).fontDescriptor,
+                              size: 18 * 0.55)
+        initial.stringValue = profile.initial
+        initial.alignment = .center
+        addSubview(initial)
+      }
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(cell.title)
+      setAccessibilityIdentifier("preferences.menuCell.\(cell.id ?? cell.title)")
+      E2EViewFramesTwin.tag(self, "preferences.menuCell.\(cell.id ?? cell.title)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      var x: CGFloat = 10
+      if let profile = cell.badge {
+        let color = TwinWorkspaceSettings.ProfileButton.color(profile.color)
+        badge.backgroundColor = color.cgColor(in: appearance)
+        badge.frame = CGRect(x: x, y: (bounds.height - 18) / 2, width: 18, height: 18)
+        initial.textColor = NSColor.white.readable(on: color)
+        let s = initial.intrinsicContentSize
+        initial.frame = CGRect(x: x + (18 - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+        x += 18 + 5
+      }
+      label.textColor = cell.selected || hovering ? .labelColor : .secondaryLabelColor
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - 10 - x + 4), height: ls.height)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      cell.select()
+      close()
+    }
+  }
+}
+
+// MARK: - The pages
+
+/// Settings › Tweaks (`TweaksPreferencesView`): every tweak kept, found by name or site, narrowed to one kind with the
+/// menu, each with its switch and, once it has changed, its versions; picked by clicking, removed with the button.
+@MainActor
+enum TwinTweaksPreferences {
+  static func page(library: BrowserLibrary, app: AppState) -> NSView {
+    TwinStub.notBuilt("Settings › Tweaks' Versions tooltip and the switch's grey tint while all are off")
+    @MainActor final class State { var kind: String?; var toRemove: Set<UUID> = [] }
+    let st = State()
+    return TwinSettingsListPage(app: app, placeholder: "Search tweaks") { page in
+      let tweaks = library.tweaks
+      let kinds = TweaksSettingsText.kinds(tweaks)
+      if let k = st.kind, !kinds.contains(k) { st.kind = nil }
+      let shown = TweaksSettingsText.shown(tweaks, kind: st.kind, search: page.searchText)
+      let picked = st.toRemove.filter { id in tweaks.contains { $0.id == id } }
+      let allOff = library.tweaksAllOff
+      let choose = { [weak page] (k: String?) in
+        st.kind = k
+        st.toRemove = []
+        page?.reload()
+      }
+      var cells = [TwinSettingsMenuButton.Cell(title: TweaksSettingsText.kindTitle(nil), selected: st.kind == nil, id: "tweaks.kind.all") { choose(nil) }]
+      for k in kinds {
+        cells.append(TwinSettingsMenuButton.Cell(title: TweaksSettingsText.kindTitle(k), selected: st.kind == k, id: "tweaks.kind.\(k)") { choose(k) })
+      }
+      let rows: [TwinListRow] = shown.map { tweak in
+        TwinTweakRow(app: app, tweak: tweak, subtitle: TweaksSettingsText.rowSubtitle(library, tweak), allOff: allOff, selected: st.toRemove.contains(tweak.id),
+                     hoverEnabled: { [weak page] in !(page?.menuButton.isPresented ?? false) },
+                     toggle: { [weak page] in
+                       if st.toRemove.contains(tweak.id) { st.toRemove.remove(tweak.id) } else { st.toRemove.insert(tweak.id) }
+                       page?.reload()
+                     },
+                     showsOn: library.tweakShowsOn(tweak), setOn: { library.setTweak(tweak.id, on: $0) },
+                     restore: { _ = library.restoreTweak(tweak.id, version: $0) })
+      }
+      let search = page.searchText
+      return .init(intro: TweaksSettingsText.intro(off: library.tweaksOff, held: library.tweaksHeldThisLaunch),
+                   state: shown.isEmpty ? .empty(tweaks.isEmpty ? "No tweaks yet" : "No tweaks match “\(search)”") : .rows,
+                   actionTitle: TweaksSettingsText.actionTitle(picked: picked.count, allOff: allOff), actionID: "tweaks.action",
+                   action: { [weak page] in
+                     if picked.isEmpty {
+                       library.setAllTweaksOff(!library.tweaksAllOff)
+                     } else {
+                       picked.forEach { library.removeTweak(id: $0) }
+                       st.toRemove = []
+                     }
+                     page?.reload()
+                   },
+                   menu: .init(title: TweaksSettingsText.kindTitle(st.kind), hasChoices: kinds.count > 1, id: "tweaks.kind", cells: cells),
+                   rows: rows)
+    }
+  }
+}
+
+/// A tweak's row (`TweakRow`): its emoji (16 pt in 20) 8 pt before the name and subtitle, a checkmark when picked, then
+/// its versions (once it has changed) and its switch, 8 pt apart; at 75 % while it or every tweak is off.
+@MainActor
+final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
+  private let app: AppState
+  private let tweak: Tweak
+  private let selected: Bool
+  private let hoverEnabled: () -> Bool
+  private let toggle: () -> Void
+  private let restore: (Int) -> Void
+  private let emoji = NSTextField(labelWithString: "")
+  private let title = NSTextField(labelWithString: "")
+  private let subtitle = NSTextField(wrappingLabelWithString: "")
+  private let check = CALayer()
+  private let versions = CALayer()
+  private let toggleSwitch = NSSwitch()
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+  private var popover: NSPopover?
+
+  init(app: AppState, tweak: Tweak, subtitle: String, allOff: Bool, selected: Bool, hoverEnabled: @escaping () -> Bool, toggle: @escaping () -> Void,
+       showsOn: Bool, setOn: @escaping (Bool) -> Void, restore: @escaping (Int) -> Void) {
+    self.app = app
+    self.tweak = tweak
+    self.selected = selected
+    self.hoverEnabled = hoverEnabled
+    self.toggle = toggle
+    self.restore = restore
+    super.init(frame: .zero)
+    wantsLayer = true
+    alphaValue = allOff || !tweak.isOn ? 0.75 : 1
+    emoji.font = .systemFont(ofSize: 16)
+    emoji.alignment = .center
+    emoji.stringValue = tweak.recipe.emoji
+    addSubview(emoji)
+    title.font = TwinSettings.titleFont
+    title.stringValue = tweak.recipe.name
+    title.lineBreakMode = .byTruncatingTail
+    addSubview(title)
+    self.subtitle.font = TwinSettings.subtitleFont
+    self.subtitle.stringValue = subtitle
+    addSubview(self.subtitle)
+    check.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(check)
+    versions.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    versions.isHidden = tweak.versions.isEmpty
+    layer?.addSublayer(versions)
+    toggleSwitch.controlSize = .small
+    toggleSwitch.state = showsOn ? .on : .off
+    toggleSwitch.isEnabled = tweak.recipe.knownKind != nil
+    let target = TwinSettingsRowView.ActionTarget { [weak toggleSwitch] in setOn(toggleSwitch?.state == .on) }
+    toggleSwitch.target = target
+    toggleSwitch.action = #selector(TwinSettingsRowView.ActionTarget.run)
+    objc_setAssociatedObject(toggleSwitch, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+    let id = "tweak.\(tweak.id.uuidString)"
+    toggleSwitch.setAccessibilityLabel(tweak.recipe.name)
+    toggleSwitch.setAccessibilityIdentifier("preferences.toggle.\(id)")
+    E2EViewFramesTwin.tag(toggleSwitch, "preferences.toggle.\(id)")
+    addSubview(toggleSwitch)
+    setAccessibilityIdentifier("preferences.row.\(id)")
+    E2EViewFramesTwin.tag(self, "preferences.row.\(id)")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var trailing: CGFloat {
+    toggleSwitch.intrinsicContentSize.width + 8 + (tweak.versions.isEmpty ? 0 : 24 + 8)
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    let w = max(0, width - 14 - 28 - 8 - (selected ? 14 : 0) - 8 - trailing - 14)
+    let h = ceil(title.intrinsicContentSize.height) + 3 + ceil(subtitle.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
+    return max(toggleSwitch.intrinsicContentSize.height, h) + 14
+  }
+
+  private var versionsRect: CGRect {
+    let x = bounds.width - 14 - toggleSwitch.intrinsicContentSize.width - 8 - 24
+    return CGRect(x: x, y: (bounds.height - 24) / 2, width: 24, height: 24)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    layer?.backgroundColor = app.palette.accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
+    let sw = toggleSwitch.intrinsicContentSize
+    toggleSwitch.frame = CGRect(x: bounds.width - 14 - sw.width, y: (bounds.height - sw.height) / 2, width: sw.width, height: sw.height)
+    var end = toggleSwitch.frame.minX - 8
+    if !tweak.versions.isEmpty, let g = TwinSymbols.image("clock.arrow.circlepath", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      let r = versionsRect
+      versions.contents = g.image
+      versions.contentsScale = g.scale
+      versions.frame = CGRect(x: r.midX - g.size.width / 2, y: r.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+      end = r.minX - 8
+    }
+    check.isHidden = !selected
+    if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: app.palette.accent, appearance: appearance, scale: scale) {
+      check.contents = c.image
+      check.contentsScale = c.scale
+      check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
+      end = check.frame.minX
+    }
+    let es = emoji.intrinsicContentSize
+    emoji.frame = CGRect(x: 14 + (20 - es.width) / 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
+    let lead: CGFloat = 14 + 20 + 8
+    let w = max(0, end - 8 - lead)
+    title.textColor = .labelColor
+    subtitle.textColor = TwinSettings.secondaryText
+    let ts = title.intrinsicContentSize
+    let ss = subtitle.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude))
+    let top = (bounds.height - ts.height - 3 - ss.height) / 2
+    title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, w + 4), height: ts.height)
+    subtitle.frame = CGRect(x: lead - 2, y: top + ts.height + 3, width: w + 4, height: ss.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    guard hoverEnabled() else { return }
+    hovering = true
+    needsLayout = true
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    guard hoverEnabled() else { return }
+    hovering = false
+    needsLayout = true
+  }
+
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    let p = convert(event.locationInWindow, from: nil)
+    guard bounds.contains(p) else { return }
+    if !tweak.versions.isEmpty, versionsRect.contains(p) { return showVersions() }
+    // The name's button ends 8 pt before the versions (or the switch).
+    let limit = tweak.versions.isEmpty ? toggleSwitch.frame.minX - 8 : versionsRect.minX - 8
+    if p.x < limit { toggle() }
+  }
+
+  private func showVersions() {
+    if let popover { popover.performClose(nil); return }
+    let id = "tweak.\(tweak.id.uuidString)"
+    var cells = [TwinSettingsMenuButton.Cell(title: TweaksSettingsText.versionTitle(tweak.version, savedAt: tweak.updatedAt, by: tweak.source.by, current: true),
+                                             selected: true, id: "\(id).version.\(tweak.version)") {}]
+    for v in tweak.versions {
+      cells.append(TwinSettingsMenuButton.Cell(title: TweaksSettingsText.versionTitle(v.version, savedAt: v.savedAt, by: v.by, current: false),
+                                               selected: false, id: "\(id).version.\(v.version)") { [restore] in restore(v.version) })
+    }
+    let list = TwinMenuCellList(app: app, cells: cells) { [weak self] in self?.popover?.performClose(nil) }
+    let controller = NSViewController()
+    controller.view = list
+    list.frame = CGRect(origin: .zero, size: list.fittingSize)
+    let popover = NSPopover()
+    popover.contentViewController = controller
+    popover.contentSize = list.frame.size
+    popover.behavior = .transient
+    popover.animates = app.preferences.enableAnimations
+    popover.delegate = self
+    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    self.popover = popover
+    popover.show(relativeTo: versionsRect, of: self, preferredEdge: .maxY)
+  }
+
+  func popoverDidClose(_ notification: Notification) { popover = nil }
+}
+
+/// Settings › Websites › Data (`WebsiteDataManagerView`): sites with stored data per profile, picked to clear, or all
+/// of the profile's after asking.
+@MainActor
+enum TwinWebsiteDataPreferences {
+  static func page(env: CommandEnvironment, app: AppState, back: @escaping () -> Void) -> NSView {
+    @MainActor final class State {
+      var loaded = false
+      var stores: [(UUID?, [WebsiteDataRecord])] = []
+      var selectedStore: UUID?
+      var toClear: Set<String> = []
+    }
+    let st = State()
+    let storeProfile = { (id: UUID?) -> BrowserProfile in
+      let profiles = env.context.profiles
+      return profiles.first { $0.id == (id ?? BrowserProfile.personalID) } ?? profiles.first(where: \.isPersonal) ?? .personal()
+    }
+    let profileTitle = { (id: UUID?) in "\(storeProfile(id).name) profile" }
+    let list = TwinSettingsListPage(app: app, placeholder: "Search websites", back: ("Websites", "preferences.websites.settings", back)) { page in
+      let records = st.stores.first { $0.0 == st.selectedStore }?.1 ?? []
+      let query = page.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let visible = query.isEmpty ? records : records.filter { $0.domain.contains(query) }
+      let noun = st.toClear.count == 1 ? "website" : "websites"
+      let buttonTitle = st.toClear.isEmpty ? "Clear all website data" : "Clear data for \(st.toClear.count) \(noun)"
+      let clear = { [weak page] in
+        let store = st.selectedStore
+        let domains = st.toClear.isEmpty ? nil : Array(st.toClear)
+        Task { @MainActor in
+          await env.context.clearWebsiteData(domains: domains, profileID: store)
+          if let domains {
+            st.stores = st.stores.map { id, records in (id, id == store ? records.filter { !domains.contains($0.domain) } : records) }
+          } else {
+            st.stores.removeAll { $0.0 == store && store != nil }
+            if store == nil, let index = st.stores.firstIndex(where: { $0.0 == nil }) { st.stores[index].1 = [] }
+          }
+          st.toClear = []
+          page?.reload()
+        }
+      }
+      let cells = st.stores.map(\.0).map { id in
+        TwinSettingsMenuButton.Cell(title: storeProfile(id).name, selected: st.selectedStore == id, id: nil, badge: storeProfile(id)) { [weak page] in
+          st.selectedStore = id
+          st.toClear = []
+          page?.reload()
+        }
+      }
+      let rows: [TwinListRow] = visible.map { record in
+        TwinSelectableRow(app: app, icon: URL(string: "https://\(record.domain)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe"),
+                          title: record.domain, subtitle: record.kinds.sorted().joined(separator: ", "), selected: st.toClear.contains(record.domain), id: nil,
+                          hoverEnabled: { [weak page] in !(page?.menuButton.isPresented ?? false) }) { [weak page] in
+          if st.toClear.contains(record.domain) { st.toClear.remove(record.domain) } else { st.toClear.insert(record.domain) }
+          page?.reload()
+        }
+      }
+      let search = page.searchText
+      return .init(intro: "Websites store data that can track you. Clearing it can sign you out.",
+                   state: !st.loaded ? .loading : visible.isEmpty ? .empty(search.isEmpty ? "No website data yet" : "No websites match “\(search)”") : .rows,
+                   actionTitle: buttonTitle, actionID: "websites.clearData",
+                   action: { [weak page] in
+                     guard st.toClear.isEmpty else { return clear() }
+                     // Nothing picked clears the whole profile, every login in it: asked first.
+                     guard let window = page?.window else { return }
+                     let alert = NSAlert()
+                     alert.messageText = "Clear all website data?"
+                     alert.informativeText = "You'll be signed out of every website in the \(profileTitle(st.selectedStore))."
+                     let button = alert.addButton(withTitle: "Clear all website data")
+                     button.hasDestructiveAction = true
+                     alert.addButton(withTitle: "Cancel")
+                     alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { clear() } }
+                   },
+                   menu: .init(title: profileTitle(st.selectedStore), hasChoices: st.stores.count > 1, id: "websites.profile", cells: cells),
+                   rows: rows)
+    }
+    Task { @MainActor [weak list] in
+      let ctx = env.context
+      let defaults = await ctx.websiteDataRecords(profileID: nil).sorted { $0.domain < $1.domain }
+      var loadedStores: [(UUID?, [WebsiteDataRecord])] = [(nil, defaults)]
+      for profile in ctx.profiles where !profile.isPersonal {
+        let records = await ctx.websiteDataRecords(profileID: profile.id).sorted { $0.domain < $1.domain }
+        if !records.isEmpty { loadedStores.append((profile.id, records)) }
+      }
+      st.stores = loadedStores
+      st.loaded = true
+      list?.reload()
+    }
+    return list
+  }
+}
+
+/// Settings › AI › Agent access (`AgentAccessView`): what the person answered when agents asked, one row per agent and
+/// site, found by site, narrowed to one agent with the menu, picked by clicking, removed with the button.
+@MainActor
+enum TwinAgentAccessPreferences {
+  static func page(store: AgentGrantStore?, app: AppState, back: @escaping () -> Void) -> NSView {
+    @MainActor final class State { var agentKey: String?; var toRemove: Set<String> = [] }
+    let st = State()
+    store?.prune()
+    return TwinSettingsListPage(app: app, placeholder: "Search sites", back: ("AI", "preferences.agentAccess.back", back)) { page in
+      let groups = store?.byAgent ?? []
+      // The chosen agent with nothing left: back to all agents.
+      if let key = st.agentKey, !groups.contains(where: { $0.agentKey == key }) { st.agentKey = nil }
+      let agent = groups.first { $0.agentKey == st.agentKey }
+      let all = AgentAccessText.rows(agent?.grants ?? groups.flatMap(\.grants))
+      let query = page.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let rows = query.isEmpty ? all : all.filter { $0.title.lowercased().contains(query) }
+      let picked = AgentAccessText.picked(st.toRemove, in: store)
+      let choose = { [weak page] (key: String?) in
+        st.agentKey = key
+        st.toRemove = []
+        page?.reload()
+      }
+      var cells = [TwinSettingsMenuButton.Cell(title: "All agents", selected: agent == nil, id: "agentAccess.all") { choose(nil) }]
+      for group in groups {
+        cells.append(TwinSettingsMenuButton.Cell(title: group.agentName, selected: agent?.agentKey == group.agentKey, id: "agentAccess.\(group.agentKey)") {
+          choose(group.agentKey)
+        })
+      }
+      let views: [TwinListRow] = rows.map { row in
+        TwinSelectableRow(app: app, icon: AgentAccessText.icon(row.grants[0]), title: row.title, subtitle: AgentAccessText.subtitle(row, showingAgent: agent == nil),
+                          selected: st.toRemove.contains(row.id), id: row.elementID, hoverEnabled: { [weak page] in !(page?.menuButton.isPresented ?? false) }) { [weak page] in
+          if st.toRemove.contains(row.id) { st.toRemove.remove(row.id) } else { st.toRemove.insert(row.id) }
+          page?.reload()
+        }
+      }
+      let search = page.searchText
+      return .init(intro: "Dew asks the first time an agent uses a site. Remove an answer to be asked again.",
+                   state: rows.isEmpty ? .empty(groups.isEmpty ? "No agent has asked yet" : "No sites match “\(search)”") : .rows,
+                   actionTitle: AgentAccessText.actionTitle(picked: picked.count, agentName: agent?.agentName), actionID: "agentAccess.remove",
+                   action: { [weak page] in
+                     guard let store else { return }
+                     if !picked.isEmpty {
+                       picked.flatMap(\.grants).forEach { store.remove(id: $0.id) }
+                     } else if let key = agent?.agentKey {
+                       store.removeAll(agentKey: key)
+                     } else {
+                       store.byAgent.forEach { store.removeAll(agentKey: $0.agentKey) }
+                     }
+                     st.toRemove = []
+                     page?.reload()
+                   },
+                   menu: .init(title: agent?.agentName ?? "All agents", hasChoices: groups.count > 1, id: "agentAccess.agent", cells: cells),
+                   rows: views)
+    }
+  }
+}

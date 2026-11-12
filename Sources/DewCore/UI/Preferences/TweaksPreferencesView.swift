@@ -13,80 +13,17 @@ struct TweaksPreferencesView: View {
   /// Picked rows.
   @State private var toRemove: Set<UUID> = []
 
-  /// The grey line above the list: what to do, and why nothing runs when that's so.
-  static func intro(off: Bool, held: Bool) -> String {
-    if held && !off { return "Dew opened with ⌥ held, so tweaks are off until you turn them back on." }
-    if off { return "All tweaks are off. Turn them back on below." }
-    return "Ask Dew for a tweak. Switch one off, or pick some to remove them."
-  }
-
-  /// A row's subtitle: its kind, where it applies, and what keeps it from running when it's on.
+  static func intro(off: Bool, held: Bool) -> String { TweaksSettingsText.intro(off: off, held: held) }
   static func subtitle(_ tweak: Tweak, workspaceTitle: String?, trouble: String? = nil, problems: [TweakCheck.Problem] = []) -> String {
-    var parts: [String] = [tweak.recipe.isAICommand ? "AI command" : tweak.recipe.knownKind?.title ?? "Needs a newer Dew"]
-    if let blocked = blockedReason(problems) { parts.append(blocked) }
-    if let site = tweak.recipe.scope.site { parts.append(site) }
-    if tweak.recipe.scope.workspaceID != nil { parts.append(workspaceTitle.map { "Only in \($0)" } ?? "Its workspace is gone") }
-    if tweak.version > 1 { parts.append("Version \(tweak.version)") }
-    if let trouble { parts.append(trouble) }
-    return parts.joined(separator: " · ")
+    TweaksSettingsText.subtitle(tweak, workspaceTitle: workspaceTitle, trouble: trouble, problems: problems)
   }
-
-  /// Why a tweak that came by sync doesn't run here, when its kind alone doesn't say: a step this Dew doesn't know
-  /// (likely a newer Dew's), else anything else its check refuses.
-  static func blockedReason(_ problems: [TweakCheck.Problem]) -> String? {
-    guard !problems.isEmpty, !problems.contains(where: { if case .unknownKind = $0 { true } else { false } }) else { return nil }
-    let stepProblem = problems.contains { problem in
-      switch problem {
-      case .badStep, .pageStep, .commandStep, .noSteps, .tooManySteps: true
-      default: false
-      }
-    }
-    return stepProblem ? "Needs a newer Dew" : "Can't run here"
-  }
-
-  /// What's wrong with a page tweak that's on, on this Mac: paused after a crash, stopped finding what it acts on, or
-  /// too slow on a page. Nil when nothing is.
-  static func troubleNote(_ library: BrowserLibrary, _ tweak: Tweak) -> String? {
-    guard tweak.isOn else { return nil }
-    if library.tweaksPausedHere.contains(tweak.id) { return "Paused on this Mac" }
-    switch library.tweakTrouble[tweak.id] {
-    case .stoppedMatching: return "Stopped working"
-    case .tooSlow: return "Too slow on a page"
-    case nil: return nil
-    }
-  }
-
-  /// The button at the bottom: what's picked, else all tweaks off or back on (search aside, as Data's clears all).
-  static func actionTitle(picked: Int, allOff: Bool) -> String {
-    if picked > 0 { return "Remove \(picked) \("tweak".pluralize(count: picked))" }
-    return allOff ? "Turn tweaks back on" : "Turn off all tweaks"
-  }
-
-  /// The kinds the menu offers: those that have a tweak, in `Kind`'s order, then any a newer Dew made.
-  static func kinds(_ tweaks: [Tweak]) -> [String] {
-    let present = Set(tweaks.map(\.recipe.kind))
-    let known = TweakRecipe.Kind.allCases.map(\.rawValue).filter(present.contains)
-    return known + present.subtracting(known).sorted()
-  }
-
-  static func kindTitle(_ raw: String?) -> String {
-    guard let raw else { return "All tweaks" }
-    return TweakRecipe.Kind(rawValue: raw).map { "\($0.title)s" } ?? "From a newer Dew"
-  }
-
-  /// The rows shown: of the chosen kind, whose name or site matches the search.
-  static func shown(_ tweaks: [Tweak], kind: String?, search: String) -> [Tweak] {
-    let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return tweaks.filter { t in
-      (kind == nil || t.recipe.kind == kind)
-        && (query.isEmpty || t.recipe.name.lowercased().contains(query) || (t.recipe.scope.site?.contains(query) ?? false))
-    }
-  }
-
-  /// How a version reads in its menu: "Version 2 · 4 Nov · Dew Agent".
+  static func troubleNote(_ library: BrowserLibrary, _ tweak: Tweak) -> String? { TweaksSettingsText.troubleNote(library, tweak) }
+  static func actionTitle(picked: Int, allOff: Bool) -> String { TweaksSettingsText.actionTitle(picked: picked, allOff: allOff) }
+  static func kinds(_ tweaks: [Tweak]) -> [String] { TweaksSettingsText.kinds(tweaks) }
+  static func kindTitle(_ raw: String?) -> String { TweaksSettingsText.kindTitle(raw) }
+  static func shown(_ tweaks: [Tweak], kind: String?, search: String) -> [Tweak] { TweaksSettingsText.shown(tweaks, kind: kind, search: search) }
   static func versionTitle(_ version: Int, savedAt: Date, by: String?, current: Bool) -> String {
-    let when = current ? "now" : savedAt.formatted(.dateTime.day().month(.abbreviated))
-    return (["Version \(version)", when] + [by].compactMap { $0 }).joined(separator: " · ")
+    TweaksSettingsText.versionTitle(version, savedAt: savedAt, by: by, current: current)
   }
 
   var body: some View {
