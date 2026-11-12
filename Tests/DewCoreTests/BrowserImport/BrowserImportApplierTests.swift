@@ -143,14 +143,18 @@ final class BrowserImportApplierTests: XCTestCase {
   /// Several profiles' results: one profile's cookies coming in doesn't hide another's declined Keychain or cancel; a
   /// kind one profile just doesn't have isn't a failure when another brought it.
   func testOneProfilesSuccessDoesntHideAnothersFailure() {
+    let personalGroup = UUID(), workGroup = UUID()
     var first = BrowserImportSummary(browser: .chrome)
     first.cookies = 40
     first.succeeded = [.cookies, .history, .session]
+    first.unnamedFolders = [personalGroup]
     var second = BrowserImportSummary(browser: .chrome)
     second.succeeded = [.history]
+    second.unnamedFolders = [workGroup]
     second.failures = [.cookies: .keychainDenied, .session: .notFound("Sessions"), .bookmarks: .cancelled]
     let combined = BrowserImportSummary.combined([first, second])
     XCTAssertEqual(combined?.cookies, 40)
+    XCTAssertEqual(combined?.unnamedFolders, [personalGroup, workGroup], "every profile's unnamed groups get named")
     XCTAssertEqual(combined?.succeeded, [.cookies, .history, .session])
     XCTAssertEqual(combined?.failures[.cookies], .keychainDenied, "the second profile's cookies didn't come in")
     XCTAssertEqual(combined?.failures[.bookmarks], .cancelled)

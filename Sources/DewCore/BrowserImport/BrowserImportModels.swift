@@ -492,6 +492,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
       result.cookies += part.cookies
       result.passwords += part.passwords
       result.extensions += part.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+      // Every profile's "Group N" folders, so Dew Agent names another profile's too.
+      result.unnamedFolders += part.unnamedFolders
       result.succeeded.formUnion(part.succeeded)
       for (type, error) in part.failures where result.failures[type] == nil || Self.isAbsence(result.failures[type]!) {
         result.failures[type] = error
