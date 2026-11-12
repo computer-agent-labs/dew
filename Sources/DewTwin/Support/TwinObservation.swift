@@ -39,6 +39,10 @@ final class TwinObservation {
     }
   }
 
+  /// Runs a pending `changed` now, not at the turn's end: for a layout pass that comes first (a forced layout earlier in
+  /// the same turn), so it lays out under the change's animation. Its queued run then does nothing.
+  func fireNow() { fire() }
+
   private func fire() {
     guard pending, !cancelled else { return }
     pending = false

@@ -50,6 +50,8 @@ final class TwinRootView: NSView {
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
   private var nextMotion: Animation?
+  /// What the shell's geometry reads (`observeState`): a layout pass takes its pending change first (`fireNow`).
+  private var geometryWatch: TwinObservation?
 
   init(app: AppState) {
     self.app = app
@@ -120,6 +122,10 @@ final class TwinRootView: NSView {
 
   private func layoutShell() {
     super.layout()
+    // A layout pass forced earlier in the turn than the geometry's own update (another view's update laying the window
+    // out) took the frames to their end with no animation, and the update then found nothing to move: the shell's
+    // slides snapped. The pending change and its animation are taken here first.
+    geometryWatch?.fireNow()
     let geo = ShellGeometry(input(size: bounds.size))
     let motion = nextMotion
     nextMotion = nil
@@ -301,6 +307,7 @@ final class TwinRootView: NSView {
       self.needsLayout = true
     })
     observations.append(geometryObservation!)
+    geometryWatch = geometryObservation
     // The not-key dim, faded in and out (RootView's `animationWrapper(.easeInOut(duration: 0.2), value: isKeyWindow)`);
     // the command modal layer's presence.
     keyDim.layer?.opacity = app.isKeyWindow ? 0 : 1
