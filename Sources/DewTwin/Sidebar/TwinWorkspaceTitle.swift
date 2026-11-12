@@ -8,13 +8,17 @@ import DewCore
 ///
 /// The settings open in a popover beside it (`TwinWorkspaceSettings`).
 ///
-/// Not built yet: the incognito hat, the extensions' pinned icons, tooltips (`TwinStub`).
+/// Incognito: the hat and glasses lead the name.
+///
+/// Not built yet: the extensions' pinned icons, tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
   private let fill = CAShapeLayer()
   private let title = NSTextField(labelWithString: "")
   private let icon = CALayer()
+  /// Incognito's hat and glasses before the name (14 pt, primary at 80 %).
+  private let hat = CALayer()
   private var iconSize = CGSize.zero
   private let more = CALayer()
   private var hovering = false
@@ -37,6 +41,8 @@ final class TwinWorkspaceTitle: NSView {
     addSubview(title)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
+    hat.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull()]
+    layer?.addSublayer(hat)
     more.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     more.opacity = 0
     layer?.addSublayer(more)
@@ -75,7 +81,30 @@ final class TwinWorkspaceTitle: NSView {
     fill.frame = bounds
     fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
     fill.fillColor = (editing || hovering && !app.sidebar.isDragging ? app.palette.frameHighlight : .clear).cgColor(in: appearance)
-    if ws.isPrivate { TwinStub.notBuilt("incognito title hat") }
+    // Incognito: the hat and glasses first, 5 pt before the name.
+    var hatWidth: CGFloat = 0
+    hat.isHidden = !ws.isPrivate
+    if ws.isPrivate, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) {
+      let scale = window?.backingScaleFactor ?? 2
+      let aspect = image.size.width / max(1, image.size.height)
+      let size = CGSize(width: 14 * aspect, height: 14)
+      if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
+                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        appearance.performAsCurrentDrawingAppearance {
+          image.draw(in: NSRect(origin: .zero, size: size))
+          NSColor.labelColor.opacity(0.8).set()
+          NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        hat.contents = rep.cgImage
+        hat.contentsScale = scale
+        hat.frame = CGRect(x: Metrics.tabContentInset - 1, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        hatWidth = size.width + 5
+      }
+    }
     let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
     let italic = false
     title.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
@@ -98,7 +127,7 @@ final class TwinWorkspaceTitle: NSView {
     icon.contentsScale = window?.backingScaleFactor ?? 2
     iconSize = drawn == nil ? .zero : CGSize(width: box, height: box)
     let moreWidth: CGFloat = hovering || editing ? Metrics.leftIconWidth : 0
-    let leading = Metrics.tabContentInset - 1
+    let leading = Metrics.tabContentInset - 1 + hatWidth
     let textSize = title.intrinsicContentSize
     let available = bounds.width - leading - Metrics.tabPadding - moreWidth - (iconSize.width > 0 ? 5 + iconSize.width : 0)
     let textWidth = min(ceil(textSize.width), max(0, available))
