@@ -129,6 +129,7 @@ final class ImportExtensionInstallerTests: XCTestCase {
     await installer.run()
     XCTAssertEqual(installer.items.map(\.state), [.storePage, .storePage, .storePage])
     XCTAssertEqual(pages, ["a", "b", "c"])
+    XCTAssertEqual(installer.notAdded.map(\.id), ["a", "b", "c"], "the end toast names those whose store page opened")
     XCTAssertEqual(store.calls, ["install a x", "fetch a"], "only the first tried")
     XCTAssertTrue(installer.isFinished)
   }
@@ -150,6 +151,7 @@ final class ImportExtensionInstallerTests: XCTestCase {
     XCTAssertEqual(installer.stopReason, "account closed")
     XCTAssertEqual(installer.unfinished.map(\.id), ["more", "c", "b"], "what a later launch would pick up")
     XCTAssertEqual(notInstalled, ["more", "c", "b"])
+    XCTAssertTrue(installer.notAdded.isEmpty, "nothing for a toast: a stopped run never shows one")
     XCTAssertTrue(pages.isEmpty)
     XCTAssertFalse(asked)
     XCTAssertFalse(finished)

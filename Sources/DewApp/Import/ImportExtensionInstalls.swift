@@ -187,17 +187,10 @@ extension ImportSystem {
       importance: notAdded.isEmpty ? .normal : .critical, sentiment: added == 0 ? .negative : .positive))
   }
 
-  /// "Opened in the Chrome Web Store: C. Not added: D." (one not on the store, or denied, isn't named: `notAdded`)
+  /// "Opened in the Chrome Web Store: A and B." (`notAdded`: only those whose store page opened)
   static func notAddedText(_ items: [ImportExtensionInstaller.Item]) -> String? {
-    func names(_ states: ImportExtensionState...) -> String? {
-      let names = items.filter { states.contains($0.state) }.map(\.ext.name)
-      return names.isEmpty ? nil : names.formatted(.list(type: .and))
-    }
-    let parts = [
-      names(.storePage).map { "Opened in the Chrome Web Store: \($0)." },
-      names(.stopped).map { "Not added: \($0)." },
-    ].compactMap { $0 }
-    return parts.isEmpty ? nil : parts.joined(separator: " ")
+    let names = items.filter { $0.state == .storePage }.map(\.ext.name)
+    return names.isEmpty ? nil : "Opened in the Chrome Web Store: \(names.formatted(.list(type: .and)))."
   }
 }
 
