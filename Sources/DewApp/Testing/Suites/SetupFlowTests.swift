@@ -223,6 +223,12 @@ extension DewAccountSuites {
       try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
       ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search engine")
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
+      // Every tile's line fits at the one size (none shrinks, none is cut off).
+      for line in ["From the address bar", "With Option-Return", "Blocks ads and trackers", "Shows ads", "Dew Agent, previews, names",
+                   "Built in, synced", "Not filled in", "An extension", "Single keys, no ⌘", "Like other browsers"] {
+        ctx.expect(SetupBasicsDetail.fits(line), "\"\(line)\" fits its tile")
+      }
+      ctx.expect(!SetupBasicsDetail.fits("1,214 from Microsoft Edge"), "a long browser name doesn't: the line says \"imported\" then")
       ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
                  "AI off: every feature, each keeping its own switch")
       if case .lazySearch(let search) = setup.previewSpec.overlay {

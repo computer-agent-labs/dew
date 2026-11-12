@@ -526,7 +526,7 @@ private struct BasicsColumn: View {
         // The two switches share a row.
         HStack(spacing: 10) {
           adBlockerTile
-          SetupBasicsTile(id: "ai", label: "AI", detail: "Dew Agent, previews and names", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
+          SetupBasicsTile(id: "ai", label: "AI", detail: "Dew Agent, previews, names", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
             SetupBasicsValue(text: system.aiOn ? "On" : "Off", symbol: "sparkles", color: system.aiOn ? SetupColors.grape : .secondary)
           }
         }
@@ -555,11 +555,15 @@ private struct BasicsColumn: View {
     }
   }
 
-  /// "214 from Arc, synced" when the import brought passwords, else what the built-in one is.
+  /// "214 from Arc" when the import brought passwords, else what the built-in one is.
   private func passwordsDetail(_ current: String) -> String {
     switch current {
     case ExtensionDefaults.builtIn:
-      if let imported = system.importedPasswords { return "\(imported.count) from \(imported.source), synced" }
+      // "2,145 from Chrome"; with a browser's name too long for the line ("Microsoft Edge"), "2,145 imported".
+      if let imported = system.importedPasswords {
+        let from = "\(imported.count) from \(imported.source)"
+        return SetupBasicsDetail.fits(from) ? from : "\(imported.count) imported"
+      }
       return "Built in, synced"
     case ExtensionDefaults.off: return "Not filled in"
     default: return "An extension"
@@ -653,8 +657,9 @@ private struct SetupBasicsTile<Value: View>: View {
         }
         .frame(height: 24)
         .background { SetupMenuAnchor(box: anchor) }
-        // "Dew Agent, previews and names" is a little wider than the tile at 11.5 pt: it shrinks a touch rather than cut off.
-        Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+        // One size for every tile's line (a shrunk one read as inconsistent): the words fit instead
+        // (`fits`).
+        Text(detail).font(.system(size: SetupBasicsDetail.size)).foregroundStyle(.secondary).lineLimit(1)
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 9)
@@ -664,6 +669,17 @@ private struct SetupBasicsTile<Value: View>: View {
     }
     .buttonStyle(SignInPressStyle())
     .e2eFrame("setup.basics.\(id)")
+  }
+}
+
+/// The tiles' line under the value: one size, and the room it has (the tile's 150 pt less its 10 pt sides).
+enum SetupBasicsDetail {
+  static let size: CGFloat = 11.5
+  static let width: CGFloat = 130
+
+  /// `text` fits the line at its size (no tile's line shrinks or is cut off).
+  static func fits(_ text: String) -> Bool {
+    (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width <= width
   }
 }
 
