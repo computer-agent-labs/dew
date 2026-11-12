@@ -7,7 +7,7 @@ import DewCore
 /// raspberry 12 % chip), 4 pt apart, 7 pt corners; disabled at 45 %. Hovers ease over 0.15 s. Hovering Clear previews
 /// what it closes (`hoveringCleanUp`).
 ///
-/// Not built yet: Tidy's working wave and sweep, tooltips (`TwinStub`).
+/// Not built yet: Tidy's working wave and sweep (`TwinStub`).
 @MainActor
 final class TwinWorkspaceActions: NSView {
   private let app: AppState
@@ -15,6 +15,7 @@ final class TwinWorkspaceActions: NSView {
   private let broom = ChipButton(kind: .broom)
   private let clear = ChipButton(kind: .clear)
   private var observation: TwinObservation?
+  private var toolTips: [TwinToolTip] = []
 
   init(app: AppState) {
     self.app = app
@@ -39,6 +40,17 @@ final class TwinWorkspaceActions: NSView {
     E2EViewFramesTwin.tag(clear, "sidebar.cleanUp")
     clear.setAccessibilityIdentifier("sidebar.cleanUp")
     E2EViewFramesTwin.tag(self, "sidebar.workspaceActions")
+    toolTips = [
+      TwinToolTip(on: broom, app: app, side: .trailing) { [weak app] in
+        guard let app, !app.workspaceRow.coversActionsRow else { return [] }
+        let busy = app.currentWorkspace.map { AppExtras.sidebar?.isTidying($0, app: app) == true } ?? false
+        return [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")]
+      },
+      TwinToolTip(on: clear, app: app, side: .trailing) { [weak app] in
+        guard let app, !app.workspaceRow.coversActionsRow else { return [] }
+        return [DewToolTip("Close the unlocked pages in this workspace")]
+      },
+    ]
     observation = TwinObservation(read: { [weak self] in
       guard let self, let ws = self.app.currentWorkspace else { return }
       _ = ws.tabs.map(\.locked)

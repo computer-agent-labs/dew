@@ -29,6 +29,7 @@ final class TwinTitlePill: NSView {
   private var hoveringTitle = false
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
+  private var toolTips: [TwinToolTip] = []
 
   static let iconWidth: CGFloat = 24
 
@@ -73,6 +74,17 @@ final class TwinTitlePill: NSView {
   private func observe() {
     observation?.cancel()
     observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.needsLayout = true })
+    let side = self.side
+    toolTips = [
+      TwinToolTip(on: back, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip(side ? "Go back in side" : "Go back", shortcut: side ? app.keycaps(.goBackInSideView) : app.keycaps(.goBack))]
+      },
+      TwinToolTip(on: forward, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? app.keycaps(.goForwardInSideView) : app.keycaps(.goForward))]
+      },
+    ]
     needsLayout = true
   }
 

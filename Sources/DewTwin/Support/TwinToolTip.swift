@@ -1,0 +1,317 @@
+import AppKit
+import DewCore
+
+/// Dew's tooltip on an AppKit control (DewCore/UI/ToolTip's `dewToolTip` modifier, `DewToolTipAnchor`, `DewToolTipBubble`
+/// and `DewToolTipWindow`, in AppKit): when it shows and goes is today's (`TwinToolTipState`, the shared centre and
+/// timing); where it goes is today's `DewToolTipLayout`; the bubble is drawn here: rows of an icon, a 13 pt title and key
+/// caps, 10 pt in, on the frame's glass (the frame colour at the glass fill) with the page rows' emboss, or on the solid
+/// frame colour with a 0.5 pt hairline; in a click-through child window above the control's, fading in over 0.12 s.
+///
+/// Not built yet: a lane (a row's controls keeping clear of the row), cut-off text reveals, markdown titles (`TwinStub`).
+@MainActor
+final class TwinToolTip: NSResponder {
+  private weak var host: NSView?
+  private let app: AppState?
+  var rows: () -> [DewToolTip]
+  var side: DewToolTipSide
+  var kind: DewToolTipKind
+  var layer: DewToolTipLayer
+  var lines = 8
+  /// Extra gate replacing the hover for showing (`showWhen`).
+  var showWhen: (() -> Bool)?
+  private let state = TwinToolTipState()
+  private var tracking: NSTrackingArea?
+  private var observation: TwinObservation?
+  private var window: TwinToolTipWindow?
+  private var shown: (rows: [DewToolTip], layout: DewToolTipLayout, dark: Bool)?
+  private var parentObservers: [NSObjectProtocol] = []
+
+  init(on host: NSView, app: AppState?, side: DewToolTipSide = .below, kind: DewToolTipKind = .hint, layer: DewToolTipLayer = .base,
+       rows: @escaping () -> [DewToolTip]) {
+    self.host = host
+    self.app = app
+    self.rows = rows
+    self.side = side
+    self.kind = kind
+    self.layer = layer
+    super.init()
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    host.addTrackingArea(area)
+    tracking = area
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.state.hovering
+      _ = self.state.ready
+      _ = self.state.expired
+      _ = self.state.retries
+      _ = self.rows()
+      _ = self.app?.palette.resolvedColorScheme
+    }, changed: { [weak self] _ in self?.update() })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// One row, or none for an empty text.
+  convenience init(on host: NSView, app: AppState?, text: @escaping () -> String, shortcut: @escaping () -> [String] = { [] },
+                   side: DewToolTipSide = .below) {
+    self.init(on: host, app: app, side: side) {
+      let title = text()
+      return title.isEmpty ? [] : [DewToolTip(title, shortcut: shortcut())]
+    }
+  }
+
+  override func mouseEntered(with event: NSEvent) { state.hover(true, kind: kind, layer: layer, inLane: false, hidden: false) }
+  override func mouseExited(with event: NSEvent) { state.hover(false, kind: kind, layer: layer, inLane: false, hidden: false) }
+
+  /// The control went away or was hidden under the pointer.
+  func dismiss() { state.dismiss() }
+
+  private func update() {
+    guard let host else { return }
+    state.leftPointer = { [weak self] moved in
+      guard let self, var window = self.host?.window else { return false }
+      while ObjectIdentifier(window) != moved, let parent = window.parent { window = parent }
+      return ObjectIdentifier(window) == moved && !self.pointerIsOverHost
+    }
+    let rows = self.rows()
+    let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor, showWhen: showWhen?())
+    guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, layer) else {
+      close(animated: AnimationPolicy.app.enabled)
+      return
+    }
+    let anchor = parent.convertToScreen(host.convert(host.bounds, to: nil))
+    let screens = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
+    guard let screen = DewToolTipLayout.screen(for: anchor, screens: screens, fallback: (parent.screen ?? NSScreen.main)?.visibleFrame) else { return }
+    // The bubble takes the frame's scheme, not the control's.
+    let dark = app.map { $0.palette.resolvedColorScheme == .dark } ?? (parent.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+    let body = TwinToolTipBubble.bodySize(rows, lines: lines, palette: app?.palette, appearance: appearance)
+    guard let layout = DewToolTipLayout.place(body: body, anchor: anchor, lane: nil, screen: screen, side: side) else {
+      close(animated: false)
+      return
+    }
+    if let shown, shown.rows == rows, shown.layout == layout, shown.dark == dark, window != nil { return }
+    shown = (rows, layout, dark)
+    let isNew = window == nil
+    let window = self.window ?? TwinToolTipWindow()
+    window.appearance = appearance
+    window.layout = layout
+    window.rows = rows
+    window.setFrame(layout.window, display: false)
+    let bubble = (window.contentView as? TwinToolTipBubble) ?? TwinToolTipBubble()
+    window.contentView = bubble
+    bubble.show(rows, lines: lines, bubble: CGRect(x: layout.bubble.minX - layout.window.minX, y: layout.window.maxY - layout.bubble.maxY,
+                                                  width: layout.bubble.width, height: layout.bubble.height),
+                palette: app?.palette, appearance: appearance)
+    if isNew {
+      let animates = AnimationPolicy.app.enabled && !state.instant
+      window.level = parent.level
+      window.alphaValue = animates ? 0 : 1
+      TwinToolTipState.flushFading()
+      parent.addChildWindow(window, ordered: .above)
+      self.window = window
+      state.closeNow = { [weak self] in self?.close(animated: false) }
+      state.presented = true
+      observe(parent)
+      if animates {
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0.12
+          window.animator().alphaValue = 1
+        }
+      }
+    }
+    window.displayIfNeeded()
+  }
+
+  private func close(animated: Bool) {
+    for observer in parentObservers { NotificationCenter.default.removeObserver(observer) }
+    parentObservers = []
+    shown = nil
+    guard let window else { return }
+    self.window = nil
+    state.presented = false
+    window.parent?.removeChildWindow(window)
+    if animated { TwinToolTipState.fadeOut(window) } else { window.orderOut(nil) }
+  }
+
+  private var pointerIsOverHost: Bool {
+    guard let host, let window = host.window else { return false }
+    return window.convertToScreen(host.convert(host.bounds, to: nil)).insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation)
+  }
+
+  private func observe(_ parent: NSWindow) {
+    let center = NotificationCenter.default
+    parentObservers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.close(animated: false) }
+    })
+    for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification] {
+      parentObservers.append(center.addObserver(forName: name, object: parent, queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          if self.pointerIsOverHost { self.shown = nil; self.update() } else { self.state.dismiss() }
+        }
+      })
+    }
+  }
+}
+
+/// The tooltip's window (`DewToolTipWindow`): borderless, see-through, never key, clicks go through; no window shadow (the
+/// bubble draws the emboss's).
+final class TwinToolTipWindow: NSPanel {
+  /// Where it is, and what it says (`DewToolTipWindow`'s, read by the E2E tests).
+  fileprivate(set) var layout: DewToolTipLayout?
+  fileprivate(set) var rows: [DewToolTip] = []
+
+  init() {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = false
+    ignoresMouseEvents = true
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
+  }
+
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}
+
+/// The bubble (`DewToolTipBubble`, `DewToolTipBackground`, `DewToolTipBody`).
+@MainActor
+final class TwinToolTipBubble: NSView {
+  private var glass: NSView?
+  private let fill = CALayer()
+  private let hairline = CAShapeLayer()
+  private let emboss = TwinEmboss()
+  private let content = NSView()
+  private static let fontSize: CGFloat = 13
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layerUsesCoreImageFilters = true
+    content.wantsLayer = true
+    hairline.fillColor = nil
+    hairline.lineWidth = 0.5
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private static func wraps(_ title: String) -> Bool {
+    title.contains("\n") || (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize)]).width > DewToolTipMetrics.maxTextWidth
+  }
+
+  private struct Row {
+    var icon: TwinSymbols.Rendered?
+    var title: NSTextField
+    var caps: [TwinKeycap.Drawn]
+    var size: CGSize
+  }
+
+  /// The rows laid out: each `HStack` row 3 pt above and below (26 pt tall at least with key caps), all as wide as the
+  /// widest; the body 10 pt in at the sides, 6 (2 with key caps) above and below, 35 pt tall at least.
+  private static func layOut(_ tips: [DewToolTip], lines: Int, palette: Palette?, appearance: NSAppearance, scale: CGFloat) -> (rows: [Row], size: CGSize, withCaps: Bool) {
+    let withCaps = tips.contains { !$0.shortcut.isEmpty }
+    var rows: [Row] = []
+    for tip in tips {
+      if tip.markdown { TwinStub.notBuilt("tooltip markdown titles") }
+      let label = NSTextField(wrappingLabelWithString: tip.title)
+      label.font = .systemFont(ofSize: fontSize)
+      label.textColor = .labelColor
+      label.isSelectable = false
+      let wraps = Self.wraps(tip.title)
+      label.maximumNumberOfLines = wraps ? (tip.shortcut.isEmpty ? lines : min(lines, 3)) : 1
+      label.preferredMaxLayoutWidth = wraps ? DewToolTipMetrics.maxTextWidth : 10_000
+      var textSize = label.intrinsicContentSize
+      if wraps { textSize.width = DewToolTipMetrics.maxTextWidth + 4 }
+      let icon = tip.icon.flatMap { TwinSymbols.image($0, pointSize: fontSize, color: .labelColor, appearance: appearance, scale: scale) }
+      let caps = tip.shortcut.compactMap {
+        TwinKeycap.image($0, size: 20, style: tip.shortcut.contains("shift") || tip.shortcut.contains("arrow.right") ? .secondary : .primary,
+                         palette: palette, appearance: appearance, scale: scale)
+      }
+      let capsWidth = caps.reduce(0) { $0 + $1.layout.width }
+      let width = (icon != nil ? 25 : 0) + textSize.width - 4 + capsWidth
+      let height = max(textSize.height, caps.map(\.layout.height).max() ?? 0, withCaps ? 20 : 0) + 6
+      rows.append(Row(icon: icon, title: label, caps: caps, size: CGSize(width: width, height: max(height, withCaps ? 26 : 0))))
+    }
+    let width = (rows.map(\.size.width).max() ?? 0) + 20
+    let height = max(35, rows.reduce(0) { $0 + $1.size.height } + (withCaps ? 4 : 12))
+    return (rows, CGSize(width: ceil(width), height: ceil(height)), withCaps)
+  }
+
+  static func bodySize(_ tips: [DewToolTip], lines: Int, palette: Palette?, appearance: NSAppearance) -> CGSize {
+    layOut(tips, lines: lines, palette: palette, appearance: appearance, scale: 2).size
+  }
+
+  func show(_ tips: [DewToolTip], lines: Int, bubble: CGRect, palette: Palette?, appearance: NSAppearance) {
+    let scale = window?.backingScaleFactor ?? 2
+    let radius = DewToolTipMetrics.cornerRadius
+    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let background = palette?.background ?? .windowBackgroundColor
+    // The background: the frame's glass, or the solid frame colour and its hairline.
+    let glassy = palette?.glassFrame ?? true
+    if glassy, #available(macOS 26, *) {
+      let glassView = (glass as? NSGlassEffectView) ?? NSGlassEffectView()
+      if glass == nil { addSubview(glassView, positioned: .below, relativeTo: nil); glass = glassView }
+      glassView.frame = bubble
+      glassView.cornerRadius = radius
+      let fillView = glassView.contentView ?? NSView()
+      fillView.wantsLayer = true
+      glassView.contentView = fillView
+      fillView.layer?.backgroundColor = background.cgColor(in: appearance)
+      fillView.alphaValue = palette?.incognito == true ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.removeFromSuperlayer()
+      hairline.removeFromSuperlayer()
+    } else {
+      glass?.removeFromSuperview()
+      glass = nil
+      fill.frame = bubble
+      fill.cornerRadius = radius
+      fill.cornerCurve = .continuous
+      fill.backgroundColor = background.cgColor(in: appearance)
+      hairline.frame = bounds
+      hairline.path = TwinShapes.continuous(bubble.insetBy(dx: 0.25, dy: 0.25), radius: radius - 0.25)
+      hairline.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+      if fill.superlayer == nil { layer?.insertSublayer(fill, at: 0) }
+      if hairline.superlayer == nil { layer?.addSublayer(hairline) }
+    }
+    if emboss.shadow.superlayer == nil { layer?.insertSublayer(emboss.shadow, at: 0) }
+    if emboss.light.superlayer == nil { layer?.addSublayer(emboss.light) }
+    emboss.update(rect: bubble, cornerRadius: radius, dark: dark, isOn: true)
+    // The body.
+    content.subviews.forEach { $0.removeFromSuperview() }
+    content.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+    content.frame = bubble
+    if content.superview == nil { addSubview(content) }
+    emboss.light.zPosition = 5
+    let (rows, size, withCaps) = Self.layOut(tips, lines: lines, palette: palette, appearance: appearance, scale: scale)
+    var y = (bubble.height - (size.height - (withCaps ? 4 : 12))) / 2
+    var capLayers: [CALayer] = []
+    for row in rows {
+      var x: CGFloat = 10
+      if let icon = row.icon {
+        let l = CALayer()
+        l.contents = icon.image
+        l.contentsScale = icon.scale
+        l.frame = CGRect(x: x + (20 - icon.size.width) / 2, y: y + (row.size.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
+        content.layer?.addSublayer(l)
+        x += 25
+      }
+      let ts = row.title.intrinsicContentSize
+      let tw = Self.wraps(row.title.stringValue) ? DewToolTipMetrics.maxTextWidth + 4 : ts.width
+      row.title.frame = CGRect(x: x - 2, y: y + (row.size.height - ts.height) / 2, width: tw, height: ts.height)
+      content.addSubview(row.title)
+      if !row.caps.isEmpty, let host = content.layer {
+        let capsWidth = row.caps.reduce(0) { $0 + $1.layout.width }
+        TwinKeycap.place(row.caps, in: &capLayers, parent: host, x: bubble.width - 10 - capsWidth, midY: y + row.size.height / 2, scale: scale)
+      }
+      y += row.size.height
+    }
+  }
+}

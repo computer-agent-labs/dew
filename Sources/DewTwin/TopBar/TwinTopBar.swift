@@ -5,9 +5,9 @@ import DewCore
 /// margin. The left segment (stoplights, sidebar toggle, Lazy Search) heads a docked sidebar on the frame, or sits on the
 /// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
 ///
-/// Built so far: the left segment and the right-hand buttons, at rest. Not yet: the page's row (back / forward, the
-/// title pill), downloads, the split-screen side row, the left segment's arrival and departure and the focus-mode wipe,
-/// tooltips (`TwinStub`).
+/// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
+/// title pill). Not yet: downloads, the split-screen side row, the left segment's arrival and departure and the
+/// focus-mode wipe (`TwinStub`).
 @MainActor
 final class TwinTopBar: NSView {
   private let app: AppState
@@ -20,6 +20,8 @@ final class TwinTopBar: NSView {
   private let mainPill: TwinTitlePill
   private var geometry: ShellGeometry?
   private var observation: TwinObservation?
+  /// The buttons' tooltips (TopBarView's `dewToolTip`s).
+  private var toolTips: [TwinToolTip] = []
   /// The window's drag surface, double-click zoom and "Always show top bar" menu (`TopBarWindowChrome`), under each
   /// segment; the left one's hover keeps a shown sidebar open.
   private let leftChrome = TopBarChromeNSView()
@@ -66,6 +68,33 @@ final class TwinTopBar: NSView {
     dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
     splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
     observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.needsLayout = true })
+    toolTips = [
+      TwinToolTip(on: sidebarToggle, app: app) { [weak app] in
+        guard let app else { return [] }
+        let layout = app.layout
+        let title = layout.showLeftPanel
+          ? (!app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock left panel" : "Hide left panel") : "Show left panel"
+        return [DewToolTip(title, shortcut: app.keycaps(.toggleLeftPanel))]
+      },
+      TwinToolTip(on: lazySearch, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))]
+      },
+      TwinToolTip(on: focusMode, app: app) { [weak app] in
+        guard let app else { return [] }
+        let on = app.focus.focusMode
+        return [DewToolTip("\(on ? "Leave" : "Enter") focus mode",
+                           shortcut: on ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))]
+      },
+      TwinToolTip(on: dewAgent, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")]
+      },
+      TwinToolTip(on: splitScreen, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: app.keycaps(.toggleRightPanel))]
+      },
+    ]
   }
 
   @available(*, unavailable)
