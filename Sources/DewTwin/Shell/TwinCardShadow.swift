@@ -105,6 +105,42 @@ final class TwinCardShadow: NSView {
     TwinLayerMotion.set(maskLayer, path: path, animation: animation)
   }
 
+  /// Scales and fades the shadow with its card's own transition (SwiftUI's `.scale(…, anchor:)` and `.opacity` on a card
+  /// whose shadow is its modifier: the shadow grows and shrinks with it). `point`: the scale's anchor in this view's
+  /// (top-down) coordinates, the card's anchor point there. Inserting: from `scale` and clear to full size and opaque.
+  func transition(scale: CGFloat, about point: CGPoint, inserting: Bool, animation: Animation, gated: Bool = true) {
+    guard let layer else { return }
+    let dx = point.x - layer.bounds.width * layer.anchorPoint.x
+    let dy = point.y - layer.bounds.height * layer.anchorPoint.y
+    var small = CATransform3DMakeTranslation(dx, dy, 0)
+    small = CATransform3DScale(small, scale, scale, 1)
+    small = CATransform3DTranslate(small, -dx, -dy, 0)
+    if inserting {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.opacity = 0
+      layer.transform = small
+      CATransaction.commit()
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation, gated: gated)
+      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), animation: animation, gated: gated)
+    } else {
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation, gated: gated)
+      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: small), animation: animation, gated: gated)
+    }
+  }
+
+  /// Back to full size and opaque at once (before the shadow is shown for another card).
+  func resetTransition() {
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.removeAnimation(forKey: "twin.transform")
+    TwinLayerMotion.stop(layer, "opacity")
+    layer.opacity = 1
+    layer.transform = CATransform3DIdentity
+    CATransaction.commit()
+  }
+
   // MARK: The slice
 
   private struct SliceKey: Hashable {
