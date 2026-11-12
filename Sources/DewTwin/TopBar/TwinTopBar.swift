@@ -6,7 +6,7 @@ import DewCore
 /// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
 ///
 /// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
-/// title pill). Not yet: downloads, the split-screen side row, the left segment's arrival and departure and the
+/// title pill), the split screen's side row. Not yet: downloads, the left segment's arrival and departure and the
 /// focus-mode wipe (`TwinStub`).
 @MainActor
 final class TwinTopBar: NSView {
@@ -18,6 +18,8 @@ final class TwinTopBar: NSView {
   private let dewAgent: TwinTopBarButton
   private let splitScreen: TwinTopBarButton
   private let mainPill: TwinTitlePill
+  /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
+  private let sidePill: TwinTitlePill
   private var geometry: ShellGeometry?
   private var observation: TwinObservation?
   /// The buttons' tooltips (TopBarView's `dewToolTip`s).
@@ -41,9 +43,10 @@ final class TwinTopBar: NSView {
     dewAgent = TwinTopBarButton(symbol: "", identifier: "topbar.dewAgent")
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
     mainPill = TwinTitlePill(app: app, side: false)
+    sidePill = TwinTitlePill(app: app, side: true)
     super.init(frame: .zero)
     wantsLayer = true
-    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, mainPill, focusMode, dewAgent, splitScreen] as [NSView] { addSubview(view) }
+    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, mainPill, sidePill, focusMode, dewAgent, splitScreen] as [NSView] { addSubview(view) }
     leftChrome.onHover = { [weak app] inside in
       guard let app else { return }
       app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
@@ -120,6 +123,9 @@ final class TwinTopBar: NSView {
     _ = app.preferences.enableAutoHideTopBar
     _ = app.focusedTab
     _ = app.mainPaneTab
+    _ = app.splitScreenShowsSideTab
+    _ = app.currentWorkspace?.secondaryTab?.id
+    _ = PaneToolbarTint.side(app, palette: app.palette).ink
   }
 
   /// The row's top in the strip (TopBarView's `rowTop`).
@@ -197,7 +203,17 @@ final class TwinTopBar: NSView {
     // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons.
     // Split screen: the main page's (its side row is not built yet).
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
-    if split { TwinStub.notBuilt("split screen side row") }
+    // The side row: from the handle's column (and 7 pt) past the main card's edge to 30 pt before the right-hand buttons;
+    // the side page's pill, or an extension's side panel's title (not built yet), or nothing over another side view.
+    let sideTab = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
+    sidePill.isHidden = !(showsMain && split && sideTab != nil)
+    if showsMain && split {
+      if sideTab == nil, app.rightPanel.extensionSidePanelID != nil { TwinStub.notBuilt("extension side panel title in the top bar") }
+      let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
+      sidePill.tab = sideTab
+      sidePill.ink = sideInk
+      sidePill.frame = CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)
+    }
     mainPill.isHidden = !showsMain
     if showsMain {
       let start = (showsLeft ? leftWidth : 0) + (sidebarVisible ? Self.cardInset : 0)
