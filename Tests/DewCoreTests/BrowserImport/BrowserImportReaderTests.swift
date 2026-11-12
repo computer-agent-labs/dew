@@ -452,6 +452,104 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(workspaces[0].tabs.map(\.locked), [true, false, false])
   }
 
+  /// Safari 26 with a second profile ("Work"), laid out as Safari wrote it on a test Mac: the default profile's data in
+  /// Safari's usual files, Work's history in `Safari/Profiles/<id>`, its cookies in `WebKit/WebsiteDataStore/<id>`, its
+  /// Favorites a folder of the shared `Bookmarks.plist`, its window's tabs in an "Unnamed" group under its device
+  /// folder, and its pinned tabs in "pinned-<id>". Each profile reads only its own.
+  func testSafariProfilesReadTheirOwnData() throws {
+    let work = "DDD500D2-6E45-42E2-84FE-824AFB14A0D8"
+    let container = "Library/Containers/com.apple.Safari/Data/Library"
+    try fixture.makeSafari()
+    try fixture.database("\(container)/Safari/Profiles/\(work)/History.db") { db in
+      try db.execute(sql: """
+        CREATE TABLE history_items (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE);
+        CREATE TABLE history_visits (id INTEGER PRIMARY KEY AUTOINCREMENT, history_item INTEGER NOT NULL, visit_time REAL NOT NULL, title TEXT NULL);
+        INSERT INTO history_items(id, url) VALUES (1, 'https://example.org/'), (2, 'https://work.example.com/');
+        """)
+      let t = now.timeIntervalSinceReferenceDate - 600
+      try db.execute(sql: "INSERT INTO history_visits(history_item, visit_time, title) VALUES (1, ?, 'Example'), (2, ?, 'Work')", arguments: [t, t + 1])
+    }
+    try fixture.write(BrowserImportFixtureHome.binaryCookies([
+      // Unexpired by the real clock too: the scan counts against today's date.
+      ("httpbin.example.com", "work", "w", 0x1, Date().addingTimeInterval(365 * 86_400)),
+    ]), to: "\(container)/WebKit/WebsiteDataStore/\(work.lowercased())/Cookies/Cookies.binarycookies")
+    let bookmarks: [String: Any] = [
+      "WebBookmarkType": "WebBookmarkTypeList", "Title": "",
+      "Children": [
+        ["WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksBar", "Sync": ["ServerID": "Favorites Bar"], "Children": [
+          ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://bar.example.com/", "URIDictionary": ["title": "Bar page"]],
+        ]],
+        ["WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksMenu", "Children": [] as [Any]],
+        ["WebBookmarkType": "WebBookmarkTypeList", "Title": "Work", "WebBookmarkUUID": "ACB36555-0AF6-4F49-8447-20A8ADC2F274",
+         "Sync": ["ServerID": "9AC58535-49AD-49A0-8204-0959B4C5E860"], "Children": [
+          ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://httpbin.example.com/cookies", "URIDictionary": ["title": "Cookies"]],
+        ]],
+      ],
+    ]
+    try fixture.write(PropertyListSerialization.data(fromPropertyList: bookmarks, format: .binary, options: 0), to: "Library/Safari/Bookmarks.plist")
+    func plist(_ object: [String: Any]) throws -> Data { try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0) }
+    let tabs = fixture.url("\(container)/Safari/SafariTabs.db")
+    try FileManager.default.removeItem(at: tabs)
+    try fixture.database("\(container)/Safari/SafariTabs.db") { db in
+      try db.execute(sql: """
+        CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, special_id INTEGER, parent INTEGER, type INTEGER, title TEXT, url TEXT,
+          hidden INTEGER, order_index INTEGER, deleted INTEGER, subtype INTEGER, external_uuid TEXT, extra_attributes BLOB);
+        CREATE TABLE windows (id INTEGER PRIMARY KEY, active_tab_group_id INTEGER, active_profile_id INTEGER, is_last_session INTEGER,
+          local_tab_group_id INTEGER, extra_attributes BLOB);
+        INSERT INTO bookmarks(id, parent, type, title, url, hidden, order_index, deleted, subtype, external_uuid) VALUES
+          (0, NULL, 1, 'Root', NULL, 0, 0, 0, 0, 'Root'), (2, NULL, 1, 'pinned', NULL, 1, 0, 0, 0, 'pinned'),
+          (5, 0, 1, '', NULL, 0, 0, 0, 2, 'DefaultProfile'),
+          (40, 0, 1, 'Trip', NULL, 0, 1, 0, 0, 'TRIP'), (42, 40, 0, 'Paris', 'https://paris.example.com/', 0, 0, 0, 0, 'P1'),
+          (44, NULL, 1, 'Local', NULL, 1, 0, 0, 0, '89A089E7'), (57, 44, 0, 'Personal', 'https://personal.example.com/', 0, 0, 0, 0, 'T1'),
+          (26, 2, 0, 'Mac', 'https://www.apple.com/mac/', 0, 0, 0, 0, 'T0'),
+          (48, NULL, 1, 'Local', NULL, 1, 0, 0, 0, '8B354F9D'),
+          (50, 47, 1, 'Mac mini', NULL, 0, 0, 0, 3, '0480F588'), (51, 50, 1, 'Unnamed', NULL, 0, 0, 0, 0, '3DC31551'),
+          (52, 51, 0, 'Example Domain', 'https://example.org/', 0, 0, 0, 0, 'T2'),
+          (53, 51, 0, 'Cookies', 'https://httpbin.example.com/cookies', 0, 1, 0, 0, 'T3'),
+          (66, 47, 1, 'pinned-\(work)', NULL, 1, 0, 0, 0, 'pinned-\(work)'),
+          (70, 66, 0, 'Domains', 'https://www.iana.org/help/example-domains', 0, 0, 0, 0, 'T4');
+        """)
+      try db.execute(sql: "INSERT INTO bookmarks(id, parent, type, title, hidden, order_index, deleted, subtype, external_uuid, extra_attributes) VALUES (47, 0, 1, 'Work', 0, 1, 0, 2, ?, ?)",
+                     arguments: [work, try plist(["CustomFavoritesFolderServerID": "9AC58535-49AD-49A0-8204-0959B4C5E860"])])
+      try db.execute(sql: "INSERT INTO windows VALUES (7, 44, 5, 1, 44, ?), (8, 51, 47, 1, 48, ?)",
+                     arguments: [try plist(["UnnamedTabGroupUUIDs": ["89A089E7"], "ProfileUUID": "DefaultProfile"]),
+                                 try plist(["UnnamedTabGroupUUIDs": ["3DC31551"], "ProfileUUID": work])])
+    }
+
+    let profiles = fixture.locator.profiles(for: .safari)
+    XCTAssertEqual(profiles.map(\.name), ["Personal", "Work"])
+    XCTAssertEqual(profiles.map(\.isDefault), [true, false])
+    XCTAssertEqual(profiles[1].directory.lastPathComponent, work)
+
+    let types: Set<ImportDataType> = [.history, .bookmarks, .cookies, .session]
+    let personal = importer().read(browser: .safari, profile: profiles[0], types: types, now: now)
+    XCTAssertEqual(personal.succeeded, types, "\(personal.failures)")
+    XCTAssertEqual(personal.history.map(\.title), ["Apple again", "Apple"])
+    XCTAssertEqual(personal.bookmarks?.bar.flatMap { $0.flattened() }.map(\.bookmark.url), ["https://bar.example.com/"])
+    XCTAssertEqual(personal.bookmarks?.other.flatMap { $0.flattened() }.map(\.bookmark.url), [], "Work's Favorites aren't Personal's")
+    XCTAssertEqual(personal.cookies.map(\.name), ["session"])
+    XCTAssertEqual(personal.session.map { $0.tabs.map(\.url.absoluteString) }, [
+      ["https://www.apple.com/mac/", "https://personal.example.com/"], ["https://paris.example.com/"],
+    ])
+
+    let workPayload = importer().read(browser: .safari, profile: profiles[1], types: types, now: now)
+    XCTAssertEqual(workPayload.succeeded, types, "\(workPayload.failures)")
+    XCTAssertEqual(workPayload.history.map(\.title), ["Work", "Example"])
+    XCTAssertEqual(workPayload.bookmarks?.bar.flatMap { $0.flattened() }.map(\.bookmark.url), ["https://httpbin.example.com/cookies"])
+    XCTAssertEqual(workPayload.bookmarks?.other.count, 0)
+    XCTAssertEqual(workPayload.cookies.map(\.name), ["work"])
+    XCTAssertEqual(workPayload.session.map { $0.tabs.map(\.url.absoluteString) }, [
+      ["https://www.iana.org/help/example-domains", "https://example.org/", "https://httpbin.example.com/cookies"],
+    ])
+    XCTAssertEqual(workPayload.session.first?.tabs.map(\.locked), [true, false, false])
+
+    let scan = importer().scan(browser: .safari, profile: profiles[1])
+    XCTAssertEqual(scan.counts[.history], 2)
+    XCTAssertEqual(scan.counts[.bookmarks], 1)
+    XCTAssertEqual(scan.counts[.cookies], 1)
+    XCTAssertEqual(scan.counts[.session], 3)
+  }
+
   /// Vivaldi 8's `Bookmarks`: its bar is the "Bookmarks bar" folder (`Bookmarkbar`) inside `bookmark_bar`, the rest of
   /// that root (speed-dial folders, loose bookmarks) other bookmarks. Opera 140's: "Other Bookmarks", "Unsorted" and
   /// Speed Dials in `custom_root`, its trash and pinboard left out.

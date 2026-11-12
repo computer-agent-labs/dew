@@ -24,7 +24,8 @@ public struct BrowserImportLocator: Sendable {
 
   /// Chromium: the profiles in `Local State` and the `Default` / `Profile N` directories, the last used first (names
   /// from `Local State`, then `Preferences`), or the data directory itself for single-profile browsers (Opera).
-  /// Firefox / Zen: `profiles.ini`, default first, only profiles with `places.sqlite`. Safari: one profile. Orion:
+  /// Firefox / Zen: `profiles.ini`, default first, only profiles with `places.sqlite`. Safari: its profiles in
+  /// `SafariTabs.db` (Safari 17+), the default (`~/Library/Safari`) first, else that one alone. Orion:
   /// `Defaults`, then any other profile folder.
   ///
   /// Lists the browser's folder: for a browser macOS 27 protects (`ImportBrowser.dataFolderIsProtected`) that is what
@@ -32,7 +33,7 @@ public struct BrowserImportLocator: Sendable {
   public func profiles(for browser: ImportBrowser) -> [ImportProfile] {
     let profiles: [ImportProfile]
     switch browser.family {
-    case .safari: profiles = [ImportProfile(name: "Safari", directory: dataDirectory(for: .safari))]
+    case .safari: profiles = safariProfiles()
     case .chromium:
       profiles = chromiumProfiles(root: dataDirectory(for: browser)).filter { browser != .atlas || !Self.isEmptyAtlasShell($0) }
     case .firefox: profiles = firefoxProfiles(root: dataDirectory(for: browser))
@@ -182,6 +183,39 @@ public struct BrowserImportLocator: Sendable {
       .filter { fm.fileExists(atPath: $0.directory.appendingPathComponent("places.sqlite").path) }
       .sorted { (rank($0), $0.name) < (rank($1), $1.name) }
       .map { ImportProfile(name: $0.name, directory: $0.directory) }
+  }
+
+  /// Safari's profiles (Settings › Profiles): the default one is Safari's usual files (`~/Library/Safari`, its
+  /// directory); another's directory is its folder in the container, `Safari/Profiles/<id>` (its `History.db`). The
+  /// profile rows are in `SafariTabs.db`, in the container: while Dew can't read it, there's only the default.
+  func safariProfiles() -> [ImportProfile] {
+    let library = dataDirectory(for: .safari)
+    let listed = (try? SafariImportReader.profiles(tabsDatabase: safariTabsDatabase)) ?? []
+    let others = listed.filter { !$0.isDefault }
+    guard !others.isEmpty else { return [ImportProfile(name: "Safari", directory: library)] }
+    let defaultName = listed.first(where: \.isDefault)?.name ?? "Personal"
+    return [ImportProfile(name: defaultName, directory: library)]
+      + others.map { ImportProfile(name: $0.name, directory: safariProfilesDirectory.appendingPathComponent($0.id, isDirectory: true)) }
+  }
+
+  /// Where Safari keeps each profile other than the default (its `History.db`, named by the profile's id).
+  public var safariProfilesDirectory: URL {
+    homeDirectory.appendingPathComponent("Library/Containers/com.apple.Safari/Data/Library/Safari/Profiles", isDirectory: true)
+  }
+
+  /// The Safari profile `profile` is (nil: the default, Safari's usual files).
+  public func safariProfileID(_ profile: ImportProfile?) -> String? {
+    guard let profile, profile.directory.deletingLastPathComponent().standardizedFileURL == safariProfilesDirectory.standardizedFileURL
+    else { return nil }
+    return profile.directory.lastPathComponent
+  }
+
+  /// The cookie files of a Safari profile: the default's (`safariCookieFiles`), another's in its website data store
+  /// (`WebKit/WebsiteDataStore/<id, lowercased>/Cookies`).
+  public func safariCookieFiles(profileID: String?) -> [URL] {
+    guard let profileID else { return safariCookieFiles }
+    let store = homeDirectory.appendingPathComponent("Library/Containers/com.apple.Safari/Data/Library/WebKit/WebsiteDataStore")
+    return [profileID.lowercased(), profileID].map { store.appendingPathComponent("\($0)/Cookies/Cookies.binarycookies") }
   }
 
   // MARK: Browser-specific files
