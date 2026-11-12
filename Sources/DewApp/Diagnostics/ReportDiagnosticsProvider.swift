@@ -63,7 +63,10 @@ final class ReportDiagnosticsProvider: ReportDiagnosticsSource {
     formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
     var lines: [String] = []
     var bytes = 0
+    let pid = getpid()
     for case let entry as OSLogEntryLog in entries {
+      // The predicate narrows the read; this keeps it Dew's own lines even if macOS hands back more.
+      guard entry.processIdentifier == pid, entry.subsystem == subsystem else { continue }
       let level: String
       switch entry.level {
       case .debug: level = "debug"

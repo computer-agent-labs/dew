@@ -213,7 +213,7 @@ extension UISuites {
       try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
     }
 
-    s.test("reports: Send waits for Dew's log: while it's read Send says so and the report goes once it's in; past the wait it goes with a line saying the log wasn't ready",
+    s.test("reports: Send waits for Dew's log: while it's read Send says so and the report goes once it's in; past the wait it goes with a line saying the log wasn't ready; unticked meanwhile it goes at once without it",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -281,6 +281,22 @@ extension UISuites {
       let second = try ctx.unwrap(await sent().first { $0["text"].string == "Still blank." }, "the second report")
       let note = second["attachments"].array?.first { $0["kind"].string == "log" }?["text"].string
       ctx.expectEqual(note, ReportBundle.logNotReady(after: .seconds(2)), "its log file says the log wasn't ready")
+      try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
+
+      // Unticking the log while Send waits: the report goes now, without it.
+      ReportBundle.logWait = .seconds(20)
+      backend.reports.drafts[.problem] = "Blank without the log."
+      env.run(.openFeedbackForm)
+      try await ctx.waitUntil("the sheet a third time", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
+      await ctx.sleep(0.6)
+      let third = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
+      await E2EInput.click(at: NSPoint(x: third.midX, y: third.midY), in: w)
+      try await ctx.waitUntil("Send waits again", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
+      let tick = try ctx.unwrap(E2EViewFrames.frame("report.includeLogReading", in: w), "the log's tick while it's read")
+      await E2EInput.click(at: NSPoint(x: tick.minX + 8, y: tick.midY), in: w)
+      try await ctx.waitUntil("the report went once the log was unticked", timeout: 4) { await sent().count == 3 }
+      let unticked = try ctx.unwrap(await sent().first { $0["text"].string == "Blank without the log." }, "the third report")
+      ctx.expect(unticked["attachments"].array?.contains { $0["kind"].string == "log" } == false, "it goes without the log")
       try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
     }
 

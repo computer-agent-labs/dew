@@ -178,9 +178,13 @@ struct ReportSheetView: View {
         check($bundle.includeLog, "Dew's log (addresses and your name taken out)", size: log.utf8.count, id: "report.includeLog")
       }
     } else {
+      // Still being read: its tick is there already, so it can be left out without waiting (Send's wait ends too).
       HStack(spacing: 8) {
-        ProgressView().controlSize(.small).frame(width: 14)
-        Text("Reading Dew's log…").foregroundStyle(.secondary)
+        check($bundle.includeLog, "Dew's log (addresses and your name taken out)", id: "report.includeLogReading")
+        if bundle.includeLog {
+          ProgressView().controlSize(.small)
+          Text("Reading…").foregroundStyle(.secondary)
+        }
       }
     }
     if !bundle.dumps.isEmpty {
@@ -309,7 +313,7 @@ struct ReportSheetView: View {
     Task {
       if isProblem, bundle.includeLog, bundle.log == nil {
         waitingForLog = true
-        _ = await bundle.waitForLog()
+        await bundle.waitForLog()
         waitingForLog = false
         // Closed (or another modal opened) while waiting: nothing goes.
         guard env?.modals.modalID == modalID else { sending = false; return }

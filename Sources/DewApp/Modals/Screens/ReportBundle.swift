@@ -17,8 +17,10 @@ final class ReportBundle {
 
   var samples: [HealthSample] = []
   var events: [JournalEvent] = []
+  /// Dew's log: read from when the sheet opens, waited for by Send.
+  let logReading = ReportLogReading()
   /// nil while it's being read.
-  var log: String?
+  var log: String? { logReading.text }
   var dumps: [(url: URL, bytes: Int)] = []
   var payloads: [(url: URL, bytes: Int)] = []
   var slow: [DewReportAttachment] = []
@@ -29,7 +31,7 @@ final class ReportBundle {
   /// the sheet reads only their sizes. Crash dumps are read only at Send and See everything.
   private(set) var healthFile: DewReportAttachment?
   private(set) var journalFile: DewReportAttachment?
-  private(set) var logFile: DewReportAttachment?
+  var logFile: DewReportAttachment? { logReading.file }
   private(set) var payloadFiles: [DewReportAttachment] = []
   /// Dew's crash report as a file, built once when the sheet finds it (`setCrash`).
   private(set) var crashFile: DewReportAttachment?
@@ -40,7 +42,10 @@ final class ReportBundle {
 
   var includeHealth = true
   var includeProblems = true
-  var includeLog = true
+  /// Unticked while Send waits for the log: the report goes now, without it.
+  var includeLog = true {
+    didSet { if !includeLog { logReading.stopWaiting() } }
+  }
   var includeDumps = false
   var includePayloads = false
   var includeSlow = true
@@ -49,21 +54,16 @@ final class ReportBundle {
   var dumpBytes: Int { dumps.reduce(0) { $0 + $1.bytes } }
   var payloadBytes: Int { payloads.reduce(0) { $0 + $1.bytes } }
 
-  /// The log being read, from when the sheet opens: Send waits for it (`waitForLog`).
-  private var logReading: Task<Void, Never>?
-
   func load(_ source: (any ReportDiagnosticsSource)?, slow wantsSlow: Bool, now: Date = Date()) async {
-    guard let source else { log = ""; return }
+    guard let source else { logReading.none(); return }
     let started = ContinuousClock.now
     let since = now.addingTimeInterval(-Self.window)
     // The log first, the slowest part (macOS's log store), and shown as soon as it's in.
-    let reading = Task { @MainActor in
+    logReading.start {
       let text = await source.logText(since: since, limit: Self.logLimit)
-      log = text
-      logFile = text.isEmpty ? nil : DewReportAttachment(kind: .log, name: "dew-log.txt", text: text)
       FlightRecorder.time("log-ready", main: .zero, total: ContinuousClock.now - started, detail: "\(text.utf8.count) bytes")
+      return text
     }
-    logReading = reading
     takeFlight(source, since: since)
     FlightRecorder.time("sheet-rows", main: ContinuousClock.now - started, detail: "\(samples.count) samples, \(events.count) events")
     dumps = Self.sized(source.helperCrashDumps(since: now.addingTimeInterval(-Self.dumpWindow)).prefix(Self.dumpsAtMost))
@@ -84,7 +84,7 @@ final class ReportBundle {
       // The quicker samples taken meanwhile, and the "slow" event.
       takeFlight(source, since: since)
     }
-    await reading.value
+    await logReading.finished()
     FlightRecorder.time("sheet-ready", main: .zero, total: ContinuousClock.now - started, detail: "log \(log?.utf8.count ?? 0) bytes")
   }
 
@@ -93,43 +93,14 @@ final class ReportBundle {
   /// A var for E2E.
   static var logWait: Duration = .seconds(20)
 
-  /// Send's wait: true once the log is in (at once if it is, or isn't wanted), false if `timeout` runs out first. Then
-  /// the log row's file says so (`logNotReady`), so the report still goes.
-  func waitForLog(timeout: Duration? = nil) async -> Bool {
-    let timeout = timeout ?? Self.logWait
-    guard includeLog, log == nil, let reading = logReading else { return true }
-    // Whichever comes first. Not a task group: it would wait for the log anyway (awaiting the read can't be cancelled).
-    let arrived: Bool = await withCheckedContinuation { continuation in
-      let race = Race()
-      Task { @MainActor in
-        await reading.value
-        race.finish(true, continuation)
-      }
-      Task { @MainActor in
-        try? await Task.sleep(for: timeout)
-        race.finish(false, continuation)
-      }
-    }
-    if !arrived || log == nil {
-      logFile = DewReportAttachment(kind: .log, name: "dew-log.txt", text: Self.logNotReady(after: timeout))
-      return false
-    }
-    return true
+  /// Send's wait (`ReportLogReading.wait`): at once if the log is in or isn't wanted; otherwise until it's in, the
+  /// row is unticked, or `logWait` runs out (then the log's file says it wasn't ready, and the report still goes).
+  func waitForLog() async {
+    guard includeLog else { return }
+    _ = await logReading.wait(timeout: Self.logWait)
   }
 
-  /// The first of two to finish resumes the wait; the other does nothing.
-  private final class Race {
-    private var done = false
-    func finish(_ value: Bool, _ continuation: CheckedContinuation<Bool, Never>) {
-      guard !done else { return }
-      done = true
-      continuation.resume(returning: value)
-    }
-  }
-
-  static func logNotReady(after timeout: Duration) -> String {
-    "Dew's log wasn't ready: macOS was still reading it \(timeout.components.seconds) s after Send."
-  }
+  static func logNotReady(after timeout: Duration) -> String { ReportLogReading.notReady(after: timeout) }
 
   private func takeFlight(_ source: any ReportDiagnosticsSource, since: Date) {
     samples = source.healthSamples(since: since)
