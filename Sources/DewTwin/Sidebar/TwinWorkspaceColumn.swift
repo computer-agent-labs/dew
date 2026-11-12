@@ -13,8 +13,10 @@ import DewCore
 /// ⌘ held, the first nine tiles show their number (`ShortcutNumberBadge`); a click bounces the tile
 /// (`BouncyButtonStyle.workspace`).
 ///
-/// Not built yet: the corner badges, the pressed-in look of a workspace shown in another window, the badge glow, drag
-/// and drop, scrolling, tooltips (`TwinStub`).
+/// A tile dragged 10 pt is picked up (its place an empty tile, the others making room over 0.1 s).
+///
+/// Not built yet: the corner badges, the pressed-in look of a workspace shown in another window, the badge glow,
+/// scrolling, tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
@@ -39,8 +41,13 @@ final class TwinWorkspaceColumn: NSView {
       _ = self.app.library.visibleWorkspaces.map(\.id)
       _ = self.app.currentWorkspace?.id
       _ = self.app.sidebar.showWorkspaceNumbers
+      _ = self.app.sidebar.workspaceDrag.map { $0.projected(self.app.library.visibleWorkspaces.filter { !$0.isSpecial }).map(\.id) }
+      _ = self.app.sidebar.workspaceDrag?.draggingWorkspace.id
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
+
+  /// The tiles' order last laid out: a change (a dragged tile making room) moves them over 0.1 s.
+  private var lastOrder: [UUID] = []
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -50,7 +57,12 @@ final class TwinWorkspaceColumn: NSView {
   override func layout() {
     super.layout()
     let visible = app.library.visibleWorkspaces
-    let regular = visible.filter { !$0.isSpecial }
+    // While a tile is dragged, the column as it would be with the tile at its place.
+    let unprojected = visible.filter { !$0.isSpecial }
+    let regular = app.sidebar.workspaceDrag?.projected(unprojected) ?? unprojected
+    let order = regular.map(\.id)
+    let motion = order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
+    lastOrder = order
     let special = visible.filter(\.isSpecial)
     var seen = Set<UUID>()
     func place(_ ws: Workspace, y: CGFloat, number: Int? = nil) {
@@ -61,8 +73,9 @@ final class TwinWorkspaceColumn: NSView {
         return tile
       }()
       seen.insert(ws.id)
-      tile.frame = CGRect(x: 3, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
+      TwinLayerMotion.set(tile, frame: CGRect(x: 3, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize), animation: motion)
       tile.number = number
+      tile.isPlaceholder = app.sidebar.workspaceDrag?.draggingWorkspace === ws
       tile.needsLayout = true
     }
     // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the column starts 3 pt up.
@@ -124,6 +137,9 @@ final class TwinWorkspaceColumn: NSView {
     private let badge = TwinNumberBadge()
     /// ⌘ held: the number ⌘ and it takes (1…9).
     var number: Int?
+    /// This tile is being dragged: its place an empty tile in the selection's colour at 40 %.
+    var isPlaceholder = false { didSet { if isPlaceholder != oldValue { needsLayout = true } } }
+    private var mouseDownPoint: CGPoint?
 
     init(app: AppState, workspace: Workspace) {
       self.app = app
@@ -159,12 +175,14 @@ final class TwinWorkspaceColumn: NSView {
       let selected = workspace === app.currentWorkspace
       let dropTarget = workspace.liveState.isTabDropTarget
       let hovered = hovering && !app.sidebar.isDragging
-      let color = selected || dropTarget ? (app.palette.neutralSelection?.tile ?? app.palette.accentComplement.opacity(0.25))
+      let color = selected || dropTarget || isPlaceholder ? (app.palette.neutralSelection?.tile ?? app.palette.accentComplement.opacity(0.25))
         : app.palette.frameHighlight
       fill.frame = bounds
       fill.path = TwinShapes.continuous(bounds, radius: 10)
-      fill.fillColor = color.cgColor(in: appearance)
-      fill.opacity = selected || dropTarget || hovered ? 1 : 0
+      fill.fillColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
+      fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
+      icon.opacity = isPlaceholder ? 0 : 1
+      badge.alphaValue = isPlaceholder ? 0 : 1
       // The icon (SidebarIconView: 18 pt medium, semibold accent "+" for a placeholder, in a 24 pt box, glyphs at their
       // own size, wider than 38 pt fitted, images r5), centred on the tile.
       let placeholder = false
@@ -200,9 +218,24 @@ final class TwinWorkspaceColumn: NSView {
     }
 
     private let press = TwinPress.workspace
-    override func mouseDown(with event: NSEvent) { press.down(self) }
+    override func mouseDown(with event: NSEvent) {
+      mouseDownPoint = convert(event.locationInWindow, from: nil)
+      press.down(self)
+    }
+    /// 10 pt from where it went down, the tile is picked up (not a special workspace's).
+    override func mouseDragged(with event: NSEvent) {
+      press.dragged(event, in: self)
+      guard let start = mouseDownPoint, !workspace.isSpecial, !app.sidebar.isDragging else { return }
+      let at = convert(event.locationInWindow, from: nil)
+      if hypot(at.x - start.x, at.y - start.y) >= 10 {
+        mouseDownPoint = nil
+        press.up(self)
+        app.dragController.beginWorkspaceDrag(workspace)
+      }
+    }
     override func mouseUp(with event: NSEvent) {
       press.up(self)
+      mouseDownPoint = nil
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       app.actions.goToWorkspace(workspace)
     }
