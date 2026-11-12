@@ -2,20 +2,6 @@ import AppKit
 import DewCore
 import QuartzCore
 
-/// A symbol in a see-through colour (secondary, tertiary), as SwiftUI draws it: `TwinSymbols.image` lets AppKit apply a
-/// palette colour's alpha twice (secondary's 50 % comes out at 25 %, tertiary's 26 % at 7 %), so the symbol is drawn in
-/// the colour made opaque and the alpha goes on the layer.
-@MainActor
-fileprivate func twinGuideSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, appearance: NSAppearance,
-                                 scale: CGFloat) -> (TwinSymbols.Rendered, Float)? {
-  let resolved = color.cgColor(in: appearance)
-  let opaque = resolved.copy(alpha: 1).flatMap { NSColor(cgColor: $0) } ?? color
-  guard let image = TwinSymbols.image(name, pointSize: pointSize, weight: weight, color: opaque, appearance: appearance, scale: scale) else {
-    return nil
-  }
-  return (image, Float(resolved.alpha))
-}
-
 /// The guide's panel content (Permissions/PermissionGuide+SwiftUI.swift's `content(of:)`, in AppKit): the strip, put in
 /// the panel the first time it shows (so its dock spring plays then, not while it waits hidden for System Settings to
 /// come up), and the same view after. The guide sizes and places the panel from the strip's own size (`fittingSize`,
@@ -690,14 +676,19 @@ final class TwinGuideActionButton: NSView {
   private var tracking: NSTrackingArea?
   private var quiet: Bool { role == nil }
   /// The keys that press it, shown after the title (`ModalActionButtonView`'s hints): on a main or cancel button always,
-  /// on others while hovered; mirrored (invisibly) before it, so the title stays centred.
+  /// on others while hovered. A skinny button (`skinny: true`) fills the width it's given, at least 200 pt, its hints at
+  /// the trailing edge and an invisible copy of them before the icon, so the title stays centred; any other lays out
+  /// icon, title, 5 pt, hints from 15 pt in, as one group centred in its width.
   private let keys: [String]
+  private let skinny: Bool
   private let caps = TwinActionKeyCaps()
 
-  init(title: String, role: ActionButtonRole?, symbol: String? = nil, keys: [String] = [], palette: Palette?, action: @escaping () -> Void) {
+  init(title: String, role: ActionButtonRole?, symbol: String? = nil, keys: [String] = [], skinny: Bool = false, palette: Palette?,
+       action: @escaping () -> Void) {
     self.role = role
     self.symbol = symbol
     self.keys = keys
+    self.skinny = skinny
     self.palette = palette
     self.action = action
     super.init(frame: .zero)
@@ -725,13 +716,19 @@ final class TwinGuideActionButton: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   private var glyphWidth: CGFloat { symbol == nil ? 0 : 20 }
 
   /// The label's size (and its icon's), 15 pt in at the sides and 12 above and below.
   var naturalSize: CGSize {
     let s = label.intrinsicContentSize
     let capsWidth = caps.measure(shownKeys, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-    return CGSize(width: glyphWidth + ceil(s.width - TwinLabelPadding.width) + 30 + (capsWidth > 0 ? 2 * (capsWidth + 5) : 0), height: ceil(s.height) + 24)
+    let width = glyphWidth + ceil(s.width - TwinLabelPadding.width) + 30 + (capsWidth > 0 ? (skinny ? 2 : 1) * (capsWidth + 5) : 0)
+    return CGSize(width: skinny ? max(200, width) : width, height: ceil(s.height) + 24)
   }
 
   private var colors: (fill: NSColor, ink: NSColor) {
@@ -752,10 +749,13 @@ final class TwinGuideActionButton: NSView {
     label.textColor = c.ink
     let s = label.intrinsicContentSize
     let capsWidth = caps.update(shownKeys, hovering: hovering, ink: c.ink, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
-    caps.frame.origin = CGPoint(x: bounds.width - 15 - capsWidth, y: (bounds.height - TwinActionKeyCaps.height) / 2)
-    let capsRoom = capsWidth > 0 ? 2 * (capsWidth + 5) : 0
+    let capsRoom = capsWidth > 0 ? (skinny ? 2 : 1) * (capsWidth + 5) : 0
     let textWidth = min(ceil(s.width - TwinLabelPadding.width), max(0, bounds.width - 30 - glyphWidth - capsRoom))
-    let x = (bounds.width - glyphWidth - textWidth) / 2
+    // Skinny: the icon and title centred in the whole width (the hints' invisible copy balances them), the hints 15 pt
+    // from the trailing edge. Else icon, title and hints as one group, centred.
+    let x = skinny ? (bounds.width - glyphWidth - textWidth) / 2 : (bounds.width - glyphWidth - textWidth - capsRoom) / 2
+    let capsX = skinny ? bounds.width - 15 - capsWidth : x + glyphWidth + textWidth + 5
+    caps.frame.origin = CGPoint(x: capsX, y: (bounds.height - TwinActionKeyCaps.height) / 2)
     if let symbol, let g = TwinIconGlyph.draw(.symbol(symbol), .init(color: c.ink, fontSize: 12, size: 15, height: 15), cache: nil, offline: true,
                                                appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = g.image
@@ -830,11 +830,9 @@ final class TwinGuideBackButton: NSView {
     circle.frame = bounds
     circle.path = CGPath(ellipseIn: bounds, transform: nil)
     circle.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-    if let symbol = twinGuideSymbol("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
-                                    appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      let image = symbol.0
+    if let image = TwinSymbols.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
+                                     appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = image.image
-      glyph.opacity = symbol.1
       glyph.contentsScale = image.scale
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
@@ -1266,11 +1264,9 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     icon.frame = iconFrame
     badge?.frame = CGRect(x: iconFrame.maxX - 14 + 4, y: iconFrame.maxY - 14 + 4, width: 14, height: 14)
     var right = bounds.width - 12
-    if state == .draggable, let symbol = twinGuideSymbol("line.3.horizontal", pointSize: 12, weight: .semibold,
-                                                          color: .tertiaryLabelColor, appearance: appearance, scale: scale) {
-      let g = symbol.0
+    if state == .draggable, let g = TwinSymbols.image("line.3.horizontal", pointSize: 12, weight: .semibold,
+                                                      color: .tertiaryLabelColor, appearance: appearance, scale: scale) {
       handle.contents = g.image
-      handle.opacity = symbol.1
       handle.contentsScale = g.scale
       handle.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       right -= g.size.width + 10
@@ -1338,7 +1334,7 @@ final class TwinAppDragView: NSView, NSDraggingSource {
 @MainActor
 final class TwinActionKeyCaps: NSView {
   static let height: CGFloat = 17
-  private var shown: (keys: [String], color: NSColor)?
+  private var shown: (keys: [String], color: NSColor, appearance: NSAppearance.Name, scale: CGFloat)?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1362,8 +1358,8 @@ final class TwinActionKeyCaps: NSView {
   @discardableResult
   func update(_ keys: [String], hovering: Bool, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
     let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
-    if shown?.keys != keys || shown?.color != color {
-      shown = (keys, color)
+    if shown?.keys != keys || shown?.color != color || shown?.appearance != appearance.name || shown?.scale != scale {
+      shown = (keys, color, appearance.name, scale)
       subviews.forEach { $0.removeFromSuperview() }
       layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
       var x: CGFloat = 0
@@ -1379,7 +1375,7 @@ final class TwinActionKeyCaps: NSView {
           layer?.addSublayer(l)
         case .text(let field):
           let fs = field.intrinsicContentSize
-          field.frame = CGRect(x: x - 2, y: (Self.height - fs.height) / 2, width: fs.width, height: fs.height)
+          field.frame = CGRect(x: x - TwinLabelPadding.half, y: (Self.height - fs.height) / 2, width: fs.width, height: fs.height)
           addSubview(field)
         }
         x += piece.width + 2
@@ -1412,6 +1408,6 @@ final class TwinActionKeyCaps: NSView {
     let field = NSTextField(labelWithAttributedString: NSAttributedString(string: single ? symbol.uppercased() : symbol, attributes: [
       .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,
     ]))
-    return (.text(field), field.intrinsicContentSize.width - 4)
+    return (.text(field), field.intrinsicContentSize.width - TwinLabelPadding.width)
   }
 }

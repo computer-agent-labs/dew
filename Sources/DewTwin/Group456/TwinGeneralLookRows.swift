@@ -269,10 +269,13 @@ final class TwinSettingsRowText: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Its height with the subtitle wrapped at `width` (the text's own width; labels carry 2 pt of padding each side).
+  /// Its height with the subtitle wrapped at `width` (the text's own width; labels are laid out wider by their cell's
+  /// padding, `TwinLabelPadding`).
   func height(width: CGFloat) -> CGFloat {
     var h = ceil(title.intrinsicContentSize.height)
-    if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: max(0, width) + 4, height: .greatestFiniteMagnitude)).height) }
+    if !subtitle.isHidden {
+      h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: max(0, width) + TwinLabelPadding.width, height: .greatestFiniteMagnitude)).height)
+    }
     return h
   }
 
@@ -281,9 +284,10 @@ final class TwinSettingsRowText: NSView {
     title.textColor = .labelColor
     subtitle.textColor = TwinSettings.secondaryText
     let ts = title.intrinsicContentSize
-    title.frame = CGRect(x: -2, y: 0, width: min(ts.width, bounds.width + 4), height: ts.height)
-    let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: bounds.width + 4, height: .greatestFiniteMagnitude))
-    subtitle.frame = CGRect(x: -2, y: ceil(ts.height) + 3, width: bounds.width + 4, height: ss.height)
+    let pad = TwinLabelPadding.width
+    title.frame = CGRect(x: -TwinLabelPadding.half, y: 0, width: min(ts.width, bounds.width + pad), height: ts.height)
+    let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: bounds.width + pad, height: .greatestFiniteMagnitude))
+    subtitle.frame = CGRect(x: -TwinLabelPadding.half, y: ceil(ts.height) + 3, width: bounds.width + pad, height: ss.height)
   }
 }
 
@@ -362,6 +366,9 @@ final class TwinSettingsChoiceTile: NSView {
     TwinSetupText.place(titleLabel, x: line.minX, y: line.minY + (line.height - ts.height) / 2,
                         width: min(ts.width, inner - (on ? 16 : 0)))
     check.frame = CGRect(x: line.maxX - 16, y: line.minY + 1, width: 16, height: 16)
+    // The check takes the palette's colours in its own layout, which an unchanged frame or unhiding doesn't rerun: a
+    // new accent or a fresh pick (both lay the tile out) draws it in today's.
+    check.needsLayout = true
     detailLabel.textColor = TwinSettings.secondaryText
     let ds = TwinSetupText.size(detailLabel)
     TwinSetupText.place(detailLabel, x: pad, y: line.maxY + 2, width: min(ds.width, inner))
