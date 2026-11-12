@@ -353,6 +353,10 @@ void DewForgetProfileExtensionStates(void);
                                        manifest:(NSString*)manifest
                                            name:(NSString*)name
                                      completion:(void (^)(BOOL installed, NSString* result))completion;
+/// An import's install of `identifier` starts (`installing`) or ends: tabs Chrome opens for it meanwhile are closed unseen.
+- (void)setQuietTabsForExtensionInstall:(NSString*)identifier installing:(BOOL)installing;
+- (BOOL)hasQuietExtensionInstalls;
+- (nullable NSString*)quietInstallOwningTabURL:(NSString*)url;
 // Shared-profile extension data (DewExtensions.mm).
 @property(nonatomic, readonly) BOOL sharedExtensionListValid;
 - (nullable NSString*)installedDirectoryOfExtension:(NSString*)identifier;

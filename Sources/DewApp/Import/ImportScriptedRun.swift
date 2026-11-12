@@ -12,7 +12,9 @@ import DewCore
 /// how each one went (by store id) once all were tried, or after 5 minutes, with the list's picture
 /// (`extensions-list.png`). `--ui-import-browser-home=<dir>` reads the browser's data under that home instead of this
 /// Mac's (a copy of a profile, changed for a check); `--ui-import-browser-allow-more` then answers Dew's prompt for one
-/// whose current version asks for more with Allow (`extensions-asks-for-more.png`) and reports again once it's in.
+/// whose current version asks for more with Allow (`extensions-asks-for-more.png`) and reports again once it's in. 12 s
+/// later it counts the tabs open (`tabsAfterInstalls`: none come from the installs) and takes the window
+/// (`after-installs.png`).
 @MainActor
 enum ImportScriptedRun {
   static func run(spec: String, importer: ImportSystem, app: AppState, reportDirectory: URL, noPrompt: Bool, openOnly: Bool = false,
@@ -96,6 +98,12 @@ enum ImportScriptedRun {
         }
       }
       if flow.stage == .extensions { importer.finishExtensions(flow) }
+      if flow.installer != nil {
+        // What the installs left open (an extension's welcome page closes unseen): 12 s past the last one, its window.
+        try? await Task.sleep(nanoseconds: 12_000_000_000)
+        report["tabsAfterInstalls"] = app.library.regularVisibleWorkspaces.reduce(0) { $0 + $1.tabs.count }
+        snapshot(app, "after-installs", in: reportDirectory)
+      }
       finish(report, directory: reportDirectory, quit: quitWhenDone)
     }
   }

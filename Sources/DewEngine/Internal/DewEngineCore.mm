@@ -722,6 +722,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   BOOL _forcedWidgetClose;
   double _widgetsSeenSinceMs;
   double _suppressPostInstallTabsUntilMs;
+  NSMutableDictionary<NSString*, NSNumber*>* _quietInstallTabsUntilMs;  // an import's installs: extension id -> until
   NSMutableSet<NSString*>* _initializedIsolatedProfiles;
   NSMutableSet<NSString*>* _initializedContextKeys;                            // DewProfileContextKey
   NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* _whenContextReady;
@@ -1781,7 +1782,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
     });
     return;
   }
-  if (syncQuiet || dew::NowMs() < _suppressPostInstallTabsUntilMs) {
+  // An import installing extensions: what they open on their own (welcome, help pages) is closed unseen, below.
+  BOOL importQuiet = kind == DewProfileKindShared && [self hasQuietExtensionInstalls];
+  if (syncQuiet || importQuiet || dew::NowMs() < _suppressPostInstallTabsUntilMs) {
     // After a Web Store install Chrome opens a New Tab page in a tabbed window just to anchor its "extension added"
     // bubble (our windows have no toolbar). Dew shows its own confirmation: drop that tab silently.
     __weak DewEngineCore* weakSelf = self;
@@ -1801,6 +1804,13 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
                 profileID.UTF8String);
         [browser close:YES];
         return;
+      }
+      if (importQuiet) {
+        if (NSString* owner = [s quietInstallOwningTabURL:url]) {
+          dew::Log("closing a tab Chrome opened (%s) while an import installs %s", logged.c_str(), owner.UTF8String);
+          [browser close:YES];
+          return;
+        }
       }
       if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
           [url hasPrefix:@"chrome-search://"]) {
@@ -1844,6 +1854,50 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds {
   _suppressPostInstallTabsUntilMs = dew::NowMs() + seconds * 1000;
+}
+
+// An import's extension installs (`installWebStoreExtension:…`): while one installs and for 10 s after, the tabs and
+// windows Chrome opens for it on its own (an extension's welcome or help page, from its onInstalled) are closed before
+// they reach the app. Only tabs Chrome itself creates come here (`adoptUnparentedBrowser:`): never a page the person
+// opens in Dew, nor a page's pop-up.
+- (void)setQuietTabsForExtensionInstall:(NSString*)identifier installing:(BOOL)installing {
+  if (!_quietInstallTabsUntilMs) {
+    _quietInstallTabsUntilMs = [NSMutableDictionary dictionary];
+  }
+  _quietInstallTabsUntilMs[identifier] = @(installing ? INFINITY : dew::NowMs() + 10000);
+}
+
+- (BOOL)hasQuietExtensionInstalls {
+  const double now = dew::NowMs();
+  for (NSString* identifier in _quietInstallTabsUntilMs.allKeys) {
+    if (_quietInstallTabsUntilMs[identifier].doubleValue < now) {
+      [_quietInstallTabsUntilMs removeObjectForKey:identifier];
+    }
+  }
+  return _quietInstallTabsUntilMs.count > 0;
+}
+
+// The installing extension a tab Chrome opened belongs to: its own page (chrome-extension://<id>/…), or a website or
+// blank page (Chrome doesn't say which extension asked; an install's window is short and only Chrome-made tabs come
+// here). Another extension's page is left alone. 2 s past the window: the URL is read 400 ms after adoption.
+- (nullable NSString*)quietInstallOwningTabURL:(NSString*)url {
+  const double now = dew::NowMs();
+  NSArray<NSString*>* live = [_quietInstallTabsUntilMs keysOfEntriesPassingTest:^BOOL(NSString* key, NSNumber* until, BOOL* stop) {
+    return until.doubleValue + 2000 >= now;
+  }].allObjects;
+  if (live.count == 0) {
+    return nil;
+  }
+  NSURL* parsed = [NSURL URLWithString:url];
+  NSString* scheme = parsed.scheme.lowercaseString ?: @"";
+  if ([scheme isEqualToString:@"chrome-extension"]) {
+    return [live containsObject:parsed.host ?: @""] ? parsed.host : nil;
+  }
+  if (url.length == 0 || [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] ||
+      [url isEqualToString:@"about:blank"]) {
+    return live.firstObject;
+  }
+  return nil;
 }
 
 // MARK: User scripts

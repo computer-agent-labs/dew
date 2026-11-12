@@ -884,7 +884,18 @@ static BOOL StoreResultMayInstall(NSString* result) {
                         manifest:(NSString*)manifest
                             name:(NSString*)name
                       completion:(void (^)(BOOL installed, NSString* result))completion {
-  [self installWebStoreExtensionInSharedProfile:identifier manifest:manifest name:name completion:completion];
+  // An import: the welcome / help tabs the extension opens on its own while it installs are closed unseen.
+  [self setQuietTabsForExtensionInstall:identifier installing:YES];
+  __weak DewEngineCore* weakSelf = self;
+  NSString* identifierCopy = [identifier copy];
+  void (^finish)(BOOL, NSString*) = [completion copy];
+  [self installWebStoreExtensionInSharedProfile:identifier
+                                       manifest:manifest
+                                           name:name
+                                     completion:^(BOOL installed, NSString* result) {
+                                       [weakSelf setQuietTabsForExtensionInstall:identifierCopy installing:NO];
+                                       finish(installed, result);
+                                     }];
 }
 
 /// Polls the shared profile's list until `identifier` is installed (or the deadline passes).

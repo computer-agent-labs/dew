@@ -263,7 +263,9 @@ NS_SWIFT_UI_ACTOR
 /// brings the user's extensions over): the engine's internal store page calls webstorePrivate.beginInstallWithManifest3
 /// with `manifest` (the copy another browser has; Chrome's loose check only refuses permissions it doesn't list) and
 /// completeInstall, so it is a real Web Store install that updates from the store. Queued with the other store jobs.
-/// `result`: the store call's answer ('ok', 'begin:<reason>', 'error:<message>') or why it didn't run.
+/// `result`: the store call's answer ('ok', 'begin:<reason>', 'error:<message>') or why it didn't run. The tabs and
+/// windows Chrome opens for the extension on its own meanwhile and for 10 s after (its welcome or help page) are closed
+/// before they reach the delegate.
 - (void)installWebStoreExtension:(NSString*)identifier
                         manifest:(NSString*)manifest
                             name:(NSString*)name
