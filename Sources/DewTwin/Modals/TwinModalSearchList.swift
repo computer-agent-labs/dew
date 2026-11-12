@@ -565,6 +565,8 @@ enum TwinListModals {
       return TwinRenameTabModal(env: env, app: app, tabID: tabID)
     case .appletPicker:
       return TwinAppletPicker(env: env, app: app)
+    case .spinner(let reason):
+      return TwinSpinner(app: app, reason: reason)
     case .clearTabs:
       // "Free pages": unload the web content of every loaded page in a set of workspaces, keeping the pages.
       let all = env.context.visibleWorkspaces.map(\.id)
@@ -795,5 +797,109 @@ final class TwinRenameTabModal: NSView {
     navigable.field.frame = CGRect(x: x, y: mid - fh / 2, width: max(0, end - x), height: fh)
     let ds = done.intrinsicContentSize
     done.frame = CGRect(x: bounds.width - 10 - ds.width + 2, y: mid - ds.height / 2, width: ds.width, height: ds.height)
+  }
+}
+
+/// A long job's overlay (Modals/Views/SpinnerModalView.swift's `SpinnerModalView`, in AppKit): the whole window frosted
+/// (the frame's glass; before macOS 26 black at 20 %), fading in over 0.3 s, with the reason's emoji (50 pt bold), its
+/// words (28 pt bold) and a dot more each second, and, after 3 s, "This could take up to a few minutes." (title 3 light,
+/// secondary) springing up from nothing.
+@MainActor
+final class TwinSpinner: NSView {
+  private let app: AppState
+  private let reason: SpinnerReason
+  private let fill = NSView()
+  private var glass: NSView?
+  private let emoji = CALayer()
+  private let label = NSTextField(labelWithString: "")
+  private let note = NSTextField(wrappingLabelWithString: "This could take up to a few minutes.")
+  private var dots = 0
+  private var timer: Timer?
+  private let started = Date()
+
+  init(app: AppState, reason: SpinnerReason) {
+    self.app = app
+    self.reason = reason
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.wantsLayer = true
+    if #available(macOS 26, *), LiquidGlass.isAvailable {
+      let view = NSGlassEffectView()
+      view.contentView = fill
+      addSubview(view)
+      glass = view
+    } else {
+      addSubview(fill)
+    }
+    layer?.addSublayer(emoji)
+    label.font = .boldSystemFont(ofSize: 28)
+    label.alignment = .center
+    note.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .light)
+    note.textColor = .secondaryLabelColor
+    note.alignment = .center
+    note.alphaValue = 1
+    addSubview(label)
+    addSubview(note)
+    note.wantsLayer = true
+    note.layer?.setValue(0.01, forKeyPath: "transform.scale")
+    let background = glass ?? fill
+    background.alphaValue = 0
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = AnimationPolicy.app.enabled ? 0.3 : 0
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
+      background.animator().alphaValue = 1
+    }
+    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.tick() }
+    }
+    setAccessibilityIdentifier("modal.spinner")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { timer?.invalidate(); timer = nil }
+  }
+
+  private func tick() {
+    dots = (dots + 1) % 4
+    if Date().timeIntervalSince(started) >= 3, let layer = note.layer, (layer.value(forKeyPath: "transform.scale") as? CGFloat ?? 1) < 1 {
+      TwinLayerMotion.replace(layer, "transform.scale", to: 1, animation: AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825)))
+    }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    glass?.frame = bounds
+    fill.frame = glass?.bounds ?? bounds
+    if glass != nil {
+      fill.layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+      fill.alphaValue = app.palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+    } else {
+      fill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
+    }
+    label.stringValue = reason.text + String(repeating: ".", count: dots)
+    let ls = label.intrinsicContentSize
+    let ns = note.sizeThatFits(NSSize(width: min(600, bounds.width - 20), height: .greatestFiniteMagnitude))
+    var emojiSize = CGSize(width: 55, height: 55)
+    if let drawn = TwinIconGlyph.draw(.symbol(reason.emoji), .init(color: nil, fontSize: 50, weight: .bold, size: 55, height: 55), cache: nil, offline: true,
+                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+      emoji.contents = drawn.image
+      emoji.contentsScale = window?.backingScaleFactor ?? 2
+      emojiSize = drawn.frame.size
+    }
+    let stack = 55 + 25 + ls.height + 10 + ns.height
+    var y = (bounds.height - stack) / 2
+    emoji.frame = CGRect(x: (bounds.width - emojiSize.width) / 2, y: y + (55 - emojiSize.height) / 2, width: emojiSize.width, height: emojiSize.height)
+    y += 55 + 25
+    label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: y, width: ls.width, height: ls.height)
+    y += ls.height + 10
+    note.frame = CGRect(x: (bounds.width - ns.width) / 2, y: y, width: ns.width, height: ns.height)
   }
 }

@@ -138,6 +138,12 @@ final class TwinModalLayer: NSView {
     } else {
       height = dimensions.height ?? content.fittingSize.height
     }
+    if content is TwinSpinner {
+      // The whole window, frosted.
+      content.frame = bounds
+      panelShadow.isHidden = true
+      return
+    }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     content.frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
