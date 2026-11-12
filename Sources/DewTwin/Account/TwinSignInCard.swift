@@ -587,7 +587,7 @@ final class TwinSignInLogo: NSView {
   }
 }
 
-/// "welcome home" on two lines (the brand font 50 bold, lines 18 % of the size closer) with the brand's three-stroke spark at
+/// "welcome home" on two lines (the brand font 50 bold, at the font's own line height: today's negative line spacing is ignored) with the brand's three-stroke spark at
 /// its top right (grape, raspberry, mandarin capsules).
 @MainActor
 final class TwinSignInWelcomeTitle: NSView, TwinListRow {
@@ -599,11 +599,8 @@ final class TwinSignInWelcomeTitle: NSView, TwinListRow {
     super.init(frame: frame)
     wantsLayer = true
     let font = TwinSignInFonts.display(size, bold: true)
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = -size * 0.18
-    paragraph.maximumLineHeight = font.ascender - font.descender - size * 0.18
-    label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .paragraphStyle: paragraph,
-                                                                                         .foregroundColor: NSColor.labelColor])
+    // Today's `.lineSpacing(-size * 0.18)` is negative, which SwiftUI ignores: the lines keep the font's own height.
+    label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
     label.maximumNumberOfLines = 2
     addSubview(label)
     for color in [NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1), NSColor(srgbRed: 1, green: 0.3, blue: 0.439, alpha: 1),
