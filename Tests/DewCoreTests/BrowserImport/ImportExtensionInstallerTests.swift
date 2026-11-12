@@ -92,6 +92,7 @@ final class ImportExtensionInstallerTests: XCTestCase {
     installer.askApproval = { _, _ in false }
     await installer.run()
     XCTAssertEqual(installer.items.map(\.state), [.declined])
+    XCTAssertTrue(installer.notAdded.isEmpty, "a denied prompt is the person's answer: not named as not added")
     XCTAssertEqual(notInstalled, ["more false"])
     XCTAssertTrue(store.installed.isEmpty)
 

@@ -446,7 +446,7 @@ struct ImportExtensionsListView: View {
         }
         .padding(.horizontal, 2)
       }
-      .frame(maxHeight: min(CGFloat(items.count) * 44 - 6, 262)) // rows of 38 and 6 between: five whole, then it scrolls
+      .frame(maxHeight: max(0, min(CGFloat(items.count) * 44 - 6, 262))) // rows of 38 and 6 between: five whole, then it scrolls
       .e2eFrame("import.extensions.list")
 
       HStack(spacing: 8) {

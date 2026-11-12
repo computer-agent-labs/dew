@@ -89,7 +89,9 @@ public final class ImportExtensionInstaller {
   public var addedCount: Int { items.filter { $0.state == .added }.count }
   /// Gone past the first try (added, waiting for the person's OK, or not coming): "Adding 3 of 6…" counts these.
   public var handledCount: Int { shown.filter { $0.state != .waiting && $0.state != .adding }.count }
-  public var notAdded: [Item] { shown.filter { $0.state.isSettled && $0.state != .added } }
+  /// What didn't come that the person didn't choose (a denied prompt is their own answer): its store page opened, or
+  /// cut off by the account closing or Dew quitting.
+  public var notAdded: [Item] { shown.filter { $0.state.isSettled && $0.state != .added && $0.state != .declined } }
   /// Still to install: not tried yet, under way, waiting for the person's OK, or cut off by the account closing or Dew
   /// quitting (what a later launch picks up).
   public var unfinished: [Item] { items.filter { !$0.state.isSettled || $0.state == .stopped } }

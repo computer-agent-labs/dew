@@ -156,8 +156,8 @@ extension ImportSystem {
   /// All of them tried: when the list isn't on screen to say it, a toast does (the setup's only when some didn't come).
   private func extensionsDidFinish(_ installer: ImportExtensionInstaller, flow: ImportFlow?) {
     guard accountIsOpen else { return }
-    if installer.total == 0 {
-      // None could come over (none on the store): nothing to list or say.
+    if installer.total == 0 || (installer.addedCount == 0 && installer.notAdded.isEmpty) {
+      // None could come over (none on the store), or every prompt was answered no: nothing to list or say.
       if let flow, flow.stage == .extensions, isShowingFlow(flow) { finishExtensions(flow) }
       return
     }
@@ -187,7 +187,7 @@ extension ImportSystem {
       importance: notAdded.isEmpty ? .normal : .critical, sentiment: added == 0 ? .negative : .positive))
   }
 
-  /// "Opened in the Chrome Web Store: C. Not added: D." (one not on the store isn't named: `shown`)
+  /// "Opened in the Chrome Web Store: C. Not added: D." (one not on the store, or denied, isn't named: `notAdded`)
   static func notAddedText(_ items: [ImportExtensionInstaller.Item]) -> String? {
     func names(_ states: ImportExtensionState...) -> String? {
       let names = items.filter { states.contains($0.state) }.map(\.ext.name)
@@ -195,7 +195,7 @@ extension ImportSystem {
     }
     let parts = [
       names(.storePage).map { "Opened in the Chrome Web Store: \($0)." },
-      names(.declined, .stopped).map { "Not added: \($0)." },
+      names(.stopped).map { "Not added: \($0)." },
     ].compactMap { $0 }
     return parts.isEmpty ? nil : parts.joined(separator: " ")
   }
