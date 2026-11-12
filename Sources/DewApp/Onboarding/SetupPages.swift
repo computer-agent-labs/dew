@@ -170,6 +170,7 @@ private struct ImportWhatColumn: View {
                 subtitle: done ? "Right where you had it." : "Untick anything you’d rather leave in \(sourceName).",
                 primary: primary) {
       VStack(alignment: .leading, spacing: 14) {
+        profiles
         list(rows)
         callout
       }
@@ -186,11 +187,62 @@ private struct ImportWhatColumn: View {
         : progress == nil ? "Checking with your Mac…" : "Bringing it over…"
       return SetupPrimaryButton(title: title, progress: progress?.fraction ?? 0) {}
     case .pick, .what:
-      if flow?.selectedTypes.isEmpty ?? true {
+      if flow?.nothingSelected ?? true {
         return SetupPrimaryButton(title: "Continue without it") { system.startFresh() }
       }
       return SetupPrimaryButton(title: "Bring it over") { system.bringItOver() }
     }
+  }
+
+  /// A browser with two or more profiles: each one, ticked (all come over unless unticked). The first
+  /// ticked goes into Personal, each other into a Dew profile of its name. Hidden once it's done, and with one profile.
+  @ViewBuilder private var profiles: some View {
+    let profiles = system.importProfiles
+    if !profiles.isEmpty, !done {
+      let rows = VStack(spacing: 0) {
+        ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
+          profileRow(profile, last: index == profiles.count - 1)
+        }
+      }
+      Group {
+        if profiles.count > 3 { ScrollView { rows }.frame(height: 25 * 3 + 12) } else { rows }
+      }
+      .padding(.vertical, 2)
+      .background { SetupListWell() }
+      .e2eFrame("setup.importProfiles")
+    }
+  }
+
+  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
+    let on = system.isProfileOn(profile)
+    let destination = system.importDestination(profile)
+    return Button { system.toggleProfile(profile) } label: {
+      HStack(spacing: 9) {
+        Image(systemName: "person.crop.circle").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).frame(width: 18)
+        HStack(spacing: 5) {
+          Text(verbatim: profile.name).font(.system(size: 12.5, weight: .semibold))
+          if on {
+            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
+            (destination.map { Text(verbatim: $0) } ?? Text("Its own profile")).font(.system(size: 12.5)).foregroundStyle(.secondary)
+          }
+        }
+        .lineLimit(1)
+        Spacer(minLength: 4)
+        SetupCheckbox(on: on).frame(width: 14, height: 14).padding(.leading, 2)
+      }
+      .foregroundStyle(.primary)
+      .opacity(on ? 1 : 0.55)
+      .padding(.horizontal, 10)
+      .frame(height: 25)
+      .contentShape(Rectangle())
+      .overlay(alignment: .bottom) {
+        if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
+      }
+    }
+    .buttonStyle(.plain)
+    .accessibilityValue(Text(on ? "On" : "Off"))
+    .allowsHitTesting(stage == .what)
+    .e2eFrame("setup.importProfile.\(profile.name)")
   }
 
   private func list(_ rows: [SetupImportRow]) -> some View {

@@ -255,9 +255,13 @@ public struct ImportProfile: Sendable, Hashable, Identifiable {
   public var id: String { directory.path }
   public var name: String
   public var directory: URL
-  public init(name: String, directory: URL) {
+  /// The browser's own default (original) profile: the one an import puts in Personal (`BrowserImportLocator`). Stable:
+  /// it doesn't follow the profile last used.
+  public var isDefault: Bool
+  public init(name: String, directory: URL, isDefault: Bool = false) {
     self.name = name
     self.directory = directory
+    self.isDefault = isDefault
   }
 }
 
@@ -467,6 +471,43 @@ public struct BrowserImportSummary: Sendable, Equatable {
 
   /// Kinds the user can still bring after allowing access (declined Keychain / folder prompts).
   public var declined: Set<ImportDataType> { Set(failures.filter { $0.value.isPermission }.keys) }
+
+  /// Several profiles' results as one: the counts added, the kinds that came in from any profile, and every failure
+  /// that matters even where another profile's same kind came in (a declined Keychain, a cancel, an unreadable file);
+  /// a kind one profile just doesn't have (not found, not supported) is a failure only if no profile brought it.
+  /// Unlike a retry's merge, one profile's success doesn't hide another's failure.
+  public static func combined(_ parts: [BrowserImportSummary]) -> BrowserImportSummary? {
+    guard var result = parts.first else { return nil }
+    for part in parts.dropFirst() {
+      result.historyItems += part.historyItems
+      result.visits += part.visits
+      result.bookmarks += part.bookmarks
+      result.tags += part.tags
+      result.workspaces += part.workspaces
+      result.tabs += part.tabs
+      result.lockedPages += part.lockedPages
+      result.folders += part.folders
+      result.sidePages += part.sidePages
+      result.applets += part.applets
+      result.cookies += part.cookies
+      result.passwords += part.passwords
+      result.extensions += part.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+      result.succeeded.formUnion(part.succeeded)
+      for (type, error) in part.failures where result.failures[type] == nil || Self.isAbsence(result.failures[type]!) {
+        result.failures[type] = error
+      }
+    }
+    for (type, error) in result.failures where Self.isAbsence(error) && result.succeeded.contains(type) { result.failures[type] = nil }
+    return result
+  }
+
+  /// A profile doesn't have this kind (nothing to bring), as opposed to a failure.
+  static func isAbsence(_ error: BrowserImportError) -> Bool {
+    switch error {
+    case .notFound, .unsupported: return true
+    default: return false
+    }
+  }
 
   /// "3 workspaces · 48 locked pages · 6 applets · 1,204 history items · 812 cookies".
   public var detailText: String {

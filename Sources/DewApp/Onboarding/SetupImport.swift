@@ -93,8 +93,15 @@ enum SetupImport {
     let secrets = supported.intersection([.passwords, .cookies])
     if !secrets.isEmpty {
       let passwords = secrets.contains(.passwords)
-      rows.append(SetupImportRow(id: passwords ? "passwords" : "logins", types: secrets, symbol: "key.fill", title: passwords ? "Passwords" : "Logins",
-                                 count: passwords ? landed(summary?.passwords ?? 0, .passwords) ?? counted(.passwords)
+      // "Passwords and logins": saved passwords and the sites' logins (cookies) are one row, counted together, so a
+      // browser without saved passwords doesn't read "Passwords 0" when its logins came over.
+      let landedSecrets = (summary?.succeeded.contains(.passwords) == true ? summary?.passwords ?? 0 : 0)
+        + (summary?.succeeded.contains(.cookies) == true ? summary?.cookies ?? 0 : 0)
+      let countedSecrets = [flow.kind(of: .passwords)?.count, flow.kind(of: .cookies)?.count].compactMap { $0 }
+      rows.append(SetupImportRow(id: passwords ? "passwords" : "logins", types: secrets, symbol: "key.fill",
+                                 title: passwords ? "Passwords and logins" : "Logins",
+                                 count: passwords ? (summary?.succeeded.isDisjoint(with: secrets) == false ? format(landedSecrets)
+                                                     : countedSecrets.isEmpty ? nil : format(countedSecrets.reduce(0, +)))
                                    : landed(summary?.cookies ?? 0, .cookies) ?? counted(.cookies)))
     }
     if supported.contains(.history) {

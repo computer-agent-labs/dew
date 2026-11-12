@@ -235,6 +235,20 @@ final class OnboardingSystem {
     if isOn(row) { flow.selectedTypes.subtract(row.types) } else { flow.selectedTypes.formUnion(row.types) }
   }
 
+  /// The browser's profiles when it has several (each ticked unless left out), else none.
+  var importProfiles: [ImportProfile] { importFlow.map { $0.showsProfiles ? $0.profiles : [] } ?? [] }
+  func isProfileOn(_ profile: ImportProfile) -> Bool { importFlow?.isIncluded(profile) ?? false }
+  /// Where a profile lands ("Personal", an existing Dew profile's name; nil: a new one of its own).
+  func importDestination(_ profile: ImportProfile) -> String? {
+    guard let importer, let flow = importFlow else { return nil }
+    return importer.destination(of: profile, in: flow)
+  }
+
+  func toggleProfile(_ profile: ImportProfile) {
+    guard let importer, let flow = importFlow, flow.stage != .importing else { return }
+    importer.toggleProfile(profile, in: flow)
+  }
+
   /// Something came over (the result, and the user's library in the preview from then on).
   var importSummary: BrowserImportSummary? {
     guard let summary = importFlow?.summary, !summary.succeeded.isEmpty else { return nil }

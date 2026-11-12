@@ -21,6 +21,32 @@ final class BrowserImportReaderTests: XCTestCase {
 
   // MARK: Chromium
 
+  /// The browser's default profile (Chromium's `Default` folder) is listed first and flagged, whichever was used last:
+  /// switching profiles in Chrome between two imports changes nothing.
+  func testTheDefaultProfileDoesntFollowTheLastUsed() throws {
+    try fixture.makeChrome()
+    let root = "Library/Application Support/Google/Chrome"
+    for lastUsed in ["Profile 1", "Default"] {
+      try fixture.writeJSON(["profile": ["info_cache": ["Default": ["name": "Personal"], "Profile 1": ["name": "Work"]], "last_used": lastUsed]],
+                            to: "\(root)/Local State")
+      let profiles = fixture.locator.profiles(for: .chrome)
+      XCTAssertEqual(profiles.map { $0.directory.lastPathComponent }, ["Default", "Profile 1"], lastUsed)
+      XCTAssertEqual(profiles.map(\.isDefault), [true, false], lastUsed)
+    }
+  }
+
+  /// Without a `Default` folder the oldest profile is the default: the first of `profiles_order` (profiles are added to it
+  /// as they're made), else the lowest "Profile N" ("Profile 2" before "Profile 10").
+  func testWithoutADefaultFolderTheOldestProfileIs() throws {
+    let root = "Library/Application Support/Google/Chrome"
+    for folder in ["Profile 2", "Profile 10", "Profile 3"] { try fixture.writeJSON(["profile": ["name": folder]], to: "\(root)/\(folder)/Preferences") }
+    try fixture.writeJSON(["profile": ["info_cache": [:] as [String: Any], "last_used": "Profile 3", "profiles_order": ["Profile 10", "Profile 2", "Profile 3"]]],
+                          to: "\(root)/Local State")
+    XCTAssertEqual(fixture.locator.profiles(for: .chrome).first.map { [$0.directory.lastPathComponent: $0.isDefault] }, ["Profile 10": true])
+    try fixture.writeJSON(["profile": ["info_cache": [:] as [String: Any], "last_used": "Profile 3"]], to: "\(root)/Local State")
+    XCTAssertEqual(fixture.locator.profiles(for: .chrome).first.map { [$0.directory.lastPathComponent: $0.isDefault] }, ["Profile 2": true])
+  }
+
   func testChromiumProfilesUseLocalStateNames() throws {
     try fixture.makeChrome()
     let profiles = fixture.locator.profiles(for: .chrome)
@@ -681,13 +707,19 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.history.map(\.url), ["https://dia.example.com/"])
   }
 
-  /// Atlas's real profile is `user-…`, the last used: listed first; profiles `Local State` names but that aren't on disk
-  /// are skipped.
+  /// Atlas, as on a real Mac: its signed-in account profile (`user-…`) is its default (Personal); its `Default`, used
+  /// before sign-in, has no history and no session and isn't listed; profiles `Local State` names but that aren't on
+  /// disk are skipped. With something in `Default` (a session), it's listed after the account's.
   func testAtlasProfilesComeFromLocalState() throws {
     try fixture.makeAtlas()
     let profiles = fixture.locator.profiles(for: .atlas)
-    XCTAssertEqual(profiles.map(\.name), ["Person 1", "Your ChatGPT Atlas"])
+    XCTAssertEqual(profiles.map(\.name), ["Person 1"])
     XCTAssertTrue(profiles[0].directory.lastPathComponent.hasPrefix("user-"))
+    XCTAssertTrue(profiles[0].isDefault)
+    let root = "Library/Application Support/com.openai.atlas/browser-data/host"
+    try fixture.write(Data("SNSS".utf8) + Data(le32(3)), to: "\(root)/Default/Sessions/Session_1")
+    XCTAssertEqual(fixture.locator.profiles(for: .atlas).map(\.name), ["Person 1", "Your ChatGPT Atlas"])
+    XCTAssertEqual(fixture.locator.profiles(for: .atlas).map(\.isDefault), [true, false], "the account's stays the default")
     let payload = importer().read(browser: .atlas, profile: nil, types: [.history], now: now)
     XCTAssertEqual(payload.history.map(\.url), ["https://openai.com/", "https://chatgpt.com/"])
   }

@@ -30,12 +30,55 @@ public struct BrowserImportLocator: Sendable {
   /// Lists the browser's folder: for a browser macOS 27 protects (`ImportBrowser.dataFolderIsProtected`) that is what
   /// brings up its "access data from …" prompt, so call it off the main actor, once the user chose to import.
   public func profiles(for browser: ImportBrowser) -> [ImportProfile] {
+    let profiles: [ImportProfile]
     switch browser.family {
-    case .safari: return [ImportProfile(name: "Safari", directory: dataDirectory(for: .safari))]
-    case .chromium: return chromiumProfiles(root: dataDirectory(for: browser))
-    case .firefox: return firefoxProfiles(root: dataDirectory(for: browser))
-    case .orion: return orionProfiles(root: dataDirectory(for: .orion))
+    case .safari: profiles = [ImportProfile(name: "Safari", directory: dataDirectory(for: .safari))]
+    case .chromium:
+      profiles = chromiumProfiles(root: dataDirectory(for: browser)).filter { browser != .atlas || !Self.isEmptyAtlasShell($0) }
+    case .firefox: profiles = firefoxProfiles(root: dataDirectory(for: browser))
+    case .orion: profiles = orionProfiles(root: dataDirectory(for: .orion))
     }
+    return Self.markingDefault(profiles, defaultID: Self.defaultProfileID(profiles, browser: browser, root: dataDirectory(for: browser)))
+  }
+
+  /// The profile that goes into Personal: the browser's own default, not the last used, so it's the same at every
+  /// import. Chromium: the `Default` folder; without one,
+  /// the first of `Local State`'s `profiles_order` (profiles are added to it as they're made; no browser keeps a
+  /// creation time), then the lowest "Profile N". Firefox and Zen: the install's default (`firefoxProfiles` lists it
+  /// first). Safari, Orion, Opera's single folder: the one there.
+  static func defaultProfileID(_ profiles: [ImportProfile], browser: ImportBrowser, root: URL) -> String? {
+    guard browser.family == .chromium, profiles.count > 1 else { return profiles.first?.id }
+    let byFolder = Dictionary(profiles.map { ($0.directory.lastPathComponent, $0) }, uniquingKeysWith: { first, _ in first })
+    let order = (jsonObject(at: root.appendingPathComponent("Local State"))?["profile"] as? [String: Any])?["profiles_order"] as? [String] ?? []
+    // ChatGPT Atlas: its signed-in account profile (`user-…`, one per ChatGPT account; the first of `profiles_order` when
+    // there are several). Its `Default` is what it uses before sign-in.
+    if browser == .atlas {
+      let accounts = profiles.filter { $0.directory.lastPathComponent.hasPrefix("user-") }
+      if let profile = order.lazy.compactMap({ byFolder[$0] }).first(where: { accounts.contains($0) }) ?? accounts.first { return profile.id }
+    }
+    if let profile = byFolder["Default"] { return profile.id }
+    if let profile = order.lazy.compactMap({ byFolder[$0] }).first { return profile.id }
+    let numbered = profiles.filter { $0.directory.lastPathComponent.hasPrefix("Profile ") }
+      .min { $0.directory.lastPathComponent.localizedStandardCompare($1.directory.lastPathComponent) == .orderedAscending }
+    return (numbered ?? profiles.first)?.id
+  }
+
+  /// Atlas's `Default` before sign-in: no history and no saved session, nothing to bring (left out, as Firefox's spare
+  /// profiles without history are).
+  static func isEmptyAtlasShell(_ profile: ImportProfile) -> Bool {
+    let fm = FileManager.default
+    guard profile.directory.lastPathComponent == "Default", !fm.fileExists(atPath: profile.directory.appendingPathComponent("History").path)
+    else { return false }
+    return ChromeSessionParser.latestSessionFile(profile: profile.directory) == nil
+  }
+
+  /// The default flagged, and listed first (the rest keep their order).
+  static func markingDefault(_ profiles: [ImportProfile], defaultID: String?) -> [ImportProfile] {
+    guard let defaultID, let index = profiles.firstIndex(where: { $0.id == defaultID }) else { return profiles }
+    var result = profiles
+    var profile = result.remove(at: index)
+    profile.isDefault = true
+    return [profile] + result
   }
 
   /// Profiles that are a browser's own plumbing, not the user's (Dia signs in through a temporary one).
