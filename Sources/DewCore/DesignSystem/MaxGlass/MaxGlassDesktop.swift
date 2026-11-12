@@ -50,8 +50,7 @@ public enum MaxGlassDesktop {
   /// The source for `screen` now.
   @MainActor public static func source(for screen: NSScreen) -> Source {
     let display = displayUUID(screen)
-    let store = (try? Data(contentsOf: storeURL)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) }
-    return resolve(store: store as? [String: Any], display: display, space: display.flatMap { currentSpace(of: $0) },
+    return resolve(store: loadStore(), display: display, space: display.flatMap { currentSpace(of: $0) },
                    workspaceURL: NSWorkspace.shared.desktopImageURL(for: screen),
                    fileExists: { FileManager.default.fileExists(atPath: $0) }, imageCount: imageCount)
   }
@@ -178,11 +177,24 @@ public enum MaxGlassDesktop {
   /// Spaces/Displays 2024-11-18`); empty when there's none.
   @MainActor public static func setting(for screen: NSScreen) -> String {
     let display = displayUUID(screen)
-    guard let store = (try? Data(contentsOf: storeURL))
-      .flatMap({ try? PropertyListSerialization.propertyList(from: $0, format: nil) }) as? [String: Any],
-      case let .chosen(_, setting) = choose(store: store, display: display, space: display.flatMap { currentSpace(of: $0) })
+    guard let store = loadStore(), case let .chosen(_, setting) = choose(store: store, display: display, space: display.flatMap { currentSpace(of: $0) })
     else { return "" }
     return setting
+  }
+
+  /// The settings file, read again only when it changes (by size and date): it runs to hundreds of KB on a Mac with
+  /// many Spaces (one seen: 328 KB), and a window redraws its backdrop on every appearance or screen change.
+  @MainActor private static var storeCache: (stamp: String, store: [String: Any]?)?
+
+  @MainActor static func loadStore() -> [String: Any]? {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: storeURL.path)
+    let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+    let stamp = "\(attributes?[.size] ?? 0) \(date)"
+    if let storeCache, storeCache.stamp == stamp { return storeCache.store }
+    let store = (try? Data(contentsOf: storeURL))
+      .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+    storeCache = (stamp, store)
+    return store
   }
 
   private static func plist(_ value: Any?) -> [String: Any] {

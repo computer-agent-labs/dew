@@ -237,7 +237,9 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    refresh()
+    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    if shownKey?.dark != dark { refresh() }
   }
 
   public override func layout() {
