@@ -270,6 +270,8 @@ public final class MaxGlassWallpaperView: NSView {
         (shows, why, brief) = ("plain", "chosen", "")
       case .live:
         (shows, why, brief) = ("live", "chosen", "")
+      case .apple:
+        (shows, why, brief) = ("apple", "chosen", "")
       case .wallpaper:
         let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark)
         image = drawn.image
@@ -299,7 +301,7 @@ public final class MaxGlassWallpaperView: NSView {
       fflush(stderr)
       _exit(78)   // not exit(): no teardown while WebKit, Metal and Core Animation threads still run
     }
-    let nowBacked = shows != "live"
+    let nowBacked = shows != "live" && shows != "apple"   // both see-through
     if nowBacked != backed {
       backed = nowBacked
       window.isOpaque = nowBacked
@@ -374,7 +376,10 @@ struct MaxGlassModifier<S: Shape>: ViewModifier {
   @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
 
   func body(content: Content) -> some View {
-    if overDesktop && wallpaperWindow {
+    if MaxGlassBackdrop.shared.backdrop == .apple {
+      // Apple's own, as in the release (⌃⌥⌘G).
+      if #available(macOS 26, *) { content.glassEffect(.regular, in: shape) } else { content }
+    } else if overDesktop && wallpaperWindow {
       content
     } else {
       content.background { MaxGlassBackground(shape: shape) }

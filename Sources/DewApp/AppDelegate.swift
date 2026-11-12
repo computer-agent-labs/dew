@@ -985,6 +985,7 @@ extension AppDelegate {
         let shown = self?.appState?.activeApp.window.flatMap { MaxGlassWallpaperView.shown[$0.windowNumber] }
         let shows = shown?.shows ?? MaxGlassBackdrop.shared.backdrop.rawValue
         let (title, kind): (String, MaxGlass.Backdrop?) = switch shows {
+        case "apple": ("Glass: Apple's Liquid Glass", .apple)
         case "wallpaper": ("Glass: desktop picture", .wallpaper)
         case "plain": ("Glass: plain frame", .plain)
         case "solid": ("Glass: solid", nil)

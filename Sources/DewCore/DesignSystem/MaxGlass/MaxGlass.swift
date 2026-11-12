@@ -24,7 +24,9 @@ import Observation
 public enum MaxGlass {
   public enum Mode: String, Sendable { case own, system, off, offAll = "offall" }
   public enum Filter: String, Sendable { case own, apple }
-  public enum Backdrop: String, Sendable, CaseIterable { case wallpaper, live, plain }
+  /// What the glass shows. `apple` is Apple's own Liquid Glass in a see-through window, as in the release, so it
+  /// can be compared with ours in one window and one build.
+  public enum Backdrop: String, Sendable, CaseIterable { case apple, wallpaper, live, plain }
 
   /// The arm this launch draws. `own` falls back to `system` when this macOS lacks the private classes ours needs
   /// (`MaxGlassRecipe.isSupported`); `arm` says so, so such a run is never scored as ours.
@@ -49,8 +51,11 @@ public enum MaxGlass {
 
   private static let requestedMode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
 
-  /// The AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm and in the all-off floor, Apple's otherwise.
-  public static var drawsOwnMaterials: Bool { mode == .own || mode == .offAll }
+  /// The AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm (unless it shows Apple's glass now: a
+  /// material made after the switch is Apple's) and in the all-off floor, Apple's otherwise.
+  @MainActor public static var drawsOwnMaterials: Bool {
+    (mode == .own && MaxGlassBackdrop.shared.backdrop != .apple) || mode == .offAll
+  }
 
   /// Every knob of this launch in one line, for the launch log and each perf result.
   @MainActor public static var arm: String {
@@ -116,6 +121,7 @@ public final class MaxGlassBackdrop {
   /// Measured on a test Mac, a moving page, whole-Mac W (Apple's glass: 9.89).
   public static func watts(_ backdrop: MaxGlass.Backdrop) -> String {
     switch backdrop {
+    case .apple: "9.9 W"
     case .wallpaper: "6.3 W"
     case .live: "8.8 W"
     case .plain: "about 5.8 W"
@@ -126,14 +132,18 @@ public final class MaxGlassBackdrop {
   /// was measured. The wallpaper's is the window worker's opaque-over-a-blurred-picture build.
   public static func speed(_ backdrop: MaxGlass.Backdrop) -> String {
     switch backdrop {
+    case .apple: "Apple's glass, as in the release"
     case .wallpaper: "Speedometer +1.9 (opaque test build)"
     case .live, .plain: "speed not measured yet"
     }
   }
 
+  /// What ⌃⌥⌘G steps through: Apple's glass, then ours (the plain frame is a fallback, by launch argument only).
+  public static let cycle: [MaxGlass.Backdrop] = [.apple, .wallpaper, .live]
+
   public func next() {
-    let all = MaxGlass.Backdrop.allCases
-    backdrop = all[(all.firstIndex(of: backdrop)! + 1) % all.count]
+    let cycle = Self.cycle
+    backdrop = cycle[((cycle.firstIndex(of: backdrop) ?? -1) + 1) % cycle.count]
     MaxGlass.log("backdrop switched to \(backdrop.rawValue)")
     NotificationCenter.default.post(name: Self.didChange, object: nil)
   }
