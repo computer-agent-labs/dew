@@ -15,8 +15,9 @@ import DewCore
 ///
 /// A tile dragged 10 pt is picked up (its place an empty tile, the others making room over 0.1 s).
 ///
-/// Not built yet: the corner badges, the pressed-in look of a workspace shown in another window, the badge glow,
-/// scrolling, tooltips (`TwinStub`).
+/// The corner badges (the hat and glasses), the unread glow and dot, a workspace open in another window sunk.
+///
+/// Not built yet: that sunk tile's pressed-in glass, scrolling, tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
@@ -140,6 +141,14 @@ final class TwinWorkspaceColumn: NSView {
     /// This tile is being dragged: its place an empty tile in the selection's colour at 40 %.
     var isPlaceholder = false { didSet { if isPlaceholder != oldValue { needsLayout = true } } }
     private var mouseDownPoint: CGPoint?
+    /// The top-right corner's badge (an incognito workspace's hat and glasses), its glow, the
+    /// unread dot, and the icon's box (scaled with the badge's hover).
+    private let iconBox = CALayer()
+    private let corner = CALayer()
+    private let cornerGlow = CALayer()
+    private let cornerHalo = CALayer()
+    private let dot = CALayer()
+    private var wasLit: Bool?
 
     init(app: AppState, workspace: Workspace) {
       self.app = app
@@ -149,7 +158,19 @@ final class TwinWorkspaceColumn: NSView {
       fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-      layer?.addSublayer(icon)
+      iconBox.actions = ["bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(iconBox)
+      iconBox.addSublayer(icon)
+      for l in [cornerHalo, cornerGlow, corner] {
+        l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+        iconBox.addSublayer(l)
+      }
+      dot.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
+      dot.cornerRadius = 4
+      dot.shadowOffset = CGSize(width: -1, height: -1)
+      dot.shadowRadius = 2
+      dot.shadowOpacity = 1
+      layer?.addSublayer(dot)
       addSubview(badge)
       setAccessibilityRole(.button)
       setAccessibilityLabel(workspace.displayTitle)
@@ -158,6 +179,10 @@ final class TwinWorkspaceColumn: NSView {
         _ = self.workspace.workspaceIcon
         _ = TwinWorkspaceIcon.loadedImage(self.workspace.workspaceIcon)
         _ = self.workspace.liveState.isTabDropTarget
+        _ = self.workspace.showBadge
+        _ = self.workspace.isPrivate
+        _ = self.workspace.onlyContainsFreshNewPage
+        _ = self.app.isShownInAnotherWindow(self.workspace)
         _ = self.app.palette.accentComplement
         _ = self.app.palette.frameHighlight
         _ = self.app.palette.neutralSelection == nil
@@ -181,8 +206,18 @@ final class TwinWorkspaceColumn: NSView {
       fill.path = TwinShapes.continuous(bounds, radius: 10)
       fill.fillColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
-      icon.opacity = isPlaceholder ? 0 : 1
+      // An unread workspace's tile glows in the accent (50 %, r4).
+      fill.shadowColor = app.palette.accent.cgColor(in: appearance)
+      fill.shadowOpacity = workspace.showBadge ? 0.5 : 0
+      fill.shadowRadius = 4
+      fill.shadowOffset = .zero
+      iconBox.opacity = isPlaceholder ? 0 : 1
       badge.alphaValue = isPlaceholder ? 0 : 1
+      // The unread dot, 2 pt out of the top-right corner (8 pt, the accent, a soft shadow).
+      dot.isHidden = !(workspace.showBadge && !selected) || isPlaceholder
+      dot.frame = CGRect(x: bounds.maxX - 8 + 2, y: -2, width: 8, height: 8)
+      dot.backgroundColor = app.palette.accent.cgColor(in: appearance)
+      dot.shadowColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
       // The icon (SidebarIconView: 18 pt medium, semibold accent "+" for a placeholder, in a 24 pt box, glyphs at their
       // own size, wider than 38 pt fitted, images r5), centred on the tile.
       let placeholder = false
@@ -195,8 +230,101 @@ final class TwinWorkspaceColumn: NSView {
         icon.contentsScale = window?.backingScaleFactor ?? 2
         icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2)
       }
+      layoutCorner(selected: selected, hovered: hovered, appearance: appearance)
       badge.isHidden = number == nil
       if let number { badge.show(number, inCornerOf: bounds) }
+    }
+
+    private enum CornerBadge { case incognito }
+
+    /// `WorkspaceTileView.cornerBadge`: the hat and glasses on an incognito workspace (none when its icon is them). (Quick
+    /// workspaces' bolt went with them: Quick is one inbox, its icon the bolt.)
+    private var cornerBadge: CornerBadge? {
+      if workspace.isPrivate { return workspace.icon == Workspace.incognitoIcon ? nil : .incognito }
+      return nil
+    }
+
+    /// The badge 2 pt in from the icon box's top-right corner (12 pt box; the bolt 8 pt, the hat 9), primary at 50 % (all
+    /// of it picked; the accent hovered), on a ring of the background; hovered it grows to 1.25 from its corner as the
+    /// icon shrinks to 0.8 from its bottom-left; the bolt glows in the accent picked (80 % r2, 30 % r5) or hovered (40 %
+    /// r2). Open in another window, the icon sinks (0.92, half a point down). All on slowSmooth.
+    private func layoutCorner(selected: Bool, hovered: Bool, appearance: NSAppearance) {
+      let scale = window?.backingScaleFactor ?? 2
+      iconBox.bounds = bounds
+      iconBox.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      let badge = cornerBadge
+      let elsewhere = !selected && app.isShownInAnotherWindow(workspace)
+      if elsewhere { TwinStub.notBuilt("workspace tile's pressed-in glass") }
+      for l in [corner, cornerGlow, cornerHalo] { l.isHidden = badge == nil }
+      let lit = hovered || selected
+      let motion = wasLit == nil || wasLit == lit ? nil : AnimationPolicy.app(.slowSmooth)
+      wasLit = lit
+      // The icon: shrunk toward its bottom-left while the badge grows, sunk while another window shows the workspace.
+      let iconScale: CGFloat = (badge != nil && hovered ? 0.8 : 1) * (elsewhere ? 0.92 : 1)
+      let pivot = CGPoint(x: badge != nil && hovered ? 0 : bounds.midX, y: badge != nil && hovered ? bounds.height : bounds.midY)
+      var t = CATransform3DMakeTranslation(pivot.x - bounds.midX, pivot.y - bounds.midY + (elsewhere ? 0.5 : 0), 0)
+      t = CATransform3DScale(t, iconScale, iconScale, 1)
+      t = CATransform3DTranslate(t, -(pivot.x - bounds.midX), -(pivot.y - bounds.midY), 0)
+      TwinLayerMotion.replace(icon, "transform", to: NSValue(caTransform3D: t), animation: motion)
+      guard let badge else { return }
+      let ink: NSColor = hovered && !selected ? app.palette.accent : NSColor.labelColor.opacity(selected ? 1 : 0.5)
+      let image: CGImage?
+      let size: CGSize
+      switch badge {
+      case .incognito:
+        let drawn = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { Self.tint($0, ink, pointSize: 9, appearance: appearance, scale: scale) }
+        image = drawn?.0
+        size = drawn?.1 ?? .zero
+      }
+      let box = CGRect(x: bounds.maxX - 2 - 12, y: 2, width: 12, height: 12)
+      for l in [corner, cornerGlow, cornerHalo] {
+        l.contents = image
+        l.contentsScale = scale
+        l.bounds = CGRect(origin: .zero, size: size)
+        l.position = CGPoint(x: box.midX, y: box.midY)
+      }
+      corner.shadowColor = app.palette.background.cgColor(in: appearance)
+      corner.shadowOpacity = 1
+      corner.shadowRadius = 1
+      corner.shadowOffset = .zero
+      let glows = false   // only the bolt glowed
+      for (l, radius, amount) in [(cornerGlow, CGFloat(2), glows ? (selected ? 0.8 : hovered ? 0.4 : 0) : 0),
+                                  (cornerHalo, CGFloat(5), glows && lit ? 0.3 : 0)] {
+        l.shadowColor = app.palette.accent.cgColor(in: appearance)
+        l.shadowRadius = radius
+        l.shadowOffset = .zero
+        TwinLayerMotion.set(l, "shadowOpacity", to: CGFloat(amount), animation: motion)
+      }
+      let s: CGFloat = hovered ? 1.25 : 1
+      let alpha: CGFloat = lit ? 1 : 0.5
+      for l in [corner, cornerGlow, cornerHalo] {
+        // About the badge box's top-right corner.
+        let dx = box.maxX - box.midX, dy = box.minY - box.midY
+        var m = CATransform3DMakeTranslation(dx, dy, 0)
+        m = CATransform3DScale(m, s, s, 1)
+        m = CATransform3DTranslate(m, -dx, -dy, 0)
+        TwinLayerMotion.replace(l, "transform", to: NSValue(caTransform3D: m), animation: motion)
+        TwinLayerMotion.set(l, "opacity", to: alpha, animation: motion)
+      }
+    }
+
+    /// A template image drawn in `ink` at its point size.
+    private static func tint(_ image: NSImage, _ ink: NSColor, pointSize: CGFloat, appearance: NSAppearance, scale: CGFloat) -> (CGImage, CGSize)? {
+      let aspect = image.size.width / max(1, image.size.height)
+      let size = CGSize(width: pointSize * aspect, height: pointSize)
+      guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                       bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+      rep.size = size
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+      appearance.performAsCurrentDrawingAppearance {
+        image.draw(in: NSRect(origin: .zero, size: size))
+        ink.set()
+        NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+      }
+      NSGraphicsContext.restoreGraphicsState()
+      return rep.cgImage.map { ($0, size) }
     }
 
     override func updateTrackingAreas() {
