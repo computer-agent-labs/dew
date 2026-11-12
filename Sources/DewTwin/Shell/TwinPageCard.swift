@@ -28,6 +28,8 @@ final class TwinPageCard: NSView {
   private var trouble: TwinPageTroubleOverlay?
   /// A freed page's last picture while it comes back, under the slow page and the trouble cover.
   private var comeback: TwinPageComebackOverlay?
+  /// The agent's pointer and target box over the page view, over everything else on the page.
+  private var agentCursor: TwinAgentCursorOverlay?
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
@@ -190,6 +192,17 @@ final class TwinPageCard: NSView {
     slowPage?.topInset = max(0, bandHeight - frame.minY)
   }
 
+  /// PaneContent's agent pointer (`AgentCursorOverlay`), over the page view's frame, under the band.
+  private func showAgentCursor(_ tab: BrowserTab, frame: CGRect) {
+    if agentCursor?.tab !== tab {
+      agentCursor?.removeFromSuperview()
+      let view = TwinAgentCursorOverlay(app: app, tab: tab)
+      addSubview(view, positioned: .below, relativeTo: band)
+      agentCursor = view
+    }
+    agentCursor?.frame = frame
+  }
+
   /// PaneContent's comeback picture, over the page view.
   private func showComeback(_ tab: BrowserTab, frame: CGRect) {
     if comeback?.tab !== tab {
@@ -246,6 +259,8 @@ final class TwinPageCard: NSView {
       trouble = nil
       comeback?.removeFromSuperview()
       comeback = nil
+      agentCursor?.removeFromSuperview()
+      agentCursor = nil
       return
     }
     showNewPage(false)
@@ -268,6 +283,7 @@ final class TwinPageCard: NSView {
     showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
     showTrouble(tab, frame: contentInClip)
+    showAgentCursor(tab, frame: contentInClip)
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
       container.show(nil, frame: contentInClip)
       return

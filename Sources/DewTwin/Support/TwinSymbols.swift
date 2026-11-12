@@ -61,10 +61,17 @@ enum E2EViewFramesTwin {
   /// Tags `view` under `id` while it's in a window (under `--e2e` only).
   static func tag(_ view: NSView, _ id: String) {
     guard E2EViewFrames.enabled else { return }
+    // Tagging again under the same id keeps one probe.
+    if view.subviews.contains(where: { ($0 as? Probe)?.id == id }) { return }
     let probe = Probe(id: id)
     probe.frame = view.bounds
     probe.autoresizingMask = [.width, .height]
     view.addSubview(probe)
+  }
+
+  /// Takes every tag off `view` (what it marked isn't shown any more).
+  static func untag(_ view: NSView) {
+    for probe in view.subviews where probe is Probe { probe.removeFromSuperview() }
   }
 
   private final class Probe: NSView {
