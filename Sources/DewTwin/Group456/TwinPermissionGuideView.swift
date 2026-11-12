@@ -1,0 +1,1301 @@
+import AppKit
+import DewCore
+import QuartzCore
+
+/// The guide's panel content (Permissions/PermissionGuide+SwiftUI.swift's `content(of:)`, in AppKit): the strip, put in
+/// the panel the first time it shows (so its dock spring plays then, not while it waits hidden for System Settings to
+/// come up), and the same view after. The guide sizes and places the panel from the strip's own size (`fittingSize`,
+/// `intrinsicContentSize`, read right after it changes the strip's width); AppKit never resizes the panel to it.
+@MainActor
+enum TwinPermissionGuideContent {
+  static func content(of panel: NSPanel, guide: PermissionGuide) -> NSView {
+    if let view = panel.contentView as? TwinPermissionGuideView { return view }
+    let view = TwinPermissionGuideView(guide: guide)
+    view.frame = NSRect(origin: .zero, size: view.fittingSize)
+    panel.contentView = view
+    return view
+  }
+
+  /// The app whose tooltip look the strip's controls take (the guide has a palette but no app): the delegate's.
+  static var app: AppState? { (NSApp.delegate as? AppDelegate)?.appState }
+
+  /// SwiftUI's `accessibilityReduceMotion`.
+  static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+  /// `withAnimation(animation)` / `.animation(animation)` on a layer, as today's strip does it: never held back by Dew's
+  /// "Allow Animations" (the strip's motion is plain SwiftUI animation), only by Reduce Motion where today's is. From
+  /// what shows now (or `from`) to `to`; the model value is set at once.
+  static func animate(_ layer: CALayer, _ keyPath: String, from: Any? = nil, to: Any, animation: Animation?) {
+    let shown = from ?? layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.setValue(to, forKeyPath: keyPath)
+    CATransaction.commit()
+    guard let animation, let basic = animation.caAnimation(keyPath: keyPath) as? CABasicAnimation else {
+      layer.removeAnimation(forKey: "twin.guide.\(keyPath)")
+      return
+    }
+    basic.fromValue = shown
+    basic.toValue = to
+    layer.add(basic, forKey: "twin.guide.\(keyPath)")
+  }
+
+  /// `Text(.init(text))`'s Markdown as the strip uses it: **bold**.
+  static func markdown(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
+                       alignment: NSTextAlignment = .natural) -> NSAttributedString {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = alignment
+    let out = NSMutableAttributedString()
+    for (k, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
+      out.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: size, weight: k % 2 == 1 ? .bold : weight),
+                                                                 .foregroundColor: color, .paragraphStyle: paragraph]))
+    }
+    return out
+  }
+
+  /// A wrapping label's height at `width` (laid out 2 pt wider each side, as AppKit insets its text).
+  static func height(_ label: NSTextField, width: CGFloat) -> CGFloat {
+    ceil(label.sizeThatFits(NSSize(width: max(0, width) + 4, height: .greatestFiniteMagnitude)).height)
+  }
+
+  /// A wrapping label's width on one line.
+  static func naturalWidth(_ label: NSTextField) -> CGFloat {
+    ceil(label.attributedStringValue.size().width)
+  }
+
+  static func wrapping(_ attributed: NSAttributedString) -> NSTextField {
+    let label = NSTextField(wrappingLabelWithString: "")
+    label.attributedStringValue = attributed
+    label.isSelectable = false
+    label.drawsBackground = false
+    return label
+  }
+}
+
+/// A piece of the strip's column: its height at a width, and how much of the width it takes.
+@MainActor
+protocol TwinGuidePiece: NSView {
+  func height(width: CGFloat) -> CGFloat
+  func width(in available: CGFloat) -> CGFloat
+}
+
+extension TwinGuidePiece {
+  func width(in available: CGFloat) -> CGFloat { available }
+}
+
+/// The strip docked along the bottom of System Settings' window (Permissions/PermissionGuideView.swift's
+/// `PermissionGuideView`, in AppKit): a ‹ back to Dew (only while guiding in
+/// System Settings), one line ("↑ Drag **Dew** to the list above to allow **Camera**") and under it a row like the
+/// list's own, Dew's icon and name, which is what the user drags. A pane whose list only shows apps that asked (Camera,
+/// Microphone, Files & Folders) has the line alone, pointing at the switch next to Dew. Follows the Mac's appearance, as
+/// System Settings does; Dew's accent only on the arrow, the check and its burst, and the main button.
+///
+/// The strip: 14 pt in at the sides and 12 above and below, `PermissionGuide.stripWidth` wide, the ‹ 10 pt before the
+/// column (its pieces 10 pt apart), on the window background (r16, a primary 12 % edge inside it). Motion (none of it
+/// with Reduce Motion but the fades): the strip springs up 22 pt into place as it fades in (response 0.42, damping 0.72;
+/// Reduce Motion, a 0.2 s fade), the arrow nudges up now and then, the row lifts to invite the drag (and under the
+/// pointer), and the grant turns the row's icon into a check. Tooltips show over System Settings while Dew isn't active
+/// (`DewToolTipLayer.standalone`).
+///
+/// Its own palette is the guide's (`PermissionGuide.palette`); the tooltips take the app delegate's app (the guide has
+/// none), whose palette that is.
+@MainActor
+final class TwinPermissionGuideView: NSView {
+  let guide: PermissionGuide
+  /// What moves as it docks (the panel's content view stays the panel's size).
+  private let strip = TwinGuideFlipped()
+  private let fill = CAShapeLayer()
+  private let edge = CAShapeLayer()
+  private let back = TwinGuideBackButton()
+  private var backTip: TwinToolTip?
+  private var items: [TwinGuidePiece] = []
+  /// Views kept across rebuilds by their place in the view (SwiftUI's structural identity): the arrow keeps nudging,
+  /// the row keeps its invitation, a check that's up doesn't pop again.
+  private var kept: [String: NSView] = [:]
+  private var building: [String: NSView] = [:]
+  private var builtKey = ""
+  private var docked = false
+  private var waitedLong = false
+  private var waitedFor: SystemPermission?
+  private var waitTimer: DispatchWorkItem?
+  private var observation: TwinObservation?
+
+  static var appName: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+      ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Dew"
+  }
+
+  private var appName: String { Self.appName }
+  private var palette: Palette? { guide.palette?() }
+  private var accent: NSColor { palette?.accent ?? .accentMain }
+
+  init(guide: PermissionGuide) {
+    self.guide = guide
+    super.init(frame: .zero)
+    wantsLayer = true
+    strip.wantsLayer = true
+    strip.layer?.masksToBounds = true
+    strip.layer?.cornerRadius = 16
+    strip.layer?.cornerCurve = .continuous
+    strip.layer?.opacity = 0
+    for l in [fill, edge] {
+      l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
+    }
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    edge.zPosition = 20
+    strip.layer?.addSublayer(fill)
+    strip.layer?.addSublayer(edge)
+    addSubview(strip)
+    back.action = { [weak guide] in guide?.backToDew() }
+    back.setAccessibilityLabel("Back to \(Self.appName)")
+    back.setAccessibilityIdentifier("permissionGuide.back")
+    E2EViewFramesTwin.tag(back, "permissionGuide.backFrame")
+    strip.addSubview(back)
+    let name = Self.appName
+    backTip = TwinToolTip(on: back, app: TwinPermissionGuideContent.app, layer: .standalone) { [DewToolTip("Back to \(name)")] }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier("permissionGuide")
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.guide.request?.permission
+      _ = self.guide.request?.step?.index
+      _ = self.guide.phase
+      _ = self.guide.settingsGone
+      _ = self.guide.waitingInDew
+      _ = self.guide.asksForLater
+      _ = self.guide.stripWidth
+      _ = self.guide.palette?()?.accent
+      _ = self.guide.palette?()?.background
+    }, changed: { [weak self] _ in self?.stateChanged() })
+    sync()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil, !docked, let layer = strip.layer else { return }
+    // `.onAppear`: springs up into place as it docks.
+    docked = true
+    let reduce = TwinPermissionGuideContent.reduceMotion
+    let animation: Animation = reduce ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72)
+    TwinPermissionGuideContent.animate(layer, "opacity", from: 0, to: 1, animation: animation)
+    if !reduce {
+      TwinPermissionGuideContent.animate(layer, "transform.translation.y", from: 22, to: 0, animation: animation)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    builtKey = ""
+    stateChanged()
+  }
+
+  private func stateChanged() {
+    sync()
+    invalidateIntrinsicContentSize()
+    needsLayout = true
+  }
+
+  // MARK: Building
+
+  /// The ‹ only while guiding in System Settings: a strip with its own "Not now" or "Later" (Settings closed, the user
+  /// back in Dew, a reopen to go) would have two buttons doing the same.
+  private var showsBack: Bool {
+    switch guide.phase {
+    case .granted: return true
+    case .needsRelaunch: return false
+    case .waiting: return !(guide.settingsGone || guide.waitingInDew)
+    }
+  }
+
+  /// `.task(id: request.permission)`: a grant macOS may hold back until Dew restarts (Full Disk Access, now and then):
+  /// after 15 s, offer it.
+  private func restartWait(for permission: SystemPermission?) {
+    guard permission != waitedFor else { return }
+    waitedFor = permission
+    waitedLong = false
+    waitTimer?.cancel()
+    guard permission != nil else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.waitedLong = true
+      self.stateChanged()
+    }
+    waitTimer = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+  }
+
+  /// The view kept under `id` from the last build, else `make()`'s.
+  private func reuse<V: NSView>(_ id: String, _ make: () -> V) -> V {
+    if let old = kept[id] as? V {
+      building[id] = old
+      return old
+    }
+    let view = make()
+    building[id] = view
+    return view
+  }
+
+  /// Builds the column again when what it shows changed (at once, also from `fittingSize`: the guide measures the strip
+  /// right after a change, before the turn's updates run).
+  private func sync() {
+    restartWait(for: guide.request?.permission)
+    guard let request = guide.request else {
+      if builtKey != "none" {
+        builtKey = "none"
+        for item in items { item.removeFromSuperview() }
+        items = []
+        kept = [:]
+      }
+      strip.isHidden = true
+      return
+    }
+    strip.isHidden = false
+    back.isHidden = !showsBack
+    let key = [String(describing: request.permission), String(describing: guide.phase), "\(guide.settingsGone)", "\(guide.waitingInDew)",
+               "\(guide.asksForLater)", "\(request.step?.index ?? 0)/\(request.step?.count ?? 0)", "\(waitedLong)",
+               accent.rgba(for: effectiveAppearance).hex, (palette?.background ?? .staticBackground).rgba(for: effectiveAppearance).hex]
+      .joined(separator: "|")
+    guard key != builtKey else { return }
+    builtKey = key
+    building = [:]
+    let built = column(request)
+    kept = building
+    building = [:]
+    for item in items where !built.contains(where: { $0 === item }) { item.removeFromSuperview() }
+    for item in built where item.superview !== strip { strip.addSubview(item) }
+    items = built
+  }
+
+  private func column(_ request: PermissionGuide.Request) -> [TwinGuidePiece] {
+    let permission = request.permission
+    let name = permission.twinPaneShortName
+    let appName = self.appName
+    let guide = self.guide
+    switch guide.phase {
+    case .granted:
+      // macOS's own "Quit & Reopen" is up though Dew has it already: Later keeps the user where they were.
+      var pieces: [TwinGuidePiece] = [line("granted", icon: .check, text: guide.asksForLater ? "**\(name)** is on. Click **Later**." : "**\(name)** is on.",
+                                           step: request.step)]
+      if permission.acceptsDrop {
+        pieces.append(reuse("granted.row") { TwinDewRow(appName: appName, accent: accent, state: .done) })
+      }
+      return pieces
+    case .needsRelaunch:
+      var pieces: [TwinGuidePiece] = [line("relaunch", icon: .check, text: "**\(name)** is on. Reopen **\(appName)** to use it.", step: request.step)]
+      // `relaunchActions`.
+      var rows: [TwinGuidePiece] = [actions(primary: ("Quit & Reopen", { [weak guide] in guide?.relaunch() }),
+                                            secondary: ("Later", { [weak guide] in guide?.cancel() }))]
+      if permission == .screenRecording {
+        rows.append(TwinGuideNote(TwinPermissionGuideContent.markdown("If macOS asks again, click **Allow**.", size: 11.5,
+                                                                      color: .secondaryLabelColor)))
+      }
+      pieces.append(TwinGuideStack(rows, spacing: 8))
+      return pieces
+    case .waiting:
+      // System Settings closed, or back in Dew without the switch. Screen Recording and Full Disk Access turned on with
+      // macOS's own "Later" are seen only by a reopened Dew: "isn't on yet", and the reopen from here too.
+      if guide.settingsGone || guide.waitingInDew {
+        var pieces: [TwinGuidePiece] = [
+          line("gone", icon: nil, text: permission.macOSMayRelaunch ? "**\(name)** isn't on yet." : "**\(name)** is still off for **\(appName)**.",
+               step: guide.settingsGone ? nil : request.step),
+          actions(primary: ("Open System Settings", { [weak guide] in guide?.reopenSettings() }),
+                  secondary: ("Not now", { [weak guide] in guide?.cancel() })),
+        ]
+        if permission.macOSMayRelaunch {
+          let link = TwinGuideLink(title: "Already on? Reopen \(appName)", accent: accent) { [weak guide] in guide?.relaunch() }
+          E2EViewFramesTwin.tag(link, "permissionGuide.relaunchFallbackFrame")
+          pieces.append(link)
+        }
+        return pieces
+      } else if permission.acceptsDrop {
+        var notes: [TwinGuidePiece] = [TwinGuideNote(NSAttributedString(
+          string: permission.grantNeedsRelaunch ? "Already listed? Turn it on, then reopen \(appName)." : "Already listed? Just turn it on.",
+          attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor]))]
+        // A grant macOS hands over only after a restart may not show here at all: after a while, offer the reopen anyway.
+        if waitedLong && permission.macOSMayRelaunch {
+          let link = TwinGuideLink(title: "Already on? Reopen \(appName)", accent: accent) { [weak guide] in guide?.relaunch() }
+          link.setAccessibilityIdentifier("permissionGuide.relaunchFallback")
+          notes.append(link)
+        }
+        return [
+          line("drop", icon: .arrow, text: "Drag **\(appName)** to the list above to allow **\(name)**", step: request.step),
+          reuse("drop.row") { TwinDewRow(appName: appName, accent: accent, state: .draggable) },
+          TwinGuideStack(notes, spacing: 4),
+        ]
+      } else if case .filesAndFolders(let app) = permission {
+        let done = TwinGuideActionButton(title: "Done", role: .mainAction, palette: palette) { [weak guide] in guide?.returnToDew() }
+        done.setAccessibilityIdentifier("permissionGuide.primary")
+        return [TwinGuideRow(line("files", icon: .arrow, text: "Turn on **\(app)** under **\(appName)** above", step: request.step), trailing: done)]
+      } else {
+        return [line("plain", icon: .arrow, text: "Turn on **\(appName)** in the list above to allow **\(name)**", step: request.step)]
+      }
+    }
+  }
+
+  private enum LineIcon { case arrow, check }
+
+  /// "↑ Drag **Dew** to the list above to allow **Camera**", its step ("1 of 2") at the end.
+  private func line(_ place: String, icon: LineIcon?, text: String, step: (index: Int, count: Int)?) -> TwinGuideLine {
+    let accent = self.accent
+    let reduce = TwinPermissionGuideContent.reduceMotion
+    let iconView: NSView?
+    switch icon {
+    case .arrow: iconView = reuse("\(place).arrow") { TwinNudgingArrow(accent: accent, reduceMotion: reduce) }
+    case .check: iconView = reuse("\(place).check") { TwinSuccessBadge(accent: accent, reduceMotion: reduce, size: 22) }
+    case nil: iconView = nil
+    }
+    let dots = step.map { TwinStepDots(index: $0.index, count: $0.count, accent: accent) }
+    return TwinGuideLine(icon: iconView, text: TwinPermissionGuideContent.markdown(text, size: 13.5, color: .labelColor), dots: dots)
+  }
+
+  /// Dew's action buttons side by side across the column, to the line's right edge (a narrower pair left a blank band
+  /// after "Not now").
+  private func actions(primary: (String, () -> Void), secondary: (String, () -> Void)?) -> TwinGuideActions {
+    let main = TwinGuideActionButton(title: primary.0, role: .mainAction, palette: palette, action: primary.1)
+    main.setAccessibilityIdentifier("permissionGuide.primary")
+    let quiet = secondary.map { TwinGuideActionButton(title: $0.0, role: nil, palette: palette, action: $0.1) }
+    return TwinGuideActions(main: main, quiet: quiet)
+  }
+
+  // MARK: Layout
+
+  private var contentWidth: CGFloat {
+    max(0, guide.stripWidth - 28 - (showsBack ? 28 + 10 : 0))
+  }
+
+  private var contentHeight: CGFloat {
+    var height: CGFloat = 0
+    for (k, item) in items.enumerated() {
+      if k > 0 { height += 10 }
+      height += item.height(width: contentWidth)
+    }
+    return height
+  }
+
+  override var fittingSize: NSSize {
+    sync()
+    guard guide.request != nil else { return .zero }
+    let inner = max(showsBack ? 28 : 0, contentHeight)
+    return NSSize(width: guide.stripWidth, height: ceil(inner + 24))
+  }
+
+  override var intrinsicContentSize: NSSize { fittingSize }
+
+  override func layout() {
+    super.layout()
+    sync()
+    let size = fittingSize
+    let appearance = effectiveAppearance
+    let shape = CGRect(origin: .zero, size: size)
+    strip.frame = shape
+    fill.frame = shape
+    fill.path = TwinShapes.continuous(shape, radius: 16)
+    fill.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    edge.frame = shape
+    // `strokeBorder`: inside the shape.
+    edge.path = TwinShapes.continuous(shape.insetBy(dx: 0.5, dy: 0.5), radius: 15.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    // `HStack(alignment: .center, spacing: 10)`, 14 pt in, 12 above and below.
+    let inner = max(showsBack ? 28 : 0, contentHeight)
+    var x: CGFloat = 14
+    if showsBack {
+      back.frame = CGRect(x: x, y: 12 + (inner - 28) / 2, width: 28, height: 28)
+      x += 28 + 10
+    }
+    let width = contentWidth
+    var y = 12 + (inner - contentHeight) / 2
+    for (k, item) in items.enumerated() {
+      if k > 0 { y += 10 }
+      let h = item.height(width: width)
+      item.frame = CGRect(x: x, y: y, width: item.width(in: width), height: h)
+      y += h
+    }
+  }
+}
+
+private extension SystemPermission {
+  /// The pane's name in the strip's line ("to allow **Screen Recording**").
+  var twinPaneShortName: String {
+    switch self {
+    case .screenRecording: return "Screen Recording"
+    default: return paneName
+    }
+  }
+}
+
+/// A flipped plain view.
+final class TwinGuideFlipped: NSView {
+  override var isFlipped: Bool { true }
+}
+
+// MARK: - The column's pieces
+
+/// `line(icon:text:step:)`: `HStack(alignment: .center, spacing: 9)` of the icon (22 pt), the text (13.5 pt, primary,
+/// wrapping), a spacer and the step's dots.
+@MainActor
+final class TwinGuideLine: NSView, TwinGuidePiece {
+  private let icon: NSView?
+  private let label: NSTextField
+  private let dots: TwinStepDots?
+
+  init(icon: NSView?, text: NSAttributedString, dots: TwinStepDots?) {
+    self.icon = icon
+    label = TwinPermissionGuideContent.wrapping(text)
+    self.dots = dots
+    super.init(frame: .zero)
+    if let icon { addSubview(icon) }
+    label.setAccessibilityIdentifier("permissionGuide.line")
+    addSubview(label)
+    if let dots { addSubview(dots) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func textWidth(_ width: CGFloat) -> CGFloat {
+    // The spacer takes the spacing on both its sides (9 after the text, 9 before the dots).
+    let ideal = TwinPermissionGuideContent.naturalWidth(label)
+    let room = width - (icon != nil ? 22 + 9 : 0) - 9 - (dots.map { $0.fittingSize.width + 9 } ?? 0)
+    return max(0, min(ideal, room))
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    let th = TwinPermissionGuideContent.height(label, width: textWidth(width))
+    return max(icon != nil ? 22 : 0, th, dots?.fittingSize.height ?? 0)
+  }
+
+  override func layout() {
+    super.layout()
+    let h = bounds.height
+    var x: CGFloat = 0
+    if let icon {
+      icon.frame = CGRect(x: 0, y: (h - 22) / 2, width: 22, height: 22)
+      x = 22 + 9
+    }
+    let tw = textWidth(bounds.width)
+    let th = TwinPermissionGuideContent.height(label, width: tw)
+    label.frame = CGRect(x: x - 2, y: (h - th) / 2, width: tw + 4, height: th)
+    if let dots {
+      let ds = dots.fittingSize
+      dots.frame = CGRect(x: bounds.width - ds.width, y: (h - ds.height) / 2, width: ds.width, height: ds.height)
+    }
+  }
+}
+
+/// A line with a button after it (`HStack(spacing: 10)`, the button at its own size: Files & Folders' Done).
+@MainActor
+final class TwinGuideRow: NSView, TwinGuidePiece {
+  private let line: TwinGuideLine
+  private let trailing: TwinGuideActionButton
+
+  init(_ line: TwinGuideLine, trailing: TwinGuideActionButton) {
+    self.line = line
+    self.trailing = trailing
+    super.init(frame: .zero)
+    addSubview(line)
+    addSubview(trailing)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    let bs = trailing.naturalSize
+    return max(line.height(width: width - 10 - bs.width), bs.height)
+  }
+
+  override func layout() {
+    super.layout()
+    let bs = trailing.naturalSize
+    let lw = bounds.width - 10 - bs.width
+    let lh = line.height(width: lw)
+    line.frame = CGRect(x: 0, y: (bounds.height - lh) / 2, width: lw, height: lh)
+    trailing.frame = CGRect(x: bounds.width - bs.width, y: (bounds.height - bs.height) / 2, width: bs.width, height: bs.height)
+  }
+}
+
+/// A `VStack(alignment: .leading, spacing:)` of pieces.
+@MainActor
+final class TwinGuideStack: NSView, TwinGuidePiece {
+  private let pieces: [TwinGuidePiece]
+  private let spacing: CGFloat
+
+  init(_ pieces: [TwinGuidePiece], spacing: CGFloat) {
+    self.pieces = pieces
+    self.spacing = spacing
+    super.init(frame: .zero)
+    for piece in pieces { addSubview(piece) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    pieces.enumerated().reduce(CGFloat(0)) { $0 + ($1.offset > 0 ? spacing : 0) + $1.element.height(width: width) }
+  }
+
+  override func layout() {
+    super.layout()
+    var y: CGFloat = 0
+    for (k, piece) in pieces.enumerated() {
+      if k > 0 { y += spacing }
+      let h = piece.height(width: bounds.width)
+      piece.frame = CGRect(x: 0, y: y, width: piece.width(in: bounds.width), height: h)
+      y += h
+    }
+  }
+}
+
+/// Grey small print (11.5 pt, secondary, wrapping).
+@MainActor
+final class TwinGuideNote: NSView, TwinGuidePiece {
+  private let label: NSTextField
+
+  init(_ text: NSAttributedString) {
+    label = TwinPermissionGuideContent.wrapping(text)
+    super.init(frame: .zero)
+    addSubview(label)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { TwinPermissionGuideContent.height(label, width: width) }
+
+  override func layout() {
+    super.layout()
+    label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: bounds.height)
+  }
+}
+
+/// "Already on? Reopen Dew" (`Button(...).buttonStyle(.plain)`, 11.5 pt semibold in the accent), at its own size.
+@MainActor
+final class TwinGuideLink: NSView, TwinGuidePiece {
+  private let label: NSTextField
+  private let action: () -> Void
+
+  init(title: String, accent: NSColor, action: @escaping () -> Void) {
+    label = NSTextField(labelWithString: title)
+    self.action = action
+    super.init(frame: .zero)
+    label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+    label.textColor = accent
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) }
+  func width(in available: CGFloat) -> CGFloat { min(available, ceil(label.intrinsicContentSize.width) - 4) }
+
+  override func layout() {
+    super.layout()
+    label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: bounds.height)
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) { label.alphaValue = 0.5 }
+  override func mouseUp(with event: NSEvent) {
+    label.alphaValue = 1
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// Two buttons side by side, as wide as each other (`HStack(spacing: 8)`, each label `.frame(maxWidth: .infinity)`).
+@MainActor
+final class TwinGuideActions: NSView, TwinGuidePiece {
+  private let main: TwinGuideActionButton
+  private let quiet: TwinGuideActionButton?
+
+  init(main: TwinGuideActionButton, quiet: TwinGuideActionButton?) {
+    self.main = main
+    self.quiet = quiet
+    super.init(frame: .zero)
+    addSubview(main)
+    if let quiet { addSubview(quiet) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { max(main.naturalSize.height, quiet?.naturalSize.height ?? 0) }
+
+  override func layout() {
+    super.layout()
+    let h = bounds.height
+    guard let quiet else {
+      main.frame = bounds
+      return
+    }
+    let w = (bounds.width - 8) / 2
+    main.frame = CGRect(x: 0, y: 0, width: w, height: h)
+    quiet.frame = CGRect(x: w + 8, y: 0, width: w, height: h)
+  }
+}
+
+/// Dew's action buttons (DesignSystem/ButtonStyles.swift's `ActionButtonStyle(role)` on `StandardButtonStyle`: the role's
+/// colours (`TwinActionColors`), a step lighter hovered, r8, 13 pt semibold, 15 × 12 pt in, held at 98 %, both on Dew's
+/// springs), or, with no role, the quiet one beside the main one (PermissionGuideView.swift's `QuietButtonStyle`: the
+/// same size and type in secondary, on primary at 7 %, 10 % hovered, 14 % held, tinted from the Mac's appearance like
+/// the strip, not from Dew's theme; its hover and press change at once). One line, its label centred in the width it's
+/// given; `naturalSize` is its label's (a `.fixedSize()` button). An icon (`symbol`, 12 pt, in a 20 × 15 box) goes before
+/// the title (`ModalActionButtonView`'s).
+@MainActor
+final class TwinGuideActionButton: NSView {
+  private let label = NSTextField(labelWithString: "")
+  private let glyph = CALayer()
+  private let role: ActionButtonRole?
+  private let symbol: String?
+  private let palette: Palette?
+  private let action: () -> Void
+  private var hovering = false
+  private var pressed = false
+  private var tracking: NSTrackingArea?
+  private var quiet: Bool { role == nil }
+
+  init(title: String, role: ActionButtonRole?, symbol: String? = nil, palette: Palette?, action: @escaping () -> Void) {
+    self.role = role
+    self.symbol = symbol
+    self.palette = palette
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 8
+    layer?.cornerCurve = .continuous
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glyph)
+    label.stringValue = title
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    label.lineBreakMode = .byTruncatingTail
+    label.maximumNumberOfLines = 1
+    label.alignment = .center
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var glyphWidth: CGFloat { symbol == nil ? 0 : 20 }
+
+  /// The label's size (and its icon's), 15 pt in at the sides and 12 above and below.
+  var naturalSize: CGSize {
+    let s = label.intrinsicContentSize
+    return CGSize(width: glyphWidth + ceil(s.width - 4) + 30, height: ceil(s.height) + 24)
+  }
+
+  private var colors: (fill: NSColor, ink: NSColor) {
+    guard let role else {
+      return (NSColor.labelColor.opacity(pressed ? 0.14 : hovering ? 0.1 : 0.07), .secondaryLabelColor)
+    }
+    let c = TwinActionColors.colors(for: role, background: palette?.background ?? .staticBackground, accent: palette?.accent ?? .accentMain)
+    // `StandardButtonStyle.currentColor(pressed:hovered:)`.
+    return (pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill, hovering ? c.hoveredInk : c.ink)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let c = colors
+    TwinLayerMotion.replace(layer!, "backgroundColor", to: c.fill.cgColor(in: appearance),
+                            animation: quiet ? nil : AnimationPolicy.app(.interactiveSpring()))
+    label.textColor = c.ink
+    let s = label.intrinsicContentSize
+    let textWidth = min(ceil(s.width - 4), max(0, bounds.width - 30 - glyphWidth))
+    let x = (bounds.width - glyphWidth - textWidth) / 2
+    if let symbol, let g = TwinIconGlyph.draw(.symbol(symbol), .init(color: c.ink, fontSize: 12, size: 15, height: 15), cache: nil, offline: true,
+                                               appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+      glyph.contents = g.image
+      glyph.contentsScale = window?.backingScaleFactor ?? 2
+      glyph.frame = g.frame.offsetBy(dx: x + 2.5, dy: (bounds.height - 15) / 2)
+    }
+    label.frame = CGRect(x: x + glyphWidth - 2, y: (bounds.height - s.height) / 2, width: textWidth + 4, height: s.height)
+  }
+
+  private func setPressed(_ on: Bool) {
+    guard on != pressed, let layer else { return }
+    pressed = on
+    let scale: CGFloat = on ? 0.98 : 1
+    let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
+    var t = CATransform3DMakeTranslation(c.x, c.y, 0)
+    t = CATransform3DScale(t, scale, scale, 1)
+    t = CATransform3DTranslate(t, -c.x, -c.y, 0)
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: t),
+                            animation: quiet ? nil : AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
+    needsLayout = true
+  }
+
+  /// Presses it from the keyboard (⏎ / ⎋).
+  func perform() { action() }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseDown(with event: NSEvent) { setPressed(true) }
+  override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+  override func mouseUp(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    setPressed(false)
+    if inside { action() }
+  }
+}
+
+/// Codex's ‹, back to Dew (`backButton`): `chevron.left`, 12 pt semibold, secondary, in a 28 pt circle of primary at 7 %.
+@MainActor
+final class TwinGuideBackButton: NSView {
+  var action: (() -> Void)?
+  private let circle = CAShapeLayer()
+  private let glyph = CALayer()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    circle.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(circle)
+    layer?.addSublayer(glyph)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    circle.frame = bounds
+    circle.path = CGPath(ellipseIn: bounds, transform: nil)
+    circle.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    if let image = TwinSymbols.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      glyph.contents = image.image
+      glyph.contentsScale = image.scale
+      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                           width: image.size.width, height: image.size.height)
+    }
+  }
+
+  /// The circle takes the click (`.contentShape(Circle())`).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let superview else { return nil }
+    let local = convert(point, from: superview)
+    let r = bounds.width / 2
+    return hypot(local.x - bounds.midX, local.y - bounds.midY) <= r ? self : nil
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) { layer?.opacity = 0.6 }
+  override func mouseUp(with event: NSEvent) {
+    layer?.opacity = 1
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+  }
+}
+
+// MARK: - The arrow, the check, the dots
+
+/// The arrow up at the list (down: at what's below it), nudging now and then (PermissionGuideView.swift's
+/// `NudgingArrow`, in AppKit; also on Safari's folder panel): `arrow.up` 13 pt heavy, white, on a 22 pt circle in the
+/// accent; every 1.4 s it rises 3 pt (ease out, 0.22 s) and springs back (response 0.32, damping 0.5). Not with Reduce
+/// Motion. Hidden from VoiceOver (the line beside it says what to do).
+@MainActor
+final class TwinNudgingArrow: NSView {
+  private let accent: NSColor
+  private let reduceMotion: Bool
+  private let pointsDown: Bool
+  private let body = CALayer()
+  private let circle = CAShapeLayer()
+  private let glyph = CALayer()
+
+  init(accent: NSColor, reduceMotion: Bool, pointsDown: Bool = false) {
+    self.accent = accent
+    self.reduceMotion = reduceMotion
+    self.pointsDown = pointsDown
+    super.init(frame: .zero)
+    wantsLayer = true
+    body.actions = ["bounds": NSNull(), "position": NSNull()]
+    circle.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    body.addSublayer(circle)
+    body.addSublayer(glyph)
+    layer?.addSublayer(body)
+    setAccessibilityElement(false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { body.removeAnimation(forKey: "twin.nudge") } else { startNudging() }
+  }
+
+  /// `.task`'s loop as one Core Animation loop, 1.62 s a turn (1.4 s waiting, the rise, then the spring back running
+  /// into the next wait), first after 1.4 s.
+  private func startNudging() {
+    guard !reduceMotion, body.animation(forKey: "twin.nudge") == nil else { return }
+    let reach: CGFloat = pointsDown ? 3 : -3
+    let rise = Animation.easeOut(duration: 0.22).caAnimation(keyPath: "transform.translation.y")
+    if let rise = rise as? CABasicAnimation {
+      rise.fromValue = 0
+      rise.toValue = reach
+      rise.beginTime = 0
+      rise.fillMode = .forwards
+    }
+    let back = Animation.spring(response: 0.32, dampingFraction: 0.5).caAnimation(keyPath: "transform.translation.y")
+    if let back = back as? CABasicAnimation {
+      back.fromValue = reach
+      back.toValue = 0
+      back.beginTime = 0.22
+      back.duration = min(back.duration, 1.4)
+      back.fillMode = .backwards
+    }
+    let turn = CAAnimationGroup()
+    turn.animations = [rise, back]
+    turn.duration = 1.62
+    turn.repeatCount = .infinity
+    turn.beginTime = body.convertTime(CACurrentMediaTime(), from: nil) + 1.4
+    turn.isRemovedOnCompletion = false
+    body.add(turn, forKey: "twin.nudge")
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    body.frame = bounds
+    circle.frame = body.bounds
+    circle.path = CGPath(ellipseIn: body.bounds, transform: nil)
+    circle.fillColor = accent.cgColor(in: appearance)
+    if let image = TwinSymbols.image(pointsDown ? "arrow.down" : "arrow.up", pointSize: 13, weight: .heavy, color: .white, appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      glyph.contents = image.image
+      glyph.contentsScale = image.scale
+      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                           width: image.size.width, height: image.size.height)
+    }
+  }
+}
+
+/// The check in Dew's accent, popping in with a small burst around it (PermissionGuideView.swift's `SuccessBadge`, in
+/// AppKit): `checkmark` at half the size, heavy, white, on a circle in the accent, growing from 30 % and fading in on a
+/// spring (response 0.34, damping 0.55; Reduce Motion: a 0.15 s fade, no growth). Ten dots (4 and 3 pt, the accent and
+/// it at 60 %) run out from 0.3 to 1.05 × the size (ease out, 0.65 s, after 0.06 s); their opacity is today's
+/// `burst ? 0 : (shown ? 1 : 0)`, which is 0 before and after (both flags change in the same update), so they don't show,
+/// as in today's app. Hidden from VoiceOver but its identifier.
+@MainActor
+final class TwinSuccessBadge: NSView {
+  private let accent: NSColor
+  private let reduceMotion: Bool
+  private let size: CGFloat
+  private let check = CALayer()
+  private let circle = CAShapeLayer()
+  private let glyph = CALayer()
+  private var dots: [CAShapeLayer] = []
+  private var popped = false
+
+  init(accent: NSColor, reduceMotion: Bool, size: CGFloat = 22) {
+    self.accent = accent
+    self.reduceMotion = reduceMotion
+    self.size = size
+    super.init(frame: CGRect(x: 0, y: 0, width: size, height: size))
+    wantsLayer = true
+    layer?.masksToBounds = false
+    check.actions = ["bounds": NSNull(), "position": NSNull()]
+    circle.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    if !reduceMotion {
+      for i in 0..<10 {
+        let dot = CAShapeLayer()
+        let d: CGFloat = i.isMultiple(of: 2) ? 4 : 3
+        dot.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+        dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
+        dot.opacity = 0
+        dot.actions = ["position": NSNull(), "opacity": NSNull(), "fillColor": NSNull()]
+        layer?.addSublayer(dot)
+        dots.append(dot)
+      }
+    }
+    check.addSublayer(circle)
+    check.addSublayer(glyph)
+    check.opacity = 0
+    layer?.addSublayer(check)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.image)
+    setAccessibilityIdentifier("permissionGuide.check")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func dotPosition(_ i: Int, reach: CGFloat) -> CGPoint {
+    let angle = Double(i) / 10 * 2 * .pi
+    return CGPoint(x: size / 2 + cos(angle) * reach, y: size / 2 + sin(angle) * reach)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil, !popped else { return }
+    // `.onAppear`.
+    popped = true
+    layoutSubtreeIfNeeded()
+    let show: Animation = reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.55)
+    TwinPermissionGuideContent.animate(check, "opacity", from: 0, to: 1, animation: show)
+    if !reduceMotion {
+      TwinPermissionGuideContent.animate(check, "transform.scale", from: 0.3, to: 1, animation: show)
+      let burst = Animation.easeOut(duration: 0.65).delay(0.06)
+      for (i, dot) in dots.enumerated() {
+        TwinPermissionGuideContent.animate(dot, "position", from: NSValue(point: dotPosition(i, reach: size * 0.3)),
+                                           to: NSValue(point: dotPosition(i, reach: size * 1.05)), animation: burst)
+      }
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let box = CGRect(x: 0, y: 0, width: size, height: size)
+    check.bounds = box
+    check.position = CGPoint(x: size / 2, y: size / 2)
+    circle.frame = box
+    circle.path = CGPath(ellipseIn: box, transform: nil)
+    circle.fillColor = accent.cgColor(in: appearance)
+    if let image = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      glyph.contents = image.image
+      glyph.contentsScale = image.scale
+      glyph.frame = CGRect(x: (size - image.size.width) / 2, y: (size - image.size.height) / 2, width: image.size.width, height: image.size.height)
+    }
+    for (i, dot) in dots.enumerated() {
+      dot.fillColor = (i.isMultiple(of: 2) ? accent : accent.opacity(0.6)).cgColor(in: appearance)
+      if dot.animation(forKey: "twin.guide.position") == nil { dot.position = dotPosition(i, reach: popped ? size * 1.05 : size * 0.3) }
+    }
+  }
+}
+
+/// "1 of 2", HeyClicky's notch card's way (PermissionGuideView.swift's `StepDots`, in AppKit): the count (11.5 pt medium,
+/// secondary, even digits), 6 pt, and a 5 pt capsule per step, 3 pt apart, the current one 12 pt long; done and current
+/// in the accent, the rest primary at 15 %. At its own size.
+@MainActor
+final class TwinStepDots: NSView {
+  private let index: Int
+  private let count: Int
+  private let accent: NSColor
+  private let label = NSTextField(labelWithString: "")
+  private var capsules: [CALayer] = []
+
+  init(index: Int, count: Int, accent: NSColor) {
+    self.index = index
+    self.count = count
+    self.accent = accent
+    super.init(frame: .zero)
+    wantsLayer = true
+    label.stringValue = "\(index) of \(count)"
+    label.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+    label.textColor = .secondaryLabelColor
+    addSubview(label)
+    for _ in 1...max(count, 1) {
+      let capsule = CALayer()
+      capsule.cornerRadius = 2.5
+      capsule.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      layer?.addSublayer(capsule)
+      capsules.append(capsule)
+    }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+    setAccessibilityLabel("\(index) of \(count)")
+    setAccessibilityIdentifier("permissionGuide.step")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var capsulesWidth: CGFloat {
+    (1...max(count, 1)).reduce(CGFloat(0)) { $0 + ($1 == index ? CGFloat(12) : CGFloat(5)) } + CGFloat(max(count, 1) - 1) * 3
+  }
+
+  override var fittingSize: NSSize {
+    let s = label.intrinsicContentSize
+    return NSSize(width: ceil(s.width - 4) + 6 + capsulesWidth, height: max(ceil(s.height), 5))
+  }
+
+  override var intrinsicContentSize: NSSize { fittingSize }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    var x = ceil(s.width - 4) + 6
+    for (k, capsule) in capsules.enumerated() {
+      let i = k + 1
+      let w: CGFloat = i == index ? 12 : 5
+      capsule.frame = CGRect(x: x, y: (bounds.height - 5) / 2, width: w, height: 5)
+      capsule.backgroundColor = (i <= index ? accent : NSColor.labelColor.opacity(0.15)).cgColor(in: appearance)
+      x += w + 3
+    }
+  }
+}
+
+// MARK: - Dew's row
+
+/// A row like System Settings' list rows, Dew's icon and name, which the user drags into the list above (Finder's drag
+/// of the app) (PermissionGuideView.swift's `DewRow`, in AppKit): the bundle's icon (26 pt), 10 pt, the name (13.5 pt
+/// medium), and at the right a grab handle (`line.3.horizontal`, 12 pt semibold, tertiary), 12 pt in, 42 pt tall, on the
+/// control background (r10, a primary 9 % edge inside it). It lifts every 2.6 s for 0.65 s, and under the pointer, to
+/// invite the drag: the edge at 16 %, a black 16 % shadow (8 pt, 3 down), 101.2 % and 1.5 pt up (a spring, response
+/// 0.3, damping 0.7; with Reduce Motion it doesn't grow or move, and doesn't invite); dragged, it fades to 45 % (0.15 s).
+/// With the grant its icon gets the check (14 pt, 4 pt past its bottom right corner). Tooltip: "Drag into the list in
+/// System Settings".
+@MainActor
+final class TwinDewRow: NSView, TwinGuidePiece {
+  enum Mode { case draggable, done }
+  private let appName: String
+  private let accent: NSColor
+  let state: Mode
+  private let reduceMotion = TwinPermissionGuideContent.reduceMotion
+  private let card = CALayer()
+  private let edge = CAShapeLayer()
+  private let icon = CALayer()
+  private let name = NSTextField(labelWithString: "")
+  private let handle = CALayer()
+  private var badge: TwinSuccessBadge?
+  private var drag: TwinAppDragView?
+  private var tip: TwinToolTip?
+  private var tracking: NSTrackingArea?
+  private var hovering = false
+  private var inviting = false
+  private var dragging = false
+  private var shownLifted = false
+  private var inviteGeneration = 0
+
+  private var lifted: Bool { state == .draggable && !dragging && (hovering || inviting) }
+
+  init(appName: String, accent: NSColor, state: Mode) {
+    self.appName = appName
+    self.accent = accent
+    self.state = state
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.masksToBounds = false
+    card.cornerRadius = 10
+    card.cornerCurve = .continuous
+    card.shadowColor = NSColor.black.cgColor
+    card.shadowOpacity = 0
+    card.shadowRadius = 0
+    card.shadowOffset = .zero
+    card.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "shadowPath": NSNull()]
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    edge.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    handle.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(card)
+    layer?.addSublayer(edge)
+    layer?.addSublayer(icon)
+    layer?.addSublayer(handle)
+    name.stringValue = appName
+    name.font = .systemFont(ofSize: 13.5, weight: .medium)
+    name.lineBreakMode = .byTruncatingTail
+    addSubview(name)
+    if state == .done {
+      let badge = TwinSuccessBadge(accent: accent, reduceMotion: reduceMotion, size: 14)
+      addSubview(badge)
+      self.badge = badge
+    } else {
+      handle.isHidden = false
+      let drag = TwinAppDragView()
+      drag.onDragging = { [weak self] on in self?.setDragging(on) }
+      drag.setAccessibilityIdentifier("permissionGuide.dragIcon")
+      addSubview(drag)
+      self.drag = drag
+    }
+    handle.isHidden = state != .draggable
+    tip = TwinToolTip(on: self, app: TwinPermissionGuideContent.app, layer: .standalone) { [DewToolTip("Drag into the list in System Settings")] }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { 42 }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    inviteGeneration += 1
+    if window != nil { inviteLater(inviteGeneration) }
+  }
+
+  /// `.task(id: state == .draggable)`: every 2.6 s, lifted for 0.65 s.
+  private func inviteLater(_ generation: Int) {
+    guard state == .draggable, !reduceMotion else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
+      guard let self, self.inviteGeneration == generation else { return }
+      self.inviting = true
+      self.updateLift()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+        guard let self, self.inviteGeneration == generation else { return }
+        self.inviting = false
+        self.updateLift()
+        self.inviteLater(generation)
+      }
+    }
+  }
+
+  private func setDragging(_ on: Bool) {
+    guard on != dragging, let layer else { return }
+    dragging = on
+    TwinPermissionGuideContent.animate(layer, "opacity", to: on ? 0.45 : 1, animation: .easeOut(duration: 0.15))
+    updateLift()
+  }
+
+  /// `.animation(.spring(response: 0.3, dampingFraction: 0.7), value: lifted)`.
+  private func updateLift() {
+    let on = lifted
+    guard on != shownLifted, let layer else { return }
+    shownLifted = on
+    let spring = Animation.spring(response: 0.3, dampingFraction: 0.7)
+    let appearance = effectiveAppearance
+    TwinPermissionGuideContent.animate(edge, "strokeColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring)
+    TwinPermissionGuideContent.animate(card, "shadowOpacity", to: Float(on ? 0.16 : 0), animation: spring)
+    TwinPermissionGuideContent.animate(card, "shadowRadius", to: CGFloat(on ? 8 : 0), animation: spring)
+    TwinPermissionGuideContent.animate(card, "shadowOffset", to: NSValue(size: CGSize(width: 0, height: on ? 3 : 0)), animation: spring)
+    guard !reduceMotion else { return }
+    // 101.2 % about the centre, 1.5 pt up.
+    let s: CGFloat = on ? 1.012 : 1
+    let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
+    var t = CATransform3DMakeTranslation(c.x, c.y + (on ? -1.5 : 0) * (isFlippedUp ? -1 : 1), 0)
+    t = CATransform3DScale(t, s, s, 1)
+    t = CATransform3DTranslate(t, -c.x, -c.y, 0)
+    TwinPermissionGuideContent.animate(layer, "transform", to: NSValue(caTransform3D: t), animation: spring)
+  }
+
+  /// The row's own layer sits in its superview's coordinates: up is −y there only when that superview is flipped.
+  private var isFlippedUp: Bool { !(superview?.isFlipped ?? true) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    card.frame = bounds
+    card.backgroundColor = NSColor.controlBackgroundColor.cgColor(in: appearance)
+    card.shadowPath = TwinShapes.continuous(bounds, radius: 10)
+    edge.frame = bounds
+    edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
+    if edge.animation(forKey: "twin.guide.strokeColor") == nil {
+      edge.strokeColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
+    }
+    // The bundle's icon, as System Settings' list shows Dew (not an App icon alternate on the Dock).
+    let image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+    let iconFrame = CGRect(x: 12, y: (bounds.height - 26) / 2, width: 26, height: 26)
+    icon.contents = image.layerContents(forContentsScale: scale)
+    icon.contentsScale = scale
+    icon.contentsGravity = .resizeAspect
+    icon.minificationFilter = .trilinear
+    icon.frame = iconFrame
+    badge?.frame = CGRect(x: iconFrame.maxX - 14 + 4, y: iconFrame.maxY - 14 + 4, width: 14, height: 14)
+    var right = bounds.width - 12
+    if state == .draggable, let g = TwinSymbols.image("line.3.horizontal", pointSize: 12, weight: .semibold, color: .tertiaryLabelColor,
+                                                       appearance: appearance, scale: scale) {
+      handle.contents = g.image
+      handle.contentsScale = g.scale
+      handle.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      right -= g.size.width + 10
+    }
+    let ns = name.intrinsicContentSize
+    let nameX = iconFrame.maxX + 10
+    name.frame = CGRect(x: nameX - 2, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, right - nameX + 4)), height: ns.height)
+    drag?.frame = bounds
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; updateLift() }
+  override func mouseExited(with event: NSEvent) { hovering = false; updateLift() }
+}
+
+/// The row's drag: Dew itself (its bundle's file URL), the way Finder drags an app into a privacy list
+/// (PermissionGuideView.swift's `AppDragSource` and `AppDragView`, in AppKit). Over the whole row; the open hand.
+@MainActor
+final class TwinAppDragView: NSView, NSDraggingSource {
+  var onDragging: ((Bool) -> Void)?
+
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+  override func mouseDown(with event: NSEvent) {}
+
+  override func mouseDragged(with event: NSEvent) {
+    // As Finder writes an app it drags: the file URL, the old filenames list and the path (System Settings' lists take
+    // a Finder-like drag most reliably, PermissionFlow, MIT).
+    let url = Bundle.main.bundleURL
+    let pasteboardItem = NSPasteboardItem()
+    pasteboardItem.setString(url.absoluteString, forType: .fileURL)
+    pasteboardItem.setPropertyList([url.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
+    pasteboardItem.setString(url.path, forType: .string)
+    let item = NSDraggingItem(pasteboardWriter: pasteboardItem)
+    let point = convert(event.locationInWindow, from: nil)
+    let side: CGFloat = 40
+    item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
+                          contents: NSWorkspace.shared.icon(forFile: url.path))
+    onDragging?(true)
+    beginDraggingSession(with: [item], event: event, source: self)
+  }
+
+  func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    context == .outsideApplication ? [.copy, .link, .generic] : []
+  }
+
+  func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    onDragging?(false)
+  }
+}
