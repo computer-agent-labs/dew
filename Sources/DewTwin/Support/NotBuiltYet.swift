@@ -53,12 +53,6 @@ enum SettingsMetrics {
 /// The scenario runner's check for a tooltip still up: the twin's tooltip window.
 typealias DewToolTipWindow = TwinToolTipWindow
 
-/// The menu bar's agent item (Control/AgentStatusItem.swift).
-@MainActor
-final class AgentStatusItem {
-  static let shared = AgentStatusItem()
-  func install() { TwinStub.notBuilt("agent menu bar item") }
-}
 
 /// What an agent's pointer looks like on a screenshot (`dew screen`; AgentCursorOverlay.swift's `AgentCursorDrawing`, on
 /// Core Graphics): the box round its target (6 % fill, 2.5 pt brackets) and the dart on its point, white-edged.
@@ -130,14 +124,6 @@ enum AgentAskCard {
       view = current.superview
     }
     return false
-  }
-}
-
-/// Hindsight's "kept" panel (Hindsight/HindsightKeptPanel.swift).
-@MainActor
-enum HindsightKeptPanel {
-  static func show(_ page: HindsightPage, forget: @escaping @MainActor () -> Void) {
-    TwinStub.notBuilt("Hindsight kept panel")
   }
 }
 
