@@ -26,6 +26,8 @@ final class TwinPageCard: NSView {
   private var slowPage: TwinSlowPageOverlay?
   /// A stuck or crashed page's cover, over the slow page and under the find bar.
   private var trouble: TwinPageTroubleOverlay?
+  /// A freed page's last picture while it comes back, under the slow page and the trouble cover.
+  private var comeback: TwinPageComebackOverlay?
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
@@ -188,6 +190,17 @@ final class TwinPageCard: NSView {
     slowPage?.topInset = max(0, bandHeight - frame.minY)
   }
 
+  /// PaneContent's comeback picture, over the page view.
+  private func showComeback(_ tab: BrowserTab, frame: CGRect) {
+    if comeback?.tab !== tab {
+      comeback?.removeFromSuperview()
+      let view = TwinPageComebackOverlay(app: app, tab: tab)
+      addSubview(view, positioned: .above, relativeTo: container)
+      comeback = view
+    }
+    comeback?.frame = frame
+  }
+
   /// PaneContent's trouble cover (one per page; it fades itself in and out).
   private func showTrouble(_ tab: BrowserTab, frame: CGRect) {
     if trouble?.tab !== tab {
@@ -231,6 +244,8 @@ final class TwinPageCard: NSView {
       slowPage = nil
       trouble?.removeFromSuperview()
       trouble = nil
+      comeback?.removeFromSuperview()
+      comeback = nil
       return
     }
     showNewPage(false)
@@ -250,6 +265,7 @@ final class TwinPageCard: NSView {
       poppedOut = nil
     }
     if tab.liveState.loadState.error != nil { TwinStub.notBuilt("error page") }
+    showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
     showTrouble(tab, frame: contentInClip)
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
