@@ -124,7 +124,7 @@ targets:
             - "Control/AgentStatusItem.swift"
             - "DevTools/PermissionGuideSnapshots.swift"
             - "DevTools/SetupSnapshots.swift"
-            - "DevTools/UIScenarios.swift"
+            - "DevTools/UIScenarios+SwiftUI.swift"
             - "Engine/SelfTestRunner+SwiftUI.swift"
             - "Extensions/ExtensionDefaultsFlows+SwiftUI.swift"
             - "Extensions/Views/ExtensionPopupViews.swift"

@@ -18,13 +18,38 @@ final class SignInIntro: NSObject {
   }
 }
 
-/// The look checks' scenario runner (DevTools/UIScenarios.swift): the twin's comes with its look proof.
+/// The scenario runner's snapshots of the permission guide and the setup (DevTools/PermissionGuideSnapshots.swift,
+/// SetupSnapshots.swift): those screens aren't in the twin, so their scenarios take no pictures.
 @MainActor
-enum UIScenarios {
-  static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
-    if !options.passthroughSwitches.isEmpty { TwinStub.notBuilt("UI scenarios") }
+enum PermissionGuideSnapshots {
+  enum StandInPane { case camera, fullDiskAccess, screenRecording, filesAndFolders }
+
+  static func run(_ request: PermissionGuide.Request, phase: PermissionGuide.Phase, settingsGone: Bool = false,
+                  waitingInDew: Bool = false, asksForLater: Bool = false, pane: StandInPane, name: String, dir: URL) async {
+    TwinStub.notBuilt("permission guide snapshots")
+  }
+
+  static func compose(_ windows: [NSWindow], to url: URL) {
+    TwinStub.notBuilt("permission guide snapshots")
   }
 }
+
+@MainActor
+enum SetupSnapshots {
+  static func makeSystem(app: AppState) -> OnboardingSystem? { TwinStub.notBuilt("setup snapshots"); return nil }
+  static func run(app: AppState, window: NSWindow) async { TwinStub.notBuilt("setup snapshots") }
+  static func runApps(app: AppState, window: NSWindow) async { TwinStub.notBuilt("setup snapshots") }
+  static func undo() {}
+}
+
+/// Settings' scrolling page height (UI/Preferences/SettingsComponents.swift's `SettingsMetrics.pageHeight`, whose other
+/// metrics are SwiftUI's), for the scenario runner's scrolls.
+enum SettingsMetrics {
+  static let pageHeight: CGFloat = 470
+}
+
+/// The scenario runner's check for a tooltip still up: the twin's tooltip window.
+typealias DewToolTipWindow = TwinToolTipWindow
 
 /// The menu bar's agent item (Control/AgentStatusItem.swift).
 @MainActor

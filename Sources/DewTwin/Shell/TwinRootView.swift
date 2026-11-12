@@ -12,6 +12,7 @@ import DewCore
 final class TwinRootView: NSView {
   let app: AppState
   private let frameBackground: TwinFrameBackground
+  private let standInDesktop = TwinStandInDesktop()
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private let topBar: TwinTopBar
@@ -50,6 +51,7 @@ final class TwinRootView: NSView {
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
+    addSubview(standInDesktop)
     addSubview(frameBackground)
     addSubview(cardShadow)
     addSubview(mainCard)
@@ -86,6 +88,8 @@ final class TwinRootView: NSView {
     let motion = nextMotion
     nextMotion = nil
     geometry = geo
+    standInDesktop.isHidden = !app.showsStandInDesktop
+    standInDesktop.frame = bounds
     frameBackground.frame = bounds
     // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
     let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !app.palette.incognito
@@ -237,6 +241,7 @@ final class TwinRootView: NSView {
       _ = app.preferences.colorScheme
       _ = app.palette.incognito
       _ = ModalLayerTwin.peekShown(app)
+      _ = app.showsStandInDesktop
     }, changed: { [weak self] motion in
       guard let self else { return }
       let keys = ImplicitKeys(self.input(size: self.bounds.size), app)
