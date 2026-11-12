@@ -58,6 +58,9 @@ enum TwinLayerMotion {
   static func set(_ view: NSView, frame: CGRect, animation: Animation?, gated: Bool = true) {
     let old = view.frame
     guard old != frame else { return }
+    // Subviews it resizes by their autoresizing masks move on the same curve (SwiftUI animates every frame inside together;
+    // the report's overlay jumped to its end inside a card still growing).
+    let resized = view.autoresizesSubviews ? view.subviews.filter { !$0.autoresizingMask.isEmpty }.map { ($0, $0.frame) } : []
     view.frame = frame
     guard let layer = view.layer else { return }
     guard let animation = runs(animation, gated: gated) else {
@@ -65,6 +68,16 @@ enum TwinLayerMotion {
       stop(layer, "position")
       return
     }
+    for (child, before) in resized where child.frame != before {
+      animate(child, from: before, animation: animation)
+    }
+    animate(view, from: old, animation: animation)
+  }
+
+  /// The additive motion of a view's layer from `old` to its current frame.
+  private static func animate(_ view: NSView, from old: CGRect, animation: Animation) {
+    let frame = view.frame
+    guard let layer = view.layer else { return }
     if old.size != frame.size {
       add(animation, to: layer, keyPath: "bounds.size",
           delta: NSValue(size: CGSize(width: old.width - frame.width, height: old.height - frame.height)), zero: NSValue(size: .zero))

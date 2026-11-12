@@ -16,6 +16,8 @@ final class TwinModalLayer: NSView {
   private let backdrop = Backdrop()
   private let panelShadow = TwinCardShadow(style: .glassPanel)
   private var content: NSView?
+  /// The content last placed (the import panel's stage changes ease; a new one is placed at once).
+  private weak var placedContent: NSView?
   private var contentID: UUID?
   private var shown = false
   private var fade = 0
@@ -154,15 +156,21 @@ final class TwinModalLayer: NSView {
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       + ((content as? TwinG3Modal)?.extraTop(windowHeight: bounds.height) ?? 0)
-    content.frame = TwinGroup2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
+    let frame = TwinGroup2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
       ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
+    // The import panel's height eases with its stage (SyncBrowserModalView's `animationWrapper(.easeInOut(duration: 0.2),
+    // value: stage)`); the window resizing or a new modal places it at once.
+    let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
+      && content.frame.minY == frame.minY && content.frame.height != frame.height ? .easeInOut(duration: 0.2) : nil
+    placedContent = content
+    TwinLayerMotion.set(content, frame: frame, animation: stageMotion)
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
     if LiquidGlass.isAvailable {
       panelShadow.isHidden = false
       panelShadow.frame = bounds
       // The import panel's corners are r18 (its glass's rim 1 pt in).
       let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1 : 13
-      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: nil)
+      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: stageMotion)
     } else {
       panelShadow.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")
