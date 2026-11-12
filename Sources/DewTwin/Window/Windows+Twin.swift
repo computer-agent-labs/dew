@@ -20,8 +20,7 @@ extension HTMLFullscreenWindowController {
 extension QuickSearchPanel {
   func makePanelView(system: CommandSystem, app: AppState, maxHeight: CGFloat, resized: @escaping @MainActor (CGSize) -> Void,
                      closed: @escaping @MainActor () -> Void) -> NSView {
-    TwinStub.notBuilt("Quick Search panel")
-    return NSView()
+    TwinQuickSearchPanelView(system: system, app: app, maxHeight: maxHeight, resized: resized, closed: closed)
   }
 }
 

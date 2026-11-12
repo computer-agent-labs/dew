@@ -142,3 +142,94 @@ final class TwinHTMLFullscreenRoot: NSView {
     }
   }
 }
+
+/// The Quick Search panel's content (Window/QuickSearch+SwiftUI.swift's `QuickSearchPanelView`, in AppKit): the command bar
+/// alone at the panel's top right (12 pt from the screen's corner, room for its glass shadow left of it and below), at
+/// its own height (cut at the bottom on a short screen); the panel takes the bar's size, and closes once the bar goes.
+@MainActor
+final class TwinQuickSearchPanelView: NSView {
+  private let system: CommandSystem
+  private let app: AppState
+  private let maxHeight: CGFloat
+  private let resized: @MainActor (CGSize) -> Void
+  private let closed: @MainActor () -> Void
+  private let barShadow = TwinCardShadow(style: .glassPanel)
+  private var bar: TwinLazySearch?
+  private var barModalID: UUID?
+  private var observation: TwinObservation?
+  private var wasShown = false
+  private var reported: CGSize?
+
+  init(system: CommandSystem, app: AppState, maxHeight: CGFloat, resized: @escaping @MainActor (CGSize) -> Void,
+       closed: @escaping @MainActor () -> Void) {
+    self.system = system
+    self.app = app
+    self.maxHeight = maxHeight
+    self.resized = resized
+    self.closed = closed
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(barShadow)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.system.env.modals.modal
+      _ = self.system.env.modals.modalID
+      _ = self.app.palette.resolvedColorScheme
+    }, changed: { [weak self] _ in self?.update() })
+    update()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func update() {
+    // The panel follows the palette while the bar stays open.
+    appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    let modals = system.env.modals
+    if let modal = modals.modal, modal.isQuickSearch, case .lazySearch(let request) = modal {
+      wasShown = true
+      if barModalID != modals.modalID {
+        bar?.removeFromSuperview()
+        let view = TwinLazySearch(system: system, app: app, model: system.lazySearchModel(modalID: modals.modalID, request: request),
+                                  sessionID: modals.modalID)
+        addSubview(view)
+        bar = view
+        barModalID = modals.modalID
+      }
+    } else {
+      bar?.removeFromSuperview()
+      bar = nil
+      barModalID = nil
+      if wasShown {
+        wasShown = false
+        let closed = self.closed
+        Task { @MainActor in closed() }
+      }
+    }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    barShadow.frame = bounds
+    guard let bar, let modal = system.env.modals.modal else {
+      barShadow.isHidden = true
+      return
+    }
+    let dimensions = ModalLayout.dimensions(for: modal)
+    let width = dimensions.width.map { min($0, QuickSearchPanel.barWidth) } ?? QuickSearchPanel.barWidth
+    if bar.frame.width != width { bar.frame.size.width = width; bar.layoutSubtreeIfNeeded() }
+    let height = min(dimensions.height ?? bar.fittingHeight, maxHeight)
+    let inset = QuickSearchPanel.cornerInset
+    bar.frame = CGRect(x: bounds.width - inset - width, y: inset, width: width, height: height)
+    barShadow.isHidden = false
+    barShadow.show([TwinCardShadow.Card(rect: bar.frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)], animation: nil)
+    let size = CGSize(width: width, height: height)
+    if reported != size {
+      reported = size
+      resized(size)
+    }
+  }
+}
