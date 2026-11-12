@@ -60,21 +60,44 @@ final class AgentStatusItem {
   func install() { TwinStub.notBuilt("agent menu bar item") }
 }
 
-/// What an agent's pointer and marks look like on a screenshot (`dew screen`; AgentCursorOverlay.swift,
-/// AgentPointOverlay.swift): the twin's screenshots show none yet.
+/// What an agent's pointer looks like on a screenshot (`dew screen`; AgentCursorOverlay.swift's `AgentCursorDrawing`, on
+/// Core Graphics): the box round its target (6 % fill, 2.5 pt brackets) and the dart on its point, white-edged.
 @MainActor
 enum AgentCursorDrawing {
   static func draw(_ cursor: AgentPresence.Cursor, colour: NSColor, on image: CGImage) -> CGImage? {
-    TwinStub.notBuilt("agent cursor on screenshots")
-    return nil
-  }
-}
-
-@MainActor
-enum AgentPointDrawing {
-  static func draw(_ tabID: UUID, viewSize: CGSize, palette: Palette, scheme: ColorScheme, on image: CGImage) -> CGImage? {
-    TwinStub.notBuilt("agent marks on screenshots")
-    return nil
+    let width = image.width, height = image.height
+    guard cursor.viewSize.width > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    // View points (top left) → image pixels (bottom left).
+    let scale = CGFloat(width) / cursor.viewSize.width
+    context.translateBy(x: 0, y: CGFloat(height))
+    context.scaleBy(x: scale, y: -scale)
+    if let box = cursor.target {
+      let frame = AgentPointingLayout.box(box), radius = min(8, frame.height / 2, frame.width / 2)
+      context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
+      context.setFillColor(colour.withAlphaComponent(0.06).cgColor)
+      context.fillPath()
+      context.addPath(TwinAgentShapes.brackets(in: frame, radius: radius))
+      context.setStrokeColor(colour.cgColor)
+      context.setLineWidth(2.5)
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.strokePath()
+    }
+    if let tip = cursor.point {
+      let arrow = TwinAgentShapes.dart(at: tip)
+      context.addPath(arrow)
+      context.setFillColor(colour.cgColor)
+      context.fillPath()
+      context.addPath(arrow)
+      context.setStrokeColor(NSColor.white.cgColor)
+      context.setLineWidth(TwinAgentShapes.dartEdge)
+      context.setLineJoin(.round)
+      context.strokePath()
+    }
+    return context.makeImage()
   }
 }
 

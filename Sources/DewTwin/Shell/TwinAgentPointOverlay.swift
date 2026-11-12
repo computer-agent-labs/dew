@@ -74,7 +74,7 @@ final class TwinAgentPointOverlay: NSView {
       let fresh = views[entry.id]?.serial != entry.serial
       if fresh {
         views[entry.id]?.removeFromSuperview()
-        let view = TwinAgentPointing(app: app, tabID: tab.id, id: entry.id, serial: entry.serial)
+        let view = TwinAgentPointing(palette: app.palette, tabID: tab.id, id: entry.id, serial: entry.serial)
         addSubview(view)
         views[entry.id] = view
       }
@@ -139,7 +139,9 @@ enum TwinAgentPointPlaces {
 /// sign at the view's edge while the box is scrolled out of it.
 @MainActor
 final class TwinAgentPointing: NSView {
-  private let app: AppState
+  private let palette: Palette
+  /// Drawn still (a page's screenshot): no fade, no drawing in, no glass.
+  private let still: Bool
   let tabID: UUID
   let id: String
   let serial: Int
@@ -171,8 +173,9 @@ final class TwinAgentPointing: NSView {
 
   static func edgeSignWidth(_ text: String) -> CGFloat { AgentPointingText.width(text, edgeFont) + edgeMark + 5 + 18 }
 
-  init(app: AppState, tabID: UUID, id: String, serial: Int) {
-    self.app = app
+  init(palette: Palette, tabID: UUID, id: String, serial: Int, still: Bool = false) {
+    self.palette = palette
+    self.still = still
     self.tabID = tabID
     self.id = id
     self.serial = serial
@@ -278,7 +281,7 @@ final class TwinAgentPointing: NSView {
 
   /// "● Your work email": a dot and the label on the agent's glass.
   private func addTag(_ text: String, colour: NSColor, frame: CGRect) {
-    let view = TwinAgentPointLabel(app: app, colour: colour, text: NSAttributedString(string: text, attributes: [.font: Self.tagFont, .foregroundColor: NSColor.labelColor]),
+    let view = TwinAgentPointLabel(palette: palette, still: still, colour: colour, text: NSAttributedString(string: text, attributes: [.font: Self.tagFont, .foregroundColor: NSColor.labelColor]),
                                    lines: 1, padding: 10, vertical: 0)
     view.frame = frame
     addSubview(view)
@@ -290,7 +293,7 @@ final class TwinAgentPointing: NSView {
     let shown = NSMutableAttributedString()
     if let site { shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: Self.noteFont, .foregroundColor: NSColor.secondaryLabelColor])) }
     shown.append(NSAttributedString(string: text, attributes: [.font: Self.noteFont, .foregroundColor: NSColor.labelColor]))
-    let view = TwinAgentPointLabel(app: app, colour: colour, text: shown, lines: 4, padding: Self.notePadding, vertical: 7)
+    let view = TwinAgentPointLabel(palette: palette, still: still, colour: colour, text: shown, lines: 4, padding: Self.notePadding, vertical: 7)
     view.frame = frame
     addSubview(view)
     E2EViewFramesTwin.tag(view, "agent.point.note.\(tabID.uuidString).\(id)")
@@ -375,7 +378,7 @@ final class TwinAgentPointing: NSView {
     }
     let sign = NSView(frame: CGRect(x: centre.x - width / 2, y: centre.y - height / 2, width: width, height: height))
     sign.wantsLayer = true
-    let glass = TwinAgentGlass(app: app)
+    let glass = TwinAgentGlass(palette: palette, still: still)
     glass.colour = colour
     glass.frame = sign.bounds
     sign.addSubview(glass)
@@ -421,8 +424,8 @@ final class TwinAgentPointLabel: NSView {
   private let vertical: CGFloat
   private let lines: Int
 
-  init(app: AppState, colour: NSColor, text: NSAttributedString, lines: Int, padding: CGFloat, vertical: CGFloat) {
-    glass = TwinAgentGlass(app: app)
+  init(palette: Palette, still: Bool, colour: NSColor, text: NSAttributedString, lines: Int, padding: CGFloat, vertical: CGFloat) {
+    glass = TwinAgentGlass(palette: palette, still: still)
     glass.colour = colour
     label = lines == 1 ? NSTextField(labelWithAttributedString: text) : NSTextField(wrappingLabelWithString: "")
     if lines > 1 { label.attributedStringValue = text }
@@ -464,5 +467,43 @@ final class TwinAgentPointLabel: NSView {
       let baseline = vertical + ceil(font.ascender)
       dot.frame = CGRect(x: padding, y: baseline - 7 + 0.5, width: 7, height: 7)
     }
+  }
+}
+
+/// What's pointed out on a page, drawn into its own screenshot (`dew screenshot --page --cursor`; `AgentPointDrawing`):
+/// the same views as on screen, still and solid, in the palette's appearance, at the image's scale.
+@MainActor
+enum AgentPointDrawing {
+  static func draw(_ tabID: UUID, viewSize: CGSize, palette: Palette, scheme: ColorScheme, on image: CGImage) -> CGImage? {
+    let entries = AgentPresence.shared.pointings(on: tabID).filter { !$0.item.pending }
+    guard !entries.isEmpty, viewSize.width > 0, viewSize.height > 0 else { return nil }
+    let root = TwinSettingsPage.Flipped(frame: CGRect(origin: .zero, size: viewSize))
+    root.wantsLayer = true
+    root.appearance = NSAppearance(named: palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    let along = TwinAgentPointPlaces.edgeSigns(entries, viewSize: viewSize)
+    let boxes = entries.compactMap { entry -> (id: String, box: CGRect)? in
+      entry.item.rect.map { (entry.id, AgentPointingLayout.box(AgentCursorGeometry.viewRect($0, facts: entry.item.facts, viewWidth: viewSize.width))) }
+    }
+    let placed = TwinAgentPointPlaces.placed(entries, boxes: boxes, viewSize: viewSize, clear: [])
+    for entry in entries {
+      let view = TwinAgentPointing(palette: palette, tabID: tabID, id: entry.id, serial: entry.serial, still: true)
+      view.frame = root.bounds
+      root.addSubview(view)
+      view.show(entry.item, colour: TwinAgentColour.of(entry.key, entry.item.colour, else: palette.accent), spot: placed[entry.id]?.frame,
+                away: placed[entry.id]?.away ?? false, banner: nil, edgeAlong: along[entry.id], viewSize: viewSize, appearing: false)
+    }
+    root.layoutSubtreeIfNeeded()
+    root.displayIfNeeded()
+    guard let layer = root.layer,
+          let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    // View points (top left) → image pixels (bottom left).
+    let scale = CGFloat(image.width) / viewSize.width
+    context.translateBy(x: 0, y: CGFloat(image.height))
+    context.scaleBy(x: scale, y: -scale)
+    layer.render(in: context)
+    return context.makeImage()
   }
 }

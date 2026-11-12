@@ -378,7 +378,9 @@ enum TwinAgentColour {
 /// macOS 26. In the palette's appearance (`onAgentGlass`).
 @MainActor
 final class TwinAgentGlass: NSView {
-  private let app: AppState
+  private let palette: Palette
+  /// Drawn still (a page's screenshot): solid, no glass.
+  private let still: Bool
   var colour: NSColor = .clear { didSet { needsLayout = true } }
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { needsLayout = true } }
   private var glass: NSView?
@@ -390,12 +392,15 @@ final class TwinAgentGlass: NSView {
     NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
   }
 
-  init(app: AppState) {
-    self.app = app
+  convenience init(app: AppState) { self.init(palette: app.palette) }
+
+  init(palette: Palette, still: Bool = false) {
+    self.palette = palette
+    self.still = still
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
-    if #available(macOS 26, *), LiquidGlass.isAvailable {
+    if #available(macOS 26, *), LiquidGlass.isAvailable, !still {
       let view = NSGlassEffectView()
       view.contentView = fill
       addSubview(view)
@@ -420,7 +425,7 @@ final class TwinAgentGlass: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let background = app.palette.background.cgColor(in: appearance)
+    let background = palette.background.cgColor(in: appearance)
     if #available(macOS 26, *), let glass = glass as? NSGlassEffectView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
