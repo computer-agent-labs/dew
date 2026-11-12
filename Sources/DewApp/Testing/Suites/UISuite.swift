@@ -1019,6 +1019,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Workspace profiles: toggles move the shown page (UIWorkspaceProfileTests.swift)
       addWorkspaceProfileTests(s)
+      // MARK: The Workspaces sheet: every workspace's pages; go to one, drag one to another workspace (UIWorkspaceOverviewTests.swift)
+      addWorkspaceOverviewTests(s)
       // MARK: Extensions reach every profile's workspaces (UIExtensionProfileTests.swift)
       addExtensionProfileTests(s)
       // MARK: Installing: the Web Store prompt left unanswered, unpacked folders (UIExtensionInstallTests.swift)

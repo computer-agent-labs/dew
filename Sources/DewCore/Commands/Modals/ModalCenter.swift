@@ -118,6 +118,10 @@ public final class ModalCenter {
       dismiss()
     case .none:
       break
+    case .workspaceOverview:
+      // Esc clears its search before it closes the sheet.
+      if keyboardShortcut, escapeOverride?() == true { return }
+      dismiss()
     default:
       dismiss()
     }
@@ -134,8 +138,9 @@ public enum ModalLayout {
          .extensionRequestPrompt: return (350, nil)
     case .displayCapturePermissionPrompt, .askForName: return (350, 350)
     case .lazySearch: return (822, nil)
-    case .none, .extensionPopup, .spinner, .accountPreferences, .sensitiveOperation, .modalAlert: return (nil, nil)
-    case .archivedWorkspaces: return (840, nil)
+    // The Workspaces sheet sizes itself from the window (`WorkspaceOverviewLayout`).
+    case .none, .extensionPopup, .spinner, .accountPreferences, .sensitiveOperation, .modalAlert, .workspaceOverview: return (nil, nil)
+    case .archivedWorkspaces, .shelves: return (840, nil)
     case .report, .reports: return (590, nil)
     case .appletPicker: return (740, nil)
     case .proFallbackModal, .planUpdated, .workspaceInvite, .signIn: return (432, nil)
@@ -152,7 +157,8 @@ public enum ModalLayout {
     case .syncBrowserView, .preferencesList: return height * 0.2
     case .lazySearch: return height * 0.26
     case .accountPreferences: return height * 0.15
-    case .archivedWorkspaces: return max(0, height - 700) / 2
+    case .archivedWorkspaces, .shelves: return max(0, height - 700) / 2
+    case .workspaceOverview: return WorkspaceOverviewLayout.margin
     case .report, .reports: return max(40, height * 0.15)
     case .appletPicker: return max(0, height - AppletPicker.modalHeight - 48) / 2
     case .none, .extensionPopup: return 0
@@ -164,5 +170,23 @@ public enum ModalLayout {
   public static func addsTopBarHeight(_ modal: Modal?) -> Bool {
     if case .spinner = modal { return false }
     return true
+  }
+}
+
+/// The Workspaces sheet's size in its window: as wide and as tall as the window lets it, a margin all round (the sheet
+/// starts under the top bar), up to a width a strip of cards reads well at.
+public enum WorkspaceOverviewLayout {
+  public static let margin: CGFloat = 24
+  public static let maximumWidth: CGFloat = 1180
+  public static let maximumHeight: CGFloat = 760
+  public static let minimumHeight: CGFloat = 320
+  public static let cardWidth: CGFloat = 280
+  public static let cardSpacing: CGFloat = 14
+
+  /// `window`: the window's content; `topBarHeight`: what the modal layer adds above the sheet.
+  public static func size(in window: CGSize, topBarHeight: CGFloat) -> CGSize {
+    let width = min(maximumWidth, max(cardWidth + 2 * margin, window.width - 2 * margin))
+    let height = min(maximumHeight, max(minimumHeight, window.height - topBarHeight - 2 * margin))
+    return CGSize(width: min(width, window.width), height: height)
   }
 }

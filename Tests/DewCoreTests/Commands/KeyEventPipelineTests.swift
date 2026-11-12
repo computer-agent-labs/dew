@@ -117,6 +117,58 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 0)
   }
 
+  // MARK: ⇧⌘A, the Workspaces sheet
+
+  /// ⇧⌘A opens the Workspaces sheet from the window (⌘A's own step doesn't take every ⌘ … A), and closes it again
+  /// though the sheet's search field has the keyboard (no mapping applies under a modal).
+  func testShiftCommandAOpensTheWorkspacesSheetAndClosesItAgain() {
+    let searchField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: true))
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      env.setMappingMode(mode)
+      env.modals.dismiss()
+      XCTAssertEqual(press("a", [.command, .shift], appChrome).down, .consume, "\(mode)")
+      XCTAssertEqual(env.modals.modal, .workspaceOverview, "⇧⌘A opens it (\(mode))")
+      XCTAssertEqual(press("a", [.command, .shift], searchField).down, .consume, "\(mode)")
+      XCTAssertNil(env.modals.modal, "⇧⌘A again closes it, from its search field (\(mode))")
+
+      // Held: its repeats open it once, and close it once.
+      XCTAssertEqual(press("a", [.command, .shift], appChrome).down, .consume)
+      XCTAssertEqual(pipeline.handleKeyDown(down("a", [.command, .shift], repeat: true), snapshot: searchField), .consume)
+      XCTAssertEqual(env.modals.modal, .workspaceOverview, "a repeat doesn't close it (\(mode))")
+      XCTAssertEqual(press("a", [.command, .shift], searchField).down, .consume)
+      XCTAssertEqual(pipeline.handleKeyDown(down("a", [.command, .shift], repeat: true), snapshot: appChrome), .consume)
+      XCTAssertNil(env.modals.modal, "a repeat doesn't open it again (\(mode))")
+
+      // Another sheet's field keeps the keys: only the Workspaces sheet answers them.
+      env.modals.present(.archivedWorkspaces)
+      XCTAssertEqual(press("a", [.command, .shift], searchField).down, .passThrough, "\(mode)")
+      XCTAssertEqual(env.modals.modal, .archivedWorkspaces)
+      // ⌘A in the sheet's field is the field's (select all).
+      env.modals.present(.workspaceOverview)
+      XCTAssertEqual(press("a", .command, searchField).down, .passThrough, "\(mode)")
+      XCTAssertEqual(env.modals.modal, .workspaceOverview)
+    }
+  }
+
+  /// The command on a single key (someone's remap): in the sheet's search that key types its letter.
+  func testASingleKeyGivenToTheWorkspacesSheetTypesInItsSearch() {
+    let searchField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: true))
+    env.shortcuts.update(Shortcut("y"), replacing: Shortcut("a", [.command, .shift]), for: .showAllWorkspaces)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .showAllWorkspaces), [Shortcut("y")])
+    XCTAssertEqual(press("y", [], appChrome).down, .consume)
+    XCTAssertEqual(env.modals.modal, .workspaceOverview, "the single key opens it from the window")
+    XCTAssertEqual(press("y", [], searchField).down, .passThrough, "and is typed in its search")
+    XCTAssertEqual(env.modals.modal, .workspaceOverview)
+  }
+
+  func testCommandAStillSelectsAllPagesInSelectModeAndShiftCommandAIsNotIt() {
+    context.selectedTabIDs = [context.primaryTabID!]
+    XCTAssertEqual(press("a", .command, appChrome).down, .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .selectAllPages)
+    XCTAssertEqual(press("a", [.command, .shift], appChrome).down, .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .showAllWorkspaces, "⇧⌘A is the Workspaces sheet's, in select mode too")
+  }
+
   // MARK: Extension popups, pop-outs and popup modals (report: shortcuts fired while typing in an extension popup)
 
   private func popup(editable: Bool) -> KeyboardFocusSnapshot {

@@ -334,6 +334,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.refreshDisplayedTabs()
   }
 
+  var isSplitScreenOpen: Bool { app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView }
+
   func showSideHome() {
     if app.rightPanel.sideViewType == .sideWebView { app.rightPanel.sideViewType = .home }
   }
@@ -460,11 +462,19 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   private func move(_ tab: BrowserTab, toRuleWorkspace workspace: Workspace) -> (moved: Bool, reloaded: Bool) {
     guard workspace !== tab.workspace else { return (false, false) }
     app.actions.moveTab(tab, to: workspace, canUndo: false)
-    guard let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) else {
-      return (true, false)
+    return (true, reopenInWorkspaceProfile([tab]))
+  }
+
+  /// Pages moved to another workspace: each one whose browser is in another cookie jar than its workspace's now
+  /// (`TabRuntime.reload` builds it again in the workspace's profile) opens again there.
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool {
+    var reopened = false
+    for tab in tabs {
+      guard let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) else { continue }
+      app.runtime.reload(tab)
+      reopened = true
     }
-    app.runtime.reload(tab)
-    return (true, true)
+    return reopened
   }
 
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window on `screen` (the bar's), Dew brought forward with it.

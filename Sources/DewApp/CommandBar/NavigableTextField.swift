@@ -34,6 +34,9 @@ struct NavigableTextField: NSViewRepresentable {
     var choose: (Int) -> Void
     /// ↑/↓ in a grid of options (the applet picker): the option above / below `index`, instead of the previous / next.
     var verticalMove: ((_ index: Int, _ down: Bool) -> Int)?
+    /// ← / → for the options instead of the caret (the Workspaces sheet's cards, while nothing is typed): true when it
+    /// took the key.
+    var horizontalMove: ((_ right: Bool) -> Bool)?
   }
 
   var isCommandBar = false
@@ -53,6 +56,9 @@ struct NavigableTextField: NSViewRepresentable {
   var cancel: () -> Void
   /// ⌘⌫: true when it was used (History removes the highlighted or picked pages); else the field deletes the line.
   var onCommandDelete: (() -> Bool)?
+  /// ⌘Z while nothing is typed and the field has nothing of its own to undo (the Workspaces sheet: the app's undo, of
+  /// the page just moved there). Otherwise ⌘Z stays the field's own.
+  var onUndoWhenEmpty: (() -> Void)?
   var disabled = false
   var selectTextOnSubmit = false
   var autoFocus = true
@@ -76,6 +82,7 @@ struct NavigableTextField: NSViewRepresentable {
     field.autoFocus = autoFocus
     field.commandBarSession = isCommandBar ? commandBarSession : nil
     field.insertionColor = insertionColor.map { NSColor($0) }
+    field.undoWhenEmpty = onUndoWhenEmpty
     context.coordinator.field = field
     if isCommandBar { CommandBarFieldRegistry.field = field }
     return field
@@ -90,6 +97,7 @@ struct NavigableTextField: NSViewRepresentable {
     let modelChanged = coordinator.lastRenderedText != text
     coordinator.lastRenderedText = text
     field.insertionColor = insertionColor.map { NSColor($0) }
+    field.undoWhenEmpty = onUndoWhenEmpty
     field.applyInsertionColor()
     if field.placeholderString != placeholder { field.placeholderString = placeholder }
 
@@ -261,7 +269,11 @@ struct NavigableTextField: NSViewRepresentable {
         if let move = options.verticalMove { setIndex(move(index, true)); NSCursor.setHiddenUntilMouseMoves(true); return true }
         setIndex(index < count - 1 ? index + 1 : (options.wrapAround ? 0 : index))
         NSCursor.setHiddenUntilMouseMoves(true)
+      case #selector(NSResponder.moveLeft(_:)):
+        guard let move = options.horizontalMove, move(false) else { return false }
+        NSCursor.setHiddenUntilMouseMoves(true)
       case #selector(NSResponder.moveRight(_:)):
+        if let move = options.horizontalMove, move(true) { NSCursor.setHiddenUntilMouseMoves(true); return true }
         guard let suggestion = currentSuggestion, field?.stringValue == suggestion else { return false }
         parent.text = suggestion
         resetAndUpdateText(clearAutocomplete: false)
@@ -316,6 +328,8 @@ final class NavigableNSTextField: NSTextField {
   var insertionColor: NSColor?
   /// Set on the command bar's field: its presentation (`ModalCenter.modalID`).
   var commandBarSession: UUID?
+  /// ⌘Z with an empty field (`NavigableTextField.onUndoWhenEmpty`).
+  var undoWhenEmpty: (() -> Void)?
   private var didAutoFocus = false
   private(set) var tookKeyboard = false
   private var keyWindowObserver: NSObjectProtocol?
@@ -378,6 +392,19 @@ final class NavigableNSTextField: NSTextField {
     let result = super.becomeFirstResponder()
     applyInsertionColor()
     return result
+  }
+
+  /// ⌘Z while the field is being typed in, is empty and has nothing of its own to undo (a search typed and deleted
+  /// comes back first) goes to `undoWhenEmpty`.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if let undoWhenEmpty, event.type == .keyDown, let editor = currentEditor(), stringValue.isEmpty,
+       editor.undoManager?.canUndo != true,
+       event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command,
+       event.charactersIgnoringModifiers?.lowercased() == "z" {
+      undoWhenEmpty()
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
 
   // No key-view neighbours: ⇥ / ⇧⇥ are handled by the delegate (option navigation / ghost completion). Resolving the

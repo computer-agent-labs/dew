@@ -1,6 +1,6 @@
 import Foundation
 
-/// Shelves: Save page (⌘S, page first; `b` as a single key), Save side page.
+/// Shelves: Save page (⌘S, page first; `b` as a single key), Save side page, Show shelves.
 extension Commands {
   static var shelves: [CommandDefinition] {
     [
@@ -15,6 +15,11 @@ extension Commands {
                    disabled: !canSave(env, .secondaryTab), shiftOption: true, category: .shelves,
                    keywords: "bookmark read later shelf star favorite keep", priority: .medium)
       }) { inv in save(inv, .secondaryTab) },
+
+      CommandDefinition(.showShelves, row: { _ in
+        CommandRow(title: "Show shelves", icon: .symbol("books.vertical.fill"), category: .shelves,
+                   keywords: "bookmarks library favorites unsorted read later", priority: .medium)
+      }) { inv in inv.modals.present(.shelves, keyboardShortcut: inv.keyboardShortcut) },
     ]
   }
 

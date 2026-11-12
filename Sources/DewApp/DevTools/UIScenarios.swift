@@ -52,6 +52,8 @@ enum UIScenarios {
   static var snapshotDir = URL(fileURLWithPath: "/tmp/dew-ui-snapshots")
   /// Extensions `wsextensions` pinned (its cleanup unpins only those).
   static var pinnedByScenario: [String] = []
+  /// The incognito workspace the `wsoverview…` scenarios add.
+  static var overviewIncognito: Workspace?
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
   static var sidebarWidthBefore: CGFloat?
   /// The Side pages `toolbarrowplain` / `toolbarrowext` / `toolbarrownarrow` moved to Main (their reset moves them back).
@@ -206,7 +208,9 @@ enum UIScenarios {
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
-      extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval
+      extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
+      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -761,6 +765,44 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder:
+        // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
+        // Open on a shelf of 64 pages asking first.
+        guard let env = app.commandSystem?.env else { return }
+        DemoContent.clearShelves(app: app)
+        if self == .shelvesdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        if self != .shelvesempty { DemoContent.seedShelves(app: app) }
+        switch self {
+        case .shelfpicker:
+          guard let tab = ws?.primaryTab, let url = tab.url else { return }
+          let title = tab.overriddenTitle ?? tab.title ?? ""
+          app.library.saveToUnsorted(url: url, title: title)
+          env.modals.present(.shelfPicker(ShelfPickerRequest(url: url, title: title)))
+        case .shelfopenedfolder:
+          // Open on Recipes: its pages as a folder at the end of this workspace's Main (Baking and Bread as dividers),
+          // its first page shown.
+          // As Open does: the modal closes first.
+          env.modals.dismiss()
+          try? await Task.sleep(for: .milliseconds(300))
+          if let recipes = app.library.shelves.first(where: { $0.title == "Recipes" }) { app.openShelf(recipes.id) }
+          try? await Task.sleep(for: .milliseconds(800))
+          // The demo workspace fills Main: scrolled to its end, the whole folder shows above the pinned New Page row.
+          if let table = app.dragController.tabList?.table {
+            table.scrollRowToVisible(max(0, table.numberOfRows - 1))
+          }
+          try? await Task.sleep(for: .milliseconds(500))
+          return
+        case .shelfopenconfirm:
+          env.modals.present(.shelves)
+          try? await Task.sleep(for: .milliseconds(300))
+          if let big = app.library.shelves.first(where: { $0.title == DemoContent.bigShelfTitle }) { ShelvesModalView.open(big.id, env: env) }
+        default:
+          env.modals.present(.shelves)
+        }
+        try? await Task.sleep(for: .milliseconds(800))
       case .lockedurl:
         // Edit locked URL with its hint pill (it fades in after 0.5 s).
         guard let t = ws?.primaryTab else { return }
@@ -1078,6 +1120,24 @@ enum UIScenarios {
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
           app.dragController.handleDragged(e)
         }
+      case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
+        // The Workspaces sheet over the demo's workspaces (folders and dividers in the first), an incognito one among
+        // them (its pages kept back); `…search` with a search typed, `…drag` with a page held over another card.
+        app.preferences.colorScheme = self == .wsoverviewdark ? .dark : .light
+        app.updatePalette()
+        if let ws { DemoContent.seedFolderScene(app: app, in: ws) }
+        let incognito = app.actions.createPrivateWorkspace(goTo: false)
+        _ = app.actions.createTab(in: incognito, url: URL(string: "https://example.com/private")!)
+        app.actions.moveWorkspace(incognito, to: 2)   // in the picture, not past the sheet's edge
+        UIScenarios.overviewIncognito = incognito
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(700))
+        if self == .wsoverviewsearch { for character in "git" { UIScenarios.postKey(String(character), window: window) } }
+        if self == .wsoverviewdrag, let state = WorkspaceOverviewState.shown, let page = ws?.primaryTabs.first,
+           let target = app.library.workspaces.first(where: { $0 !== ws && !$0.isPrivate }), let frame = state.cardFrames[target.id] {
+          state.beginDrag(page, at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        try? await Task.sleep(for: .milliseconds(600))
       case .appletpicker, .appletpickertyped:
         DemoContent.seedApplets(app: app, count: 4)
         app.commandSystem?.env.modals.present(.appletPicker)
@@ -1417,6 +1477,18 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder:
+        while app.modals.current != nil { app.modals.dismiss() }
+        if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
+          for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
+          ws.removeFolder(folder)
+          FolderLayout.normalize(ws)
+        }
+        DemoContent.clearShelves(app: app)
+        if self == .shelvesdark {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .lockedurl:
         app.commandSystem?.env.modals.dismiss()
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
@@ -1434,6 +1506,14 @@ enum UIScenarios {
         }
         UIScenarios.pinnedByScenario = []
         DemoContent.clearApplets(app: app)
+      case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
+        WorkspaceOverviewState.shown?.cancelDrag()
+        app.commandSystem?.env.modals.dismiss()
+        if let incognito = UIScenarios.overviewIncognito { app.actions.deleteWorkspace(incognito, undoable: false, userInitiated: false) }
+        UIScenarios.overviewIncognito = nil
+        if let ws = app.currentWorkspace { DemoContent.clearFolderScene(app: app, in: ws) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .appletpicker, .appletpickertyped:
         app.commandSystem?.env.modals.dismiss()
         DemoContent.clearApplets(app: app)

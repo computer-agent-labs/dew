@@ -275,6 +275,10 @@ public enum Modal: Equatable {
   case askForName
   case quitting
   case archivedWorkspaces
+  /// The Workspaces sheet: every open workspace as a card with its pages (`WorkspaceOverview`).
+  case workspaceOverview
+  /// Shelves: Unsorted and the shelves as cards.
+  case shelves
   /// Where a saved page goes: Unsorted, a shelf or a folder, a new shelf, or off Shelves.
   case shelfPicker(ShelfPickerRequest)
   case deleteWorkspace(DeleteWorkspaceSelection)
@@ -299,8 +303,8 @@ public enum Modal: Equatable {
          (.changeNotificationSetting, .changeNotificationSetting), (.autoSyncPreferences, .autoSyncPreferences), (.help, .help),
          (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine), (.proFallbackModal, .proFallbackModal),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
-         (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces),
-         (.signIn, .signIn), (.appletPicker, .appletPicker):
+         (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces), (.shelves, .shelves),
+         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.appletPicker, .appletPicker), (.organizeQuick, .organizeQuick):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
@@ -386,6 +390,8 @@ public enum Modal: Equatable {
     case .askForName: return "Ask for name"
     case .quitting: return "Quitting"
     case .archivedWorkspaces: return "Archived workspaces"
+    case .workspaceOverview: return "Workspaces"
+    case .shelves: return "Shelves"
     case .shelfPicker: return "Pick a shelf"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"

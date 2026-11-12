@@ -27,6 +27,7 @@ public extension CommandID {
   static let deleteWorkspace: CommandID = "deleteWorkspace"
   static let deleteAllEmptyWorkspaces: CommandID = "deleteAllEmptyWorkspaces"
   static let viewArchivedWorkspacesToggle: CommandID = "viewArchivedWorkspacesToggle"
+  static let showAllWorkspaces: CommandID = "showAllWorkspaces"
   static let createPrivateWorkspace: CommandID = "createPrivateWorkspace"
   /// Typo preserved (`clearWorkspace` command).
   static let clearWorkspace: CommandID = "clearWorkpace"
