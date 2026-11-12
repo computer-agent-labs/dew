@@ -585,6 +585,7 @@ public struct LiveSyncApplier {
         for feature in AIFeature.synced {
           if let v = f[feature.key]?.bool { a.ai.set(feature, on: v) }
         }
+        if let v = f["tidyInstructions"]?.string, v != a.tidyInstructions { a.tidyInstructions = v }
         summary.changed += 1
       }
     }
