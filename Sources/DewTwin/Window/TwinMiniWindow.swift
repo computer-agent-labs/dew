@@ -1,0 +1,647 @@
+import AppKit
+import DewCore
+
+/// A mini-window's content (Window/MiniWindows+SwiftUI.swift's `MiniWindowRootView`, in AppKit): the frame's glass in the
+/// window's corners, the header (`TwinMiniWindowHeader`, 46 pt), and the page card 8 pt in from the window's other
+/// edges, built like the main window's (rounded by the same rule, its page 1 pt inside a faint outline, Apple's small
+/// shadow under it). Its page in HTML fullscreen: the window goes full screen with the page edge to edge on black.
+///
+/// Not built yet: the find bar, "Still waiting for…", the stuck or crashed page's card, the page's questions and
+/// modals, a Peek over the page, the command modals, the toasts, Done's strikethrough of the title (`TwinStub`).
+@MainActor
+final class TwinMiniWindowRoot: NSView {
+  private let app: AppState
+  private let tab: BrowserTab
+  private let controller: MiniWindowController
+  private let background: TwinMiniWindowBackground
+  private let header: TwinMiniWindowHeader
+  private let host: TwinBrowserHost
+  private let ground = CALayer()
+  private let outline = CAShapeLayer()
+  private var tip: TwinMiniWindowTip?
+  private var observation: TwinObservation?
+  private var wasFullscreen: Bool?
+  private var wasQuestion = false
+
+  init(app: AppState, controller: MiniWindowController, tab: BrowserTab) {
+    self.app = app
+    self.tab = tab
+    self.controller = controller
+    background = TwinMiniWindowBackground(app: app)
+    header = TwinMiniWindowHeader(app: app, tab: tab, state: controller.state, workspaceList: controller.workspaceList)
+    host = TwinBrowserHost(app: app, tab: tab, role: .miniWindow)
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    layer?.cornerCurve = .continuous
+    addSubview(background)
+    addSubview(header)
+    ground.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "hidden": NSNull()]
+    // `withElevation(.low)`: Apple's small shadow, black 10 %, r4, 2 down.
+    ground.shadowColor = NSColor.black.cgColor
+    ground.shadowOpacity = 0.1
+    ground.shadowRadius = 4
+    ground.shadowOffset = CGSize(width: 0, height: 2)
+    layer?.addSublayer(ground)
+    addSubview(host)
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
+    outline.zPosition = 5
+    layer?.addSublayer(outline)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.tab.liveState.isFullscreen
+      _ = self.tab.liveState.isFinding
+      _ = self.tab.liveState.trouble
+      _ = self.controller.state.showsTip
+      _ = self.controller.state.showWorkspaceList
+      _ = self.controller.state.looksKey
+      _ = self.controller.prompt.request != nil
+      _ = self.controller.modals.current != nil
+      _ = self.app.layout.windowCornerRadius
+      _ = self.app.palette.resolvedColorScheme
+      _ = self.app.showsStandInDesktop
+    }, changed: { [weak self] _ in self?.update() })
+    update()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil {
+      app.refreshDisplayedTabs(immediately: true)
+      if pageQuestionShowing { controller.questionDidChange(showing: true) }
+    }
+  }
+
+  /// "Open subpage?" or a question of the page.
+  private var pageQuestionShowing: Bool { controller.prompt.request != nil || controller.modals.current != nil }
+
+  private func update() {
+    // The chrome, toasts and lists follow the theme like the main window.
+    appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    let fullscreen = tab.liveState.isFullscreen
+    if wasFullscreen != nil, wasFullscreen != fullscreen, let window = controller.window, window.styleMask.contains(.fullScreen) != fullscreen {
+      window.toggleFullScreen(nil)
+    }
+    wasFullscreen = fullscreen
+    let question = pageQuestionShowing
+    if question != wasQuestion {
+      wasQuestion = question
+      controller.questionDidChange(showing: question)
+    }
+    if tab.liveState.isFinding { TwinStub.notBuilt("mini-window find bar") }
+    if tab.liveState.trouble != nil { TwinStub.notBuilt("mini-window page trouble card") }
+    if question { TwinStub.notBuilt("mini-window page questions and modals") }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let fullscreen = tab.liveState.isFullscreen
+    let windowRadius = app.layout.windowCornerRadius
+    layer?.cornerRadius = fullscreen ? 0 : windowRadius
+    layer?.backgroundColor = fullscreen ? NSColor.black.cgColor : nil
+    background.isHidden = fullscreen
+    header.isHidden = fullscreen
+    background.frame = bounds
+    background.cornerRadius = windowRadius
+    let headerHeight = TwinMiniWindowHeader.height
+    header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
+    let card = fullscreen ? bounds : CGRect(x: 8, y: headerHeight, width: max(0, bounds.width - 16), height: max(0, bounds.height - headerHeight - 8))
+    let radius = fullscreen ? 0 : ShellGeometry.cardCornerRadius(windowCornerRadius: windowRadius)
+    let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
+    let page = card.insetBy(dx: inset, dy: inset)
+    host.frame = page
+    host.cornerRadius = max(0, radius - inset)
+    ground.isHidden = fullscreen
+    ground.frame = page
+    ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
+    outline.isHidden = fullscreen
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    // The first link from another app: under the header's right end, pointing at its ways out.
+    let state = controller.state
+    let showsTip = state.showsTip && !fullscreen && !pageQuestionShowing && !state.showWorkspaceList
+    if showsTip, tip == nil {
+      let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
+      addSubview(view)
+      tip = view
+    } else if !showsTip, let view = tip {
+      view.removeFromSuperview()
+      tip = nil
+    }
+    if let tip {
+      let size = tip.fittingSize
+      tip.frame = CGRect(x: bounds.width - 10 - size.width, y: headerHeight + 4, width: size.width, height: size.height)
+    }
+  }
+}
+
+/// `MiniWindowBackground`: the stand-in desktop under it where the test runs want one, then the frame's glass with the
+/// static background's fill (before macOS 26, the full-screen UI blur under the static background at 60 %).
+@MainActor
+final class TwinMiniWindowBackground: NSView {
+  private let app: AppState
+  private var standIn: TwinStandInDesktop?
+  private let fill = NSView()
+  private var glass: NSView?
+  var cornerRadius: CGFloat = 16 { didSet { needsLayout = true } }
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.wantsLayer = true
+    if #available(macOS 26, *), LiquidGlass.isAvailable {
+      let view = NSGlassEffectView()
+      view.contentView = fill
+      addSubview(view)
+      glass = view
+    } else {
+      let blur = NSVisualEffectView()
+      blur.material = .fullScreenUI
+      blur.blendingMode = .behindWindow
+      blur.state = .followsWindowActiveState
+      addSubview(blur)
+      glass = blur
+      addSubview(fill)
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    if app.showsStandInDesktop {
+      let view = standIn ?? {
+        let view = TwinStandInDesktop()
+        addSubview(view, positioned: .below, relativeTo: nil)
+        standIn = view
+        return view
+      }()
+      view.frame = bounds
+    } else {
+      standIn?.removeFromSuperview()
+      standIn = nil
+    }
+    glass?.frame = bounds
+    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
+      view.cornerRadius = cornerRadius
+      fill.frame = view.bounds
+      fill.alphaValue = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
+    } else {
+      fill.frame = bounds
+      fill.alphaValue = 0.6
+    }
+    fill.layer?.backgroundColor = NSColor.staticBackground.cgColor(in: appearance)
+  }
+}
+
+/// The header (Window/MiniWindowHeaders.swift's `MiniWindowHeaderView`): 46 pt; its 36 pt row 5 pt down, 12 pt in, 10 pt
+/// apart: the window's own lights (hidden in full screen), the title pill (the workspace breadcrumb for a page popped
+/// out of the sidebar), then the ways out (`TwinMiniWindowActions`). On the window's drag surface (always shown).
+@MainActor
+final class TwinMiniWindowHeader: NSView {
+  static let height: CGFloat = 46
+  private let app: AppState
+  private let tab: BrowserTab
+  private let state: MiniWindowState
+  private let chrome = TopBarChromeNSView()
+  private let lights: TwinTrafficLights
+  private let pill: TwinTitlePill
+  private let actions: TwinMiniWindowActions
+  private var observation: TwinObservation?
+
+  init(app: AppState, tab: BrowserTab, state: MiniWindowState, workspaceList: MiniWindowWorkspaceList?) {
+    self.app = app
+    self.tab = tab
+    self.state = state
+    lights = TwinTrafficLights(app: app, prefix: "miniWindow", isKey: { [weak state] in state?.looksKey ?? true },
+                               close: { [weak app, weak tab] in if let app, let tab { app.effects.closeMiniWindow(tab) } },
+                               minimize: { [weak app, weak tab] in
+                                 if let app, let tab { app.effects.miniWindows.window(for: tab.id)?.miniaturize(nil) }
+                               })
+    pill = TwinTitlePill(app: app, side: false)
+    actions = TwinMiniWindowActions(app: app, tab: tab, state: state, workspaceList: workspaceList)
+    super.init(frame: .zero)
+    wantsLayer = true
+    chrome.alwaysShowTopBar = true
+    for view in [chrome, lights, pill, actions] as [NSView] { addSubview(view) }
+    pill.miniWindow = true
+    pill.showsWorkspace = !state.external
+    pill.tab = tab
+    observation = TwinObservation(read: { [weak self] in _ = self?.state.isFullScreen }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    chrome.frame = bounds
+    let row = CGRect(x: 12, y: 5, width: max(0, bounds.width - 24), height: Metrics.tabPillHeight)
+    var x = row.minX
+    lights.isHidden = state.isFullScreen
+    if !state.isFullScreen {
+      let size = lights.intrinsicContentSize
+      lights.frame = CGRect(x: x, y: row.midY - size.height / 2, width: size.width, height: size.height)
+      x = lights.frame.maxX + 10
+    }
+    let actionsWidth = actions.fittingSize.width
+    actions.frame = CGRect(x: row.maxX - actionsWidth, y: row.minY, width: actionsWidth, height: row.height)
+    pill.frame = CGRect(x: x, y: row.midY - Metrics.topBarRowHeight / 2, width: max(0, actions.frame.minX - 10 - x), height: Metrics.topBarRowHeight)
+  }
+}
+
+/// The header's ways out, one group (`MiniWindowActions`): ✓ (or the lock on a locked page), then the pop-in icon, or
+/// "Keep in <workspace>" and ⌄ for a link from another app: 25 pt buttons in a 36 pt pill with 5 pt around them, on the
+/// sidebar cards' embossed background; a hairline between two buttons, gone while either is hovered (0.1 s). The
+/// buttons take a page row's look and shrink while held (85 %, words 95 %).
+@MainActor
+final class TwinMiniWindowActions: NSView {
+  private let app: AppState
+  private let tab: BrowserTab
+  private let state: MiniWindowState
+  private let workspaceList: MiniWindowWorkspaceList?
+  private let background: TwinEmbossedCard
+  private let done = TwinTabActionButton(symbol: "checkmark")
+  private let popIn = TwinTabActionButton(symbol: "pip.exit")
+  private let keep: KeepButton
+  private let chevron = TwinTabActionButton(symbol: "chevron.down")
+  private let chevronSurface = WorkspaceListChevronNSView()
+  private let dividers = [CALayer(), CALayer()]
+  private var tips: [TwinToolTip] = []
+  private var hovered: Set<ObjectIdentifier> = []
+  private var observation: TwinObservation?
+
+  init(app: AppState, tab: BrowserTab, state: MiniWindowState, workspaceList: MiniWindowWorkspaceList?) {
+    self.app = app
+    self.tab = tab
+    self.state = state
+    self.workspaceList = workspaceList
+    background = TwinEmbossedCard(app: app)
+    keep = KeepButton(app: app, tab: tab)
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(background)
+    for button in [done, popIn, chevron] {
+      button.pressScale = 0.85
+      addSubview(button)
+    }
+    popIn.mirrored = true
+    addSubview(keep)
+    addSubview(chevronSurface)
+    for d in dividers {
+      d.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      layer?.addSublayer(d)
+    }
+    done.action = { [weak self] in
+      guard let self else { return }
+      if self.tab.locked || self.tab.isApplet { self.app.effects.returnFromMiniWindow(self.tab) } else { self.app.actions.removeTab(self.tab) }
+    }
+    popIn.action = { [weak self] in
+      guard let self else { return }
+      self.app.effects.returnFromMiniWindow(self.tab)
+    }
+    keep.action = { [weak self] in
+      guard let self else { return }
+      self.app.effects.returnFromMiniWindow(self.tab)
+    }
+    for (view, id) in [(done as NSView, "miniWindow.done"), (popIn, "miniWindow.popOutExit"), (keep, "miniWindow.openIn"),
+                       (chevronSurface, "miniWindow.openIn.list")] {
+      view.setAccessibilityIdentifier(id)
+      E2EViewFramesTwin.tag(view, "\(id).\(tab.id.uuidString)")
+    }
+    for button in [done, popIn, chevron] as [TwinTabActionButton] {
+      button.onHover = { [weak self, weak button] on in
+        guard let self, let button else { return }
+        if on { self.hovered.insert(ObjectIdentifier(button)) } else { self.hovered.remove(ObjectIdentifier(button)) }
+        self.updateDividers()
+      }
+    }
+    keep.onHover = { [weak self] on in
+      guard let self else { return }
+      if on { self.hovered.insert(ObjectIdentifier(self.keep)) } else { self.hovered.remove(ObjectIdentifier(self.keep)) }
+      self.updateDividers()
+    }
+    // ⌄: the list's own press surface over the glyph (it opens and closes the list), its hover and press shown below.
+    chevronSurface.pointer = true
+    chevronSurface.list = workspaceList
+    workspaceList?.attach(anchor: chevronSurface)
+    chevronSurface.onHover = { [weak self] on in
+      guard let self else { return }
+      if on { self.hovered.insert(ObjectIdentifier(self.chevron)) } else { self.hovered.remove(ObjectIdentifier(self.chevron)) }
+      self.chevron.forcedHover = on || self.state.showWorkspaceList
+      self.updateDividers()
+    }
+    tips = [
+      TwinToolTip(on: done, app: app) { [weak self] in
+        guard let self else { return [] }
+        if self.tab.locked { return [DewToolTip("Locked: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
+        return [DewToolTip(self.tab.isApplet ? "Done: back to the main window" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
+      },
+      TwinToolTip(on: popIn, app: app) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Back to the main window", shortcut: self.app.keycaps(.toggleMainPagePopOut))]
+      },
+      TwinToolTip(on: keep, app: app) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Keep it in the main window", shortcut: self.app.keycaps(.toggleMainPagePopOut))]
+      },
+      TwinToolTip(on: chevronSurface, app: app) { [weak self] in
+        guard let self, !self.state.showWorkspaceList else { return [] }
+        return [DewToolTip("Another workspace", shortcut: self.app.keycaps(.moveMainPage))]
+      },
+    ]
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.tab.locked
+      _ = self.tab.workspace?.id
+      _ = self.tab.workspace?.title
+      _ = self.tab.workspace?.workspaceIcon
+      _ = self.state.showWorkspaceList
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.chevron.forcedHover = self.state.showWorkspaceList || self.hovered.contains(ObjectIdentifier(self.chevron))
+      self.needsLayout = true
+      self.superview?.needsLayout = true
+    })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var external: Bool { state.external && tab.workspace != nil }
+
+  override var fittingSize: NSSize {
+    let w = Metrics.leftIconWidth
+    let inner = external ? w + 1 + keep.fittingSize.width + 1 + (workspaceList != nil ? w : 0) : w + 1 + w
+    return NSSize(width: inner + 2 * Metrics.tabPadding, height: Metrics.tabPillHeight)
+  }
+
+  private func updateDividers() {
+    let lit = { (view: NSView) in self.hovered.contains(ObjectIdentifier(view)) }
+    let doneLit = lit(done)
+    let hidden: [Bool] = external
+      ? [doneLit || lit(keep), lit(keep) || lit(chevron) || state.showWorkspaceList]
+      : [doneLit || lit(popIn), true]
+    for (d, hide) in zip(dividers, hidden) {
+      TwinLayerMotion.set(d, "opacity", to: hide ? 0 : 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    background.frame = bounds
+    let w = Metrics.leftIconWidth
+    let box = CGRect(x: Metrics.tabPadding, y: Metrics.tabPadding, width: bounds.width - 2 * Metrics.tabPadding,
+                     height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
+    var x = box.minX
+    done.shownSymbol = tab.locked ? "lock.fill" : "checkmark"
+    done.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
+    x += w
+    for d in dividers { d.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance) }
+    func divider(_ k: Int) {
+      dividers[k].frame = CGRect(x: x, y: box.midY - 7, width: 1, height: 14)
+      x += 1
+    }
+    popIn.isHidden = external
+    keep.isHidden = !external
+    chevron.isHidden = !external || workspaceList == nil
+    chevronSurface.isHidden = chevron.isHidden
+    dividers[1].isHidden = !external
+    divider(0)
+    if external, let workspace = tab.workspace {
+      keep.show(workspace)
+      let kw = keep.fittingSize.width
+      keep.frame = CGRect(x: x, y: box.minY, width: kw, height: box.height)
+      x += kw
+      divider(1)
+      if workspaceList != nil {
+        chevron.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
+        chevronSurface.frame = chevron.frame
+      }
+    } else {
+      popIn.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
+    }
+    updateDividers()
+  }
+
+  /// "Keep in <workspace icon> <workspace>" (a page row's text action: 13 pt, primary 50 %, 60 % hovered, 6 pt in, at
+  /// most 240 pt): the page stays in that workspace and shows in the main window.
+  final class KeepButton: NSView {
+    var action: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
+    private let app: AppState
+    private let tab: BrowserTab
+    private let lead = NSTextField(labelWithString: "Keep in")
+    private let icon = CALayer()
+    private let name = NSTextField(labelWithString: "")
+    private var iconSize = CGSize(width: 13, height: 13)
+    private var hovering = false
+    private var pressed = false
+    private var tracking: NSTrackingArea?
+    private let content = NSView()
+
+    init(app: AppState, tab: BrowserTab) {
+      self.app = app
+      self.tab = tab
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = Metrics.tabActionCornerRadius
+      layer?.cornerCurve = .continuous
+      content.wantsLayer = true
+      addSubview(content)
+      for label in [lead, name] {
+        label.font = .systemFont(ofSize: 13)
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        content.addSubview(label)
+      }
+      icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      content.layer?.addSublayer(icon)
+      setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private var workspace: Workspace?
+
+    func show(_ workspace: Workspace) {
+      self.workspace = workspace
+      name.stringValue = workspace.displayTitle
+      setAccessibilityLabel("Keep in \(workspace.displayTitle)")
+      needsLayout = true
+    }
+
+    override var fittingSize: NSSize {
+      let text = (lead.intrinsicContentSize.width - 4) + 4 + iconSize.width + 4 + (name.intrinsicContentSize.width - 4)
+      return NSSize(width: min(240, text + 12), height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+      let ink = NSColor.labelColor.opacity(hovering ? 0.6 : 0.5)
+      lead.textColor = ink
+      name.textColor = ink
+      content.frame = bounds
+      // `OpenInWorkspaceIcon`: the workspace's icon at the text's size (glyphs 3 pt larger), images r3.
+      if let workspace {
+        let shown = workspace.workspaceIcon
+        var box: CGFloat = 13
+        if case .symbolOrEmoji = shown { box = 16 }
+        if let drawn = TwinWorkspaceIcon.draw(shown, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
+                                              maxGlyphWidth: nil, appearance: appearance, scale: scale) {
+          icon.contents = drawn.image
+          icon.contentsScale = scale
+          iconSize = CGSize(width: box, height: box)
+          var x: CGFloat = 6
+          let ls = lead.intrinsicContentSize
+          lead.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+          x += ls.width - 4 + 4
+          icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - box) / 2)
+          x += box + 4
+          let ns = name.intrinsicContentSize
+          name.frame = CGRect(x: x - 2, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, bounds.width - 6 - x + 4)), height: ns.height)
+        }
+      }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    private func setPressed(_ on: Bool) {
+      guard on != pressed, let layer = content.layer else { return }
+      pressed = on
+      let s: CGFloat = on ? 0.95 : 0.9999
+      let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
+      var t = CATransform3DMakeTranslation(c.x, c.y, 0)
+      t = CATransform3DScale(t, s, s, 1)
+      t = CATransform3DTranslate(t, -c.x, -c.y, 0)
+      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: t),
+                              animation: AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; onHover?(true); needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; onHover?(false); needsLayout = true }
+    override func mouseDown(with event: NSEvent) { setPressed(true) }
+    override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+    override func mouseUp(with event: NSEvent) {
+      setPressed(false)
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+
+    override func resetCursorRects() {
+      super.resetCursorRects()
+      addCursorRect(bounds, cursor: .pointingHand)
+    }
+  }
+}
+
+/// A link from another app's first mini-window (`MiniWindowExternalTip`): "Links from other apps open here" (body
+/// semibold) and its keys (callout, 90 %), white where it reads on the accent (else a dark ink), on the accent (r9),
+/// 9 pt above and below, 12 pt in, 26 at the right for ✕; 260 pt wide; Apple's big shadow.
+@MainActor
+final class TwinMiniWindowTip: NSView {
+  private let titleLabel = NSTextField(labelWithString: "Links from other apps open here")
+  private let keysLabel = NSTextField(wrappingLabelWithString: "")
+  private let close = NSButton()
+  private let dismiss: () -> Void
+  private let app: AppState
+
+  init(app: AppState, tab: BrowserTab, dismiss: @escaping () -> Void) {
+    self.app = app
+    self.dismiss = dismiss
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 9
+    layer?.cornerCurve = .continuous
+    layer?.shadowColor = NSColor.black.cgColor
+    layer?.shadowOpacity = 0.3
+    layer?.shadowRadius = 10
+    layer?.shadowOffset = CGSize(width: 0, height: -7)
+    titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+    keysLabel.font = .systemFont(ofSize: 12)
+    let shortcuts = app.commandSystem?.env.shortcuts
+    let keys = [shortcuts?.glyphs(for: .toggleMainPagePopOut).map { "\($0) keeps it in \(tab.workspace?.displayTitle ?? "its workspace")" },
+                shortcuts?.glyphs(for: .doneMainPage).map { "\($0) when you're done" }].compactMap { $0 }
+    keysLabel.stringValue = keys.joined(separator: " · ")
+    keysLabel.isHidden = keys.isEmpty
+    close.isBordered = false
+    close.title = ""
+    close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
+      .withSymbolConfiguration(.init(pointSize: 10, weight: .bold))
+    close.target = self
+    close.action = #selector(tapClose)
+    close.setAccessibilityIdentifier("miniWindow.tip.dismiss")
+    for view in [titleLabel, keysLabel, close] as [NSView] { addSubview(view) }
+    setAccessibilityIdentifier("miniWindow.tip")
+    E2EViewFramesTwin.tag(self, "miniWindow.tip.\(tab.id.uuidString)")
+    E2EViewFramesTwin.tag(close, "miniWindow.tip.dismiss")
+    TwinStub.notBuilt("mini-window tip's wide faint shadow")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  @objc private func tapClose() { dismiss() }
+
+  override var fittingSize: NSSize {
+    let width: CGFloat = 260
+    let ts = titleLabel.intrinsicContentSize
+    var h = 9 + ts.height
+    if !keysLabel.isHidden {
+      h += 2 + keysLabel.sizeThatFits(NSSize(width: width - 12 - 26 + 4, height: .greatestFiniteMagnitude)).height
+    }
+    return NSSize(width: width, height: ceil(h + 9))
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let accent = app.palette.accent
+    layer?.backgroundColor = accent.cgColor(in: appearance)
+    let ink = NSColor.white.readable(on: accent)
+    titleLabel.textColor = ink
+    keysLabel.textColor = ink.opacity(0.9)
+    close.contentTintColor = NSColor.white.readable(on: accent, minimum: Contrast.icon, opacity: 0.8).opacity(0.8)
+    let ts = titleLabel.intrinsicContentSize
+    titleLabel.frame = CGRect(x: 12 - 2, y: 9, width: min(ts.width, bounds.width - 12 - 26 + 4), height: ts.height)
+    if !keysLabel.isHidden {
+      let ks = keysLabel.sizeThatFits(NSSize(width: bounds.width - 12 - 26 + 4, height: .greatestFiniteMagnitude))
+      keysLabel.frame = CGRect(x: 12 - 2, y: titleLabel.frame.maxY + 2, width: ks.width, height: ks.height)
+    }
+    close.frame = CGRect(x: bounds.width - 8 - 14, y: 8, width: 14, height: 14)
+  }
+}

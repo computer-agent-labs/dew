@@ -617,6 +617,12 @@ final class TwinTabActionButton: NSView {
   var action: (() -> Void)?
   var onHover: ((Bool) -> Void)?
   var isEnabled = true
+  /// Shown hovered whatever the pointer does (a list it opened is up).
+  var forcedHover = false { didSet { if forcedHover != oldValue { setHover(hovering) } } }
+  /// A mini-window header button's press (`MiniWindowActionButtonStyle`): the glyph shrinks to this while held and
+  /// springs back; nil, no press.
+  var pressScale: CGFloat?
+  private var pressed = false
   private let symbol: String
   private let rotation: CGFloat
   private let managesTransform: Bool
@@ -641,9 +647,16 @@ final class TwinTabActionButton: NSView {
     layer?.cornerRadius = Metrics.tabActionCornerRadius
     layer?.cornerCurve = .continuous
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
-    layer?.addSublayer(glyph)
+    pressLayer.actions = ["bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(pressLayer)
+    pressLayer.addSublayer(glyph)
     setAccessibilityRole(.button)
   }
+
+  /// Holds the glyph: its press scale, apart from the glyph's own turn or mirror.
+  private let pressLayer = CALayer()
+  /// The glyph mirrored left to right (`scaleEffect(x: -1)`: the pop-in icon).
+  var mirrored = false { didSet { needsLayout = true } }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -654,15 +667,18 @@ final class TwinTabActionButton: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+    let lit = hovering || forcedHover
+    layer?.backgroundColor = NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance)
     if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = image.image
       glyph.contentsScale = image.scale
       glyph.bounds = CGRect(origin: .zero, size: image.size)
+      pressLayer.bounds = bounds
+      pressLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation)) }
-      glyph.opacity = hovering ? 1 : 0.85
+      if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation).scaledBy(x: mirrored ? -1 : 1, y: 1)) }
+      glyph.opacity = lit ? 1 : 0.85
     }
   }
 
@@ -675,8 +691,9 @@ final class TwinTabActionButton: NSView {
   }
 
   private func setHover(_ on: Bool) {
+    let changed = on != hovering
     hovering = on
-    onHover?(on)
+    if changed { onHover?(on) }
     let fade = CATransition()
     fade.duration = AnimationPolicy.app.enabled ? 0.1 : 0
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -686,8 +703,17 @@ final class TwinTabActionButton: NSView {
 
   override func mouseEntered(with event: NSEvent) { setHover(true) }
   override func mouseExited(with event: NSEvent) { setHover(false) }
-  override func mouseDown(with event: NSEvent) {}
+  private func setPressed(_ on: Bool) {
+    guard let pressScale, on != pressed else { return }
+    pressed = on
+    let animation = AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3))
+    TwinLayerMotion.set(pressLayer, "transform.scale", to: on ? pressScale : 0.9999, animation: animation)
+  }
+
+  override func mouseDown(with event: NSEvent) { setPressed(true) }
+  override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
   override func mouseUp(with event: NSEvent) {
+    setPressed(false)
     if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 

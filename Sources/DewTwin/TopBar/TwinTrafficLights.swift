@@ -13,20 +13,28 @@ final class TwinTrafficLights: NSView {
   private var observation: TwinObservation?
   private var hovered: Light?
 
-  init(app: AppState) {
+  /// Grey while this is false (the window isn't key); the main window's by default.
+  private let isKey: () -> Bool
+
+  /// The main window's lights.
+  convenience init(app: AppState) {
+    self.init(app: app, prefix: "topbar", isKey: { [weak app] in app?.isKeyWindow ?? true }, close: { [weak app] in
+      guard let app else { return }
+      app.services.windows.close(app)
+    }, minimize: { [weak app] in (app?.window ?? NSApp.keyWindow)?.miniaturize(nil) })
+  }
+
+  /// Lights acting on another window (a mini-window's: `MiniWindowTrafficLights`).
+  init(app: AppState, prefix: String, isKey: @escaping () -> Bool, close: @escaping () -> Void, minimize: @escaping () -> Void) {
     self.app = app
+    self.isKey = isKey
     super.init(frame: .zero)
     wantsLayer = true
     lights = [
-      Light(color: .accentComplement, symbol: "multiply", label: "Close", identifier: "topbar.trafficLights.close") { [weak app] in
-        guard let app else { return }
-        app.services.windows.close(app)
-      },
-      Light(color: .accentMain, symbol: "minus", label: "Minimize", identifier: "topbar.trafficLights.minimize") { [weak app] in
-        (app?.window ?? NSApp.keyWindow)?.miniaturize(nil)
-      },
+      Light(color: .accentComplement, symbol: "multiply", label: "Close", identifier: "\(prefix).trafficLights.close", action: close),
+      Light(color: .accentMain, symbol: "minus", label: "Minimize", identifier: "\(prefix).trafficLights.minimize", action: minimize),
       Light(color: .accentSide, symbol: "arrow.up.backward.and.arrow.down.forward", label: nil,
-            identifier: "topbar.trafficLights.fullScreen", action: nil),
+            identifier: "\(prefix).trafficLights.fullScreen", action: nil),
     ]
     for light in lights {
       addSubview(light)
@@ -35,7 +43,7 @@ final class TwinTrafficLights: NSView {
         light.setHovered(inside && !self.app.sidebar.isDragging)
       }
     }
-    observation = TwinObservation(read: { [weak self] in _ = self?.app.isKeyWindow }, changed: { [weak self] _ in
+    observation = TwinObservation(read: { [weak self] in _ = self?.isKey() }, changed: { [weak self] _ in
       self?.updateKey()
     })
     updateKey()
@@ -60,7 +68,7 @@ final class TwinTrafficLights: NSView {
   }
 
   private func updateKey() {
-    for light in lights { light.isKey = app.isKeyWindow }
+    for light in lights { light.isKey = isKey() }
   }
 
   override func viewDidChangeEffectiveAppearance() {

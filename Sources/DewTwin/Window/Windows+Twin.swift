@@ -7,8 +7,7 @@ import DewCore
 
 extension MiniWindowController {
   func makeRootView(tab: BrowserTab) -> NSView {
-    TwinStub.notBuilt("mini-window")
-    return NSView()
+    TwinMiniWindowRoot(app: app, controller: self, tab: tab)
   }
 }
 
