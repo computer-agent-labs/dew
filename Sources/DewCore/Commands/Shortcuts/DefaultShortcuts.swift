@@ -102,6 +102,10 @@ public struct ChromeShortcut: Sendable {
 }
 
 public enum DefaultShortcuts {
+  /// The classic shortcuts' trap commands (`ClassicShortcut.trapID`), built once: looked up for every key a page is
+  /// sent (`CommandEnvironment.isLayerBehind`).
+  public static let classicTrapIDs: Set<CommandID> = Set(classic.map(\.trapID))
+
   public static let classic: [ClassicShortcut] = [
     .init(shortcut: Shortcut("n", .command), command: .createWorkspace, mappedCommand: nil, prompt: "New window?", availableInModernMapping: true),
     // ⇧⌘N: a new incognito workspace in both mappings (2026-10-12; it was Traditional only).

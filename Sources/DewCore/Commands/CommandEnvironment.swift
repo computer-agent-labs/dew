@@ -144,7 +144,7 @@ public final class CommandEnvironment {
 
   public func isLayerBehind(_ id: CommandID) -> Bool {
     if registry[id]?.layerBehind == true { return true }
-    return DefaultShortcuts.classic.contains { $0.trapID == id }
+    return DefaultShortcuts.classicTrapIDs.contains(id)
   }
 
   /// Row for a command (nil when it has none or is inactive).

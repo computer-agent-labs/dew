@@ -316,13 +316,14 @@ public final class KeyEventPipeline {
         // edited: there ⌘Z is the Edit menu's (undo typing), like ⌘C / ⌘V.
         guard (preferDew && !snapshot.editableFocused) || keyboard.overrideMode || shortcut != Shortcut("z", .command) else { continue }
         let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
-        guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved
-                || (everyKey && !shortcut.isSingleKey) else { continue }
         // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
         // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode. Dew's
         // own rule, also under "Always the website": Chrome offers that key-down to the browser too, but has no Mac
-        // shortcut on a letter or an ⌥ letter for it to run.
+        // shortcut on a letter or an ⌥ letter for it to run. Checked before the layer-behind test: it is the cheap one,
+        // and for every key typed into a page's field it ends the pair.
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
+        guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved
+                || (everyKey && !shortcut.isSingleKey) else { continue }
         guard tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags) else { continue }
         return (pair.id, shortcut)
       }
