@@ -212,17 +212,23 @@ final class TwinAddressRow: NSView {
   private let isSelected: Bool
   private let action: () -> Void
   private let icon = CALayer()
-  private let symbol: String
+  private let rowSymbol: String
   private let title = NSTextField(labelWithString: "")
   private let summary = NSTextField(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
 
-  init(app: AppState, address: SavedAddress, isSelected: Bool, action: @escaping () -> Void) {
+  convenience init(app: AppState, address: SavedAddress, isSelected: Bool, action: @escaping () -> Void) {
+    self.init(app: app, symbol: address.label.lowercased() == "work" ? "building.2.fill" : "house.fill", title: address.title,
+              summary: address.summary, isSelected: isSelected, action: action)
+  }
+
+  /// Any saved thing's row (a card's too: `CardRow`).
+  init(app: AppState, symbol: String, title text: String, summary detail: String, isSelected: Bool, action: @escaping () -> Void) {
     self.app = app
     self.isSelected = isSelected
     self.action = action
-    symbol = address.label.lowercased() == "work" ? "building.2.fill" : "house.fill"
+    rowSymbol = symbol
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 6
@@ -230,15 +236,16 @@ final class TwinAddressRow: NSView {
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     title.font = .systemFont(ofSize: 13, weight: .medium)
-    title.stringValue = address.title
+    title.stringValue = text
     title.lineBreakMode = .byTruncatingTail
     addSubview(title)
     summary.font = .systemFont(ofSize: 10)
-    summary.stringValue = address.summary
+    summary.stringValue = detail
+    summary.isHidden = detail.isEmpty
     summary.lineBreakMode = .byTruncatingTail
     addSubview(summary)
     setAccessibilityRole(.button)
-    setAccessibilityLabel(address.title)
+    setAccessibilityLabel(text)
   }
 
   @available(*, unavailable)
@@ -246,20 +253,20 @@ final class TwinAddressRow: NSView {
 
   override var isFlipped: Bool { true }
 
-  var height: CGFloat { max(20, ceil(title.intrinsicContentSize.height) + ceil(summary.intrinsicContentSize.height)) + 20 }
+  var height: CGFloat { max(20, ceil(title.intrinsicContentSize.height) + (summary.isHidden ? 0 : ceil(summary.intrinsicContentSize.height))) + 20 }
 
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     layer?.backgroundColor = app.palette.accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
-    if let g = TwinSymbols.image(symbol, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+    if let g = TwinSymbols.image(rowSymbol, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       icon.contents = g.image
       icon.contentsScale = g.scale
       icon.frame = CGRect(x: 10 + (20 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     title.textColor = .labelColor
     summary.textColor = .secondaryLabelColor
-    let ts = title.intrinsicContentSize, ss = summary.intrinsicContentSize
+    let ts = title.intrinsicContentSize, ss = summary.isHidden ? .zero : summary.intrinsicContentSize
     let x: CGFloat = 40
     let w = max(0, bounds.width - x - 10 + 4)
     let top = (bounds.height - ts.height - ss.height) / 2

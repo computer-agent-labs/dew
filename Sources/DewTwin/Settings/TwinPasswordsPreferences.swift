@@ -4,7 +4,7 @@ import DewCore
 /// Settings › Passwords (`PasswordsPreferencesView` with `AutofillManagerTabs`, in AppKit): the password manager picker,
 /// 24 pt over the tab strip (Passwords, Addresses, Cards) and the chosen list.
 ///
-/// Not built yet: the Cards list, the toolbar's and fields' tooltips (`TwinStub`).
+/// Not built yet: the toolbar's and fields' tooltips (`TwinStub`).
 @MainActor
 final class TwinPasswordsPage: NSView {
   private let app: AppState
@@ -22,7 +22,7 @@ final class TwinPasswordsPage: NSView {
     section = app.passwords?.autofill == nil ? .passwords : env.autofillSection
     super.init(frame: .zero)
     wantsLayer = true
-    TwinStub.notBuilt("Settings › Passwords' Cards list, and its tooltips")
+    TwinStub.notBuilt("Settings › Passwords' tooltips")
     rebuildGroup()
     if system?.autofill != nil {
       for tab in AutofillSection.allCases {
@@ -74,6 +74,7 @@ final class TwinPasswordsPage: NSView {
       switch section {
       case .passwords: view = TwinPasswordManager(app: app, system: system)
       case .addresses where system.autofill != nil: view = TwinAddressManager(app: app, system: system.autofill!)
+      case .cards where system.autofill != nil: view = TwinCardManager(app: app, system: system.autofill!)
       case .addresses, .cards:
         view = TwinSettingsPage(app: app, id: nil) { [section] in
           [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "Saved \(section.title.lowercased()) aren't in this build yet.")])]
@@ -421,14 +422,22 @@ final class TwinPasswordManager: NSView {
 final class TwinPasswordsLock: NSView {
   private let app: AppState
   private let key = CALayer()
-  private let title = NSTextField(labelWithString: "Passwords are locked")
-  private let text = NSTextField(wrappingLabelWithString: "Authorize access with Touch ID or your password to manage passwords saved in Dew.")
+  private let title: NSTextField
+  private let text: NSTextField
+  private let symbol: String
+  private let symbolSize: CGFloat
   private var button: TwinPromptCard.ActionButton?
   var unlock: (() -> Void)?
   var authenticating = false { didSet { button?.alphaValue = authenticating ? 0.5 : 1 } }
 
-  init(app: AppState) {
+  /// The cards' lock says "Cards are locked" with a card (26 pt).
+  init(app: AppState, symbol: String = "key.fill", symbolSize: CGFloat = 30, title: String = "Passwords are locked",
+       text: String = "Authorize access with Touch ID or your password to manage passwords saved in Dew.") {
     self.app = app
+    self.symbol = symbol
+    self.symbolSize = symbolSize
+    self.title = NSTextField(labelWithString: title)
+    self.text = NSTextField(wrappingLabelWithString: text)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 10
@@ -437,11 +446,11 @@ final class TwinPasswordsLock: NSView {
     key.cornerCurve = .continuous
     key.contentsGravity = .center
     layer?.addSublayer(key)
-    title.font = .systemFont(ofSize: 13, weight: .medium)
-    addSubview(title)
-    text.font = .systemFont(ofSize: 13)
-    text.alignment = .center
-    addSubview(text)
+    self.title.font = .systemFont(ofSize: 13, weight: .medium)
+    addSubview(self.title)
+    self.text.font = .systemFont(ofSize: 13)
+    self.text.alignment = .center
+    addSubview(self.text)
     let b = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Unlock", role: .mainAction, shortcutEnabled: false) { [weak self] in
       guard let self, !self.authenticating else { return }
       self.unlock?()
@@ -461,7 +470,7 @@ final class TwinPasswordsLock: NSView {
     let scale = window?.backingScaleFactor ?? 2
     layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
     key.backgroundColor = app.palette.accent.cgColor(in: appearance)
-    if let g = TwinSymbols.image("key.fill", pointSize: 30, color: app.palette.background, appearance: appearance, scale: scale) {
+    if let g = TwinSymbols.image(symbol, pointSize: symbolSize, color: app.palette.background, appearance: appearance, scale: scale) {
       key.contents = g.image
       key.contentsScale = g.scale
     }
