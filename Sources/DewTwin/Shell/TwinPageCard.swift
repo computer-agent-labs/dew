@@ -22,6 +22,8 @@ final class TwinPageCard: NSView {
   private var poppedOut: TwinPoppedOutPlaceholder?
   /// ⌘F's bar over the page's top, under the band.
   private var findBar: TwinFindBar?
+  /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
+  private var slowPage: TwinSlowPageOverlay?
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
@@ -148,6 +150,7 @@ final class TwinPageCard: NSView {
     _ = tab.liveState.loadState.error
     _ = tab.liveState.pendingDeletion
     _ = tab.liveState.browserGeneration
+    _ = tab.liveState.trouble == nil
   }
 
   /// PaneContent's find bar: over the page while it's finding, under the band.
@@ -164,6 +167,23 @@ final class TwinPageCard: NSView {
       bar.removeFromSuperview()
       findBar = nil
     }
+  }
+
+  /// PaneContent's slow-page overlay (`.id(tab.id)`: a new one per page), over the page and under the find bar.
+  private func showSlowPage(_ tab: BrowserTab, frame: CGRect) {
+    guard tab.liveState.trouble == nil else {
+      slowPage?.removeFromSuperview()
+      slowPage = nil
+      return
+    }
+    if slowPage?.tab !== tab {
+      slowPage?.removeFromSuperview()
+      let view = TwinSlowPageOverlay(app: app, tab: tab)
+      if let findBar { addSubview(view, positioned: .below, relativeTo: findBar) } else { addSubview(view, positioned: .below, relativeTo: band) }
+      slowPage = view
+    }
+    slowPage?.frame = frame
+    slowPage?.topInset = max(0, bandHeight - frame.minY)
   }
 
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
@@ -193,6 +213,8 @@ final class TwinPageCard: NSView {
       showNewPage(true)
       findBar?.removeFromSuperview()
       findBar = nil
+      slowPage?.removeFromSuperview()
+      slowPage = nil
       return
     }
     showNewPage(false)
@@ -212,6 +234,7 @@ final class TwinPageCard: NSView {
       poppedOut = nil
     }
     if tab.liveState.loadState.error != nil { TwinStub.notBuilt("error page") }
+    showSlowPage(tab, frame: contentInClip)
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
       container.show(nil, frame: contentInClip)
       return
