@@ -1,0 +1,204 @@
+import AppKit
+import DewCore
+
+/// The shortcuts cheat sheet in the side panel (Modals/Screens/CommandCheatSheetView.swift, in AppKit): two switches
+/// (Expert Mode in the accent, Split Screen in fig), a search field on the background's highlight, then each section's
+/// title (13 pt medium, 16 pt above, 4 below) and its rows: the command's name in secondary, a 1 pt line at 10 %, the key
+/// caps (20 pt) in a 92 pt column (110 with split screen). The same commands, filter and order as today's
+/// (`CommandEnvironment.paletteCommands`, `CommandCategory.sections`).
+///
+/// Not built yet: the switches' tint, the soft top edge of the scroll, the popped-out key shadow, Esc leaving the search
+/// field, the " + key" after the split screen shift (`TwinStub`).
+@MainActor
+final class TwinCheatSheet: NSView {
+  private let env: CommandEnvironment
+  private let palette: Palette
+  private var includeSplitScreen = false
+  private let expert = NSSwitch()
+  private let split = NSSwitch()
+  private let expertLabel = NSTextField(labelWithString: "Expert Mode")
+  private let splitLabel = NSTextField(labelWithString: "Split Screen")
+  private let searchBox = NSView()
+  private let searchIcon = NSImageView()
+  private let search = NSTextField()
+  private let scroll = NSScrollView()
+  private let list = FlippedList()
+  private var observation: TwinObservation?
+
+  private struct Entry { var title: String; var keycaps: [String] }
+
+  init(env: CommandEnvironment, palette: Palette) {
+    self.env = env
+    self.palette = palette
+    super.init(frame: .zero)
+    wantsLayer = true
+    for label in [expertLabel, splitLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
+    expert.target = self
+    expert.action = #selector(toggleExpert)
+    split.target = self
+    split.action = #selector(toggleSplit)
+    searchBox.wantsLayer = true
+    searchBox.layer?.cornerRadius = 7
+    searchBox.layer?.cornerCurve = .continuous
+    searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+    searchIcon.contentTintColor = .labelColor
+    search.placeholderString = "Search Commands…"
+    search.isBordered = false
+    search.drawsBackground = false
+    search.focusRingType = .none
+    search.font = .systemFont(ofSize: 13)
+    search.target = self
+    search.action = #selector(searchChanged)
+    NotificationCenter.default.addObserver(self, selector: #selector(searchChanged), name: NSControl.textDidChangeNotification, object: search)
+    searchBox.addSubview(searchIcon)
+    searchBox.addSubview(search)
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = false
+    scroll.documentView = list
+    for view in [expert, expertLabel, split, splitLabel, searchBox, scroll] as [NSView] { addSubview(view) }
+    observation = TwinObservation(read: { [weak self] in
+      _ = self?.env.shortcuts.revision
+      _ = self?.env.settings.settings.expertMode
+      _ = self?.palette.background
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+    TwinStub.notBuilt("cheat sheet switch tint and soft scroll edge")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  @objc private func toggleExpert() { env.settings.settings.expertMode = expert.state == .on }
+  @objc private func toggleSplit() { includeSplitScreen = split.state == .on; needsLayout = true }
+  @objc private func searchChanged() { needsLayout = true }
+
+  /// Today's sections, filtered and ordered the same way.
+  private var sections: [(title: String, entries: [Entry])] {
+    let expertMode = env.settings.settings.expertMode
+    let terms = search.stringValue.lowercased().split(separator: " ", omittingEmptySubsequences: true)
+    let commands = env.paletteCommands().filter { command in
+      let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "")).split(separator: " ", omittingEmptySubsequences: true)
+      guard let last = terms.last else { return true }
+      return terms.dropLast().allSatisfy { haystack.contains($0) } && haystack.contains { $0.hasPrefix(last) }
+    }.filter { command in
+      let keys = command.shortcutStrings
+      guard !keys.isEmpty else { return false }
+      guard expertMode || (!keys.contains("option") && !keys.contains("control")) || keys == ["option", "o"] else { return false }
+      return includeSplitScreen || !keys.contains("shift")
+    }
+    let sections = CommandCategory.sections(commands, by: \.row.category).map { category, commands in
+      (category, commands.map { Entry(title: $0.row.title, keycaps: $0.shortcutStrings) })
+    }
+    let byCategory = Dictionary(uniqueKeysWithValues: sections)
+    let keyActions: [Entry] = [
+      Entry(title: "Search all Dew Commands", keycaps: env.shortcuts.keycaps(for: .lazySearchCommands)),
+      byCategory[.lazySearch]?.first { $0.title.contains("Lazy") },
+      byCategory[.navigation]?.first { $0.title.contains("Undo") },
+      byCategory[.help]?.first { $0.title.contains("cheat") },
+    ].compactMap { $0 }
+    return [("Key Actions", keyActions)] + sections.filter { $0.0 != .help }.map { ($0.0.sectionTitle, $0.1) }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let inset: CGFloat = 10
+    let width = bounds.width - 2 * inset
+    expert.state = env.settings.settings.expertMode ? .on : .off
+    split.state = includeSplitScreen ? .on : .off
+    // Two toggles side by side, each half the width (5 pt apart): a regular switch drawn at 80 % in its full-size
+    // slot (`scaleEffect` keeps the layout size), the title 10 pt after it, tops aligned.
+    var y: CGFloat = 5
+    let half = (width - 5) / 2
+    for (index, (toggle, label)) in [(expert, expertLabel), (split, splitLabel)].enumerated() {
+      let x = inset + CGFloat(index) * (half + 5)
+      let t = toggle.intrinsicContentSize
+      toggle.frame = CGRect(x: x + t.width * 0.1, y: y + t.height * 0.1, width: t.width * 0.8, height: t.height * 0.8)
+      toggle.bounds = CGRect(origin: .zero, size: t)
+      let l = label.intrinsicContentSize
+      label.frame = CGRect(x: x + t.width + 10, y: y, width: min(l.width, max(0, half - t.width - 10)), height: l.height)
+    }
+    y += max(expert.intrinsicContentSize.height, expertLabel.intrinsicContentSize.height) + 10
+    // The search field: on the panel colour's highlight, 5 pt in (8 at its leading edge, 8 above and below), the glass
+    // 8 pt before the text.
+    searchBox.layer?.backgroundColor = palette.background.highlighted(.low).cgColor(in: appearance)
+    let fieldHeight = ceil(search.intrinsicContentSize.height)
+    let iconSize = searchIcon.image?.size ?? CGSize(width: 15, height: 15)
+    let contentHeight = max(fieldHeight, iconSize.height)
+    searchBox.frame = CGRect(x: inset, y: y, width: width, height: contentHeight + 16)
+    searchIcon.frame = CGRect(x: 8, y: 8 + (contentHeight - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+    let textX = searchIcon.frame.maxX + 8
+    search.frame = CGRect(x: textX, y: 8 + (contentHeight - fieldHeight) / 2, width: max(0, width - textX - 5), height: fieldHeight)
+    y = searchBox.frame.maxY
+    scroll.frame = CGRect(x: inset + 10, y: y, width: width - 10, height: max(0, bounds.height - y))
+    list.layout(sections: sections.map { ($0.title, $0.entries.map { ($0.title, $0.keycaps) }) }, includeSplit: includeSplitScreen,
+                width: scroll.bounds.width, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+  }
+
+  /// The scrolling list: titles and rows, laid out by hand.
+  final class FlippedList: NSView {
+    override var isFlipped: Bool { true }
+    private var labels: [NSTextField] = []
+    private var lines: [CALayer] = []
+    private var caps: [CALayer] = []
+
+    func layout(sections: [(String, [(String, [String])])], includeSplit: Bool, width: CGFloat, appearance: NSAppearance, scale: CGFloat) {
+      labels.forEach { $0.removeFromSuperview() }
+      lines.forEach { $0.removeFromSuperlayer() }
+      caps.forEach { $0.removeFromSuperlayer() }
+      labels = []; lines = []; caps = []
+      wantsLayer = true
+      let keycapWidth: CGFloat = includeSplit ? 110 : 92
+      var y: CGFloat = 0
+      var rows = sections
+      if includeSplit { rows.insert(("Split Screen Shortcuts", [("Split Screen Action", ["shift"])]), at: 0) }
+      for (title, entries) in rows where !entries.isEmpty {
+        let header = NSTextField(labelWithString: title)
+        header.font = .systemFont(ofSize: 13, weight: .medium)
+        header.textColor = .labelColor
+        y += 16
+        let hs = header.intrinsicContentSize
+        header.frame = CGRect(x: 0, y: y, width: width, height: hs.height)
+        addSubview(header)
+        labels.append(header)
+        y += hs.height + 4
+        for (name, keys) in entries {
+          let label = NSTextField(labelWithString: name)
+          label.font = .systemFont(ofSize: 13)
+          label.textColor = .secondaryLabelColor
+          let ls = label.intrinsicContentSize
+          let rowHeight = max(20, ls.height)
+          label.frame = CGRect(x: 0, y: y + (rowHeight - ls.height) / 2, width: ls.width, height: ls.height)
+          addSubview(label)
+          labels.append(label)
+          // The key caps at the column's right edge.
+          var images: [(CGImage, CGSize)] = keys.compactMap { key in
+            TwinKeycap.image(key, size: 20, style: key == "shift" ? .secondary : .plain, appearance: appearance, scale: scale)
+          }
+          if name == "Split Screen Action" { images = Array(images.prefix(1)) }
+          let capsWidth = images.reduce(0) { $0 + $1.1.width }
+          var cx = width - max(keycapWidth, capsWidth)
+          let line = CALayer()
+          line.backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.1).cgColor
+          line.cornerRadius = 1
+          line.frame = CGRect(x: label.frame.maxX + 8 + 5, y: y + rowHeight / 2 - 0.5, width: max(0, cx - 8 - 5 - (label.frame.maxX + 8 + 5)), height: 1)
+          layer?.addSublayer(line)
+          lines.append(line)
+          for (image, size) in images {
+            let cap = CALayer()
+            cap.contents = image
+            cap.contentsScale = scale
+            cap.frame = CGRect(x: cx, y: y + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+            layer?.addSublayer(cap)
+            caps.append(cap)
+            cx += size.width
+          }
+          y += rowHeight + 2
+        }
+      }
+      frame = CGRect(x: 0, y: 0, width: width, height: y + 20)
+    }
+  }
+}

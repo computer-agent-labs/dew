@@ -19,6 +19,7 @@ final class TwinRootView: NSView {
   /// Split screen: the side page's card, or the side view on its panel glass (SidePaneCard).
   private let sideCard: TwinPageCard
   private let sidePanel: TwinPanelGlass
+  private let sideViews: TwinSideViews
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
@@ -32,6 +33,7 @@ final class TwinRootView: NSView {
     sidebar = TwinSidebar(app: app)
     sideCard = TwinPageCard(app: app, pane: .side)
     sidePanel = TwinPanelGlass(app: app)
+    sideViews = TwinSideViews(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -40,6 +42,7 @@ final class TwinRootView: NSView {
     addSubview(mainCard)
     addSubview(sideCard)
     addSubview(sidePanel)
+    addSubview(sideViews)
     addSubview(topBar)
     addSubview(sidebar)
     observeState()
@@ -74,6 +77,7 @@ final class TwinRootView: NSView {
     if let card = geo.sideCard, let content = geo.sideContent, !app.rightPanel.showHover {
       sideCard.isHidden = !sideShowsPage
       sidePanel.isHidden = sideShowsPage
+      sideViews.isHidden = sideShowsPage
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, motion: motion)
         shadows.append(Self.shadowCard(card: card, cornerRadius: geo.cornerRadius))
@@ -81,12 +85,13 @@ final class TwinRootView: NSView {
         sidePanel.cornerRadius = geo.cornerRadius
         TwinLayerMotion.set(sidePanel, frame: card, animation: motion)
         shadows.append(TwinCardShadow.Card(rect: card, cornerRadius: geo.cornerRadius, coverRadius: geo.cornerRadius))
-        TwinStub.notBuilt("side views (cheat sheet, downloads, Dew Agent, extensions, home)")
+        sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: motion)
       }
     } else {
       if app.rightPanel.showHover { TwinStub.notBuilt("split screen drop target") }
       sideCard.isHidden = true
       sidePanel.isHidden = true
+      sideViews.isHidden = true
     }
     if geo.sideCard != nil { TwinStub.notBuilt("split handle") }
     cardShadow.show(shadows, animation: motion)
