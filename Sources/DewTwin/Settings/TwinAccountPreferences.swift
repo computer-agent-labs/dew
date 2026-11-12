@@ -30,14 +30,7 @@ enum TwinAccountPreferences {
       return groups
     }
     // "Last synced 3 min. ago" refreshes while shown (today's 30 s `TimelineView`).
-    Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak page] timer in
-      let gone = MainActor.assumeIsolated {
-        guard let page else { return true }
-        if page.window != nil { page.reload() }
-        return false
-      }
-      if gone { timer.invalidate() }
-    }
+    TwinRefresher.start(page, every: 30)
     return page
   }
 
@@ -207,6 +200,28 @@ final class TwinAccountProfileRow: NSView {
     case "quick": return .labelColor
     default: return Swatch.blue.highlighted(.low)
     }
+  }
+}
+
+/// Builds a settings page again every few seconds while it's on screen, until it's gone.
+@MainActor
+final class TwinRefresher: NSObject {
+  private weak var page: TwinSettingsPage?
+  private var timer: Timer?
+
+  static func start(_ page: TwinSettingsPage, every interval: TimeInterval) {
+    let refresher = TwinRefresher()
+    refresher.page = page
+    refresher.timer = Timer.scheduledTimer(timeInterval: interval, target: refresher, selector: #selector(tick), userInfo: nil, repeats: true)
+  }
+
+  @objc private func tick() {
+    guard let page else {
+      timer?.invalidate()
+      timer = nil
+      return
+    }
+    if page.window != nil { page.reload() }
   }
 }
 
