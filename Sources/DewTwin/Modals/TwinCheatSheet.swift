@@ -7,7 +7,7 @@ import DewCore
 /// caps (20 pt) in a 92 pt column (110 with split screen). The same commands, filter and order as today's
 /// (`CommandEnvironment.paletteCommands`, `CommandCategory.sections`).
 ///
-/// Not built yet: the switches' tint, the soft top edge of the scroll, the popped-out key shadow, Esc leaving the search
+/// Not built yet: the switches' tint, the soft top edge of the scroll, the popped-out key shadow's faint layers, Esc leaving the search
 /// field, the " + key" after the split screen shift (`TwinStub`).
 @MainActor
 final class TwinCheatSheet: NSView {
@@ -134,7 +134,7 @@ final class TwinCheatSheet: NSView {
     y = searchBox.frame.maxY
     scroll.frame = CGRect(x: inset + 10, y: y, width: width - 10, height: max(0, bounds.height - y))
     list.layout(sections: sections.map { ($0.title, $0.entries.map { ($0.title, $0.keycaps) }) }, includeSplit: includeSplitScreen,
-                width: scroll.bounds.width, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+                width: scroll.bounds.width, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
   }
 
   /// The scrolling list: titles and rows, laid out by hand.
@@ -144,7 +144,7 @@ final class TwinCheatSheet: NSView {
     private var lines: [CALayer] = []
     private var caps: [CALayer] = []
 
-    func layout(sections: [(String, [(String, [String])])], includeSplit: Bool, width: CGFloat, appearance: NSAppearance, scale: CGFloat) {
+    func layout(sections: [(String, [(String, [String])])], includeSplit: Bool, width: CGFloat, palette: Palette, appearance: NSAppearance, scale: CGFloat) {
       labels.forEach { $0.removeFromSuperview() }
       lines.forEach { $0.removeFromSuperlayer() }
       caps.forEach { $0.removeFromSuperlayer() }
@@ -169,32 +169,27 @@ final class TwinCheatSheet: NSView {
           label.font = .systemFont(ofSize: 13)
           label.textColor = .secondaryLabelColor
           let ls = label.intrinsicContentSize
-          let rowHeight = max(20, ls.height)
-          label.frame = CGRect(x: 0, y: y + (rowHeight - ls.height) / 2, width: ls.width, height: ls.height)
+          label.frame = CGRect(x: 0, y: y, width: ls.width, height: ls.height)
           addSubview(label)
           labels.append(label)
-          // The key caps at the column's right edge.
-          var images: [(CGImage, CGSize)] = keys.compactMap { key in
-            TwinKeycap.image(key, size: 20, style: key == "shift" ? .secondary : .plain, appearance: appearance, scale: scale)
+          // The key caps in their column at the trailing edge, popped out (`KeycapView(poppedOut: true, size: 20)`).
+          var drawn: [TwinKeycap.Drawn] = keys.compactMap { key in
+            TwinKeycap.image(key, poppedOut: true, size: 20, style: key == "shift" ? .secondary : .plain, filled: true,
+                             palette: palette, appearance: appearance, scale: scale)
           }
-          if name == "Split Screen Action" { images = Array(images.prefix(1)) }
-          let capsWidth = images.reduce(0) { $0 + $1.1.width }
-          var cx = width - max(keycapWidth, capsWidth)
+          if name == "Split Screen Action" { drawn = Array(drawn.prefix(1)); TwinStub.notBuilt("cheat sheet \" + key\" text") }
+          let capsWidth = drawn.reduce(0) { $0 + $1.layout.width }
+          let capsHeight = drawn.map(\.layout.height).max() ?? 0
+          let rowHeight = max(capsHeight, ls.height)
+          label.frame.origin.y = y + (rowHeight - ls.height) / 2
+          let cx = width - max(keycapWidth, capsWidth)
           let line = CALayer()
-          line.backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.1).cgColor
+          line.backgroundColor = NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance)
           line.cornerRadius = 1
           line.frame = CGRect(x: label.frame.maxX + 8 + 5, y: y + rowHeight / 2 - 0.5, width: max(0, cx - 8 - 5 - (label.frame.maxX + 8 + 5)), height: 1)
           layer?.addSublayer(line)
           lines.append(line)
-          for (image, size) in images {
-            let cap = CALayer()
-            cap.contents = image
-            cap.contentsScale = scale
-            cap.frame = CGRect(x: cx, y: y + (rowHeight - size.height) / 2, width: size.width, height: size.height)
-            layer?.addSublayer(cap)
-            caps.append(cap)
-            cx += size.width
-          }
+          if let host = layer { TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + rowHeight / 2, scale: scale) }
           y += rowHeight + 2
         }
       }
