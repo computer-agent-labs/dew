@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// `CommandContext` conformance (the command system's protocol): value snapshots of the live model, actions routed to
 /// `BrowserActions` / `TabRuntime` / shell state. History comes from the in-memory `HistoryIndex` (O(1) reads).
@@ -400,7 +399,6 @@ extension AppState: CommandContext {
     case .extensions: type = .extensions
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
-    default: return
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()

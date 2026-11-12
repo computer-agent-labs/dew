@@ -1,0 +1,28 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+// SwiftUI's side of CommandSystem (CommandSystem.swift): kept apart so the AppKit twin compiles
+// the rest without SwiftUI.
+
+extension CommandSystem {
+  /// Lays a command bar out once, detached from any window (`warmUpLazySearchViews`).
+  func layOutLazySearchOnce(_ model: LazySearchModel) {
+    let host = NSHostingView(rootView: LazySearchView(model: model, isWarmUp: true)
+      .environment(\.commandImageCache, imageCache)
+      .frame(width: ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822))
+    host.frame = CGRect(x: 0, y: 0, width: 822, height: 600)
+    host.layoutSubtreeIfNeeded()
+  }
+
+  /// Put above the window content (below toasts): backdrop + current modal (Lazy Search, alerts, …), in its own hosting
+  /// view (`CommandModalLayerHost`).
+  func modalLayer(windowSize: CGSize, topBarHeight: CGFloat) -> some View {
+    CommandModalLayerHost(system: self, windowSize: windowSize, topBarHeight: topBarHeight)
+  }
+
+  /// Right-panel "Shortcuts cheat sheet" (`SideViewKind.cheatSheet`); needs `Palette` in the environment.
+  func cheatSheetView() -> some View {
+    CommandCheatSheetView(env: env).environment(\.commandImageCache, imageCache)
+  }
+}

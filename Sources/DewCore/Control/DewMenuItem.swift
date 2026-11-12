@@ -1,9 +1,13 @@
 import AppKit
-import SwiftUI
 
 /// One item of a `.button`-style SwiftUI `Menu` that `dew ui` lists and picks from without opening it
 /// (`DewBackgroundMenus`). SwiftUI builds such a menu's items only as it opens, so the menu is drawn from these
-/// (`DewMenuContent`) and the same list goes to `.opensMenu(_:)`: what `dew` lists is what the menu shows.
+/// (`DewMenuContent`, DewMenuItem+SwiftUI.swift) and the same list goes to `.opensMenu(_:)`: what `dew` lists is what the menu shows.
+/// A menu item's role (SwiftUI's `ButtonRole` for the ones Dew's menus use; DewMenuItem+SwiftUI.swift maps it).
+public enum DewMenuRole: Sendable {
+  case destructive, cancel
+}
+
 public struct DewMenuItem {
   public enum Kind {
     case action(@MainActor () -> Void)
@@ -18,11 +22,11 @@ public struct DewMenuItem {
   public var image: NSImage?
   public var checked = false
   public var enabled = true
-  public var role: ButtonRole?
+  public var role: DewMenuRole?
   public var kind: Kind
 
   public static func button(_ title: String, systemImage: String? = nil, image: NSImage? = nil, checked: Bool = false,
-                            enabled: Bool = true, role: ButtonRole? = nil, action: @escaping @MainActor () -> Void) -> DewMenuItem {
+                            enabled: Bool = true, role: DewMenuRole? = nil, action: @escaping @MainActor () -> Void) -> DewMenuItem {
     DewMenuItem(title: title, systemImage: systemImage, image: image, checked: checked, enabled: enabled, role: role,
                 kind: .action(action))
   }
@@ -36,43 +40,4 @@ public struct DewMenuItem {
   }
 
   public static var divider: DewMenuItem { DewMenuItem(title: "", kind: .divider) }
-}
-
-/// A menu's items from `DewMenuItem`s: `Menu { DewMenuContent(items) } label: { … }.opensMenu(items)`.
-public struct DewMenuContent: View {
-  let items: [DewMenuItem]
-
-  public init(_ items: [DewMenuItem]) { self.items = items }
-
-  public var body: some View {
-    ForEach(items.indices, id: \.self) { index in row(items[index]) }
-  }
-
-  @ViewBuilder
-  private func row(_ item: DewMenuItem) -> some View {
-    switch item.kind {
-    case .action(let action):
-      Button(role: item.role, action: action) { label(item) }.disabled(!item.enabled)
-    case .submenu(let children):
-      Menu { DewMenuContent(children) } label: { label(item) }.disabled(!item.enabled)
-    case .divider:
-      Divider()
-    case .section(let children):
-      Section(item.title) { DewMenuContent(children) }
-    }
-  }
-
-  @ViewBuilder
-  private func label(_ item: DewMenuItem) -> some View {
-    if item.checked {
-      Label(item.title, systemImage: "checkmark")
-    } else if let image = item.image {
-      Image(nsImage: image)
-      Text(item.title)
-    } else if let symbol = item.systemImage {
-      Label(item.title, systemImage: symbol)
-    } else {
-      Text(item.title)
-    }
-  }
 }

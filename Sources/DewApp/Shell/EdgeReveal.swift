@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Hover-reveal of the floating sidebar and the floating top bar, driven by one local
 /// `mouseMoved` monitor on the main window (positions come from the events; `NSEvent.mouseLocation` only for the
@@ -177,7 +176,7 @@ final class EdgeRevealController {
     settleGeneration += 1
     let generation = settleGeneration
     if AnimationPolicy.app.enabled {
-      withAnimation(.fastSnap, completionCriteria: .logicallyComplete) { layout.showLeftPanel = true } completion: { [weak self] in
+      withAnimationCompletion(.fastSnap) { layout.showLeftPanel = true } completion: { [weak self] in
         MainActor.assumeIsolated { self?.settled(generation) }
       }
     } else {

@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import DewCore
-import SwiftUI
 
 /// One browser window's state (one session can have several windows): which workspace it shows, its layout,
 /// panels, sidebar, modals and toasts. The services and the model are the app's (`AppServices`), read through

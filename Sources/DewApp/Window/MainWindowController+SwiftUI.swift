@@ -1,0 +1,58 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+// SwiftUI's side of MainWindowController (MainWindowController.swift): the window's root view and its host. Kept apart
+// so the AppKit twin shares the controller and gives its own root (Sources/DewTwin).
+
+extension MainWindowController {
+  /// The window's content: the whole shell (`RootView`) in its root host.
+  static func makeRootView(app: AppState) -> NSView {
+    let root = RootView()
+      .environment(app)
+      .environment(app.palette)
+      .environment(app.library)
+      .sidebarAnimationPolicy(app)
+    let hosting = RootHostingView(rootView: root)
+    hosting.sizingOptions = []
+    return hosting
+  }
+
+  /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
+  func withoutShellAnimation(_ body: () -> Void) {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction, body)
+  }
+}
+
+/// The window's root SwiftUI host; counts its layout passes for the perf harness (`SidebarCellCounters`).
+final class RootHostingView<Content: View>: NSHostingView<Content> {
+
+  override func layout() {
+    let t0 = CACurrentMediaTime()
+    super.layout()
+    SidebarCellCounters.rootLayouts += 1
+    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
+    SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
+    (window as? MainWindow)?.noteShellLayout()
+  }
+
+  /// While the shell moves, the answer SwiftUI last gave: AppKit asks on every frame (rebuilding the window's drag regions,
+  /// for each view in the title-bar strip) and SwiftUI answers by walking the whole focus tree, 10-27 ms a sidebar or
+  /// focus-mode toggle on a real profile (shell-perf profile, 2026-11-10). The answer is kept only within a motion
+  /// and until the next key press, click or first-responder change (`MainWindow.focusEpoch`), which can change what takes
+  /// the keyboard; at rest it asks SwiftUI every time, as before.
+  override var acceptsFirstResponder: Bool {
+    let main = window as? MainWindow
+    if let main, main.isShellMoving, let last = lastAcceptsFirstResponder, last.epoch == main.focusEpoch {
+      return last.answer
+    }
+    let answer = super.acceptsFirstResponder
+    lastAcceptsFirstResponder = (answer, main?.focusEpoch ?? 0)
+    return answer
+  }
+
+  private var lastAcceptsFirstResponder: (answer: Bool, epoch: Int)?
+}

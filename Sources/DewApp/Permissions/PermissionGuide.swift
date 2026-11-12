@@ -3,7 +3,6 @@ import AppKit
 import Observation
 import os
 import DewCore
-import SwiftUI
 
 /// Walks the user through a System Settings privacy switch (`SystemPermission`): opens Settings on the pane and docks a strip
 /// inside its window, along its bottom edge (the pick, 2026-11-02: Codex's, following the window as it moves),
@@ -438,21 +437,6 @@ final class PermissionGuide {
     place()
   }
 
-  /// The strip's view, put in the panel the first time it shows (so its dock spring plays then, not while it waits
-  /// hidden for System Settings to come up).
-  private func content(of panel: NSPanel) -> NSView {
-    if let view = panel.contentView as? NSHostingView<AnyView> { return view }
-    // Over System Settings, while Dew isn't the active app: its tooltips show all the same.
-    let root = PermissionGuideView(guide: self).environment(palette?()).dewToolTipLayer(.standalone)
-    let hosting = NSHostingView(rootView: AnyView(root))
-    // The guide sizes and places the panel (`place`, from the strip's intrinsic size); AppKit resizing the window to the
-    // strip's min / max size kept its top edge, so a shorter strip hung off the window's bottom for a moment.
-    hosting.sizingOptions = [.intrinsicContentSize]
-    hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
-    panel.contentView = hosting
-    return hosting
-  }
-
   /// Follows System Settings' window 30 times a second (the window server's list: no permission needed, about a
   /// millisecond a read), and hides while another app than System Settings is in front, so it never floats over Dew or
   /// what the user went to.
@@ -576,7 +560,6 @@ final class PermissionGuide {
   }
   /// Scenarios: the strip in this appearance whatever the Mac's.
   static var appearanceOverride: NSAppearance?
-
 
 }
 

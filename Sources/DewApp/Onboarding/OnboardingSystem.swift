@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import DewCore
-import SwiftUI
 
 /// The setup after sign-in, in the sign-in's card: bring your things over from
 /// another browser, pick your apps (only when the import brought none), the look, the basics, the default browser and
@@ -124,8 +123,6 @@ final class OnboardingSystem {
       app.offerSigmaOSDataIfNeeded()
     }
   }
-
-  func view(cornerRadius: CGFloat) -> some View { SetupView(system: self, cornerRadius: cornerRadius) }
 
   // MARK: Pages
 
@@ -423,9 +420,6 @@ final class OnboardingSystem {
     guard let summary = importSummary, summary.passwords > 0 else { return nil }
     return (SetupImport.format(summary.passwords), summary.browser.displayName)
   }
-
-  /// Magic's tint in the preview: a violet (the new page's gradient leaves the brand accent as it is).
-  var magicTint: Color { SetupLookThumbnail.defaultMagicTint }
 
   // MARK: Basics
 

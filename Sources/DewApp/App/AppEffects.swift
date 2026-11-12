@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import DewCore
-import SwiftUI
 
 /// The shell's modals: confirmations ("sensitive operation"), page prompts (JS dialogs, permissions, HTTP auth,
 /// external protocol) and the popup modal. They present in the same layer as the command system's general modals.

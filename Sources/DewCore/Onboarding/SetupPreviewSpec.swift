@@ -1,11 +1,6 @@
 import Foundation
 import SwiftUI
 
-/// The part of the preview an import row's data lands in (its badge marks it there).
-public enum SetupImportTarget: Hashable, Sendable {
-  case workspaces, lockedPages, applets, folders
-}
-
 /// What the app preview on the sign-in and setup card shows (the app's window, rebuilt at its real sizes and scaled to
 /// fit): the example profile (the sign-in's), or the user's own library once an import landed or they started fresh, and
 /// what a setup step marks on it (rings and badges, a toast, Lazy Search or macOS's prompt over the page, the look's tint).

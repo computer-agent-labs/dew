@@ -2,7 +2,6 @@ import AppKit
 import LocalAuthentication
 import Observation
 import DewCore
-import SwiftUI
 import UniformTypeIdentifiers
 
 /// The built-in password manager ("Dew Keychain") on top of `PasswordsController`: Touch ID / password before fills and

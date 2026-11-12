@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// UI-track performance + drag-correctness harness (`--ui-perf=<out.json>`, use with `--ui-demo-tabs=490`).
 ///
