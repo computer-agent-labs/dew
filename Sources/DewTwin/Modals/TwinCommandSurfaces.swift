@@ -37,6 +37,62 @@ enum TwinCommandSurfaces {
     return layers
   }
 
+  /// `hovered(tint:)` as one plain colour, its blend modes worked out over `base` (the panel's fill): a row inside a
+  /// scroll view is composited in the clip view's own group, where the blend layers had nothing under them to blend
+  /// with (measured: (217,166,128) for today's (231,187,155) in light, far off in dark).
+  static func hoveredColor(tint: NSColor?, over base: NSColor, appearance: NSAppearance) -> NSColor {
+    func rgb(_ c: NSColor) -> (r: Double, g: Double, b: Double, a: Double) {
+      var r = (0.0, 0.0, 0.0, 1.0)
+      appearance.performAsCurrentDrawingAppearance {
+        let s = c.usingColorSpace(.sRGB) ?? c
+        r = (Double(s.redComponent), Double(s.greenComponent), Double(s.blueComponent), Double(s.alphaComponent))
+      }
+      return r
+    }
+    typealias C = (r: Double, g: Double, b: Double)
+    func lum(_ c: C) -> Double { 0.3 * c.r + 0.59 * c.g + 0.11 * c.b }
+    func clip(_ c: C) -> C {
+      let l = lum(c), n = min(c.r, c.g, c.b), x = max(c.r, c.g, c.b)
+      var o = c
+      if n < 0 { o = (l + (o.r - l) * l / (l - n), l + (o.g - l) * l / (l - n), l + (o.b - l) * l / (l - n)) }
+      if x > 1 { o = (l + (o.r - l) * (1 - l) / (x - l), l + (o.g - l) * (1 - l) / (x - l), l + (o.b - l) * (1 - l) / (x - l)) }
+      return o
+    }
+    func setLum(_ c: C, _ l: Double) -> C { let d = l - lum(c); return clip((c.r + d, c.g + d, c.b + d)) }
+    enum Mode { case normal, color, colorDodge, colorBurn, luminosity }
+    func blend(_ b: C, _ src: NSColor, _ alpha: Double, _ mode: Mode) -> C {
+      let sc = rgb(src)
+      let s: C = (sc.r, sc.g, sc.b)
+      let a = alpha * sc.a
+      func dodge(_ cb: Double, _ cs: Double) -> Double { cb == 0 ? 0 : cs >= 1 ? 1 : min(1, cb / (1 - cs)) }
+      func burn(_ cb: Double, _ cs: Double) -> Double { cb >= 1 ? 1 : cs <= 0 ? 0 : 1 - min(1, (1 - cb) / cs) }
+      let mixed: C
+      switch mode {
+      case .normal: mixed = s
+      case .color: mixed = setLum(s, lum(b))
+      case .luminosity: mixed = setLum(b, lum(s))
+      case .colorDodge: mixed = (dodge(b.r, s.r), dodge(b.g, s.g), dodge(b.b, s.b))
+      case .colorBurn: mixed = (burn(b.r, s.r), burn(b.g, s.g), burn(b.b, s.b))
+      }
+      return (b.r + (mixed.r - b.r) * a, b.g + (mixed.g - b.g) * a, b.b + (mixed.b - b.b) * a)
+    }
+    let bc = rgb(base)
+    var c: C = (bc.r, bc.g, bc.b)
+    if let tint { c = blend(c, tint.monoChromeSafe, 0.3, .color) }
+    if ColorMath.isDark(appearance) {
+      c = blend(c, .black, 0.08, .luminosity)
+      c = blend(c, NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1), 0.45, .colorBurn)
+    } else {
+      c = blend(c, NSColor(srgbRed: 0x5E / 255, green: 0x5E / 255, blue: 0x5E / 255, alpha: 1), 0.17, .colorDodge)
+      if let tint, !tint.isBasicallyMonochrome(for: NSAppearance(named: .aqua)!) {
+        c = blend(c, tint, 0.15, .normal)
+      } else {
+        c = blend(c, .black, 0.1, .luminosity)
+      }
+    }
+    return NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1)
+  }
+
   /// `ModalBackdrop` without the blur: grey (0.6 light, 0.4 dark) at 30 % in luminosity, then `DarkerSurface`.
   static func backdropTone(appearance: NSAppearance) -> [CALayer] {
     let grey = NSColor(white: ColorMath.isDark(appearance) ? 0.4 : 0.6, alpha: 1)

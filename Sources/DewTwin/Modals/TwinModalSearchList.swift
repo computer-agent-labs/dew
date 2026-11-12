@@ -488,7 +488,10 @@ final class TwinModalSearchList: NSView {
       let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
       if highlighted, key != surfaceKey {
         surfaceKey = key
-        surface.show(TwinCommandSurfaces.hovered(tint: tint, appearance: appearance))
+        let flat = CALayer()
+        flat.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+        flat.backgroundColor = TwinCommandSurfaces.hoveredColor(tint: tint, over: app.palette.background, appearance: appearance).cgColor
+        surface.show([flat])
       }
       var x: CGFloat = 20
       let size = iconSize(option)
