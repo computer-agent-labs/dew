@@ -8,7 +8,9 @@ import DewCore
 /// The title: 13 pt medium, primary at 80 % (100 % hovered), the whole title at 80 % again on the band unless its ink is
 /// strong (`ToolbarInk.textOpacity`). Icons: 24 pt slots, 13 pt bold, the band's icon ink, the accent at 80 % hovered.
 ///
-/// Not built yet: the workspace breadcrumb, the summary button, the incognito tag, picture in picture, passwords and
+/// While the sidebar is hidden by choice (and always in a mini-window's pill), the workspace leads the title.
+///
+/// Not built yet: the summary button, the incognito tag, picture in picture, passwords and
 /// translator buttons, the URL title, the right-click menu, the site settings popover, tooltips (`TwinStub`).
 @MainActor
 final class TwinTitlePill: NSView {
@@ -25,6 +27,15 @@ final class TwinTitlePill: NSView {
   private let titleGroup = NSView()
   private let reload: TwinPillIconButton
   private let copyLink: TwinPillIconButton
+  /// "<icon> Work /" before the title while the sidebar is hidden by choice (always in a mini-window's pill): a click
+  /// shows the sidebar.
+  private let breadcrumb = TwinBreadcrumb()
+  /// The workspace breadcrumb may show (the main row's; never the side page's).
+  var showsWorkspace = true { didSet { needsLayout = true } }
+  /// A mini-window's pill (`MiniWindowHeaderView`): the breadcrumb always (with `showsWorkspace`), no focus indicator,
+  /// and a fill under the title while it's hovered (6 %, 10 % held).
+  var miniWindow = false { didSet { needsLayout = true } }
+  private let hoverFill = CAShapeLayer()
   private var hoveringPill = false
   private var hoveringTitle = false
   private var tracking: NSTrackingArea?
@@ -46,8 +57,15 @@ final class TwinTitlePill: NSView {
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
     title.cell?.truncatesLastVisibleLine = true
+    titleGroup.addSubview(breadcrumb)
     titleGroup.addSubview(favicon)
     titleGroup.addSubview(title)
+    hoverFill.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(hoverFill)
+    breadcrumb.action = { [weak app] in
+      guard let app else { return }
+      withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+    }
     for view in [titleGroup, back, forward, reload, copyLink] as [NSView] { addSubview(view) }
     focusIndicator.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(focusIndicator)
@@ -100,13 +118,24 @@ final class TwinTitlePill: NSView {
     _ = app.splitScreenShowsSideTab
     _ = app.preferences.showURLInTitleBar
     _ = side ? app.palette.accentAlt : app.palette.accent
+    _ = app.layout.leftPanelFloatingEnabled
+    _ = app.focus.focusModeCache
+    _ = tab.workspace?.title
+    _ = tab.workspace?.workspaceIcon
+  }
+
+  /// `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
+  /// a docked sidebar.
+  private var breadcrumbWorkspace: Workspace? {
+    guard showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true) else { return nil }
+    return tab?.workspace
   }
 
   // MARK: Layout
 
   /// The focused page's pill only (split screen has one per pane): its pane, or "Currently typing".
   private var focusSymbol: String? {
-    guard let tab, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return nil }
+    guard !miniWindow, let tab, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return nil }
     let typing = tab.liveState.isEditableFocused && app.showsTypingIndicator
     guard app.splitScreenShowsSideTab || typing else { return nil }
     return typing ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
@@ -171,18 +200,39 @@ final class TwinTitlePill: NSView {
     title.textColor = NSColor.labelColor.opacity(textOpacity)
     titleGroup.alphaValue = opacity
     let textWidth = ceil(title.intrinsicContentSize.width)
-    let natural = 15 + 4 + textWidth
+    // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the title), 5 pt before the favicon.
+    var crumbWidth: CGFloat = 0
+    if let ws = breadcrumbWorkspace {
+      breadcrumb.isHidden = false
+      breadcrumb.show(ws, opacity: ink?.textOpacity(hoveringTitle ? 0.7 : 0.5) ?? (hoveringTitle ? 0.7 : 0.5), appearance: appearance, scale: scale)
+      crumbWidth = breadcrumb.naturalWidth + 5
+    } else {
+      breadcrumb.isHidden = true
+    }
+    let natural = crumbWidth + 15 + 4 + textWidth
     let leftMin = left + 5, rightMin = bounds.width - right + 5 - 5
     let room = max(0, bounds.width - leftMin - rightMin - 10)
     let groupWidth = min(natural, room)
+    // Short of room, the breadcrumb and the title share it (neither under half while both need more).
+    let shownCrumb = crumbWidth == 0 ? 0 : min(crumbWidth, max(groupWidth / 2, groupWidth - (15 + 4 + textWidth)))
     // Centred in the pill when both sides' minimums allow, else pushed off the larger one.
     var x = (bounds.width - groupWidth) / 2
     x = max(x, leftMin + 5)
     x = min(x, bounds.width - rightMin - 5 - groupWidth)
     put(titleGroup, CGRect(x: x, y: 0, width: groupWidth, height: height))
-    put(favicon, CGRect(x: 0, y: (height - 15) / 2, width: 15, height: 15))
+    if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
+    put(favicon, CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15))
     let textHeight = ceil(title.intrinsicContentSize.height)
-    put(title, CGRect(x: 19, y: (height - textHeight) / 2, width: max(0, groupWidth - 19), height: textHeight))
+    put(title, CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: max(0, groupWidth - shownCrumb - 19), height: textHeight))
+    // `MiniWindowPillHover`.
+    hoverFill.isHidden = !miniWindow
+    if miniWindow {
+      hoverFill.frame = bounds
+      hoverFill.path = TwinShapes.continuous(bounds, radius: Metrics.tabActionCornerRadius)
+      let fill: CGFloat = hoveringTitle ? (pressingTitle ? 0.1 : 0.06) : 0
+      TwinLayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
+                              animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+    }
   }
 
   // MARK: Hover and click
@@ -213,9 +263,16 @@ final class TwinTitlePill: NSView {
     needsLayout = true
   }
 
-  override func mouseDown(with event: NSEvent) {}
+  private var pressingTitle = false
+
+  override func mouseDown(with event: NSEvent) {
+    pressingTitle = true
+    if miniWindow { needsLayout = true }
+  }
 
   override func mouseUp(with event: NSEvent) {
+    pressingTitle = false
+    if miniWindow { needsLayout = true }
     guard let tab, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
   }
@@ -365,5 +422,81 @@ enum TwinInk {
     guard let ink, let bandAppearance = NSAppearance(named: ink.isDark ? .darkAqua : .aqua) else { return accent.opacity(opacity) }
     let reads = accent.srgbRGBA(for: bandAppearance).minimumContrast(over: ink.backgrounds, opacity: opacity) >= Contrast.icon
     return reads ? accent.opacity(opacity) : NSColor.labelColor.opacity(opacity)
+  }
+}
+
+/// The workspace breadcrumb (`TitleBarPill`'s): its icon (glyphs in a 20 pt box, images 16 pt r4, 13 pt medium), its
+/// name (13 pt medium) and "/" (15 pt medium, 1 pt each side), 4 pt apart, in primary at `opacity`; held it shrinks to
+/// 95 % and springs back; a click shows the sidebar.
+@MainActor
+final class TwinBreadcrumb: NSView {
+  var action: (() -> Void)?
+  private let icon = CALayer()
+  private let name = NSTextField(labelWithString: "")
+  private let slash = NSTextField(labelWithString: "/")
+  private let press = TwinPress(scale: 0.95)
+  private var iconBox: CGFloat = 16
+  private(set) var naturalWidth: CGFloat = 0
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+    layer?.addSublayer(icon)
+    name.font = .systemFont(ofSize: 13, weight: .medium)
+    name.lineBreakMode = .byTruncatingTail
+    name.maximumNumberOfLines = 1
+    slash.font = .systemFont(ofSize: 15, weight: .medium)
+    addSubview(name)
+    addSubview(slash)
+    setAccessibilityRole(.button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(_ workspace: Workspace, opacity: Double, appearance: NSAppearance, scale: CGFloat) {
+    let shown = workspace.workspaceIcon
+    // `WorkspaceIcon.isIconLike`: emoji and symbols in a 20 pt box, images 16 pt.
+    if case .symbolOrEmoji = shown { iconBox = 20 } else { iconBox = 16 }
+    let ink = NSColor.labelColor.opacity(opacity)
+    if let drawn = TwinWorkspaceIcon.draw(shown, color: ink, fontSize: 13, weight: .medium, box: iconBox, imageCornerRadius: 4,
+                                          maxGlyphWidth: nil, appearance: appearance, scale: scale) {
+      icon.contents = drawn.image
+      icon.contentsScale = scale
+      icon.frame = drawn.frame
+    }
+    name.stringValue = workspace.title ?? ""
+    name.textColor = ink
+    slash.textColor = ink
+    setAccessibilityLabel(workspace.title ?? "")
+    naturalWidth = iconBox + 4 + (name.intrinsicContentSize.width - 4) + 4 + 1 + (slash.intrinsicContentSize.width - 4) + 1
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let h = bounds.height
+    icon.position = CGPoint(x: icon.frame.width / 2 + (iconBox - icon.frame.width) / 2, y: h / 2)
+    let ss = slash.intrinsicContentSize
+    let slashX = bounds.width - 1 - (ss.width - 4) - 2
+    slash.frame = CGRect(x: slashX, y: (h - ss.height) / 2, width: ss.width, height: ss.height)
+    let ns = name.intrinsicContentSize
+    let nameX = iconBox + 4
+    name.frame = CGRect(x: nameX - 2, y: (h - ns.height) / 2, width: max(0, min(ns.width, slashX + 2 - 1 - 4 - nameX + 4)), height: ns.height)
+  }
+
+  override func mouseDown(with event: NSEvent) { press.down(self) }
+  override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  override func mouseUp(with event: NSEvent) {
+    press.up(self)
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(bounds, cursor: .pointingHand)
   }
 }

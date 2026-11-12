@@ -201,6 +201,8 @@ final class TwinUpdateReadyCard: NSView {
     spinner.waiting = waiting
     spinner.setAccessibilityLabel(waiting ? words : nil)
     check.isHidden = !upToDate
+    // One place, one tag: the spinner, the check or the button.
+    for view in [button, spinner, check] as [NSView] { for probe in view.subviews where String(describing: type(of: probe)) == "Probe" { probe.removeFromSuperview() } }
     if waiting {
       E2EViewFramesTwin.tag(spinner, "sidebar.updateReady.spinner")
     } else if upToDate {
