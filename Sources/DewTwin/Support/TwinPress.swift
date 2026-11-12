@@ -39,3 +39,54 @@ final class TwinPress {
     TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: t), animation: animation)
   }
 }
+
+/// A strikethrough drawn across a text (Sidebar/Rows/SidebarRowSupport.swift's `AnimatedStrikethrough` and
+/// ContentSupport.swift's `ContentAnimatedStrikethrough`): a 2 pt bar (r2) a point under the text's middle grows across it
+/// from its start as the text fades to 50 %, easing over 0.2 s (after 0.2 s when it comes), and back.
+@MainActor
+final class TwinStrikethrough {
+  let bar = CALayer()
+  private var shown = false
+
+  init() {
+    bar.cornerRadius = 1
+    bar.anchorPoint = CGPoint(x: 0, y: 0.5)
+    bar.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull()]
+  }
+
+  /// Across `text` (a label: 2 pt of its frame each side are padding), in `color`; the text at `baseOpacity` (half that
+  /// while struck through).
+  func update(_ visible: Bool, over text: NSView, color: NSColor, baseOpacity: CGFloat = 1, appearance: NSAppearance) {
+    let width = max(0, text.frame.width - 4)
+    bar.backgroundColor = color.cgColor(in: appearance)
+    bar.position = CGPoint(x: text.frame.minX + 2, y: text.frame.midY + 1)
+    let target = CGRect(x: 0, y: 0, width: visible ? width : 0, height: 2)
+    guard visible != shown else {
+      if bar.animation(forKey: "twin.strike") == nil { bar.bounds = target }
+      if text.layer?.animation(forKey: "twin.strike.fade") == nil { text.layer?.opacity = Float(baseOpacity * (visible ? 0.5 : 1)) }
+      return
+    }
+    shown = visible
+    let motion = AnimationPolicy.app.enabled
+    let grow = CABasicAnimation(keyPath: "bounds.size.width")
+    grow.fromValue = bar.presentation()?.bounds.width ?? bar.bounds.width
+    grow.toValue = target.width
+    grow.duration = motion ? 0.2 : 0
+    grow.beginTime = motion && visible ? bar.convertTime(CACurrentMediaTime(), from: nil) + 0.2 : 0
+    grow.fillMode = .backwards
+    grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
+    bar.bounds = target
+    bar.add(grow, forKey: "twin.strike")
+    if let layer = text.layer ?? { text.wantsLayer = true; return text.layer }() {
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
+      fade.toValue = baseOpacity * (visible ? 0.5 : 1)
+      fade.duration = grow.duration
+      fade.beginTime = grow.beginTime
+      fade.fillMode = .backwards
+      fade.timingFunction = grow.timingFunction
+      layer.opacity = Float(baseOpacity * (visible ? 0.5 : 1))
+      layer.add(fade, forKey: "twin.strike.fade")
+    }
+  }
+}

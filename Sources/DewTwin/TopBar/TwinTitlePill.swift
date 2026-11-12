@@ -36,6 +36,9 @@ final class TwinTitlePill: NSView {
   /// and a fill under the title while it's hovered (6 %, 10 % held).
   var miniWindow = false { didSet { needsLayout = true } }
   private let hoverFill = CAShapeLayer()
+  /// The mini-window's Done hovered: the title struck through (primary at 70 %).
+  var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
+  private let strike = TwinStrikethrough()
   private var hoveringPill = false
   private var hoveringTitle = false
   private var tracking: NSTrackingArea?
@@ -224,6 +227,12 @@ final class TwinTitlePill: NSView {
     put(favicon, CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15))
     let textHeight = ceil(title.intrinsicContentSize.height)
     put(title, CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: max(0, groupWidth - shownCrumb - 19), height: textHeight))
+    if miniWindow {
+      if strike.bar.superlayer == nil { titleGroup.layer?.addSublayer(strike.bar) }
+      title.wantsLayer = true
+      strike.update(strikethrough, over: title, color: NSColor.labelColor.opacity(0.7), appearance: appearance)
+      if strikethrough { TwinStub.notBuilt("mini-window favicon's desaturation under Done") }
+    }
     // `MiniWindowPillHover`.
     hoverFill.isHidden = !miniWindow
     if miniWindow {

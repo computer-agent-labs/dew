@@ -11,7 +11,9 @@ import DewCore
 ///
 /// Resting on a closed one shows its peek.
 ///
-/// Not built yet: the ✓'s strikethrough of the name, the icon picker, the drop-in glow and
+/// The ✓ hovered strikes the name through.
+///
+/// Not built yet: the drop-in glow and
 /// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
 @MainActor
 final class TwinFolderRow: NSView {
@@ -40,6 +42,9 @@ final class TwinFolderRow: NSView {
   private let press = TwinPress.tab
   private var mouseDownPoint: CGPoint?
   private let dropOutline = TwinDropOutline()
+  /// The ✓ hovered: the name struck through.
+  private var hoveringDone = false
+  private let strike = TwinStrikethrough()
 
   init(app: AppState, folder: PageFolder) {
     self.app = app
@@ -75,6 +80,8 @@ final class TwinFolderRow: NSView {
     }
     doneButton.onHover = { [weak self] on in
       guard let self else { return }
+      self.hoveringDone = on
+      self.needsLayout = true
       if on { self.app.sidebar.folderButtonHoverID = self.folder.id }
       else if self.app.sidebar.folderButtonHoverID == self.folder.id { self.app.sidebar.folderButtonHoverID = nil }
       FolderPeek.hoverChanged(self.app)
@@ -213,7 +220,6 @@ final class TwinFolderRow: NSView {
     title.attributedStringValue = NSAttributedString(string: folder.displayName, attributes: [
       .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
     ])
-    title.alphaValue = 0.85
     var countWidth: CGFloat = 0
     if folder.isCollapsed {
       count.isHidden = false
@@ -230,6 +236,9 @@ final class TwinFolderRow: NSView {
     let ts = title.intrinsicContentSize
     let titleWidth = min(ts.width, max(0, available - (countWidth > 0 ? countWidth - 4 + 5 : 0) + 4))
     title.frame = CGRect(x: textX - 2, y: pill.midY - ts.height / 2, width: titleWidth, height: ts.height)
+    if strike.bar.superlayer == nil { layer?.addSublayer(strike.bar) }
+    title.wantsLayer = true
+    strike.update(hoveringDone && hovered && !renaming, over: title, color: .secondaryLabelColor, baseOpacity: 0.85, appearance: appearance)
     if countWidth > 0 {
       let cs = count.intrinsicContentSize
       count.frame = CGRect(x: title.frame.maxX - 4 + 5, y: pill.midY - cs.height / 2, width: min(cs.width, max(0, pill.maxX - title.frame.maxX)),

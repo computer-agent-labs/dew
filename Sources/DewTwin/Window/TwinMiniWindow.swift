@@ -10,7 +10,7 @@ import DewCore
 /// 10 % scrim on the page, fading over 0.2 s.
 ///
 /// Not built yet: "Still waiting for…", the stuck or crashed page's card, the page's pop-ups and a Peek over the page,
-/// the command modals, Done's strikethrough of the title (`TwinStub`). The toasts show over the card while it's key.
+/// the command modals (`TwinStub`). The toasts show over the card while it's key.
 @MainActor
 final class TwinMiniWindowRoot: NSView {
   private let app: AppState
@@ -318,6 +318,11 @@ final class TwinMiniWindowHeader: NSView {
     pill = TwinTitlePill(app: app, side: false)
     actions = TwinMiniWindowActions(app: app, tab: tab, state: state, workspaceList: workspaceList)
     super.init(frame: .zero)
+    // Done hovered strikes the title through (not on a locked page or an applet, which go back instead).
+    actions.onDoneHover = { [weak self] on in
+      guard let self else { return }
+      self.pill.strikethrough = on && !self.tab.locked && !self.tab.isApplet
+    }
     wantsLayer = true
     chrome.alwaysShowTopBar = true
     for view in [chrome, lights, pill, actions] as [NSView] { addSubview(view) }
@@ -369,6 +374,8 @@ final class TwinMiniWindowActions: NSView {
   private var tips: [TwinToolTip] = []
   private var hovered: Set<ObjectIdentifier> = []
   private var observation: TwinObservation?
+  /// ✓ hovered (the header strikes the title through).
+  var onDoneHover: ((Bool) -> Void)?
 
   init(app: AppState, tab: BrowserTab, state: MiniWindowState, workspaceList: MiniWindowWorkspaceList?) {
     self.app = app
@@ -412,6 +419,7 @@ final class TwinMiniWindowActions: NSView {
       button.onHover = { [weak self, weak button] on in
         guard let self, let button else { return }
         if on { self.hovered.insert(ObjectIdentifier(button)) } else { self.hovered.remove(ObjectIdentifier(button)) }
+        if button === self.done { self.onDoneHover?(on) }
         self.updateDividers()
       }
     }
