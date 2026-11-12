@@ -81,7 +81,18 @@ final class TwinTopBar: NSView {
     }
     dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
     splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.needsLayout = true })
+    laidFullScreen = app.isFullScreen
+    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in
+      guard let self else { return }
+      // `.animationWrapper(.fastSnap, value: app.isFullScreen)` (the strip's and the left segment's): full screen taking the
+      // stoplights away or bringing them back, the buttons after them and the page's row glide (TwinPanelHeader's too).
+      guard self.app.isFullScreen != self.laidFullScreen else { self.needsLayout = true; return }
+      self.laidFullScreen = self.app.isFullScreen
+      self.layoutMotion = AnimationPolicy.app(.fastSnap)
+      self.needsLayout = true
+      self.layoutSubtreeIfNeeded()
+      self.layoutMotion = nil
+    })
     toolTips = [
       TwinToolTip(on: sidebarToggle, app: app) { [weak app] in
         guard let app else { return [] }
@@ -133,6 +144,8 @@ final class TwinTopBar: NSView {
 
   /// The curve the next layout's moves run on (the shell's change), nil otherwise.
   private var layoutMotion: Animation?
+  /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
+  private var laidFullScreen = false
 
   private func put(_ view: NSView, _ frame: CGRect) {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)

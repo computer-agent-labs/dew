@@ -214,7 +214,9 @@ final class TwinSidebar: NSView {
     }
     wasShown = shown
     if shown { shownPlacement = current }
-    needsLayout = true
+    // SidebarView's frame and the column in it move on the change's curve (locking or floating the panel on screen), with
+    // the panel's own frame: not at their end while it morphs.
+    relayout(motion)
   }
 
   /// `TopBarLeftSegment(floating: true)` heads the panel. Locking the panel hands the header to the top bar's over the
@@ -374,7 +376,8 @@ final class TwinSidebar: NSView {
     let left: CGFloat = c.minX + 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
     workspaceColumn.isHidden = row
     // The column: 44 pt wide, from 1 pt below the top (its tiles start 3 pt above their padding) to the bottom.
-    workspaceColumn.frame = CGRect(x: c.minX + 8 - 3, y: c.minY + 1 - 3, width: Metrics.workspaceTilePitch, height: c.height - 1 + 3)
+    TwinLayerMotion.set(workspaceColumn, frame: CGRect(x: c.minX + 8 - 3, y: c.minY + 1 - 3, width: Metrics.workspaceTilePitch,
+                                                       height: c.height - 1 + 3), animation: layoutMotion)
     let columnWidth = max(0, c.maxX - left - 8)
     var y: CGFloat = c.minY + 1
     // The workspace row on: the column's views are in the swipe view, which is the column above the player card
@@ -396,16 +399,17 @@ final class TwinSidebar: NSView {
       applets.isHidden = false
       y += row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2
       let h = applets.height(width: columnWidth)
-      applets.frame = CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h)
+      TwinLayerMotion.set(applets, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h), animation: layoutMotion)
       y += h + 16
     } else {
       applets.isHidden = true
       if !row { y += (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2 }
     }
-    workspaceTitle.frame = CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: Metrics.tabPillHeight)
+    TwinLayerMotion.set(workspaceTitle, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: Metrics.tabPillHeight),
+                        animation: layoutMotion)
     rowTitle?.frame = workspaceTitle.frame
     y += Metrics.tabPillHeight + 2
-    actionsRow.frame = CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22)
+    TwinLayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)
     y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let bleed = TabListContainerView.bleed
     // The player card under the list, 8 pt below it.

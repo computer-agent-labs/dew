@@ -67,6 +67,7 @@ final class TwinWorkspaceColumn: NSView {
     let special = visible.filter(\.isSpecial)
     var seen = Set<UUID>()
     func place(_ ws: Workspace, y: CGFloat, number: Int? = nil) {
+      let isNew = tiles[ws.id] == nil
       let tile = tiles[ws.id] ?? {
         let tile = Tile(app: app, workspace: ws)
         tiles[ws.id] = tile
@@ -74,7 +75,14 @@ final class TwinWorkspaceColumn: NSView {
         return tile
       }()
       seen.insert(ws.id)
-      TwinLayerMotion.set(tile, frame: CGRect(x: 3, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize), animation: motion)
+      // A new tile comes in at its place, fading in (ForEach's insertion under the column's 0.1 s), not grown from its zero
+      // frame.
+      TwinLayerMotion.set(tile, frame: CGRect(x: 3, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
+                          animation: isNew ? nil : motion)
+      if isNew, let motion, let layer = tile.layer {
+        layer.opacity = 0
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+      }
       tile.number = number
       tile.isPlaceholder = app.sidebar.workspaceDrag?.draggingWorkspace === ws
       tile.needsLayout = true
@@ -89,7 +97,8 @@ final class TwinWorkspaceColumn: NSView {
     // stands for it any more).
     do {
       plus.isHidden = false
-      plus.frame = CGRect(x: 3, y: y + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
+      TwinLayerMotion.set(plus, frame: CGRect(x: 3, y: y + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
+                          animation: motion)
       plus.palette = app.palette
       plus.pulse = regular.isEmpty
       if regular.isEmpty { TwinStub.notBuilt("new workspace tile's pulse") }

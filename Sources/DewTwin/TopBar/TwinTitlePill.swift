@@ -108,7 +108,19 @@ final class TwinTitlePill: NSView {
 
   private func observe() {
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.needsLayout = true })
+    laidCanGoBack = tab?.liveState.canGoBack
+    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in
+      guard let self else { return }
+      // `TopBarNavigation.animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)`: back coming or going
+      // moves the pill's insides (the title re-centring) on that spring, and back / forward scale and fade in.
+      let canGoBack = self.tab?.liveState.canGoBack
+      guard canGoBack != self.laidCanGoBack else { self.needsLayout = true; return }
+      self.laidCanGoBack = canGoBack
+      self.layoutMotion = AnimationPolicy.app(.interactiveSpring())
+      self.needsLayout = true
+      self.layoutSubtreeIfNeeded()
+      self.layoutMotion = nil
+    })
     let side = self.side
     toolTips = [
       TwinToolTip(on: back, app: app) { [weak app] in
@@ -129,6 +141,7 @@ final class TwinTitlePill: NSView {
     _ = tab.userFacingTitle
     _ = tab.url
     _ = tab.liveState.canGoForward
+    _ = tab.liveState.canGoBack
     _ = app.runtime.canGoBack(tab)
     _ = tab.liveState.displaysLoading
     _ = tab.liveState.isEditableFocused
@@ -174,6 +187,8 @@ final class TwinTitlePill: NSView {
 
   /// The curve the next layout's moves run on (the top bar's, while it moves the pill with a shell change).
   var layoutMotion: Animation?
+  /// The page's `canGoBack` as last laid out (its change animates, `observe`).
+  private var laidCanGoBack: Bool?
 
   private func put(_ view: NSView, _ frame: CGRect) {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
@@ -189,10 +204,18 @@ final class TwinTitlePill: NSView {
     // Back / forward, each 28 pt (its glyph's frame, at least 28).
     let canBack = app.runtime.canGoBack(tab), canForward = tab.liveState.canGoForward
     for (button, shown) in [(back, canBack), (forward, canForward)] {
+      let appearing = shown && button.isHidden
       button.isHidden = !shown
       button.ink = ink
       if shown {
-        put(button, CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: 28, height: Metrics.topBarButtonHeight))
+        let frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: 28, height: Metrics.topBarButtonHeight)
+        if appearing {
+          // `.transition(.scale.combined(with: .opacity))`: in at its place, not from where it last was.
+          TwinLayerMotion.set(button, frame: frame, animation: nil)
+          button.appear(animation: layoutMotion)
+        } else {
+          put(button, frame)
+        }
         left += 28
       }
     }
@@ -401,10 +424,22 @@ final class TwinNavButton: NSView {
     if forward { glyph.setAffineTransform(CGAffineTransform(rotationAngle: .pi)) }
   }
 
-  private func applyScale() {
+  /// `TopBarGlyph`'s two `.animation(value:)`s: a hover change on `interactiveSpring()`; a press on it too, the let-go on
+  /// response 0.2, damping 0.3 (hovered or not).
+  private func applyScale(pressChanged: Bool) {
     let scale: CGFloat = pressing ? 0.9 : hovering ? 1.2 : 1
-    let animation: Animation = pressing || !hovering ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)
+    let animation: Animation = pressChanged && !pressing ? .spring(response: 0.2, dampingFraction: 0.3) : .interactiveSpring()
     TwinLayerMotion.set(glyph, "transform.scale", to: scale, animation: AnimationPolicy.app(animation))
+  }
+
+  /// Shown again under `animation` (`.transition(.scale.combined(with: .opacity))`): from nothing at its centre, fading in.
+  func appear(animation: Animation?) {
+    guard let animation, let layer else { return }
+    layoutSubtreeIfNeeded()
+    layer.opacity = 0
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
+    TwinLayerMotion.set(glyph, "transform.scale", to: 0, animation: nil)
+    TwinLayerMotion.set(glyph, "transform.scale", to: pressing ? 0.9 : hovering ? 1.2 : 1, animation: animation)
   }
 
   override func updateTrackingAreas() {
@@ -415,12 +450,12 @@ final class TwinNavButton: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; applyScale() }
-  override func mouseExited(with event: NSEvent) { hovering = false; applyScale() }
-  override func mouseDown(with event: NSEvent) { pressing = true; applyScale() }
+  override func mouseEntered(with event: NSEvent) { hovering = true; applyScale(pressChanged: false) }
+  override func mouseExited(with event: NSEvent) { hovering = false; applyScale(pressChanged: false) }
+  override func mouseDown(with event: NSEvent) { pressing = true; applyScale(pressChanged: true) }
   override func mouseUp(with event: NSEvent) {
     pressing = false
-    applyScale()
+    applyScale(pressChanged: true)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 
@@ -442,6 +477,8 @@ final class TwinPillIconButton: NSView {
   private let glyph = CALayer()
   private var tracking: NSTrackingArea?
   private var hovering = false
+  /// `PressShrinkButtonStyle()`: held, the glyph shrinks to 85 % and springs back.
+  private let press = TwinPress(scale: 0.85)
 
   init(symbol: String) {
     self.symbol = symbol
@@ -479,8 +516,10 @@ final class TwinPillIconButton: NSView {
 
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-  override func mouseDown(with event: NSEvent) {}
+  override func mouseDown(with event: NSEvent) { press.down(self) }
+  override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
   override func mouseUp(with event: NSEvent) {
+    press.up(self)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 

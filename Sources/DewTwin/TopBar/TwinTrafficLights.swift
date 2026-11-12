@@ -15,6 +15,9 @@ final class TwinTrafficLights: NSView {
 
   /// Grey while this is false (the window isn't key); the main window's by default.
   private let isKey: () -> Bool
+  /// The main window's lights go grey and back on RootView's `animationWrapper(.easeInOut(duration: 0.2), value:
+  /// isKeyWindow)`; a mini-window's change at once (`MiniWindowTrafficLights` has no animation).
+  private var animatesKey = false
 
   /// The main window's lights.
   convenience init(app: AppState) {
@@ -22,6 +25,7 @@ final class TwinTrafficLights: NSView {
       guard let app else { return }
       app.services.windows.close(app)
     }, minimize: { [weak app] in (app?.window ?? NSApp.keyWindow)?.miniaturize(nil) })
+    animatesKey = true
   }
 
   /// Lights acting on another window (a mini-window's: `MiniWindowTrafficLights`).
@@ -68,7 +72,11 @@ final class TwinTrafficLights: NSView {
   }
 
   private func updateKey() {
-    for light in lights { light.isKey = isKey() }
+    let motion = animatesKey ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
+    for light in lights where light.isKey != isKey() {
+      light.keyMotion = motion
+      light.isKey = isKey()
+    }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -86,6 +94,8 @@ final class TwinTrafficLights: NSView {
     private let glyph = CALayer()
     private let zoom: NativeZoomButtonNSView?
     var isKey = true { didSet { if isKey != oldValue { needsLayout = true } } }
+    /// The curve the next layout's colours run on (the window becoming key or not), nil otherwise.
+    var keyMotion: Animation?
     private var shown = false
 
     init(color: NSColor, symbol: String, label: String?, identifier: String, action: (() -> Void)?) {
@@ -128,11 +138,15 @@ final class TwinTrafficLights: NSView {
       let appearance = effectiveAppearance
       fill.frame = bounds
       fill.path = CGPath(ellipseIn: bounds, transform: nil)
-      fill.fillColor = (isKey ? color : NSColor.gray.opacity(0.5)).cgColor(in: appearance)
+      let motion = keyMotion
+      keyMotion = nil
+      TwinLayerMotion.replace(fill, "fillColor", to: (isKey ? color : NSColor.gray.opacity(0.5)).cgColor(in: appearance), animation: motion)
       ring.frame = bounds
       // `strokeBorder`: the 1 pt line inside the circle.
       ring.path = CGPath(ellipseIn: bounds.insetBy(dx: 0.5, dy: 0.5), transform: nil)
-      ring.strokeColor = (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance)
+      TwinLayerMotion.replace(ring, "strokeColor",
+                              to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
+                              animation: motion)
       // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal).
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
       if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5), appearance: appearance,
