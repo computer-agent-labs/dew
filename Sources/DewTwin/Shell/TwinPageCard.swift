@@ -18,6 +18,8 @@ final class TwinPageCard: NSView {
   private let container = BrowserContainerView()
   /// A new page's backdrop, up under the band (made when first needed).
   private var newPage: TwinNewPage?
+  /// ⌘F's bar over the page's top, under the band.
+  private var findBar: TwinFindBar?
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
@@ -138,11 +140,28 @@ final class TwinPageCard: NSView {
     guard let tab else { return }
     _ = tab.isNewPage
     _ = app.palette.incognito
+    _ = tab.liveState.isFinding
     _ = tab.liveState.miniWindowID
     _ = tab.liveState.inFullscreenWindow
     _ = tab.liveState.loadState.error
     _ = tab.liveState.pendingDeletion
     _ = tab.liveState.browserGeneration
+  }
+
+  /// PaneContent's find bar: over the page while it's finding, under the band.
+  private func showFindBar(_ tab: BrowserTab) {
+    if tab.liveState.isFinding {
+      if findBar == nil || findBar.map({ $0.tab !== tab }) == true {
+        findBar?.removeFromSuperview()
+        let bar = TwinFindBar(app: app, tab: tab)
+        addSubview(bar, positioned: .below, relativeTo: band)
+        findBar = bar
+      }
+      findBar?.frame = CGRect(x: 0, y: bandHeight, width: bounds.width, height: TwinFindBar.height)
+    } else if let bar = findBar {
+      bar.removeFromSuperview()
+      findBar = nil
+    }
   }
 
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
@@ -171,6 +190,7 @@ final class TwinPageCard: NSView {
       return
     }
     showNewPage(false)
+    showFindBar(tab)
     if tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow { TwinStub.notBuilt("popped-out page card") }
     if tab.liveState.loadState.error != nil { TwinStub.notBuilt("error page") }
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
