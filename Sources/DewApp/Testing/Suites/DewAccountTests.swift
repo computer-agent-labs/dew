@@ -276,6 +276,29 @@ final class DewAccountSuites: E2ESuiteProvider {
                             "\(what): the cached profile routes the same")
           }
         }
+        // At launch the routing runs before sync is installed: the short setup is taken, and sync turns on
+        // once it's installed (`installCloudSync` comes back to `syncLibraryOnNewMac`), not at a later check-in.
+        do {
+          backend.account.logOut()
+          sync.setAutoSync([], showNotification: false)
+          let email = "setup-before-sync-\(UUID().uuidString.prefix(6).lowercased())@example.com"
+          try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Launch Tester", "setupFinished": true])
+          try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "preset": "baseline"])
+          let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-account-setup-\(UUID().uuidString)")
+          defer { try? FileManager.default.removeItem(at: directory) }
+          let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory)
+          setup.startsWalkthroughOnCompletion = false
+          app.onboarding = setup
+          // Sync not installed yet, as at launch: the routing runs (at the check-in) without it.
+          backend.sync = nil
+          await backend.account.signInWithApple(idToken: E2EDew.mockIDToken(sub: "sub-\(email)", email: email), nonce: E2EDew.mockNonce, name: "Apple Tester")
+          try await ctx.waitUntil("checked in, the short setup taken", timeout: 5) { backend.account.setupRoute == .short && setup.model.isShort }
+          backend.sync = sync
+          ctx.expect(!sync.autoSync.contains(.session), "before sync: nothing turned on (nor marked done)")
+          app.syncLibraryOnNewMac(backend.account)
+          ctx.expect(sync.autoSync.contains(.session), "sync installed: Workspaces & Pages on, so the library comes")
+          app.onboarding = nil
+        }
         // Set up on this Mac before the server kept the flag: its check-in tells the server, for the next Mac.
         backend.account.logOut()
         app.onboarding = nil

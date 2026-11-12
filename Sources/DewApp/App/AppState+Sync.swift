@@ -11,6 +11,9 @@ extension AppState {
     backend.sync = sync
     installLiveSync(backend: backend, sync: sync, shortcuts: shortcuts)
     sync.start()
+    // At launch the account's routing ran before sync existed (`installBackend`): a synced library on a new Mac turns
+    // Workspaces & Pages on now, from the cached profile, not at the next check-in.
+    syncLibraryOnNewMac(backend.account)
   }
 
   /// Live sync: the session store hands it each batch's changes, it unloads pages

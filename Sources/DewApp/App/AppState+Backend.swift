@@ -31,6 +31,7 @@ extension AppState {
   /// folder: turned off later, it stays off. Data the account doesn't own (a shared Mac, another account's) keeps the
   /// guard (`SyncService.accountSeen`).
   func syncLibraryOnNewMac(_ account: DewAccount) {
+    // No sync yet (launch, before `installCloudSync`): nothing is marked done, and installing it comes back here.
     guard account.profile?.hasSyncedLibrary == true, account.ownsOpenData, let sync = backend?.sync,
           let id = account.profile?.userID else { return }
     let key = "sync.autoOnForSyncedLibrary.\(id)"
