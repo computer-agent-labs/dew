@@ -67,7 +67,8 @@ extension UISuites {
 
       let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
       await E2EInput.click(at: NSPoint(x: send.midX, y: send.midY), in: w)
-      try await ctx.waitUntil("the report reached the server", timeout: 5) {
+      // Send waits for Dew's log (up to ReportBundle.logWait), which the first read after launch can take seconds over.
+      try await ctx.waitUntil("the report reached the server", timeout: 25) {
         (try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.count == 1
       }
       let sent = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the sent report")
