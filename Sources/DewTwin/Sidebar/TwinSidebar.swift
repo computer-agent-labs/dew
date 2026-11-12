@@ -16,6 +16,7 @@ final class TwinSidebar: NSView {
   private let controller: TabListController
   private let list: TabListContainerView
   private let workspaceTitle: TwinWorkspaceTitle
+  private let workspaceColumn: TwinWorkspaceColumn
   private var observation: TwinObservation?
   private var workspaceID: UUID?
 
@@ -26,6 +27,7 @@ final class TwinSidebar: NSView {
     let (sideScroll, sideTable) = Self.makeList(controller)
     list = TabListContainerView(scroll: scroll, sideScroll: sideScroll)
     workspaceTitle = TwinWorkspaceTitle(app: app)
+    workspaceColumn = TwinWorkspaceColumn(app: app)
     controller.table = table
     controller.sideTable = sideTable
     controller.container = list
@@ -33,6 +35,7 @@ final class TwinSidebar: NSView {
     controller.trackPointer(in: sideTable)
     super.init(frame: .zero)
     wantsLayer = true
+    addSubview(workspaceColumn)
     addSubview(workspaceTitle)
     addSubview(list)
     app.dragController.tabList = controller
@@ -74,7 +77,9 @@ final class TwinSidebar: NSView {
     // SidebarView: 8 pt in, 1 pt down; the workspace column 44 pt + 8 (no column with the workspace row on).
     let row = app.workspaceRow.isOn
     let left: CGFloat = 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
-    if !row { TwinStub.notBuilt("workspace column tiles") }
+    workspaceColumn.isHidden = row
+    // The column: 44 pt wide, from 1 pt below the top (its tiles start 3 pt above their padding) to the bottom.
+    workspaceColumn.frame = CGRect(x: 8 - 3, y: 1 - 3, width: Metrics.workspaceTilePitch, height: bounds.height - 1 + 3)
     let columnWidth = max(0, bounds.width - left - 8)
     var y: CGFloat = 1
     // TabColumnView: the applets (when shown) and 16 pt, the title (36), 2 pt, the actions row (22), then 8 − 2 pt to the
