@@ -84,7 +84,27 @@ final class TwinWorkspaceColumn: NSView {
     for (id, tile) in tiles where !seen.contains(id) {
       tile.removeFromSuperview()
       tiles[id] = nil
+      app.sidebar.dropFrames.workspaces[id] = nil
+      app.sidebar.dropFrames.scrollingWorkspaceIDs.remove(id)
     }
+    registerDropFrames(regular: regular)
+  }
+
+  /// The drag controller's targets (WorkspaceTileButton's, WorkspaceListView's and NewWorkspaceButton's geometry
+  /// readers): each tile's frame, the "+" tile's, the column's visible part, in the window's top-left coordinates.
+  private func registerDropFrames(regular: [Workspace]) {
+    guard let window, let content = window.contentView else { return }
+    func global(_ view: NSView, _ rect: CGRect) -> CGRect {
+      let r = view.convert(rect, to: nil)
+      return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+    }
+    var frames = app.sidebar.dropFrames
+    for (id, tile) in tiles { frames.workspaces[id] = global(tile, tile.bounds) }
+    frames.scrollingWorkspaceIDs = Set(regular.map(\.id))
+    frames.workspaceListViewport = global(self, bounds)
+    frames.newWorkspaceButton = plus.isHidden ? nil : global(plus, plus.bounds)
+    frames.newWorkspaceButtonPinned = false
+    app.sidebar.dropFrames = frames
   }
 
   /// One workspace's tile.

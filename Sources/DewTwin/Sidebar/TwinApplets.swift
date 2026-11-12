@@ -7,7 +7,7 @@ import DewCore
 /// A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 % light / 6 % dark) with the rows' emboss, the
 /// open applet's tint at 28 % (14 % hovered), easing over 0.1 s. A click opens the applet; its menu as today's.
 ///
-/// Not built yet: the ⌥ number badges, dragging tiles and pages onto the set, its drop outline, the bouncy press, the
+/// Not built yet: the ⌥ number badges, dragging tiles within the set, its drop outline, the bouncy press, the
 /// fastSnap as the set changes (`TwinStub`).
 @MainActor
 final class TwinApplets: NSView {
@@ -72,6 +72,11 @@ final class TwinApplets: NSView {
   override func layout() {
     super.layout()
     guard let workspace else { return }
+    // The drag controller's target: the section's frame in the window's top-left coordinates.
+    if let window, let content = window.contentView {
+      let r = convert(bounds, to: nil)
+      app.sidebar.dropFrames.applets = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+    }
     let applets = app.library.applets(for: workspace)
     if app.sidebar.tabDrag != nil || app.sidebar.appletDrag != nil { TwinStub.notBuilt("applets drag and drop") }
     if !(app.commandSystem?.env.keyboard.appletBadgePlaces ?? []).isEmpty { TwinStub.notBuilt("applet number badges") }
