@@ -16,6 +16,8 @@ final class TwinRootView: NSView {
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private let topBar: TwinTopBar
+  /// The agent's glow round the page cards it acts on, over the top bar (`AgentEdgeGlows`).
+  private let agentGlows: TwinAgentEdgeGlows
   private let sidebar: TwinSidebar
   /// Split screen: the side page's card, or the side view on its panel glass (SidePaneCard).
   private let sideCard: TwinPageCard
@@ -44,6 +46,7 @@ final class TwinRootView: NSView {
     frameBackground = TwinFrameBackground(app: app)
     mainCard = TwinPageCard(app: app, pane: .main)
     topBar = TwinTopBar(app: app)
+    agentGlows = TwinAgentEdgeGlows(app: app)
     sidebar = TwinSidebar(app: app)
     sideCard = TwinPageCard(app: app, pane: .side)
     sidePanel = TwinPanelGlass(app: app)
@@ -65,6 +68,7 @@ final class TwinRootView: NSView {
     addSubview(sideViews)
     addSubview(splitDropTarget)
     addSubview(topBar)
+    addSubview(agentGlows)
     addSubview(splitHandle)
     addSubview(sidebar)
     addSubview(sidebarDivider)
@@ -133,6 +137,8 @@ final class TwinRootView: NSView {
     mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                    motion: motion)
     topBar.place(geo, motion: motion)
+    agentGlows.frame = bounds
+    agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
     sidebar.place(geo, motion: motion)
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
     sidebarDivider.isHidden = !(geo.input.sidebarDocked && geo.input.sidebarVisible)
