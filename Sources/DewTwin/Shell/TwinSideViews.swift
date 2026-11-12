@@ -4,8 +4,8 @@ import DewCore
 /// The side view on the split's panel glass (PaneCards.swift's `SidePaneCard.sideContent`, in AppKit): the view for
 /// `rightPanel.sideViewType` below the band, clipped to the card's corners, on the frame colour where there is no glass.
 ///
-/// Built so far: the shortcuts cheat sheet, the downloads, the split home, the band's hairline over it. Not built yet:
-/// Dew Agent, extensions (`TwinStub`).
+/// Built so far: the shortcuts cheat sheet, the downloads, the split home, Dew Agent's chat, the band's hairline over it. Not
+/// built yet: extensions (`TwinStub`).
 @MainActor
 final class TwinSideViews: NSView {
   private let app: AppState
@@ -45,6 +45,10 @@ final class TwinSideViews: NSView {
         view = TwinDownloadsSide(app: app)
       } else if app.rightPanel.sideViewType == .home {
         view = TwinSplitHome(app: app)
+      } else if app.rightPanel.sideViewType == .assistant {
+        // Ask Dew: Dew Agent's chat (`ShellExtras.askDewPanel`), or, in a build without it, the panel with only its
+        // composer (`AskDewPanel`).
+        view = AppExtras.shell?.askDewPanel(app: app) ?? AskDewPanel(app: app)
       } else {
         view = NSView()
         TwinStub.notBuilt("side view \(type)")

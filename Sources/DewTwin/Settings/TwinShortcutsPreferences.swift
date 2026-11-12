@@ -382,10 +382,10 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 final class TwinBasicButton: NSView {
   private let glyph = CALayer()
   private let label = NSTextField(labelWithString: "")
-  private let symbol: String?
+  private var symbol: String?
   private let pointSize: CGFloat
   private let weight: NSFont.Weight
-  private let color: NSColor
+  private var color: NSColor
   var action: (() -> Void)?
   private var hovering = false
   private var pressed = false
@@ -446,6 +446,18 @@ final class TwinBasicButton: NSView {
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
+  }
+
+  /// Another colour for its glyph (Send's accent once there's text).
+  func setColor(_ new: NSColor) {
+    color = new
+    needsLayout = true
+  }
+
+  /// Another glyph in its place (a copy button's ✓).
+  func setSymbol(_ name: String) {
+    symbol = name
+    needsLayout = true
   }
 
   private func refresh() {
