@@ -449,7 +449,7 @@ final class TwinAgentGlass: NSView {
 /// Dew's tooltip.
 @MainActor
 final class TwinAgentWordButton: NSView {
-  let label = NSTextField(labelWithString: "")
+  let label = TwinLabel(labelWithString: "")
   var action: (() -> Void)?
   private var tip: TwinToolTip?
 
@@ -502,8 +502,8 @@ final class TwinAgentMarkerLabel: NSView {
   var showsPaused = true { didSet { if showsPaused != oldValue { needsLayout = true } } }
   private let glass: TwinAgentGlass
   private let dot = CALayer()
-  private let name = NSTextField(labelWithString: "")
-  private let pausedText = NSTextField(labelWithString: "Paused")
+  private let name = TwinLabel(labelWithString: "")
+  private let pausedText = TwinLabel(labelWithString: "Paused")
   private let dividers = [CALayer(), CALayer()]
   private let stop: TwinAgentWordButton
   private let resume: TwinAgentWordButton
@@ -650,7 +650,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   var pointsOut = false { didSet { setAccessibilityHelp(pointsOut ? "\(question.label) marked the place on the page" : "") } }
   private let glass: TwinAgentGlass
   private let hand = CALayer()
-  private let header = NSTextField(labelWithString: "")
+  private let header = TwinLabel(labelWithString: "")
   private let message = NSTextField(wrappingLabelWithString: "")
   private let scroll = NSScrollView()
   private let reply: NSTextField?
@@ -845,7 +845,7 @@ enum AgentQuestionBannerAnnounced {
 final class TwinAgentBannerButton: NSView {
   static let height: CGFloat = 28
   private let main: Bool
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let fill = CALayer()
   private let action: () -> Void
   private var hovering = false

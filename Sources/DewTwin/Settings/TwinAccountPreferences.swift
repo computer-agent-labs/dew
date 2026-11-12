@@ -104,11 +104,11 @@ final class TwinAccountProfileRow: NSView {
   private let app: AppState
   private let profile: DewAccount.Profile
   private let avatar = CALayer()
-  private let name = NSTextField(labelWithString: "")
+  private let name = TwinLabel(labelWithString: "")
   private let email: TwinCopyField
-  private let method = NSTextField(labelWithString: "")
+  private let method = TwinLabel(labelWithString: "")
   private let logOut = TwinStandardButton()
-  private let logOutLabel = NSTextField(labelWithString: "Log out")
+  private let logOutLabel = TwinLabel(labelWithString: "Log out")
 
   init(app: AppState, profile: DewAccount.Profile, logOut action: @escaping () -> Void) {
     self.app = app
@@ -252,7 +252,7 @@ enum TwinAvatarImages {
 /// (r5) and a clipboard 5 pt after it (40 %), a click copies it and shows a ✓ for 1.5 s (fast snap).
 @MainActor
 final class TwinCopyField: NSView {
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let icon = CALayer()
   private let fill = CALayer()
   private var hovering = false

@@ -138,13 +138,13 @@ final class TwinTabDragPreview: NSView {
   private let rowWidth: CGFloat
   private let row = NSView()
   private let stackRow = CALayer()
-  private let badge = NSTextField(labelWithString: "")
+  private let badge = TwinLabel(labelWithString: "")
   private let badgeView = NSView()
   private let mini = NSView()
   private let stackMini = CALayer()
   private let favicon: TwinFavicon
   private let miniFavicon: TwinFavicon
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let miniTitle = NSTextField(wrappingLabelWithString: "")
   private var observation: TwinObservation?
   private var outside: Bool?

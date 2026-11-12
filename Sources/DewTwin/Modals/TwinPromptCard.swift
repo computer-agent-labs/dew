@@ -250,7 +250,7 @@ final class TwinPromptCard: NSView {
     static let height: CGFloat = 16 + 24
     private let app: AppState
     private let spec: Button
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private let glyph = CALayer()
     private var hovering = false
     private var pressed = false
@@ -345,7 +345,7 @@ final class TwinPromptCard: NSView {
           } else {
             let single = special.contains(symbol) == false
             let text = single ? symbol.uppercased() : symbol
-            let field = NSTextField(labelWithAttributedString: NSAttributedString(string: text, attributes: [
+            let field = TwinLabel(labelWithAttributedString: NSAttributedString(string: text, attributes: [
               .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,
             ]))
             let fs = field.intrinsicContentSize

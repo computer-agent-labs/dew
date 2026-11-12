@@ -188,7 +188,7 @@ final class TwinPageTroubleCard: NSView {
   }
 
   private func buttonWidth(_ title: String, symbol: Bool) -> CGFloat {
-    let l = NSTextField(labelWithString: title)
+    let l = TwinLabel(labelWithString: title)
     l.font = .systemFont(ofSize: 13, weight: .semibold)
     return l.intrinsicContentSize.width - 4 + 30 + (symbol ? 17 : 0)
   }
@@ -224,13 +224,13 @@ final class TwinPageTroubleCard: NSView {
 @MainActor
 final class TwinCrashedPageFallback: NSView {
   private let app: AppState
-  private let emoji = NSTextField(labelWithString: "")
+  private let emoji = TwinLabel(labelWithString: "")
   private let title = NSTextField(wrappingLabelWithString: "")
   private let text = NSTextField(wrappingLabelWithString: "")
   private let reload: TwinStandardButton
-  private let reloadLabel = NSTextField(labelWithString: "Reload")
+  private let reloadLabel = TwinLabel(labelWithString: "Reload")
   private let back: TwinStandardButton?
-  private let backLabel = NSTextField(labelWithString: "Go Back")
+  private let backLabel = TwinLabel(labelWithString: "Go Back")
   private let sideView: Bool
 
   init(app: AppState, tab: BrowserTab, again: Bool, title: String, text: String, goBack: Bool) {

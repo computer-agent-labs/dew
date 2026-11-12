@@ -541,9 +541,9 @@ final class TwinMiniWindowActions: NSView {
     var onHover: ((Bool) -> Void)?
     private let app: AppState
     private let tab: BrowserTab
-    private let lead = NSTextField(labelWithString: "Keep in")
+    private let lead = TwinLabel(labelWithString: "Keep in")
     private let icon = CALayer()
-    private let name = NSTextField(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
     private var iconSize = CGSize(width: 13, height: 13)
     private var hovering = false
     private var pressed = false
@@ -661,7 +661,7 @@ final class TwinMiniWindowActions: NSView {
 /// 9 pt above and below, 12 pt in, 26 at the right for ✕; 260 pt wide; Apple's big shadow.
 @MainActor
 final class TwinMiniWindowTip: NSView {
-  private let titleLabel = NSTextField(labelWithString: "Links from other apps open here")
+  private let titleLabel = TwinLabel(labelWithString: "Links from other apps open here")
   private let keysLabel = NSTextField(wrappingLabelWithString: "")
   private let close = NSButton()
   private let dismiss: () -> Void

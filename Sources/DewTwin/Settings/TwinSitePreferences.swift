@@ -71,7 +71,7 @@ final class TwinSitePreferencesList: NSView {
   private let app: AppState
   private let showsTitle: Bool
   private let side = NSView()
-  private let title = NSTextField(labelWithString: "All websites")
+  private let title = TwinLabel(labelWithString: "All websites")
   private let divider = CALayer()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
@@ -226,7 +226,7 @@ final class TwinSitePreferenceRow: NSView {
   private let select: () -> Void
   private let fill = CALayer()
   private let icon = CALayer()
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
 
@@ -319,9 +319,9 @@ final class TwinSitePreferencesView: NSView {
   private let env: CommandEnvironment
   private let app: AppState
   private let favicon = CALayer()
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let reset = TwinStandardButton()
-  private let resetLabel = NSTextField(labelWithString: "Reset")
+  private let resetLabel = TwinLabel(labelWithString: "Reset")
   private var items: [Item] = []
   private var observation: TwinObservation?
 
@@ -362,14 +362,14 @@ final class TwinSitePreferencesView: NSView {
   override var isFlipped: Bool { true }
 
   private func section(_ text: String) {
-    let label = NSTextField(labelWithString: text)
+    let label = TwinLabel(labelWithString: text)
     label.font = .systemFont(ofSize: 11, weight: .semibold)
     addSubview(label)
     items.append(.section(label))
   }
 
   private func row(_ text: String, control: NSView, width: CGFloat) {
-    let label = NSTextField(labelWithString: text)
+    let label = TwinLabel(labelWithString: text)
     label.font = TwinSettings.titleFont
     addSubview(label)
     addSubview(control)

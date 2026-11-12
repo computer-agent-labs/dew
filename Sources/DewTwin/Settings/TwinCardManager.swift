@@ -21,7 +21,7 @@ final class TwinCardManager: NSView {
   private let card = NSView()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
-  private let header = NSTextField(labelWithString: "Saved cards")
+  private let header = TwinLabel(labelWithString: "Saved cards")
   private let headerFill = CALayer()
   private let empty = NSTextField(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [TwinAddressRow] = []
@@ -248,10 +248,10 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
   private var status: String?
   private var deleteIntention = false
   private let icon = CALayer()
-  private let heading = NSTextField(labelWithString: "")
+  private let heading = TwinLabel(labelWithString: "")
   private var views: [[(field: Field, chrome: CALayer, iconLayer: CALayer, text: NSTextField, copy: TwinBasicButton)]] = []
-  private let statusLabel = NSTextField(labelWithString: "")
-  private let warning = NSTextField(labelWithString: "⚠️ Deleting a card can not be reverted.")
+  private let statusLabel = TwinLabel(labelWithString: "")
+  private let warning = TwinLabel(labelWithString: "⚠️ Deleting a card can not be reverted.")
   private var buttons: [TwinStandardButton] = []
 
   private static let layout: [[Field]] = [
@@ -321,7 +321,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
           text.delegate = self
           text.identifier = NSUserInterfaceItemIdentifier(field.title)
         } else {
-          text = NSTextField(labelWithString: field.masked ? "•••• •••• •••• \(String(v.suffix(4)))" : v)
+          text = TwinLabel(labelWithString: field.masked ? "•••• •••• •••• \(String(v.suffix(4)))" : v)
           text.isSelectable = !field.masked
           text.lineBreakMode = .byTruncatingTail
         }
@@ -354,7 +354,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
 
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> TwinStandardButton {
     let b = TwinStandardButton()
-    let l = NSTextField(labelWithString: title)
+    let l = TwinLabel(labelWithString: title)
     l.font = .systemFont(ofSize: 13)
     b.content.addSubview(l)
     b.color = color.opacity(0.3)

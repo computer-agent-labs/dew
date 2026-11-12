@@ -200,7 +200,7 @@ final class TwinSlowPageOverlay: NSView {
     y += 24 + 14
     title.frame = CGRect(x: 20 - 2, y: y, width: w + 4, height: th)
     y += th + 20
-    let bl = NSTextField(labelWithString: "")
+    let bl = TwinLabel(labelWithString: "")
     bl.font = .systemFont(ofSize: 13, weight: .semibold)
     func width(_ s: String) -> CGFloat { bl.stringValue = s; return bl.intrinsicContentSize.width - 4 + 30 }
     let aw = width(SlowPage.tryAgainTitle)

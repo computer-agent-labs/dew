@@ -103,7 +103,7 @@ class TwinStandardButton: NSView {
 final class TwinSplitHome: NSView {
   private let app: AppState
   private let newSide = TwinStandardButton()
-  private let newTitle = NSTextField(labelWithString: "")
+  private let newTitle = TwinLabel(labelWithString: "")
   private var newCaps: [CALayer] = []
   private var rows: [Row] = []
 
@@ -189,7 +189,7 @@ final class TwinSplitHome: NSView {
   final class Row: TwinStandardButton {
     private let app: AppState
     private let icon: String
-    private let title = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
     private let glyph = CALayer()
     private let keys: () -> [String]?
     private var caps: [CALayer] = []
@@ -249,11 +249,11 @@ final class TwinSplitHome: NSView {
 final class TwinDownloadsSide: NSView {
   private let app: AppState
   private let back = NSButton()
-  private let title = NSTextField(labelWithString: "Downloads")
+  private let title = TwinLabel(labelWithString: "Downloads")
   private let clear = NSButton()
   private let scroll = NSScrollView()
   private let list = FlippedList()
-  private let empty = NSTextField(labelWithString: "No downloads yet")
+  private let empty = TwinLabel(labelWithString: "No downloads yet")
   private var rows: [Int: Row] = [:]
   private var observation: TwinObservation?
 
@@ -352,7 +352,7 @@ final class TwinDownloadsSide: NSView {
     let entry: DownloadEntry
     private let icon = NSImageView()
     private let name = NSTextField(wrappingLabelWithString: "")
-    private let detail = NSTextField(labelWithString: "")
+    private let detail = TwinLabel(labelWithString: "")
     private let openButton = NSButton()
     private let undo = NSButton()
     private let keep = NSButton()

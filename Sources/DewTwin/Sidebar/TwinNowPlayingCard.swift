@@ -327,9 +327,9 @@ final class TwinNowPlayingCard: NSView {
     /// Faded out: no clicks.
     var isOff = false
     private let favicon: TwinFavicon
-    private let caption = NSTextField(labelWithString: "")
+    private let caption = TwinLabel(labelWithString: "")
     private let clip = NSView()
-    private let title = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
     private var running: String?
 
     init(app: AppState, tab: BrowserTab) {

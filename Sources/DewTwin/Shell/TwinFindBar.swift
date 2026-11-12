@@ -17,7 +17,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   let tab: BrowserTab
   private let glass: NSView
   private let fill = NSView()
-  private let count = NSTextField(labelWithString: "")
+  private let count = TwinLabel(labelWithString: "")
   private let field = NSTextField()
   private let previous = TwinTopBarButton(symbol: "chevron.left", identifier: "findBar.previous")
   private let next = TwinTopBarButton(symbol: "chevron.right", identifier: "findBar.next")
@@ -238,7 +238,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   /// Done (`ContentNavigationButton(style: .cancel / .cancelOn, inModal: true)`).
   final class DoneButton: NSView {
     var action: (() -> Void)?
-    private let label = NSTextField(labelWithString: "Done")
+    private let label = TwinLabel(labelWithString: "Done")
     private var hovering = false
     private var base: NSColor = .clear
     private var tracking: NSTrackingArea?

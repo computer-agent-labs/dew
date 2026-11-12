@@ -122,7 +122,7 @@ final class TwinSettingsPage: NSView {
 final class TwinSettingsGroupView: NSView {
   private let app: AppState
   private let group: TwinSettings.Group
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let footer = NSTextField(wrappingLabelWithString: "")
   private let card = CALayer()
   private let edge = CAShapeLayer()
@@ -214,12 +214,12 @@ final class TwinSettingsRowView: NSView {
   private let app: AppState
   private let row: TwinSettings.Row
   private let changed: () -> Void
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let subtitle = NSTextField(wrappingLabelWithString: "")
   private var control: NSView?
   private var custom: NSView?
   private let chevron = CALayer()
-  private let value = NSTextField(labelWithString: "")
+  private let value = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
 
@@ -283,7 +283,7 @@ final class TwinSettingsRowView: NSView {
       control = spinner
     case let .button(buttonTitle, prominent, id, action):
       let button = TwinStandardButton()
-      let label = NSTextField(labelWithString: buttonTitle)
+      let label = TwinLabel(labelWithString: buttonTitle)
       label.font = TwinSettings.titleFont
       button.content.addSubview(label)
       // `.simple(…, slim: true)`: the colour at 30 %, at 20 % while hovered.

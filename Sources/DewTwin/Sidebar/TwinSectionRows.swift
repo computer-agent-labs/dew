@@ -10,7 +10,7 @@ final class TwinSectionLabel: NSView {
   private let app: AppState
   private(set) var section: TabListSection
   private(set) var atTop: Bool
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let icon = CALayer()
   private var observation: TwinObservation?
   private var wasFocused: Bool?
@@ -111,7 +111,7 @@ final class TwinCreatePageRow: NSView {
   /// nil: the empty workspace's button.
   private(set) var section: TabListSection?
   private let plus = CALayer()
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let chip = CALayer()
   private var hovering = false
   private var tracking: NSTrackingArea?

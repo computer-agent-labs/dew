@@ -25,10 +25,10 @@ final class TwinLazySearch: NSView {
   private let outline = CAShapeLayer()
   private let headerIcon = CALayer()
   private let field: TwinNavigableField
-  private let ghost = NSTextField(labelWithString: "")
+  private let ghost = TwinLabel(labelWithString: "")
   private var chips: [ModifierChipView] = []
   /// History: the pick bar in place of the chips, and the footer under the list.
-  private let pickCount = NSTextField(labelWithString: "")
+  private let pickCount = TwinLabel(labelWithString: "")
   private let removePicked = TextButton(title: "Remove ⌘⌫")
   private let cancelPicks = TextButton(title: "Cancel")
   private let viewMore = TextButton(title: "View more…")
@@ -313,7 +313,7 @@ final class TwinLazySearch: NSView {
     for section in sections {
       if !section.title.isEmpty {
         let header = headers[section.id] ?? {
-          let label = NSTextField(labelWithString: section.title)
+          let label = TwinLabel(labelWithString: section.title)
           label.font = .systemFont(ofSize: NSFont.systemFontSize)
           label.textColor = NSColor.secondaryLabelColor.opacity(0.8)
           list.addSubview(label)
@@ -526,10 +526,10 @@ final class TwinLazySearch: NSView {
     private var index = 0
     private let surface = TwinSurfaceLayer()
     private let icon = CALayer()
-    private let title = NSTextField(labelWithString: "")
-    private let subtitle = NSTextField(labelWithString: "")
-    private let right = NSTextField(labelWithString: "")
-    private let action = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let subtitle = TwinLabel(labelWithString: "")
+    private let right = TwinLabel(labelWithString: "")
+    private let action = TwinLabel(labelWithString: "")
     private let chevron = CALayer()
     private let subtitleIcon = CALayer()
     private var caps: [CALayer] = []
@@ -727,7 +727,7 @@ final class TwinLazySearch: NSView {
   /// 30 pt; hovered, secondary at 80 % on secondary 10 % (r5, 8 pt out). A click takes the filter off.
   final class FilterChip: NSView {
     private let remove: () -> Void
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private let glyph = CALayer()
     private let fill = CALayer()
     private var hovering = false
@@ -794,8 +794,8 @@ final class TwinLazySearch: NSView {
   final class IncognitoBanner: NSView {
     private let fill = CALayer()
     private let hat = CALayer()
-    private let name = NSTextField(labelWithString: "Incognito")
-    private let note = NSTextField(labelWithString: "Nothing you type or open here is saved.")
+    private let name = TwinLabel(labelWithString: "Incognito")
+    private let note = TwinLabel(labelWithString: "Nothing you type or open here is saved.")
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -920,11 +920,11 @@ final class TwinLazySearch: NSView {
     private var index = 0
     private let surface = TwinSurfaceLayer()
     private let icon = CALayer()
-    private let title = NSTextField(labelWithString: "")
-    private let site = NSTextField(labelWithString: "")
-    private let passage = NSTextField(labelWithString: "")
-    private let right = NSTextField(labelWithString: "")
-    private let action = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let site = TwinLabel(labelWithString: "")
+    private let passage = TwinLabel(labelWithString: "")
+    private let right = TwinLabel(labelWithString: "")
+    private let action = TwinLabel(labelWithString: "")
     private let chevron = CALayer()
     private var tracking: NSTrackingArea?
     private var surfaceKey = ""
@@ -1078,7 +1078,7 @@ final class TwinLazySearch: NSView {
   /// (50 % while it's the chosen action, its ink then primary, else secondary), r5. The pointer on it chooses it.
   final class SecondaryPill: NSView {
     private let model: LazySearchModel
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private let command = CALayer()
     private let ret = CALayer()
     private var tracking: NSTrackingArea?
@@ -1165,7 +1165,7 @@ final class TwinLazySearch: NSView {
   final class ModifierChipView: NSView {
     private let model: LazySearchModel
     private var modifier: LazySearchModifiers = []
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private var hovered = false
     private var tracking: NSTrackingArea?
     private var state: (locked: Bool, pressed: Bool) = (false, false)
@@ -1254,10 +1254,10 @@ extension TwinLazySearch {
     private let content = NSView()
     private let icon = CALayer()
     private let box = CALayer()
-    private let title = NSTextField(labelWithString: "")
-    private let site = NSTextField(labelWithString: "")
-    private let time = NSTextField(labelWithString: "")
-    private let action = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let site = TwinLabel(labelWithString: "")
+    private let time = TwinLabel(labelWithString: "")
+    private let action = TwinLabel(labelWithString: "")
     private let chevron = CALayer()
     private var surfaceKey = ""
     private var slidOut = false
@@ -1426,7 +1426,7 @@ extension TwinLazySearch {
   final class TextButton: NSView {
     var action: (() -> Void)?
     var title: String { didSet { label.stringValue = title } }
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private var tint: NSColor?
     private var hovering = false
     private var tracking: NSTrackingArea?

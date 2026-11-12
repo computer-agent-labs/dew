@@ -210,7 +210,7 @@ final class TwinToasts: NSView {
   final class ClearAllButton: NSView {
     var action: (() -> Void)?
     var isEnabled = false
-    private let label = NSTextField(labelWithString: "Clear all")
+    private let label = TwinLabel(labelWithString: "Clear all")
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -271,10 +271,10 @@ final class TwinToasts: NSView {
     private let emboss = TwinEmboss()
     private let content = FlippedView()
     private let icon = CALayer()
-    private let title = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
     private let text = NSTextField(wrappingLabelWithString: "")
-    private let struck = NSTextField(labelWithString: "")
-    private let keysLabel = NSTextField(labelWithString: "")
+    private let struck = TwinLabel(labelWithString: "")
+    private let keysLabel = TwinLabel(labelWithString: "")
     private let dismiss = PillButton()
     private let primary = PillButton()
     private let secondary = PillButton()
@@ -494,7 +494,7 @@ final class TwinToasts: NSView {
   /// The ✕ and the action pills (`ToastActionPill`): 12 pt semibold rounded title and its arrow, 4 pt apart.
   final class PillButton: NSView {
     var action: (() -> Void)?
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private let glyph = CALayer()
 
     override init(frame: NSRect) {

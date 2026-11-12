@@ -376,8 +376,8 @@ final class TwinApplets: NSView {
     /// A page this set can take is being dragged: the drop outline in the dashed box's place (the set's own layer draws it).
     var dragging = false
     var isDropTarget = false
-    private let first = NSTextField(labelWithString: "Add applets")
-    private let second = NSTextField(labelWithString: "")
+    private let first = TwinLabel(labelWithString: "Add applets")
+    private let second = TwinLabel(labelWithString: "")
     private let plus = CALayer()
 
     override init(frame: NSRect) {

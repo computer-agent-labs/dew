@@ -66,8 +66,8 @@ final class AgentStatusItem: NSObject {
 /// Stop or Resume) with dividers 34 pt in, then a divider and the line about Stop (11 pt, secondary); 320 wide.
 @MainActor
 final class TwinAgentsPanel: NSView {
-  private let header = NSTextField(labelWithString: "Agents")
-  private let empty = NSTextField(labelWithString: "No agent has used Dew lately.")
+  private let header = TwinLabel(labelWithString: "Agents")
+  private let empty = TwinLabel(labelWithString: "No agent has used Dew lately.")
   private let footer = NSTextField(wrappingLabelWithString: "Stop refuses an agent's commands until you resume it here.")
   private var rows: [NSView] = []
   private var lines: [CALayer] = []
@@ -163,7 +163,7 @@ final class TwinAgentsPanel: NSView {
 final class TwinAgentsPanelRow: NSView {
   private let agent: AgentPresence.Agent
   private let dot = CALayer()
-  private let name = NSTextField(labelWithString: "")
+  private let name = TwinLabel(labelWithString: "")
   private let status = NSTextField(wrappingLabelWithString: "")
   private var buttons: [NSButton] = []
 

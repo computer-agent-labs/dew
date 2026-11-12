@@ -17,10 +17,10 @@ final class TwinShortcutsPage: NSView {
   private var observation: TwinObservation?
   private let search: TwinPrefSearchField
   private let reset = TwinStandardButton()
-  private let resetLabel = NSTextField(labelWithString: "Reset to default")
-  private let conflictText = NSTextField(labelWithString: "")
+  private let resetLabel = TwinLabel(labelWithString: "Reset to default")
+  private let conflictText = TwinLabel(labelWithString: "")
   private let conflictButton = TwinStandardButton()
-  private let conflictLabel = NSTextField(labelWithString: "")
+  private let conflictLabel = TwinLabel(labelWithString: "")
   private var filterConflicts = false
   /// The command the pointer is on (or whose keys are being recorded).
   private var activeCommand: CommandID?
@@ -279,7 +279,7 @@ final class TwinShortcutsPage: NSView {
 /// and 8 pt below.
 @MainActor
 final class TwinPrefSectionLabel: NSView {
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let top: CGFloat
 
   init(_ title: String, top: CGFloat) {
@@ -381,7 +381,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 @MainActor
 final class TwinBasicButton: NSView {
   private let glyph = CALayer()
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private var symbol: String?
   private let pointSize: CGFloat
   private let weight: NSFont.Weight
@@ -500,7 +500,7 @@ final class TwinShortcutRemapRow: NSView {
   let command: PaletteCommand
   private let conflicting: Set<Shortcut>
   private let warning = CALayer()
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let revert = TwinBasicButton(title: "Revert to Default", font: TwinSettings.subtitleFont)
   private var boxes: [KeyBox] = []
   private var removes: [TwinBasicButton?] = []
@@ -770,7 +770,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
   final class Content: NSView {
     private let env: CommandEnvironment
     private let app: AppState
-    private let label = NSTextField(labelWithString: "Recording shortcut…")
+    private let label = TwinLabel(labelWithString: "Recording shortcut…")
     private var caps: [CALayer] = []
     private var observation: TwinObservation?
     /// The caps' line grew or shrank: the popover takes the new size.

@@ -15,11 +15,11 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
   private let intro = NSTextField(wrappingLabelWithString: "")
-  private let profilesLabel = NSTextField(labelWithString: "Profiles")
-  private let workspacesLabel = NSTextField(labelWithString: "Workspaces")
+  private let profilesLabel = TwinLabel(labelWithString: "Profiles")
+  private let workspacesLabel = TwinLabel(labelWithString: "Workspaces")
   private let newProfile = TwinStandardButton()
   private let newIcon = CALayer()
-  private let newLabel = NSTextField(labelWithString: "New Profile")
+  private let newLabel = TwinLabel(labelWithString: "New Profile")
   private let profilesCard = TwinScrollingCard()
   private let workspacesCard = TwinScrollingCard()
   private let notes: [(icon: String, text: String)] = [
@@ -124,7 +124,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     var items: [DewMenuItem] = [
       .button("Rename") { [weak self] in self?.startRenaming(profile) },
       .menu("Color", ProfileColor.allCases.map { color in
-        .button(color.rawValue.prefix(1).uppercased() + color.rawValue.dropFirst(), checked: color == profile.color) { actions.setProfileColor(profile.id, to: color) }
+        .button(color.title, checked: color == profile.color) { actions.setProfileColor(profile.id, to: color) }
       }),
       .button(isDefault ? "Default for New Workspaces" : "Use for New Workspaces", checked: isDefault, enabled: !isDefault) {
         actions.setDefaultProfile(profile.id)
@@ -362,11 +362,11 @@ final class TwinProfileRow: NSView, TwinListRow {
   private let menuItems: () -> [DewMenuItem]
   private let rename: () -> Void
   private let badge = CALayer()
-  private let initial = NSTextField(labelWithString: "")
-  private let name = NSTextField(labelWithString: "")
-  private let chip = NSTextField(labelWithString: "Default")
+  private let initial = TwinLabel(labelWithString: "")
+  private let name = TwinLabel(labelWithString: "")
+  private let chip = TwinLabel(labelWithString: "Default")
   private let chipFill = CALayer()
-  private let summary = NSTextField(labelWithString: "")
+  private let summary = TwinLabel(labelWithString: "")
   private var icons: [CALayer] = []
   private let more = TwinBasicButton(symbol: "ellipsis.circle.fill", pointSize: 17, color: .secondaryLabelColor, weight: .semibold)
   private var field: NSTextField?
@@ -503,7 +503,7 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
   private let app: AppState
   private let workspace: Workspace
   private let icon = CALayer()
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let picker = TwinWorkspaceSettings.ProfileButton()
 
   init(app: AppState, workspace: Workspace) {

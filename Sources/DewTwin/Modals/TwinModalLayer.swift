@@ -204,8 +204,8 @@ final class TwinModalLayer: NSView {
 /// and Got it!, on the panel colour.
 @MainActor
 final class TwinModalStub: NSView {
-  private let title = NSTextField(labelWithString: "")
-  private let text = NSTextField(labelWithString: "This screen isn't in this build.")
+  private let title = TwinLabel(labelWithString: "")
+  private let text = TwinLabel(labelWithString: "This screen isn't in this build.")
   private let button: NSButton
 
   init(app: AppState, title: String, dismiss: @escaping () -> Void) {

@@ -81,9 +81,9 @@ final class TwinModalSearchList: NSView {
   private let glass: TwinPanelGlass
   private let outline = CAShapeLayer()
   private let headerIcon = CALayer()
-  private let fixed = NSTextField(labelWithString: "")
+  private let fixed = TwinLabel(labelWithString: "")
   private var navigable: TwinNavigableField!
-  private let done = NSTextField(labelWithString: "Done 🎉")
+  private let done = TwinLabel(labelWithString: "Done 🎉")
   private let scroll = NSScrollView()
   private let list = FlippedList()
   private var rows: [Row] = []
@@ -397,9 +397,9 @@ final class TwinModalSearchList: NSView {
     private let app: AppState
     private let surface = TwinSurfaceLayer()
     private let icon = CALayer()
-    private let title = NSTextField(labelWithString: "")
-    private let subtitle = NSTextField(labelWithString: "")
-    private let right = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let subtitle = TwinLabel(labelWithString: "")
+    private let right = TwinLabel(labelWithString: "")
     private var caps: [CALayer] = []
     private var option: TwinModalOption?
     private var highlighted = false
@@ -554,7 +554,7 @@ final class TwinModalSearchList: NSView {
   final class HintPill: NSView {
     private let glass: TwinPanelGlass
     private let icon = CALayer()
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private let hint: Hint
 
     init(app: AppState, hint: Hint) {
@@ -757,7 +757,7 @@ final class TwinRenameTabModal: NSView {
   private let well = CALayer()
   private let icon = CALayer()
   private let outline = CAShapeLayer()
-  private let done = NSTextField(labelWithString: "Done 🎉")
+  private let done = TwinLabel(labelWithString: "Done 🎉")
   private var navigable: TwinNavigableField!
 
   init(env: CommandEnvironment, app: AppState, tabID: UUID) {
@@ -867,7 +867,7 @@ final class TwinSpinner: NSView {
   private let fill = NSView()
   private var glass: NSView?
   private let emoji = CALayer()
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let note = NSTextField(wrappingLabelWithString: "This could take up to a few minutes.")
   private var dots = 0
   private var timer: Timer?

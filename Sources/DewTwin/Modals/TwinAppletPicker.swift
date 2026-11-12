@@ -19,8 +19,8 @@ final class TwinAppletPicker: NSView {
   private let glass: TwinPanelGlass
   private let outline = CAShapeLayer()
   private let titleIcon = CALayer()
-  private let title = NSTextField(labelWithString: "Add an applet")
-  private let subtitle = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "Add an applet")
+  private let subtitle = TwinLabel(labelWithString: "")
   private let fieldBox = CAShapeLayer()
   private let glassGlyph = CALayer()
   private var navigable: TwinNavigableField!
@@ -28,7 +28,7 @@ final class TwinAppletPicker: NSView {
   private let content = FlippedContent()
   private var tiles: [Tile] = []
   private var headers: [NSTextField] = []
-  private let empty = NSTextField(labelWithString: "")
+  private let empty = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
 
   static let width: CGFloat = 740
@@ -175,7 +175,7 @@ final class TwinAppletPicker: NSView {
     headers = []
     var k = 0
     for section in sections {
-      let header = NSTextField(labelWithString: section.title)
+      let header = TwinLabel(labelWithString: section.title)
       header.font = .systemFont(ofSize: 12.5, weight: .semibold)
       header.textColor = .secondaryLabelColor
       content.addSubview(header)
@@ -289,8 +289,8 @@ final class TwinAppletPicker: NSView {
     private let address: Bool
     private let shape = CAShapeLayer()
     private let favicon = CALayer()
-    private let name = NSTextField(labelWithString: "")
-    private let pin = NSTextField(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
+    private let pin = TwinLabel(labelWithString: "")
     private let pinBox = CAShapeLayer()
     private let check = CALayer()
     private var highlighted = false

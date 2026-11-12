@@ -16,7 +16,7 @@ final class TwinPreferences: NSView {
   private let glass: TwinPanelGlass
   private let outline = CAShapeLayer()
   private let close = CloseButton()
-  private let title = NSTextField(labelWithString: "Dew Settings")
+  private let title = TwinLabel(labelWithString: "Dew Settings")
   private var tabs: [Tab] = []
   private var page: NSView?
 
@@ -141,7 +141,7 @@ final class TwinPreferences: NSView {
     var isSelected = false { didSet { needsLayout = true } }
     private let app: AppState
     private let glyph = CALayer()
-    private let name = NSTextField(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
 

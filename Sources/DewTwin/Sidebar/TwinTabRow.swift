@@ -19,7 +19,7 @@ final class TwinTabRow: NSView {
   private let fill = CAShapeLayer()
   private let emboss = TwinEmboss()
   private let favicon: TwinFavicon
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
   /// Rename (TabRowView's `SidebarTextField`): the field over the title, and what's typed.
   private var renameField: SidebarNSTextField?

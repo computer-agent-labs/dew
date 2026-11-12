@@ -36,7 +36,7 @@ final class TwinSettingsListPage: NSView {
   private let intro = NSTextField(wrappingLabelWithString: "")
   private let search: TwinPrefSearchField
   let menuButton: TwinSettingsMenuButton
-  private let empty = NSTextField(labelWithString: "")
+  private let empty = TwinLabel(labelWithString: "")
   private let loading = TwinLoadingText(text: "loading")
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
@@ -45,7 +45,7 @@ final class TwinSettingsListPage: NSView {
   private var rows: [TwinListRow] = []
   private var hairlines: [CALayer] = []
   private let actionButton = TwinStandardButton()
-  private let actionLabel = NSTextField(labelWithString: "")
+  private let actionLabel = TwinLabel(labelWithString: "")
   private var action: (() -> Void)?
   private var state: ListState = .loading
   private var observation: TwinObservation?
@@ -219,7 +219,7 @@ final class TwinSettingsListPage: NSView {
 @MainActor
 final class TwinBackLink: NSView {
   private let chevron = CALayer()
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
 
   init(title: String, id: String, action: @escaping () -> Void) {
@@ -276,7 +276,7 @@ final class TwinBackLink: NSView {
 /// `LoadingEllipsisText`: the word in grey with one to three dots, a dot more every 0.4 s.
 @MainActor
 final class TwinLoadingText: NSView {
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let text: String
   private var timer: Timer?
 
@@ -293,7 +293,7 @@ final class TwinLoadingText: NSView {
 
   override var fittingSize: NSSize {
     // As wide as with three dots, so the word doesn't move.
-    let wide = NSTextField(labelWithString: text + "...")
+    let wide = TwinLabel(labelWithString: text + "...")
     wide.font = label.font
     return wide.intrinsicContentSize
   }
@@ -329,7 +329,7 @@ final class TwinSelectableRow: NSView, TwinListRow {
   private let app: AppState
   private let icon = CALayer()
   private let iconSpec: IconSpec
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let subtitle = NSTextField(wrappingLabelWithString: "")
   private let check = CALayer()
   private let selected: Bool
@@ -458,7 +458,7 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
   }
 
   private let app: AppState
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let chevron = CALayer()
   private let hover = CALayer()
   private var hovering = false
@@ -590,9 +590,9 @@ final class TwinMenuCellList: NSView {
   final class CellView: NSView {
     private let cell: TwinSettingsMenuButton.Cell
     private let close: () -> Void
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private let badge = CALayer()
-    private let initial = NSTextField(labelWithString: "")
+    private let initial = TwinLabel(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -727,8 +727,8 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
   private let hoverEnabled: () -> Bool
   private let toggle: () -> Void
   private let restore: (Int) -> Void
-  private let emoji = NSTextField(labelWithString: "")
-  private let title = NSTextField(labelWithString: "")
+  private let emoji = TwinLabel(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let subtitle = NSTextField(wrappingLabelWithString: "")
   private let check = CALayer()
   private let versions = CALayer()

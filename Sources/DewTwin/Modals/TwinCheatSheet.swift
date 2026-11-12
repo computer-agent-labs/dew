@@ -16,8 +16,8 @@ final class TwinCheatSheet: NSView {
   private var includeSplitScreen = false
   private let expert = NSSwitch()
   private let split = NSSwitch()
-  private let expertLabel = NSTextField(labelWithString: "Expert Mode")
-  private let splitLabel = NSTextField(labelWithString: "Split Screen")
+  private let expertLabel = TwinLabel(labelWithString: "Expert Mode")
+  private let splitLabel = TwinLabel(labelWithString: "Split Screen")
   private let searchBox = NSView()
   private let searchIcon = NSImageView()
   private let search = NSTextField()
@@ -155,7 +155,7 @@ final class TwinCheatSheet: NSView {
       var rows = sections
       if includeSplit { rows.insert(("Split Screen Shortcuts", [("Split Screen Action", ["shift"])]), at: 0) }
       for (title, entries) in rows where !entries.isEmpty {
-        let header = NSTextField(labelWithString: title)
+        let header = TwinLabel(labelWithString: title)
         header.font = .systemFont(ofSize: 13, weight: .medium)
         header.textColor = .labelColor
         y += 16
@@ -165,7 +165,7 @@ final class TwinCheatSheet: NSView {
         labels.append(header)
         y += hs.height + 4
         for (name, keys) in entries {
-          let label = NSTextField(labelWithString: name)
+          let label = TwinLabel(labelWithString: name)
           label.font = .systemFont(ofSize: 13)
           label.textColor = .secondaryLabelColor
           let ls = label.intrinsicContentSize

@@ -198,7 +198,7 @@ final class TwinAgentPointer: NSView {
   private let tagGlass = CALayer()
   private let tagTint = CALayer()
   private let dot = CALayer()
-  private let name = NSTextField(labelWithString: "")
+  private let name = TwinLabel(labelWithString: "")
   private var tip: CGPoint?
   private var serial: Int?
   private var movedAt = Date()

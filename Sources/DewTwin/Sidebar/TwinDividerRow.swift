@@ -25,8 +25,8 @@ final class TwinDividerRow: NSView {
   private let dropOutline = CAShapeLayer()
   private let dashes = CAShapeLayer()
   private let icon = TwinFolderIcon()
-  private let title = NSTextField(labelWithString: "")
-  private let count = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
+  private let count = TwinLabel(labelWithString: "")
   private let more = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
   private let caret = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
   private var renameField: SidebarNSTextField?

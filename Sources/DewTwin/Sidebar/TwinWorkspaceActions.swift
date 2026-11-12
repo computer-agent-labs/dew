@@ -116,7 +116,7 @@ final class TwinWorkspaceActions: NSView {
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; if !isEnabled { setHover(false) } } }
     private let chip = CALayer()
     private let glyph = CALayer()
-    private let label = NSTextField(labelWithString: "Clear")
+    private let label = TwinLabel(labelWithString: "Clear")
     private var hovering = false
     private var tracking: NSTrackingArea?
     /// The broom at work: its sweep, not the still glyph, and no hover.

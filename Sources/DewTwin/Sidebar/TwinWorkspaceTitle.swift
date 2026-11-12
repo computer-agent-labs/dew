@@ -15,7 +15,7 @@ import DewCore
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
   private let fill = CAShapeLayer()
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   private let icon = CALayer()
   /// Incognito's hat and glasses before the name (14 pt, primary at 80 %).
   private let hat = CALayer()

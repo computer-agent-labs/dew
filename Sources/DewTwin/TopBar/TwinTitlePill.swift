@@ -23,7 +23,7 @@ final class TwinTitlePill: NSView {
   private let forward = TwinNavButton(forward: true)
   private let focusIndicator = CALayer()
   private let favicon: TwinFavicon
-  private let title = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
   /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
   private var measuredTitle: CGSize?
   private let titleGroup = NSView()
@@ -508,8 +508,8 @@ enum TwinInk {
 final class TwinBreadcrumb: NSView {
   var action: (() -> Void)?
   private let icon = CALayer()
-  private let name = NSTextField(labelWithString: "")
-  private let slash = NSTextField(labelWithString: "/")
+  private let name = TwinLabel(labelWithString: "")
+  private let slash = TwinLabel(labelWithString: "/")
   private let press = TwinPress(scale: 0.95)
   private var iconBox: CGFloat = 16
   private(set) var naturalWidth: CGFloat = 0

@@ -17,7 +17,7 @@ final class TwinAddressManager: NSView {
   private let card = NSView()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
-  private let header = NSTextField(labelWithString: "Saved addresses")
+  private let header = TwinLabel(labelWithString: "Saved addresses")
   private let headerFill = CALayer()
   private let empty = NSTextField(wrappingLabelWithString: "")
   private var rows: [TwinAddressRow] = []
@@ -213,8 +213,8 @@ final class TwinAddressRow: NSView {
   private let action: () -> Void
   private let icon = CALayer()
   private let rowSymbol: String
-  private let title = NSTextField(labelWithString: "")
-  private let summary = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
+  private let summary = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
 
@@ -312,13 +312,13 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
   private var status: String?
   private var deleteIntention = false
   private let icon = CALayer()
-  private let heading = NSTextField(labelWithString: "")
+  private let heading = TwinLabel(labelWithString: "")
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
   /// Each line: one field or two side by side.
   private var lines: [[(spec: Spec, chrome: CALayer, iconLayer: CALayer, text: NSTextField)]] = []
-  private let statusLabel = NSTextField(labelWithString: "")
-  private let warning = NSTextField(labelWithString: "⚠️ Deleting an address can not be reverted.")
+  private let statusLabel = TwinLabel(labelWithString: "")
+  private let warning = TwinLabel(labelWithString: "⚠️ Deleting an address can not be reverted.")
   private var buttons: [TwinStandardButton] = []
 
   init(app: AppState, system: AutofillSystem, original: SavedAddress?, onSaved: @escaping (SavedAddress?) -> Void) {
@@ -397,7 +397,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
           text.identifier = NSUserInterfaceItemIdentifier(spec.title)
           if spec.lines { text.maximumNumberOfLines = 3 }
         } else {
-          text = NSTextField(labelWithString: value.isEmpty ? "—" : value)
+          text = TwinLabel(labelWithString: value.isEmpty ? "—" : value)
           text.isSelectable = true
           text.maximumNumberOfLines = spec.lines ? 3 : 1
           text.lineBreakMode = .byTruncatingTail
@@ -424,7 +424,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
 
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> TwinStandardButton {
     let b = TwinStandardButton()
-    let l = NSTextField(labelWithString: title)
+    let l = TwinLabel(labelWithString: title)
     l.font = .systemFont(ofSize: 13)
     b.content.addSubview(l)
     b.color = color.opacity(0.3)

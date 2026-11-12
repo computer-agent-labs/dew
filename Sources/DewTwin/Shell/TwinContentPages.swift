@@ -12,7 +12,7 @@ final class TwinErrorPage: NSView {
   private let error: LoadError
   private let seed = UInt64.random(in: .min ... .max)
   private let column = NSView()
-  private let emoji = NSTextField(labelWithString: "")
+  private let emoji = TwinLabel(labelWithString: "")
   private let title = NSTextField(wrappingLabelWithString: "")
   private let text = NSTextField(wrappingLabelWithString: "")
   private let button: TwinContentNavigationButton
@@ -116,7 +116,7 @@ final class TwinContentNavigationButton: NSView {
   enum Style { case main, mainAlt }
   private let app: AppState
   private let style: Style
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   var action: (() -> Void)?
   private var hovering = false
   private var tracking: NSTrackingArea?

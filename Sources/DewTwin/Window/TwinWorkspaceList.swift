@@ -21,7 +21,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private let rowsView = FlippedRows()
   private var rows: [Row] = []
   private let divider = CALayer()
-  private let remember = NSTextField(labelWithString: "")
+  private let remember = TwinLabel(labelWithString: "")
   private let toggle = NSSwitch()
   private var observation: TwinObservation?
   private var lastFocus: Int
@@ -198,8 +198,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   final class Row: NSView {
     private let app: AppState
     private let icon = CALayer()
-    private let name = NSTextField(labelWithString: "")
-    private let goLabel = NSTextField(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
+    private let goLabel = TwinLabel(labelWithString: "")
     private let arrow = CALayer()
     private var tracking: NSTrackingArea?
     var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }

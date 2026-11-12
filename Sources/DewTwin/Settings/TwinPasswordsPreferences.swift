@@ -116,7 +116,7 @@ final class TwinPasswordsPage: NSView {
 @MainActor
 final class TwinAutofillTab: NSView {
   private let app: AppState
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
   var isSelected = false { didSet { needsLayout = true } }
 
@@ -174,7 +174,7 @@ final class TwinPasswordManager: NSView {
   private let card = NSView()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
-  private let header = NSTextField(labelWithString: "Saved credentials")
+  private let header = TwinLabel(labelWithString: "Saved credentials")
   private let headerFill = CALayer()
   private let empty = NSTextField(wrappingLabelWithString: "")
   private var rows: [TwinCredentialRow] = []
@@ -436,7 +436,7 @@ final class TwinPasswordsLock: NSView {
     self.app = app
     self.symbol = symbol
     self.symbolSize = symbolSize
-    self.title = NSTextField(labelWithString: title)
+    self.title = TwinLabel(labelWithString: title)
     self.text = NSTextField(wrappingLabelWithString: text)
     super.init(frame: .zero)
     wantsLayer = true
@@ -478,7 +478,7 @@ final class TwinPasswordsLock: NSView {
     text.textColor = .secondaryLabelColor
     let ts = title.intrinsicContentSize
     let xs = text.sizeThatFits(NSSize(width: bounds.width - 40, height: .greatestFiniteMagnitude))
-    let bl = NSTextField(labelWithString: "Unlock")
+    let bl = TwinLabel(labelWithString: "Unlock")
     bl.font = .systemFont(ofSize: 13, weight: .semibold)
     let bw = bl.intrinsicContentSize.width - 4 + 30
     let buttonBox: CGFloat = 55
@@ -504,8 +504,8 @@ final class TwinCredentialRow: NSView {
   private let isSelected: Bool
   private let action: () -> Void
   private let icon = CALayer()
-  private let site = NSTextField(labelWithString: "")
-  private let user = NSTextField(labelWithString: "")
+  private let site = TwinLabel(labelWithString: "")
+  private let user = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
 
@@ -596,9 +596,9 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private var status: String?
   private var deleteIntention = false
   private let icon = CALayer()
-  private let heading = NSTextField(labelWithString: "")
-  private let statusLabel = NSTextField(labelWithString: "")
-  private let warning = NSTextField(labelWithString: "⚠️ Deleting credentials can not be reverted.")
+  private let heading = TwinLabel(labelWithString: "")
+  private let statusLabel = TwinLabel(labelWithString: "")
+  private let warning = TwinLabel(labelWithString: "⚠️ Deleting credentials can not be reverted.")
   private var fields: [Field] = []
   private let generator = TwinBasicButton(symbol: "slider.horizontal.3")
   private let generatorFill = CALayer()
@@ -678,13 +678,13 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       layer?.addSublayer(chrome)
       let text: NSTextField
       if secure && !editing {
-        text = NSTextField(labelWithString: value.isEmpty ? "" : String(repeating: "•", count: min(value.count, 16)))
+        text = TwinLabel(labelWithString: value.isEmpty ? "" : String(repeating: "•", count: min(value.count, 16)))
       } else if secure {
         text = NSSecureTextField()
       } else if editing {
         text = NSTextField()
       } else {
-        text = NSTextField(labelWithString: value)
+        text = TwinLabel(labelWithString: value)
         text.isSelectable = true
         text.lineBreakMode = .byTruncatingTail
       }
@@ -722,7 +722,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   /// `.simple(color)`: the colour at 30 %, 20 % while hovered; 10 × 8 pt in.
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> TwinStandardButton {
     let b = TwinStandardButton()
-    let l = NSTextField(labelWithString: title)
+    let l = TwinLabel(labelWithString: title)
     l.font = .systemFont(ofSize: 13)
     b.content.addSubview(l)
     b.color = color.opacity(0.3)
@@ -928,14 +928,14 @@ final class TwinPasswordGenerator: NSView {
   private var generator = PasswordGenerator()
   private var generated: String?
   private let done: (String?) -> Void
-  private let title = NSTextField(labelWithString: "Generate secure password")
-  private let lengthLabel = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "Generate secure password")
+  private let lengthLabel = TwinLabel(labelWithString: "")
   private let slider = NSSlider()
-  private let minLabel = NSTextField(labelWithString: "\(PasswordGenerator.lengthRange.lowerBound)")
-  private let maxLabel = NSTextField(labelWithString: "\(PasswordGenerator.lengthRange.upperBound)")
+  private let minLabel = TwinLabel(labelWithString: "\(PasswordGenerator.lengthRange.lowerBound)")
+  private let maxLabel = TwinLabel(labelWithString: "\(PasswordGenerator.lengthRange.upperBound)")
   private var toggles: [(NSTextField, NSSwitch, WritableKeyPath<PasswordGenerator, Bool>)] = []
   private let divider = CALayer()
-  private let output = NSTextField(labelWithString: "")
+  private let output = TwinLabel(labelWithString: "")
   private let cancel = TwinStandardButton()
   private let save = TwinStandardButton()
 
@@ -970,7 +970,7 @@ final class TwinPasswordGenerator: NSView {
     }
     for (name, key) in [("Uppercase", \PasswordGenerator.uppercase), ("Lowercase", \PasswordGenerator.lowercase),
                         ("Numbers", \PasswordGenerator.numbers), ("Special characters", \PasswordGenerator.special)] {
-      let label = NSTextField(labelWithString: name)
+      let label = TwinLabel(labelWithString: name)
       label.font = TwinSettings.titleFont
       addSubview(label)
       let toggle = NSSwitch()
@@ -995,7 +995,7 @@ final class TwinPasswordGenerator: NSView {
     output.isSelectable = true
     addSubview(output)
     for (b, t) in [(cancel, "Cancel"), (save, "Save")] {
-      let l = NSTextField(labelWithString: t)
+      let l = TwinLabel(labelWithString: t)
       l.font = .systemFont(ofSize: 13)
       b.content.addSubview(l)
       b.setAccessibilityLabel(t)

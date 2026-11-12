@@ -532,7 +532,7 @@ final class TwinSignInColumn: NSView {
 final class TwinSignInLogo: NSView {
   private let tile = CALayer()
   private let edge = CAShapeLayer()
-  private let label = NSTextField(labelWithString: "Dew")
+  private let label = TwinLabel(labelWithString: "Dew")
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -591,7 +591,7 @@ final class TwinSignInLogo: NSView {
 /// its top right (grape, raspberry, mandarin capsules).
 @MainActor
 final class TwinSignInWelcomeTitle: NSView, TwinListRow {
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private var strokes: [CAShapeLayer] = []
   private let size: CGFloat = 50
 
@@ -657,7 +657,7 @@ final class TwinSignInButton: NSView, TwinListRow {
   enum Kind { case google, apple, primary, secondary }
 
   private let kind: Kind
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let icon = CALayer()
   private let image: NSImage?
   private let symbol: String?
@@ -884,7 +884,7 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
 /// "or" between the providers and the email (12 pt, grey) with a primary-at-12 % line either side, 8 pt apart.
 @MainActor
 final class TwinSignInOrDivider: NSView, TwinListRow {
-  private let label = NSTextField(labelWithString: "or")
+  private let label = TwinLabel(labelWithString: "or")
   private let left = CALayer()
   private let right = CALayer()
 
@@ -921,7 +921,7 @@ final class TwinSignInOrDivider: NSView, TwinListRow {
 /// An underlined grey link (12.5 pt): "Send a new code", "Use a different email", "Skip", "Cancel".
 @MainActor
 final class TwinSignInLink: NSView, TwinListRow {
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
 
   init(title: String, action: @escaping () -> Void) {
@@ -1000,8 +1000,8 @@ final class TwinSignInLinks: NSView, TwinListRow {
 /// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, grey at 80 %; the policy in the default browser).
 @MainActor
 final class TwinSignInFooter: NSView {
-  private let label = NSTextField(labelWithString: "")
-  private let link = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
+  private let link = TwinLabel(labelWithString: "")
 
   override init(frame: NSRect) {
     super.init(frame: frame)

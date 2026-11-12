@@ -124,7 +124,7 @@ final class TwinFolderDropArea: NSView {
   private var card: SidebarRow.CardEdges
   private let slice = TwinCardSlice()
   private let outline = TwinDropOutline()
-  private let text = NSTextField(labelWithString: "Drop pages here")
+  private let text = TwinLabel(labelWithString: "Drop pages here")
   private var observation: TwinObservation?
 
   init(app: AppState, folder: PageFolder, card: SidebarRow.CardEdges) {

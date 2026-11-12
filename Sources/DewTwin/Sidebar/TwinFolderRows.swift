@@ -23,8 +23,8 @@ final class TwinFolderRow: NSView {
   private let emboss = TwinEmboss()
   private let caret = CALayer()
   private let icon = TwinFolderIcon()
-  private let title = NSTextField(labelWithString: "")
-  private let count = NSTextField(labelWithString: "")
+  private let title = TwinLabel(labelWithString: "")
+  private let count = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
   /// The row's peek, beside it while the app shows it (`FolderPeekAnchor`).
   private let peek = TwinFolderPeekPresenter()
@@ -760,7 +760,7 @@ final class TwinTabActionButton: NSView {
 @MainActor
 final class TwinRenameButton: NSView {
   var action: (() -> Void)?
-  private let label = NSTextField(labelWithString: "Save")
+  private let label = TwinLabel(labelWithString: "Save")
   private var color: NSColor = .labelColor
   private var hovering = false
   private var tracking: NSTrackingArea?

@@ -12,7 +12,7 @@ final class TwinCrashNoteCard: NSView {
   private let app: AppState
   let note: CrashNote
   private let background: TwinEmbossedCard
-  private let emoji = NSTextField(labelWithString: "🩹")
+  private let emoji = TwinLabel(labelWithString: "🩹")
   private let title = NSTextField(wrappingLabelWithString: "")
   private let detail = NSTextField(wrappingLabelWithString: "")
   private let close = CloseButton()
@@ -123,7 +123,7 @@ final class TwinCrashNoteCard: NSView {
     private let app: AppState
     private let main: Bool
     private let action: () -> Void
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
 

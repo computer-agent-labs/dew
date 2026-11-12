@@ -26,13 +26,13 @@ enum HindsightKeptPanel {
   }
 
   private final class KeptView: NSView {
-    private let title = NSTextField(labelWithString: "")
-    private let site = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let site = TwinLabel(labelWithString: "")
     private let warning: NSTextField?
     private let box = NSView()
     private let scroll = NSScrollView()
     private let text = NSTextView()
-    private let note = NSTextField(labelWithString: "Only this Mac has it.")
+    private let note = TwinLabel(labelWithString: "Only this Mac has it.")
     private let forgetButton = NSButton(title: "Forget this page", target: nil, action: nil)
     private let closeButton = NSButton(title: "Close", target: nil, action: nil)
     private let forget: () -> Void

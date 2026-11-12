@@ -451,7 +451,7 @@ final class TwinPoppedOutPlaceholder: NSView {
   /// The icon and the words, breathing together.
   private let stack = NSView()
   private let icon = CALayer()
-  private let label = NSTextField(labelWithString: "")
+  private let label = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?

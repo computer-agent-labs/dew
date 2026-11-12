@@ -140,7 +140,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   /// A tab: its title, the accent on the accent at 10 % (r5) while shown.
   final class TabButton: NSView {
     var action: (() -> Void)?
-    private let label = NSTextField(labelWithString: "")
+    private let label = TwinLabel(labelWithString: "")
     init(title: String) {
       super.init(frame: .zero)
       wantsLayer = true

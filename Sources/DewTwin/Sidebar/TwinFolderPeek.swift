@@ -292,7 +292,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   private let divider = CALayer()
   private let scroll = NSScrollView()
   private let content = Flipped()
-  private let empty = NSTextField(labelWithString: "No pages match")
+  private let empty = TwinLabel(labelWithString: "No pages match")
   private var rowViews: [NSView] = []
   private var tracking: NSTrackingArea?
   var resized: (() -> Void)?
@@ -474,7 +474,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     private let app: AppState
     private let divider: PageDivider
     private let icon = TwinFolderIcon()
-    private let name = NSTextField(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
     private let dashes = CAShapeLayer()
 
     init(app: AppState, divider: PageDivider) {
@@ -523,8 +523,8 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     private let shine = CAGradientLayer()
     private let shineMask = CAShapeLayer()
     private let favicon: TwinFavicon
-    private let title = NSTextField(labelWithString: "")
-    private let subtitle = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let subtitle = TwinLabel(labelWithString: "")
     var isPicked = false { didSet { needsLayout = true } }
     var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true } } }
     var onHover: ((Bool) -> Void)?

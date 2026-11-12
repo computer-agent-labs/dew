@@ -96,7 +96,7 @@ final class TwinUpdateReadyCard: NSView {
   let version: String
   private let background: TwinEmbossedCard
   private let icon = TwinUpdateReadyIcon()
-  private let label = NSTextField(labelWithString: "Update ready")
+  private let label = TwinLabel(labelWithString: "Update ready")
   private let button: RestartButton
   private let spinner = WaitSpinner()
   private let check = UpToDateCheck()
@@ -202,7 +202,7 @@ final class TwinUpdateReadyCard: NSView {
     spinner.setAccessibilityLabel(waiting ? words : nil)
     check.isHidden = !upToDate
     // One place, one tag: the spinner, the check or the button.
-    for view in [button, spinner, check] as [NSView] { for probe in view.subviews where String(describing: type(of: probe)) == "Probe" { probe.removeFromSuperview() } }
+    for view in [button, spinner, check] as [NSView] { E2EViewFramesTwin.untag(view) }
     if waiting {
       E2EViewFramesTwin.tag(spinner, "sidebar.updateReady.spinner")
     } else if upToDate {

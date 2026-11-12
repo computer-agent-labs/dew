@@ -20,11 +20,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private let nameBox = CALayer()
   private let field: SidebarNSTextField
   private let action = TwinRenameButton()
-  private let preferences = NSTextField(labelWithString: "Preferences")
-  private let profileLabel = NSTextField(labelWithString: "Profile")
+  private let preferences = TwinLabel(labelWithString: "Preferences")
+  private let profileLabel = TwinLabel(labelWithString: "Profile")
   private let profileHelp = HelpIcon()
   private let profileButton = ProfileButton()
-  private let incognitoLabel = NSTextField(labelWithString: "Incognito")
+  private let incognitoLabel = TwinLabel(labelWithString: "Incognito")
   private let incognitoHelp = HelpIcon()
   private let incognito = NSSwitch()
   private var tips: [TwinToolTip] = []
@@ -317,8 +317,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     var action: (() -> Void)?
     var isEnabledButton = true { didSet { alphaValue = isEnabledButton ? 1 : 0.5 } }
     private let badge = CALayer()
-    private let initial = NSTextField(labelWithString: "")
-    private let name = NSTextField(labelWithString: "")
+    private let initial = TwinLabel(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
     private let chevron = CALayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
