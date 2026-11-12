@@ -769,8 +769,13 @@ final class TwinRenameButton: NSView {
   }
 
   func show(cancel: Bool, palette: Palette, appearance: NSAppearance) {
-    label.stringValue = cancel ? "Cancel" : "Save"
-    color = cancel ? NSColor.secondaryLabelColor.opacity(0.5) : palette.accent
+    show(surprise: false, delete: false, cancel: cancel, palette: palette, appearance: appearance)
+  }
+
+  /// `SaveFromTextFieldButton.info`: Surprise me (Dew Agent's colour), Delete (alert red), Cancel, or Save (the accent).
+  func show(surprise: Bool, delete: Bool, cancel: Bool, palette: Palette, appearance: NSAppearance) {
+    label.stringValue = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
+    color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : NSColor.secondaryLabelColor.opacity(0.5)) : palette.accent
     layer?.backgroundColor = color.opacity(hovering ? 0.5 : 0.3).cgColor(in: appearance)
     label.textColor = .labelColor
     setAccessibilityLabel(label.stringValue)

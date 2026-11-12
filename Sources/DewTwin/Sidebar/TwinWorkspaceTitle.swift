@@ -6,8 +6,9 @@ import DewCore
 /// edge, its icon 5 pt after; a 36 pt pill that fills with the frame's highlight while hovered (60 % while held), and the
 /// workspace settings' ⋯ at its end while hovered (0.12 s ease). A click opens the workspace's settings.
 ///
-/// Not built yet: the incognito hat, the extensions' pinned icons, the settings popover,
-/// tooltips (`TwinStub`).
+/// The settings open in a popover beside it (`TwinWorkspaceSettings`).
+///
+/// Not built yet: the incognito hat, the extensions' pinned icons, tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
@@ -19,9 +20,14 @@ final class TwinWorkspaceTitle: NSView {
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
+  private let settings: TwinWorkspaceSettingsPresenter
+  private var shownWorkspaceID: UUID?
+  /// Closed by a click on this title (the popover's own outside click): that click doesn't open it again.
+  private var closedAt: Date?
 
   init(app: AppState) {
     self.app = app
+    settings = TwinWorkspaceSettingsPresenter(app: app)
     super.init(frame: .zero)
     wantsLayer = true
     fill.actions = ["path": NSNull(), "fillColor": NSNull()]
@@ -43,6 +49,7 @@ final class TwinWorkspaceTitle: NSView {
       _ = ws.workspaceIcon
       _ = ws.liveState.editingAttribute
       _ = self.app.palette.frameHighlight
+      _ = self.app.layout.showLeftPanel
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
@@ -53,6 +60,15 @@ final class TwinWorkspaceTitle: NSView {
 
   override func layout() {
     super.layout()
+    // The column shows another workspace: the popover closes, the one it was open for no longer edited.
+    if shownWorkspaceID != app.currentWorkspace?.id {
+      if let old = shownWorkspaceID { app.library.workspace(withID: old)?.liveState.editingAttribute = nil }
+      shownWorkspaceID = app.currentWorkspace?.id
+      closedAt = nil
+    }
+    let wasOpen = app.layout.showingLeftPanelPopover
+    settings.update(anchor: self, workspace: app.currentWorkspace, sidebarShown: (superview as? TwinSidebar)?.isShownOnScreen ?? true)
+    if wasOpen, !app.layout.showingLeftPanelPopover { closedAt = Date() }
     guard let ws = app.currentWorkspace else { return }
     let appearance = effectiveAppearance
     let editing = ws.liveState.editingAttribute != nil
@@ -116,8 +132,9 @@ final class TwinWorkspaceTitle: NSView {
   override func mouseDown(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)), let ws = app.currentWorkspace else { return }
+    // A click that just closed the popover (outside it, on this title) doesn't open it again.
+    if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { self.closedAt = nil; return }
     ws.liveState.editingAttribute = ws.liveState.editingAttribute == nil ? .settings : nil
-    if ws.liveState.editingAttribute != nil { TwinStub.notBuilt("workspace settings popover") }
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {

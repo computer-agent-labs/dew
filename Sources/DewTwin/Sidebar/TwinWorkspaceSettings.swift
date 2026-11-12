@@ -1,0 +1,441 @@
+import AppKit
+import DewCore
+
+/// The workspace settings' popover (Rows/WorkspaceViews.swift's `WorkspaceSettingsPopover`, in AppKit), beside the
+/// workspace's title (its arrow at the pill), 310 pt, 15 pt in, on the theme's background at the frame's glass fill: the
+/// icon (a 35 pt button, the primary at 8 % hovered or while its picker is open), the name field (title 3 medium, on the
+/// background a step lighter, r10) with Save / Cancel / Surprise me / Delete once there's something to do; then
+/// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…) and Incognito. Return saves (or
+/// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
+///
+/// Not built yet: the icon picker, the extensions' settings (`TwinStub`).
+@MainActor
+final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
+  private let app: AppState
+  let workspace: Workspace
+  private let iconButton = TwinStandardButton()
+  private let iconLayer = CALayer()
+  private let nameBox = CALayer()
+  private let field: SidebarNSTextField
+  private let action = TwinRenameButton()
+  private let preferences = NSTextField(labelWithString: "Preferences")
+  private let profileLabel = NSTextField(labelWithString: "Profile")
+  private let profileHelp = HelpIcon()
+  private let profileButton = ProfileButton()
+  private let incognitoLabel = NSTextField(labelWithString: "Incognito")
+  private let incognitoHelp = HelpIcon()
+  private let incognito = NSSwitch()
+  private var tips: [TwinToolTip] = []
+  private var newTitle: String
+  private var observation: TwinObservation?
+  static let width: CGFloat = 310
+
+  init(app: AppState, workspace: Workspace) {
+    self.app = app
+    self.workspace = workspace
+    newTitle = workspace.title ?? ""
+    let titleSize = NSFont.preferredFont(forTextStyle: .title3).pointSize
+    field = SidebarNSTextField(fieldFont: .systemFont(ofSize: titleSize, weight: .medium), autoFocus: workspace.liveState.editingAttribute == .title,
+                               accent: app.palette.accent)
+    super.init(frame: .zero)
+    wantsLayer = true
+    iconButton.radius = 10
+    iconButton.scaleAmount = 0.97
+    iconButton.content.layer?.addSublayer(iconLayer)
+    iconButton.action = { [weak self] in
+      guard let self else { return }
+      let editing = self.workspace.liveState.editingAttribute
+      self.workspace.liveState.editingAttribute = editing == .icon ? .settings : .icon
+    }
+    iconButton.setAccessibilityIdentifier("workspaceTitle.icon")
+    iconButton.setAccessibilityLabel("Change icon")
+    E2EViewFramesTwin.tag(iconButton, "workspaceSettings.icon")
+    addSubview(iconButton)
+    nameBox.cornerRadius = 10
+    nameBox.cornerCurve = .continuous
+    layer?.addSublayer(nameBox)
+    field.drawsBackground = false
+    field.isBezeled = false
+    field.isBordered = false
+    field.focusRingType = .none
+    field.usesSingleLineMode = true
+    field.cell?.isScrollable = true
+    field.placeholderString = "Enter title…"
+    field.stringValue = newTitle
+    field.delegate = self
+    field.setAccessibilityIdentifier("workspaceTitle.rename")
+    E2EViewFramesTwin.tag(field, "workspaceSettings.name")
+    addSubview(field)
+    action.action = { [weak self] in self?.mainAction() }
+    addSubview(action)
+    preferences.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
+    preferences.textColor = .secondaryLabelColor
+    for label in [profileLabel, incognitoLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
+    for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognito] as [NSView] { addSubview(view) }
+    profileButton.action = { [weak self] in self?.openProfiles() }
+    E2EViewFramesTwin.tag(profileButton, "profilePicker.\(workspace.id.uuidString)")
+    profileButton.setAccessibilityIdentifier("profilePicker.\(workspace.id.uuidString)")
+    E2EViewFramesTwin.tag(profileLabel, "workspaceSettings.profile")
+    incognito.target = self
+    incognito.action = #selector(toggleIncognito)
+    tips = [
+      TwinToolTip(on: iconButton, app: app, text: { "Change icon" }),
+      TwinToolTip(on: profileHelp, app: app, text: { [weak workspace] in
+        workspace?.isPrivate == true ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint
+      }),
+      TwinToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }),
+    ]
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.workspace.isPrivate
+      _ = self.workspace.workspaceIcon
+      _ = self.workspace.title
+      _ = self.workspace.liveState.editingAttribute
+      _ = self.app.library.profile(of: self.workspace).name
+      _ = self.app.palette.accent
+      _ = self.app.palette.background
+    }, changed: { [weak self] _ in self?.update() })
+    update()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
+  private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
+  private var showSurpriseMe: Bool { showCancel && workspace.title?.trimmingCharacters(in: .whitespaces).isEmpty != false }
+  private var showDelete: Bool { showCancel && !showSurpriseMe && workspace.tabs.isEmpty }
+  private var showsAction: Bool { newTitle != (workspace.title ?? "") || showSurpriseMe }
+
+  private var settingsHeight: CGFloat { 18 + 12 + 24 + 12 + 24 }
+
+  override var fittingSize: NSSize {
+    let iconPicker = editing == .icon
+    return NSSize(width: Self.width, height: 15 + Metrics.workspaceTitleHeight + 12 + (iconPicker ? max(settingsHeight, 220) : settingsHeight) + 15)
+  }
+
+  private func update() {
+    if editing == .icon { TwinStub.notBuilt("workspace icon picker") }
+    TwinStub.notBuilt("extensions settings in workspace settings")
+    incognito.state = workspace.isPrivate ? .on : .off
+    if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
+    needsLayout = true
+  }
+
+  @objc private func toggleIncognito() {
+    app.actions.editWorkspace(workspace, isPrivate: incognito.state == .on, userInitiated: false)
+  }
+
+  private func openProfiles() {
+    let current = app.library.profile(of: workspace)
+    var items: [DewMenuItem] = app.library.profiles.map { profile in
+      .button(profile.name, checked: profile.id == current.id) { [weak self] in
+        guard let self else { return }
+        self.app.actions.setProfile(profile.id, for: self.workspace)
+      }
+    }
+    items += [.divider, .button("New Profile…") { [weak self] in
+      guard let self else { return }
+      self.app.actions.createProfile(for: self.workspace)
+    }, .button("Manage Profiles…") { [weak self] in
+      guard let self else { return }
+      self.workspace.liveState.editingAttribute = nil
+      self.app.commandSystem?.env.modals.present(.accountPreferences(.profiles))
+    }]
+    TwinMenus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: profileButton.bounds.maxY + 2), in: profileButton)
+  }
+
+  func controlTextDidBeginEditing(_ notification: Notification) { field.configureEditor() }
+  func controlTextDidChange(_ notification: Notification) {
+    newTitle = field.stringValue
+    needsLayout = true
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    switch selector {
+    case #selector(NSResponder.insertNewline(_:)):
+      mainAction()
+      return true
+    case #selector(NSResponder.cancelOperation(_:)):
+      exitAction()
+      return true
+    default:
+      return false
+    }
+  }
+
+  private func mainAction() {
+    if showDelete {
+      workspace.liveState.editingAttribute = nil
+      app.actions.deleteWorkspace(workspace)
+      return
+    }
+    var icon: String?
+    if showSurpriseMe {
+      let pick = RandomWorkspaceNames.all.randomElement() ?? ("…", "circle.fill")
+      newTitle = pick.title
+      field.stringValue = newTitle
+      icon = pick.icon
+    } else if showCancel {
+      newTitle = workspace.title ?? ""
+      field.stringValue = newTitle
+      needsLayout = true
+      return
+    }
+    app.actions.editWorkspace(workspace, title: newTitle, icon: icon ?? workspace.icon ?? "")
+    workspace.liveState.editingAttribute = nil
+  }
+
+  private func exitAction() {
+    newTitle = workspace.title ?? ""
+    workspace.liveState.editingAttribute = nil
+    if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
+  }
+
+  /// Closing the popover keeps a typed name (Esc reverts it first).
+  func popoverClosed() {
+    let title = newTitle.trimmingCharacters(in: .whitespaces)
+    if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let h = Metrics.workspaceTitleHeight
+    var y: CGFloat = 15
+    // The icon button and the name.
+    iconButton.color = NSColor.labelColor.opacity(editing == .icon ? 0.08 : 0)
+    iconButton.frame = CGRect(x: 15, y: y, width: h, height: h)
+    if let drawn = TwinWorkspaceIcon.draw(workspace.workspaceIcon, color: nil, fontSize: 20, weight: .regular, box: h - 10, imageCornerRadius: 5,
+                                          maxGlyphWidth: h - 2, appearance: appearance, scale: scale) {
+      iconLayer.contents = drawn.image
+      iconLayer.contentsScale = scale
+      iconLayer.frame = drawn.frame.offsetBy(dx: 5, dy: 5)
+    }
+    let box = CGRect(x: iconButton.frame.maxX + 8, y: y, width: Self.width - 15 - iconButton.frame.maxX - 8, height: h)
+    nameBox.frame = box
+    nameBox.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    action.isHidden = !showsAction
+    var end = box.maxX - 5
+    if showsAction {
+      action.show(surprise: showSurpriseMe, delete: showDelete, cancel: showCancel, palette: app.palette, appearance: appearance)
+      let s = action.fittingSize
+      end -= s.width
+      action.frame = CGRect(x: end, y: box.midY - s.height / 2, width: s.width, height: s.height)
+      end -= 5
+    }
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: box.minX + 10 - 2, y: box.midY - fh / 2, width: max(0, end - box.minX - 10 + 2), height: fh)
+    y += h + 12
+    // The settings (hidden under the icon picker).
+    let showsPicker = editing == .icon
+    for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognito] as [NSView] {
+      view.alphaValue = showsPicker ? 0 : 1
+    }
+    let ps = preferences.intrinsicContentSize
+    preferences.frame = CGRect(x: 15 - 2, y: y, width: ps.width, height: ps.height)
+    y += 18 + 12
+    func row(_ label: NSTextField, _ help: HelpIcon, dimmed: Bool, _ trailing: NSView, _ size: CGSize) {
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: 15 - 2, y: y + (24 - ls.height) / 2, width: ls.width, height: ls.height)
+      label.alphaValue = showsPicker ? 0 : (dimmed ? 0.5 : 1)
+      help.frame = CGRect(x: label.frame.maxX - 2 + 8, y: y + 4, width: 16, height: 16)
+      trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (24 - size.height) / 2, width: size.width, height: size.height)
+      y += 24 + 12
+    }
+    profileLabel.textColor = .labelColor
+    let profile = app.library.profile(of: workspace)
+    profileButton.show(profile, appearance: appearance, scale: scale)
+    profileButton.isEnabledButton = !workspace.isPrivate
+    row(profileLabel, profileHelp, dimmed: workspace.isPrivate, profileButton, profileButton.fittingSize)
+    incognitoLabel.textColor = workspace.isPrivate ? .labelColor : .secondaryLabelColor
+    let ss = incognito.intrinsicContentSize
+    row(incognitoLabel, incognitoHelp, dimmed: false, incognito, CGSize(width: ss.width * 0.8, height: ss.height * 0.8))
+    incognito.contentFilters = []
+  }
+
+  /// "?" (secondary at 50 %) whose tooltip says what the row does.
+  final class HelpIcon: NSView {
+    private let glyph = CALayer()
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.addSublayer(glyph)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override func layout() {
+      super.layout()
+      if let image = TwinSymbols.image("questionmark.circle.fill", pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.5),
+                                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
+                             height: image.size.height)
+      }
+    }
+  }
+
+  /// The profile's menu button (`ProfilePickerMenu`): its badge (16 pt: the initial on its colour), its name and ⇕ (9 pt
+  /// semibold, secondary), 7 × 3 pt in.
+  final class ProfileButton: NSView {
+    var action: (() -> Void)?
+    var isEnabledButton = true { didSet { alphaValue = isEnabledButton ? 1 : 0.5 } }
+    private let badge = CALayer()
+    private let initial = NSTextField(labelWithString: "")
+    private let name = NSTextField(labelWithString: "")
+    private let chevron = CALayer()
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      badge.cornerRadius = 8
+      layer?.addSublayer(badge)
+      initial.font = NSFont(descriptor: NSFont.systemFont(ofSize: 16 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded)!, size: 16 * 0.55)
+      initial.alignment = .center
+      addSubview(initial)
+      name.font = .systemFont(ofSize: 13)
+      addSubview(name)
+      layer?.addSublayer(chevron)
+      setAccessibilityRole(.popUpButton)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override var fittingSize: NSSize {
+      NSSize(width: 7 + 16 + 5 + (name.intrinsicContentSize.width - 4) + 5 + 8 + 7, height: 16 + 6)
+    }
+
+    func show(_ profile: BrowserProfile, appearance: NSAppearance, scale: CGFloat) {
+      let color = Self.color(profile.color)
+      badge.backgroundColor = color.cgColor(in: appearance)
+      initial.stringValue = profile.initial
+      initial.textColor = NSColor.white.readable(on: color)
+      name.stringValue = profile.name
+      name.textColor = NSColor.labelColor.opacity(hovering ? 0.9 : 0.7)
+      setAccessibilityLabel(profile.name)
+      if let image = TwinSymbols.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+                                       scale: scale) {
+        chevron.contents = image.image
+        chevron.contentsScale = image.scale
+        chevron.bounds = CGRect(origin: .zero, size: image.size)
+      }
+      needsLayout = true
+    }
+
+    /// `ProfileColor.color`: the tag colour of the same name.
+    static func color(_ color: ProfileColor) -> NSColor {
+      switch color {
+      case .red: return .brandRed
+      case .orange: return .brandOrange
+      case .yellow: return Swatch.yellow
+      case .green: return Swatch.green
+      case .teal: return Swatch.teal
+      case .blue: return Swatch.blue
+      case .purple: return .brandPurple
+      case .pink: return Swatch.pink
+      }
+    }
+
+    override func layout() {
+      super.layout()
+      badge.frame = CGRect(x: 7, y: (bounds.height - 16) / 2, width: 16, height: 16)
+      let iss = initial.intrinsicContentSize
+      initial.frame = CGRect(x: badge.frame.midX - iss.width / 2, y: badge.frame.midY - iss.height / 2, width: iss.width, height: iss.height)
+      let ns = name.intrinsicContentSize
+      name.frame = CGRect(x: badge.frame.maxX + 5 - 2, y: (bounds.height - ns.height) / 2, width: ns.width, height: ns.height)
+      chevron.position = CGPoint(x: name.frame.maxX - 2 + 5 + chevron.bounds.width / 2, y: bounds.midY)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = NSColor.labelColor.opacity(0.9) }
+    override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7) }
+    override func mouseDown(with event: NSEvent) { if isEnabledButton { action?() } }
+  }
+}
+
+/// Shows the settings popover beside the title while its workspace is being edited, the sidebar on screen
+/// (`WorkspaceTitleView`'s `.popover`): closed by a click outside (the attribute cleared), or by the attribute.
+@MainActor
+final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
+  private let app: AppState
+  private var popover: NSPopover?
+  private var settings: TwinWorkspaceSettings?
+
+  init(app: AppState) {
+    self.app = app
+  }
+
+  func update(anchor: NSView, workspace: Workspace?, sidebarShown: Bool) {
+    let shows = workspace.map { $0.liveState.editingAttribute != nil } == true && sidebarShown && anchor.window != nil
+    if shows, let workspace {
+      if let settings, settings.workspace === workspace, let popover {
+        popover.contentSize = settings.fittingSize
+        return
+      }
+      close()
+      let view = TwinWorkspaceSettings(app: app, workspace: workspace)
+      let controller = NSViewController()
+      controller.view = view
+      view.frame = CGRect(origin: .zero, size: view.fittingSize)
+      let popover = NSPopover()
+      popover.contentViewController = controller
+      popover.contentSize = view.fittingSize
+      popover.behavior = .transient
+      popover.animates = app.preferences.enableAnimations
+      popover.delegate = self
+      popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+      self.popover = popover
+      settings = view
+      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+      app.layout.showingLeftPanelPopover = true
+      // `popoverFill`: the theme's background at the frame's glass fill, over the popover's arrow too.
+      if let frameView = controller.view.superview {
+        frameView.wantsLayer = true
+        let dark = ColorMath.isDark(frameView.effectiveAppearance)
+        let opacity: Double
+        if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
+        frameView.layer?.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: frameView.effectiveAppearance)
+      }
+    } else {
+      close()
+    }
+  }
+
+  private func close() {
+    guard let popover else { return }
+    self.popover = nil
+    settings?.popoverClosed()
+    settings = nil
+    popover.delegate = nil
+    popover.performClose(nil)
+    app.layout.showingLeftPanelPopover = false
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    guard popover != nil else { return }
+    let workspace = settings?.workspace
+    settings?.popoverClosed()
+    settings = nil
+    popover = nil
+    app.layout.showingLeftPanelPopover = false
+    // Closed by a click outside: the attribute goes too.
+    if workspace?.liveState.editingAttribute != nil { workspace?.liveState.editingAttribute = nil }
+  }
+}
