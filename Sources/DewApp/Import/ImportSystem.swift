@@ -168,23 +168,51 @@ final class ImportSystem {
 
   /// Installed browsers' app URLs (icons are put in the image cache once, outside view updates).
   @ObservationIgnored private var appURLs: [ImportBrowser: URL] = [:]
+  /// Browsers shown with Dew's own copy of their icon (not installed, or snapshots), by the key it's cached under.
+  @ObservationIgnored private var bundledIconKeys: [ImportBrowser: URL] = [:]
 
-  /// Resolves the installed browsers' app icons (Launch Services) into the command image cache.
+  /// The image cache's key for Dew's own copy of `browser`'s icon.
+  static func bundledIconKey(_ browser: ImportBrowser) -> URL { URL(string: "dew-browser-icon:\(browser.rawValue)")! }
+
+  /// Resolves the installed browsers' app icons (Launch Services) into the command image cache, and Dew's own copies
+  /// (`Browser icons` in the asset catalogue, from each browser's app icon) for the others: a browser whose data is here
+  /// without its app (removed since) still shows its icon. Snapshots (`usesAppIcons` off) use the copies only.
   func loadAppIcons() {
     for browser in ImportBrowser.allCases where appURLs[browser] == nil {
-      guard let appURL = browser.bundleIdentifiers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first
-      else { continue }
-      appURLs[browser] = appURL
-      guard usesAppIcons else { continue }
-      let image = NSWorkspace.shared.icon(forFile: appURL.path)
-      image.size = NSSize(width: 64, height: 64)
-      commands.imageCache.store(image, for: appURL)
+      if let appURL = browser.bundleIdentifiers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+        appURLs[browser] = appURL
+        if usesAppIcons {
+          let image = NSWorkspace.shared.icon(forFile: appURL.path)
+          image.size = NSSize(width: 64, height: 64)
+          commands.imageCache.store(image, for: appURL)
+          continue
+        }
+      }
+      guard bundledIconKeys[browser] == nil, let image = Self.bundledIcon(browser) else { continue }
+      let key = Self.bundledIconKey(browser)
+      commands.imageCache.store(image, for: key)
+      bundledIconKeys[browser] = key
     }
   }
 
+  /// Dew's own copy of the browser's icon (nil for one without, Sidekick: its symbol stays).
+  static func bundledIcon(_ browser: ImportBrowser) -> NSImage? {
+    guard let image = NSImage(named: "browser-\(browser.rawValue)") else { return nil }
+    image.size = NSSize(width: 64, height: 64)
+    return image
+  }
+
+  /// The installed app's icon, else Dew's copy of it, else (last) its SF Symbol.
   func icon(for browser: ImportBrowser) -> IconSpec {
-    guard usesAppIcons, let appURL = appURLs[browser] else { return .symbol(browser.iconFallback) }
-    return .image(appURL, fallback: browser.iconFallback)
+    if usesAppIcons, let appURL = appURLs[browser] { return .image(appURL, fallback: browser.iconFallback) }
+    if let key = bundledIconKeys[browser] { return .image(key, fallback: browser.iconFallback) }
+    return .symbol(browser.iconFallback)
+  }
+
+  /// The icon as an image (setup's rows): the installed app's, else Dew's copy; nil leaves the symbol.
+  func iconImage(for browser: ImportBrowser) -> NSImage? {
+    guard case .image(let url, _) = icon(for: browser) else { return nil }
+    return commands.imageCache.image(for: url)
   }
 
   /// Key colour of the browser's icon, for the "Import from" button.

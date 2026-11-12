@@ -95,7 +95,7 @@ private struct ImportPickColumn: View {
   }
 
   private func icon(_ browser: ImportBrowser) -> NSImage? {
-    system.importer.flatMap { SetupIconCache.image(at: SetupImport.appURL(browser, in: $0)) }
+    system.importer?.iconImage(for: browser)
   }
 
   private func row(_ source: ImportBrowserOption) -> some View {
@@ -128,8 +128,8 @@ private struct ImportPickColumn: View {
     let names = Self.moreCaption(rest.map(\.browser.displayName))
     return Button { withAppAnimation(.easeInOut(duration: 0.25)) { system.showsAllSources = true } } label: {
       SetupChoiceRow(title: "More browsers", detail: names) {
-        // The first four, in the caption's order.
-        SetupIconGrid(images: rest.prefix(4).map { icon($0.browser) })
+        // The first three, in the caption's order.
+        SetupIconCluster(images: rest.prefix(3).map { icon($0.browser) })
       } trailing: {
         Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18)
       }

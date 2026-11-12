@@ -46,8 +46,9 @@ enum SetupImport {
     }
   }
 
+  /// The browser's installed app (nil when it isn't).
   static func appURL(_ browser: ImportBrowser, in importer: ImportSystem) -> URL? {
-    if case .image(let url, _) = importer.icon(for: browser) { return url }
+    if case .image(let url, _) = importer.icon(for: browser), url.isFileURL { return url }
     return browser.bundleIdentifiers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
   }
 

@@ -381,40 +381,29 @@ struct SetupAppIcon: View {
   static var dew: NSImage? { NSApp.applicationIconImage }
 }
 
-/// Up to four browsers' icons in a 2 × 2 grid on one white plate, in an icon's place (the "More browsers" row), like a
-/// folder of apps.
-struct SetupIconGrid: View {
+/// The first three of the browsers it stands for, fanned out and overlapping in an icon's place (the "More browsers"
+/// row; 2026-11-12: the 2 × 2 grid looked dull): the first in front, the next two tilted behind it.
+struct SetupIconCluster: View {
   let images: [NSImage?]
   var size: CGFloat = 32
-  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    let plate = size * 0.8
-    let cell = plate * 0.47
-    RoundedRectangle(cornerRadius: plate * 0.225, style: .continuous).fill(.white.opacity(colorScheme == .dark ? 0.92 : 1))
-      .frame(width: plate, height: plate)
-      .overlay {
-        VStack(spacing: plate * 0.02) {
-          ForEach(0..<2, id: \.self) { row in
-            HStack(spacing: plate * 0.02) {
-              ForEach(0..<2, id: \.self) { column in
-                let index = row * 2 + column
-                Group {
-                  if index < images.count, let image = images[index] {
-                    // The browsers' own icons, full colour, filling their cells (their art is 80 % of the canvas).
-                    Image(nsImage: image).resizable().interpolation(.high).frame(width: cell * 1.24, height: cell * 1.24)
-                  } else {
-                    Color.clear
-                  }
-                }
-                .frame(width: cell, height: cell)
-              }
-            }
-          }
-        }
+    // Sized so a tilted back icon's corner stays inside the slot: its half-diagonal reach is
+    // icon/2 × (cos 9° + sin 9°) ≈ 0.332 × size, plus its 0.168 × size offset = 0.5 × size.
+    let icon = size * 0.58
+    // Back left, back right, then the first one in front, lower and centred.
+    let slots: [(x: CGFloat, y: CGFloat, angle: Double)] = [(-0.168, -0.09, -9), (0.168, -0.09, 9), (0, 0.12, 0)]
+    let order = [1, 2, 0].filter { $0 < images.count }
+    ZStack {
+      ForEach(order, id: \.self) { index in
+        let slot = slots[index == 0 ? 2 : index - 1]
+        SetupAppIcon(image: images[index], size: icon, fallback: "globe")
+          .shadow(color: .black.opacity(index == 0 ? 0.22 : 0.12), radius: index == 0 ? 1.6 : 1, y: 0.8)
+          .rotationEffect(.degrees(slot.angle))
+          .offset(x: slot.x * size, y: slot.y * size)
       }
-      .shadow(color: .black.opacity(0.14), radius: 1.4, y: 0.8)
-      .frame(width: size, height: size)
+    }
+    .frame(width: size, height: size)
   }
 }
 
