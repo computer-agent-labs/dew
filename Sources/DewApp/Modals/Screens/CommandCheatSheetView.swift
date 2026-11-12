@@ -87,7 +87,7 @@ struct CommandCheatSheetView: View {
                 ForEach(section.entries) { entry in
                   row(title: entry.title) {
                     HStack(spacing: 0) {
-                      ForEach(Array(entry.keycaps.enumerated()), id: \.offset) { _, key in
+                      ForEach(Array(ShortcutModifiers.menuOrdered(entry.keycaps).enumerated()), id: \.offset) { _, key in
                         KeycapView(token: key, poppedOut: true, size: 20, style: key == "shift" ? .secondary : .plain, filled: true)
                       }
                     }

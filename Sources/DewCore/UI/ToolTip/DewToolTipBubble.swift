@@ -84,7 +84,7 @@ struct DewToolTipBody: View {
           if showSpacer {
             Spacer()
           }
-          ForEach(Array(tip.shortcut.enumerated()), id: \.offset) { _, key in
+          ForEach(Array(ShortcutModifiers.menuOrdered(tip.shortcut).enumerated()), id: \.offset) { _, key in
             DewKeyCap(key: key, size: 20, style: tip.keyCapStyle)
           }
         }

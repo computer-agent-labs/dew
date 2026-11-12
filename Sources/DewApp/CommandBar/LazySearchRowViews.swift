@@ -64,7 +64,7 @@ struct LazySearchRow: View {
         }
         if let keycaps = option.keycaps {
           HStack(spacing: 0) {
-            ForEach(Array(keycaps.enumerated()), id: \.offset) { _, key in
+            ForEach(Array(ShortcutModifiers.menuOrdered(keycaps).enumerated()), id: \.offset) { _, key in
               KeycapView(token: key, highlighted: highlighted, size: option.style.keycapSize, style: option.shiftOption ? .secondary : .plain,
                          filled: highlighted)
                 // Unselected rows' caps are quieter, not gone (at 50 % of a 70 % secondary outline: about 1.4:1).

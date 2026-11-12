@@ -386,7 +386,7 @@ struct ModalOptionRow: View {
       }
       if let labels = option.shortcutLabels {
         HStack(alignment: .center, spacing: 0) {
-          ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
+          ForEach(Array(ShortcutModifiers.menuOrdered(labels).enumerated()), id: \.offset) { _, label in
             KeycapView(token: label, style: KeycapView.style(for: labels))
           }
         }
@@ -445,7 +445,7 @@ struct ModalHintPill: View {
               .foregroundColor(.secondary)
               .lineLimit(1)
               .padding(.trailing, 1)
-            ForEach(Array(shortcutLabels.enumerated()), id: \.offset) { _, label in
+            ForEach(Array(ShortcutModifiers.menuOrdered(shortcutLabels).enumerated()), id: \.offset) { _, label in
               KeycapView(token: label, style: KeycapView.style(for: shortcutLabels))
             }
           }

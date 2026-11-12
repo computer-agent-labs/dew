@@ -234,9 +234,14 @@ struct ShortcutRemapRow: View {
       if tokens.isEmpty {
         Text("").font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundColor(.secondary)
       }
-      ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
+      if shortcut.map(store.isDisabled) == true {
+        ForEach(Array(ShortcutModifiers.menuOrdered(tokens).enumerated()), id: \.offset) { _, token in
+          KeycapView(token: token, size: 16, style: .plain)
+        }
+      } else {
         // Neutral key glyphs in a neutral chip: the accent is for switches and the selected tab.
-        KeycapView(token: token, size: 16, style: shortcut.map(store.isDisabled) == true ? .plain : .text)
+        // One tight line, "⇧⌘K" as a menu sets it, not a square cap per key.
+        KeycapText(tokens: tokens, size: 16)
       }
     }
     .padding(.horizontal, 8)
@@ -264,7 +269,7 @@ struct RecordingShortcutPopover: View {
     VStack(spacing: 8) {
       Text("Recording shortcut…")
       HStack(spacing: 2) {
-        ForEach(flags, id: \.self) { flag in
+        ForEach(ShortcutModifiers.menuOrdered(flags), id: \.self) { flag in
           KeycapView(token: flag, size: 18, style: flags.contains("shift") ? .secondary : .primary)
         }
       }

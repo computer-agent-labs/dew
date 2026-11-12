@@ -306,7 +306,7 @@ struct ExtensionSectionTitle: View {
       Text(title).fontWeight(.medium).foregroundColor(.secondary).lineLimit(1)
       if !keycaps.isEmpty {
         HStack(spacing: 0) {
-          ForEach(Array(keycaps.enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: 16, style: .primary) }
+          ForEach(Array(ShortcutModifiers.menuOrdered(keycaps).enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: 16, style: .primary) }
         }
       }
       Spacer()

@@ -33,7 +33,9 @@ public struct KeycapView: View {
     tokens.contains("shift") || tokens.contains("arrow.right") ? .secondary : .primary
   }
 
-  private var symbol: String {
+  private var symbol: String { Self.symbol(for: token) }
+
+  static func symbol(for token: String) -> String {
     switch token {
     case " ": return "space"
     case "\t": return "tab"
@@ -59,12 +61,45 @@ public struct KeycapView: View {
 
   private enum Kind { case singleCharacter, slash, symbol, special }
 
-  private var kind: Kind {
-    let s = symbol
-    if [";", "[", "]", ",", "space", "tab", "esc", "shift"].contains(s) { return .special }
-    if s == "/" { return .slash }
-    if s.count == 1 || s.allSatisfy(\.isNumber) { return .singleCharacter }
+  private var kind: Kind { Self.kind(of: symbol) }
+
+  private static func kind(of symbol: String) -> Kind {
+    if [";", "[", "]", ",", "space", "tab", "esc", "shift"].contains(symbol) { return .special }
+    if symbol == "/" { return .slash }
+    if symbol.count == 1 || symbol.allSatisfy(\.isNumber) { return .singleCharacter }
     return .symbol
+  }
+
+  /// One key of a line of `.text` keys: its letter or word, or an SF Symbol.
+  public enum TextGlyph: Equatable, Sendable { case text(String), symbol(String) }
+
+  /// A shortcut's keys as one line of `.text` keys reads them, set like a macOS menu's "⇧⌘K": the modifiers in macOS's
+  /// order (`ShortcutModifiers.menuOrdered`), modifiers and arrows as symbols (⇧ for shift too), the key as its upper-case
+  /// letter, a few named keys as words ("esc", "space", "tab") with a thin space before them.
+  public static func textGlyphs(_ tokens: [String]) -> [TextGlyph] {
+    ShortcutModifiers.menuOrdered(tokens).enumerated().map { index, token in
+      let symbol = Self.symbol(for: token)
+      switch symbol == "shift" ? Kind.symbol : Self.kind(of: symbol) {
+      case .singleCharacter: return .text(symbol.uppercased())
+      case .slash: return .text("/")
+      case .symbol: return .symbol(symbol)
+      case .special: return .text((index == 0 || symbol.count == 1 ? "" : "\u{2009}") + symbol)
+      }
+    }
+  }
+
+  /// `textGlyphs` as one run of text, a point between keys as a menu's "⌘Z" has (run together, ⌥ and ← touched). Each
+  /// key in its own square cap left a cap's width of air between ⌘ and Z.
+  public static func textKeys(_ tokens: [String], size: CGFloat) -> Text {
+    let glyphs = textGlyphs(tokens)
+    return glyphs.enumerated().reduce(Text(verbatim: "")) { line, item in
+      let key: Text
+      switch item.element {
+      case .text(let text): key = Text(verbatim: text).font(.system(size: size * 0.72, weight: .semibold, design: .rounded))
+      case .symbol(let name): key = Text(Image(systemName: name)).font(.system(size: size * 0.66, weight: .semibold, design: .rounded))
+      }
+      return line + (item.offset == glyphs.count - 1 ? key : key.kerning(1))
+    }
   }
 
   private var isActionButton: Bool { if case .actionButton = style { return true }; return false }
@@ -169,7 +204,28 @@ private struct PoppedOutShadow: ViewModifier {
   }
 }
 
-/// A row of keycaps.
+/// A shortcut's keys as one tight line of grey text ("⇧⌘K", as a macOS menu sets it): `.text` keys, wherever a row
+/// of them shows.
+public struct KeycapText: View {
+  public let tokens: [String]
+  public var size: CGFloat
+  public var highlighted: Bool
+
+  public init(tokens: [String], size: CGFloat = 24, highlighted: Bool = false) {
+    self.tokens = tokens
+    self.size = size
+    self.highlighted = highlighted
+  }
+
+  public var body: some View {
+    KeycapView.textKeys(tokens, size: size)
+      .foregroundStyle(highlighted ? Color.primary : Color.secondary)
+      .lineLimit(1)
+      .fixedSize()
+  }
+}
+
+/// A row of keycaps, modifiers in macOS's order (⌥⌘←); `.text` keys as one tight line (`KeycapText`).
 public struct KeycapRow: View {
   public let tokens: [String]
   public var size: CGFloat
@@ -186,9 +242,13 @@ public struct KeycapRow: View {
   }
 
   public var body: some View {
-    HStack(spacing: 0) {
-      ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
-        KeycapView(token: token, highlighted: highlighted, size: size, style: style ?? KeycapView.style(for: tokens), filled: filled)
+    if style == .text {
+      KeycapText(tokens: tokens, size: size, highlighted: highlighted)
+    } else {
+      HStack(spacing: 0) {
+        ForEach(Array(ShortcutModifiers.menuOrdered(tokens).enumerated()), id: \.offset) { _, token in
+          KeycapView(token: token, highlighted: highlighted, size: size, style: style ?? KeycapView.style(for: tokens), filled: filled)
+        }
       }
     }
   }
