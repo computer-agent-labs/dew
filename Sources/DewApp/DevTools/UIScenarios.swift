@@ -185,7 +185,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
-      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
+      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -848,6 +848,33 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(600))
         }
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("peekframes.txt"), atomically: true, encoding: .utf8)
+      case .slideframes:
+        // The slides `shell-perf/core` presses, each captured on every frame it can, there and back
+        // (`slideframes-<slide>-<way>-f<NN>.png`, times in `slideframes.txt`): the motion proof's frames,
+        // the same in today's app and the AppKit twin.
+        var log = ""
+        let slides: [(String, () -> Void)] = [
+          ("split", { app.toggleSplitScreen() }),
+          ("sidebar", { withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) } }),
+          ("focus", { app.toasts.post(withFocusModeToggle { app.focus.toggleFocusMode() }) }),
+          ("cmdT", {
+            if app.commandSystem?.env.modals.modal == nil { app.openCommandBar?(CommandBarRequest(mode: .search)) }
+            else { app.commandSystem?.env.modals.dismiss() }
+          }),
+        ]
+        for (name, toggle) in slides {
+          for way in ["there", "back"] {
+            let start = Date()
+            toggle()
+            for i in 0..<30 {
+              WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "slideframes-\(name)-\(way)-f%02d.png", i)))
+              log += String(format: "%@ %@ f%02d %4.0f ms\n", name, way, i, Date().timeIntervalSince(start) * 1000)
+              try? await Task.sleep(for: .milliseconds(4))
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+          }
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("slideframes.txt"), atomically: true, encoding: .utf8)
       case .focusopen:
         // Focus mode, then the sidebar peeking out as by the override key or the left edge: the panel, no top bar.
         app.toasts.post(app.focus.toggleFocusMode())
