@@ -31,7 +31,8 @@ enum TwinSymbols {
                   scale: scale)
     if let cached = cache[key] { return cached }
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
-      .applying(NSImage.SymbolConfiguration(paletteColors: [resolved]))
+      // Opaque here, its alpha once at the draw: a palette colour's alpha was applied twice (50 % drew at 25 %).
+      .applying(NSImage.SymbolConfiguration(paletteColors: [resolved.withAlphaComponent(1)]))
     guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
       return nil
     }
@@ -44,7 +45,7 @@ enum TwinSymbols {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     appearance.performAsCurrentDrawingAppearance {
-      symbol.draw(in: CGRect(origin: .zero, size: size))
+      symbol.draw(in: CGRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: resolved.alphaComponent)
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let cg = rep.cgImage else { return nil }
