@@ -1,0 +1,494 @@
+import AppKit
+import DewCore
+
+/// Settings › Account (`AccountPreferencesView`, in AppKit): signed in, who you are with "Log out" on the same row, "Bring
+/// over your SigmaOS data" while there is some, the check-in's last error with "Retry"; signed out, "Sign in to Dew".
+/// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now".
+///
+/// Not built yet: the email's "Copy" tooltip (`TwinStub`).
+@MainActor
+enum TwinAccountPreferences {
+  static func page(env: CommandEnvironment, app: AppState) -> NSView {
+    TwinStub.notBuilt("Settings › Account's Copy tooltip")
+    let page = TwinSettingsPage(app: app, id: "account") {
+      guard let backend = env.backend else {
+        return [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "Your account isn't available in this build.")])]
+      }
+      let account = backend.account
+      var groups: [TwinSettings.Group] = []
+      if account.isSignedIn, let profile = account.profile {
+        groups += signedIn(profile, account: account, backend: backend, env: env, app: app)
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, app: app)) }
+      } else {
+        groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
+          TwinSettings.Row(title: "Sign in to Dew",
+                           subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
+                           control: .button(title: "Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) }),
+        ]))
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, app: app)) }
+      }
+      return groups
+    }
+    // "Last synced 3 min. ago" refreshes while shown (today's 30 s `TimelineView`).
+    Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak page] timer in
+      let gone = MainActor.assumeIsolated {
+        guard let page else { return true }
+        if page.window != nil { page.reload() }
+        return false
+      }
+      if gone { timer.invalidate() }
+    }
+    return page
+  }
+
+  // MARK: Signed in
+
+  private static func signedIn(_ profile: DewAccount.Profile, account: DewAccount, backend: DewBackend, env: CommandEnvironment,
+                               app: AppState) -> [TwinSettings.Group] {
+    var groups = [TwinSettings.Group(title: nil, footer: nil, rows: [
+      TwinSettings.Row(title: profile.name, custom: { _ in
+        (TwinAccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }, 60)
+      }),
+    ])]
+    if SigmaOSOffer.hasSomethingToBringOver(backend) {
+      groups.append(TwinSettings.Group(title: nil, footer: nil, rows: [
+        TwinSettings.Row(title: "Bring over your SigmaOS data", subtitle: SigmaOSOffer.message(backend),
+                         control: .button(title: "Bring over", prominent: false, id: "account.importSigmaOS") {
+                           Task { await backend.bringOverSigmaOS() }
+                         }),
+      ]))
+    }
+    // Only after an error, so an hourly check-in doesn't resize the tab; a retry shows its progress in the same row.
+    if account.lastError != nil {
+      let title = account.isCheckingIn ? "Checking your account…" : "Couldn't check your account"
+      let row = account.isCheckingIn
+        ? TwinSettings.Row(title: title, subtitle: nil, control: .spinner)
+        : TwinSettings.Row(title: title, subtitle: account.lastError,
+                           control: .button(title: "Retry", prominent: false, id: "account.retry") { Task { await account.checkIn() } })
+      groups.append(TwinSettings.Group(title: nil, footer: nil, rows: [row]))
+    }
+    return groups
+  }
+
+  private static func confirmLogOut(_ account: DewAccount, env: CommandEnvironment) {
+    let modals = env.modals
+    modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: {
+      account.logOut()
+      modals.dismiss()
+    }, cancel: { modals.present(.accountPreferences(.account)) })))
+  }
+
+  // MARK: Sync
+
+  private static func syncGroup(_ sync: SyncService, signedIn: Bool, app: AppState) -> TwinSettings.Group {
+    var rows = [TwinSettings.Row(title: "Sync", custom: { width in
+      let grid = TwinAutoSyncGrid(app: app, selection: sync.autoSync, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
+      return (grid, grid.height(width: width))
+    })]
+    if signedIn {
+      let title: String
+      if sync.status.isSyncing {
+        title = "Syncing…"
+      } else if let last = sync.lastSync {
+        title = "Last synced \(SyncService.relative(last, now: Date()))"
+      } else {
+        title = "Not synced yet"
+      }
+      var row = TwinSettings.Row(title: title, subtitle: sync.lastError,
+                                 control: .button(title: "Sync now", prominent: true, id: "sync.syncNow") { Task { await sync.syncNow() } })
+      row.controlDisabled = sync.status.isSyncing || sync.autoSync.isEmpty
+      rows.append(row)
+    }
+    return TwinSettings.Group(title: "Sync", footer: sync.autoSync.isEmpty ? "Syncing is off on this Mac. Pick what to sync above to turn it on."
+                                : "Changes reach your other Macs within seconds.", rows: rows)
+  }
+}
+
+/// The profile row: the picture or letter avatar (40 pt), the name (15 pt semibold) over the email (copied by a click,
+/// a clipboard after it while hovered) and "· Signed in with …", and "Log out" at the end.
+@MainActor
+final class TwinAccountProfileRow: NSView {
+  private let app: AppState
+  private let profile: DewAccount.Profile
+  private let avatar = CALayer()
+  private let name = NSTextField(labelWithString: "")
+  private let email: TwinCopyField
+  private let method = NSTextField(labelWithString: "")
+  private let logOut = TwinStandardButton()
+  private let logOutLabel = NSTextField(labelWithString: "Log out")
+
+  init(app: AppState, profile: DewAccount.Profile, logOut action: @escaping () -> Void) {
+    self.app = app
+    self.profile = profile
+    email = TwinCopyField(text: profile.email)
+    super.init(frame: .zero)
+    wantsLayer = true
+    avatar.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    avatar.cornerRadius = 20
+    avatar.masksToBounds = true
+    avatar.contentsGravity = .resizeAspectFill
+    layer?.addSublayer(avatar)
+    name.font = .systemFont(ofSize: 15, weight: .semibold)
+    name.stringValue = profile.name.isEmpty ? profile.email : profile.name
+    name.lineBreakMode = .byTruncatingTail
+    E2EViewFramesTwin.tag(name, "account.name")
+    addSubview(name)
+    addSubview(email)
+    method.font = TwinSettings.subtitleFont
+    method.stringValue = profile.signInMethod.map { " · Signed in with \($0.displayName)" } ?? ""
+    addSubview(method)
+    logOutLabel.font = TwinSettings.titleFont
+    logOut.content.addSubview(logOutLabel)
+    logOut.action = action
+    logOut.setAccessibilityLabel("Log out")
+    logOut.setAccessibilityIdentifier("preferences.button.account.logOut")
+    E2EViewFramesTwin.tag(logOut, "preferences.button.account.logOut")
+    E2EViewFramesTwin.tag(logOut, "account.logOut")
+    addSubview(logOut)
+    if let url = profile.profileURL {
+      TwinAvatarImages.load(url) { [weak self] _ in self?.needsLayout = true }
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let size: CGFloat = 40
+    avatar.frame = CGRect(x: 14, y: (bounds.height - size) / 2, width: size, height: size)
+    if let url = profile.profileURL, let image = TwinAvatarImages.cached(url) {
+      avatar.contents = image
+      avatar.contentsScale = scale
+    } else if let letter = TwinSymbols.image(profile.initialSymbol, pointSize: size, weight: .regular,
+                                             color: Self.tint(for: profile.email), appearance: appearance, scale: scale) {
+      // The letter keeps its own size, centred in the 40 pt frame (unclipped).
+      avatar.contents = letter.image
+      avatar.contentsScale = letter.scale
+      avatar.contentsGravity = .center
+      avatar.masksToBounds = false
+    }
+    // Log out: `SettingsButton` (title font, 4 + 10 pt in, 2 pt above and below; secondary at 30 %).
+    let ls = logOutLabel.intrinsicContentSize
+    let bs = CGSize(width: ls.width - 4 + 8 + 20, height: ls.height + 4)
+    logOut.color = NSColor.secondaryLabelColor.opacity(0.3)
+    logOut.frame = CGRect(x: bounds.width - 14 - bs.width, y: (bounds.height - bs.height) / 2, width: bs.width, height: bs.height)
+    logOutLabel.frame = CGRect(x: (bs.width - ls.width) / 2, y: (bs.height - ls.height) / 2, width: ls.width, height: ls.height)
+    // The two lines beside the avatar, 3 pt apart, centred on it.
+    let lead = avatar.frame.maxX + 12
+    let end = logOut.frame.minX - 8
+    let ns = name.intrinsicContentSize
+    let es = email.fittingSize
+    method.textColor = TwinSettings.secondaryText
+    let ms = method.intrinsicContentSize
+    let line2 = max(es.height, ms.height)
+    let top = (bounds.height - ns.height - 3 - line2) / 2
+    name.frame = CGRect(x: lead - 2, y: top, width: min(ns.width, max(0, end - lead + 4)), height: ns.height)
+    email.frame = CGRect(x: lead, y: top + ns.height + 3 + (line2 - es.height) / 2, width: es.width, height: es.height)
+    method.frame = CGRect(x: email.frame.maxX - 2, y: top + ns.height + 3 + (line2 - ms.height) / 2,
+                          width: min(ms.width, max(0, end - email.frame.maxX + 2)), height: ms.height)
+  }
+
+  /// `AccountAvatar.tint(for:)`: one of nine tag colours by `strHash(email) % 9`, on NSColor.
+  static func tint(for email: String) -> NSColor {
+    let names = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "quick"]
+    switch names[abs(DewAccount.Profile.strHash(email) % names.count)] {
+    case "red": return .brandRed
+    case "orange": return .brandOrange
+    case "yellow": return Swatch.yellow
+    case "green": return Swatch.green
+    case "teal": return Swatch.teal
+    case "purple": return .brandPurple
+    case "pink": return Swatch.pink
+    case "quick": return .labelColor
+    default: return Swatch.blue.highlighted(.low)
+    }
+  }
+}
+
+/// The account's picture, fetched once per address (`AsyncImage`).
+@MainActor
+enum TwinAvatarImages {
+  private static var images: [URL: CGImage] = [:]
+  private static var loading: Set<URL> = []
+
+  static func cached(_ url: URL) -> CGImage? { images[url] }
+
+  static func load(_ url: URL, done: @escaping @MainActor (CGImage?) -> Void) {
+    if let image = images[url] { return done(image) }
+    guard !loading.contains(url) else { return }
+    loading.insert(url)
+    Task {
+      let data = try? await URLSession.shared.data(from: url).0
+      let image = data.flatMap { NSImage(data: $0) }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+      loading.remove(url)
+      if let image { images[url] = image }
+      done(image)
+    }
+  }
+}
+
+/// The email as `AccountInfoRow(compact: true)` shows it: the value in the subtitle's grey; while hovered a 10 % grey fill
+/// (r5) and a clipboard 5 pt after it (40 %), a click copies it and shows a ✓ for 1.5 s (fast snap).
+@MainActor
+final class TwinCopyField: NSView {
+  private let label = NSTextField(labelWithString: "")
+  private let icon = CALayer()
+  private let fill = CALayer()
+  private var hovering = false
+  private var copied = false
+  private var tracking: NSTrackingArea?
+
+  init(text: String) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.cornerRadius = 5
+    fill.cornerCurve = .continuous
+    layer?.addSublayer(fill)
+    label.font = TwinSettings.subtitleFont
+    label.stringValue = text
+    addSubview(label)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Copy \(text)")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var glyph: TwinSymbols.Rendered? {
+    TwinSymbols.image(copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard", pointSize: 10, weight: .medium, color: .secondaryLabelColor,
+                      appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+  }
+
+  private var showsIcon: Bool { hovering || copied }
+
+  override var fittingSize: NSSize {
+    let ls = label.intrinsicContentSize
+    let g = showsIcon ? (glyph?.size ?? .zero) : .zero
+    return NSSize(width: ls.width - 4 + (showsIcon ? 5 + g.width : 0), height: max(ls.height, g.height))
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let motion = AnimationPolicy.app(.fastSnap)
+    TwinLayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance), animation: motion)
+    fill.frame = bounds
+    label.textColor = TwinSettings.secondaryText
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    icon.isHidden = !showsIcon
+    if showsIcon, let g = glyph {
+      icon.contents = g.image
+      icon.contentsScale = g.scale
+      icon.frame = CGRect(x: bounds.width - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      TwinLayerMotion.set(icon, "opacity", to: hovering ? 0.4 : 0.2, animation: motion)
+    }
+  }
+
+  private func resize() {
+    let size = fittingSize
+    frame.size = size
+    superview?.needsLayout = true
+    needsLayout = true
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; resize() }
+  override func mouseExited(with event: NSEvent) { hovering = false; resize() }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(label.stringValue, forType: .string)
+    copied = true
+    resize()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      self?.copied = false
+      self?.resize()
+    }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+}
+
+/// The auto-sync tiles (`AutoSyncGrid` with `PrefGridTile`): Workspaces & Pages, Cookies, and a greyed-out Incognito
+/// ("Never synced", 45 %), in a row of three 10 pt apart. A tile: its icon (28 pt), title (14 pt medium) and text
+/// (light, grey), 10 pt in and 15 pt above and below, on the theme's background at 70 % with the accent at 40 % when
+/// chosen (20 % while hovered), r10.
+@MainActor
+final class TwinAutoSyncGrid: NSView {
+  private let app: AppState
+  private var tiles: [Tile] = []
+
+  init(app: AppState, selection: AutoSyncOptions, idPrefix: String, select: @escaping (AutoSyncOptions) -> Void) {
+    self.app = app
+    super.init(frame: .zero)
+    for option in AutoSyncOptions.tiles {
+      let tile = option.tile
+      let view = Tile(app: app, icon: .emoji(tile.icon), title: tile.title, text: tile.text, selected: selection.contains(option)) {
+        select(selection.toggling(option))
+      }
+      view.setAccessibilityIdentifier("\(idPrefix).\(tile.title)")
+      E2EViewFramesTwin.tag(view, "\(idPrefix).\(tile.title)")
+      tiles.append(view)
+    }
+    let incognito = Tile(app: app, icon: .image(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", selected: false, action: nil)
+    incognito.alphaValue = 0.45
+    incognito.setAccessibilityIdentifier("\(idPrefix).Incognito")
+    E2EViewFramesTwin.tag(incognito, "\(idPrefix).Incognito")
+    tiles.append(incognito)
+    for t in tiles { addSubview(t) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// The row's height at `width` (the row padding, 14 × 10, and the grid's 1 pt inset).
+  func height(width: CGFloat) -> CGFloat {
+    let w = tileWidth(width)
+    return 10 + 1 + (tiles.map { $0.height(width: w) }.max() ?? 0) + 1 + 10
+  }
+
+  private func tileWidth(_ width: CGFloat) -> CGFloat {
+    max(150, (width - 28 - 2 - CGFloat(tiles.count - 1) * 10) / CGFloat(tiles.count))
+  }
+
+  override func layout() {
+    super.layout()
+    let w = tileWidth(bounds.width)
+    let h = tiles.map { $0.height(width: w) }.max() ?? 0
+    for (k, t) in tiles.enumerated() {
+      t.frame = CGRect(x: 14 + 1 + CGFloat(k) * (w + 10), y: 10 + 1, width: w, height: h)
+    }
+  }
+
+  @MainActor
+  final class Tile: NSView {
+    enum Icon { case emoji(String), image(String) }
+    private let app: AppState
+    private let selected: Bool
+    private let action: (() -> Void)?
+    private let icon = CALayer()
+    /// The accent over the background while chosen or hovered.
+    private let tint = CALayer()
+    private let iconSpec: Icon
+    private let title = NSTextField(wrappingLabelWithString: "")
+    private let text = NSTextField(wrappingLabelWithString: "")
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init(app: AppState, icon: Icon, title: String, text: String, selected: Bool, action: (() -> Void)?) {
+      self.app = app
+      self.selected = selected
+      self.action = action
+      iconSpec = icon
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 10
+      layer?.cornerCurve = .continuous
+      layer?.masksToBounds = true
+      tint.actions = ["bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(tint)
+      self.icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(self.icon)
+      self.title.font = .systemFont(ofSize: 14, weight: .medium)
+      self.title.alignment = .center
+      self.title.stringValue = title
+      addSubview(self.title)
+      self.text.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .light)
+      self.text.alignment = .center
+      self.text.stringValue = text
+      addSubview(self.text)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(title)
+      if selected { setAccessibilityValue("selected") }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func height(width: CGFloat) -> CGFloat {
+      let inner = NSSize(width: width - 20 + 4, height: .greatestFiniteMagnitude)
+      let th = ceil(title.sizeThatFits(inner).height)
+      let xh = ceil(text.sizeThatFits(inner).height)
+      return 15 + 28 + 8 + th + 8 + xh + 15
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      layer?.backgroundColor = app.palette.background.opacity(0.7).cgColor(in: appearance)
+      tint.frame = bounds
+      tint.backgroundColor = app.palette.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
+      // The icon at its own size, centred in a 28 pt line.
+      var image: CGImage?
+      var size = CGSize.zero
+      switch iconSpec {
+      case let .emoji(glyph):
+        let string = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 28)])
+        size = string.size()
+        image = TwinRaster.draw(size: size, scale: scale, appearance: appearance) { string.draw(at: .zero) }
+      case let .image(name):
+        if let ns = DewImage.nsImage(named: name) {
+          size = CGSize(width: 28 * ns.size.width / max(1, ns.size.height), height: 28)
+          image = TwinRaster.draw(size: size, scale: scale, appearance: appearance) {
+            ns.draw(in: NSRect(origin: .zero, size: size))
+            NSColor.labelColor.set()
+            NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+          }
+        }
+      }
+      icon.contents = image
+      icon.contentsScale = scale
+      icon.frame = CGRect(x: (bounds.width - size.width) / 2, y: 15 + (28 - size.height) / 2, width: size.width, height: size.height)
+      let inner = NSSize(width: bounds.width - 20 + 4, height: .greatestFiniteMagnitude)
+      title.textColor = .labelColor
+      text.textColor = .secondaryLabelColor
+      let th = ceil(title.sizeThatFits(inner).height)
+      let xh = ceil(text.sizeThatFits(inner).height)
+      title.frame = CGRect(x: 8, y: 15 + 28 + 8, width: inner.width, height: th)
+      text.frame = CGRect(x: 8, y: title.frame.maxY + 8, width: inner.width, height: xh)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      guard action != nil else { return }
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard let action, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      action()
+    }
+  }
+}

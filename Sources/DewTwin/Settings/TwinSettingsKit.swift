@@ -22,6 +22,8 @@ enum TwinSettings {
     case button(title: String, prominent: Bool, id: String?, action: () -> Void)
     /// The whole row leads somewhere: its value and a chevron.
     case link(value: String?, id: String?, action: () -> Void)
+    /// A small spinner (`ProgressView().controlSize(.small)`).
+    case spinner
   }
 
   struct Row {
@@ -32,6 +34,8 @@ enum TwinSettings {
     var custom: ((CGFloat) -> (view: NSView, height: CGFloat))?
     /// A row that belongs to the one above it, 20 pt further in (`SettingsMetrics.nestedIndent`).
     var indent: CGFloat = 0
+    /// The button is greyed (`.disabled`, `StandardButtonStyle.disabledOpacity`) and does nothing.
+    var controlDisabled = false
   }
 
   struct Group {
@@ -50,6 +54,9 @@ final class TwinSettingsPage: NSView {
   private let fade = CAGradientLayer()
   private let build: () -> [TwinSettings.Group]
   private var groups: [TwinSettingsGroupView] = []
+  /// What the groups were built from: a change to it builds them again (SwiftUI's body re-reading what it shows).
+  private var observation: TwinObservation?
+  private var built: [TwinSettings.Group] = []
 
   init(app: AppState, id: String?, build: @escaping () -> [TwinSettings.Group]) {
     self.app = app
@@ -65,7 +72,11 @@ final class TwinSettingsPage: NSView {
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
     E2EViewFramesTwin.tag(scroll, id.map { "preferences.\($0).list" } ?? "preferences.page")
-    reload()
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      self.built = self.build()
+    }, changed: { [weak self] _ in self?.show() })
+    show()
   }
 
   @available(*, unavailable)
@@ -75,8 +86,13 @@ final class TwinSettingsPage: NSView {
 
   /// Built again from the settings (a value changed).
   func reload() {
+    built = build()
+    show()
+  }
+
+  private func show() {
     for g in groups { g.removeFromSuperview() }
-    groups = build().map { TwinSettingsGroupView(app: app, group: $0) { [weak self] in self?.reload() } }
+    groups = built.map { TwinSettingsGroupView(app: app, group: $0) { [weak self] in self?.reload() } }
     for g in groups { column.addSubview(g) }
     needsLayout = true
   }
@@ -256,13 +272,27 @@ final class TwinSettingsRowView: NSView {
       popup.setAccessibilityLabel(row.title)
       popup.setAccessibilityIdentifier("preferences.picker.\(id ?? row.title)")
       control = popup
+    case .spinner:
+      let spinner = NSProgressIndicator()
+      spinner.style = .spinning
+      spinner.controlSize = .small
+      spinner.isIndeterminate = true
+      spinner.startAnimation(nil)
+      control = spinner
     case let .button(buttonTitle, prominent, id, action):
       let button = TwinStandardButton()
       let label = NSTextField(labelWithString: buttonTitle)
       label.font = TwinSettings.titleFont
       button.content.addSubview(label)
       button.color = (prominent ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.3)
-      button.action = { action(); changed() }
+      if row.controlDisabled {
+        button.alphaValue = 0.5
+        button.scaleAmount = nil
+        button.animatesHover = false
+        button.setAccessibilityEnabled(false)
+      } else {
+        button.action = { action(); changed() }
+      }
       button.setAccessibilityLabel(buttonTitle)
       button.setAccessibilityIdentifier("preferences.button.\(id ?? buttonTitle)")
       E2EViewFramesTwin.tag(button, "preferences.button.\(id ?? buttonTitle)")
@@ -301,6 +331,7 @@ final class TwinSettingsRowView: NSView {
       return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
     }
     if control is NSPopUpButton { return CGSize(width: 180, height: control.intrinsicContentSize.height) }
+    if control is NSProgressIndicator { return CGSize(width: 16, height: 16) }
     return control.intrinsicContentSize
   }
 
