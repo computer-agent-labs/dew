@@ -6,7 +6,7 @@ import DewCore
 /// the accent for the chosen one on the accent at 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt
 /// in; 15 pt around, on the panel glass (r18) with the panel outline.
 ///
-/// Built so far: the sheet, the tabs, General and Advanced. Not built yet: the other tabs' pages, General's look pictures and app
+/// Built so far: the sheet, the tabs, General, Advanced and Pages & Links. Not built yet: the other tabs' pages, General's look pictures and app
 /// icons (`TwinStub`).
 @MainActor
 final class TwinPreferences: NSView {
@@ -80,6 +80,7 @@ final class TwinPreferences: NSView {
     switch selected {
     case .general: view = TwinGeneralPreferences.page(env: env, app: app)
     case .advanced: view = TwinGeneralPreferences.advanced(env: env, app: app)
+    case .pagesAndLinks: view = TwinGeneralPreferences.pagesAndLinks(env: env, app: app) { [weak self] in self?.select($0) }
     default:
       TwinStub.notBuilt("Settings › \(selected.name)")
       view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "\(self.selected.name) isn't in this build yet.")])] }
@@ -333,6 +334,60 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Workspace row",
                            subtitle: "Workspaces sit in a row under the title instead of a column: hover or click it, or hold ⌘.",
                            control: pref(.enableWorkspaceRow)),
+        ]),
+      ]
+    }
+  }
+
+  /// Settings › Pages & Links (`PagesAndLinksPreferencesView`): links from other apps (where they preview and go), hover
+  /// and peek, and pages.
+  static func pagesAndLinks(env: CommandEnvironment, app: AppState, navigate: @escaping (PreferencesCategory) -> Void) -> NSView {
+    let ctx = env.context
+    let editor = app.commandSystem?.sitePreferences.map { SitePreferenceEditor(host: nil, store: $0.store, engine: $0.engine) }
+    let pref = { (key: AppPreference) -> TwinSettings.Control in
+      .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
+    }
+    TwinStub.notBuilt("Settings › Pages & Links' link rules and apps opened without asking")
+    return TwinSettingsPage(app: app, id: "pagesAndLinks") {
+      let status = ctx.defaultBrowserStatus
+      let modes = LinkPreviewMode.allCases
+      let workspaces = ctx.workspaces.filter { !$0.isSpecial && !$0.isPrivate }
+      var places: [(String, PagePreference.OpenInWorkspace)] = workspaces.map { (IconText.titleWithIcon($0), .workspace(workspaceId: $0.id.uuidString)) }
+      if let shared = ctx.workspaces.first(where: \.isSpecial) { places.append((IconText.titleWithIcon(shared), .sharedWithMe)) }
+      var links: [TwinSettings.Row] = []
+      if !status.isDew {
+        links.append(TwinSettings.Row(title: "Dew isn't your default browser",
+                                      subtitle: status.routesLinksToDew ? "Your link router sends links here, so these settings apply. Set it in General."
+                                        : "Links from other apps skip these settings. Set it in General.",
+                                      control: .link(value: nil, id: "externalLinks.setDefault") { navigate(.general) }))
+      }
+      links.append(TwinSettings.Row(title: "Preview in the mini-window first", subtitle: "A link that skips it opens in its workspace, with a toast to move it.",
+                                    control: .picker(id: "Preview links in the mini-window first", titles: modes.map(\.title),
+                                                     selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] })))
+      if let editor {
+        links.append(TwinSettings.Row(title: "Preferred workspace", subtitle: "Where links without a rule go.",
+                                      control: .picker(id: nil, titles: places.map(\.0), selected: { places.firstIndex { $0.1 == editor.openIn } ?? 0 },
+                                                       pick: { editor.setOpenIn(places[$0].1) })))
+      }
+      return [
+        TwinSettings.Group(title: "Links from other apps", footer: nil, rows: links),
+        TwinSettings.Group(title: "Hover and peek", footer: nil, rows: [
+          TwinSettings.Row(title: "Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", control: pref(.showLinksOnHover)),
+          TwinSettings.Row(title: "Peek links from applets", subtitle: "Links to other sites show over the applet. ⌘-click opens them as a page.",
+                           control: pref(.peekAppletLinks)),
+          TwinSettings.Row(title: "Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
+                           control: pref(.peekLockedPageLinks)),
+        ]),
+        TwinSettings.Group(title: "Pages", footer: nil, rows: [
+          TwinSettings.Row(title: "Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.",
+                           control: .toggle(id: "Auto-order locked pages", disabled: false, disabledValue: false,
+                                            get: { ctx.boolPreference(.orderedLockedTabList) }, set: { on in
+                                              if on {
+                                                env.modals.present(.sensitiveOperation(AlertCatalogue.lockedAtTheTop(context: ctx)))
+                                              } else {
+                                                ctx.setBoolPreference(.orderedLockedTabList, false)
+                                              }
+                                            })),
         ]),
       ]
     }
