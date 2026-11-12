@@ -44,12 +44,13 @@ final class TwinSplitDropTarget: NSView {
 
   /// Shows it over `card` (or fades it out), registering its frame for the drag engine.
   func show(_ card: CGRect?, cornerRadius: CGFloat) {
-    let fade = AnimationPolicy.app(.easeInOut(duration: 0.2))
+    // Not gated, as today's CABasicAnimation isn't (it fades with Allow Animations off: a fix for today, not here).
+    let fade: Animation? = .easeInOut(duration: 0.2)
     if let card {
       frame = card
       layer?.cornerRadius = cornerRadius
       glass.cornerRadius = cornerRadius
-      if isHidden || layer?.opacity == 0 { isHidden = false; TwinLayerMotion.set(layer!, "opacity", to: 1, animation: fade) }
+      if isHidden || layer?.opacity == 0 { isHidden = false; TwinLayerMotion.set(layer!, "opacity", to: 1, animation: fade, gated: false) }
       if let window, let content = window.contentView {
         let r = convert(bounds, to: nil)
         app.sidebar.dropFrames.splitScreen = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
@@ -57,7 +58,7 @@ final class TwinSplitDropTarget: NSView {
       needsLayout = true
     } else if !isHidden {
       app.sidebar.dropFrames.splitScreen = nil
-      TwinLayerMotion.set(layer!, "opacity", to: 0, animation: fade)
+      TwinLayerMotion.set(layer!, "opacity", to: 0, animation: fade, gated: false)
       DispatchQueue.main.asyncAfter(deadline: .now() + (fade?.duration ?? 0)) { [weak self] in
         guard let self, self.layer?.opacity == 0 else { return }
         self.isHidden = true

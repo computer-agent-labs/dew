@@ -82,8 +82,9 @@ final class TwinModalLayer: NSView {
         backdrop.restart(blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground)
         backdrop.isHidden = false
       }
-      let animation = AnimationPolicy.app(shows ? .slowSmooth : .fastSnap)
-      TwinLayerMotion.set(backdrop.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
+      // Not gated, as today's `NSAnimationContext` fade isn't (it runs with Allow Animations off: a fix for today, not here).
+      let animation: Animation? = shows ? .slowSmooth : .fastSnap
+      TwinLayerMotion.set(backdrop.layer!, "opacity", to: shows ? 1 : 0, animation: animation, gated: false)
       backdrop.alphaValue = shows ? 1 : 0
       DispatchQueue.main.asyncAfter(deadline: .now() + (animation?.duration ?? 0)) { [weak self] in
         guard let self, self.fade == generation, !self.shown else { return }
