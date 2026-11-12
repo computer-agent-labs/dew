@@ -15,6 +15,7 @@ final class TwinRootView: NSView {
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private let topBar: TwinTopBar
+  private let sidebar: TwinSidebar
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
@@ -25,6 +26,7 @@ final class TwinRootView: NSView {
     frameBackground = TwinFrameBackground(app: app)
     mainCard = TwinPageCard(app: app, pane: .main)
     topBar = TwinTopBar(app: app)
+    sidebar = TwinSidebar(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -32,6 +34,7 @@ final class TwinRootView: NSView {
     addSubview(cardShadow)
     addSubview(mainCard)
     addSubview(topBar)
+    addSubview(sidebar)
     observeState()
   }
 
@@ -62,6 +65,7 @@ final class TwinRootView: NSView {
     mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                    motion: motion)
     topBar.place(geo, motion: motion)
+    sidebar.place(geo, motion: motion)
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
   }

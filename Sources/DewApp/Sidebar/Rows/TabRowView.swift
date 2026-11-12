@@ -414,46 +414,7 @@ struct TabRowView: View {
 
   // MARK: Actions
 
-  private func click() {
-    if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
-      app.actions.toggleSelection(tab)
-      return
-    }
-    // ⇧-click: the pages from the last one picked to this one.
-    if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-      app.actions.extendSelection(to: tab)
-      return
-    }
-    guard let workspace else { return }
-    if let popup = app.runtime.popupHandle(for: tab) {
-      app.actions.goToTab(tab)
-      app.effects.presentPopup(popup, for: tab)
-      return
-    }
-    // A page of another workspace than the window's goes to that workspace and page.
-    let inPlace = workspace === app.currentWorkspace
-    if tab.displayInSideView {
-      if inPlace && workspace.secondaryTab === tab && app.rightPanel.sideViewType == .sideWebView && app.rightPanel.showing {
-        if workspace.liveState.focusedOn == .secondary {
-          withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
-          app.refreshDisplayedTabs()
-        } else {
-          workspace.liveState.focusedOn = .secondary
-          app.syncEngineVisibility()
-        }
-        return
-      }
-      app.rightPanel.sideViewType = .sideWebView
-      app.actions.goToTab(tab)
-      return
-    }
-    if tab.isPrimary && inPlace && !appletOpen {
-      workspace.liveState.focusedOn = .primary
-      app.syncEngineVisibility()
-      return
-    }
-    app.actions.goToTab(tab)
-  }
+  private func click() { app.clickTabRow(tab, appletOpen: appletOpen) }
 
   private func startRename() {
     guard !isSelectMode else { return }
@@ -599,9 +560,7 @@ struct TabFaviconView: View {
         .onAppear { firstLoad?.wrappedValue = false }
     } else {
       // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.
-      if let mark = DewImage.nsImage(named: DewImage.markName(DewImage.logoChoice, points: size)) {
-        Image(nsImage: mark).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit).frame(width: size, height: size)
-      }
+      DewMarkImage(size: size)
     }
   }
 }

@@ -2,23 +2,52 @@ import AppKit
 import DewCore
 
 // The twin's side of TabListTable+SwiftUI.swift: the sidebar list's rows as AppKit views. The table, its controller and
-// its drag and scroll logic are today's (TabListTable.swift). Native rows are an M1 surface; until they're
-// built, a row is an empty view (`TwinStub`).
+// its drag and scroll logic are today's (TabListTable.swift). A row's content is a description the cell applies to the
+// view it already has (a recycled cell keeps its row view, as today's keeps its hosting view): no view is built per
+// configure.
 
-/// A row's view as the list makes it.
-typealias RowContent = NSView
+/// What a row shows: the list hands it to a cell (`HostingCellView.set`) or a pinned copy (`RowHost.setFresh`).
+struct RowContent {
+  enum Kind {
+    case page(BrowserTab, TabListSection, isSubTab: Bool)
+    /// A section label, the New Page row, a folder, a divider, a drop area: not built yet.
+    case notBuilt(String)
+  }
+
+  let app: AppState
+  let kind: Kind
+
+  /// Applies itself to `current` when it's the right kind, else makes a view.
+  @MainActor func view(reusing current: NSView?) -> NSView {
+    switch kind {
+    case let .page(tab, section, isSubTab):
+      if let row = current as? TwinTabRow {
+        row.show(tab, section: section, isSubTab: isSubTab)
+        return row
+      }
+      return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab)
+    case .notBuilt(let what):
+      TwinStub.notBuilt(what)
+      return current.flatMap { $0 is TwinTabRow ? nil : $0 } ?? NSView()
+    }
+  }
+}
 
 /// The view a pinned row's copy is drawn in (`TabListContainerView.Part`).
 final class RowHost: NSView {
+  private var content: NSView?
+
   /// Before it's added: sized by the list, not by its content.
   func prepare() {}
 
   /// Shows `content` afresh (a copy never starts out hovered).
-  func setFresh(_ content: RowContent) {
-    subviews.forEach { $0.removeFromSuperview() }
-    content.frame = bounds
-    content.autoresizingMask = [.width, .height]
-    addSubview(content)
+  func setFresh(_ row: RowContent) {
+    content?.removeFromSuperview()
+    let view = row.view(reusing: nil)
+    view.frame = bounds
+    view.autoresizingMask = [.width, .height]
+    addSubview(view)
+    content = view
   }
 }
 
@@ -34,12 +63,15 @@ final class HostingCellView: NSTableCellView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func set(_ view: RowContent) {
+  func set(_ row: RowContent) {
     SidebarCellCounters.configures += 1
-    content?.removeFromSuperview()
-    content = view
+    let view = row.view(reusing: content)
+    if view !== content {
+      content?.removeFromSuperview()
+      content = view
+      addSubview(view)
+    }
     view.frame = bounds
-    addSubview(view)
   }
 
   override func layout() {
@@ -50,17 +82,23 @@ final class HostingCellView: NSTableCellView {
 
 extension TabListController {
   func makeCreatePageRow(_ section: TabListSection) -> RowContent {
-    TwinStub.notBuilt("sidebar New Page row")
-    return NSView()
+    RowContent(app: app, kind: .notBuilt("sidebar New Page row"))
   }
 
   func makeSectionLabelRow(_ section: TabListSection, atTop: Bool) -> RowContent {
-    TwinStub.notBuilt("sidebar section label")
-    return NSView()
+    RowContent(app: app, kind: .notBuilt("sidebar section label"))
   }
 
   func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
-    TwinStub.notBuilt("sidebar rows")
-    return NSView()
+    switch row.kind {
+    case .tab(let tab, let section):
+      return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab))
+    case .header: return RowContent(app: app, kind: .notBuilt("sidebar section label"))
+    case .createPage: return RowContent(app: app, kind: .notBuilt("sidebar New Page row"))
+    case .emptyDropArea: return RowContent(app: app, kind: .notBuilt("sidebar empty drop area"))
+    case .folder: return RowContent(app: app, kind: .notBuilt("sidebar folder row"))
+    case .divider: return RowContent(app: app, kind: .notBuilt("sidebar divider row"))
+    case .folderDropArea: return RowContent(app: app, kind: .notBuilt("sidebar folder drop area"))
+    }
   }
 }
