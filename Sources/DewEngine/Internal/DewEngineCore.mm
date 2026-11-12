@@ -436,6 +436,15 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // and while that request is open (up to 30 s); at background priority otherwise, so an idle password manager no
     // longer competes with the page. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 keeps the voter (a fallback);
     // DEW_ENGINE_EXTENSION_LEASE_SECONDS sets the lease (1–60; test arms 3, 10, 30).
+    // Measurement switches: each leaves one
+    // piece of Dew's own work on pages out, for speed and power arms. None is set in normal use; each is logged.
+    for (const char* arm : {"DEW_ENGINE_NO_PAGE_SCRIPTS", "DEW_ENGINE_NO_COLOR_OBSERVER", "DEW_ENGINE_NO_EDIT_OBSERVER",
+                            "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
+                            "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER"}) {
+      if (const char* v = getenv(arm)) {
+        Log("engine: measurement switch %s=%s", arm, v);
+      }
+    }
     std::string enabled = "ExtensionServiceWorkerVoter";
     NSDictionary<NSString*, NSString*>* env = NSProcessInfo.processInfo.environment;
     if (ExtensionLease().lease && ![env[@"DEW_ENGINE_EXTENSION_BROAD_VOTER"] isEqualToString:@"1"]) {
@@ -444,6 +453,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
       if (seconds >= 1 && seconds <= 60) {
         enabled += ":seconds/" + std::to_string(seconds);
       }
+    }
+    // DEW_ENGINE_NO_EXTENSION_SW_VOTER=1 (measurement only): neither the voter nor the lease.
+    if (getenv("DEW_ENGINE_NO_EXTENSION_SW_VOTER")) {
+      enabled = "";
     }
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
@@ -1982,6 +1995,8 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts {
   _userScripts = [scripts copy];
   _scriptsVersion++;
+  dew::Log("engine: user scripts v%d: %s", (int)_scriptsVersion,
+          [[scripts valueForKey:@"name"] componentsJoinedByString:@","].UTF8String ?: "");
   CefRefPtr<CefListValue> list = [self userScriptList];
   for (DewBrowser* b in _browsers.allValues) {
     CefRefPtr<CefBrowser> cb = b.cefBrowser;

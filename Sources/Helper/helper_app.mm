@@ -15,6 +15,8 @@
 
 #include <unistd.h>
 
+#include <cstdlib>
+
 #include <functional>
 #include <map>
 #include <string>
@@ -39,6 +41,25 @@ constexpr char kMsgContent[] = "dew.content";
 constexpr char kMsgPing[] = "dew.ping";
 constexpr char kMsgShown[] = "dew.shown";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
+
+// Measurement only (renderers get the app's environment): DEW_ENGINE_NO_PAGE_SCRIPTS=1 adds none
+// of Dew's user scripts, focus reports or edit / media / colour observers to pages (the DOM-loaded report, the print
+// hold and extension popups' shim stay). Without the colour observer the top-colour capture may wait for scroll state
+// it never gets. Each of these leaves out one of them:
+// DEW_ENGINE_NO_COLOR_OBSERVER=1, DEW_ENGINE_NO_EDIT_OBSERVER=1, DEW_ENGINE_NO_MEDIA_OBSERVER=1,
+// DEW_ENGINE_NO_FOCUS_REPORTS=1, and DEW_ENGINE_SKIP_SCRIPTS=name[,name] the user scripts named (dew-passwords,
+// dew-autofill, dew-notification-filter…). With DEW_ENGINE_NO_FOCUS_REPORTS keys typed into a page don't reach it: the
+// app takes them for its own shortcuts, not knowing a field is being edited (for runs that send no real keys only).
+const bool kNoPageScripts = getenv("DEW_ENGINE_NO_PAGE_SCRIPTS") != nullptr;
+const bool kNoColorObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_COLOR_OBSERVER") != nullptr;
+const bool kNoEditObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_EDIT_OBSERVER") != nullptr;
+const bool kNoMediaObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_MEDIA_OBSERVER") != nullptr;
+const bool kNoFocusReports = kNoPageScripts || getenv("DEW_ENGINE_NO_FOCUS_REPORTS") != nullptr;
+const std::string kSkipScripts =
+    getenv("DEW_ENGINE_SKIP_SCRIPTS") ? "," + std::string(getenv("DEW_ENGINE_SKIP_SCRIPTS")) + "," : "";
+bool SkipScript(const std::string& name) {
+  return kNoPageScripts || (!kSkipScripts.empty() && kSkipScripts.find("," + name + ",") != std::string::npos);
+}
 
 struct UserScript {
   std::string name;
@@ -1511,7 +1532,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
                                                              V8_PROPERTY_ATTRIBUTE_DONTDELETE));
 
-    if (is_web || IsBlankFrameOfWebPage(frame)) {
+    if (!kNoEditObserver && (is_web || IsBlankFrameOfWebPage(frame))) {
       RunWithFunction(context, kEditObserver, CefV8Value::CreateFunction("edited", bridge));
     }
     if (is_web || IsBlankFrameOfWebPage(frame)) {
@@ -1519,14 +1540,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     if (is_web) {
       // Its control, for this document: "dew.mediactl" reaches it until the context goes (`OnContextReleased`).
-      CefRefPtr<CefV8Value> control = RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
+      CefRefPtr<CefV8Value> control =
+          kNoMediaObserver ? nullptr : RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
       const std::string key = frame->GetIdentifier().ToString();
       if (control && control->IsFunction()) {
         media_controls_[key] = {context, control};
       } else {
         media_controls_.erase(key);
       }
-      if (is_main) {
+      if (is_main && !kNoColorObserver) {
         RunWithFunction(context, kColorObserver, CefV8Value::CreateFunction("colors", bridge));
       }
     }
@@ -1553,7 +1575,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       RunWithFunction(context, kPopupShim, target);
     }
     for (const auto& s : it->second.scripts) {
-      if (!ScriptApplies(s, url, is_main)) {
+      if (SkipScript(s.name) || !ScriptApplies(s, url, is_main)) {
         continue;
       }
       std::string code = s.start ? s.source
@@ -1566,7 +1588,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   }
 
   void OnFocusedNodeChanged(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefDOMNode> node) override {
-    if (!frame) {
+    if (!frame || kNoFocusReports) {
       return;
     }
     bool editable = false;

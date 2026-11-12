@@ -47,6 +47,8 @@ static constexpr double kTopSampleInputStale = 1.5;
 static constexpr double kTopSampleReuseFor = 60;
 // A top that can (images, video, canvas, animations): verified this often while the page is shown at its top.
 static constexpr double kTopSampleDynamicRefresh = 5;
+// Measurement only: DEW_ENGINE_NO_TOP_SAMPLE=1 takes no top-colour captures.
+static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
 
 static NSTimeInterval DewUptime() {
   return NSProcessInfo.processInfo.systemUptime;
@@ -4331,6 +4333,9 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 // Asks for a measurement no earlier than `delay` from now (a first frame to paint, a page just shown).
 - (void)requestTopSample:(double)delay {
+  if (kNoTopSample) {
+    return;
+  }
   _topSampleWanted = YES;
   _topSampleNotBefore = MAX(_topSampleNotBefore, DewUptime() + delay);
   [self pumpTopSample];
@@ -4343,6 +4348,9 @@ static NSColor* ParseCSSColor(NSString* s) {
 // Takes the due measurement if everything allows it now; otherwise arms the one deadline at which the time-based
 // conditions clear (scrolling, the top's state and the page being shown re-run this when they change).
 - (void)pumpTopSample {
+  if (kNoTopSample) {
+    return;
+  }
   if (!_topSampleWanted || _closed || _awaitingDocument || !_active || !_ghostVisible || _topSampleInFlight ||
       ![self topSamplingAllowed]) {
     return;
@@ -4400,6 +4408,9 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)sampleTopColorFromSurface:(BOOL)fromSurface {
+  if (kNoTopSample) {
+    return;
+  }
   if (!_cefBrowser || !_active || !_ghostVisible || _closed || _awaitingDocument || ![self topSamplingAllowed] ||
       _hasProtectedVideo) {
     _topSampleWanted = YES;  // still due: taken when the page is shown / back at its top
@@ -4691,7 +4702,9 @@ static NSColor* ParseCSSColor(NSString* s) {
   const size_t rows = MAX((size_t)2, (size_t)ceil(4.0 * (double)h / pageHeight));  // 4 CSS px at the surface's scale
   CGImageRef strip = CGImageCreateWithImageInRect(full, CGRectMake(0, 0, w, MIN(rows, h)));
   const CFAbsoluteTime pictureStarted = CFAbsoluteTimeGetCurrent();
-  *picture = [DewBrowser pagePictureFrom:full screenSpace:screenSpace];
+  // DEW_ENGINE_NO_PAGE_PICTURE (measurement only): the top-colour capture runs, the crash card's picture isn't rebuilt.
+  static const bool noPagePicture = getenv("DEW_ENGINE_NO_PAGE_PICTURE") != nullptr;
+  *picture = noPagePicture ? nil : [DewBrowser pagePictureFrom:full screenSpace:screenSpace];
   *pictureMicros = (CFAbsoluteTimeGetCurrent() - pictureStarted) * 1e6;
   CGImageRelease(full);
   if (!strip) {
