@@ -57,10 +57,53 @@ enum TwinMenus {
 
 /// A page row's context menu (Sidebar/Rows/TabRowMenuContent.swift's `TabRowMenuContent`, as `DewMenuItem`s): the same
 /// items, order, titles, symbols, enabled states and actions.
-///
-/// Not built yet: the folder items (`FolderPageMenuItems`; `TwinStub`).
 @MainActor
 enum TwinTabRowMenu {
+  /// `FolderPageMenuItems`: turn the page (or the selection) into a folder, or a divider when they're all in one folder;
+  /// move them to another folder (in this workspace or another one it can move to), as pages or as a new divider; take
+  /// them out of their folder.
+  static func folderItems(for tab: BrowserTab, pages: [BrowserTab], app: AppState) -> [DewMenuItem] {
+    guard let workspace = tab.workspace, !workspace.isSpecial, FolderLayout.isMain(tab) else { return [] }
+    let roots = pages.filter { $0.parent.map { !pages.contains($0) } ?? true }.filter(FolderLayout.isMain)
+    let shared = app.actions.sharedFolder(of: roots)
+    var items: [DewMenuItem] = [.divider]
+    items.append(.button(shared != nil ? "Turn into Divider" : "Turn into Folder", systemImage: shared != nil ? "minus" : "folder.badge.plus") {
+      switch app.actions.group(roots) {
+      case .folder(let folder)?: app.sidebar.renamingFolderItemID = folder.id
+      case .divider(let divider)?: app.sidebar.renamingFolderItemID = divider.id
+      case nil: break
+      }
+    })
+    let elsewhere = app.library.visibleWorkspaces.filter {
+      $0 !== workspace && !$0.isSpecial && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+    }
+    let here = FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }
+    let entries = { (folders: [PageFolder]) -> [DewMenuItem] in
+      folders.map { folder in
+        .menu(folder.displayName, [
+          .button("As Pages") { app.actions.move(roots, into: folder) },
+          .button("As a New Divider") {
+            if let divider = app.actions.moveAsDivider(roots, into: folder) { app.sidebar.renamingFolderItemID = divider.id }
+          },
+        ])
+      }
+    }
+    if !here.isEmpty || !elsewhere.isEmpty {
+      var move: [DewMenuItem] = []
+      if elsewhere.isEmpty {
+        move = entries(here)
+      } else {
+        if !here.isEmpty { move.append(.section(workspace.titleWithIcon(), entries(here))) }
+        for other in elsewhere { move.append(.section(other.titleWithIcon(), entries(FolderLayout.shownFolders(of: other)))) }
+      }
+      items.append(.menu("Move to Folder", systemImage: "folder", move))
+    }
+    if roots.contains(where: { FolderLayout.folder(of: $0) != nil }) {
+      items.append(.button("Take Out of Folder", systemImage: "folder.badge.minus") { app.actions.takeOutOfFolder(roots) })
+    }
+    return items
+  }
+
   static func items(for tab: BrowserTab, app: AppState) -> [DewMenuItem] {
     let workspace = tab.workspace
     let isSelectMode = workspace?.isSelectMode ?? false
@@ -110,8 +153,7 @@ enum TwinTabRowMenu {
     if !isSelectMode {
       items.append(.button("Duplicate", systemImage: "doc.on.doc") { app.actions.duplicateTab(tab, belowTab: tab) })
     }
-    TwinStub.notBuilt("folder items in the page menu")
-    items.append(.button("Tag with…", systemImage: "tag", enabled: false) {})
+    items += folderItems(for: tab, pages: selectionOrTab, app: app)
     if tab.liveState.isMuted {
       items.append(.button("Unmute page", systemImage: "speaker.wave.2.fill") { app.runtime.browser(for: tab)?.setAudioMuted(false) })
     } else {
