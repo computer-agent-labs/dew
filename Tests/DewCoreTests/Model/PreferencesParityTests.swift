@@ -23,6 +23,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.colorScheme, .magic)
     XCTAssertTrue(prefs.enableAnimations)
     XCTAssertFalse(prefs.reduceHints)
+    XCTAssertTrue(prefs.pagePreviews, "page previews are on by default")
     XCTAssertFalse(prefs.orderedLockedTabList)
     XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
     XCTAssertTrue(prefs.enableAutomaticPageSuspension)
@@ -50,6 +51,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableWorkspaceRow: K.enableWorkspaceRow,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
+      .pagePreviews: K.pagePreviews,
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,

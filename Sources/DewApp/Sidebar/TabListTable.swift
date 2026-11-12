@@ -432,6 +432,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     self.palette = palette
     super.init()
     pointer.onEvent = { [weak self] moved in self?.reconcileHover(pointerMoved: moved) }
+    // The pointer went onto or off a row's button, which the list's own samples don't see.
+    app.sidebar.onPageButtonHoverChange = { [weak self] in self?.scheduleHoverReconcile() }
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
     }
@@ -482,6 +484,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   func stop() {
+    hoverCard.tearDown()
     generation += 1
     workspace = nil
     base = nil
@@ -1216,12 +1219,30 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let target = window.flatMap { hoverTarget(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reused) }
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
+    hoverCard.hoverChanged(target.map { ($0.tab, $0.pill) }, in: window, sidebar: sidebarColumnInWindow)
     let folderItem = target == nil ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0) } : nil
     if app.sidebar.hoveredFolderItemID != folderItem {
       app.sidebar.hoveredFolderItemID = folderItem
       FolderPeek.hoverChanged(app)
     }
   }
+
+  /// The sidebar's column in window coordinates, out to the sidebar's own edge: where the page starts beside a docked
+  /// sidebar, the panel's edge for a floating one (`ShellGeometry`), not the rows' (the list less the room it leaves on
+  /// its sides for their shadows).
+  private var sidebarColumnInWindow: CGRect? {
+    guard let container, container.window != nil else { return nil }
+    let rows = container.convert(container.bounds, to: nil).insetBy(dx: TabListContainerView.bleed, dy: 0)
+    let layout = app.layout
+    let width = app.sidebar.liveResizeWidth ?? layout.savedLeftPanelWidth
+    let edge = layout.leftPanelFloatingEnabled ? ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: width) : width
+    var column = rows
+    column.size.width = max(rows.width, edge - rows.minX)
+    return column
+  }
+
+  /// The card of the page whose row the pointer rests on (`PageHoverCardController`).
+  private(set) lazy var hoverCard = PageHoverCardController(app: app)
 
   /// The folder or divider whose row is under the pointer at `point` (window coordinates), in view and not covered.
   func folderItemHover(at point: NSPoint, in window: NSWindow) -> UUID? {
@@ -1246,7 +1267,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// The page row and zone the pointer at `point` (window coordinates) hovers (the perf harness samples it directly).
   /// `uncovered`: a page whose row is known to be uncovered (`isFrontmost` isn't asked again for it).
-  func hoverTarget(at point: NSPoint, in window: NSWindow, uncovered: BrowserTab? = nil) -> (tab: BrowserTab, zone: SidebarRowHover)? {
+  /// `pill`: the row's pill, in window coordinates.
+  func hoverTarget(at point: NSPoint, in window: NSWindow, uncovered: BrowserTab? = nil)
+    -> (tab: BrowserTab, zone: SidebarRowHover, pill: CGRect)? {
     guard !stopped, workspace != nil, !app.sidebar.isDragging, app.layout.sidebarVisible, window.isVisible,
           !window.isMiniaturized, window.occlusionState.contains(.visible) else { return nil }
     for table in tables where table.window === window && !table.isHiddenOrHasHiddenAncestor {
@@ -1263,7 +1286,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
                                            folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
                                            trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0)
       guard zone != .none, tab === uncovered || isFrontmost(table, at: point, in: window) else { return nil }
-      return (tab, zone)
+      let pill = SidebarHoverGeometry.pillRect(inRow: rowRect, isSubTab: tab.isSubTab,
+                                               folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
+                                               trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0)
+      return (tab, zone, table.convert(pill, to: nil))
     }
     return nil
   }
@@ -1304,10 +1330,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
-  /// A drag starting or ending, the sidebar sliding in or out, a modal opening or closing.
+  /// A drag starting or ending, the sidebar sliding in or out, a modal opening or closing, page previews turned on or off.
   private func trackHoverInputs() {
     _ = withObservationTracking {
-      (app.sidebar.isDragging, app.layout.sidebarVisible, app.isAnyModalShowing)
+      (app.sidebar.isDragging, app.layout.sidebarVisible, app.isAnyModalShowing, app.preferences.pagePreviews)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {

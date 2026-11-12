@@ -1031,6 +1031,8 @@ final class UISuites: E2ESuiteProvider {
       addNowPlayingTests(s)
       // MARK: Tooltips draw their own bubble and tip (UIToolTipTests.swift)
       addToolTipTests(s)
+      // MARK: A page's preview card beside the sidebar (UIPageHoverCardTests.swift)
+      addPageHoverCardTests(s)
       // MARK: Applets (pinned pages above every shared-profile workspace's pages)
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
