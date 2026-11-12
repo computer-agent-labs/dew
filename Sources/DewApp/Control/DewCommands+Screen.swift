@@ -46,12 +46,15 @@ extension DewCommands {
 
   /// What of the person's reading a window shows that a screenshot through `dew mcp` mustn't carry, as `dew ui state`
   /// leaves it out: the command bar's rows of what Hindsight kept (History's "In page text", "From pages you read"),
-  /// History (⌘Y) itself, which `dew history` is kept from, and Settings › AI, where Hindsight lists the sites it skips.
-  /// nil: none.
+  /// History (⌘Y) itself, which `dew history` is kept from, Settings › AI, where Hindsight lists the sites it skips, and
+  /// a passage of a page the person read quoted open under a Dew Agent answer ("From what you read"). nil: none.
   static func personsReading(in state: AppState) -> String? {
     if let modals = state.commandSystem?.env.modals, case .accountPreferences(let category)? = modals.modal,
        (modals.shownPreferencesCategory ?? category) == .dewAgent {
       return "Settings › AI, with the sites Hindsight skips"
+    }
+    if AppExtras.commandLine?.quotesReading(in: state) == true {
+      return "the Dew Agent panel with a passage of a page the person read quoted open under an answer (From what you read)"
     }
     guard let model = state.commandSystem?.currentLazySearchModel else { return nil }
     if case .history = model.filter { return "History (⌘Y)" }

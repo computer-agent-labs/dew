@@ -102,6 +102,28 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(panel.width, 420, "reopens at the saved width")
   }
 
+  func testClosingNotesWhenItClosed() {
+    let panel = makePanel(windowWidth: 1440)
+    panel.width = 420
+    XCTAssertNil(panel.closedAt, "never closed")
+    panel.showing = false
+    let closed = try? XCTUnwrap(panel.closedAt)
+    XCTAssertLessThan(abs(closed?.timeIntervalSinceNow ?? 99), 1, "noted as it closes")
+    panel.showing = true
+    panel.showing = false
+    XCTAssertGreaterThanOrEqual(panel.closedAt ?? .distantPast, closed ?? .distantFuture, "an open called off counts as a close")
+  }
+
+  func testSwitchingNotesWhatItLeft() {
+    let panel = makePanel(windowWidth: 1440, sideViewType: .assistant)
+    XCTAssertNil(panel.leftSideView, "never switched")
+    panel.sideViewType = .assistant
+    XCTAssertNil(panel.leftSideView, "the same view isn't a switch")
+    panel.sideViewType = .downloadManager
+    XCTAssertEqual(panel.leftSideView?.type, .assistant)
+    XCTAssertLessThan(abs(panel.leftSideView?.at.timeIntervalSinceNow ?? 99), 1, "noted as it switches")
+  }
+
   func testReopenBeforeCloseAnimationCompletesKeepsContent() {
     let panel = makePanel(windowWidth: 1440)
     panel.width = 420
