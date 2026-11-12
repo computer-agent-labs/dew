@@ -264,7 +264,24 @@ enum TwinWhatsNew {
       @available(*, unavailable)
       required init?(coder: NSCoder) { fatalError() }
       override var isFlipped: Bool { true }
-      private var indent: CGFloat { (bullets.first?.intrinsicContentSize.width ?? 8) - 4 + 6 }
+      // The "•" at its text's width on the pixel grid, as SwiftUI lays it out (6.06 pt is 6.5 at 2×), then the 6 pt spacing;
+      // worked out once per scale (before the list is in a window: the main screen's).
+      private var measuredIndent: (scale: CGFloat, indent: CGFloat)?
+      private var indent: CGFloat {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        if let measuredIndent, measuredIndent.scale == scale { return measuredIndent.indent }
+        let font = bullets.first?.font ?? .systemFont(ofSize: 13)
+        let width = NSAttributedString(string: "•", attributes: [.font: font]).size().width
+        let indent = ceil(width * scale) / scale + 6
+        measuredIndent = (scale, indent)
+        return indent
+      }
+      // Another display's scale: the indent, and with it the notes' wrapping and height, again.
+      override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+        superview?.needsLayout = true
+      }
       private func fill() {
         for (label, note) in zip(notes, raw) where label.attributedStringValue.length == 0 {
           label.attributedStringValue = TwinWhatsNew.rendered(note, font: .systemFont(ofSize: 13), appearance: effectiveAppearance)
