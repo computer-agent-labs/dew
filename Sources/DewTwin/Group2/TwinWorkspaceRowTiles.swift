@@ -516,9 +516,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     let aspect = image.size.width / max(1, image.size.height)
     let size = CGSize(width: pointSize * aspect, height: pointSize)
     let drawn = TwinRaster.draw(size: size, scale: scale, appearance: appearance) {
-      image.draw(in: NSRect(origin: .zero, size: size))
-      ink.set()
-      NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+      TwinTint.draw(image, in: NSRect(origin: .zero, size: size), color: ink)
     }
     return drawn.map { ($0, size) }
   }
