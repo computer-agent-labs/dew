@@ -703,7 +703,8 @@ final class TwinThemePickerView: NSView {
       disc.masksToBounds = true
       disc.cornerCurve = .circular
       for l in [disc, edge, ring] as [CALayer] {
-        l.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "colors": NSNull(), "strokeColor": NSNull()]
+        l.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "colors": NSNull(), "strokeColor": NSNull(),
+                     "cornerRadius": NSNull()]
         layer?.addSublayer(l)
       }
       edge.fillColor = nil
@@ -784,7 +785,7 @@ final class TwinThemePickerView: NSView {
       wantsLayer = true
       for l in [track, line, lit, litMask, pill] {
         l.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
-                     "backgroundColor": NSNull()]
+                     "backgroundColor": NSNull(), "cornerRadius": NSNull()]
       }
       layer?.addSublayer(track)
       for shape in [line, lit] {
@@ -933,7 +934,7 @@ final class TwinThemePickerView: NSView {
       addSubview(face)
       for l in [faceFill, grain, innerShadow, edge, pointer, pointerEdge] as [CALayer] {
         l.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "transform": NSNull(),
-                     "path": NSNull(), "strokeColor": NSNull(), "contents": NSNull()]
+                     "path": NSNull(), "strokeColor": NSNull(), "contents": NSNull(), "cornerRadius": NSNull()]
       }
       face.layer?.addSublayer(faceFill)
       grain.contents = TwinThemeGrain.tile
@@ -1104,7 +1105,7 @@ final class TwinThemePickerView: NSView {
       wantsLayer = true
       chipLayer.cornerCurve = .continuous
       for l in [chipLayer, glyph] {
-        l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+        l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
         layer?.addSublayer(l)
       }
       setAccessibilityElement(true)

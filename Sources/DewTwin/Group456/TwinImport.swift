@@ -26,8 +26,8 @@ final class TwinSyncBrowserModalView: NSView {
   let importer: ImportSystem
   let flow: ImportFlow
   private var glass: TwinPanelGlass?
-  private let solid = CALayer()
-  private let outline = CAShapeLayer()
+  private let solid = TwinSetupLayers.quiet(CALayer())
+  private let outline = TwinSetupLayers.quiet(CAShapeLayer())
   private let content: TwinMigrateBrowserView
   private var closed = false
 
@@ -923,7 +923,7 @@ final class TwinImportOptionsButton: NSView {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -1838,8 +1838,8 @@ final class TwinImportFolderGuideView: NSView {
   private let label: NSTextField
   private let dots: TwinStepDots?
   private var arrow: TwinNudgingArrow?
-  private let fill = CAShapeLayer()
-  private let edge = CAShapeLayer()
+  private let fill = TwinSetupLayers.quiet(CAShapeLayer())
+  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
   var width: CGFloat? { didSet { if width != oldValue { needsLayout = true } } }
   var pointsDown = false { didSet { if pointsDown != oldValue || arrow == nil { makeArrow() } } }
 

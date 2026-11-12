@@ -1157,7 +1157,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     edge.lineWidth = 1
     edge.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    handle.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+    handle.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
     layer?.addSublayer(card)
     layer?.addSublayer(edge)
     layer?.addSublayer(icon)
