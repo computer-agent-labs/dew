@@ -2,6 +2,20 @@ import AppKit
 import DewCore
 import QuartzCore
 
+/// A symbol in a see-through colour (secondary, tertiary), as SwiftUI draws it: `TwinSymbols.image` lets AppKit apply a
+/// palette colour's alpha twice (secondary's 50 % comes out at 25 %, tertiary's 26 % at 7 %), so the symbol is drawn in
+/// the colour made opaque and the alpha goes on the layer.
+@MainActor
+fileprivate func twinGuideSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, appearance: NSAppearance,
+                                 scale: CGFloat) -> (TwinSymbols.Rendered, Float)? {
+  let resolved = color.cgColor(in: appearance)
+  let opaque = resolved.copy(alpha: 1).flatMap { NSColor(cgColor: $0) } ?? color
+  guard let image = TwinSymbols.image(name, pointSize: pointSize, weight: weight, color: opaque, appearance: appearance, scale: scale) else {
+    return nil
+  }
+  return (image, Float(resolved.alpha))
+}
+
 /// The guide's panel content (Permissions/PermissionGuide+SwiftUI.swift's `content(of:)`, in AppKit): the strip, put in
 /// the panel the first time it shows (so its dock spring plays then, not while it waits hidden for System Settings to
 /// come up), and the same view after. The guide sizes and places the panel from the strip's own size (`fittingSize`,
@@ -786,7 +800,7 @@ final class TwinGuideBackButton: NSView {
     super.init(frame: frame)
     wantsLayer = true
     circle.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(circle)
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
@@ -804,9 +818,11 @@ final class TwinGuideBackButton: NSView {
     circle.frame = bounds
     circle.path = CGPath(ellipseIn: bounds, transform: nil)
     circle.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-    if let image = TwinSymbols.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
-                                     scale: window?.backingScaleFactor ?? 2) {
+    if let symbol = twinGuideSymbol("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
+                                    appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+      let image = symbol.0
       glyph.contents = image.image
+      glyph.opacity = symbol.1
       glyph.contentsScale = image.scale
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
@@ -1131,7 +1147,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     edge.lineWidth = 1
     edge.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    handle.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    handle.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(card)
     layer?.addSublayer(edge)
     layer?.addSublayer(icon)
@@ -1238,9 +1254,11 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     icon.frame = iconFrame
     badge?.frame = CGRect(x: iconFrame.maxX - 14 + 4, y: iconFrame.maxY - 14 + 4, width: 14, height: 14)
     var right = bounds.width - 12
-    if state == .draggable, let g = TwinSymbols.image("line.3.horizontal", pointSize: 12, weight: .semibold, color: .tertiaryLabelColor,
-                                                       appearance: appearance, scale: scale) {
+    if state == .draggable, let symbol = twinGuideSymbol("line.3.horizontal", pointSize: 12, weight: .semibold,
+                                                          color: .tertiaryLabelColor, appearance: appearance, scale: scale) {
+      let g = symbol.0
       handle.contents = g.image
+      handle.opacity = symbol.1
       handle.contentsScale = g.scale
       handle.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       right -= g.size.width + 10
