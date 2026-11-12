@@ -304,6 +304,67 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(context.currentWorkspaceID, current, "not gone to the page (goToTab switches workspace)")
   }
 
+  // MARK: Answers on the Mac
+
+  func testASumIsAnsweredFirstAndCopied() {
+    let model = makeModel()
+    model.searchText = "15% of 240"
+    XCTAssertEqual(titles(model).first, "Answer")
+    let row = rows(model, "Answer").first
+    XCTAssertEqual(row?.title, "36")
+    XCTAssertEqual(row?.subtitle, "– 15% of 240")
+    XCTAssertEqual(model.verb(for: model.selectedOption), "Copy")
+    model.choose(at: 0)
+    XCTAssertTrue(context.log.contains("toast:Copied 36"))
+    XCTAssertNil(env.modals.modal, "the bar closes")
+  }
+
+  func testAWordedSumIsAnsweredFirst() {
+    let model = makeModel()
+    model.searchText = "what is 18 times 23"
+    XCTAssertEqual(rows(model, "Answer").first?.title, "414")
+    XCTAssertEqual(titles(model).first, "Answer")
+  }
+
+  func testAnAnswerStaysUnderAGoToRowAndAnOpenPage() throws {
+    // An open page whose title has the sum's words: Top Hits lists it, and the answer goes under it.
+    context.renameTab(context.tabs[0].id, title: "What is 18 times 23")
+    let model = makeModel()
+    model.searchText = "what is 18 times 23"
+    let names = titles(model)
+    let top = try XCTUnwrap(names.firstIndex(of: "Top Hits"), "the open page is found: \(names)")
+    XCTAssertTrue(rows(model, "Top Hits").contains { LazySearchOptionsBuilder.isOpenPage($0) })
+    let answer = try XCTUnwrap(names.firstIndex(of: "Answer"))
+    XCTAssertGreaterThan(answer, top, "under the open page")
+    // A Go-to row stays above it too; Top Hits without an open page doesn't.
+    func section(_ title: String, _ action: LazySearchAction) -> LazySearchSection {
+      LazySearchSection(title: title, options: [LazySearchOption(id: title, action: action, title: title, icon: .symbol("circle"))])
+    }
+    let goTo = section("Go to", .goTo("example.com"))
+    let search = section("Search", .search(query: "x"))
+    XCTAssertEqual(LazySearchOptionsBuilder.promotedIndex([goTo, search]), 1, "under Go to")
+    XCTAssertEqual(LazySearchOptionsBuilder.promotedIndex([search, goTo]), 2, "under Go to wherever it is")
+    let closedHit = section("Top Hits", .historyItem(url: URL(string: "https://example.com")!, openTabID: nil, pendingDeletion: false))
+    XCTAssertEqual(LazySearchOptionsBuilder.promotedIndex([closedHit, search]), 0, "a page that isn't open doesn't hold it down")
+  }
+
+  func testLocalAnswersShowInPrivateBrowsing() {
+    context.workspaces[0].isPrivate = true
+    defer { context.workspaces[0].isPrivate = false }
+    let model = makeModel()
+    model.searchText = "5 km in miles"
+    XCTAssertEqual(titles(model).first, "Answer", "nothing leaves the Mac")
+  }
+
+  func testNoAnswerForNamesAndUnderFilters() {
+    var model = makeModel()
+    model.searchText = "github"
+    XCTAssertNil(model.localAnswer)
+    model = makeModel(LazySearchRequest(filter: .history))
+    model.searchText = "2+2"
+    XCTAssertNil(model.localAnswer)
+  }
+
   func testCommandRowsDismissThenRun() {
     let model = makeModel()
     model.searchText = "mute all"

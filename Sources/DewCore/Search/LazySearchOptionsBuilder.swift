@@ -61,6 +61,14 @@ struct LazySearchOptionsBuilder {
       sections.append(section("", [showAllCommandsOption()]))
     }
 
+    // An answer worked out on the Mac is exact: first, but never above a Go-to row or a page that's open
+    // (`promotedIndex`).
+    if let answer = model.localAnswer {
+      sections.insert(section("Answer", [LazySearchOption(
+        id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: "– \(answer.question)",
+        icon: .symbol("equal"))]), at: Self.promotedIndex(sections))
+    }
+
     if lowercased.isEmpty, !walkthroughPages, let media = activeMediaSection() { sections.append(media) }
 
 
@@ -93,6 +101,27 @@ struct LazySearchOptionsBuilder {
       }
     }
     return sections
+  }
+
+  /// Where the answer goes: first, but after a Go-to row and after Top Hits
+  /// that list a page that's open. It never goes above the address typed or a page the person has open.
+  static func promotedIndex(_ sections: [LazySearchSection]) -> Int {
+    var index = 0
+    for (i, section) in sections.enumerated() {
+      if section.title == "Go to" || (section.title == "Top Hits" && section.options.contains(where: isOpenPage)) {
+        index = i + 1
+      }
+    }
+    return index
+  }
+
+  /// A row of a page that's open (not one pending deletion or recently closed).
+  static func isOpenPage(_ option: LazySearchOption) -> Bool {
+    switch option.action {
+    case .historyItem(_, let tabID, let pending): return tabID != nil && !pending
+    case .tab(_, let pending): return !pending
+    default: return false
+    }
   }
 
   private func section(_ title: String, _ options: [LazySearchOption]) -> LazySearchSection {

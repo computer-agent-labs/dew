@@ -20,6 +20,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case omnibox(extensionID: String, name: String, text: String)
   /// History's row when a search finds nothing and Hindsight is off: Settings, where it's turned on.
   case setUpHindsight
+  /// An answer worked out on the Mac (`LazySearchLocalAnswer`): Copy puts it on the clipboard.
+  case copyAnswer(String)
 
   /// Action text on the highlighted row.
   public var verb: String {
@@ -37,6 +39,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .optionFilter: return "Filter"
     case .omnibox(_, let name, _): return name
     case .setUpHindsight: return "Set up"
+    case .copyAnswer: return "Copy"
     }
   }
 
@@ -56,6 +59,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .reword: return "command"
     case .omnibox: return "omnibox"
     case .setUpHindsight: return "setUpHindsight"
+    case .copyAnswer: return "copyAnswer"
     }
   }
 }
@@ -118,7 +122,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
-    case .workspace, .applet, .folder, .setUpHindsight: return []
+    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer: return []
     case .command, .reword: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }

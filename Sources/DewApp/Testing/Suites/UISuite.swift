@@ -969,6 +969,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: History (⌘Y): the clock, rows with the site, Remove with Undo, picks (UIHistoryTests.swift)
       addHistoryTests(s)
 
+      // MARK: Lazy Search's answers on the Mac: first, Return copies (UILazySearchAnswerTests.swift)
+      addLazySearchAnswerTests(s)
+
       // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
       addPermissionGuideTests(s)
 

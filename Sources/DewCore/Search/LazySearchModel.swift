@@ -348,6 +348,36 @@ public final class LazySearchModel {
     string.strip(prefix: "http://").strip(prefix: "https://").strip(prefix: "www.")
   }
 
+  // MARK: - Answers on the Mac
+
+  /// A sum, a percentage, a unit conversion, a city's time or days until a date, worked out on the Mac
+  /// (`LazySearchLocalAnswer`), in the default mode. Shown in
+  /// private browsing too: nothing leaves the Mac. Computed once per text and minute; a city's time is redrawn as the
+  /// minute turns while the bar stays open.
+  public var localAnswer: LazySearchLocalAnswer? {
+    let text = self.text
+    let now = env.now()
+    let minute = Int(now.timeIntervalSince1970 / 60)
+    if let cached = localAnswerCache, cached.text == text, cached.minute == minute { return cached.value }
+    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now) : nil
+    localAnswerCache = (text, minute, value)
+    if value?.kind == .time { scheduleAnswerRefresh(after: 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)) }
+    return value
+  }
+  @ObservationIgnored private var localAnswerCache: (text: String, minute: Int, value: LazySearchLocalAnswer?)?
+  @ObservationIgnored private var answerRefresh: Task<Void, Never>?
+
+  /// Rebuilds the rows when the minute turns, for a city's time (once; the next build schedules the next).
+  private func scheduleAnswerRefresh(after seconds: TimeInterval) {
+    answerRefresh?.cancel()
+    answerRefresh = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64((seconds + 0.05) * 1_000_000_000))
+      // The build asks for the answer again (a new minute), and schedules the next turn while it's still a time.
+      guard !Task.isCancelled, let self, !self.disabled else { return }
+      self.recompute()
+    }
+  }
+
   // MARK: - Execution
 
   /// ⏎ / click: re-runs the builder for the current text, then performs the row at `min(index, count − 1)`.
@@ -373,6 +403,11 @@ public final class LazySearchModel {
     }
 
     switch option.action {
+    case .copyAnswer(let text):
+      finish()
+      ctx.copyToPasteboard(text)
+      ctx.showToast(ToastRequest(title: "Copied \(text)", icon: "doc.on.doc", decaying: true))
+
     case .setUpHindsight:
       finish()
       env.modals.present(.accountPreferences(.hindsightHost))
