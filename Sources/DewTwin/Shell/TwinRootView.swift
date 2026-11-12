@@ -346,7 +346,7 @@ final class TwinRootView: NSView {
     for view in subviews where view !== signInCard && view !== toasts && view !== keyDim && view !== standInDesktop {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
-        || view === splitHandle { view.isHidden = false }
+        || view === splitHandle || view === agentGlows { view.isHidden = false }
     }
   }
 
