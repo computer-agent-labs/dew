@@ -70,36 +70,74 @@ public struct KeycapView: View {
     return .symbol
   }
 
-  /// One key of a line of `.text` keys: its letter or word, or an SF Symbol.
+  /// One key of a line of `.text` keys: a character or word, or an SF Symbol for a key with no character (a click).
   public enum TextGlyph: Equatable, Sendable { case text(String), symbol(String) }
 
-  /// A shortcut's keys as one line of `.text` keys reads them, set like a macOS menu's "⇧⌘K": the modifiers in macOS's
-  /// order (`ShortcutModifiers.menuOrdered`), modifiers and arrows as symbols (⇧ for shift too), the key as its upper-case
-  /// letter, a few named keys as words ("esc", "space", "tab") with a thin space before them.
+  /// The character a macOS menu writes for a key whose cap draws an SF Symbol.
+  static let menuCharacters: [String: String] = [
+    "command": "⌘", "option": "⌥", "control": "⌃", "globe": "fn",
+    "arrow.left": "←", "arrow.right": "→", "arrow.up": "↑", "arrow.down": "↓", "delete.left": "⌫", "return": "↩",
+    "plus": "+", "minus": "-", "questionmark": "?", "exclamationmark": "!", "dollarsign": "$", "at": "@",
+    "chevron.right": ">", "chevron.left": "<",
+  ]
+
+  /// Keys written as a word, set off from their neighbours by a thin space.
+  static let menuWords: [String: String] = ["space": "space", "tab": "tab", "esc": "esc", "escape": "esc", "shift": "shift"]
+
+  /// What VoiceOver says for a key ("option E", not "⌥ E").
+  static let spokenNames: [String: String] = [
+    "command": "command", "option": "option", "control": "control", "shift": "shift", "globe": "function",
+    "arrow.left": "left arrow", "arrow.right": "right arrow", "arrow.up": "up arrow", "arrow.down": "down arrow",
+    "delete.left": "delete", "return": "return", "esc": "escape", "escape": "escape", "space": "space", "tab": "tab",
+    "cursorarrow.rays": "click",
+  ]
+
+  /// A shortcut's keys as one line of `.text` keys reads them, set as a macOS menu sets "⌥⌘N": the modifiers in macOS's
+  /// order (`ShortcutModifiers.menuOrdered`), modifiers and arrows as their characters in the letter's own font (an
+  /// SF Symbol image kept its own width and baseline: "⌥E" too tight, "⇧→" off), the key as its upper-case letter, a
+  /// few named keys as words ("esc", "space", "tab") with a thin space between them and the other keys.
   public static func textGlyphs(_ tokens: [String]) -> [TextGlyph] {
-    ShortcutModifiers.menuOrdered(tokens).enumerated().map { index, token in
-      let symbol = Self.symbol(for: token)
-      switch symbol == "shift" ? Kind.symbol : Self.kind(of: symbol) {
-      case .singleCharacter: return .text(symbol.uppercased())
+    let symbols = ShortcutModifiers.menuOrdered(tokens).map(Self.symbol(for:))
+    return symbols.enumerated().map { index, symbol in
+      if let word = menuWords[symbol] {
+        // One thin space between a word and its neighbour: after the word when a key follows, before it otherwise.
+        let next = symbols.indices.contains(index + 1) ? symbols[index + 1] : nil
+        if let next, menuWords[next] == nil { return .text(word + "\u{2009}") }
+        return .text((index == 0 ? "" : "\u{2009}") + word)
+      }
+      if let character = menuCharacters[symbol] { return .text(character) }
+      switch Self.kind(of: symbol) {
+      case .singleCharacter, .special: return .text(symbol.uppercased())
       case .slash: return .text("/")
       case .symbol: return .symbol(symbol)
-      case .special: return .text((index == 0 || symbol.count == 1 ? "" : "\u{2009}") + symbol)
       }
     }
   }
 
-  /// `textGlyphs` as one run of text, a point between keys as a menu's "⌘Z" has (run together, ⌥ and ← touched). Each
-  /// key in its own square cap left a cap's width of air between ⌘ and Z.
+  /// `textGlyphs` as one run of text in one font, no kerning added: the spacing a menu's "⌘Z" has. Each key in its own
+  /// square cap left a cap's width of air between ⌘ and Z.
   public static func textKeys(_ tokens: [String], size: CGFloat) -> Text {
-    let glyphs = textGlyphs(tokens)
-    return glyphs.enumerated().reduce(Text(verbatim: "")) { line, item in
-      let key: Text
-      switch item.element {
-      case .text(let text): key = Text(verbatim: text).font(.system(size: size * 0.72, weight: .semibold, design: .rounded))
-      case .symbol(let name): key = Text(Image(systemName: name)).font(.system(size: size * 0.66, weight: .semibold, design: .rounded))
+    var line = Text(verbatim: "")
+    var run = ""
+    for glyph in textGlyphs(tokens) {
+      switch glyph {
+      case .text(let text): run += text
+      case .symbol(let name):
+        line = line + Text(verbatim: run) + Text(Image(systemName: name))
+        run = ""
       }
-      return line + (item.offset == glyphs.count - 1 ? key : key.kerning(1))
     }
+    return (line + Text(verbatim: run)).font(.system(size: size * 0.72, weight: .semibold, design: .rounded))
+  }
+
+  /// The keys as VoiceOver says them, in the order they're drawn: "option E", "option command left arrow".
+  public static func spokenKeys(_ tokens: [String]) -> String {
+    ShortcutModifiers.menuOrdered(tokens).map { token in
+      let symbol = Self.symbol(for: token)
+      if let name = spokenNames[symbol] { return name }
+      if let character = menuCharacters[symbol] { return character }
+      return token.count == 1 ? token.uppercased() : token
+    }.joined(separator: " ")
   }
 
   private var isActionButton: Bool { if case .actionButton = style { return true }; return false }
@@ -222,6 +260,7 @@ public struct KeycapText: View {
       .foregroundStyle(highlighted ? Color.primary : Color.secondary)
       .lineLimit(1)
       .fixedSize()
+      .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(tokens)))
   }
 }
 

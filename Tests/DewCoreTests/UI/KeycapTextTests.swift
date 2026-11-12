@@ -8,16 +8,35 @@ final class KeycapTextTests: XCTestCase {
     XCTAssertEqual(KeycapView.textGlyphs(["z"]), [.text("Z")])
   }
 
-  func testShiftIsASymbolAndNamedKeysAWordAfterAThinSpace() {
-    XCTAssertEqual(KeycapView.textGlyphs(["shift", "space"]), [.symbol("shift"), .text("\u{2009}space")])
-    XCTAssertEqual(KeycapView.textGlyphs(["space"]), [.text("space")], "first key: no space before it")
-    XCTAssertEqual(KeycapView.textGlyphs(["command", "["]), [.symbol("command"), .text("[")])
+  func testModifiersAndArrowsAreCharactersInTheLettersFont() {
+    XCTAssertEqual(KeycapView.textGlyphs(["option", "e"]), [.text("⌥"), .text("E")])
+    XCTAssertEqual(KeycapView.textGlyphs(["command", "["]), [.text("⌘"), .text("[")])
+    XCTAssertEqual(KeycapView.textGlyphs(["control", "function", "x"]), [.text("fn"), .text("⌃"), .text("X")])
+    XCTAssertEqual(KeycapView.textGlyphs(["command", "click"]), [.text("⌘"), .symbol("cursorarrow.rays")], "no character for a click")
+  }
+
+  func testNamedKeysAreWordsSetOffByThinSpaces() {
+    XCTAssertEqual(KeycapView.textGlyphs(["option", "space"]), [.text("⌥"), .text("\u{2009}space")])
+    XCTAssertEqual(KeycapView.textGlyphs(["space"]), [.text("space")], "alone: no space around it")
+    XCTAssertEqual(KeycapView.textGlyphs(["esc"]), [.text("esc")])
+    XCTAssertEqual(KeycapView.textGlyphs(["escape"]), [.text("esc")])
+    XCTAssertEqual(KeycapView.textGlyphs(["tab", "k"]), [.text("tab\u{2009}"), .text("K")])
+  }
+
+  func testShiftIsAWord() {
+    XCTAssertEqual(KeycapView.textGlyphs(["shift", "space"]), [.text("shift"), .text("\u{2009}space")], "one thin space between two words")
+    XCTAssertEqual(KeycapView.textGlyphs(["shift", "arrow.right"]), [.text("shift\u{2009}"), .text("→")])
   }
 
   func testModifiersInMenuOrderKeyLast() {
-    XCTAssertEqual(KeycapView.textGlyphs(["command", "option", "arrow.left"]),
-                   [.symbol("option"), .symbol("command"), .symbol("arrow.left")])
-    XCTAssertEqual(KeycapView.textGlyphs(["shift", "command", "k"]), [.symbol("shift"), .symbol("command"), .text("K")])
-    XCTAssertEqual(KeycapView.textGlyphs(["command", "/"]), [.symbol("command"), .text("/")])
+    XCTAssertEqual(KeycapView.textGlyphs(["command", "option", "arrow.left"]), [.text("⌥"), .text("⌘"), .text("←")])
+    XCTAssertEqual(KeycapView.textGlyphs(["command", "/"]), [.text("⌘"), .text("/")])
+  }
+
+  func testVoiceOverSaysTheKeysNames() {
+    XCTAssertEqual(KeycapView.spokenKeys(["option", "e"]), "option E")
+    XCTAssertEqual(KeycapView.spokenKeys(["command", "option", "arrow.left"]), "option command left arrow")
+    XCTAssertEqual(KeycapView.spokenKeys(["shift", "space"]), "shift space")
+    XCTAssertEqual(KeycapView.spokenKeys(["command", "+"]), "command +")
   }
 }
