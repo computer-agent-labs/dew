@@ -201,7 +201,9 @@ private final class TwinSetupThumbWindow: TwinSetupDecor {
 /// dark: a deep violet base, the coral drawn additively so it glows amber instead of going brown), a thin veil of paper
 /// (12 %) or ink (8 %) in the glass, a rim catching the light (white, top left to bottom right) and a black 10 % hairline
 /// just outside; a soft shadow in the card's grape (30 % / 45 %, r34, 22 down) and a tight dark one (12 % / 35 %, r6,
-/// 4 down). Inside, 28 pt in: the small logo, then at the bottom the name (the brand font 42 bold, down to 60 %), and "Member
+/// 4 down). SwiftUI draws the second `.shadow` under the first, and gives the card's glows and its glass each their own
+/// grape shadow (a `.shadow` on a ZStack shadows its children one by one): the glow around the card is two of them
+/// stacked (measured on today's dark welcome: 1.85 × one shadow's strength under the card, two give 1.8 ×). Inside, 28 pt in: the small logo, then at the bottom the name (the brand font 42 bold, down to 60 %), and "Member
 /// since" (when the account has a first sign-in date) and the number (when it has one). Glass needs macOS 26; before,
 /// the veil alone.
 @MainActor
@@ -213,6 +215,8 @@ final class TwinSetupMemberCard: TwinSetupDecor {
   private(set) var memberSince: Date?
   private(set) var number: String?
   private let shadowGrape = TwinSetupLayers.quiet(CALayer())
+  /// The glass's grape shadow, over the glows' one.
+  private let shadowGrapeGlass = TwinSetupLayers.quiet(CALayer())
   private let shadowDark = TwinSetupLayers.quiet(CALayer())
   private let glows = TwinSetupDecor()
   private let glowBase = TwinSetupLayers.quiet(CALayer())
@@ -246,9 +250,11 @@ final class TwinSetupMemberCard: TwinSetupDecor {
       glass = NSView()
     }
     super.init(frame: .zero)
-    layer?.addSublayer(shadowGrape)
+    // Bottom up: the dark one (the outer `.shadow`, drawn first), then the grape ones.
     layer?.addSublayer(shadowDark)
-    for l in [shadowGrape, shadowDark] { l.shadowOpacity = 1 }
+    layer?.addSublayer(shadowGrape)
+    layer?.addSublayer(shadowGrapeGlass)
+    for l in [shadowGrape, shadowGrapeGlass, shadowDark] { l.shadowOpacity = 1 }
     glows.layerUsesCoreImageFilters = true
     glows.layer?.masksToBounds = true
     glows.layer?.cornerCurve = .continuous
@@ -327,11 +333,13 @@ final class TwinSetupMemberCard: TwinSetupDecor {
                       height: Self.size.height)
     let shape = TwinShapes.continuous(card, radius: 22)
     // The shadows: one tinted by the card's own colours, then a tight dark one to seat it.
-    shadowGrape.frame = bounds
-    shadowGrape.shadowPath = shape
-    shadowGrape.shadowColor = TwinSetupColors.grape.withAlphaComponent(dark ? 0.45 : 0.3).cgColor
-    shadowGrape.shadowRadius = 34
-    shadowGrape.shadowOffset = CGSize(width: 0, height: 22)
+    for grape in [shadowGrape, shadowGrapeGlass] {
+      grape.frame = bounds
+      grape.shadowPath = shape
+      grape.shadowColor = TwinSetupColors.grape.withAlphaComponent(dark ? 0.45 : 0.3).cgColor
+      grape.shadowRadius = 34
+      grape.shadowOffset = CGSize(width: 0, height: 22)
+    }
     shadowDark.frame = bounds
     shadowDark.shadowPath = shape
     shadowDark.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.35 : 0.12).cgColor

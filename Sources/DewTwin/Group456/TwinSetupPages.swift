@@ -1683,7 +1683,7 @@ private final class TwinSetupDefaultBrowserContent: TwinSetupBox, TwinSetupFlexi
 // MARK: - Welcome
 
 /// The finale (SetupPages.swift's `WelcomeColumn`), bookending the sign-in: its logo where the steps were (37 pt down),
-/// then between two equal spaces "you’re in, <first name>" (the brand font 50 bold, lines 18 % of the size closer, down to 60 %,
+/// then between two equal spaces "you’re in, <first name>" (the brand font 50 bold at its own line height, down to 60 %,
 /// the sign-in's three strokes after it) 40 pt down and "Welcome home. Here’s your member card." 14 pt under it; then,
 /// unless Dew is in the Dock already, "Keep Dew in the Dock" (an 18 pt tick, 13 pt) 20 pt above Let's go.
 @MainActor
@@ -1810,14 +1810,14 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
 
   private var lines: [String] { ["you’re in,", firstName] }
 
-  /// The text set at the size that fits `width` (`minimumScaleFactor(0.6)`), lines 18 % of 50 pt closer.
+  /// The text set at the size that fits `width` (`minimumScaleFactor(0.6)`), at the font's own line height. Today's
+  /// `.lineSpacing(-50 × 0.18)` changes nothing: SwiftUI doesn't take a negative line spacing (measured on macOS 27: the
+  /// lines 57 pt apart, the brand font 50's natural 56.65), so the two lines aren't drawn closer here either.
   private func apply(width: CGFloat) {
     guard width != fittedWidth else { return }
     fittedWidth = width
     let font = TwinSetupText.fitting(lines, font: TwinSignInFonts.display(size, bold: true), width: width, minimumScale: 0.6)
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = -size * 0.18
-    paragraph.maximumLineHeight = font.ascender - font.descender - size * 0.18
     paragraph.lineBreakMode = .byTruncatingTail
     label.attributedStringValue = NSAttributedString(string: lines.joined(separator: "\n"),
                                                      attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor])
