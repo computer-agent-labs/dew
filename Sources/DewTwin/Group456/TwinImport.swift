@@ -244,8 +244,8 @@ class TwinImportStage: NSView, TwinListRow {
 
 // MARK: - The browser grid
 
-/// "Choose a browser to import from:" (16 pt medium, secondary, centred; "Maybe later" at the right in the setup), 20
-/// pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
+/// "Choose a browser to import from:" (16 pt medium, secondary, centred in a 35 pt row; "Maybe later" at the right in the
+/// setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
 /// browser found on this Mac (else every one) and SigmaOS's data when there is some.
 @MainActor
 final class TwinImportChooser: TwinImportStage {
@@ -309,9 +309,9 @@ final class TwinImportChooser: TwinImportStage {
     needsLayout = true
   }
 
-  private var headerHeight: CGFloat {
-    min(35, max(ceil(header.intrinsicContentSize.height), skip?.naturalSize.height ?? 0))
-  }
+  /// `.frame(maxHeight: 35)` on an HStack that starts with a `Color.clear` (which takes any height offered): the row is
+  /// always 35 pt, the title and "Maybe later" centred in it.
+  private var headerHeight: CGFloat { 35 }
 
   private func columnWidth(_ width: CGFloat) -> CGFloat { max(150, (width - 2 - 16) / 3) }
 
