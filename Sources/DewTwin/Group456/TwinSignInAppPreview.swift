@@ -1363,12 +1363,15 @@ enum TwinPreviewInk {
     return Drawn(image: rendered.image, size: rendered.size, scale: rendered.scale)
   }
 
-  /// A picture for `points` at `scale`, as `appearance` draws it (an asset's dark variant in dark).
+  /// A picture for `points` at `scale`, as `appearance` draws it (an asset's dark variant in dark): drawn at that many
+  /// pixels with high-quality interpolation, as `Image(...).resizable().interpolation(.high)` draws it, so a small icon
+  /// keeps its marks. (The image's own bitmap shrunk by the layer's trilinear filter averaged thin marks away in the look
+  /// thumbnails, about 10 px: Spotify's bars, ChatGPT's knot came out as plain dots.)
   static func picture(_ image: NSImage, points: CGSize, appearance: NSAppearance, scale: CGFloat) -> CGImage? {
-    var rect = CGRect(x: 0, y: 0, width: points.width * scale, height: points.height * scale)
-    var cg: CGImage?
-    appearance.performAsCurrentDrawingAppearance { cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) }
-    return cg
+    TwinRaster.draw(size: points, scale: scale, appearance: appearance) {
+      NSGraphicsContext.current?.imageInterpolation = .high
+      image.draw(in: CGRect(origin: .zero, size: points), from: .zero, operation: .sourceOver, fraction: 1)
+    }
   }
 
   /// The bundled picture `name` (cached by size, scale and appearance).
