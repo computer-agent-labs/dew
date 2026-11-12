@@ -79,6 +79,8 @@ final class TwinPromptCard: NSView {
     glass.rimInset = 1
     addSubview(glass)
     layer?.addSublayer(self.icon)
+    // Over the glass subview's layer (a sublayer of the card's own layer is drawn under its subviews').
+    self.icon.zPosition = 10
     self.title.stringValue = title ?? ""
     self.title.font = .boldSystemFont(ofSize: 22)
     self.title.alignment = .center
@@ -170,7 +172,9 @@ final class TwinPromptCard: NSView {
     var h: CGFloat = 20
     h += (m.iconSize != nil ? 10 + 30 : 0) + 12
     h += m.title
-    if !titleKeys.isEmpty { h += (m.title > 0 ? 8 : 0) + keysHeight }
+    // `VStack(spacing: 8) { title; ContentKeyCapRow }`: the row is there, empty, without keys, so 8 pt follow a title.
+    if m.title > 0 { h += 8 }
+    if !titleKeys.isEmpty { h += keysHeight }
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
     if m.buttons > 0 { h += 20 + m.buttons }
@@ -210,18 +214,18 @@ final class TwinPromptCard: NSView {
     let textX = (bounds.width - 220) / 2 - 2
     if !title.isHidden {
       title.frame = CGRect(x: textX, y: y, width: 224, height: m.title)
-      y += m.title
+      y += m.title + 8
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
     titleCaps = []
     if !titleKeys.isEmpty, let host = layer {
-      if !title.isHidden { y += 8 }
       // `KeycapView`'s look: plain for ⌘;, secondary with ⇧ or →, else primary.
       let style: TwinKeycap.Style = titleKeys == ["command", ";"] ? .plain
         : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
       let drawn = titleKeys.compactMap { TwinKeycap.image($0, style: style, palette: app.palette, appearance: appearance, scale: scale) }
       let w = drawn.reduce(0) { $0 + $1.layout.width }
       _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
+      for cap in titleCaps { cap.zPosition = 10 }
       y += keysHeight
     }
     if !text.isHidden {
