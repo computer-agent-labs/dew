@@ -308,7 +308,8 @@ final class DewToolTipSourceTests: XCTestCase {
       .filter { $0.pathExtension == "swift" }
     XCTAssertGreaterThan(files.count, 100, "the sources at \(root.path)")
     var found: [String] = []
-    for file in files where file.lastPathComponent != "AgentStatusItem.swift" {
+    // The AppKit twin's menu bar item (TwinAgentStatusItem.swift) is the same item.
+    for file in files where !["AgentStatusItem.swift", "TwinAgentStatusItem.swift"].contains(file.lastPathComponent) {
       let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
       for (index, line) in lines.enumerated() {
         let code = line.trimmingCharacters(in: .whitespaces)
