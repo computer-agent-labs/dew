@@ -324,8 +324,7 @@ struct SignInModalView: View {
     let working = account.signInStep == .working || providers.isWorking
     return VStack(spacing: 16) {
       VStack(spacing: 10) {
-        Image(decorative: "dew_mark", bundle: Bundle(for: Palette.self)).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit)
-          .frame(width: 44, height: 44)
+        DewMarkImage(size: 44)
         Text("Sign in to Dew").font(.title2).fontWeight(.semibold)
         Text("Sync your workspaces and pages across your Macs, and use Dew Agent.")
           .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center)
@@ -694,72 +693,5 @@ struct SignInModalView: View {
   private func openMail() {
     guard let mailApp = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:")!) else { return }
     NSWorkspace.shared.openApplication(at: mailApp, configuration: NSWorkspace.OpenConfiguration())
-  }
-}
-
-/// Keeps the Apple window / Google session alive while the modal shows.
-@MainActor
-@Observable
-final class SignInProviders {
-  private(set) var isWorking = false
-  private(set) var appleWebView: WKWebView?
-  private(set) var isWaitingForSafari = false
-  private var appleWindow: AppleSignInWindow?
-  private var appleInSafari: AppleBrowserSignIn?
-  private var googleSession: GoogleSignInSession?
-
-  func apple(config: DewBackendConfig, over window: NSWindow?, embedded: Bool = false,
-             completion: @escaping @MainActor (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
-    guard !isWorking else { return }
-    isWorking = true
-    if config.appleBrowserReturnURL != nil { return appleThroughSafari(config: config, completion: completion) }
-    let flow = AppleSignInWindow(config: config)
-    appleWindow = flow
-    flow.start(over: window, embedded: embedded) { [weak self] result in
-      self?.appleWindow = nil
-      self?.appleWebView = nil
-      self?.isWorking = false
-      completion(result)
-    }
-    if embedded { appleWebView = flow.embeddedWebView }
-  }
-
-  /// Safari by name, not the default browser: Dew is often the default, and Safari is where Apple offers Touch ID.
-  private func appleThroughSafari(config: DewBackendConfig, completion: @escaping @MainActor (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
-    let flow = AppleBrowserSignIn(config: config)
-    appleInSafari = flow
-    isWaitingForSafari = true
-    flow.start(open: { url in
-      guard let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else {
-        return flow.fail("Couldn't open Safari. Continue with email instead.")
-      }
-      NSWorkspace.shared.open([url], withApplicationAt: safari, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-        guard error != nil else { return }
-        Task { @MainActor in flow.fail("Couldn't open Safari. Continue with email instead.") }
-      }
-    }, returned: {
-      // Safari is in front and the rest happens here. `NSApp.activate()` is refused from behind (`requestActivation`).
-      AppActivation.activate(ignoringOtherApps: true)
-    }, completion: { [weak self] result in
-      self?.appleInSafari = nil
-      self?.isWaitingForSafari = false
-      self?.isWorking = false
-      completion(result)
-    })
-  }
-
-  func google(config: DewBackendConfig, over window: NSWindow?) async throws -> (idToken: String, nonce: String) {
-    guard !isWorking else { throw DewAPIError.invalidInput("A sign-in is already in progress.") }
-    isWorking = true
-    let session = GoogleSignInSession(config: config)
-    googleSession = session
-    defer { googleSession = nil; isWorking = false }
-    return try await session.start(over: window)
-  }
-
-  func cancel() {
-    appleWindow?.cancel()
-    appleInSafari?.cancel()
-    googleSession?.cancel()
   }
 }

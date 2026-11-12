@@ -1,0 +1,994 @@
+import AppKit
+import DewCore
+
+/// The signed-out window (Account/SignInModalView.swift's `SignInModalView(welcomeWindow: true)` in `SignInCard`, in
+/// AppKit): the window is the card, 940 × 560 of glass. The left column (310 pt, 34 pt in, 30 above and below): the logo
+/// 37 pt down, the ways to sign in (or the email's step) in the middle, the footer at the bottom; the app on the right,
+/// 20 pt in. A dropped sign-in link signs in.
+///
+/// Not built yet: the first-launch intro (it never plays in a dev copy), the app picture on the right (its glass
+/// stands in), Apple's page on the card (Apple opens in its own window) (`TwinStub`).
+@MainActor
+final class TwinSignInCard: NSView, NSTextFieldDelegate {
+  static let columnWidth: CGFloat = 310
+  /// The arrow's and the main actions' fill: the design system's mandarin; what sits on it, the static background.
+  static var accent: NSColor { BrandColor.mandarin.nsColor }
+  static var onAccent: NSColor { .staticBackground }
+
+  private let app: AppState
+  private let glass: TwinPanelGlass
+  private let preview: TwinPanelGlass
+  private let logo = TwinSignInLogo()
+  private let footer = TwinSignInFooter()
+  private var column: NSView?
+  private var columnKey = ""
+  private let providers = SignInProviders()
+  private var observation: TwinObservation?
+  // The fields keep what's typed across the steps.
+  private let email = TwinSignInField(placeholder: "Email")
+  private let code = TwinSignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
+  private let name = TwinSignInField(placeholder: "Your name")
+  private var confirmEnabled = false
+
+  private var backend: DewBackend? { app.commandSystem?.env.backend }
+  private var account: DewAccount? { backend?.account }
+
+  init(app: AppState) {
+    self.app = app
+    glass = TwinPanelGlass(app: app)
+    preview = TwinPanelGlass(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    TwinStub.notBuilt("sign-in card's intro, its app picture and Apple's page on the card")
+    glass.fillColor = .staticBackground
+    addSubview(glass)
+    preview.fillColor = .staticBackground
+    preview.cornerRadius = 16
+    addSubview(preview)
+    addSubview(logo)
+    addSubview(footer)
+    E2EViewFramesTwin.tag(self, "signin.welcomeWindow")
+    for field in [email, code, name] { field.field.delegate = self }
+    email.field.setAccessibilityIdentifier("signin.email")
+    code.field.setAccessibilityIdentifier("signin.code")
+    name.field.setAccessibilityIdentifier("signin.name")
+    registerForDraggedTypes([.URL, .string])
+    if case .failed = account?.signInStep { account?.resetSignIn() }
+    observation = TwinObservation(read: { [weak self] in
+      guard let self, let account = self.account else { return }
+      _ = account.signInStep
+      _ = account.isSignedIn
+      _ = account.signedOutReason
+      _ = account.isSubmittingCode
+      _ = account.codeError
+      _ = account.codeResent
+      _ = account.isSavingName
+      _ = account.nameError
+      _ = self.providers.isWorking
+      _ = self.providers.isWaitingForSafari
+    }, changed: { [weak self] _ in self?.rebuild() })
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func removeFromSuperview() {
+    providers.cancel()
+    if case .failed = account?.signInStep { account?.resetSignIn() }
+    if case .confirmLink = account?.signInStep { account?.resetSignIn() }
+    super.removeFromSuperview()
+  }
+
+  // MARK: The column
+
+  private var working: Bool { account?.signInStep == .working || providers.isWorking }
+
+  private func rebuild() {
+    guard let account else {
+      setColumn(key: "none", TwinSignInColumn(rows: [.init(TwinTextRow("Dew isn't available in this build.", font: .systemFont(ofSize: 14),
+                                                                          color: .secondaryLabelColor), 0)]))
+      return
+    }
+    switch account.signInStep {
+    case .waitingForCode(let address): setColumn(key: "code \(address) \(account.isSubmittingCode) \(account.codeError ?? "") \(account.codeResent)", waiting(account, email: address))
+    case .confirmLink(let address, _): setColumn(key: "link \(address)", confirmLink(account, email: address))
+    case .askForName: setColumn(key: "name \(account.isSavingName) \(account.nameError ?? "")", askForName(account))
+    default:
+      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(account.signedOutReason ?? "")",
+                welcome(account))
+    }
+  }
+
+  private func setColumn(key: String, _ view: NSView) {
+    guard key != columnKey else { return }
+    let firstResponder = window?.firstResponder
+    columnKey = key
+    column?.removeFromSuperview()
+    column = view
+    addSubview(view)
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    // The field that had the keyboard keeps it.
+    if let fr = firstResponder as? NSText, let owner = fr.delegate as? NSTextField, owner.window == nil || owner.isDescendant(of: view) {
+      window?.makeFirstResponder(owner)
+    }
+  }
+
+  private func welcome(_ account: DewAccount) -> NSView {
+    let working = self.working
+    let google = TwinSignInButton(kind: .google, title: "Continue with Google", image: Bundle.main.image(forResource: "google")
+                                    ?? DewImage.nsImage(named: "google")) { [weak self] in self?.signInWithGoogle(account) }
+    google.isEnabledButton = !working
+    google.tagE2E("signin.google")
+    let apple = TwinSignInButton(kind: .apple, title: "Continue with Apple", symbol: "applelogo") { [weak self] in self?.signInWithApple(account) }
+    apple.isEnabledButton = !working
+    apple.tagE2E("signin.apple")
+    email.isEnabled = !working
+    let field = TwinSignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working) { [weak self] in self?.continueWithEmail(account) }
+    var rows: [TwinSignInColumn.Row] = [
+      .init(TwinSignInWelcomeTitle(), 0),
+      .init(google, 26), .init(apple, 9), .init(TwinSignInOrDivider(), 9 + 2), .init(field, 9 + 2),
+    ]
+    // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
+    let status: TwinTextRow?
+    if providers.isWorking {
+      status = TwinTextRow(providers.isWaitingForSafari ? "Finish signing in with Apple in Safari…" : providers.appleWebView != nil
+                             ? "Finish signing in with Apple…" : "Waiting for Google…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+    } else {
+      switch account.signInStep {
+      case .working: status = TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      case .failed(let message): status = TwinTextRow("⚠︎ \(message)", font: .systemFont(ofSize: 12.5), color: .alert)
+      default: status = account.signedOutReason.map { TwinTextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor) }
+      }
+    }
+    if let status { rows.append(.init(status, 14, overlay: true)) }
+    if providers.isWorking {
+      let cancel = TwinSignInLink(title: "Cancel") { [weak self] in self?.providers.cancel() }
+      cancel.tagE2E("signin.cancelProvider")
+      rows.append(.init(cancel, 4, overlay: true))
+    }
+    return TwinSignInColumn(rows: rows)
+  }
+
+  private func step(_ title: String, _ text: String) -> [TwinSignInColumn.Row] {
+    let body = NSMutableAttributedString()
+    // "**email**" in the text: bold.
+    let parts = text.components(separatedBy: "**")
+    for (k, part) in parts.enumerated() {
+      body.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: k % 2 == 1 ? .bold : .regular),
+                                                                .foregroundColor: NSColor.secondaryLabelColor]))
+    }
+    return [.init(TwinTextRow(attributed: NSAttributedString(string: title, attributes: [.font: TwinSignInFonts.display(30, bold: true),
+                                                                                       .foregroundColor: NSColor.labelColor])), 0),
+            .init(TwinTextRow(attributed: body), 10)]
+  }
+
+  private func waiting(_ account: DewAccount, email address: String) -> NSView {
+    var rows = step("Check your email", "We sent a 6-digit code to **\(address)**. Type it here, or open the email's link in Dew. If it isn't in your inbox, look in spam.")
+    let complete = code.value.filter(\.isNumber).count == 6
+    rows.append(.init(TwinSignInFieldRow(field: code, buttonID: "signin.codeSubmit", disabled: !complete) { [weak self] in self?.submitCode(account) }, 20))
+    if account.isSubmittingCode {
+      rows.append(.init(TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+    } else if let error = account.codeError {
+      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert), 8))
+    } else if account.codeResent {
+      rows.append(.init(TwinTextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+    }
+    let mail = TwinSignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") {
+      guard let mailApp = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:")!) else { return }
+      NSWorkspace.shared.openApplication(at: mailApp, configuration: NSWorkspace.OpenConfiguration())
+    }
+    mail.tagE2E("signin.openMail")
+    rows.append(.init(mail, 12))
+    let resend = TwinSignInLink(title: "Send a new code") { [weak self] in
+      self?.code.value = ""
+      Task { await account.resendCode() }
+    }
+    resend.tagE2E("signin.resend")
+    let back = TwinSignInLink(title: "Use a different email") { [weak self] in
+      self?.code.value = ""
+      account.resetSignIn()
+    }
+    back.tagE2E("signin.back")
+    for link in [resend, back] { link.alphaValue = account.isSubmittingCode ? 0.5 : 1 }
+    rows.append(.init(TwinSignInLinks(links: [resend, back]), 16))
+    DispatchQueue.main.async { [weak self] in self?.focus(self?.code) }
+    return TwinSignInColumn(rows: rows)
+  }
+
+  private func confirmLink(_ account: DewAccount, email address: String) -> NSView {
+    var rows = step("Sign in to Dew?", "A sign-in link for **\(address)** was opened. Only continue if you asked for this link.")
+    if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalogue.downloadsStop(app.activeDownloadCount) {
+      rows.append(.init(TwinTextRow(line, font: .systemFont(ofSize: 14), color: .secondaryLabelColor), 8))
+    }
+    let confirm = TwinSignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
+      guard let self, self.confirmEnabled else { return }
+      Task { if await account.confirmPendingLink() { self.finishSignIn() } }
+    }
+    confirm.tagE2E("signin.confirmLink")
+    // Only after a moment.
+    confirmEnabled = false
+    confirm.isEnabledButton = false
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak confirm] in
+      self?.confirmEnabled = true
+      confirm?.isEnabledButton = true
+    }
+    rows.append(.init(confirm, 20))
+    let cancel = TwinSignInButton(kind: .secondary, title: "Cancel") { account.resetSignIn() }
+    cancel.tagE2E("signin.cancelLink")
+    rows.append(.init(cancel, 9))
+    return TwinSignInColumn(rows: rows)
+  }
+
+  private func askForName(_ account: DewAccount) -> NSView {
+    var rows = step("What should we call you?", "You're in. This name goes on your Dew account.")
+    let hasName = !name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    rows.append(.init(TwinSignInFieldRow(field: name, buttonID: "signin.nameSubmit", disabled: !hasName || account.isSavingName) { [weak self] in
+      self?.submitName(account)
+    }, 20))
+    if account.isSavingName {
+      rows.append(.init(TwinTextRow("Saving…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+    } else if let error = account.nameError {
+      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert), 8))
+    }
+    let skip = TwinSignInLink(title: "Skip") { [weak self] in
+      account.skipName()
+      self?.finishSignIn()
+    }
+    skip.tagE2E("signin.skipName")
+    rows.append(.init(skip, 16))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.focus(self?.name) }
+    return TwinSignInColumn(rows: rows)
+  }
+
+  private func focus(_ field: TwinSignInField?) {
+    guard let field, let window = field.window else { return }
+    if window.firstResponder !== field.field.currentEditor() { window.makeFirstResponder(field.field) }
+  }
+
+  // MARK: Typing
+
+  func controlTextDidChange(_ obj: Notification) {
+    guard let field = obj.object as? NSTextField else { return }
+    if field === code.field {
+      let digits = String(code.value.filter(\.isNumber).prefix(6))
+      if digits != code.value { code.value = digits }
+      columnKey = ""
+      rebuild()
+      if digits.count == 6, let account { submitCode(account) }
+    } else if field === name.field {
+      columnKey = ""
+      rebuild()
+    }
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if selector == #selector(NSResponder.insertNewline(_:)), let account {
+      if control === email.field { continueWithEmail(account) } else if control === code.field { submitCode(account) } else if control === name.field { submitName(account) }
+      return true
+    }
+    if selector == #selector(NSResponder.cancelOperation(_:)), let account {
+      switch account.signInStep {
+      case .waitingForCode:
+        code.value = ""
+        account.resetSignIn()
+      case .confirmLink: account.resetSignIn()
+      case .askForName:
+        account.skipName()
+        finishSignIn()
+      default: return false
+      }
+      return true
+    }
+    return false
+  }
+
+  // MARK: Actions (`SignInModalView`'s)
+
+  private func continueWithEmail(_ account: DewAccount) {
+    let trimmed = email.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard account.signInStep != .working, !providers.isWorking else { return }
+    guard !trimmed.isEmpty else { return focus(email) }
+    Task { await account.signIn(email: trimmed.lowercased()) }
+  }
+
+  private func submitName(_ account: DewAccount) {
+    let trimmed = name.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    Task {
+      await account.continueSignIn(name: trimmed)
+      if account.signInStep == .idle { finishSignIn() }
+    }
+  }
+
+  private func submitCode(_ account: DewAccount) {
+    guard code.value.filter(\.isNumber).count == 6, !account.isSubmittingCode else { return }
+    let typed = code.value
+    Task {
+      await account.submitCode(typed)
+      if account.codeError != nil { code.value = "" }
+      finishIfSignedIn(account)
+    }
+  }
+
+  private func finishIfSignedIn(_ account: DewAccount) {
+    if account.isSignedIn, account.signInStep != .askForName, account.signInStep != .working { finishSignIn() }
+  }
+
+  private func signInWithApple(_ account: DewAccount) {
+    guard let backend else { return }
+    providers.apple(config: backend.config, over: window, embedded: false) { [weak self] result in
+      switch result {
+      case .success(let identity):
+        Task {
+          guard let nonce = identity.nonce else { return }
+          await account.signInWithApple(idToken: identity.idToken, nonce: nonce, name: identity.name)
+          self?.finishIfSignedIn(account)
+        }
+      case .failure(let error):
+        account.reportSignInFailure(error)
+      }
+    }
+  }
+
+  private func signInWithGoogle(_ account: DewAccount) {
+    guard let backend else { return }
+    guard backend.config.googleClientSecret != nil || !backend.config.isProduction else {
+      account.reportSignInFailure(DewAPIError.invalidInput("Google sign-in isn't set up in this build (no client secret). Continue with Apple or email."))
+      return
+    }
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        let google = try await self.providers.google(config: backend.config, over: self.window)
+        await account.signInWithGoogle(idToken: google.idToken, nonce: google.nonce)
+        self.finishIfSignedIn(account)
+      } catch {
+        account.reportSignInFailure(error)
+      }
+    }
+  }
+
+  private func finishSignIn() {
+    guard let backend else { return }
+    backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    if app.commandSystem?.env.modals.modal == .signIn { app.commandSystem?.env.modals.dismiss() }
+  }
+
+  // MARK: A dropped link
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard let backend, let account else { return false }
+    let board = sender.draggingPasteboard
+    let text = (board.readObjects(forClasses: [NSURL.self]) as? [URL])?.first?.absoluteString ?? board.string(forType: .string)
+    guard let text, let link = DewMagicLink.parse(text: text, apiBase: backend.config.apiBase) else { return false }
+    Task { [weak self] in
+      guard await account.completeMagicLink(link), account.signInStep != .askForName else { return }
+      self?.finishSignIn()
+    }
+    return true
+  }
+
+  // MARK: Layout
+
+  override func layout() {
+    super.layout()
+    glass.cornerRadius = app.layout.windowCornerRadius
+    glass.frame = bounds
+    let columnX: CGFloat = 34
+    let ls = logo.fittingSize
+    logo.frame = CGRect(x: columnX, y: 30 + 37, width: ls.width, height: ls.height)
+    let fs = footer.fittingSize
+    footer.frame = CGRect(x: columnX, y: bounds.height - 30 - fs.height, width: Self.columnWidth, height: fs.height)
+    // The middle, centred between the logo and the footer (the Spacers either side).
+    if let column = column as? TwinSignInColumn {
+      let h = column.height(width: Self.columnWidth)
+      let top = logo.frame.maxY, bottom = footer.frame.minY
+      column.frame = CGRect(x: columnX, y: top + max(0, (bottom - top - h) / 2), width: Self.columnWidth, height: h)
+    }
+    let slotX = columnX + Self.columnWidth + 34 + 20
+    let slot = CGRect(x: slotX, y: 20, width: max(0, bounds.width - slotX - 20), height: max(0, bounds.height - 40))
+    // The app picture's window keeps its shape, fitted.
+    let aspect: CGFloat = SetupPreviewSpecSize.width / SetupPreviewSpecSize.height
+    let w = min(slot.width, slot.height * aspect)
+    let h = w / aspect
+    preview.frame = CGRect(x: slot.midX - w / 2, y: slot.midY - h / 2, width: w, height: h)
+    preview.cornerRadius = 16 * (w / SetupPreviewSpecSize.width)
+  }
+}
+
+/// The app picture's window size (`SetupPreviewSpec.windowSize`, 880 × 860; that file is SwiftUI's).
+enum SetupPreviewSpecSize {
+  static let width: CGFloat = 880
+  static let height: CGFloat = 860
+}
+
+/// The brand font, the card's display face (`DewFont.display`).
+@MainActor
+enum TwinSignInFonts {
+  static func display(_ size: CGFloat, bold: Bool = false, semibold: Bool = false) -> NSFont {
+    _ = DewFont.registerBundledFonts()
+    let name = bold ? "BrandDisplay-Bold" : semibold ? "BrandDisplay-Semibold" : "BrandDisplay-Regular"
+    return NSFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : semibold ? .semibold : .regular)
+  }
+}
+
+/// The column's rows, each `spacing` under the one before; an overlay row sits under the last row without taking room
+/// (the status under the email: nothing above moves).
+@MainActor
+final class TwinSignInColumn: NSView {
+  struct Row {
+    let view: NSView
+    let spacing: CGFloat
+    var overlay = false
+    init(_ view: NSView, _ spacing: CGFloat, overlay: Bool = false) {
+      self.view = view
+      self.spacing = spacing
+      self.overlay = overlay
+    }
+  }
+
+  private let rows: [Row]
+
+  init(rows: [Row]) {
+    self.rows = rows
+    super.init(frame: .zero)
+    for r in rows { addSubview(r.view) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func rowHeight(_ view: NSView, width: CGFloat) -> CGFloat {
+    if let r = view as? TwinListRow { return r.height(width: width) }
+    return view.fittingSize.height
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    var h: CGFloat = 0
+    for (k, r) in rows.enumerated() where !r.overlay { h += (k > 0 ? r.spacing : 0) + rowHeight(r.view, width: width) }
+    return h
+  }
+
+  override func layout() {
+    super.layout()
+    var y: CGFloat = 0
+    var overlayY: CGFloat = 0
+    for (k, r) in rows.enumerated() {
+      let h = rowHeight(r.view, width: bounds.width)
+      let fits = r.view is TwinSignInLinks || r.view is TwinSignInLink || r.view is TwinSignInWelcomeTitle
+      let w = fits ? min(bounds.width, r.view.fittingSize.width) : bounds.width
+      if r.overlay {
+        overlayY += r.spacing
+        r.view.frame = CGRect(x: 0, y: y + overlayY, width: w, height: h)
+        overlayY += h
+      } else {
+        y += k > 0 ? r.spacing : 0
+        r.view.frame = CGRect(x: 0, y: y, width: w, height: h)
+        y += h
+      }
+    }
+  }
+}
+
+/// The logo (`SignInLogo`): Dew's tile (42 pt, r22.5 %, a 0.5 pt edge and a soft shadow) and "Dew" (the brand font 25 semibold)
+/// 9 pt after it, its capitals centred on the tile.
+@MainActor
+final class TwinSignInLogo: NSView {
+  private let tile = CALayer()
+  private let edge = CAShapeLayer()
+  private let label = NSTextField(labelWithString: "Dew")
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    tile.contentsGravity = .resizeAspect
+    layer?.addSublayer(tile)
+    edge.fillColor = nil
+    edge.lineWidth = 0.5
+    layer?.addSublayer(edge)
+    label.font = TwinSignInFonts.display(25, semibold: true)
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityLabel("Dew")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    NSSize(width: 42 + 9 + label.intrinsicContentSize.width - 4, height: 42)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let icons = AppIconController.shared
+    let choice = icons.choice.rawValue
+    if let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") {
+      var cg: CGImage?
+      NSAppearance(named: icons.macDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+        cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+      }
+      tile.contents = cg
+    }
+    tile.frame = CGRect(x: 0, y: 0, width: 42, height: 42)
+    tile.shadowOpacity = 1
+    tile.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.12).cgColor
+    tile.shadowRadius = 42 / 24 + 0.6
+    tile.shadowOffset = CGSize(width: 0, height: -(42 / 40 + 0.3))
+    edge.frame = bounds
+    edge.path = TwinShapes.continuous(CGRect(x: 0.25, y: 0.25, width: 41.5, height: 41.5), radius: 42 * 0.225)
+    edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
+    label.textColor = .labelColor
+    let font = label.font ?? TwinSignInFonts.display(25, semibold: true)
+    let ls = label.intrinsicContentSize
+    // The baseline where the capitals' middle meets the tile's.
+    let baseline = 21 + font.capHeight / 2
+    label.frame = CGRect(x: 42 + 9 - 2, y: baseline - font.ascender - 1, width: ls.width, height: ls.height)
+  }
+}
+
+/// "welcome home" on two lines (the brand font 50 bold, lines 18 % of the size closer) with the brand's three-stroke spark at
+/// its top right (grape, raspberry, mandarin capsules).
+@MainActor
+final class TwinSignInWelcomeTitle: NSView, TwinListRow {
+  private let label = NSTextField(labelWithString: "")
+  private var strokes: [CAShapeLayer] = []
+  private let size: CGFloat = 50
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    let font = TwinSignInFonts.display(size, bold: true)
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = -size * 0.18
+    paragraph.maximumLineHeight = font.ascender - font.descender - size * 0.18
+    label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .paragraphStyle: paragraph,
+                                                                                         .foregroundColor: NSColor.labelColor])
+    label.maximumNumberOfLines = 2
+    addSubview(label)
+    for color in [NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1), NSColor(srgbRed: 1, green: 0.3, blue: 0.439, alpha: 1),
+                  NSColor(srgbRed: 1, green: 0.588, blue: 0.22, alpha: 1)] {
+      let s = CAShapeLayer()
+      s.fillColor = color.cgColor
+      layer?.addSublayer(s)
+      strokes.append(s)
+    }
+    setAccessibilityElement(true)
+    setAccessibilityLabel("welcome home")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    let s = label.intrinsicContentSize
+    return NSSize(width: s.width - 4, height: s.height)
+  }
+
+  func height(width: CGFloat) -> CGFloat { label.intrinsicContentSize.height }
+
+  override func layout() {
+    super.layout()
+    label.textColor = .labelColor
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: 0, width: s.width, height: s.height)
+    // The spark (`SignInSpark`): centred on the title's top right, moved (0.22, −0.08) × size; capsules 0.06 × size wide.
+    let cx = bounds.width + size * 0.22, cy = -size * 0.08
+    let specs: [(h: CGFloat, angle: CGFloat, dx: CGFloat, dy: CGFloat)] = [(0.22, 10, -0.06, -0.04), (0.2, 55, 0.06, 0.04), (0.16, 95, 0.1, 0.2)]
+    for (k, spec) in specs.enumerated() {
+      let w = size * 0.06, h = size * spec.h
+      let rect = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
+      let path = CGMutablePath()
+      path.addRoundedRect(in: rect, cornerWidth: w / 2, cornerHeight: w / 2)
+      strokes[k].path = path
+      strokes[k].position = CGPoint(x: cx + size * spec.dx, y: cy + size * spec.dy)
+      strokes[k].setAffineTransform(CGAffineTransform(rotationAngle: spec.angle * .pi / 180))
+    }
+  }
+}
+
+/// A card button (`SignInCardButtonStyle`): 14 pt medium, 12 × 10 pt in, r9, full width; Google and secondary white at
+/// 75 % (10 % dark) with a 10 % edge, Apple black (white dark), primary the mandarin; pressed 82 % and 98.5 %; 50 %
+/// while it can't be pressed.
+@MainActor
+final class TwinSignInButton: NSView, TwinListRow {
+  enum Kind { case google, apple, primary, secondary }
+
+  private let kind: Kind
+  private let label = NSTextField(labelWithString: "")
+  private let icon = CALayer()
+  private let image: NSImage?
+  private let symbol: String?
+  private let action: () -> Void
+  private let edge = CAShapeLayer()
+  var isEnabledButton = true { didSet { needsLayout = true } }
+  private var pressed = false
+
+  init(kind: Kind, title: String, image: NSImage? = nil, symbol: String? = nil, action: @escaping () -> Void) {
+    self.kind = kind
+    self.image = image
+    self.symbol = symbol
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 9
+    layer?.cornerCurve = .continuous
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    label.font = .systemFont(ofSize: 14, weight: .medium)
+    label.stringValue = title
+    label.lineBreakMode = .byTruncatingMiddle
+    addSubview(label)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func tagE2E(_ id: String) {
+    setAccessibilityIdentifier(id)
+    E2EViewFramesTwin.tag(self, id)
+  }
+
+  func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) + 20 }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let fill: NSColor
+    let ink: NSColor
+    switch kind {
+    case .apple:
+      fill = dark ? .white : .black
+      ink = dark ? .black : .white
+    case .primary:
+      fill = TwinSignInCard.accent
+      ink = TwinSignInCard.onAccent
+    default:
+      fill = NSColor.white.withAlphaComponent(dark ? 0.1 : 0.75)
+      ink = .labelColor
+    }
+    layer?.backgroundColor = fill.cgColor(in: appearance)
+    edge.isHidden = kind == .apple || kind == .primary
+    edge.frame = bounds
+    edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    label.textColor = ink
+    let ls = label.intrinsicContentSize
+    var glyphWidth: CGFloat = 0
+    if let image {
+      icon.contents = image
+      glyphWidth = 14
+      icon.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
+    } else if let symbol, let g = TwinSymbols.image(symbol, pointSize: kind == .secondary ? 13 : 14, color: ink, appearance: appearance,
+                                                     scale: window?.backingScaleFactor ?? 2) {
+      icon.contents = g.image
+      icon.contentsScale = g.scale
+      glyphWidth = g.size.width
+      icon.bounds = CGRect(origin: .zero, size: g.size)
+    }
+    let total = (glyphWidth > 0 ? glyphWidth + 8 : 0) + min(ls.width - 4, bounds.width - 24)
+    var x = (bounds.width - total) / 2
+    if glyphWidth > 0 {
+      icon.position = CGPoint(x: x + glyphWidth / 2, y: bounds.midY)
+      x += glyphWidth + 8
+    }
+    label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - 24 + 4), height: ls.height)
+    alphaValue = isEnabledButton ? (pressed ? 0.82 : 1) : 0.5
+  }
+
+  private func press(_ on: Bool) {
+    pressed = on
+    let s: CGFloat = on ? 0.985 : 1
+    layer?.transform = PeekSpring.transform(scale: CGSize(width: s, height: s), of: layer!, size: bounds.size)
+    needsLayout = true
+  }
+
+  override func mouseDown(with event: NSEvent) { if isEnabledButton { press(true) } }
+  override func mouseUp(with event: NSEvent) {
+    guard pressed else { return }
+    press(false)
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// A field (`SignInFieldRow`'s): plain, 14 pt, 12 × 10 pt in, on primary at 5 % (8 % dark) with an 8 % edge, r9.
+@MainActor
+final class TwinSignInField: NSView {
+  let field = NSTextField()
+  private let edge = CAShapeLayer()
+  var isEnabled = true { didSet { field.isEnabled = isEnabled } }
+
+  var value: String {
+    get { field.stringValue }
+    set { field.stringValue = newValue }
+  }
+
+  init(placeholder: String, font: NSFont = .systemFont(ofSize: 14)) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 9
+    layer?.cornerCurve = .continuous
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.font = font
+    field.placeholderString = placeholder
+    field.cell?.isScrollable = true
+    field.cell?.wraps = false
+    addSubview(field)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  var height: CGFloat { ceil(field.intrinsicContentSize.height) + 20 }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(dark ? 0.08 : 0.05).cgColor(in: appearance)
+    edge.frame = bounds
+    edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: 12 - 2, y: (bounds.height - fh) / 2, width: bounds.width - 24 + 4, height: fh)
+  }
+
+  override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+}
+
+/// A field with its arrow (`SignInFieldRow`): the field, 8 pt, the mandarin arrow (40 × 38, r9; 50 % while it can't go).
+@MainActor
+final class TwinSignInFieldRow: NSView, TwinListRow {
+  private let fieldView: TwinSignInField
+  private let arrow = CALayer()
+  private let glyph = CALayer()
+  private let disabled: Bool
+  private let submit: () -> Void
+  private let arrowBox = NSView()
+  private var pressed = false
+
+  init(field: TwinSignInField, buttonID: String, disabled: Bool, submit: @escaping () -> Void) {
+    fieldView = field
+    self.disabled = disabled
+    self.submit = submit
+    super.init(frame: .zero)
+    addSubview(field)
+    arrowBox.wantsLayer = true
+    arrowBox.layer?.cornerRadius = 9
+    arrowBox.layer?.cornerCurve = .continuous
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    arrowBox.layer?.addSublayer(glyph)
+    arrowBox.setAccessibilityRole(.button)
+    arrowBox.setAccessibilityLabel("Continue")
+    arrowBox.setAccessibilityIdentifier(buttonID)
+    E2EViewFramesTwin.tag(arrowBox, buttonID)
+    addSubview(arrowBox)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { max(fieldView.height, 38) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let fh = fieldView.height
+    fieldView.frame = CGRect(x: 0, y: (bounds.height - fh) / 2, width: bounds.width - 8 - 40, height: fh)
+    arrowBox.frame = CGRect(x: bounds.width - 40, y: (bounds.height - 38) / 2, width: 40, height: 38)
+    arrowBox.layer?.backgroundColor = TwinSignInCard.accent.cgColor(in: appearance)
+    arrowBox.alphaValue = disabled ? 0.5 : (pressed ? 0.82 : 1)
+    if let g = TwinSymbols.image("arrow.right", pointSize: 14, weight: .semibold, color: TwinSignInCard.onAccent, appearance: appearance,
+                                 scale: window?.backingScaleFactor ?? 2) {
+      glyph.contents = g.image
+      glyph.contentsScale = g.scale
+      glyph.frame = CGRect(x: (40 - g.size.width) / 2, y: (38 - g.size.height) / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    guard !disabled, arrowBox.frame.contains(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
+    pressed = true
+    arrowBox.layer?.transform = PeekSpring.transform(scale: CGSize(width: 0.97, height: 0.97), of: arrowBox.layer!, size: arrowBox.bounds.size)
+    needsLayout = true
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard pressed else { return }
+    pressed = false
+    arrowBox.layer?.transform = CATransform3DIdentity
+    needsLayout = true
+    if arrowBox.frame.contains(convert(event.locationInWindow, from: nil)) { submit() }
+  }
+}
+
+/// "or" between the providers and the email (12 pt, grey) with a primary-at-12 % line either side, 8 pt apart.
+@MainActor
+final class TwinSignInOrDivider: NSView, TwinListRow {
+  private let label = NSTextField(labelWithString: "or")
+  private let left = CALayer()
+  private let right = CALayer()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.addSublayer(left)
+    layer?.addSublayer(right)
+    label.font = .systemFont(ofSize: 12)
+    addSubview(label)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    label.textColor = .secondaryLabelColor
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: 0, width: ls.width, height: ls.height)
+    let lw = (bounds.width - (ls.width - 4) - 16) / 2
+    for (k, line) in [left, right].enumerated() {
+      line.frame = CGRect(x: k == 0 ? 0 : bounds.width - lw, y: bounds.height / 2, width: lw, height: 1)
+      line.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    }
+  }
+}
+
+/// An underlined grey link (12.5 pt): "Send a new code", "Use a different email", "Skip", "Cancel".
+@MainActor
+final class TwinSignInLink: NSView, TwinListRow {
+  private let label = NSTextField(labelWithString: "")
+  private let action: () -> Void
+
+  init(title: String, action: @escaping () -> Void) {
+    self.action = action
+    super.init(frame: .zero)
+    label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 12.5),
+                                                                                 .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                                                                 .foregroundColor: NSColor.secondaryLabelColor])
+    addSubview(label)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func tagE2E(_ id: String) {
+    setAccessibilityIdentifier(id)
+    E2EViewFramesTwin.tag(self, id)
+  }
+
+  override var fittingSize: NSSize {
+    let s = label.intrinsicContentSize
+    return NSSize(width: s.width - 4, height: s.height)
+  }
+
+  func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) }
+
+  override func layout() {
+    super.layout()
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: 0, width: s.width, height: s.height)
+  }
+
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// Links side by side, 14 pt apart.
+@MainActor
+final class TwinSignInLinks: NSView, TwinListRow {
+  private let links: [TwinSignInLink]
+
+  init(links: [TwinSignInLink]) {
+    self.links = links
+    super.init(frame: .zero)
+    for l in links { addSubview(l) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    NSSize(width: links.map { $0.fittingSize.width }.reduce(0, +) + CGFloat(max(0, links.count - 1)) * 14, height: links.map { $0.fittingSize.height }.max() ?? 0)
+  }
+
+  func height(width: CGFloat) -> CGFloat { fittingSize.height }
+
+  override func layout() {
+    super.layout()
+    var x: CGFloat = 0
+    for l in links {
+      let s = l.fittingSize
+      l.frame = CGRect(x: x, y: 0, width: s.width, height: s.height)
+      x += s.width + 14
+    }
+  }
+}
+
+/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, grey at 80 %; the policy in the default browser).
+@MainActor
+final class TwinSignInFooter: NSView {
+  private let label = NSTextField(labelWithString: "")
+  private let link = NSTextField(labelWithString: "")
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    label.font = .systemFont(ofSize: 11)
+    label.stringValue = "© Computer Agent Labs, Inc. \(Calendar.current.component(.year, from: Date())) · "
+    addSubview(label)
+    link.attributedStringValue = NSAttributedString(string: "Privacy Policy", attributes: [
+      .font: NSFont.systemFont(ofSize: 11), .underlineStyle: NSUnderlineStyle.single.rawValue,
+    ])
+    link.setAccessibilityIdentifier("signin.privacyPolicy")
+    E2EViewFramesTwin.tag(link, "signin.privacyPolicy")
+    addSubview(link)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    NSSize(width: label.intrinsicContentSize.width - 4 + link.intrinsicContentSize.width - 4, height: label.intrinsicContentSize.height)
+  }
+
+  override func layout() {
+    super.layout()
+    let color = NSColor.secondaryLabelColor.withAlphaComponent(0.8)
+    label.textColor = color
+    link.textColor = color
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: 0, width: ls.width, height: ls.height)
+    let ks = link.intrinsicContentSize
+    link.frame = CGRect(x: label.frame.maxX - 4, y: 0, width: ks.width, height: ks.height)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    if link.frame.contains(convert(event.locationInWindow, from: nil)) { NSWorkspace.shared.open(DewURLs.privacyPolicy) }
+  }
+}

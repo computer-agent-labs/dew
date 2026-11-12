@@ -29,6 +29,8 @@ final class TwinRootView: NSView {
   /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
   private let toasts: TwinToasts
+  /// While signed out the window is the sign-in card, in the shell's place (RootView's `showsWelcomeCard`).
+  private var signInCard: TwinSignInCard?
   /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
   private let shellModals: TwinShellModalLayer
   private let sidebarDivider: TwinSidebarDivider
@@ -137,6 +139,7 @@ final class TwinRootView: NSView {
     if !sidebarDivider.isHidden {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
+    placeWelcomeCard()
     // ModalLayer: not while signed out.
     shellModals.isHidden = app.requiresSignIn
     if !app.requiresSignIn { shellModals.place(geo) }
@@ -314,7 +317,31 @@ final class TwinRootView: NSView {
     observations.append(TwinObservation(read: { [weak self] in _ = self?.colorScheme }, changed: { [weak self] _ in
       self?.applyAppearance()
     }))
-    if app.showsWelcomeCard { TwinStub.notBuilt("sign-in and setup card") }
+    observations.append(TwinObservation(read: { _ = app.showsWelcomeCard; _ = app.requiresSignIn }, changed: { [weak self] _ in
+      self?.needsLayout = true
+    }))
+    if app.showsWelcomeCard, !app.requiresSignIn { TwinStub.notBuilt("setup card") }
+  }
+
+  /// The sign-in card over the stand-in desktop, the shell out of sight under it; the shell back once signed in.
+  private func placeWelcomeCard() {
+    let shows = app.showsWelcomeCard
+    if app.requiresSignIn {
+      if signInCard == nil {
+        let card = TwinSignInCard(app: app)
+        addSubview(card, positioned: .below, relativeTo: toasts)
+        signInCard = card
+      }
+      signInCard?.frame = bounds
+    } else if let card = signInCard {
+      card.removeFromSuperview()
+      signInCard = nil
+    }
+    for view in subviews where view !== signInCard && view !== toasts && view !== keyDim && view !== standInDesktop {
+      view.isHidden = view.isHidden || shows
+      if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
+        || view === splitHandle { view.isHidden = false }
+    }
   }
 
   private var colorScheme: ColorScheme {
