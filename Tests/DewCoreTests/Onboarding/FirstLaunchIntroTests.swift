@@ -341,6 +341,16 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: true, reduceMotion: true), .none)
   }
 
+  /// At the intro's end only prompts come in front of the card with the focus: an agent's window or a prompt owner's,
+  /// never an ordinary app's (otherwise Get started would give the focus back to the app they were on).
+  func testOnlyPromptsArePopups() {
+    let owners: Set<String> = ["CoreServicesUIAgent", "SecurityAgent"]
+    XCTAssertTrue(FirstLaunchIntro.isPopup(ownerIsRegularApp: false, ownerName: "UserNotificationCenter", promptOwners: owners))
+    XCTAssertTrue(FirstLaunchIntro.isPopup(ownerIsRegularApp: true, ownerName: "SecurityAgent", promptOwners: owners))
+    XCTAssertFalse(FirstLaunchIntro.isPopup(ownerIsRegularApp: true, ownerName: "Calculator", promptOwners: owners))
+    XCTAssertFalse(FirstLaunchIntro.isPopup(ownerIsRegularApp: true, ownerName: nil, promptOwners: owners))
+  }
+
   func testNotWithTheAppsAnimationsOff() {
     // As the glass intro (`GlassIntro.canPlay`): the app's Allow Animations off shows the card as it is, no fade either.
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: false, animationsAllowed: false, reduceMotion: false), .none)

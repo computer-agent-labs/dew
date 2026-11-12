@@ -35,6 +35,15 @@ public enum FirstLaunchIntro {
     }
   }
 
+  /// A window another app put up while the intro played is a pop-up that comes in front of the card at its end, with
+  /// the focus, only when it's a prompt: an app with no place in the Dock (macOS's permission and password asks come from
+  /// such agents) or one of the prompt owners (`IntroStage.promptOwners`). An ordinary app's new window (one opened
+  /// behind, a second document, a hover window) stays where it is, and Dew keeps the focus the person gave it with Get
+  /// started (the focus went back to the app they were on).
+  public static func isPopup(ownerIsRegularApp: Bool, ownerName: String?, promptOwners: Set<String>) -> Bool {
+    !ownerIsRegularApp || ownerName.map(promptOwners.contains) == true
+  }
+
   /// A test or tool launch (as `AppDelegate.isAutomatedRun`: an E2E run, a UI scenario, `--skip-onboarding`), or
   /// `--skip-intro`.
   public static func isAutomated(arguments: [String]) -> Bool {

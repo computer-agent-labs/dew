@@ -393,14 +393,19 @@ final class SignInIntro: NSObject {
   /// window, and an app that merely had the focus for a moment doesn't come over it with its windows.
   private func bringPopupsForward() {
     guard window.isOnActiveSpace, !NSApp.isHidden, IntroStage.mayActivate else { return }
-    let popups = Self.otherAppsWindows().filter { !windowsAtStart.contains($0.number) }
+    // Prompts only (`FirstLaunchIntro.isPopup`): an ordinary app's window that came meanwhile doesn't take the focus.
+    let popups = Self.otherAppsWindows().filter { window in
+      guard !windowsAtStart.contains(window.number) else { return false }
+      let regular = NSRunningApplication(processIdentifier: window.pid)?.activationPolicy == .regular
+      return FirstLaunchIntro.isPopup(ownerIsRegularApp: regular, ownerName: window.owner, promptOwners: IntroStage.promptOwners)
+    }
     guard let front = popups.first, let lowest = popups.last else {
       // Back at its usual level, the card lands under windows it was over while it played (the app that was in front when
       // Dew opened, say): it stays in front of them.
       if !AppActivation.suppressedAtLaunch { window.orderFront(nil) }
       return
     }
-    Self.log.notice("\(popups.count) pop-up(s) came during the intro: in front of the card")
+    Self.log.notice("\(popups.count) pop-up(s) came during the intro (\(Set(popups.compactMap(\.owner)).sorted().joined(separator: ", "), privacy: .public)): in front of the card")
     window.order(.below, relativeTo: lowest.number)
     guard !AppActivation.suppressedAtLaunch, let owner = NSRunningApplication(processIdentifier: front.pid), !owner.isTerminated,
           owner.activationPolicy != .prohibited else { return }
@@ -428,7 +433,7 @@ final class SignInIntro: NSObject {
   }
 
   /// Other apps' windows on screen at the card's usual level (the windows a pop-up can be), front to back.
-  private static func otherAppsWindows() -> [(number: Int, pid: pid_t)] {
+  private static func otherAppsWindows() -> [(number: Int, pid: pid_t, owner: String?)] {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     else { return [] }
     let me = ProcessInfo.processInfo.processIdentifier
@@ -437,7 +442,7 @@ final class SignInIntro: NSObject {
             info[kCGWindowLayer as String] as? Int == 0, (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
             let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
             bounds.width > 10, bounds.height > 10 else { return nil }
-      return (number, pid)
+      return (number, pid, info[kCGWindowOwnerName as String] as? String)
     }
   }
 
