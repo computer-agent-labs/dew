@@ -13,8 +13,7 @@ import DewCore
 /// shadow too; a placement change while hidden doesn't animate.
 ///
 /// Built so far: the docked column and the floating panel, the workspace column's tiles, the applets, the workspace's
-/// title and actions row, the page list. Not yet: the floating panel's header (stoplights, toggle), the cards under the
-/// list, the player card, the workspace row option, the swipe between workspaces
+/// title and actions row, the page list, the floating panel's header. Not yet: the cards under the list, the player card, the workspace row option, the swipe between workspaces
 /// (`TwinStub`; their room is kept).
 @MainActor
 final class TwinSidebar: NSView {
@@ -30,6 +29,9 @@ final class TwinSidebar: NSView {
   /// The floating panel's glass and outline, and its shadow on the page.
   private let panelBackground: TwinFloatingPanel
   private let panelShadow = TwinCardShadow(style: .floatingSidebar)
+  /// The panel's header: the stoplights, the toggle and Lazy Search.
+  private let panelHeader: TwinPanelHeader
+  private var headerShown: Bool?
   private enum Placement { case docked, floating }
   /// `SidebarContainer`'s placement when last on screen, and whether it was on screen at the last placing.
   private var shownPlacement: Placement?
@@ -51,6 +53,7 @@ final class TwinSidebar: NSView {
     actionsRow = TwinWorkspaceActions(app: app)
     applets = TwinApplets(app: app)
     panelBackground = TwinFloatingPanel(app: app)
+    panelHeader = TwinPanelHeader(app: app)
     controller.table = table
     controller.sideTable = sideTable
     controller.container = list
@@ -65,6 +68,7 @@ final class TwinSidebar: NSView {
     addSubview(workspaceTitle)
     addSubview(actionsRow)
     addSubview(list)
+    addSubview(panelHeader)
     app.dragController.tabList = controller
     observation = TwinObservation(read: { [weak self] in
       _ = self?.app.currentWorkspace?.id
@@ -102,7 +106,7 @@ final class TwinSidebar: NSView {
     let panel: CGRect? = placement == .floating ? geometry.floatingSidebarPanel : nil
     let column = placement == .floating ? geometry.floatingSidebarColumn : geometry.dockedSidebarColumn
     let frame = panel ?? column
-    if panel != nil { TwinStub.notBuilt("floating sidebar panel header") }
+    placeHeader(geometry, panel: panel, motion: motion)
     let x = shown ? frame.minX : -(frame.maxX + Self.shadowReach)
     TwinLayerMotion.set(self, frame: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), animation: motion)
     columnRect = CGRect(x: column.minX - frame.minX, y: column.minY - frame.minY, width: column.width, height: column.height)
@@ -129,6 +133,28 @@ final class TwinSidebar: NSView {
     wasShown = shown
     if shown { shownPlacement = current }
     needsLayout = true
+  }
+
+  /// `TopBarLeftSegment(floating: true)` heads the panel. Locking the panel hands the header to the top bar's over the
+  /// docked column, whose stoplights sit 8 pt further left: this one fades out on its way there (and in from there).
+  private func placeHeader(_ geometry: ShellGeometry, panel: CGRect?, motion: Animation?) {
+    let shows = panel != nil
+    if let panel {
+      let inset = panel.minY - geometry.topBar.minY
+      let height = max(0, geometry.topBar.maxY - panel.minY)
+      panelHeader.place(rowTop: TwinTopBar.rowTop(geometry) - inset, minX: panel.minX)
+      panelHeader.frame = CGRect(x: 0, y: 0, width: panel.width, height: height)
+    }
+    guard shows != headerShown else { return }
+    let first = headerShown == nil
+    headerShown = shows
+    panelHeader.isHidden = false
+    let away = app.isFullScreen ? 0 : TwinTopBar.stoplightsInset - TwinTopBar.cardStoplightsInset
+    let animation = first ? nil : motion
+    TwinLayerMotion.set(panelHeader.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
+    TwinLayerMotion.replace(panelHeader.layer!, "transform.translation.x", to: shows ? 0 : away, animation: animation)
+    // Gone from the keyboard and the pointer once it's out.
+    panelHeader.isHiddenWhenOut = !shows
   }
 
   private func frameContainsPointer(_ window: NSWindow) -> Bool {
