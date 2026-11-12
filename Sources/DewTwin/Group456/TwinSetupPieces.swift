@@ -198,9 +198,11 @@ protocol TwinSetupFlexible: NSView {
 /// out before it's taken away.
 @MainActor
 enum TwinSetupTransition {
-  /// Fades `view` in from `dx` across and `scale` (at once with no animation, or animations off).
-  static func insert(_ view: NSView, animation: Animation?, dx: CGFloat = 0, scale: CGFloat = 1) {
-    guard let animation, AnimationPolicy.app.enabled, let layer = view.layer else { return }
+  /// Fades `view` in from `dx` across and `scale` (at once with no animation, or animations off). `ungated`: the
+  /// transition's own animation (`.transition(x.animation(a))`), which SwiftUI runs whatever the transaction says, so
+  /// also with animations off (the policy only takes the transaction's animation away).
+  static func insert(_ view: NSView, animation: Animation?, dx: CGFloat = 0, scale: CGFloat = 1, ungated: Bool = false) {
+    guard let animation, ungated || AnimationPolicy.app.enabled, let layer = view.layer else { return }
     let fade = animation.caAnimation(keyPath: "opacity")
     if let basic = fade as? CABasicAnimation {
       basic.fromValue = 0
@@ -220,9 +222,10 @@ enum TwinSetupTransition {
     }
   }
 
-  /// Fades `view` out (to `scale` from its middle), then takes it away; at once with no animation or animations off.
-  static func remove(_ view: NSView, animation: Animation?, scale: CGFloat = 1) {
-    guard let animation, AnimationPolicy.app.enabled, let layer = view.layer else {
+  /// Fades `view` out (to `scale` from its middle), then takes it away; at once with no animation or animations off
+  /// (`ungated`: as `insert`'s).
+  static func remove(_ view: NSView, animation: Animation?, scale: CGFloat = 1, ungated: Bool = false) {
+    guard let animation, ungated || AnimationPolicy.app.enabled, let layer = view.layer else {
       view.removeFromSuperview()
       return
     }
@@ -457,6 +460,7 @@ final class TwinSetupStepHeader: TwinSetupBox {
   private(set) var count: Int
   private(set) var canGoBack: Bool
   private(set) var showsBack: Bool
+  private var backFades = TwinFadeTickets()
   private let backButton: TwinSetupBackButton
   private let dotsView = TwinSetupDotsView()
   private var dots: [CALayer] = []
@@ -496,13 +500,14 @@ final class TwinSetupStepHeader: TwinSetupBox {
     backButton.isEnabledButton = canGoBack
     if backChanged {
       self.showsBack = showsBack
+      let ticket = backFades.take(backButton)
       if showsBack {
         backButton.isHidden = false
         TwinSetupTransition.insert(backButton, animation: animation)
       } else if let animation, AnimationPolicy.app.enabled, let layer = backButton.layer {
         TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
         DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self] in
-          guard let self, !self.showsBack else { return }
+          guard let self, !self.showsBack, self.backFades.isCurrent(ticket, for: self.backButton) else { return }
           self.backButton.isHidden = true
           self.backButton.layer?.opacity = 1
         }

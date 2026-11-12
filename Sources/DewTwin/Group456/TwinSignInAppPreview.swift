@@ -576,7 +576,7 @@ final class TwinPreviewWindow: NSView {
         let k = max(area.width / image.size.width, area.height / image.size.height)
         let w = image.size.width * k, h = image.size.height * k
         let picture = d.layers.layer("page.image.picture", in: clip, frame: CGRect(x: (area.width - w) / 2, y: 0, width: w, height: h)) { CALayer() }
-        picture.contents = TwinPreviewInk.asset(asset, image: image, points: CGSize(width: w, height: h), appearance: d.appearance, scale: d.ink)
+        d.layers.contents(picture, TwinPreviewInk.asset(asset, image: image, points: CGSize(width: w, height: h), appearance: d.appearance, scale: d.ink))
         picture.contentsGravity = .resize
         picture.minificationFilter = .trilinear
       }
@@ -847,7 +847,7 @@ enum TwinPreviewFavicon {
     }
     let picture = d.layers.layer("\(key).image", in: box, frame: CGRect(x: (size - inner) / 2, y: (size - inner) / 2, width: inner, height: inner),
                                  opacity: opacity) { CALayer() }
-    picture.contents = contents
+    d.layers.contents(picture, contents)
     picture.contentsGravity = .resize
     picture.minificationFilter = .trilinear
     return box
@@ -1142,8 +1142,9 @@ final class TwinPreviewGlassPane: NSView {
 
 /// The picture's layers by identity (SwiftUI's view identity, in Core Animation): each build names every layer it shows;
 /// a layer seen before is moved and recoloured on the change's animation, a new one fades in on it, and one the build no
-/// longer names fades out and goes (`end`). Paths and colours change on the animation too; images and text change at
-/// once, as SwiftUI swaps them. The first build draws everything in place. Each layer's z order is its build order.
+/// longer names fades out and goes (`end`). Paths and colours change on the animation too; text and images crossfade on
+/// it (SwiftUI's default content transition, `.opacity`). The first build draws everything in place. Each layer's z order
+/// is its build order.
 @MainActor
 final class TwinPreviewLayers {
   private var layers: [String: CALayer] = [:]
@@ -1215,6 +1216,20 @@ final class TwinPreviewLayers {
     TwinLayerMotion.replace(layer, keyPath, to: value, animation: animation)
   }
 
+  /// A layer's picture (text, a glyph, an image), crossfaded on the animation once it's shown (a `Text` or `Image` that
+  /// changes under an animation fades from the old to the new, SwiftUI's default `.opacity` content transition).
+  func contents(_ layer: CALayer, _ image: CGImage?) {
+    let old = layer.contents
+    if let old, let image, (old as AnyObject) === image { return }
+    if old == nil, image == nil { return }
+    guard let image, old != nil, animation != nil, !fresh.contains(ObjectIdentifier(layer)) else {
+      layer.contents = image
+      layer.removeAnimation(forKey: "twin.contents")
+      return
+    }
+    TwinLayerMotion.replace(layer, "contents", to: image, animation: animation)
+  }
+
   /// A shape's path, on the animation once it's shown.
   func path(_ shape: CAShapeLayer, _ path: CGPath) {
     if let old = shape.path, old == path { return }
@@ -1274,9 +1289,9 @@ struct TwinPreviewDraw {
   func ink(_ key: String, _ drawn: TwinPreviewInk.Drawn?, in parent: CALayer, origin: CGPoint, opacity: CGFloat = 1) -> CALayer? {
     guard let drawn else { return nil }
     let layer = layers.layer(key, in: parent, frame: CGRect(origin: origin, size: drawn.size), opacity: opacity) { CALayer() }
-    layer.contents = drawn.image
+    layers.contents(layer, drawn.image)
     layer.contentsScale = drawn.scale
-    // Unscaled while a change moves its frame (text swaps at once, as SwiftUI's).
+    // Unscaled while a change moves its frame (the old text and the new crossfade in place, as SwiftUI's).
     layer.contentsGravity = .center
     return layer
   }

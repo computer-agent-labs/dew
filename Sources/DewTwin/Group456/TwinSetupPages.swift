@@ -188,10 +188,13 @@ final class TwinSetupView: NSView {
     new.layoutSubtreeIfNeeded()
     if let old {
       if let leaving = old as? TwinSetupLeavable { leaving.isLeaving = true }
-      TwinSetupTransition.remove(old, animation: animated ? AnimationPolicy.app(.easeIn(duration: 0.12)) : nil)
+      // The transition's own animations (`.opacity.animation(.easeIn(duration: 0.12))` out, `.opacity.combined(with:
+      // .offset(x: ±12)).animation(.easeOut(duration: 0.25).delay(0.08))` in): not the policy's (`animationWrapper`
+      // only takes the transaction's animation away), so the column fades with animations off too, as today's.
+      TwinSetupTransition.remove(old, animation: animated ? Animation.easeIn(duration: 0.12) : nil, ungated: true)
     }
     if animated {
-      TwinSetupTransition.insert(new, animation: AnimationPolicy.app(Animation.easeOut(duration: 0.25).delay(0.08)), dx: model.isBack ? -12 : 12)
+      TwinSetupTransition.insert(new, animation: Animation.easeOut(duration: 0.25).delay(0.08), dx: model.isBack ? -12 : 12, ungated: true)
     }
     // A probe naming the column shown (`setup.page.<key>`), over the card, never hit.
     pageTag?.removeFromSuperview()
