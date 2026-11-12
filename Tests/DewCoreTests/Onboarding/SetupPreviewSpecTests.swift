@@ -132,45 +132,4 @@ final class SetupPreviewSpecTests: XCTestCase {
     guard case let .folder(_, _, pages) = SetupPreviewSpec.fitting([folder], height: 600).first else { return XCTFail("the folder") }
     XCTAssertEqual(pages.count, 13, "a folder keeps the pages that fit under its row and card")
   }
-
-  // MARK: Variant C's note while macOS asks
-
-  private let window = SetupPreviewSpec.windowSize
-  private let noteSize = CGSize(width: 270, height: 54)
-
-  private func noteRect(_ center: CGPoint) -> CGRect {
-    CGRect(x: center.x - noteSize.width / 2, y: center.y - noteSize.height / 2, width: noteSize.width, height: noteSize.height)
-  }
-
-  func testNoteSitsBesideThePromptWhereMacOS26PutsIt() {
-    // A test Mac (1600 × 1000): the prompt at 670,183 260 × 282, the preview drawn at 728,222, 0.593 of its size.
-    let scale = 0.593
-    let prompt = CGRect(x: (670 - 728) / scale, y: (183 - 222) / scale, width: 260 / scale, height: 282 / scale)
-    let note = SetupPreviewSpec.MacOSAsking.note(size: window, noteSize: noteSize, prompt: prompt)
-    XCTAssertFalse(noteRect(note.center).intersects(prompt), "never under the prompt")
-    XCTAssertTrue(CGRect(origin: .zero, size: window).contains(noteRect(note.center)))
-    XCTAssertGreaterThan(note.center.x, prompt.maxX, "to its right, where there's room")
-    XCTAssertEqual(note.angle, .pi, accuracy: 0.05, "pointing left, at it")
-  }
-
-  func testNoteWithNoPromptSeenSitsAtTheTopPointingUp() {
-    let note = SetupPreviewSpec.MacOSAsking.note(size: window, noteSize: noteSize, prompt: nil)
-    XCTAssertEqual(note.center.x, window.width / 2)
-    XCTAssertLessThan(note.center.y, window.height / 4)
-    XCTAssertEqual(note.angle, -.pi / 2)
-  }
-
-  func testNoteForAPromptOffTheWindowGoesToTheEdgeTowardIt() {
-    let prompt = CGRect(x: 300, y: -500, width: 260, height: 280)
-    let note = SetupPreviewSpec.MacOSAsking.note(size: window, noteSize: noteSize, prompt: prompt)
-    XCTAssertTrue(CGRect(origin: .zero, size: window).contains(noteRect(note.center)))
-    XCTAssertLessThan(note.center.y, window.height / 4, "at the top, toward it")
-    XCTAssertLessThan(note.angle, 0, "pointing up")
-  }
-
-  func testNoteForAPromptFillingTheWindowStillFitsInside() {
-    let prompt = CGRect(x: -100, y: -100, width: 1100, height: 1100)
-    let note = SetupPreviewSpec.MacOSAsking.note(size: window, noteSize: noteSize, prompt: prompt)
-    XCTAssertTrue(CGRect(origin: .zero, size: window).contains(noteRect(note.center)))
-  }
 }

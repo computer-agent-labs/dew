@@ -90,10 +90,6 @@ final class OnboardingSystem {
   /// macOS's default-browser call while it's out (it returns once its prompt is answered).
   @ObservationIgnored private var macOSCall: Task<Bool, Never>?
   @ObservationIgnored private var defaultAskCancelled = false
-  /// The setup's preview's view, for where it is on the screen (for its arrow).
-  @ObservationIgnored weak var previewAnchor: NSView?
-  /// Where macOS's prompt is over the preview, while it's up.
-  private(set) var promptInPreview: SetupPreviewSpec.MacOSAsking.Frame?
   /// Snapshot/test builds: never touch the Dock.
   @ObservationIgnored var allowsDockChange = true
   /// Tests: the Dock as it would be.
@@ -527,17 +523,17 @@ final class OnboardingSystem {
 
   /// "Make Dew my default": asks macOS (the system shows its prompt) and waits for the answer: macOS's no, or a yes
   /// read back, or its prompt gone (`DefaultBrowserWait`), whichever comes first. Stays on the page when declined, and
-  /// says so. While the prompt is up the page waits (`askingForDefault`): the preview, Back and Cancel all follow it.
+  /// says so. While the prompt is up the page waits (`askingForDefault`): the preview and Back follow it; Not now goes on.
   private func makeDewDefault() async -> Bool {
     refreshDefaultBrowser()
     if dewIsDefault { return true }
     let ask: (() async -> Void)? = askForDefault ?? (allowsDefaultBrowserChange ? { [weak self] in
       guard let self else { return }
-      // A call still out (Cancel left its prompt up, then Back and ask again): wait on it rather than ask twice.
+      // A call still out (Not now left its prompt up, then Back and ask again): wait on it rather than ask twice.
       let call = macOSCall ?? Task { await DefaultBrowser.askMacOS() }
       macOSCall = call
       _ = await DefaultBrowserWait(ask: { await call.value }, isDefault: { DefaultBrowser.isDew },
-                                   promptShowing: { IntroStage.promptShowing },
+                                   promptShowing: { IntroStage.promptShowing }, changing: { DefaultBrowser.handlesHTTP },
                                    stopped: { [weak self] in self?.defaultAskCancelled ?? true },
                                    onAnswer: { [weak self] in
                                      self?.macOSCall = nil
@@ -551,61 +547,27 @@ final class OnboardingSystem {
     defaultAskCancelled = false
     // Asking again after a decline: the page says macOS is about to ask, not that it was declined.
     defaultDeclined = false
-    let tracking = Task { [weak self] in
-      while let self, self.askingForDefault, !Task.isCancelled {
-        self.followPrompt()
-        try? await Task.sleep(for: .milliseconds(200))
-      }
-    }
-    defer {
-      askingForDefault = false
-      tracking.cancel()
-      promptInPreview = nil
-    }
+    defer { askingForDefault = false }
     await ask()
     refreshDefaultBrowser()
     defaultDeclined = !dewIsDefault && !defaultAskCancelled
     return dewIsDefault
   }
 
-  /// Cancel, while macOS asks (someone who never answers would wait for ever): setup goes on, as Not
-  /// now does. Dew can't take macOS's prompt away, so it stays until it's answered, and the answer still counts
-  /// (`defaultAnswerArrived`).
-  func cancelDefaultAsk() {
+  /// Not now while macOS asks (someone who never answers would wait for ever): setup goes on. Dew
+  /// can't take macOS's prompt away, so it stays until it's answered, and the answer still counts (`defaultAnswerArrived`).
+  func notNowWhileAsking() {
     guard askingForDefault else { return }
     defaultAskCancelled = true
     model.advance()
   }
 
-  /// macOS's call came back after the page stopped waiting (its prompt had gone, or Cancel): the page reads the
-  /// default browser again, so a yes that was slow to show, or came after Cancel, still counts.
+  /// macOS's call came back after the page stopped waiting (its prompt had gone, or Not now): the page reads the
+  /// default browser again, so a yes that was slow to show, or came after Not now, still counts.
   private func defaultAnswerArrived() {
     guard !askingForDefault else { return }
     refreshDefaultBrowser()
     if dewIsDefault { defaultDeclined = false }
-  }
-
-  /// Variant C's note: where macOS's prompt is, in the preview window's points.
-  private func followPrompt() {
-    guard let prompt = IntroStage.promptFrame, let anchor = previewAnchor, let window = anchor.window,
-          let primary = NSScreen.screens.first else { return }
-    // AppKit's screen rect (from the main display's bottom) to the window server's (from its top), as the prompt's.
-    var frame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-    frame.origin.y = primary.frame.maxY - frame.maxY
-    // The preview window is drawn scaled to fit, in the middle (`SetupAppPreview`).
-    let size = SetupPreviewSpec.windowSize
-    let scale = min(frame.width / size.width, frame.height / size.height)
-    guard scale > 0 else { return }
-    let origin = CGPoint(x: frame.midX - size.width * scale / 2, y: frame.midY - size.height * scale / 2)
-    let inPreview = SetupPreviewSpec.MacOSAsking.Frame(CGRect(x: (prompt.minX - origin.x) / scale, y: (prompt.minY - origin.y) / scale,
-                                                              width: prompt.width / scale, height: prompt.height / scale).integral)
-    if promptInPreview != inPreview { promptInPreview = inPreview }
-  }
-
-  /// How the preview waits while macOS asks: `SetupDefaultPromptStyle` (`dim`, the default, or `point`), a defaults
-  /// key so both can be tried in a dev copy (`scripts/dev-app.sh … -- -SetupDefaultPromptStyle point`).
-  var askingStyle: SetupPreviewSpec.MacOSAsking.Style {
-    UserDefaults.standard.string(forKey: "SetupDefaultPromptStyle").flatMap(SetupPreviewSpec.MacOSAsking.Style.init) ?? .dim
   }
 
   // MARK: Welcome
@@ -672,8 +634,7 @@ final class OnboardingSystem {
     // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the
     // picture (two prompts at once, the picture's looking like the one to click): the preview waits for it instead.
     if model.page == .defaultBrowser, !dewIsDefault {
-      spec.overlay = askingForDefault ? .macOSAsking(.init(style: askingStyle, prompt: promptInPreview))
-        : .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
+      spec.overlay = askingForDefault ? .macOSAsking : .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
     }
     return spec
   }

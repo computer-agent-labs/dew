@@ -118,47 +118,20 @@ struct DefaultBrowserAlert: View {
   }
 }
 
-/// While macOS's real default-browser prompt is up, over the preview (`SetupPreviewSpec.MacOSAsking`). A: the window
-/// dims and blurs under "Answer macOS's prompt" with a spinner. C: the window stays, with "macOS is asking" beside the
-/// prompt and an arrow at it (`MacOSAsking.note`): where it is is read off the screen (on macOS 26 it's in the middle of
-/// the screen's top half, over the card and the preview's top left).
-/// Drawn in the preview window's points (`SetupPreviewSpec.windowSize`), scaled with it.
+/// While macOS's real default-browser prompt is up, over the preview (`SetupPreviewSpec.Overlay.macOSAsking`): the
+/// window dims (and blurs, `PreviewWindow`) under "Answer macOS's prompt" with a spinner. Drawn in the preview window's
+/// points (`SetupPreviewSpec.windowSize`), scaled with it.
 struct MacOSAskingOverlay: View {
-  let asking: SetupPreviewSpec.MacOSAsking
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let dark = colorScheme == .dark
-    switch asking.style {
-    case .dim:
-      ZStack {
-        Color.black.opacity(dark ? 0.35 : 0.18)
-        chip(dark: dark) {
-          MacOSAskingSpinner().frame(width: 22, height: 22)
-          Text(verbatim: "Answer macOS’s prompt")
-        }
+    ZStack {
+      Color.black.opacity(dark ? 0.35 : 0.18)
+      HStack(spacing: 12) {
+        MacOSAskingSpinner().frame(width: 22, height: 22)
+        Text(verbatim: "Answer macOS’s prompt")
       }
-    case .point:
-      GeometryReader { proxy in
-        let note = SetupPreviewSpec.MacOSAsking.note(size: proxy.size, noteSize: Self.pointNoteSize, prompt: asking.prompt?.rect)
-        chip(dark: dark) {
-          Image(systemName: "arrow.right")
-            .font(.system(size: 22, weight: .bold))
-            .foregroundStyle(SetupColors.accent)
-            .rotationEffect(.radians(note.angle))
-          Text(verbatim: "macOS is asking")
-        }
-        .frame(width: Self.pointNoteSize.width)
-        .position(note.center)
-      }
-    }
-  }
-
-  /// C's note, in the window's points: the arrow and "macOS is asking" at 22 pt.
-  static let pointNoteSize = CGSize(width: 270, height: 54)
-
-  private func chip(dark: Bool, @ViewBuilder _ content: () -> some View) -> some View {
-    HStack(spacing: 12) { content() }
       .font(.system(size: 22, weight: .semibold))
       .foregroundStyle(dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85))
       .padding(.horizontal, 24)
@@ -168,6 +141,7 @@ struct MacOSAskingOverlay: View {
           .overlay { Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
           .shadow(color: .black.opacity(dark ? 0.4 : 0.18), radius: 16, y: 6)
       }
+    }
   }
 }
 
@@ -183,27 +157,6 @@ private struct MacOSAskingSpinner: View {
         .trim(from: 0, to: 0.72)
         .stroke(SetupColors.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
         .rotationEffect(.degrees(reduceMotion ? 0 : turn * 360))
-    }
-  }
-}
-
-/// The view behind the setup's preview, handed to `set` once it's in a window: where the preview is on the screen.
-struct SetupViewAnchor: NSViewRepresentable {
-  let set: (NSView) -> Void
-
-  func makeNSView(context: Context) -> NSView { AnchorView(set: set) }
-  func updateNSView(_ view: NSView, context: Context) {}
-
-  private final class AnchorView: NSView {
-    let set: (NSView) -> Void
-    init(set: @escaping (NSView) -> Void) {
-      self.set = set
-      super.init(frame: .zero)
-    }
-    required init?(coder: NSCoder) { nil }
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      if window != nil { set(self) }
     }
   }
 }

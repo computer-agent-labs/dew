@@ -84,61 +84,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     case lazySearch(LazySearch)
     /// macOS's "change your default web browser" prompt, naming the current default (Default browser).
     case defaultBrowserAlert(current: String)
-    /// macOS's real prompt is up (Default browser): the preview waits for it, as `MacOSAsking` says.
-    case macOSAsking(MacOSAsking)
-  }
-
-  /// How the preview waits while macOS's real default-browser prompt is up (the bare window it left
-  /// was confusing; two to try, `SetupDefaultPromptStyle`).
-  public struct MacOSAsking: Hashable, Sendable {
-    public enum Style: String, Sendable, CaseIterable {
-      /// A: the window dims and blurs, with "Answer macOS's prompt" and a spinner on it.
-      case dim
-      /// C: the window stays, with "macOS is asking" and an arrow toward the prompt.
-      case point
-    }
-    public var style: Style
-    /// Where macOS's prompt is, in the preview window's points (it can reach past the window); nil until seen.
-    public var prompt: Frame?
-    public init(style: Style, prompt: Frame? = nil) {
-      self.style = style
-      self.prompt = prompt
-    }
-
-    public struct Frame: Hashable, Sendable {
-      public var x, y, width, height: Double
-      public init(_ rect: CGRect) {
-        (x, y, width, height) = (rect.minX, rect.minY, rect.width, rect.height)
-      }
-      public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
-    }
-
-    /// Where C's note goes in a window of `size`, and which way its arrow points (radians, 0 right, π/2 down): beside
-    /// the prompt where there's room, never under it (right, below, left, above, in that order); with the prompt off the
-    /// window, at the window's edge toward it; with none seen yet, at the top pointing up.
-    public static func note(size: CGSize, noteSize: CGSize, prompt: CGRect?, gap: CGFloat = 24) -> (center: CGPoint, angle: Double) {
-      let window = CGRect(origin: .zero, size: size)
-      let middle = CGPoint(x: size.width / 2, y: size.height / 2)
-      guard let prompt else { return (CGPoint(x: middle.x, y: noteSize.height / 2 + gap), -.pi / 2) }
-      let target = CGPoint(x: prompt.midX, y: prompt.midY)
-      let candidates = [
-        CGPoint(x: prompt.maxX + gap + noteSize.width / 2, y: prompt.midY),
-        CGPoint(x: prompt.midX, y: prompt.maxY + gap + noteSize.height / 2),
-        CGPoint(x: prompt.minX - gap - noteSize.width / 2, y: prompt.midY),
-        CGPoint(x: prompt.midX, y: prompt.minY - gap - noteSize.height / 2),
-      ]
-      let inset = window.insetBy(dx: gap / 2, dy: gap / 2)
-      for center in candidates {
-        let note = CGRect(x: center.x - noteSize.width / 2, y: center.y - noteSize.height / 2, width: noteSize.width, height: noteSize.height)
-        if inset.contains(note), !note.intersects(prompt) {
-          return (center, atan2(target.y - center.y, target.x - center.x))
-        }
-      }
-      // Off the window (or no room beside it): from the middle toward it, kept inside.
-      let angle = atan2(target.y - middle.y, target.x - middle.x)
-      let reach = CGSize(width: max(0, size.width / 2 - noteSize.width / 2 - gap), height: max(0, size.height / 2 - noteSize.height / 2 - gap))
-      return (CGPoint(x: middle.x + cos(angle) * reach.width, y: middle.y + sin(angle) * reach.height), angle)
-    }
+    /// macOS's real prompt is up (Default browser): the preview dims and blurs under "Answer macOS's prompt", rather
+    /// than leaving a bare window, which is confusing.
+    case macOSAsking
   }
 
   /// What Lazy Search shows over the page on The basics: a search in the engine picked, and Dew Agent's while AI is on.

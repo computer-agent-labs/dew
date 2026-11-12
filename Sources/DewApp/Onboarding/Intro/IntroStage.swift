@@ -24,21 +24,16 @@ enum IntroStage {
   static let afterPrompt: TimeInterval = 0.45
 
   /// One of those prompts is on screen (owner names need no screen-recording permission).
-  static var promptShowing: Bool { promptFrame != nil }
-
-  /// Where such a prompt is, in the window server's coordinates (top left of the main display, points); the first.
-  static var promptFrame: CGRect? {
+  static var promptShowing: Bool {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-    else { return nil }
-    for info in list {
+    else { return false }
+    return list.contains { info in
       guard let owner = info[kCGWindowOwnerName as String] as? String, promptOwners.contains(owner),
             (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
-            bounds.width > 40, bounds.height > 40
-      else { continue }
-      return bounds
+            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
+      else { return false }
+      return bounds.width > 40 && bounds.height > 40
     }
-    return nil
   }
 
   /// `ready(true)` at once when no prompt is up, else once it's gone (and settled); `ready(false)` if it's still up after

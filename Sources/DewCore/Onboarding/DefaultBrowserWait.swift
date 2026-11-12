@@ -9,7 +9,9 @@ import os
 /// - The prompt going away is the other sign: once it's been gone for `settle`, the wait ends with what the default
 ///   browser is then, without waiting for the call. If the call comes back later, `onAnswer` runs, so a yes that was
 ///   slow to show still counts.
-/// - While the prompt is up the wait goes on, so Back waits for it, until `stopped` says to stop (Cancel:
+/// - Once the change has begun (`changing`: http is Dew's, https not yet), the prompt going away doesn't end it: a second
+///   prompt (for https) or the rest of the change can follow; it waits for the call, up to `afterYes`.
+/// - While the prompt is up the wait goes on, so Back waits for it, until `stopped` says to stop (Not now:
 ///   the prompt stays, and `onAnswer` still runs when it's answered).
 @MainActor
 public struct DefaultBrowserWait {
@@ -19,7 +21,9 @@ public struct DefaultBrowserWait {
   public var ask: @MainActor () async -> Bool
   public var isDefault: @MainActor () -> Bool
   public var promptShowing: @MainActor () -> Bool
-  /// Stop waiting (Cancel): the wait ends with what the default browser is now.
+  /// The change has begun but isn't whole (http handled by Dew, https not yet).
+  public var changing: @MainActor () -> Bool = { false }
+  /// Stop waiting (Not now): the wait ends with what the default browser is now.
   public var stopped: @MainActor () -> Bool = { false }
   /// How long the prompt stays gone before the page reads the default browser (its fade is about 0.2 s).
   public var settle: Duration = .milliseconds(250)
@@ -31,11 +35,12 @@ public struct DefaultBrowserWait {
   public var onAnswer: @MainActor () -> Void = {}
 
   public init(ask: @escaping @MainActor () async -> Bool, isDefault: @escaping @MainActor () -> Bool,
-              promptShowing: @escaping @MainActor () -> Bool, stopped: @escaping @MainActor () -> Bool = { false },
-              onAnswer: @escaping @MainActor () -> Void = {}) {
+              promptShowing: @escaping @MainActor () -> Bool, changing: @escaping @MainActor () -> Bool = { false },
+              stopped: @escaping @MainActor () -> Bool = { false }, onAnswer: @escaping @MainActor () -> Void = {}) {
     self.ask = ask
     self.isDefault = isDefault
     self.promptShowing = promptShowing
+    self.changing = changing
     self.stopped = stopped
     self.onAnswer = onAnswer
   }
@@ -59,6 +64,7 @@ public struct DefaultBrowserWait {
     }
     var seenPrompt = false
     var goneSince: ContinuousClock.Instant?
+    var changingSince: ContinuousClock.Instant?
     while true {
       if isDefault() { return true }
       if answer.yes == false || answer.done { return isDefault() }
@@ -66,10 +72,12 @@ public struct DefaultBrowserWait {
         Self.log.notice("default browser: stopped waiting \(Self.seconds(clock.now - start), privacy: .public) in; macOS's prompt stays until it's answered")
         return isDefault()
       }
+      if changingSince == nil, changing() { changingSince = clock.now }
+      if let since = changingSince, clock.now - since >= afterYes { return isDefault() }
       if promptShowing() {
         seenPrompt = true
         goneSince = nil
-      } else if seenPrompt, answer.yes == nil {
+      } else if seenPrompt, answer.yes == nil, changingSince == nil {
         let since = goneSince ?? clock.now
         goneSince = since
         if clock.now - since >= settle {

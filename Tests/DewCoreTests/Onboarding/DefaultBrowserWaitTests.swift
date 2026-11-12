@@ -10,6 +10,8 @@ final class DefaultBrowserWaitTests: XCTestCase {
     var says = false
     var promptUntil: Double = 0
     var defaultFrom: Double?      // when Dew reads back as the default
+    var promptAgain: ClosedRange<Double>?   // a second prompt (https), after a gap
+    var changingFrom: Double?     // when http is Dew's
   }
 
   private func wait(_ mac: Mac, stopAt: Double? = nil, onAnswer: @escaping @MainActor (Double) -> Void = { _ in }) async -> (Bool, Double) {
@@ -29,7 +31,8 @@ final class DefaultBrowserWaitTests: XCTestCase {
         return mac.says
       },
       isDefault: { mac.defaultFrom.map { now() >= $0 } ?? false },
-      promptShowing: { now() < mac.promptUntil },
+      promptShowing: { now() < mac.promptUntil || mac.promptAgain.map { $0.contains(now()) } == true },
+      changing: { mac.changingFrom.map { now() >= $0 } ?? false },
       stopped: { stopAt.map { now() >= $0 } ?? false },
       onAnswer: { onAnswer(now()) })
     let result = await wait.run()
@@ -80,12 +83,22 @@ final class DefaultBrowserWaitTests: XCTestCase {
     XCTAssertEqual(answered ?? 0, 0.8, accuracy: 0.2, "onAnswer runs once the yes is back, for the page to read it again")
   }
 
-  func testCancelStopsTheWaitWhileThePromptStaysAndItsAnswerStillComes() async {
+  func testNotNowStopsTheWaitWhileThePromptStaysAndItsAnswerStillComes() async {
     var answered: Double?
     let (isDefault, at) = await wait(Mac(answersAt: 1.0, says: true, promptUntil: 1.0, defaultFrom: 1.0), stopAt: 0.3) { answered = $0 }
     XCTAssertFalse(isDefault)
     XCTAssertEqual(at, 0.3, accuracy: 0.15)
     try? await Task.sleep(for: .seconds(1.0))
     XCTAssertEqual(answered ?? 0, 1.0, accuracy: 0.2)
+  }
+
+  func testASecondPromptForHTTPSAfterAGapDoesntEndTheWaitAsDeclined() async {
+    // Use on the first prompt (http turns to Dew), 0.4 s with nothing on screen, then a second one, answered Use at 1.2.
+    var mac = Mac(answersAt: 1.2, says: true, promptUntil: 0.2, defaultFrom: 1.2)
+    mac.promptAgain = 0.6...1.2
+    mac.changingFrom = 0.2
+    let (isDefault, at) = await wait(mac)
+    XCTAssertTrue(isDefault, "the gap between the two prompts isn't a no")
+    XCTAssertEqual(at, 1.2, accuracy: 0.15)
   }
 }

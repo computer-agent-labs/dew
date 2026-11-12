@@ -16,6 +16,12 @@ enum DefaultBrowser {
     systemDefaultBrowser().flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
   }
 
+  /// Dew handles http links (the first half of `askMacOS`'s change; `isDew` reads https).
+  static var handlesHTTP: Bool {
+    NSWorkspace.shared.urlForApplication(toOpen: URL(string: "http://example.com")!)
+      .flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
+  }
+
   /// Link routers that can hand links to Dew (matched by executable name).
   static let browserPrompters = ["OpenIn", "Choosy", "Browserosaurus", "Bumpr", "Switchbar", "Finicky", "Browserism", "Browser Ninja",
                                  "BrowserFairy", "Overbrowsered", "Velja", "Redirector", "OLW", "OpenWith"]

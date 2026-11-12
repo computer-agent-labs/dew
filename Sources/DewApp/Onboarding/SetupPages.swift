@@ -29,7 +29,6 @@ struct SetupView: View {
     } right: {
       ZStack {
         SetupAppPreview(spec: system.previewSpec)
-          .background { SetupViewAnchor { system.previewAnchor = $0 } }
           .transition(.opacity)
           .e2eFrame("setup.preview")
       }
@@ -786,10 +785,10 @@ private struct DefaultBrowserColumn: View {
                 primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default") {
                   Task { await system.model.next() }
                 },
-                // While macOS asks, Cancel (2026-11-12): someone who never answers isn't held on the page. Setup
-                // goes on and macOS's prompt stays (Dew can't take it away); its answer still counts when it comes.
-                secondary: already ? nil : SetupSecondaryButton(title: system.askingForDefault ? "Cancel" : "Not now", id: "setup.notNow") {
-                  if system.askingForDefault { system.cancelDefaultAsk() } else { system.model.advance() }
+                // Not now goes on even while macOS asks (2026-11-12): someone who never answers isn't held on the
+                // page. macOS's prompt stays (Dew can't take it away), and its answer still counts when it comes.
+                secondary: already ? nil : SetupSecondaryButton(title: "Not now", id: "setup.notNow") {
+                  if system.askingForDefault { system.notNowWhileAsking() } else { system.model.advance() }
                 }) {
       VStack(alignment: .leading, spacing: 0) {
         // The switch, on the same neutral glass as the other steps' lists: today's browser to Dew, down to the callout.

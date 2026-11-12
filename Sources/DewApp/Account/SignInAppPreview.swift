@@ -233,20 +233,16 @@ struct PreviewWindow: View {
       }
     }
     .frame(width: size.width, height: size.height, alignment: .topLeading)
-    // Variant A: the window blurs under its note, as behind a sheet.
-    .blur(radius: dimmedForMacOS ? 6 : 0)
+    // While macOS asks, the window blurs under its note, as behind a sheet. Only then: a blur, even at 0, draws the whole
+    // preview offscreen.
+    .modifier(PreviewBlur(on: spec.overlay == .macOSAsking))
     .overlay {
-      if case .macOSAsking(let asking) = spec.overlay {
-        MacOSAskingOverlay(asking: asking)
+      if spec.overlay == .macOSAsking {
+        MacOSAskingOverlay()
           .frame(width: size.width, height: size.height)
           .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
       }
     }
-  }
-
-  private var dimmedForMacOS: Bool {
-    if case .macOSAsking(let asking) = spec.overlay { return asking.style == .dim }
-    return false
   }
 
   private func accent(_ t: PreviewTheme) -> Color {
@@ -501,7 +497,7 @@ private struct PreviewNewPage: View {
       }
       .padding(.horizontal, 22)
       .frame(width: 440, height: 60)
-      // Drawn, not Liquid Glass: the glass followed a switch between light and dark on its own clock, 0.25–0.35 s after
+      // Drawn, not Liquid Glass: the glass followed a switch between light and dark on its own clock, 0.23–0.35 s after
       // the rest of the preview (2026-11-12). At rest the glass under the old fill read as the fill's colour,
       // opaque, with a soft shadow; this is that.
       .background {
@@ -510,5 +506,13 @@ private struct PreviewNewPage: View {
       }
     }
     .clipped()
+  }
+}
+
+/// The blur while macOS asks, applied only then.
+private struct PreviewBlur: ViewModifier {
+  let on: Bool
+  func body(content: Content) -> some View {
+    if on { content.blur(radius: 6) } else { content }
   }
 }
