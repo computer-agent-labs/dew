@@ -201,8 +201,20 @@ final class TwinWorkspaceRowView: NSView {
     return WorkspaceRowSlots.plan(app, width: bounds.width)
   }
 
+  // The row moved (its applets above grew, the swipe docked): its tiles keep their frames, so their glyphs snap again.
+  override var frame: NSRect {
+    didSet { if frame.origin != oldValue.origin { resnapTiles() } }
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { resnapTiles() }
+  }
+
   override func layout() {
     super.layout()
+    defer { resnapTiles() }
     if controller?.pendingOpenWaiting == true { DispatchQueue.main.async { [weak self] in self?.controller?.startPendingOpen() } }
     let b = bounds
     let plan = plan
@@ -250,7 +262,16 @@ final class TwinWorkspaceRowView: NSView {
 
   // MARK: Scrolling (past three rows, up and down)
 
+  /// Every tile's glyph back onto the window's pixels (the row moved or scrolled under tiles that kept their frames).
+  private func resnapTiles() {
+    for host in [regularHost as NSView?, pinnedHost] {
+      for tile in host?.subviews ?? [] { (tile as? TwinWorkspaceRowTileBase)?.resnap() }
+    }
+  }
+
   @objc private func clipScrolled() {
+    // The tiles' icons back onto the window's pixels: a scroll moves them without moving their frames.
+    resnapTiles()
     controller?.tilesMoved()
     updateVisibleSlots()
     if controller?.isInteractive == true { registerDropFrames() }

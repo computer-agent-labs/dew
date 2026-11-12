@@ -207,6 +207,41 @@ class TwinWorkspaceRowTileBase: NSView {
     tooltip?.dismiss()
   }
 
+  /// A rect of `layer` (filling the tile) moved, keeping its size, so its corner sits on the nearest pixel of the window
+  /// (of the tile when it has none), as SwiftUI places its text and images. The layer's y runs the other way from the
+  /// view's when its geometry isn't flipped like it.
+  func onWindowPixels(_ rect: CGRect, in layer: CALayer) -> CGRect {
+    guard let window else {
+      let scale: CGFloat = 2
+      return CGRect(origin: CGPoint(x: (rect.minX * scale).rounded() / scale, y: (rect.minY * scale).rounded() / scale), size: rect.size)
+    }
+    let mirrored = layer.contentsAreFlipped() != isFlipped
+    let corner = CGPoint(x: rect.minX, y: mirrored ? bounds.height - rect.maxY : rect.minY)
+    let p = window.convertPointToBacking(convert(corner, to: nil))
+    let snapped = convert(window.convertPointFromBacking(CGPoint(x: p.x.rounded(), y: p.y.rounded())), from: nil)
+    return CGRect(origin: CGPoint(x: snapped.x, y: mirrored ? bounds.height - snapped.y - rect.height : snapped.y), size: rect.size)
+  }
+
+  /// The tile's glyph back onto the window's pixels, from where layout put it, without drawing it again: after the tile
+  /// moves, or the row moves or scrolls under it.
+  func resnap() {}
+
+  override var frame: NSRect {
+    didSet { if frame.origin != oldValue.origin { resnap() } }
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { resnap() }
+  }
+
+  // Another display's scale: its glyphs drawn and placed again for its pixels.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
   /// The 28 pt cell, centred in the slot.
   var cell: CGRect {
     CGRect(x: (bounds.width - WorkspaceRowSlots.cell) / 2, y: (bounds.height - WorkspaceRowSlots.cell) / 2,
@@ -354,6 +389,31 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     TwinLayerMotion.replace(chip, "transform", to: NSValue(caTransform3D: t), animation: TwinWorkspaceRowPress.motion)
   }
 
+  /// How far right of centre today's row draws an emoji: its glyph is bare text in the icon's 20 pt frame (no fixed size),
+  /// so a 21 pt emoji is laid out 20 pt wide and drawn from that frame's left edge, half a point right of centre.
+  private static func emojiOverflow(_ icon: WorkspaceIcon) -> CGFloat {
+    let glyph: String
+    switch icon {
+    case .symbolOrEmoji(let s): glyph = s
+    case .image(_, let fallback), .favicon(_, let fallback):
+      guard TwinWorkspaceIcon.loadedImage(icon) == nil else { return 0 }
+      glyph = fallback
+    }
+    guard case .emoji(let emoji) = SidebarGlyph.resolve(glyph) else { return 0 }
+    let width = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium)]).size().width
+    return max(0, width - 20) / 2
+  }
+
+  /// Where the icon sits before it's moved onto the window's pixels (layout draws it; a move only places it again).
+  private var iconFrame: CGRect?
+
+  override func resnap() {
+    guard let iconFrame else { return }
+    let frame = onWindowPixels(iconFrame, in: content)
+    icon.bounds = CGRect(origin: .zero, size: frame.size)
+    icon.position = CGPoint(x: frame.midX, y: frame.midY)
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -384,11 +444,14 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
                                           imageCornerRadius: 4, maxGlyphWidth: 20, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
-      let frame = drawn.frame.offsetBy(dx: cell.midX - 9, dy: cell.midY - 9)
-      icon.bounds = CGRect(origin: .zero, size: frame.size)
-      icon.position = CGPoint(x: frame.midX, y: frame.midY)
+      // On the window's pixel grid, as SwiftUI places its text: a glyph drawn between pixels sat about half a point off
+      // today's. The tile itself sits at a fraction of a point (a slot is the row's width over its columns), so the icon is
+      // rounded in the window's pixels, not the tile's.
+      iconFrame = drawn.frame.offsetBy(dx: cell.midX - 9 + Self.emojiOverflow(shown), dy: cell.midY - 9)
+      resnap()
     }
     icon.opacity = 1
+    // `.scaleEffect(0.92)` about its centre, as today's: off the pixel grid again, as SwiftUI's is.
     let s: CGFloat = shownElsewhere ? 0.92 : 1
     icon.setAffineTransform(CGAffineTransform(scaleX: s, y: s))
     // Its corner: a dot when it has something new, else the hat and glasses (incognito with an icon of its own), else the
@@ -469,6 +532,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
 @MainActor
 final class TwinWorkspaceRowCreateTile: TwinWorkspaceRowTileBase {
   private let plus = CALayer()
+  /// Where the "+" sits before it's moved onto the window's pixels.
+  private var plusFrame: CGRect?
   private var shownWeight: Bool?
 
   override init(app: AppState, controller: WorkspaceRowController) {
@@ -501,6 +566,13 @@ final class TwinWorkspaceRowCreateTile: TwinWorkspaceRowTileBase {
     app.actions.createWorkspace(title: "", icon: "", editTitle: true)
   }
 
+  override func resnap() {
+    guard let plusFrame, let host = layer else { return }
+    let frame = onWindowPixels(plusFrame, in: host)
+    plus.bounds = CGRect(origin: .zero, size: frame.size)
+    plus.position = CGPoint(x: frame.midX, y: frame.midY)
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -526,8 +598,8 @@ final class TwinWorkspaceRowCreateTile: TwinWorkspaceRowTileBase {
       }
       plus.contents = image.image
       plus.contentsScale = image.scale
-      plus.bounds = CGRect(origin: .zero, size: image.size)
-      plus.position = CGPoint(x: cell.midX, y: cell.midY)
+      plusFrame = CGRect(x: cell.midX - image.size.width / 2, y: cell.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+      resnap()
     }
     layoutRing(appearance: appearance)
   }
