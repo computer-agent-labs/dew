@@ -14,6 +14,13 @@ final class TwinTopBarButton: NSView {
   var symbol: String { didSet { if symbol != oldValue { updateImage() } } }
 
   private let glyph = CALayer()
+  /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
+  private let content = CALayer()
+  private let track = CALayer()
+  private let bar = CALayer()
+  /// A 25 × 2 pt capsule 2 pt under the glyph, grey at 40 %, filled to `progress` in `progressTint`; nil: none.
+  var progress: Double? { didSet { if progress != oldValue { needsLayout = true } } }
+  var progressTint: NSColor = .controlAccentColor { didSet { needsLayout = true } }
   private var glyphSize = CGSize(width: 16, height: 16)
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -26,8 +33,15 @@ final class TwinTopBarButton: NSView {
     layer?.cornerRadius = Metrics.topBarButtonCornerRadius
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    layer?.addSublayer(glyph)
+    for l in [glyph, content, track, bar] {
+      l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "frame": NSNull()]
+    }
+    layer?.addSublayer(content)
+    content.addSublayer(glyph)
+    for l in [track, bar] {
+      l.cornerRadius = 1
+      content.addSublayer(l)
+    }
     setAccessibilityIdentifier(identifier)
     setAccessibilityRole(.button)
     updateImage()
@@ -76,8 +90,21 @@ final class TwinTopBarButton: NSView {
   override func layout() {
     super.layout()
     // Centred; it scales about its centre.
+    let showsBar = progress != nil
+    let size = CGSize(width: showsBar ? max(glyphSize.width, 25) : glyphSize.width, height: glyphSize.height + (showsBar ? 4 : 0))
+    content.bounds = CGRect(origin: .zero, size: size)
+    content.position = CGPoint(x: bounds.midX, y: bounds.midY)
     glyph.bounds = CGRect(origin: .zero, size: glyphSize)
-    glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    glyph.position = CGPoint(x: size.width / 2, y: glyphSize.height / 2)
+    track.isHidden = !showsBar
+    bar.isHidden = !showsBar
+    if let progress {
+      let x = (size.width - 25) / 2
+      track.frame = CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2)
+      track.backgroundColor = NSColor.gray.withAlphaComponent(0.4).cgColor
+      bar.frame = CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2)
+      bar.backgroundColor = progressTint.cgColor(in: effectiveAppearance)
+    }
   }
 
   // MARK: Hover and click
@@ -98,7 +125,7 @@ final class TwinTopBarButton: NSView {
     guard grown != hovering else { return }
     hovering = grown
     let scale: CGFloat = grown ? 1.2 : 1
-    TwinLayerMotion.set(glyph, "transform.scale", to: scale, animation: AnimationPolicy.app(.interactiveSpring()))
+    TwinLayerMotion.set(content, "transform.scale", to: scale, animation: AnimationPolicy.app(.interactiveSpring()))
   }
 
   override func mouseDown(with event: NSEvent) {}

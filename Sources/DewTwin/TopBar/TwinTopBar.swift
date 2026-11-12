@@ -6,7 +6,7 @@ import DewCore
 /// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
 ///
 /// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
-/// title pill), the split screen's side row. Not yet: downloads, the left segment's arrival and departure and the
+/// title pill), the split screen's side row, the downloads button. Not yet: the left segment's arrival and departure and the
 /// focus-mode wipe (`TwinStub`).
 @MainActor
 final class TwinTopBar: NSView {
@@ -17,6 +17,9 @@ final class TwinTopBar: NSView {
   private let focusMode: TwinTopBarButton
   private let dewAgent: TwinTopBarButton
   private let splitScreen: TwinTopBarButton
+  /// While there are downloads: the Downloads side view's button (`DownloadsGlyph`) and a hairline before split screen.
+  private let downloads: TwinTopBarButton
+  private let downloadsDivider = CALayer()
   private let mainPill: TwinTitlePill
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   private let sidePill: TwinTitlePill
@@ -42,11 +45,17 @@ final class TwinTopBar: NSView {
     focusMode = TwinTopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
     dewAgent = TwinTopBarButton(symbol: "", identifier: "topbar.dewAgent")
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
+    downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
     mainPill = TwinTitlePill(app: app, side: false)
     sidePill = TwinTitlePill(app: app, side: true)
     super.init(frame: .zero)
     wantsLayer = true
-    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, mainPill, sidePill, focusMode, dewAgent, splitScreen] as [NSView] { addSubview(view) }
+    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] {
+      addSubview(view)
+    }
+    downloadsDivider.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(downloadsDivider)
+    downloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
     leftChrome.onHover = { [weak app] inside in
       guard let app else { return }
       app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
@@ -92,6 +101,11 @@ final class TwinTopBar: NSView {
       TwinToolTip(on: dewAgent, app: app) { [weak app] in
         guard let app else { return [] }
         return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")]
+      },
+      TwinToolTip(on: downloads, app: app) { [weak app] in
+        guard let app else { return [] }
+        let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+        return [DewToolTip(showing ? "Hide downloads" : "Show downloads")]
       },
       TwinToolTip(on: splitScreen, app: app) { [weak app] in
         guard let app else { return [] }
@@ -142,11 +156,35 @@ final class TwinTopBar: NSView {
     _ = app.focusedTab
     _ = app.mainPaneTab
     _ = app.splitScreenShowsSideTab
+    _ = app.downloads.hasDownloads
+    _ = app.downloads.aggregateProgress
+    _ = app.currentWorkspace?.secondaryTabs.isEmpty
     _ = app.currentWorkspace?.secondaryTab?.id
     _ = PaneToolbarTint.side(app, palette: app.palette).ink
   }
 
   /// The row's top in the strip (TopBarView's `rowTop`).
+  /// `DownloadsGlyph`: arrow.down.circle (a globe while the downloads show beside side pages), a progress bar under it
+  /// while downloads run, in the accent the band's ink allows.
+  private func placeDownloads(_ right: inout CGFloat, shown: Bool, ink: ToolbarInk?, rowTop: CGFloat) {
+    let has = shown && app.downloads.hasDownloads
+    downloads.isHidden = !has
+    downloadsDivider.isHidden = !has
+    guard has else { return }
+    let rowHeight = Metrics.topBarRowHeight
+    let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+    downloads.symbol = showing && app.currentWorkspace?.secondaryTabs.isEmpty == false ? "globe" : "arrow.down.circle"
+    downloads.ink = ink
+    downloads.progress = app.downloads.aggregateProgress
+    downloads.progressTint = TwinInk.accent(app.palette.accent, on: ink, appearance: effectiveAppearance)
+    right -= 1
+    downloadsDivider.frame = CGRect(x: right, y: rowTop + 5, width: 1, height: rowHeight - 10)
+    downloadsDivider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: effectiveAppearance)
+    let size = downloads.intrinsicContentSize
+    right -= size.width
+    put(downloads, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+  }
+
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
   }
@@ -213,11 +251,12 @@ final class TwinTopBar: NSView {
       let size = button.intrinsicContentSize
       right -= size.width
       put(button, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+      // Downloads and its hairline (`Divider`, 5 pt off the row's top and bottom, at 50 %) share split screen's group.
+      if button === splitScreen { placeDownloads(&right, shown: showsMain, ink: rightInk, rowTop: rowTop) }
       // The two groups (focus + Dew Agent, then split screen) are 8 pt apart (SwiftUI's HStack spacing).
       if button === splitScreen { right -= 8 }
     }
     if showsDewAgent { TwinStub.notBuilt("Dew Agent top bar glyph") }
-    if app.downloads.hasDownloads { TwinStub.notBuilt("downloads glyph") }
     // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons.
     // Split screen: the main page's (its side row is not built yet).
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
