@@ -17,7 +17,7 @@ import DewCore
 final class TwinWorkspaceRowTitle: NSView {
   private let app: AppState
   private let fill = CAShapeLayer()
-  private let name = NSTextField(labelWithString: "")
+  private let name = TwinLabel(labelWithString: "")
   private let icon = CALayer()
   private let hat = CALayer()
   private let dot = CALayer()
@@ -238,7 +238,7 @@ final class TwinWorkspaceRowTitle: NSView {
       .foregroundColor: NSColor.labelColor.opacity(0.9),
     ])
     name.alphaValue = italic ? 0.7 : 1
-    let size = name.twinFrameSize
+    let size = name.intrinsicContentSize
     // All the room to the button's end (left-aligned, cut with … only past it): a width measured to the glyph cut the last letter.
     name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: max(0, switcherFrame.maxX - x + 2),
                         height: ceil(size.height))

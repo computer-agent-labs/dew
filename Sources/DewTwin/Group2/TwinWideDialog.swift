@@ -214,9 +214,9 @@ final class TwinWideDialog: NSView {
 extension TwinPromptCard.ActionButton {
   /// Its width in a row (not full width): the title, 15 pt each side (`ActionButtonStyle`'s padding).
   var naturalWidth: CGFloat {
-    let label = NSTextField(labelWithString: accessibilityLabel() ?? "")
+    let label = TwinLabel(labelWithString: accessibilityLabel() ?? "")
     label.font = .systemFont(ofSize: 13, weight: .semibold)
-    return ceil(label.twinFrameSize.width - 4) + 30
+    return ceil(label.intrinsicContentSize.width - 4) + 30
   }
 }
 

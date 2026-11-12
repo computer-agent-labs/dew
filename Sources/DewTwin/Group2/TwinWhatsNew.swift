@@ -177,7 +177,7 @@ enum TwinWhatsNew {
       private let app: AppState
       init(app: AppState, title: String, lines: [String], id: String) {
         self.app = app
-        self.title = NSTextField(labelWithString: title)
+        self.title = TwinLabel(labelWithString: title)
         super.init(frame: .zero)
         wantsLayer = true
         self.title.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -204,7 +204,7 @@ enum TwinWhatsNew {
       override var isFlipped: Bool { true }
       private var indent: CGFloat { 11 + 6 }
       func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-        var h = ceil(title.twinFrameSize.height)
+        var h = ceil(title.intrinsicContentSize.height)
         for label in lines {
           label.preferredMaxLayoutWidth = width - indent
           h += 6 + ceil(label.intrinsicContentSize.height)
@@ -214,7 +214,7 @@ enum TwinWhatsNew {
       override func layout() {
         super.layout()
         let appearance = effectiveAppearance
-        let ts = title.twinFrameSize
+        let ts = title.intrinsicContentSize
         title.frame = CGRect(x: -2, y: 0, width: ts.width, height: ts.height)
         var y = ceil(ts.height)
         for (label, check) in zip(lines, checks) {
@@ -243,14 +243,14 @@ enum TwinWhatsNew {
       private let raw: [String]
       init(release: WhatsNewHistory.Release, showsVersion: Bool) {
         self.showsVersion = showsVersion
-        version = NSTextField(labelWithString: release.version)
+        version = TwinLabel(labelWithString: release.version)
         raw = release.notes
         super.init(frame: .zero)
         version.font = .systemFont(ofSize: 13, weight: .semibold)
         version.isHidden = !showsVersion
         addSubview(version)
         for _ in release.notes {
-          let bullet = NSTextField(labelWithString: "•")
+          let bullet = TwinLabel(labelWithString: "•")
           bullet.font = .systemFont(ofSize: 13)
           bullet.textColor = .secondaryLabelColor
           addSubview(bullet)
@@ -264,7 +264,7 @@ enum TwinWhatsNew {
       @available(*, unavailable)
       required init?(coder: NSCoder) { fatalError() }
       override var isFlipped: Bool { true }
-      private var indent: CGFloat { (bullets.first?.twinFrameSize.width ?? 8) - 4 + 6 }
+      private var indent: CGFloat { (bullets.first?.intrinsicContentSize.width ?? 8) - 4 + 6 }
       private func fill() {
         for (label, note) in zip(notes, raw) where label.attributedStringValue.length == 0 {
           label.attributedStringValue = TwinWhatsNew.rendered(note, font: .systemFont(ofSize: 13), appearance: effectiveAppearance)
@@ -272,7 +272,7 @@ enum TwinWhatsNew {
       }
       func height(for width: CGFloat, available: CGFloat) -> CGFloat {
         fill()
-        var h: CGFloat = showsVersion ? ceil(version.twinFrameSize.height) : 0
+        var h: CGFloat = showsVersion ? ceil(version.intrinsicContentSize.height) : 0
         for (index, label) in notes.enumerated() {
           label.preferredMaxLayoutWidth = width - indent
           h += (index > 0 || showsVersion ? 6 : 0) + ceil(label.intrinsicContentSize.height)
@@ -284,13 +284,13 @@ enum TwinWhatsNew {
         fill()
         var y: CGFloat = 0
         if showsVersion {
-          let vs = version.twinFrameSize
+          let vs = version.intrinsicContentSize
           version.frame = CGRect(x: -2, y: 0, width: vs.width, height: vs.height)
           y = ceil(vs.height)
         }
         for (index, (label, bullet)) in zip(notes, bullets).enumerated() {
           if index > 0 || showsVersion { y += 6 }
-          let bs = bullet.twinFrameSize
+          let bs = bullet.intrinsicContentSize
           bullet.frame = CGRect(x: -2, y: y, width: bs.width, height: bs.height)
           label.preferredMaxLayoutWidth = bounds.width - indent
           let s = label.intrinsicContentSize

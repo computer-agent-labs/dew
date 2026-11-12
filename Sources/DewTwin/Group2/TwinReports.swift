@@ -429,8 +429,8 @@ final class TwinReportSheet: NSView {
   final class Editor: NSView, NSTextViewDelegate {
     private let scroll = NSScrollView()
     private let textView = NSTextView()
-    private let placeholderLabel = NSTextField(labelWithString: "")
-    private let count = NSTextField(labelWithString: "")
+    private let placeholderLabel = TwinLabel(labelWithString: "")
+    private let count = TwinLabel(labelWithString: "")
     var changed: (() -> Void)?
     var placeholder: String = "" { didSet { placeholderLabel.stringValue = placeholder } }
     var text: String {
@@ -491,9 +491,9 @@ final class TwinReportSheet: NSView {
       layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
       scroll.frame = bounds
       textView.frame.size.width = scroll.contentSize.width
-      let ps = placeholderLabel.twinFrameSize
+      let ps = placeholderLabel.intrinsicContentSize
       placeholderLabel.frame = CGRect(x: 11 - 2 + 5, y: 8, width: min(ps.width, bounds.width - 20), height: ps.height)
-      let cs = count.twinFrameSize
+      let cs = count.intrinsicContentSize
       count.frame = CGRect(x: bounds.width - 8 - cs.width + 2, y: bounds.height - 8 - cs.height, width: cs.width, height: cs.height)
     }
   }
@@ -598,7 +598,7 @@ final class TwinReportSheet: NSView {
 
   /// "Sent with it" and See everything.
   final class SentHeader: NSView, TwinDialogContent {
-    let label = NSTextField(labelWithString: "Sent with it")
+    let label = TwinLabel(labelWithString: "Sent with it")
     let seeAll: TwinLinkButton
     private let showsAll: Bool
 
@@ -620,7 +620,7 @@ final class TwinReportSheet: NSView {
 
     override func layout() {
       super.layout()
-      let s = label.twinFrameSize
+      let s = label.intrinsicContentSize
       label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
       let b = seeAll.intrinsicContentSize
       seeAll.frame = CGRect(x: bounds.width - b.width, y: (bounds.height - b.height) / 2, width: b.width, height: b.height)
@@ -637,7 +637,7 @@ final class TwinReportSheet: NSView {
     init(icon: String, title: String, secondary: Bool = false, wraps: Bool = false) {
       name = icon
       self.wraps = wraps
-      label = wraps ? NSTextField(wrappingLabelWithString: title) : NSTextField(labelWithString: title)
+      label = wraps ? NSTextField(wrappingLabelWithString: title) : TwinLabel(labelWithString: title)
       super.init(frame: .zero)
       wantsLayer = true
       self.icon.actions = ["contents": NSNull(), "frame": NSNull()]
@@ -759,7 +759,7 @@ final class TwinReportSheet: NSView {
     private let spinner = NSProgressIndicator()
     private let label: NSTextField
     init(_ text: String, id: String?, secondary: Bool = false) {
-      label = NSTextField(labelWithString: text)
+      label = TwinLabel(labelWithString: text)
       super.init(frame: .zero)
       spinner.style = .spinning
       spinner.controlSize = .small
@@ -781,7 +781,7 @@ final class TwinReportSheet: NSView {
     override func layout() {
       super.layout()
       spinner.frame = CGRect(x: 0, y: 0, width: 14, height: 14)
-      let s = label.twinFrameSize
+      let s = label.intrinsicContentSize
       label.frame = CGRect(x: 22 - 2, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - 20), height: s.height)
     }
   }
@@ -893,8 +893,8 @@ final class TwinReportHealthChart: NSView, TwinDialogContent {
       self.title = title
       self.value = value
       self.points = points
-      titleLabel = NSTextField(labelWithString: title)
-      valueLabel = NSTextField(labelWithString: value)
+      titleLabel = TwinLabel(labelWithString: title)
+      valueLabel = TwinLabel(labelWithString: value)
       super.init(frame: .zero)
       wantsLayer = true
       titleLabel.font = .systemFont(ofSize: 10)
@@ -921,7 +921,7 @@ final class TwinReportHealthChart: NSView, TwinDialogContent {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let ts = titleLabel.twinFrameSize, vs = valueLabel.twinFrameSize
+      let ts = titleLabel.intrinsicContentSize, vs = valueLabel.intrinsicContentSize
       titleLabel.frame = CGRect(x: -2, y: 0, width: ts.width, height: ts.height)
       valueLabel.frame = CGRect(x: bounds.width - vs.width + 2, y: 0, width: vs.width, height: vs.height)
       let plot = CGRect(x: 0, y: max(ts.height, vs.height) + 2, width: bounds.width, height: max(0, bounds.height - max(ts.height, vs.height) - 2))
@@ -1114,8 +1114,8 @@ final class TwinReports: NSView {
     private let report: DewReport
     private let action: () -> Void
     private let dot = CALayer()
-    private let title = NSTextField(labelWithString: "")
-    private let detail = NSTextField(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let detail = TwinLabel(labelWithString: "")
     private let chevron = CALayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -1151,7 +1151,7 @@ final class TwinReports: NSView {
     override var isFlipped: Bool { true }
 
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-      7 + ceil(title.twinFrameSize.height) + 2 + ceil(detail.twinFrameSize.height) + 7
+      7 + ceil(title.intrinsicContentSize.height) + 2 + ceil(detail.intrinsicContentSize.height) + 7
     }
 
     override func layout() {
@@ -1161,7 +1161,7 @@ final class TwinReports: NSView {
       dot.backgroundColor = (report.unread ? NSColor.controlAccentColor : .clear).cgColor(in: appearance)
       dot.frame = CGRect(x: 8, y: 7 + 6, width: 7, height: 7)
       let x: CGFloat = 8 + 7 + 10
-      let ts = title.twinFrameSize, ds = detail.twinFrameSize
+      let ts = title.intrinsicContentSize, ds = detail.intrinsicContentSize
       var chevronWidth: CGFloat = 0
       if let image = TwinSymbols.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
@@ -1463,7 +1463,7 @@ final class TwinReportThread: NSView {
     private let body: NSTextField
     private let mine: Bool
     init(author: String, text: String, date: Date, mine: Bool) {
-      head = NSTextField(labelWithString: "\(author) · \(date.formatted(date: .abbreviated, time: .shortened))")
+      head = TwinLabel(labelWithString: "\(author) · \(date.formatted(date: .abbreviated, time: .shortened))")
       body = NSTextField(wrappingLabelWithString: text)
       self.mine = mine
       super.init(frame: .zero)
@@ -1482,12 +1482,12 @@ final class TwinReportThread: NSView {
     override var isFlipped: Bool { true }
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
       body.preferredMaxLayoutWidth = width - 20
-      return 10 + ceil(head.twinFrameSize.height) + 3 + ceil(body.intrinsicContentSize.height) + 10
+      return 10 + ceil(head.intrinsicContentSize.height) + 3 + ceil(body.intrinsicContentSize.height) + 10
     }
     override func layout() {
       super.layout()
       layer?.backgroundColor = (mine ? NSColor.labelColor.opacity(0.05) : NSColor.controlAccentColor.opacity(0.10)).cgColor(in: effectiveAppearance)
-      let hs = head.twinFrameSize
+      let hs = head.intrinsicContentSize
       head.frame = CGRect(x: 10 - 2, y: 10, width: min(hs.width, bounds.width - 16), height: hs.height)
       body.preferredMaxLayoutWidth = bounds.width - 20
       let bs = body.intrinsicContentSize
@@ -1501,7 +1501,7 @@ final class TwinReportThread: NSView {
     private let label: NSTextField
     private let delete: TwinLinkButton
     init(text: String, delete: @escaping () -> Void) {
-      label = NSTextField(labelWithString: text)
+      label = TwinLabel(labelWithString: text)
       self.delete = TwinLinkButton("Delete it", identifier: "report.thread.deleteAttachments", action: delete)
       super.init(frame: .zero)
       wantsLayer = true
@@ -1523,7 +1523,7 @@ final class TwinReportThread: NSView {
         clip.frame = CGRect(x: 0, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 8
       }
-      let s = label.twinFrameSize
+      let s = label.intrinsicContentSize
       label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
       let d = delete.intrinsicContentSize
       delete.frame = CGRect(x: label.frame.maxX + 8 - 2, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)

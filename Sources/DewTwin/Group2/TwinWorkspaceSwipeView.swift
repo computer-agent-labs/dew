@@ -487,8 +487,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     private var tiles: [(chip: CAShapeLayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
     private let dashes = CAShapeLayer()
     private let plus = CALayer()
-    private let addTitle = NSTextField(labelWithString: "Add applets")
-    private let addHint = NSTextField(labelWithString: "")
+    private let addTitle = TwinLabel(labelWithString: "Add applets")
+    private let addHint = TwinLabel(labelWithString: "")
 
     init(app: AppState) {
       self.app = app
@@ -571,17 +571,17 @@ final class TwinWorkspaceColumnPreview: NSView {
         let ps = plusImage?.size ?? .zero
         plus.contents = plusImage?.image
         plus.contentsScale = plusImage?.scale ?? scale
-        let fs = addTitle.twinFrameSize
+        let fs = addTitle.intrinsicContentSize
         let addWidth = fs.width - 4 + 6 + ps.width
         var hint: String?
         for candidate in ["or drag a page here to pin it", "or drag a page here"] {
           addHint.stringValue = candidate
-          if addHint.twinFrameSize.width - 4 <= box.width, addWidth <= box.width { hint = candidate; break }
+          if addHint.intrinsicContentSize.width - 4 <= box.width, addWidth <= box.width { hint = candidate; break }
         }
         let showsAdd = addWidth <= box.width
         addTitle.isHidden = !showsAdd
         addHint.isHidden = hint == nil
-        let hs = addHint.twinFrameSize
+        let hs = addHint.intrinsicContentSize
         let block = (showsAdd ? fs.height : ps.height) + (hint != nil ? 1 + hs.height : 0)
         var y = (box.height - block) / 2
         if showsAdd {
@@ -644,7 +644,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     weak var workspace: Workspace? { didSet { needsLayout = true } }
     private let icon = CALayer()
     private let hat = CALayer()
-    private let name = NSTextField(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -695,7 +695,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         .foregroundColor: NSColor.labelColor.opacity(0.9),
       ])
       name.alphaValue = italic ? 0.7 : 1
-      let s = name.twinFrameSize
+      let s = name.intrinsicContentSize
       name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, bounds.width - Metrics.tabPadding - x + 2),
                           height: ceil(s.height))
     }
@@ -707,7 +707,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     weak var workspace: Workspace? { didSet { needsLayout = true } }
     private let hairline = CALayer()
     private let broom = CALayer()
-    private let clear = NSTextField(labelWithString: "Clear")
+    private let clear = TwinLabel(labelWithString: "Clear")
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -740,7 +740,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       // From the right: Clear (12 pt medium, 7 pt each side), 4 pt, the broom in a 26 pt box; the hairline before them.
       let right = bounds.width - (Metrics.tabContentInset - 10)
       clear.textColor = ink
-      let cs = clear.twinFrameSize
+      let cs = clear.intrinsicContentSize
       let clearBox = CGRect(x: right - (cs.width - 4) - 14, y: 0, width: (cs.width - 4) + 14, height: bounds.height)
       clear.frame = CGRect(x: clearBox.minX + 7 - 2, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
       clear.alphaValue = canClear ? 1 : 0.45
