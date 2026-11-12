@@ -214,6 +214,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           ("an account that never finished setup", ["setupFinished": false], false, .full),
           ("finished on another Mac, nothing synced", ["setupFinished": true], false, .full),
           ("finished on another Mac, its library synced", ["setupFinished": true], true, .short),
+          ("never finished, its library synced", ["setupFinished": false], true, .full),
           ("an existing account, a server without the flag", ["serverWithoutSetupFlag": true], false, .skipped),
         ]
         for (index, (what, existing, synced, expect)) in cases.enumerated() {
@@ -239,6 +240,8 @@ final class DewAccountSuites: E2ESuiteProvider {
           ctx.expect(backend.account.isSignedIn, "\(what): signs in")
           try await ctx.waitUntil("\(what): checked in", timeout: 5) { backend.account.setupRoute != nil }
           app.reconcileAccountOnboarding()
+          // A synced library turns Workspaces & Pages sync on by itself; nothing synced, it stays off.
+          ctx.expectEqual(sync.autoSync.contains(.session), synced, "\(what): auto-sync \(synced ? "on by itself" : "stays off")")
           switch expect {
           case .full:
             ctx.expect(app.onboarding === setup && !setup.model.isShort, "\(what): the whole setup")
@@ -247,7 +250,10 @@ final class DewAccountSuites: E2ESuiteProvider {
           case .short:
             ctx.expect(app.onboarding === setup && setup.model.isShort, "\(what): the short setup")
             ctx.expectEqual(setup.model.path, [.defaultBrowser, .welcome], "\(what): the default browser and the welcome")
-            ctx.expect(sync.autoSync.contains(.session), "\(what): Workspaces & Pages sync on, so the library comes")
+            // Turned off by the user, a later check-in doesn't turn it back on.
+            sync.setAutoSync([], showNotification: false)
+            app.reconcileAccountOnboarding()
+            ctx.expect(!sync.autoSync.contains(.session), "\(what): turned off, it stays off")
             // A later check-in doesn't move it, and finishing it tells the server.
             app.reconcileAccountOnboarding()
             ctx.expectEqual(setup.model.page, .defaultBrowser, "\(what): a second check-in leaves it")

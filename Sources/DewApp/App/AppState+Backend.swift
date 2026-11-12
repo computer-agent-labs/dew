@@ -12,6 +12,7 @@ extension AppState {
   /// setup's sign-in (`isNew`) goes through it.
   func reconcileAccountOnboarding() {
     guard let account = backend?.account, account.isSignedIn, account.profile != nil, let route = account.setupRoute else { return }
+    syncLibraryOnNewMac(account)
     // Set up on this Mac before the server kept the flag: it's finished, so the next Mac gets the short setup.
     if route != .serverWithoutFlag, account.profile?.setupFinished == false,
        OnboardingStateStore(userDataDirectory: services.dataDirectory).load().completed {
@@ -23,6 +24,20 @@ extension AppState {
     onboarding.completeForReturningAccount()
     self.onboarding = nil
     refreshDisplayedTabs(immediately: true)
+  }
+
+  /// A returning account with a synced library, signing in on a new Mac (its own folder, setup not done here yet):
+  /// auto-sync's Workspaces & Pages turns on by itself, so its workspaces come without asking. Once per account and
+  /// folder: turned off later, it stays off. Data the account doesn't own (a shared Mac, another account's) keeps the
+  /// guard (`SyncService.accountSeen`).
+  func syncLibraryOnNewMac(_ account: DewAccount) {
+    guard account.profile?.hasSyncedLibrary == true, account.ownsOpenData, let sync = backend?.sync,
+          let id = account.profile?.userID else { return }
+    let key = "sync.autoOnForSyncedLibrary.\(id)"
+    guard !defaults.bool(forKey: key), !OnboardingStateStore(userDataDirectory: services.dataDirectory).load().completed else { return }
+    defaults.set(true, forKey: key)
+    guard !sync.autoSync.contains(.session) else { return }
+    sync.setAutoSync(sync.autoSync.union(.session), showNotification: false)
   }
 
   func performBackendAction(_ action: BackendAction) {

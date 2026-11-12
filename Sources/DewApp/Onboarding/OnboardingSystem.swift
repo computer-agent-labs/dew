@@ -196,7 +196,7 @@ final class OnboardingSystem {
   @ObservationIgnored private var routeTaken = false
 
   /// The signed-in account's route (`DewAccount.SetupRoute`), taken once, before setup has moved on: the whole setup, or
-  /// the short one with auto-sync's Workspaces & Pages turned on, so the library it skips comes.
+  /// the short one (its library comes by sync, which the account's routing turns on: `AppState.syncLibraryOnNewMac`).
   func follow(_ route: DewAccount.SetupRoute) {
     guard !routeTaken, !model.completed else { return }
     let untouched = model.page == .importData && model.importStage == .pick
@@ -208,9 +208,6 @@ final class OnboardingSystem {
       guard untouched || [.defaultBrowser, .welcome].contains(model.page) else { routeTaken = true; return }
       routeTaken = true
       model.takeShortPath()
-      if let sync = env.backend?.sync, !sync.autoSync.contains(.session) {
-        sync.setAutoSync(sync.autoSync.union(.session), showNotification: false)
-      }
     case .serverWithoutFlag:
       break
     }
