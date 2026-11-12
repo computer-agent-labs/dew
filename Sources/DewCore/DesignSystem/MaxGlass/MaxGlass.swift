@@ -1,0 +1,74 @@
+#if DEW_MAX_GLASS
+import Foundation
+
+/// The "max glass" twin (2026-11-12): a build of Dew whose glass is drawn by our own backdrop layer
+/// (`MaxGlassView`) instead of Apple's Liquid Glass, to measure what the glass costs and what ours saves. Compiled only
+/// with `make build GLASS=max` (the `DEW_MAX_GLASS` condition); today's app has none of this.
+///
+/// The arm is fixed at launch, so a view never switches between kinds of glass while it's on screen:
+/// - `--dew-glass=own` (the twin's default): our glass.
+/// - `--dew-glass=system`: Apple's Liquid Glass, as today's app draws it (the A/A check against today's build).
+/// - `--dew-glass=off`: the fills alone, no backdrop on any Liquid Glass surface (liquid-glass-off; the materials stay
+///   Apple's);
+/// - `--dew-glass=offall`: no backdrop anywhere Dew draws one (Liquid Glass and the materials): the all-backdrop floor.
+/// Our glass's knobs, for measuring one at a time:
+/// - `--dew-glass-scale=<0.0625…1>`: the backdrop's sample scale (default 0.5, Apple's);
+/// - `--dew-glass-filter=own|apple`: our filter chain, or Apple's `glassBackground` on our layer (calibration).
+/// - `--dew-glass-backdrop=wallpaper|live`: what our glass shows behind the window (review fork, 2026-11-12): the
+///   desktop picture, blurred once, in an opaque window (`MaxGlassWallpaper`, the default), or a live backdrop in a
+///   see-through window (arm C0).
+/// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
+/// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
+public enum MaxGlass {
+  public enum Mode: String, Sendable { case own, system, off, offAll = "offall" }
+  public enum Filter: String, Sendable { case own, apple }
+  public enum Backdrop: String, Sendable { case wallpaper, live }
+
+  /// The arm this launch draws. `own` falls back to `system` when this macOS lacks the private classes ours needs
+  /// (`MaxGlassRecipe.isSupported`); `arm` says so, so such a run is never scored as ours.
+  public static let mode: Mode = {
+    let asked = requestedMode
+    return asked == .own && !MaxGlassRecipe.isSupported ? .system : asked
+  }()
+  public static let filter: Filter = value("--dew-glass-filter=").flatMap(Filter.init(rawValue:)) ?? .own
+  /// Measurement only (`DEW_SHELL_AGENT_GLOW_ALWAYS=1`): the agent glow
+  /// shows round the shown page with no agent at work, so the glass under a glow can be measured without driving one (a
+  /// release build asks before an agent may drive a page). Never set in normal use.
+  public static let glowAlways = ProcessInfo.processInfo.environment["DEW_SHELL_AGENT_GLOW_ALWAYS"] == "1"
+
+  public static let backdrop: Backdrop = value("--dew-glass-backdrop=").flatMap(Backdrop.init(rawValue:)) ?? .wallpaper
+
+  /// This launch draws wallpaper glass: our glass, the wallpaper backdrop, and a desktop picture it can read (else
+  /// live glass in a see-through window). Decided once: the main windows' opacity follows it.
+  @MainActor public static let usesWallpaperFrame: Bool = mode == .own && backdrop == .wallpaper && MaxGlassWallpaper.isReadable
+
+  /// The backdrop's sample scale: Apple's 0.5 unless a launch argument picks another.
+  public static let scale: Double = value("--dew-glass-scale=").flatMap(Double.init).map { min(1, max(0.0625, $0)) } ?? 0.5
+
+  private static let requestedMode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
+
+  /// The AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm and in the all-off floor, Apple's otherwise.
+  public static var drawsOwnMaterials: Bool { mode == .own || mode == .offAll }
+
+  /// Every knob of this launch in one line, for the launch log and each perf result.
+  @MainActor public static var arm: String {
+    let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
+    return "DewMaxGlass=1 glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
+      + (glowAlways ? " glowAlways=1" : "")
+  }
+
+  /// The backdrop part of `arm` (it needs the main actor: it reads the desktop picture once).
+  @MainActor private static var backdropLabel: String {
+    guard mode == .own else { return "" }
+    if backdrop == .wallpaper && !usesWallpaperFrame { return " backdrop=live(fallback)" }
+    return " backdrop=\(backdrop.rawValue)"
+  }
+
+  /// `--dew-glass-scale=` → the argument, else `DEW_GLASS_SCALE`.
+  private static func value(_ prefix: String) -> String? {
+    if let arg = ProcessInfo.processInfo.arguments.last(where: { $0.hasPrefix(prefix) }) { return String(arg.dropFirst(prefix.count)) }
+    let name = prefix.dropFirst(2).dropLast().replacingOccurrences(of: "-", with: "_").uppercased()
+    return ProcessInfo.processInfo.environment[name].flatMap { $0.isEmpty ? nil : $0 }
+  }
+}
+#endif

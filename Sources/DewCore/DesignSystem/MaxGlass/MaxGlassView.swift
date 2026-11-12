@@ -1,0 +1,161 @@
+#if DEW_MAX_GLASS
+import AppKit
+import QuartzCore
+import SwiftUI
+
+/// Our glass behind a view, in `shape` (the twin's `liquidGlass(in:)`, MaxGlass.swift): a `MaxGlassView` the size of the
+/// view, cut to the shape.
+struct MaxGlassBackground<S: Shape>: View {
+  let shape: S
+  @Environment(\.colorScheme) private var colorScheme
+  /// Read so a window turning opaque or see-through (`MaxGlassWallpaperView`) re-checks the backdrop's sampling.
+  @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
+
+  var body: some View {
+    MaxGlassRepresentable(outline: MaxGlassOutline(shape), dark: colorScheme == .dark, wallpaperWindow: wallpaperWindow)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+}
+
+/// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass), a mask for any other.
+public enum MaxGlassOutline {
+  case rect(radius: CGFloat, continuous: Bool)
+  case capsule
+  case circle
+  case path(AnyShape)
+
+  public init<S: Shape>(_ shape: S) {
+    switch shape {
+    case is Rectangle: self = .rect(radius: 0, continuous: false)
+    case let r as RoundedRectangle: self = .rect(radius: r.cornerSize.width, continuous: r.style == .continuous)
+    case is Capsule: self = .capsule
+    case is Circle: self = .circle
+    default: self = .path(AnyShape(shape))
+    }
+  }
+
+  /// The corner radius and curve for a box of `size` (none for a free path: that one takes a mask).
+  func corner(in size: CGSize) -> (CGFloat, CALayerCornerCurve) {
+    switch self {
+    case let .rect(radius, continuous): (radius, continuous ? .continuous : .circular)
+    case .capsule: (min(size.width, size.height) / 2, .continuous)
+    case .circle: (min(size.width, size.height) / 2, .circular)
+    case .path: (0, .circular)
+    }
+  }
+}
+
+private struct MaxGlassRepresentable: NSViewRepresentable {
+  let outline: MaxGlassOutline
+  let dark: Bool
+  let wallpaperWindow: Bool
+
+  func makeNSView(context: Context) -> MaxGlassView {
+    let view = MaxGlassView()
+    view.outline = outline
+    view.dark = dark
+    return view
+  }
+
+  func updateNSView(_ view: MaxGlassView, context: Context) {
+    view.outline = outline
+    view.dark = dark
+    view.matchWindowOpacity()
+  }
+}
+
+/// Our own glass: a WindowServer-aware backdrop layer (it sees the wallpaper, other apps' windows and our own layers
+/// under it, with no permission) running our filter chain (`MaxGlassRecipe`), cut to a shape. Apple's Liquid Glass is
+/// the same kind of layer with its `glassBackground` filter at half the window's resolution (probe, a
+/// development Mac on macOS 27.0.1); ours is there to ask WindowServer for less.
+///
+/// With Reduce Transparency on it draws no backdrop: the fills over it go opaque-looking on their own, as with the
+/// system's glass (`MaxGlassRecipe.reducedFill`).
+final class MaxGlassView: NSView {
+  var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) { didSet { needsLayout = true } }
+  var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
+
+  private let root = CALayer()
+  private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
+  /// The light glass's milky veil over the blur (Apple's face fill colour), clear in dark glass; with Reduce
+  /// Transparency, the solid stand-in for the whole glass.
+  private let tone = CALayer()
+  private var shapeMask: CAShapeLayer?
+  private var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    // A layer-hosting view: its layer is set before wantsLayer, and AppKit never draws into it.
+    layer = root
+    wantsLayer = true
+    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (the mask's path is top-left)
+    root.addSublayer(backdrop)
+    root.addSublayer(tone)
+    applyRecipe()
+    // A selector observer: the notification centre drops it when the view goes.
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
+                                                      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func displayOptionsChanged() {
+    reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    applyRecipe()
+  }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  /// In an opaque window (wallpaper glass) there's nothing behind the window to see: the backdrop samples only the
+  /// window's own layers, without WindowServer's behind-window capture. In a see-through window it sees what's behind.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    matchWindowOpacity()
+  }
+
+  /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
+  /// not): SwiftUI updates the view then, after the window's opacity has changed.
+  func matchWindowOpacity() {
+    guard let window, MaxGlassRecipe.isSupported else { return }
+    let aware = !window.isOpaque
+    if (backdrop.value(forKey: "windowServerAware") as? Bool) != aware { backdrop.setValue(aware, forKey: "windowServerAware") }
+  }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    let bounds = self.bounds
+    backdrop.frame = bounds
+    tone.frame = bounds
+    switch outline {
+    case let .rect(radius, continuous): cut(radius: radius, curve: continuous ? .continuous : .circular)
+    case .capsule: cut(radius: min(bounds.width, bounds.height) / 2, curve: .continuous)
+    case .circle: cut(radius: min(bounds.width, bounds.height) / 2, curve: .circular)
+    case let .path(shape):
+      root.cornerRadius = 0
+      root.masksToBounds = false
+      let mask = shapeMask ?? CAShapeLayer()
+      mask.frame = bounds
+      mask.path = shape.path(in: bounds).cgPath
+      if shapeMask == nil { shapeMask = mask; root.mask = mask }
+    }
+    MaxGlassRecipe.setEnabled(backdrop, !reduceTransparency && bounds.width >= 1 && bounds.height >= 1)
+  }
+
+  private func cut(radius: CGFloat, curve: CALayerCornerCurve) {
+    if shapeMask != nil { root.mask = nil; shapeMask = nil }
+    root.cornerRadius = radius
+    root.cornerCurve = curve
+    root.masksToBounds = true
+  }
+
+  private func applyRecipe() {
+    MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, reduceTransparency: reduceTransparency)
+    needsLayout = true
+  }
+}
+#endif

@@ -1,6 +1,10 @@
 .PHONY: all app deps bootstrap gen build run try test e2e perf clean
-DERIVED := build/DerivedData
 CONFIG ?= Debug
+# `GLASS=max`: the "max glass" twin (our own glass in place of Liquid Glass; MaxGlass.swift), built beside today's app
+# in build/DerivedData-maxglass. Same commit, same engine; scripts/dev-app.sh --max-glass opens it.
+GLASS ?=
+DERIVED := build/DerivedData$(if $(filter max,$(GLASS)),-maxglass)
+GLASS_FLAGS := $(if $(filter max,$(GLASS)),DEW_GLASS_CONDITION=DEW_MAX_GLASS)
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Dew.app
 
 # Clean checkout → runnable app: `make` (installs missing xcodegen/cmake/ninja via Homebrew, fetches CEF, builds).
@@ -24,7 +28,7 @@ else
 endif
 
 build: gen
-	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(DERIVED) -quiet build
+	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) build
 
 # The build's default profile, on the real backend: ~/Library/Application Support/Dew (com.dewbrowser.macos.dev) for a
 # Debug build, or "Dew (<bundle id>)" for the id Config/identity.local.xcconfig gives it; a Release build opens the
@@ -34,7 +38,7 @@ run: build
 
 # This checkout's own instance: its profile in /tmp, a mock backend, signed in to a demo account (scripts/dev-app.sh).
 try: build
-	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release)
+	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(filter max,$(GLASS)),--max-glass)
 
 test: gen
 	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet test

@@ -60,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
+    #if DEW_MAX_GLASS
+    NSLog("MaxGlass: %@", MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    #endif
+    MaxGlassCensus.startIfAsked()
     _ = DewFont.registerBundledFonts()
     do {
       try openAccountData(firstLaunch: true)

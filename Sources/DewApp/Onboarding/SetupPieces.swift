@@ -168,7 +168,12 @@ struct SetupCard<Column: View, Right: View>: View {
       right.padding(20)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background { SignInGlass(cornerRadius: cornerRadius) }
+    .background {
+      SignInGlass(cornerRadius: cornerRadius)
+        #if DEW_MAX_GLASS
+        .environment(\.maxGlassOverDesktop, true)   // the setup card is the window, right on the desktop
+        #endif
+    }
   }
 }
 

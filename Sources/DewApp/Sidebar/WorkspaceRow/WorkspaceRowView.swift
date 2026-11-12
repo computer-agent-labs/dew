@@ -711,6 +711,9 @@ private struct WorkspaceRowRestBackground: View {
     Group {
       if let glassOpacity {
         FrameGlass(fill: fill, shape: shape, fillOpacity: glassOpacity)
+          #if DEW_MAX_GLASS
+          .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
+          #endif
       } else {
         shape.fill(fill)
       }
