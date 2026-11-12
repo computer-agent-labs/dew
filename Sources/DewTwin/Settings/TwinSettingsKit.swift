@@ -36,6 +36,8 @@ enum TwinSettings {
     var indent: CGFloat = 0
     /// The button is greyed (`.disabled`, `StandardButtonStyle.disabledOpacity`) and does nothing.
     var controlDisabled = false
+    /// A picker's width other than `SettingsMetrics.pickerWidth` (180).
+    var controlWidth: CGFloat?
   }
 
   struct Group {
@@ -284,7 +286,9 @@ final class TwinSettingsRowView: NSView {
       let label = NSTextField(labelWithString: buttonTitle)
       label.font = TwinSettings.titleFont
       button.content.addSubview(label)
+      // `.simple(…, slim: true)`: the colour at 30 %, at 20 % while hovered.
       button.color = (prominent ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.3)
+      button.hoveredColor = (prominent ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.2)
       if row.controlDisabled {
         button.alphaValue = 0.5
         button.scaleAmount = nil
@@ -330,7 +334,7 @@ final class TwinSettingsRowView: NSView {
       let s = label.intrinsicContentSize
       return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
     }
-    if control is NSPopUpButton { return CGSize(width: 180, height: control.intrinsicContentSize.height) }
+    if control is NSPopUpButton { return CGSize(width: row.controlWidth ?? 180, height: control.intrinsicContentSize.height) }
     if control is NSProgressIndicator { return CGSize(width: 16, height: 16) }
     return control.intrinsicContentSize
   }

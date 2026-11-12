@@ -86,6 +86,7 @@ final class TwinPreferences: NSView {
       view = AppExtras.settings?.aiPage(env: env, app: app) { [weak self] in self?.select($0) }
         ?? TwinGeneralPreferences.advanced(env: env, app: app)
     case .account: view = TwinAccountPreferences.page(env: env, app: app)
+    case .shortcuts: view = TwinShortcutsPage(env: env, app: app)
     default:
       TwinStub.notBuilt("Settings › \(selected.name)")
       view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "\(self.selected.name) isn't in this build yet.")])] }

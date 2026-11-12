@@ -169,6 +169,7 @@ final class TwinAccountProfileRow: NSView {
     let ls = logOutLabel.intrinsicContentSize
     let bs = CGSize(width: ls.width - 4 + 8 + 20, height: ls.height + 4)
     logOut.color = NSColor.secondaryLabelColor.opacity(0.3)
+    logOut.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
     logOut.frame = CGRect(x: bounds.width - 14 - bs.width, y: (bounds.height - bs.height) / 2, width: bs.width, height: bs.height)
     logOutLabel.frame = CGRect(x: (bs.width - ls.width) / 2, y: (bs.height - ls.height) / 2, width: ls.width, height: ls.height)
     // The two lines beside the avatar, 3 pt apart, centred on it.

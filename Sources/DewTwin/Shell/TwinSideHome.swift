@@ -8,6 +8,8 @@ import DewCore
 class TwinStandardButton: NSView {
   var action: (() -> Void)?
   var color: NSColor = .clear { didSet { needsLayout = true } }
+  /// The hover fill instead of `color` a step lighter (`StandardButtonStyle.hoveredColor`); pressed, it a step lighter.
+  var hoveredColor: NSColor? { didSet { needsLayout = true } }
   var radius: CGFloat = 5 { didSet { layer?.cornerRadius = radius } }
   var scaleAmount: CGFloat? = 0.97
   /// The press shrinks the content only (`.content`), else the whole button.
@@ -35,7 +37,11 @@ class TwinStandardButton: NSView {
 
   override var isFlipped: Bool { true }
 
-  private var fill: NSColor { pressed ? color.highlighted(.mild) : hovering ? color.highlighted(.low) : color }
+  private var fill: NSColor {
+    if pressed { return hoveredColor?.highlighted(.low) ?? color.highlighted(.mild) }
+    if hovering { return hoveredColor ?? color.highlighted(.low) }
+    return color
+  }
 
   override func layout() {
     super.layout()

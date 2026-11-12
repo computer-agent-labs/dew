@@ -1,0 +1,823 @@
+import AppKit
+import DewCore
+
+/// Settings › Shortcuts (`ShortcutsRemappingView`, in AppKit): the Options group, then "N changed" once something is, the
+/// search field with "Reset to default", and every remappable command by category, one card each, with its keys in
+/// boxes you click to record new ones; a clash's count and "Show conflicts" under the list.
+///
+/// Not built yet: the remove button's "Remove shortcut" tooltip (`TwinStub`).
+@MainActor
+final class TwinShortcutsPage: NSView {
+  private let env: CommandEnvironment
+  private let app: AppState
+  private let scroll = NSScrollView()
+  private let column = TwinSettingsPage.Flipped()
+  private let fade = CAGradientLayer()
+  private var parts: [NSView] = []
+  private var observation: TwinObservation?
+  private let search: TwinPrefSearchField
+  private let reset = TwinStandardButton()
+  private let resetLabel = NSTextField(labelWithString: "Reset to default")
+  private let conflictText = NSTextField(labelWithString: "")
+  private let conflictButton = TwinStandardButton()
+  private let conflictLabel = NSTextField(labelWithString: "")
+  private var filterConflicts = false
+  /// The command the pointer is on (or whose keys are being recorded).
+  private var activeCommand: CommandID?
+  private let recordingPopover = TwinRecordingPopover()
+
+  private var store: ShortcutStore { env.shortcuts }
+
+  init(env: CommandEnvironment, app: AppState) {
+    self.env = env
+    self.app = app
+    search = TwinPrefSearchField(app: app, placeholder: "Search shortcuts")
+    super.init(frame: .zero)
+    wantsLayer = true
+    TwinStub.notBuilt("Settings › Shortcuts' Remove shortcut tooltip")
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.documentView = column
+    addSubview(scroll)
+    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    scroll.wantsLayer = true
+    scroll.layer?.mask = fade
+    search.changed = { [weak self] in self?.rebuild() }
+    resetLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
+    reset.content.addSubview(resetLabel)
+    reset.action = { [weak self] in self?.confirmReset() }
+    reset.setAccessibilityLabel("Reset to default")
+    conflictText.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+    addSubview(conflictText)
+    conflictLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
+    conflictLabel.alignment = .center
+    conflictButton.content.addSubview(conflictLabel)
+    conflictButton.action = { [weak self] in
+      guard let self else { return }
+      self.filterConflicts.toggle()
+      self.rebuild()
+    }
+    addSubview(conflictButton)
+    E2EViewFramesTwin.tag(scroll, "preferences.shortcuts.list")
+    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.rebuild() })
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// What the page shows, read so a change to it builds the page again.
+  private func readState() {
+    _ = store.revision
+    _ = env.settings.settings
+    _ = env.keyboard.recording.map { "\($0.id.rawValue)\(String(describing: $0.shortcut))" }
+    _ = app.palette.accent
+  }
+
+  // MARK: Sections
+
+  /// Commands with a row, a persisted id and no fixed shortcut, in palette order, grouped by category; commands with a
+  /// default shortcut first within each category.
+  private func sections(conflicting: Set<Shortcut>) -> [(CommandCategory, [PaletteCommand])] {
+    let remappable = store.remappableIDs
+    let terms = search.text.lowercased().split(separator: " ", omittingEmptySubsequences: true)
+    var result: [(CommandCategory, [PaletteCommand])] = []
+    for command in env.paletteCommands() where remappable.contains(command.id) && !command.immutableShortcut {
+      let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "") + " " + command.shortcutStrings.joined(separator: " "))
+        .split(separator: " ", omittingEmptySubsequences: true)
+      if let last = terms.last {
+        guard terms.dropLast().allSatisfy({ haystack.contains($0) }), haystack.contains(where: { $0.hasPrefix(last) }) else { continue }
+      }
+      if filterConflicts, !store.shortcuts(for: command.id).contains(where: conflicting.contains) { continue }
+      if let index = result.firstIndex(where: { $0.0 == command.row.category }) {
+        result[index].1.append(command)
+      } else {
+        result.append((command.row.category, [command]))
+      }
+    }
+    let defaults = store.defaultStandardMapping
+    return result.map { category, commands in
+      (category, commands.filter { defaults[$0.id] != nil } + commands.filter { defaults[$0.id] == nil })
+    }
+  }
+
+  private func rebuild() {
+    let conflicting = store.conflictingShortcuts
+    if filterConflicts, conflicting.isEmpty { filterConflicts = false }
+    let conflictingSet = Set(conflicting)
+    for part in parts { part.removeFromSuperview() }
+    parts = []
+    parts.append(TwinPrefSectionLabel("Options", top: 4))
+    parts.append(TwinSettingsGroupView(app: app, group: options()) { [weak self] in self?.rebuild() })
+    if store.remappedCount > 0 { parts.append(TwinPrefSectionLabel("\(store.remappedCount) changed", top: 4)) }
+    parts.append(searchRow())
+    for (category, commands) in sections(conflicting: conflictingSet) {
+      parts.append(TwinPrefSectionLabel(category.sectionTitle, top: 12))
+      let rows = commands.map { command in
+        TwinSettings.Row(title: command.row.title, custom: { [weak self] _ in
+          guard let self else { return (NSView(), 44) }
+          return (TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet), 44)
+        })
+      }
+      parts.append(TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: rows)) {})
+    }
+    for part in parts { column.addSubview(part) }
+    // Under the list: how many clash, and the filter.
+    conflictText.isHidden = conflicting.isEmpty
+    conflictButton.isHidden = conflicting.isEmpty
+    conflictText.stringValue = conflicting.count == 1 ? "1 shortcut shares its keys." : "\(conflicting.count) shortcuts share keys."
+    conflictLabel.stringValue = filterConflicts ? "Clear filter" : "Show conflicts"
+    conflictButton.color = (filterConflicts ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.3)
+    conflictButton.hoveredColor = app.palette.accent.opacity(0.2)
+    // The recording popover follows the recording.
+    recordingPopover.update(env: env, app: app, anchor: recordingAnchor())
+    needsLayout = true
+  }
+
+  private func options() -> TwinSettings.Group {
+    let settings = env.settings
+    let modes = ShortcutMappingMode.allCases
+    let clashes = ShortcutModePreference.allCases
+    var rows = [TwinSettings.Row(title: "Shortcut style", subtitle: "Modern is easy to learn and friendly to single keys.",
+                                 control: .picker(id: "Preferred Shortcut System", titles: modes.map(\.title),
+                                                  selected: { modes.firstIndex(of: settings.settings.shortcutMappingMode) ?? 0 },
+                                                  pick: { [env] in env.setMappingMode(modes[$0]) }))]
+    if settings.settings.shortcutMappingMode == .traditional {
+      rows.append(TwinSettings.Row(title: "Single-key shortcuts", subtitle: "Shortcuts without ⌘, like pressing a letter.",
+                                   control: .toggle(id: "Allow single key shortcuts", disabled: false, disabledValue: false,
+                                                    get: { settings.settings.enableSingleKeyShortcuts },
+                                                    set: { settings.settings.enableSingleKeyShortcuts = $0 })))
+    }
+    let keys = store.shortcuts(for: .searchFromAnyApp).first.map { " with \(store.glyphs(for: $0))" } ?? ""
+    rows.append(TwinSettings.Row(title: "Search from any app\(keys)",
+                                 subtitle: "The search shows over the app in front; what you pick opens in a mini-window.",
+                                 control: .toggle(id: nil, disabled: false, disabledValue: false, get: { settings.settings.searchFromAnyApp },
+                                                  set: { settings.settings.searchFromAnyApp = $0 })))
+    rows.append(TwinSettings.Row(title: "One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
+                                 control: .toggle(id: "Enter and Leave Focus mode with the same shortcut", disabled: false, disabledValue: false,
+                                                  get: { settings.settings.mergeEnterAndExitFocusMode },
+                                                  set: { settings.settings.mergeEnterAndExitFocusMode = $0 })))
+    var clash = TwinSettings.Row(title: "When shortcuts clash", subtitle: "Which wins when a website uses the same keys.",
+                                 control: .picker(id: "If shortcuts conflict…", titles: clashes.map(\.text),
+                                                  selected: { clashes.firstIndex(of: settings.settings.shortcutPreference) ?? 0 },
+                                                  pick: { [env] in env.setShortcutPreference(clashes[$0]) }))
+    clash.controlWidth = 260
+    rows.append(clash)
+    rows.append(TwinSettings.Row(title: "Use Control as the override key",
+                                 subtitle: settings.settings.overrideModifier == .control ? "Update any shortcuts of yours that use Control."
+                                   : "Use it if the Globe (fn) key doesn't work for you.",
+                                 control: .toggle(id: "Use control as override modifier", disabled: false, disabledValue: false,
+                                                  get: { settings.settings.overrideModifier == .control },
+                                                  set: { settings.settings.overrideModifier = $0 ? .control : .function })))
+    return TwinSettings.Group(title: nil, footer: nil, rows: rows)
+  }
+
+  /// The search field, and "Reset to default" after it while anything is changed (10 pt above and below).
+  private func searchRow() -> NSView {
+    let row = TwinSettingsPage.Flipped()
+    row.addSubview(search)
+    if !store.isDefaultMapping {
+      row.addSubview(reset)
+      reset.color = NSColor.secondaryLabelColor.opacity(0.3)
+      reset.hoveredColor = NSColor.alert.opacity(0.2)
+    }
+    return row
+  }
+
+  private func confirmReset() {
+    let count = store.remappedCount
+    let noun = count == 1 ? "shortcut" : "shortcuts"
+    let alert = NSAlert()
+    alert.messageText = "Are you sure?"
+    alert.informativeText = "This will reset \(count) \(noun) to the default."
+    alert.addButton(withTitle: "Reset \(count) \(noun)")
+    alert.addButton(withTitle: "Cancel")
+    guard let window else { return }
+    alert.beginSheetModal(for: window) { [weak self] response in
+      if response == .alertFirstButtonReturn { self?.store.resetAll() }
+    }
+  }
+
+  // MARK: Rows' state
+
+  func isActive(_ id: CommandID) -> Bool { activeCommand == id }
+
+  func setActive(_ id: CommandID, _ on: Bool) {
+    if on { activeCommand = id } else if activeCommand == id { activeCommand = nil }
+  }
+
+  private func recordingAnchor() -> NSView? {
+    guard let recording = env.keyboard.recording else { return nil }
+    for part in parts {
+      for row in part.allSubviews() {
+        if let row = row as? TwinShortcutRemapRow, row.command.id == recording.id { return row.box(for: recording.shortcut) }
+      }
+    }
+    return nil
+  }
+
+  // MARK: Layout
+
+  override func layout() {
+    super.layout()
+    // The conflicts line under the list, 15 pt below it.
+    var listHeight = bounds.height
+    if !conflictText.isHidden {
+      let ls = conflictLabel.intrinsicContentSize
+      let bs = CGSize(width: 120 + 20, height: ls.height + 16)
+      listHeight -= bs.height + 15
+      let ts = conflictText.intrinsicContentSize
+      conflictText.textColor = .labelColor
+      conflictText.frame = CGRect(x: -2, y: listHeight + 15 + (bs.height - ts.height) / 2, width: ts.width, height: ts.height)
+      // The button is centred in the second half of what the text leaves (a `Spacer` and a full-width frame share it).
+      let rest = bounds.width - (ts.width - 4)
+      let center = (ts.width - 4) + rest * 0.75
+      conflictButton.frame = CGRect(x: center - bs.width / 2, y: listHeight + 15, width: bs.width, height: bs.height)
+      conflictLabel.frame = CGRect(x: 10, y: (bs.height - ls.height) / 2, width: 120, height: ls.height)
+    }
+    scroll.frame = CGRect(x: 0, y: 0, width: bounds.width + 14, height: listHeight)
+    fade.frame = scroll.bounds
+    let h = max(1, listHeight)
+    fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
+    let width = bounds.width
+    var y: CGFloat = 0
+    for (k, part) in parts.enumerated() {
+      let ph: CGFloat
+      switch part {
+      case let label as TwinPrefSectionLabel:
+        ph = label.height
+      case let group as TwinSettingsGroupView:
+        ph = group.height(width: width)
+      default:
+        // The search row.
+        let fs = search.fittingSize
+        ph = 10 + fs.height + 10
+        var end = width
+        if reset.superview === part {
+          let ls = resetLabel.intrinsicContentSize
+          let bs = CGSize(width: ls.width - 4 + 20, height: ls.height + 16)
+          reset.frame = CGRect(x: width - bs.width, y: 10 + (fs.height - bs.height) / 2, width: bs.width, height: bs.height)
+          resetLabel.frame = CGRect(x: 8, y: 8, width: ls.width, height: ls.height)
+          end = reset.frame.minX - 5
+        }
+        search.frame = CGRect(x: 0, y: 10, width: end, height: fs.height)
+      }
+      part.frame = CGRect(x: 0, y: y, width: width, height: ph)
+      y += ph
+      // Options' card, then 14 pt; each category's card, then 12 pt.
+      if part is TwinSettingsGroupView { y += k == 1 ? 24 - 10 : 24 - 12 }
+    }
+    y += 100
+    column.frame = CGRect(x: 0, y: 0, width: width, height: max(listHeight, y))
+  }
+}
+
+/// A group label over a hand-built list (`PrefSectionHeader`): the group label's font and grey, 14 pt in, `top` above
+/// and 8 pt below.
+@MainActor
+final class TwinPrefSectionLabel: NSView {
+  private let label = NSTextField(labelWithString: "")
+  private let top: CGFloat
+
+  init(_ title: String, top: CGFloat) {
+    self.top = top
+    super.init(frame: .zero)
+    label.font = TwinSettings.groupLabelFont
+    label.stringValue = title
+    addSubview(label)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  var height: CGFloat { top + ceil(label.intrinsicContentSize.height) + 8 }
+
+  override func layout() {
+    super.layout()
+    label.textColor = TwinSettings.secondaryText
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: 14 - 2, y: top, width: s.width, height: s.height)
+  }
+}
+
+/// `PrefSearchField`: a magnifier and a plain 13 pt field, 8 pt in on the left, 5 on the right, 8 above and below, on
+/// the theme's background a step lighter, r5; a clear button (✕ circle) at the end while there's text.
+@MainActor
+final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
+  private let app: AppState
+  private let glass = CALayer()
+  private let field = NSTextField()
+  private let clear = TwinBasicButton(symbol: "xmark.circle.fill")
+  var changed: (() -> Void)?
+
+  var text: String { field.stringValue }
+
+  init(app: AppState, placeholder: String) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 5
+    layer?.cornerCurve = .continuous
+    glass.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glass)
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.font = .systemFont(ofSize: 13)
+    field.placeholderString = placeholder
+    field.delegate = self
+    field.cell?.isScrollable = true
+    field.cell?.wraps = false
+    addSubview(field)
+    clear.action = { [weak self] in
+      guard let self else { return }
+      self.field.stringValue = ""
+      self.textChanged()
+    }
+    clear.setAccessibilityLabel("Clear")
+    addSubview(clear)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize { NSSize(width: 200, height: ceil(field.intrinsicContentSize.height) + 16) }
+
+  func controlTextDidChange(_ obj: Notification) { textChanged() }
+
+  private func textChanged() {
+    needsLayout = true
+    changed?()
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    var x: CGFloat = 8
+    if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
+      glass.contents = g.image
+      glass.contentsScale = g.scale
+      glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      x += g.size.width + 5
+    }
+    let cs = clear.fittingSize
+    clear.frame = CGRect(x: bounds.width - 5 - 3 - cs.width, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
+    clear.isHidden = field.stringValue.isEmpty
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: x - 2, y: (bounds.height - fh) / 2, width: max(0, bounds.width - 5 - x + 2), height: fh)
+  }
+}
+
+/// `.buttonStyle(.basic)`: what's in it at 70 %, 90 % while hovered, 100 % pressed (interactive spring).
+@MainActor
+final class TwinBasicButton: NSView {
+  private let glyph = CALayer()
+  private let label = NSTextField(labelWithString: "")
+  private let symbol: String?
+  private let pointSize: CGFloat
+  private let color: NSColor
+  var action: (() -> Void)?
+  private var hovering = false
+  private var pressed = false
+  private var tracking: NSTrackingArea?
+
+  init(symbol: String, pointSize: CGFloat = 13, color: NSColor = .labelColor) {
+    self.symbol = symbol
+    self.pointSize = pointSize
+    self.color = color
+    super.init(frame: .zero)
+    commonInit()
+  }
+
+  init(title: String, font: NSFont) {
+    symbol = nil
+    pointSize = font.pointSize
+    color = .labelColor
+    super.init(frame: .zero)
+    label.font = font
+    label.stringValue = title
+    addSubview(label)
+    commonInit()
+  }
+
+  private func commonInit() {
+    wantsLayer = true
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glyph)
+    layer?.opacity = 0.7
+    setAccessibilityRole(.button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var rendered: TwinSymbols.Rendered? {
+    symbol.flatMap { TwinSymbols.image($0, pointSize: pointSize, color: color, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) }
+  }
+
+  override var fittingSize: NSSize {
+    if symbol != nil { return rendered?.size ?? .zero }
+    let s = label.intrinsicContentSize
+    return NSSize(width: s.width - 4, height: s.height)
+  }
+
+  override func layout() {
+    super.layout()
+    if let r = rendered {
+      glyph.contents = r.image
+      glyph.contentsScale = r.scale
+      glyph.frame = CGRect(x: (bounds.width - r.size.width) / 2, y: (bounds.height - r.size.height) / 2, width: r.size.width, height: r.size.height)
+    } else {
+      label.textColor = .labelColor
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    }
+  }
+
+  private func refresh() {
+    let opacity: CGFloat = hovering ? (pressed ? 1 : 0.9) : 0.7
+    TwinLayerMotion.set(layer!, "opacity", to: opacity, animation: AnimationPolicy.app(.interactiveSpring()))
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; refresh() }
+  override func mouseExited(with event: NSEvent) { hovering = false; refresh() }
+  override func mouseDown(with event: NSEvent) { pressed = true; refresh() }
+  override func mouseUp(with event: NSEvent) {
+    pressed = false
+    refresh()
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+  }
+}
+
+/// One command (`ShortcutRemapRow`): 44 pt, its keys side by side at the end, each in a box; hovered, "Revert to Default"
+/// (when changed) and a remove ✕ before each key; a clash's warning sign before the name (medium when changed or
+/// clashing). Right-click: Duplicate.
+@MainActor
+final class TwinShortcutRemapRow: NSView {
+  private weak var page: TwinShortcutsPage?
+  let command: PaletteCommand
+  private let conflicting: Set<Shortcut>
+  private let warning = CALayer()
+  private let title = NSTextField(labelWithString: "")
+  private let revert = TwinBasicButton(title: "Revert to Default", font: TwinSettings.subtitleFont)
+  private var boxes: [KeyBox] = []
+  private var removes: [TwinBasicButton?] = []
+  private var tracking: NSTrackingArea?
+
+  private var env: CommandEnvironment? { page.map { $0.envForRows } }
+
+  init(page: TwinShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>) {
+    self.page = page
+    self.command = command
+    self.conflicting = conflicting
+    super.init(frame: .zero)
+    wantsLayer = true
+    warning.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(warning)
+    title.font = TwinSettings.titleFont
+    title.stringValue = command.row.title
+    title.lineBreakMode = .byTruncatingTail
+    addSubview(title)
+    let env = page.envForRows
+    let store = env.shortcuts
+    revert.action = { store.resetToDefault(command.id) }
+    addSubview(revert)
+    for shortcut in slots(env) {
+      let box = KeyBox(row: self, shortcut: shortcut)
+      boxes.append(box)
+      addSubview(box)
+      if let shortcut {
+        let remove = TwinBasicButton(symbol: "multiply.circle.fill", color: .secondaryLabelColor)
+        remove.action = { store.clear(shortcut, for: command.id) }
+        remove.setAccessibilityLabel("Remove shortcut")
+        removes.append(remove)
+        addSubview(remove)
+      } else {
+        removes.append(nil)
+      }
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func slots(_ env: CommandEnvironment) -> [Shortcut?] {
+    let shortcuts = env.shortcuts.shortcuts(for: command.id)
+    let recording = env.keyboard.recording
+    let duplicating = recording?.id == command.id && recording?.shortcut == nil
+    return shortcuts + (shortcuts.isEmpty || duplicating ? [nil] : [])
+  }
+
+  var active: Bool { page?.isActive(command.id) ?? false }
+
+  func box(for shortcut: Shortcut?) -> NSView? { boxes.first { $0.shortcut == shortcut } }
+
+  fileprivate func isRecording(_ shortcut: Shortcut?) -> Bool {
+    guard let recording = env?.keyboard.recording else { return false }
+    return recording.id == command.id && recording.shortcut == shortcut
+  }
+
+  fileprivate func record(_ shortcut: Shortcut?) {
+    env?.keyboard.recording = (command.id, shortcut)
+    if !active { setActive(true) }
+  }
+
+  fileprivate func isConflicting(_ shortcut: Shortcut?) -> Bool { shortcut.map(conflicting.contains) ?? false }
+
+  private func setActive(_ on: Bool) {
+    page?.setActive(command.id, on)
+    needsLayout = true
+    for box in boxes { box.needsLayout = true }
+  }
+
+  override func layout() {
+    super.layout()
+    guard let env else { return }
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let store = env.shortcuts
+    let isDefault = store.isDefault(command.id)
+    let conflicted = boxes.contains { isConflicting($0.shortcut) }
+    let active = self.active
+    // From the end: the boxes (each with its ✕ 3 pt before it while hovered), 8 pt apart.
+    var end = bounds.width - 14
+    for (k, box) in boxes.enumerated().reversed() {
+      let bs = box.fittingSize
+      box.frame = CGRect(x: end - bs.width, y: (bounds.height - bs.height) / 2, width: bs.width, height: bs.height)
+      end = box.frame.minX
+      if let remove = removes[k] {
+        remove.isHidden = !active
+        if active {
+          let rs = remove.fittingSize
+          remove.frame = CGRect(x: end - 3 - rs.width, y: (bounds.height - rs.height) / 2, width: rs.width, height: rs.height)
+          end = remove.frame.minX
+        }
+      }
+      end -= 8
+    }
+    revert.isHidden = !(active && !isDefault)
+    if !revert.isHidden {
+      let rs = revert.fittingSize
+      revert.frame = CGRect(x: end - rs.width, y: (bounds.height - rs.height) / 2, width: rs.width, height: rs.height)
+      end = revert.frame.minX - 8
+    }
+    var x: CGFloat = 14
+    warning.isHidden = !conflicted
+    if conflicted, let w = TwinSymbols.image("exclamationmark.triangle.fill", pointSize: 13, color: .alert, appearance: appearance, scale: scale) {
+      warning.contents = w.image
+      warning.contentsScale = w.scale
+      warning.frame = CGRect(x: x, y: (bounds.height - w.size.height) / 2, width: w.size.width, height: w.size.height)
+      x += w.size.width + 8
+    }
+    title.font = .systemFont(ofSize: 13, weight: conflicted || !isDefault ? .medium : .regular)
+    title.textColor = .labelColor
+    let ts = title.intrinsicContentSize
+    title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: min(ts.width, max(0, end - 8 - x + 4)), height: ts.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { setActive(true) }
+  override func mouseExited(with event: NSEvent) { setActive(false) }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let id = command.id
+    return TwinMenus.menu([.button("Duplicate") { [weak self] in self?.env?.keyboard.recording = (id, nil) }])
+  }
+
+  /// One shortcut's keycaps in a box you click to record new keys (empty: an unassigned slot): 26 pt high, at least 28
+  /// wide, 8 pt in, r6; the accent at 30 % while recording, 15 % while the row is hovered, else primary at 7 %; a clash
+  /// outlined in the alert red at 70 %.
+  @MainActor
+  final class KeyBox: NSView {
+    private weak var row: TwinShortcutRemapRow?
+    let shortcut: Shortcut?
+    private let edge = CAShapeLayer()
+    private var caps: [CALayer] = []
+
+    init(row: TwinShortcutRemapRow, shortcut: Shortcut?) {
+      self.row = row
+      self.shortcut = shortcut
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 6
+      layer?.cornerCurve = .continuous
+      edge.fillColor = nil
+      edge.lineWidth = 1
+      layer?.addSublayer(edge)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func drawn() -> [TwinKeycap.Drawn] {
+      guard let shortcut, let store = row?.env?.shortcuts else { return [] }
+      let style: TwinKeycap.Style = store.isDisabled(shortcut) ? .plain : .text
+      return store.keycaps(for: shortcut).compactMap {
+        TwinKeycap.image($0, size: 16, style: style, palette: row?.page?.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+      }
+    }
+
+    override var fittingSize: NSSize {
+      let d = drawn()
+      let w = d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2
+      return NSSize(width: max(28, w + 16), height: 26)
+    }
+
+    override func layout() {
+      super.layout()
+      guard let row, let page = row.page else { return }
+      let appearance = effectiveAppearance
+      let accent = page.palette.accent
+      let fill = row.isRecording(shortcut) ? accent.opacity(0.3) : row.active ? accent.opacity(0.15) : NSColor.labelColor.opacity(0.07)
+      layer?.backgroundColor = fill.cgColor(in: appearance)
+      edge.frame = bounds
+      edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 5.5)
+      edge.strokeColor = (row.isConflicting(shortcut) ? NSColor.alert.opacity(0.7) : .clear).cgColor(in: appearance)
+      for cap in caps { cap.removeFromSuperlayer() }
+      caps = []
+      let d = drawn()
+      let w = d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2
+      var x = (bounds.width - w) / 2
+      for cap in d {
+        let l = CALayer()
+        l.contents = cap.image
+        l.contentsScale = window?.backingScaleFactor ?? 2
+        l.frame = CGRect(x: x - cap.margin, y: (bounds.height - cap.layout.height) / 2 - cap.margin,
+                         width: cap.layout.width + 2 * cap.margin, height: cap.layout.height + 2 * cap.margin)
+        layer?.addSublayer(l)
+        caps.append(l)
+        x += cap.layout.width + 2
+      }
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      row?.record(shortcut)
+    }
+  }
+}
+
+extension TwinShortcutsPage {
+  var envForRows: CommandEnvironment { env }
+  var palette: Palette { app.palette }
+}
+
+/// "Recording shortcut…" with the modifier keys held (the override key left out), 18 pt caps, 20 pt in and 15 above and
+/// below, in a popover under the box being recorded; closing it stops the recording.
+@MainActor
+final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
+  private var popover: NSPopover?
+  private weak var env: CommandEnvironment?
+  private var key: String?
+
+  func update(env: CommandEnvironment, app: AppState, anchor: NSView?) {
+    self.env = env
+    guard let anchor, let recording = env.keyboard.recording else { return close() }
+    let key = "\(recording.id.rawValue)|\(String(describing: recording.shortcut))"
+    if popover != nil, key == self.key { return }
+    close()
+    self.key = key
+    let content = Content(env: env, app: app)
+    content.resized = { [weak self] size in self?.popover?.contentSize = size }
+    let controller = NSViewController()
+    controller.view = content
+    content.frame = CGRect(origin: .zero, size: content.fittingSize)
+    let popover = NSPopover()
+    popover.contentViewController = controller
+    popover.contentSize = content.frame.size
+    popover.behavior = .transient
+    popover.animates = app.preferences.enableAnimations
+    popover.delegate = self
+    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    self.popover = popover
+    // Shown once the rows are laid out.
+    DispatchQueue.main.async { [weak anchor] in
+      guard let anchor, anchor.window != nil else { return }
+      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+  }
+
+  private func close() {
+    guard let popover else { return }
+    self.popover = nil
+    key = nil
+    popover.delegate = nil
+    popover.performClose(nil)
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    guard popover != nil else { return }
+    popover = nil
+    key = nil
+    env?.keyboard.recording = nil
+  }
+
+  @MainActor
+  final class Content: NSView {
+    private let env: CommandEnvironment
+    private let app: AppState
+    private let label = NSTextField(labelWithString: "Recording shortcut…")
+    private var caps: [CALayer] = []
+    private var observation: TwinObservation?
+    /// The caps' line grew or shrank: the popover takes the new size.
+    var resized: ((NSSize) -> Void)?
+
+    init(env: CommandEnvironment, app: AppState) {
+      self.env = env
+      self.app = app
+      super.init(frame: .zero)
+      wantsLayer = true
+      label.font = .systemFont(ofSize: NSFont.systemFontSize)
+      addSubview(label)
+      observation = TwinObservation(read: { [weak self] in _ = self?.env.keyboard.currentModifiers }, changed: { [weak self] _ in
+        guard let self else { return }
+        let size = self.fittingSize
+        if size != self.frame.size {
+          self.frame.size = size
+          self.resized?(size)
+        }
+        self.needsLayout = true
+      })
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func drawn() -> [TwinKeycap.Drawn] {
+      let flags = env.keyboard.currentModifiers.subtracting(env.overrideFlag).flagStrings
+      let style: TwinKeycap.Style = flags.contains("shift") ? .secondary : .primary
+      return flags.compactMap {
+        TwinKeycap.image($0, size: 18, style: style, palette: app.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+      }
+    }
+
+    override var fittingSize: NSSize {
+      let ls = label.intrinsicContentSize
+      // The caps' line keeps its height while no key is held (an empty HStack has none, so the popover grows: as today).
+      let d = drawn()
+      let capsHeight = d.map(\.layout.height).max() ?? 0
+      let w = max(ls.width - 4, d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2)
+      return NSSize(width: w + 40, height: 15 + ls.height + (d.isEmpty ? 0 : 8 + capsHeight) + 15)
+    }
+
+    override func layout() {
+      super.layout()
+      label.textColor = .labelColor
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: 15, width: ls.width, height: ls.height)
+      for cap in caps { cap.removeFromSuperlayer() }
+      caps = []
+      let d = drawn()
+      let w = d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2
+      var x = (bounds.width - w) / 2
+      for cap in d {
+        let l = CALayer()
+        l.contents = cap.image
+        l.contentsScale = window?.backingScaleFactor ?? 2
+        l.frame = CGRect(x: x - cap.margin, y: 15 + ls.height + 8 - cap.margin, width: cap.layout.width + 2 * cap.margin,
+                         height: cap.layout.height + 2 * cap.margin)
+        layer?.addSublayer(l)
+        caps.append(l)
+        x += cap.layout.width + 2
+      }
+    }
+  }
+}
+
+extension NSView {
+  /// Every view under this one, depth first.
+  func allSubviews() -> [NSView] { subviews.flatMap { [$0] + $0.allSubviews() } }
+}
