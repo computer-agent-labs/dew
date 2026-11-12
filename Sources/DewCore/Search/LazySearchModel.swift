@@ -60,6 +60,12 @@ public final class LazySearchModel {
   /// opened with (⌘L's address, a search's terms: the page's). Asking Dew with it is not the person's question (no auto
   /// mode, not the person's words for Dew Agent's checks). The person's own edit makes it theirs.
   @ObservationIgnored public private(set) var textNotTypedByPerson = false
+  /// Another agent typed it (`dew ui type`): asked, it's that agent's question, while the person only adds to its end or
+  /// trims it (`AgentInput.keepsMark`).
+  @ObservationIgnored private var textByAgent = false
+  /// What the bar opened with, unedited: asked as it is, it isn't the person's question at all. Edited by the person, it's
+  /// theirs but not typed (`notTyped`: a job it plans waits for Start).
+  @ObservationIgnored private var textAsOpened = false
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
   public var lockedModifiers: LazySearchModifiers
@@ -160,6 +166,7 @@ public final class LazySearchModel {
     snapshotMs = Double(DispatchTime.now().uptimeNanoseconds - captureStarted) / 1e6
     self.text = request.text ?? ""
     self.textNotTypedByPerson = !(request.text ?? "").isEmpty
+    self.textAsOpened = !(request.text ?? "").isEmpty
     self.filterValue = request.filter
     self.lockedModifiers = request.modifiers ?? []
     self.createLastTab = request.createLastTab
@@ -202,9 +209,15 @@ public final class LazySearchModel {
 
   private func setSearchText(_ newValue: String) {
     guard newValue != text else { return }
+    let before = text
     text = newValue
     if openCredit != nil { openCredit = nil }
-    textNotTypedByPerson = AgentInput.isActive
+    // Text the person didn't type stays theirs-not while the person only adds to its end or takes from it, so one
+    // keystroke doesn't make a prefilled question the person's; clearing it or typing over it makes it theirs.
+    let byAgent = AgentInput.isActive
+    textNotTypedByPerson = byAgent || AgentInput.keepsMark(textNotTypedByPerson, from: before, to: newValue)
+    textByAgent = byAgent || AgentInput.keepsMark(textByAgent, from: before, to: newValue)
+    textAsOpened = false
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
     showAllOmniboxResults = false
@@ -521,10 +534,10 @@ public final class LazySearchModel {
   public func askDew(help: Bool = false) -> Bool {
     guard canAskDew else { return false }
     let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    let byAgent = AgentInput.isActive || textNotTypedByPerson
+    let byAgent = AgentInput.isActive || textByAgent || textAsOpened
     // How to do something in Dew: Dew Agent's Help mode (it knows Dew's commands and settings, and changes them on a card).
     let taken = help ? env.context.askHelpFromSearch(question, byAgent: byAgent)
-      : env.context.askDewFromSearch(question, tabID: askDewTabID, byAgent: byAgent)
+      : env.context.askDewFromSearch(question, tabID: askDewTabID, byAgent: byAgent, notTyped: textNotTypedByPerson)
     guard taken else { return true }
     disabled = true
     if env.modals.modal?.isLazySearch == true { env.modals.dismiss() }
@@ -745,7 +758,8 @@ public final class LazySearchModel {
     case .ask(let query):
       if isPrivate { finish(); return ctx.showToast(.dewAgentOffInIncognito) }
       // Main's hand-off to Dew Agent: whose question it is, refused while a chat works (the bar stays, with the text).
-      guard ctx.askDewFromSearch(query, tabID: replacedTabID(side: side), byAgent: AgentInput.isActive || textNotTypedByPerson) else { return }
+      guard ctx.askDewFromSearch(query, tabID: replacedTabID(side: side), byAgent: AgentInput.isActive || textByAgent || textAsOpened,
+                                   notTyped: textNotTypedByPerson) else { return }
       finish()
 
     case let .reword(prompt, inSide):
