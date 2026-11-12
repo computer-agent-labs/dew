@@ -5,7 +5,7 @@ import Foundation
 /// browsing too. Each reads only text that is unmistakably its kind; anything else is nil and the bar is unchanged:
 /// the Answer row is the one ⏎ copies, so a wrong answer is worse than none.
 public struct LazySearchLocalAnswer: Equatable, Sendable {
-  public enum Kind: Sendable { case sum, percentage, unit, time, days }
+  public enum Kind: Sendable { case sum, percentage, unit, time, days, currency }
   /// What a unit conversion measures.
   public enum Measure: Sendable { case length, mass, temperature, volume, speed }
 
@@ -18,13 +18,23 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   public var copyText: String
   /// A unit conversion's measure (nil for the other kinds).
   public var measure: Measure?
+  /// What VoiceOver reads when it isn't the answer and its question: a conversion names its rates' source and day.
+  public var spoken: String?
+  /// A conversion's rates, cited ("Rates from the European Central Bank, November 12, 2026"), as VoiceOver says it.
+  public var note: String?
+  /// The same credit for the row's ⓘ, as markdown: a licence's link where it asks for one (`note` otherwise).
+  public var credit: String? { creditMarkdown ?? note }
+  var creditMarkdown: String?
 
-  public init(kind: Kind, value: String, question: String, copyText: String, measure: Measure? = nil) {
+  public init(kind: Kind, value: String, question: String, copyText: String, measure: Measure? = nil, spoken: String? = nil,
+              note: String? = nil) {
     self.kind = kind; self.value = value; self.question = question; self.copyText = copyText; self.measure = measure
+    self.spoken = spoken; self.note = note
   }
 
   /// The row's SF Symbol, from the kind of answer: a function for sums, percent, a ruler, scale, thermometer, drop or
-  /// gauge for units, a globe for a city's time (the clock is History's filter in the field), a calendar for days until.
+  /// gauge for units, a globe for a city's time (the clock is History's filter in the field), a calendar for days until,
+  /// and arrows around a dollar for a currency conversion.
   public var symbol: String {
     switch kind {
     case .sum: return "function"
@@ -39,12 +49,14 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
       }
     case .time: return "globe"
     case .days: return "calendar"
+    case .currency: return "dollarsign.arrow.circlepath"
     }
   }
 
-  /// The answer for `text`, if it's a sum, a percentage, a unit conversion, a city's time or days until a date.
-  public static func answer(for text: String, now: Date = Date(), timeZone: TimeZone = .current, locale: Locale = .current)
-    -> LazySearchLocalAnswer? {
+  /// The answer for `text`, if it's a sum, a percentage, a unit conversion, a currency conversion (from `rates`, the
+  /// day's table kept on the Mac), a city's time or days until a date.
+  public static func answer(for text: String, now: Date = Date(), timeZone: TimeZone = .current, locale: Locale = .current,
+                            rates: CurrencyRates? = nil) -> LazySearchLocalAnswer? {
     var q = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     guard !q.isEmpty, q.count <= 80 else { return nil }
     for lead in ["what is ", "what's ", "whats ", "calculate ", "convert ", "how much is "] where q.hasPrefix(lead) { q = String(q.dropFirst(lead.count)) }
@@ -57,7 +69,8 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
     if let answer = cityTime(q, now: now, locale: locale) ?? daysUntil(q, now: now, timeZone: timeZone) { return answer }
     // Numbers as the Mac's region writes them: "1,5" is one and a half in Germany, "1,500" fifteen hundred in the US.
     guard let numeric = normalizedNumbers(q, locale: locale) else { return nil }
-    return percentOf(numeric, locale: locale) ?? arithmetic(numeric, original: q, locale: locale) ?? units(numeric, locale: locale)
+    return percentOf(numeric, locale: locale) ?? arithmetic(numeric, original: q, locale: locale)
+      ?? currency(numeric, rates: rates, locale: locale, now: now) ?? units(numeric, locale: locale)
   }
 
   // MARK: Numbers

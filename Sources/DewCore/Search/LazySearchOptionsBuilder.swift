@@ -188,7 +188,8 @@ struct LazySearchOptionsBuilder {
     if let answer = model.localAnswer {
       sections.insert(section("Answer", [LazySearchOption(
         id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: answer.question,
-        icon: .symbol(answer.symbol), style: .answer)]), at: Self.promotedIndex(sections.filter { $0.title != "Dew Agent" }))
+        icon: .symbol(answer.symbol), style: .answer, spoken: answer.spoken,
+        credit: answer.credit)]), at: Self.promotedIndex(sections.filter { $0.title != "Dew Agent" }))
     }
     let reports = matchingReports(LazySearchRanking.topHitTerms(text))
     if !reports.isEmpty { sections.append(section("Your reports", reports)) }

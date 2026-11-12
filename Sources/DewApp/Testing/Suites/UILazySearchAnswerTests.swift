@@ -62,6 +62,98 @@ extension UISuites {
       }
     }
 
+    s.test("lazy search: a conversion's ⓘ opens its rates' credit under the row; the bar stays and nothing is chosen",
+           timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let backend = try E2EDew.backend(ctx)
+      let previousScheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        app.colorScheme = previousScheme
+        system.env.modals.dismiss()
+      }
+      _ = await backend.currencyRates.refreshIfDue(force: true)
+      try await E2EAnswerCredit.check(ctx, w, app: app, system: system, text: "20 usd in eur", name: "usd-eur",
+                                      credit: "Rates from the European Central Bank, ", link: nil)
+      app.colorScheme = previousScheme
+    }
+
+    s.test("lazy search: a currency conversion is answered from the day's rates, kept on the Mac", timeout: 60,
+           requires: [.shellDriver, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let backend = try E2EDew.backend(ctx)
+      let previousScheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        app.colorScheme = previousScheme
+        system.env.modals.dismiss()
+      }
+      // The mock's table (the ECB's 12 November 2026 rates, EUR/USD 1.0832, dated today): the table the app keeps.
+      let fetched = await backend.currencyRates.refreshIfDue(force: true)
+      ctx.expect(fetched, "the day's table fetched")
+      ctx.expectEqual(backend.currencyRates.rates?.sourceName, "European Central Bank", "the source named")
+      let asked = try await E2EDew.requests(ctx, path: "/v1/rates")
+      ctx.expect(!asked.isEmpty && asked.allSatisfy { $0["method"].string == "GET" && $0["bodyLength"].int == 0 },
+                 "only the fixed table: a GET with nothing in it")
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+      for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+      model.searchText = "20 usd in eur"
+      try await ctx.waitUntil("the conversion first", timeout: 3) {
+        if case .copyAnswer = model.flatOptions.first?.action { return true }
+        return false
+      }
+      let row = model.flatOptions.first
+      ctx.expect(row?.title.contains("18") == true && row?.title.contains("46") == true, "20 / 1.0832 = 18.46, \(row?.title ?? "")")
+      ctx.expectEqual(row?.subtitle, "20 USD", "only what was asked: today's rates need no date")
+      ctx.expect(row?.credit?.hasPrefix("Rates from the European Central Bank, ") == true, "the ⓘ's credit cites the source")
+      ctx.expect(row?.spoken?.contains("European Central Bank") == true, "VoiceOver names the source")
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.5)
+        ctx.capture(w, "lazy-search-answer-currency-\(scheme.rawValue)")
+      }
+      app.colorScheme = previousScheme
+      NSPasteboard.general.clearContents()
+      model.choose(at: 0)
+      try await ctx.waitUntil("the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
+      let copied = NSPasteboard.general.string(forType: .string) ?? ""
+      ctx.expect(copied.hasPrefix("18") && copied.hasSuffix("46") && !copied.contains("€"), "the number copied: \(copied)")
+
+      // Rates kept 10 days (a Mac offline): the row says their day.
+      let old = Date().addingTimeInterval(-10 * 86_400)
+      let oldDay = ISO8601DateFormatter.string(from: old, timeZone: TimeZone(identifier: "UTC")!, formatOptions: [.withFullDate])
+      let today = ISO8601DateFormatter.string(from: Date(), timeZone: TimeZone(identifier: "UTC")!, formatOptions: [.withFullDate])
+      ctx.onCleanup { _ = try? await E2EDew.mock(ctx, "POST", "/__mock/rates", body: ["date": today]) }
+      try await E2EDew.mock(ctx, "POST", "/__mock/rates", body: ["date": oldDay])
+      let refetched = await backend.currencyRates.refreshIfDue(force: true)
+      ctx.expect(refetched && backend.currencyRates.rates?.date == oldDay, "the old day's table kept")
+      for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("command bar open again", timeout: 3) { system.currentLazySearchModel != nil }
+      let stale = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+      stale.searchText = "20 usd in eur"
+      try await ctx.waitUntil("the conversion first", timeout: 3) {
+        if case .copyAnswer = stale.flatOptions.first?.action { return true }
+        return false
+      }
+      let staleRow = stale.flatOptions.first
+      ctx.expect(staleRow?.subtitle?.hasPrefix("20 USD · rates from ") == true, "old rates say their day: \(staleRow?.subtitle ?? "")")
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.5)
+        ctx.capture(w, "lazy-search-answer-currency-old-\(scheme.rawValue)")
+      }
+      app.colorScheme = previousScheme
+      try await E2EDew.mock(ctx, "POST", "/__mock/rates", body: ["date": today])
+      _ = await backend.currencyRates.refreshIfDue(force: true)
+    }
+
     s.test("lazy search: each kind of answer shows on its row, light and dark", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -93,6 +185,54 @@ extension UISuites {
         }
         app.colorScheme = previousScheme
       }
+    }
+  }
+}
+
+/// The ⓘ on a conversion's row: pressed, its credit opens under the row, the bar stays open and nothing is chosen;
+/// pressed again, it closes. Captured closed and open, in light and dark. `link`: the licence link the credit must
+/// carry (OGL's for HMRC), nil for none.
+@MainActor
+enum E2EAnswerCredit {
+  static func check(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String, name: String,
+                    credit: String, link: String?) async throws {
+    for scheme in [ColorSchemeSetting.light, .dark] {
+      app.colorScheme = scheme
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+      for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+      model.searchText = text
+      try await ctx.waitUntil("\(text): the conversion first", timeout: 3) {
+        if case .copyAnswer = model.flatOptions.first?.action { return true }
+        return false
+      }
+      let row = try ctx.unwrap(model.flatOptions.first, "the answer row")
+      ctx.expect(row.credit?.hasPrefix(credit) == true, "\(text): the credit names its source: \(row.credit ?? "")")
+      if let link {
+        ctx.expect(row.credit?.contains("](\(link))") == true, "\(text): the licence's link in the credit")
+      } else {
+        ctx.expect(row.credit?.contains("](") == false, "\(text): no link where no licence asks for one")
+      }
+      try await ctx.waitUntil("\(text): the ⓘ on screen", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
+      ctx.expect(E2EViewFrames.frame("lazySearch.answer.credit", in: w) == nil, "\(text): the credit closed at first")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "lazy-search-answer-currency-\(name)-\(scheme.rawValue)")
+      NSPasteboard.general.clearContents()
+      let info = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.creditButton", in: w), "the ⓘ")
+      await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
+      try await ctx.waitUntil("\(text): the credit open under the row", timeout: 3) {
+        E2EViewFrames.frame("lazySearch.answer.credit", in: w) != nil
+      }
+      ctx.expectEqual(model.openCredit, row.id, "\(text): the model has it open")
+      ctx.expect(system.currentLazySearchModel === model, "\(text): the bar stays open")
+      ctx.expect(NSPasteboard.general.string(forType: .string) == nil, "\(text): nothing copied: the row wasn't chosen")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "lazy-search-answer-currency-\(name)-credit-\(scheme.rawValue)")
+      await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
+      try await ctx.waitUntil("\(text): closed again", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.credit", in: w) == nil }
     }
   }
 }

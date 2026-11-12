@@ -442,7 +442,8 @@ struct LazySearchView: View {
               .offset(y: slides.isEmpty ? 0 : -slides[index])
           } else if option.style == .answer {
             LazySearchAnswerRow(option: option, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
-                                wantsAccent: theme.isMagic)
+                                wantsAccent: theme.isMagic, creditOpen: model.openCredit == option.id,
+                                toggleCredit: { model.toggleCredit(option) })
               .equatable()
           } else if option.style == .passage {
             LazySearchPassageRow(model: model, option: option, highlighted: isHighlighted,

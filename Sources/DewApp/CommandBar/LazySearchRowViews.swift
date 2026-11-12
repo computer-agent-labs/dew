@@ -243,16 +243,67 @@ struct LazySearchAnswerRow: View {
   let highlighted: Bool
   let actionText: String
   var wantsAccent = false
+  /// Its credit (`option.credit`) is open under it (`LazySearchModel.openCredit`).
+  var creditOpen = false
+  /// The ⓘ: opens or closes the credit (`LazySearchModel.toggleCredit`).
+  var toggleCredit: () -> Void = {}
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      line
+      if creditOpen, let credit = option.credit {
+        // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's).
+        Text(Self.markdown(credit))
+          .font(.system(size: 12))
+          .foregroundColor(.secondary)
+          .tint(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.leading, 32)
+          .padding(.bottom, 10)
+          .e2eFrame("lazySearch.answer.credit")
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 16)
+    .background {
+      if highlighted { LazySearchHighlight(tint: nil) }
+    }
+    .padding(.horizontal, 8)
+    .contentShape(Rectangle())
+    .e2eFrame("lazySearch.answer")
+  }
+
+  static func markdown(_ text: String) -> AttributedString {
+    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+      ?? AttributedString(text)
+  }
+
+  private var line: some View {
     HStack(spacing: 12) {
       CommandRowIcon(icon: option.icon, color: nil, wantsAccent: wantsAccent)
-      Text(verbatim: option.subtitle ?? "")
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .font(.system(size: 13))
-        .foregroundColor(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: 6) {
+        Text(verbatim: option.subtitle ?? "")
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .font(.system(size: 13))
+          .foregroundColor(.secondary)
+        if option.credit != nil {
+          // Quiet, beside what was asked, clear of the result: where the rates are from. Its own click: the row isn't
+          // chosen and the bar stays.
+          Button(action: toggleCredit) {
+            Image(systemName: creditOpen ? "info.circle.fill" : "info.circle")
+              .font(.system(size: 12))
+              .foregroundColor(.secondary.opacity(creditOpen ? 0.9 : 0.6))
+              .frame(width: 18, height: 18)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityHidden(true)
+          .e2eFrame("lazySearch.answer.creditButton")
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
       Text(verbatim: option.title)
         .lineLimit(1)
         .font(.system(size: 22, weight: .semibold).monospacedDigit())
@@ -271,18 +322,11 @@ struct LazySearchAnswerRow: View {
     }
     .padding(.vertical, 4)
     .frame(height: 52)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 16)
-    .background {
-      if highlighted { LazySearchHighlight(tint: nil) }
-    }
-    .padding(.horizontal, 8)
-    .contentShape(Rectangle())
+    // VoiceOver says the row and its credit (`spoken`) as one button; the ⓘ is for the eye.
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(option.title), \(option.subtitle ?? "")")
+    .accessibilityLabel(option.spoken ?? "\(option.title), \(option.subtitle ?? "")")
     .accessibilityAddTraits(.isButton)
     .accessibilityHint(option.action.verb)
-    .e2eFrame("lazySearch.answer")
   }
 }
 
@@ -290,7 +334,7 @@ extension LazySearchAnswerRow: Equatable {
   nonisolated static func == (lhs: LazySearchAnswerRow, rhs: LazySearchAnswerRow) -> Bool {
     MainActor.assumeIsolated {
       lhs.option == rhs.option && lhs.highlighted == rhs.highlighted && lhs.actionText == rhs.actionText
-        && lhs.wantsAccent == rhs.wantsAccent
+        && lhs.wantsAccent == rhs.wantsAccent && lhs.creditOpen == rhs.creditOpen
     }
   }
 }
