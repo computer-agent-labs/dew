@@ -1,0 +1,6 @@
+// The AppKit twin's app target (twin.yml configFiles): today's app settings, then the twin's own
+// bundle id, so it sits on a Mac beside today's app and its dev copies with its own data folder and permissions. Set
+// after App.xcconfig's include of identity.local.xcconfig, so a checkout's local dev id never wins. Builds for
+// timing runs pass `TWIN_BUNDLE_ID=com.dewbrowser.macos` to `make twin` (the Makefile sets DEW_BUNDLE_ID).
+#include "App.xcconfig"
+DEW_BUNDLE_ID = com.dewbrowser.macos.appkit.dev

@@ -1,4 +1,4 @@
-.PHONY: all app deps bootstrap gen build run try test e2e perf clean
+.PHONY: all app deps bootstrap gen build run try test e2e perf clean twin twin-gen
 DERIVED := build/DerivedData
 CONFIG ?= Debug
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Dew.app
@@ -45,6 +45,20 @@ e2e: build
 perf:
 	CONFIG=Release scripts/run-perf.sh
 
+# The AppKit twin: the same app with no SwiftUI, from twin.yml, into its own DerivedData. Its app
+# is $(TWIN_APP). TWIN_BUNDLE_ID=com.dewbrowser.macos for a build the measuring rig compares with today's app.
+TWIN_DERIVED := build/TwinDerivedData
+TWIN_APP := $(TWIN_DERIVED)/Build/Products/$(CONFIG)/Dew.app
+
+twin-gen:
+	python3 scripts/twin-sources.py --check
+	xcodegen generate --quiet --spec twin.yml
+
+twin: twin-gen
+	xcodebuild -project DewTwin.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(TWIN_DERIVED) -quiet \
+	  $(if $(TWIN_BUNDLE_ID),DEW_BUNDLE_ID=$(TWIN_BUNDLE_ID)) $(XCODEBUILD_FLAGS) build
+	scripts/twin-no-swiftui.sh "$(TWIN_APP)"
+
 clean:
 	scripts/dev-app.sh stop --all
-	rm -rf build Dew.xcodeproj
+	rm -rf build Dew.xcodeproj DewTwin.xcodeproj
