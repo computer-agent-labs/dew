@@ -216,6 +216,9 @@ struct PaneToolbarTint: Equatable {
   /// New Page: the band is clear over the new-page gradient, which runs up under it, and has no divider.
   var overBackdrop = false
 
+  /// `color` as AppKit's (the band's Core Animation fill, `ToolbarBandFillView`).
+  var nsColor: NSColor { NSColor(color) }
+
   /// A page card's band: the page's top (`TabLiveState.toolbarAppearance`). Before a new page's first colours: the
   /// pre-paint cover's colour (the title-bar colour); an error page or a mini-window placeholder: the frame colour
   /// they're drawn on; New Page (or no page): clear over its gradient, with controls for the gradient's lightness.
@@ -341,9 +344,6 @@ struct ToolbarBandFill: NSViewRepresentable {
   }
 }
 
-extension RGBA {
-  var cgColor: CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
-}
 
 /// The faint line along the bottom of a card's toolbar band, in the band's appearance: one pixel of primary@5 %,
 /// fainter than the `primary@8 %` hairline taken out on 09-29.

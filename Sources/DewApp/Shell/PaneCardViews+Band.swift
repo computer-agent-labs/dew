@@ -1,10 +1,9 @@
 import AppKit
 import DewCore
 import QuartzCore
-import SwiftUI
 
-// The toolbar band's Core Animation fill (moved out of PaneCardViews.swift): it draws a `PaneToolbarTint`, made of SwiftUI
-// colours, so it stays on today's side; the AppKit twin draws its band itself.
+// The toolbar band's Core Animation fill (moved out of PaneCardViews.swift): it draws a `PaneToolbarTint`, SwiftUI's in
+// today's app and the AppKit twin's own, through the members both have.
 
 final class ToolbarBandFillView: NSView {
   struct Look: Equatable {
@@ -106,7 +105,7 @@ final class ToolbarBandFillView: NSView {
     // A new page in the pane, or only the gradient's span moved (a resize): at once. Also when the band turns from light to
     // dark or back, or its ink changes (`ToolbarInk.strong`): the controls on it change at once, and over the old fill
     // they'd be light on light (or dark on dark, or faint) for the whole fade.
-    guard fade, let previous, previous.tint != new.tint, resolvedScheme(previous.tint) == resolvedScheme(new.tint),
+    guard fade, let previous, previous.tint != new.tint, resolvedDark(previous.tint) == resolvedDark(new.tint),
           previous.tint.ink?.strong == new.tint.ink?.strong else {
       removeLayers(under: fill)
       return
@@ -125,9 +124,9 @@ final class ToolbarBandFillView: NSView {
     CATransaction.commit()
   }
 
-  /// The appearance the band's controls take (the window's when the tint sets none).
-  private func resolvedScheme(_ tint: PaneToolbarTint) -> ColorScheme {
-    tint.colorScheme ?? (ColorMath.isDark(effectiveAppearance) ? .dark : .light)
+  /// The band's controls are on a dark appearance (the tint's, else the window's).
+  private func resolvedDark(_ tint: PaneToolbarTint) -> Bool {
+    tint.colorScheme.map { $0 == .dark } ?? ColorMath.isDark(effectiveAppearance)
   }
 
   private func removeLayers(under fill: CALayer) {
@@ -151,11 +150,15 @@ final class ToolbarBandFillView: NSView {
     } else {
       var cg = CGColor(gray: 1, alpha: 1)
       effectiveAppearance.performAsCurrentDrawingAppearance {
-        cg = (NSColor(look.tint.color).usingColorSpace(.sRGB) ?? NSColor(look.tint.color)).cgColor
+        cg = (look.tint.nsColor.usingColorSpace(.sRGB) ?? look.tint.nsColor).cgColor
       }
       fill.colors = [cg, cg]
       fill.locations = nil
     }
     CATransaction.commit()
   }
+}
+
+extension RGBA {
+  var cgColor: CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
 }

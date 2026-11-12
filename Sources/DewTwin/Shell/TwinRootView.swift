@@ -11,6 +11,7 @@ import DewCore
 final class TwinRootView: NSView {
   let app: AppState
   private let frameBackground: TwinFrameBackground
+  private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
@@ -24,6 +25,7 @@ final class TwinRootView: NSView {
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     wantsLayer = true
     addSubview(frameBackground)
+    addSubview(cardShadow)
     addSubview(mainCard)
     observeState()
   }
@@ -43,10 +45,20 @@ final class TwinRootView: NSView {
     geometry = geo
     frameBackground.frame = bounds
     frameBackground.update(windowCornerRadius: app.layout.windowCornerRadius)
+    cardShadow.frame = bounds
+    cardShadow.show([Self.shadowCard(card: geo.mainCard, cornerRadius: geo.cornerRadius)], animation: motion)
     mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                    motion: motion)
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
+  }
+
+  /// A card as it casts the levitation shadow (`PaneCard.shadowCard`): its outline 1 pt inside `card`, covered up to
+  /// the page's corner, which is concentric with the outline and so a touch sharper.
+  static func shadowCard(card: CGRect, cornerRadius: CGFloat) -> TwinCardShadow.Card {
+    let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
+    return TwinCardShadow.Card(rect: card.insetBy(dx: inset, dy: inset), cornerRadius: cornerRadius,
+                               coverRadius: max(0, cornerRadius - inset))
   }
 
   /// RootView's `input(size:)`.

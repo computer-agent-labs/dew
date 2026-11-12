@@ -1,0 +1,120 @@
+import AppKit
+import DewCore
+import QuartzCore
+
+/// Moves a layer to its new state on the animation the change was made under (the twin's SwiftUI transaction,
+/// `TwinMotion`), in Core Animation: the model value is set at once (hit testing and layout see the end state, as with
+/// SwiftUI's), and the motion runs on the render server.
+///
+/// A change while a motion of the same property runs is added on top of it (`isAdditive`, from old − new to 0), so
+/// overlapping springs sum, as SwiftUI's interpolating springs do; the curve itself is the animation's
+/// (`Animation.caAnimation`). With no animation the value changes at once, and any motion of it stops.
+@MainActor
+enum TwinLayerMotion {
+  /// The layer's frame (in its superlayer's coordinates): bounds size and position, each animated.
+  static func set(_ layer: CALayer, frame: CGRect, animation: Animation?) {
+    let oldBounds = layer.bounds
+    let oldPosition = layer.position
+    let newBounds = CGRect(origin: oldBounds.origin, size: frame.size)
+    let newPosition = CGPoint(x: frame.minX + layer.anchorPoint.x * frame.width, y: frame.minY + layer.anchorPoint.y * frame.height)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.bounds = newBounds
+    layer.position = newPosition
+    CATransaction.commit()
+    guard let animation, AnimationPolicy.app.enabled else {
+      stop(layer, "bounds.size")
+      stop(layer, "position")
+      return
+    }
+    if oldBounds.size != newBounds.size {
+      add(animation, to: layer, keyPath: "bounds.size",
+          delta: NSValue(size: CGSize(width: oldBounds.width - newBounds.width, height: oldBounds.height - newBounds.height)),
+          zero: NSValue(size: .zero))
+    }
+    if oldPosition != newPosition {
+      add(animation, to: layer, keyPath: "position",
+          delta: NSValue(point: CGPoint(x: oldPosition.x - newPosition.x, y: oldPosition.y - newPosition.y)),
+          zero: NSValue(point: .zero))
+    }
+  }
+
+  /// A layer-backed view's frame: AppKit's frame is set at once (layout and hit testing see the end), and its layer's
+  /// position and size run to it on `animation`, additively. Views that flip their sublayers (`isFlipped`) keep the
+  /// deltas in the same top-down coordinates.
+  static func set(_ view: NSView, frame: CGRect, animation: Animation?) {
+    let old = view.frame
+    guard old != frame else { return }
+    view.frame = frame
+    guard let layer = view.layer else { return }
+    guard let animation, AnimationPolicy.app.enabled else {
+      stop(layer, "bounds.size")
+      stop(layer, "position")
+      return
+    }
+    if old.size != frame.size {
+      add(animation, to: layer, keyPath: "bounds.size",
+          delta: NSValue(size: CGSize(width: old.width - frame.width, height: old.height - frame.height)), zero: NSValue(size: .zero))
+    }
+    let dx = (old.minX + layer.anchorPoint.x * old.width) - (frame.minX + layer.anchorPoint.x * frame.width)
+    var dy = (old.minY + layer.anchorPoint.y * old.height) - (frame.minY + layer.anchorPoint.y * frame.height)
+    if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { dy = -dy }
+    if dx != 0 || dy != 0 {
+      add(animation, to: layer, keyPath: "position", delta: NSValue(point: CGPoint(x: dx, y: dy)), zero: NSValue(point: .zero))
+    }
+  }
+
+  /// A shape layer's path (paths aren't additive: a running motion starts from where it is now).
+  static func set(_ layer: CAShapeLayer, path: CGPath, animation: Animation?) {
+    let from = (layer.presentation() ?? layer).path
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.path = path
+    CATransaction.commit()
+    guard let animation, AnimationPolicy.app.enabled, let from, from != path else {
+      layer.removeAnimation(forKey: "twin.path")
+      return
+    }
+    let motion = animation.caAnimation(keyPath: "path")
+    if let basic = motion as? CABasicAnimation {
+      basic.fromValue = from
+      basic.toValue = path
+    }
+    layer.add(motion, forKey: "twin.path")
+  }
+
+  /// A scalar property (opacity, corner radius…), additive like frames.
+  static func set(_ layer: CALayer, _ keyPath: String, to value: CGFloat, animation: Animation?) {
+    let old = (layer.value(forKeyPath: keyPath) as? CGFloat) ?? value
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.setValue(value, forKeyPath: keyPath)
+    CATransaction.commit()
+    guard let animation, AnimationPolicy.app.enabled, old != value else {
+      if animation == nil || !AnimationPolicy.app.enabled { stop(layer, keyPath) }
+      return
+    }
+    add(animation, to: layer, keyPath: keyPath, delta: old - value, zero: CGFloat(0))
+  }
+
+  private static var serial = 0
+
+  /// Stops every motion of `keyPath` on the layer (the value is already at its end).
+  static func stop(_ layer: CALayer, _ keyPath: String) {
+    for key in layer.animationKeys() ?? [] where key.hasPrefix("twin.\(keyPath).") || key == "twin.\(keyPath)" {
+      layer.removeAnimation(forKey: key)
+    }
+  }
+
+  private static func add(_ animation: Animation, to layer: CALayer, keyPath: String, delta: Any, zero: Any) {
+    let motion = animation.caAnimation(keyPath: keyPath)
+    guard let basic = motion as? CABasicAnimation else { return }
+    basic.fromValue = delta
+    basic.toValue = zero
+    basic.isAdditive = true
+    // A key of its own each time, so an overlapping change adds instead of replacing (`TwinMotion` sums them).
+    serial &+= 1
+    layer.add(basic, forKey: "twin.\(keyPath).\(serial)")
+    ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
+  }
+}

@@ -1,0 +1,137 @@
+import AppKit
+import CoreImage
+import DewCore
+import QuartzCore
+
+/// The page cards' levitation shadow (Surfaces.swift's `CardLevitationShadow`, on Core Animation): a soft lift below each
+/// card and a faint contact edge all around it, black, stronger on a dark frame. The same design: the blurred shapes are
+/// drawn once per radius, appearance and scale for a card just big enough for both corners (the slice), and each card's
+/// layer stretches it between the corners (`contentsCenter`), so a card that resizes or slides is never blurred again.
+/// One mask for all the window's cards cuts out every card, so a card's shadow never falls on its neighbour.
+///
+/// The numbers are today's (`lift`: 7 % light / 22 % dark, blur 6, 3 down; `contact`: 4 % / 14 %, blur 1.5, 0.5 down).
+/// The blur is Core Image's Gaussian with SwiftUI's radius as its sigma; checked against today's pixels.
+@MainActor
+final class TwinCardShadow: NSView {
+  struct Card: Equatable {
+    var rect: CGRect
+    var cornerRadius: CGFloat
+    var coverRadius: CGFloat
+  }
+
+  private struct Layer {
+    var lightOpacity: Double
+    var darkOpacity: Double
+    var blur: CGFloat
+    var y: CGFloat
+  }
+
+  private static let lift = Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3)
+  private static let contact = Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)
+  private static let layers = [lift, contact]
+  /// How far past a card its shadow reaches: an offset plus three blur radii.
+  static let reach = (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up)
+  static func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
+
+  private var sliceLayers: [CALayer] = []
+  private let maskLayer = CAShapeLayer()
+  private var cards: [Card] = []
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.mask = maskLayer
+    maskLayer.fillRule = .evenOdd
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  /// The cards casting the shadow, in this view's coordinates; `animation` moves them on the shell's curve.
+  func show(_ newCards: [Card], animation: Animation?) {
+    let cards = newCards.filter { $0.cornerRadius > 0 }
+    self.cards = cards
+    guard let layer else { return }
+    let dark = ColorMath.isDark(effectiveAppearance)
+    let scale = window?.backingScaleFactor ?? 2
+    while sliceLayers.count < cards.count {
+      let slice = CALayer()
+      slice.actions = ["contents": NSNull()]
+      layer.addSublayer(slice)
+      sliceLayers.append(slice)
+    }
+    while sliceLayers.count > cards.count { sliceLayers.removeLast().removeFromSuperlayer() }
+    let reach = Self.reach
+    for (slice, card) in zip(sliceLayers, cards) {
+      let extent = Self.cornerExtent(cornerRadius: card.cornerRadius)
+      guard card.rect.width >= 2 * extent, card.rect.height >= 2 * extent,
+            let image = Self.slice(cornerRadius: card.cornerRadius, dark: dark, scale: scale) else {
+        slice.isHidden = true
+        continue
+      }
+      slice.isHidden = false
+      slice.contents = image
+      slice.contentsScale = scale
+      // The caps: everything but the middle point of the slice keeps its size.
+      let side = CGFloat(image.width) / scale
+      let cap = reach + extent
+      slice.contentsCenter = CGRect(x: cap / side, y: cap / side, width: max(0, 1 - 2 * cap / side), height: max(0, 1 - 2 * cap / side))
+      let frame = card.rect.insetBy(dx: -reach, dy: -reach)
+      TwinLayerMotion.set(slice, frame: frame, animation: animation)
+    }
+    let path = CGMutablePath()
+    path.addRect(bounds.insetBy(dx: -reach, dy: -reach))
+    for card in cards {
+      path.addPath(TwinShapes.roundedRect(card.rect, radius: card.coverRadius))
+    }
+    TwinLayerMotion.set(maskLayer, path: path, animation: animation)
+  }
+
+  // MARK: The slice
+
+  private struct SliceKey: Hashable {
+    var cornerRadius: CGFloat
+    var dark: Bool
+    var scale: CGFloat
+  }
+
+  private static var slices: [SliceKey: CGImage] = [:]
+  private static let context = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
+
+  /// The blurred shapes of a card just big enough for both corners, with `reach` around it (today's `Cast`).
+  static func slice(cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+    let key = SliceKey(cornerRadius: cornerRadius, dark: dark, scale: scale)
+    if let image = slices[key] { return image }
+    let inner = 2 * cornerExtent(cornerRadius: cornerRadius) + 2
+    let side = inner + 2 * reach
+    let pixels = Int((side * scale).rounded())
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let cg = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    var composite: CIImage?
+    for layer in layers {
+      // Each layer: the card's shape filled black at its opacity, blurred, moved down.
+      guard let shapeContext = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      shapeContext.scaleBy(x: scale, y: scale)
+      shapeContext.setFillColor(CGColor(gray: 0, alpha: dark ? layer.darkOpacity : layer.lightOpacity))
+      // Core Graphics' origin is at the bottom: "down" is −y.
+      let rect = CGRect(x: reach, y: reach - layer.y, width: inner, height: inner)
+      shapeContext.addPath(TwinShapes.roundedRect(rect, radius: cornerRadius))
+      shapeContext.fillPath()
+      guard let shape = shapeContext.makeImage() else { return nil }
+      let blurred = CIImage(cgImage: shape).clampedToExtent()
+        .applyingGaussianBlur(sigma: Double(layer.blur * scale))
+        .cropped(to: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+      composite = composite.map { blurred.composited(over: $0) } ?? blurred
+    }
+    guard let composite, let blurredImage = context.createCGImage(composite, from: composite.extent) else { return nil }
+    cg.draw(blurredImage, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+    let image = cg.makeImage()
+    slices[key] = image
+    return image
+  }
+}

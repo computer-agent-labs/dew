@@ -26,18 +26,8 @@ struct NewPageBackgroundView: View {
   }
 
   /// Today's gradient in the window's appearance: the Light or Dark theme's, else the Mac's.
-  @MainActor static func look(_ palette: Palette, on date: Date? = nil) -> NewPageBackdrop.Look {
-    let dark = switch palette.setting {
-    case .light: false
-    case .dark: true
-    case .system, .magic: palette.systemIsDark
-    case .custom: palette.customTheme.appearance.isDark(systemIsDark: palette.systemIsDark)
-    }
-    // The Custom theme's new page is its own colours, softer (`CustomTheme.newPageColors`), as Dia's new tab takes the
-    // profile's colour.
-    if palette.setting == .custom { return palette.customTheme.newPageLook(dark: dark) }
-    return NewPageBackdrop.pick(on: date ?? Date()).look(dark: dark)
-  }
+  @MainActor static func look(_ palette: Palette, on date: Date? = nil) -> NewPageBackdrop.Look { NewPageLook.look(palette, on: date) }
+
 }
 
 /// Draws a `NewPageBackdrop.Look` at any size: the CSS gradient, sampled densely so it mixes in sRGB like CSS.

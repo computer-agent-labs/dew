@@ -6,8 +6,9 @@ import DewCore
 /// `BrowserContainerView`. Ownership of the page view is BrowserHostView's: a page in its fullscreen window or a
 /// mini-window belongs to that window's host; otherwise to its pane.
 ///
-/// Built so far: the page itself. Not yet: the toolbar band, the outline and typing ring, the new page, the error and
-/// popped-out cards, and what's drawn over the page (`TwinStub`).
+/// Built so far: the page, the card's faint fill under it and its outline over it, the typing ring (PaneCard's
+/// `PeekCardEdges`, the same Core Animation view), the toolbar band (`ToolbarBandFillView`, shared). Not yet: the new
+/// page, the error and popped-out cards, and what's drawn over the page (`TwinStub`).
 @MainActor
 final class TwinPageCard: NSView {
   enum Pane { case main, side }
@@ -15,7 +16,17 @@ final class TwinPageCard: NSView {
   private let app: AppState
   private let pane: Pane
   private let container = BrowserContainerView()
+  /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
+  /// the accent, 2 pt, with a 12 % glow) over it.
+  private let fill = PeekCardEdgesView()
+  private let outline = PeekCardEdgesView()
+  /// The toolbar band: the page's top colour over the page's top, with its faint divider (PaneCard's `ToolbarBandFill`).
+  private let band = ToolbarBandFillView()
+  private var bandHeight: CGFloat = 0
+  private var bandObservation: TwinObservation?
   private var observation: TwinObservation?
+  private var edgesObservation: TwinObservation?
+  private var cornerRadius: CGFloat = 0
   private var contentInClip = CGRect.zero
   private var contentRadius: CGFloat = 0
   private var updateGeneration = 0
@@ -25,10 +36,19 @@ final class TwinPageCard: NSView {
     self.pane = pane
     super.init(frame: .zero)
     wantsLayer = true
+    addSubview(fill)
     addSubview(container)
+    addSubview(band)
+    addSubview(outline)
     observation = TwinObservation(read: { [weak self] in self?.readPage() }, changed: { [weak self] motion in
       self?.updatePage(animated: motion != nil)
     })
+    bandObservation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
+    }, changed: { [weak self] _ in self?.updateBand() })
+    edgesObservation = TwinObservation(read: { [weak self] in _ = self?.isTyping; _ = self?.app.palette.accent },
+                                       changed: { [weak self] _ in self?.updateEdges() })
   }
 
   @available(*, unavailable)
@@ -45,10 +65,51 @@ final class TwinPageCard: NSView {
     contentInClip = CGRect(x: content.minX - clip.minX + inset, y: content.minY - clip.minY + inset,
                            width: content.width - 2 * inset, height: content.height - 2 * inset)
     contentRadius = max(0, cornerRadius - inset)
-    if band > 0 { TwinStub.notBuilt("toolbar band and top bar") }
-    frame = CGRect(x: clip.minX, y: clip.minY, width: max(0, clip.width), height: max(0, clip.height))
-    container.frame = bounds
+    bandHeight = band
+    self.cornerRadius = cornerRadius
+    TwinLayerMotion.set(self, frame: CGRect(x: clip.minX, y: clip.minY, width: max(0, clip.width), height: max(0, clip.height)),
+                        animation: motion)
+    for view in [fill, container, outline] as [NSView] { view.frame = bounds }
+    self.band.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bandHeight)
+    updateBand()
+    updateEdges()
     updatePage(animated: motion != nil)
+  }
+
+  private func updateBand() {
+    let tint = pane == .main ? PaneToolbarTint.main(app, palette: app.palette) : PaneToolbarTint.side(app, palette: app.palette)
+    let width = max(1, bounds.width)
+    let samePage = band.pageID == tab?.id
+    band.pageID = tab?.id
+    band.show(ToolbarBandFillView.Look(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width),
+              fade: samePage && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    band.showDivider(tint.overBackdrop ? nil : ToolbarBandDivider.color(tint.colorScheme, in: effectiveAppearance),
+                     scale: window?.backingScaleFactor ?? 2)
+    band.cutBack(by: 0, cornerRadius: contentRadius, pane: bounds.size)
+  }
+
+  /// The page has the keyboard in a text field (PaneCard's `typing`): not in Traditional with single keys off.
+  private var isTyping: Bool {
+    guard let tab, tab.liveState.isEditableFocused, app.showsTypingIndicator, let ws = tab.workspace else { return false }
+    return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
+  }
+
+  private func updateEdges() {
+    let appearance = effectiveAppearance
+    fill.show(PeekCardEdgesView.Look(filled: true, color: NSColor(white: 0.1, alpha: 0.03).cgColor, lineWidth: 0,
+                                     glow: NSColor.clear.cgColor, cornerRadius: cornerRadius), inset: 0)
+    let typing = isTyping
+    let accent = app.palette.accent
+    outline.show(PeekCardEdgesView.Look(filled: false,
+                                        color: typing ? accent.cgColor(in: appearance) : NSColor.labelColor.opacity(0.05).cgColor(in: appearance),
+                                        lineWidth: typing ? 2 : 1,
+                                        glow: typing ? accent.opacity(0.12).cgColor(in: appearance) : NSColor.clear.cgColor,
+                                        cornerRadius: cornerRadius), inset: 0)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateEdges()
   }
 
   private func readPage() {
