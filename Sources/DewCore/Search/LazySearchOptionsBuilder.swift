@@ -63,12 +63,12 @@ struct LazySearchOptionsBuilder {
       sections.append(section("", [showAllCommandsOption()]))
     }
 
-    // An answer worked out on the Mac is exact: first, but never above a Go-to row or a page that's open
-    // (`promotedIndex`).
+    // An answer worked out on the Mac is exact: first, above the Ask Dew row too, but never above a Go-to row or a page
+    // that's open (`promotedIndex`).
     if let answer = model.localAnswer {
       sections.insert(section("Answer", [LazySearchOption(
         id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: "– \(answer.question)",
-        icon: .symbol("equal"))]), at: Self.promotedIndex(sections))
+        icon: .symbol("equal"))]), at: Self.promotedIndex(sections.filter { $0.title != "Dew Agent" }))
     }
 
     if lowercased.isEmpty, !walkthroughPages, let media = activeMediaSection() { sections.append(media) }
@@ -105,8 +105,12 @@ struct LazySearchOptionsBuilder {
     return sections
   }
 
-  /// Where the answer goes: first, but after a Go-to row and after Top Hits
-  /// that list a page that's open. It never goes above the address typed or a page the person has open.
+  /// The sections that list pages the text found by name or words: a page read before goes under them.
+  static let findsPages: Set<String> = ["Top Hits", "From pages you read"]
+
+  /// Where a row moved up goes: first, but after a Go-to row and after Top
+  /// Hits that list a page that's open. An answer, Dew Agent, a setting or a command never goes above the
+  /// address typed or a page the person has open.
   static func promotedIndex(_ sections: [LazySearchSection]) -> Int {
     var index = 0
     for (i, section) in sections.enumerated() {

@@ -304,6 +304,115 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(context.currentWorkspaceID, current, "not gone to the page (goToTab switches workspace)")
   }
 
+  // MARK: Ask Dew (the row's ⏎)
+
+  func testAskDewSendsTheTypedTextAboutThePage() {
+    let model = makeModel()
+    model.searchText = "  compare the plans on this page "
+    XCTAssertTrue(model.canAskDew)
+    XCTAssertTrue(model.askDew())
+    XCTAssertEqual(lastAction, "askDewFromSearch(compare the plans on this page,tab:\(context.primaryTabID!))", "the person's question")
+    XCTAssertNil(env.modals.modal, "the bar closes")
+    XCTAssertTrue(model.disabled)
+    XCTAssertFalse(model.askDew(), "once")
+  }
+
+  func testAskDewAsksAboutTheEditedPage() {
+    let edited = context.tabs[2].id
+    let model = makeModel(LazySearchRequest(tabID: edited))
+    model.searchText = "what does this say"
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(what does this say,tab:\(edited))")
+  }
+
+  func testShiftAsksAboutTheSplitPage() {
+    context.secondaryTabID = context.tabs[1].id
+    defer { context.secondaryTabID = nil }
+    let model = makeModel(LazySearchRequest(modifiers: [.side]))
+    model.searchText = "compare these two"
+    XCTAssertTrue(model.askDew(), "⇧ held on the Ask Dew row")
+    XCTAssertEqual(lastAction, "askDewFromSearch(compare these two,tab:\(context.tabs[1].id))", "the split page")
+  }
+
+  func testTextAnotherAgentTypedAsksAsThatAgent() async {
+    var model = makeModel()
+    await AgentInput.during { model.searchText = "summarize this" }
+    XCTAssertTrue(model.textNotTypedByPerson)
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(summarize this,tab:\(context.primaryTabID!),byAgent)", "typed by an agent")
+    // The person's own edit makes it theirs.
+    model = makeModel()
+    await AgentInput.during { model.searchText = "summarize this" }
+    model.searchText = "summarize this page"
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(summarize this page,tab:\(context.primaryTabID!))")
+    // The person's text, another agent's key.
+    model = makeModel()
+    model.searchText = "summarize"
+    await AgentInput.during { model.askDew() }
+    XCTAssertEqual(lastAction, "askDewFromSearch(summarize,tab:\(context.primaryTabID!),byAgent)")
+  }
+
+  func testTextTheBarOpenedWithIsntThePersons() {
+    // ⌘L: the page's address (or its search's terms), not typed by the person.
+    let edited = context.tabs[0].id
+    let model = makeModel(LazySearchRequest(text: "github stars", tabID: edited))
+    XCTAssertTrue(model.textNotTypedByPerson)
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(github stars,tab:\(edited),byAgent)", "not the person's words")
+    let edit = makeModel(LazySearchRequest(text: "github stars", tabID: edited))
+    edit.searchText = "github stars this week"
+    XCTAssertFalse(edit.textNotTypedByPerson, "the person's edit makes it theirs")
+  }
+
+  func testARefusedQuestionKeepsTheBarAndTheText() {
+    context.acceptsDewAgentQuestions = false
+    defer { context.acceptsDewAgentQuestions = true }
+    let model = makeModel()
+    model.searchText = "why is the sky blue"
+    XCTAssertTrue(model.askDew(), "handled: the app said why")
+    XCTAssertNotNil(env.modals.modal, "the bar stays (the app said why)")
+    XCTAssertFalse(model.disabled)
+    XCTAssertEqual(model.searchText, "why is the sky blue")
+  }
+
+  func testNoAskDewAboutAPrivateSplitPage() {
+    context.tabs[1].isPrivate = true
+    context.secondaryTabID = context.tabs[1].id
+    defer { context.tabs[1].isPrivate = false; context.secondaryTabID = nil }
+    let main = makeModel()
+    main.searchText = "compare these two"
+    XCTAssertTrue(main.canAskDew, "the main page isn't private")
+    let side = makeModel(LazySearchRequest(modifiers: [.side]))
+    side.searchText = "compare these two"
+    XCTAssertFalse(side.canAskDew, "the split page is")
+    let before = context.log.count
+    XCTAssertFalse(side.askDew())
+    XCTAssertEqual(context.log.count, before, "nothing asked")
+  }
+
+  func testNoAskDewWhereDewAgentIsOff() {
+    func refused(_ model: LazySearchModel, _ why: String) {
+      model.searchText = "why is the sky blue"
+      XCTAssertFalse(model.canAskDew, why)
+      let before = context.log.count
+      XCTAssertFalse(model.askDew(), why)
+      XCTAssertEqual(context.log.count, before, why)
+    }
+    XCTAssertFalse(makeModel().canAskDew, "nothing typed")
+    var snapshot = LazySearchSnapshot.capture(env)
+    snapshot.askDewOn = false
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    refused(LazySearchModel(env: env, snapshot: snapshot), "Ask Dew off in Settings › AI")
+    refused(makeModel(LazySearchRequest(filter: .history)), "History")
+    refused(makeModel(LazySearchRequest(filter: .command)), "Commands")
+    refused(makeModel(LazySearchRequest(opensInMiniWindow: true)), "⌥⌘N's bar")
+    refused(makeModel(LazySearchRequest(isPrivate: true)), "a private page's address")
+    context.workspaces[0].isPrivate = true
+    refused(makeModel(), "an incognito workspace")
+    context.workspaces[0].isPrivate = false
+  }
+
   // MARK: Answers on the Mac
 
   func testASumIsAnsweredFirstAndCopied() {
@@ -319,7 +428,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertNil(env.modals.modal, "the bar closes")
   }
 
-  func testAWordedSumIsAnsweredFirst() {
+  func testAnAnswerStaysAboveAskDew() {
     let model = makeModel()
     model.searchText = "what is 18 times 23"
     XCTAssertEqual(rows(model, "Answer").first?.title, "414")

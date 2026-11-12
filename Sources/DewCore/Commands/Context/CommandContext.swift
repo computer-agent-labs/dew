@@ -247,6 +247,11 @@ public protocol CommandContext: AnyObject {
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
   func runAICommand(_ prompt: String, tabID: UUID?)
+  /// Lazy Search's Ask Dew row: the typed text as a question about `tabID`'s page (the one in front when nil), as typed
+  /// (no placeholders); `byAgent` when another agent typed it or chose the row. False when it's refused here (Ask Dew
+  /// off, signed out, a private page, Dew Agent still working on another question), having said why: the bar stays open with
+  /// the text.
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
   func makeDefaultBrowser() async -> Bool
 
@@ -368,6 +373,7 @@ public extension CommandContext {
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool { false }
 }
 
 public extension CommandContext {

@@ -20,6 +20,10 @@ public enum LazySearchAction: Equatable, Sendable {
   case omnibox(extensionID: String, name: String, text: String)
   /// History's row when a search finds nothing and Hindsight is off: Settings, where it's turned on.
   case setUpHindsight
+  /// The "Ask Dew" row, first when the typed text reads as a question or a task (`LazySearchModel.intent`): ⏎ sends the
+  /// text to Dew Agent.
+  case askDew
+
   /// An answer worked out on the Mac (`LazySearchLocalAnswer`): Copy puts it on the clipboard.
   case copyAnswer(String)
 
@@ -39,6 +43,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .optionFilter: return "Filter"
     case .omnibox(_, let name, _): return name
     case .setUpHindsight: return "Set up"
+    case .askDew: return "Ask"
     case .copyAnswer: return "Copy"
     }
   }
@@ -59,6 +64,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .reword: return "command"
     case .omnibox: return "omnibox"
     case .setUpHindsight: return "setUpHindsight"
+    case .askDew: return "askDew"
     case .copyAnswer: return "copyAnswer"
     }
   }
@@ -139,7 +145,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox: return .all
     case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer: return []
-    case .command, .reword: return [.side]
+    case .command, .reword, .askDew: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }
   }

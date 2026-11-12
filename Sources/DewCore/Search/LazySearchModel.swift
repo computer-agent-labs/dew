@@ -51,6 +51,10 @@ public final class LazySearchModel {
   /// ⌥⌘N's bar: the addresses it opens go into a mini-window (`LazySearchRequest.opensInMiniWindow`).
   @ObservationIgnored public let opensInMiniWindow: Bool
   public private(set) var text: String
+  /// The text isn't what the person typed: input another agent delivered (`dew ui type`, `AgentInput`), or what the bar
+  /// opened with (⌘L's address, a search's terms: the page's). Asking Dew with it is not the person's question (no auto
+  /// mode, not the person's words for Dew Agent's checks). The person's own edit makes it theirs.
+  @ObservationIgnored public private(set) var textNotTypedByPerson = false
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
   public var lockedModifiers: LazySearchModifiers
@@ -107,6 +111,7 @@ public final class LazySearchModel {
     self.suggestionsClient = suggestionsClient
     self.snapshot = snapshot ?? LazySearchSnapshot.capture(env)
     self.text = request.text ?? ""
+    self.textNotTypedByPerson = !(request.text ?? "").isEmpty
     self.filterValue = request.filter
     self.lockedModifiers = request.modifiers ?? []
     self.createLastTab = request.createLastTab
@@ -141,6 +146,7 @@ public final class LazySearchModel {
   private func setSearchText(_ newValue: String) {
     guard newValue != text else { return }
     text = newValue
+    textNotTypedByPerson = AgentInput.isActive
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
     showAllOmniboxResults = false
@@ -352,6 +358,48 @@ public final class LazySearchModel {
     string.strip(prefix: "http://").strip(prefix: "https://").strip(prefix: "www.")
   }
 
+  // MARK: - Ask Dew
+
+  /// Typed text can go to Dew Agent as a question (the Ask Dew row):
+  /// something typed, in the default mode (not History, Commands, an extension's omnibox and the like), Ask Dew on, not
+  /// private browsing (Dew Agent is off there), not about a private page, and not ⌥⌘N's bar (it floats over another app;
+  /// Dew Agent answers in the main window's panel).
+  public var canAskDew: Bool {
+    guard !disabled, filterValue == nil, omniboxExtension == nil, !opensInMiniWindow, !isPrivate, snapshot.askDewOn,
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    // A private page in a normal workspace (a mini-window's, a split page): Dew Agent is off for it. Read from the app: the
+    // snapshot leaves private pages out of normal workspaces.
+    return askDewTabID.flatMap { env.context.tab($0) }.map { !$0.isPrivate } ?? true
+  }
+
+  /// The page Dew Agent is asked about: the one Replace would navigate, the split page with ⇧.
+  private var askDewTabID: UUID? { replacedTabID(side: openInSide) }
+
+  /// The Ask Dew row's "– about …": the page Dew Agent would be asked about (the one Replace would navigate, the split
+  /// page with ⇧), when it's a web page with a title.
+  var askDewSubtitle: String? {
+    guard let tab = askDewTabID.flatMap({ snapshot.tabByID[$0] }), let scheme = tab.url?.scheme, scheme == "http" || scheme == "https" else {
+      return nil
+    }
+    let title = tab.rowTitle
+    return title.isEmpty ? nil : "– about \(title)"
+  }
+
+  /// The Ask Dew row's ⏎: the typed text goes to Dew Agent about the page Replace would navigate (the split page with ⇧),
+  /// as the person's question, or another agent's when one typed it or chose the row (`AgentInput`). The bar closes once
+  /// the app took it; when it's refused there (Ask Dew off, signed out, a private page, Dew Agent still working: it says
+  /// why), the bar and the text stay. False only when it can't be asked here at all.
+  @discardableResult
+  public func askDew() -> Bool {
+    guard canAskDew else { return false }
+    let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let byAgent = AgentInput.isActive || textNotTypedByPerson
+    guard env.context.askDewFromSearch(question, tabID: askDewTabID, byAgent: byAgent) else { return true }
+    disabled = true
+    if env.modals.modal?.isLazySearch == true { env.modals.dismiss() }
+    return true
+  }
+
   // MARK: - Answers on the Mac
 
   /// A sum, a percentage, a unit conversion, a city's time or days until a date, worked out on the Mac
@@ -408,6 +456,9 @@ public final class LazySearchModel {
     }
 
     switch option.action {
+    case .askDew:
+      askDew()
+
     case .copyAnswer(let text):
       finish()
       ctx.copyToPasteboard(text)
