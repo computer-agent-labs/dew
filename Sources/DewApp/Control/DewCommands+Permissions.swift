@@ -102,6 +102,7 @@ extension DewCommands {
     case .deviceChooser: origin = nil
     case .confirmation, .popup, .whatsNew: return
     case .agentPermission, .agentSwitch, .agentFiles: throw agentQuestionIsOpen()
+    case .setupPreview: throw setupPreviewIsOpen()
     }
     let asksForItsPage: Bool
     switch modal {
@@ -218,6 +219,11 @@ extension DewCommands {
   /// While Dew asks the person about an agent, nothing from `dew` may drive Dew's own UI, where it could answer.
   func requireNoAgentQuestion() throws {
     if delegate?.agentPermissions?.hasOpenQuestion == true { throw agentQuestionIsOpen() }
+  }
+
+  /// Set Up with Dew's preview: Apply is the person's (a floor: never an agent's, never auto mode).
+  func setupPreviewIsOpen() -> Failure {
+    Failure("Set Up with Dew's preview is the person's: only they apply it, change it or say not now", code: AgentExit.asking)
   }
 
   func agentQuestionIsOpen() -> Failure {

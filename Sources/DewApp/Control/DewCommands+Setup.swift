@@ -30,11 +30,11 @@ extension DewCommands {
         let counts: [String: Any] = ["newWorkspaces": change.newWorkspaces, "movedPages": change.movedPages, "folders": change.folders,
                                      "applets": change.addedApplets, "rules": change.rules.count, "archived": change.archive.count,
                                      "notes": change.notes]
-        let summary = Self.setupSummary(change)
+        let summary = change.headline
         guard verb == "apply" else { return Output("ok: " + summary, data: counts) }
         let record = app.actions.applySetup(change, scope: scope)
         store?.save(record)
-        app.actions.registerSetupUndo(record) { store?.clear() }
+        app.actions.registerSetupUndo(record, isDue: { store.map { $0.load()?.id == record.id } ?? true }, didUndo: { store?.clear() })
         return Output("applied: " + summary, data: counts.merging(["record": record.id.uuidString]) { a, _ in a })
       }
     case "undo":
@@ -45,17 +45,5 @@ extension DewCommands {
     default:
       throw Failure("usage: dew setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]")
     }
-  }
-
-  /// "5 workspaces (2 new) · 64 pages moved · 4 folders · 4 applets · 2 link rules": the preview's top line.
-  static func setupSummary(_ change: SetupChange) -> String {
-    func count(_ n: Int, _ one: String, _ many: String) -> String? { n > 0 ? "\(n) \(n == 1 ? one : many)" : nil }
-    let workspaces = change.workspaces.count
-    var parts: [String?] = [workspaces > 0 ? "\(workspaces) \(workspaces == 1 ? "workspace" : "workspaces")"
-      + (change.newWorkspaces > 0 ? " (\(change.newWorkspaces) new)" : "") : nil]
-    parts += [count(change.movedPages, "page moved", "pages moved"), count(change.folders, "folder", "folders"),
-              count(change.addedApplets, "applet", "applets"), count(change.rules.count, "link rule", "link rules"),
-              count(change.archive.count, "archived", "archived")]
-    return (parts.compactMap { $0 } + ["closes nothing"]).joined(separator: " · ")
   }
 }

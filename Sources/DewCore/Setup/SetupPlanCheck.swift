@@ -41,6 +41,8 @@ public enum SetupPlanCheck {
     // Pages still in setup's reach (the library may have changed since the scope was read).
     func usable(_ entry: SetupScope.PageEntry) -> Bool {
       guard let ws = entry.page.workspace, SetupScope.isIn(ws), library.workspaces.contains(ws) else { return false }
+      // Moved by the person since setup read the library (checked again before Apply): theirs, left where it is.
+      guard ws === scope.workspace(entry.workspaceID)?.workspace else { return false }
       return entry.page.parent == nil && FolderLayout.isMain(entry.page) && !entry.page.isApplet
     }
     func profile(of ws: Workspace) -> UUID { ws.profileID ?? BrowserProfile.personalID }

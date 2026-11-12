@@ -761,6 +761,7 @@ extension DewCommands {
     case .fileAccess(let r): return "\(r.origin?.host ?? "a page") asks about files (\(r.kind.rawValue)): \(r.files.map(\.name).joined(separator: ", "))"
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
+    case .setupPreview: return "Set Up with Dew's preview (only the person can answer this)"
     case .agentPermission(let q): return "\(AgentPermissionModalView.title(q)) (only the person can answer this)"
     case .agentSwitch(let q): return "\(AgentSwitchQuestion.title(q.agent)) (only the person can answer this)"
     case .agentFiles(let q): return "\(q.title) (only the person can answer this)"
@@ -1274,6 +1275,7 @@ extension DewCommands {
     let (top, modals) = (asked.modal, asked.presenter)
     let name = Self.questionName(top)
     if verb != nil, top.isAgentQuestion { throw agentQuestionIsOpen() }
+    if verb != nil, case .setupPreview = top { throw setupPreviewIsOpen() }
     // Put to the person (`dialog ask`, `ask-human`): theirs to answer.
     if verb != nil, let tabID = asked.tabID, let open = presence.question(on: tabID) {
       throw Failure("the person has this page: \(open.label) asked them \"\(Self.clip(open.message, 40))\" and the answer isn't in yet",
@@ -1321,7 +1323,8 @@ extension DewCommands {
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
       // A permission (a device chooser and a file question included) never gets here (`personOnly`).
-      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles:
+      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles,
+           .setupPreview:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }

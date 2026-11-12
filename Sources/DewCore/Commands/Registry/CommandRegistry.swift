@@ -86,7 +86,7 @@ extension AIFeature {
   /// The AI features a command uses (none for most).
   public static func features(of command: CommandID) -> [AIFeature] {
     switch command {
-    case .toggleAssistant, .askHowTo: return [.chat]
+    case .toggleAssistant, .askHowTo, .setUpWithDew: return [.chat]
     case .toggleRecordingForAssistant: return [.voice]
     case .translatePage, .rewordContent: return [.rewrite]
     case .summarizeMainPage, .summarizeSidePage: return [.summaries]

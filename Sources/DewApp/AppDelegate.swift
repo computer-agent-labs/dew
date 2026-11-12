@@ -336,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
+    if !Self.isAutomatedRun { onboarding.resumeWalkthroughIfWaiting() }
     commands.sitePreferences = SitePreferencesHost(
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
         // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.

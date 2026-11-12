@@ -47,6 +47,7 @@ extension BrowserActions {
         destination.insertIntoTabs(tab, at: destination.tabs.count)
         if destination.primaryTab == nil { destination.primaryTab = tab }
         setRecord.removed.append(tab.id)
+        setRecord.removedTo[tab.id] = destination.id
         touch(destination)
       }
       var wanted: [BrowserTab] = []
@@ -199,12 +200,21 @@ extension BrowserActions {
     if let shownBefore, let ws = shownBefore.workspace, ws !== library.currentWorkspace {
       goToTab(shownBefore, userInitiated: false)
     }
+    // When setup's applets were last shown as it finished: opening one later is the person's.
+    for set in record.applets {
+      for id in set.made + set.fromPages {
+        if let seen = library.tab(withID: id)?.lastAccessed { record.appletsSeen[id] = seen }
+      }
+    }
     return record
   }
 
   /// Registers the one Undo for `record` (⌘Z right after, the toast's Undo). `didUndo`: the record's done (forget it).
-  public func registerSetupUndo(_ record: SetupRecord, didUndo: @escaping @MainActor () -> Void = {}) {
+  /// `isDue`: the setup hasn't been put back another way since (the chat's Put it back), so ⌘Z doesn't undo it twice.
+  public func registerSetupUndo(_ record: SetupRecord, isDue: @escaping @MainActor () -> Bool = { true },
+                                didUndo: @escaping @MainActor () -> Void = {}) {
     fx.registerUndo(title: "Setup", stack: false, undo: { [weak self] in
+      guard isDue() else { return }
       self?.undoSetup(record)
       didUndo()
     }, cleanup: nil)
@@ -249,7 +259,10 @@ extension BrowserActions {
     // Applets: setup's go, the pages they were go back, the ones they replaced come back. One the person opened since is
     // theirs, and stays; so is a replaced one they locked or filed since.
     let beforeByPage = Dictionary(record.pages.map { ($0.page, $0) }, uniquingKeysWith: { a, _ in a })
-    func usedSince(_ tab: BrowserTab) -> Bool { tab.lastAccessed.map { $0 > record.date.addingTimeInterval(5) } ?? false }
+    func usedSince(_ tab: BrowserTab) -> Bool {
+      guard let last = tab.lastAccessed else { return false }
+      return last > max(record.date, record.appletsSeen[tab.id] ?? record.date).addingTimeInterval(5)
+    }
     var returning: [BrowserTab] = []
     var destinations: [UUID: Workspace] = [:]
     for set in record.applets {
@@ -278,6 +291,7 @@ extension BrowserActions {
       }
       for id in set.removed {
         guard let tab = library.tab(withID: id), !tab.isApplet, !tab.locked, tab.folderID == nil, let ws = tab.workspace,
+              set.removedTo[id].map({ $0 == ws.id }) ?? true,
               ws.editableAppletScope == scope, library.applets(in: scope).count < BrowserLibrary.maxApplets else { continue }
         touch(ws)
         if ws.primaryTab === tab { ws.primaryTab = nil }

@@ -50,7 +50,7 @@ public enum SetupDigest {
     for entry in scope.workspaces {
       let ws = entry.workspace
       let pages = scope.pages(in: entry.id)
-      var head = "\(entry.id) \"\(ws.displayTitle)\""
+      var head = "\(entry.id) \"\(clip(ws.displayTitle, maximumTitle))\""
       if let icon = ws.icon { head += " \(icon)" }
       head += " · \(pages.count) pages"
       if let profile = ws.profileID, let name = ws.library?.profile(withID: profile)?.name { head += " · profile \(name)" }
@@ -67,13 +67,13 @@ public enum SetupDigest {
           currentFolder = page.folderID
           currentDivider = nil
           if let fid = page.folderID, let folder = scope.folder(fid) {
-            out.append("  [\(fid) folder \"\(folder.folder.displayName)\"\(folder.folder.icon.map { " \($0)" } ?? "") · \(folder.pages.count) pages]")
+            out.append("  [\(fid) folder \"\(clip(folder.folder.displayName, maximumTitle))\"\(folder.folder.icon.map { " \($0)" } ?? "") · \(folder.pages.count) pages]")
           }
         }
         let indent = page.folderID == nil ? "  " : "    "
         if page.folderID != nil, page.page.dividerID != currentDivider {
           currentDivider = page.page.dividerID
-          if let divider = FolderLayout.divider(of: page.page) { out.append("    -divider \"\(divider.name)\"") }
+          if let divider = FolderLayout.divider(of: page.page) { out.append("    -divider \"\(clip(divider.name, maximumTitle))\"") }
         }
         if hidden.contains(page.id) {
           guard let gid = groupOf[page.id], shownGroups.insert(gid).inserted, let group = scope.group(gid) else { continue }
@@ -139,8 +139,10 @@ public enum SetupDigest {
     return top.isEmpty ? "pages" : top.joined(separator: ", ")
   }
 
+  /// One line, at most `limit` characters, with no `<` or `>` (a title can't open or close a mark around it).
   static func clip(_ text: String, _ limit: Int) -> String {
     let flat = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+      .replacingOccurrences(of: "<", with: "‹").replacingOccurrences(of: ">", with: "›")
     return flat.count > limit ? String(flat.prefix(limit - 1)) + "…" : flat
   }
 }

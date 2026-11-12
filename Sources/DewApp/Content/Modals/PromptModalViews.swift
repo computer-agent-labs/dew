@@ -41,6 +41,8 @@ struct PromptModalView: View {
       AgentSwitchModalView(question: question) { allow in
         (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, allow: allow)
       }
+    case .setupPreview:
+      EmptyView()
     case .agentFiles(let question):
       AgentFileModalView(question: question) { allow in
         (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, allow: allow)

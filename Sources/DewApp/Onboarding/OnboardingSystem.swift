@@ -13,6 +13,9 @@ import SwiftUI
 final class OnboardingSystem {
   @ObservationIgnored let commands: CommandSystem
   @ObservationIgnored let store: OnboardingStateStore
+  /// There while the walkthrough waits for Set Up with Dew (started from the welcome card): a relaunch before the setup
+  /// settled starts the walkthrough then, so it isn't lost.
+  @ObservationIgnored let walkthroughMarker: URL
   let model = OnboardingModel()
   /// Nil: no import page content (tests, a build without the importer): Start fresh only.
   @ObservationIgnored let importer: ImportSystem?
@@ -71,6 +74,17 @@ final class OnboardingSystem {
   // MARK: Welcome
 
   var keepInDock = true
+  /// The "Set Up with Dew" tick: on by default when it shows (`offersSetup`). Set Up with Dew starts
+  /// once the card gives way, after the SigmaOS offer, and the walkthrough waits for it.
+  var setUpWithDew = true
+  /// Pages an import must bring for the welcome card to offer Set Up with Dew.
+  static let setupMinimumPages = 15
+
+  /// The welcome card offers Set Up with Dew: an import landed with enough pages, and Ask Dew is on.
+  var offersSetup: Bool {
+    guard let summary = importSummary, summary.tabs >= Self.setupMinimumPages, let app, app.backend?.ai.isOn(.chat) == true else { return false }
+    return AppExtras.onboarding?.setUpWithDew(app) != nil
+  }
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
   /// Dew can be kept there: it's in an Applications folder (not run from its disk image or Downloads). Read with
@@ -107,6 +121,7 @@ final class OnboardingSystem {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
+    walkthroughMarker = userDataDirectory.appendingPathComponent("walkthrough-after-setup")
     if let importer {
       let flow = ImportFlow(presetTypes: nil)
       flow.inline = true
@@ -190,6 +205,14 @@ final class OnboardingSystem {
   private func finish() {
     store.markCompleted()
     onFinished()
+    if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
+  }
+
+  /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.
+  func resumeWalkthroughIfWaiting() {
+    guard !needsOnboarding, FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return }
+    try? FileManager.default.removeItem(at: walkthroughMarker)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.env.context.startWalkthrough() }
   }
 
   /// The route was taken (`follow(_:)`): a later check-in doesn't change it under the user.

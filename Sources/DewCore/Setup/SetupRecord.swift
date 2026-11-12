@@ -60,6 +60,8 @@ public struct SetupRecord: Codable, Equatable, Sendable {
     public var made: [UUID]
     /// Applets that went back to a workspace as pages.
     public var removed: [UUID]
+    /// Where each of those went (page → workspace): one the person moved since is theirs, and stays a page.
+    public var removedTo: [UUID: UUID] = [:]
   }
 
   public var id = UUID()
@@ -81,6 +83,9 @@ public struct SetupRecord: Codable, Equatable, Sendable {
   public var rulesAdded: [UUID] = []
   /// The rules setup saved, as saved: one the person changed since is theirs, and stays.
   public var rulesMade: [LinkRule] = []
+  /// Each applet setup made (from a page or a site), when it was last shown as setup finished: Undo leaves one the person
+  /// has opened since, and showing it then (the page on screen at Apply) isn't opening it.
+  public var appletsSeen: [UUID: Date] = [:]
   /// Rules a new one replaced (the same text), as they were.
   public var rulesReplaced: [LinkRule] = []
 
@@ -115,4 +120,11 @@ public struct SetupRecordStore: Sendable {
   }
 
   public func clear() { try? FileManager.default.removeItem(at: url) }
+
+  /// A record is kept and not past its week, from the file's date alone (no read): what the command bar asks each time
+  /// it draws Put Back Last Setup.
+  public func isKept(now: Date = Date()) -> Bool {
+    guard let saved = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { return false }
+    return now.timeIntervalSince(saved) < Self.keptFor
+  }
 }
