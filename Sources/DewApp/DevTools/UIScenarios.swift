@@ -205,12 +205,22 @@ enum UIScenarios {
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
-      extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval
+      extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
+      extlaunch, extlaunchdark
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
       let ws = app.currentWorkspace
       switch self {
+      case .extlaunch, .extlaunchdark:
+        // The extension launcher (group 2's list modal), light and dark, the first row highlighted.
+        let dark = self == .extlaunchdark
+        app.preferences.colorScheme = dark ? .dark : .light
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.updatePalette()
+        UIScenarios.giveKnownExtensionsTheirIcons(app)
+        app.commandSystem?.env.modals.present(.extensionLauncher)
+        try? await Task.sleep(for: .milliseconds(600))
       case .extasksformore, .extasksremoval:
         // An extension's own request (its permissions.request / uninstallSelf), asked in Dew's prompt (light).
         app.preferences.colorScheme = .light
@@ -1443,6 +1453,11 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
+      case .extlaunch, .extlaunchdark:
+        app.commandSystem?.env.modals.dismiss()
+        NSApp.appearance = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .lockedurl:
         app.commandSystem?.env.modals.dismiss()
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
