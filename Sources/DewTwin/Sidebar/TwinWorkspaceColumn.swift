@@ -7,18 +7,30 @@ import DewCore
 /// current workspace, else the frame's highlight while hovered; the workspace's icon at 18 pt medium, centred. A click goes
 /// to the workspace.
 ///
-/// Not built yet: the "+" tile, image and symbol icons, the corner badges, the number badges, the pressed-in look of a
+/// After the regular tiles, the "+" tile (a new workspace): ＋ at title size, small, secondary at 50 %, on the frame's
+/// highlight while hovered.
+///
+/// Not built yet: the corner badges, the number badges, the pressed-in look of a
 /// workspace shown in another window, the badge glow, drag and drop, scrolling, tooltips, the bouncy press (`TwinStub`).
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
   private var tiles: [UUID: Tile] = [:]
+  private let plus = NewWorkspaceTile()
+  private var plusTip: TwinToolTip?
   private var observation: TwinObservation?
 
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    addSubview(plus)
+    plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
+    plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
+      guard let self else { return [] }
+      let has = self.app.library.visibleWorkspaces.contains { !$0.isSpecial }
+      return [DewToolTip("\(has ? "New" : "Create your first") workspace", shortcut: self.app.keycaps(.createWorkspace))]
+    }
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.library.visibleWorkspaces.map(\.id)
@@ -54,7 +66,16 @@ final class TwinWorkspaceColumn: NSView {
       place(ws, y: y)
       y += Metrics.workspaceTilePitch
     }
-    TwinStub.notBuilt("new workspace tile")
+    // NewWorkspaceButton: 1 pt above and below its 3 pt padding; always there (no quick workspace
+    // stands for it any more).
+    do {
+      plus.isHidden = false
+      plus.frame = CGRect(x: 3, y: y + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
+      plus.palette = app.palette
+      plus.pulse = regular.isEmpty
+      if regular.isEmpty { TwinStub.notBuilt("new workspace tile's pulse") }
+      plus.needsLayout = true
+    }
     var bottom = bounds.height - 7
     for ws in special.reversed() {
       bottom -= Metrics.workspaceTilePitch
@@ -71,7 +92,7 @@ final class TwinWorkspaceColumn: NSView {
     private let app: AppState
     let workspace: Workspace
     private let fill = CAShapeLayer()
-    private let icon = NSTextField(labelWithString: "")
+    private let icon = CALayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
@@ -83,14 +104,14 @@ final class TwinWorkspaceColumn: NSView {
       wantsLayer = true
       fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
-      icon.font = .systemFont(ofSize: 18, weight: .medium)
-      icon.alignment = .center
-      addSubview(icon)
+      icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(icon)
       setAccessibilityRole(.button)
       setAccessibilityLabel(workspace.displayTitle)
       observation = TwinObservation(read: { [weak self] in
         guard let self else { return }
         _ = self.workspace.workspaceIcon
+        _ = TwinWorkspaceIcon.loadedImage(self.workspace.workspaceIcon)
         _ = self.workspace.liveState.isTabDropTarget
         _ = self.app.palette.accentComplement
         _ = self.app.palette.frameHighlight
@@ -115,15 +136,18 @@ final class TwinWorkspaceColumn: NSView {
       fill.path = TwinShapes.continuous(bounds, radius: 10)
       fill.fillColor = color.cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered ? 1 : 0
-      switch workspace.workspaceIcon {
-      case .symbolOrEmoji(let text) where NSImage(systemSymbolName: text, accessibilityDescription: nil) == nil:
-        icon.stringValue = text
-      default:
-        icon.stringValue = ""
-        TwinStub.notBuilt("workspace tile symbol and image icons")
+      // The icon (SidebarIconView: 18 pt medium, semibold accent "+" for a placeholder, in a 24 pt box, glyphs at their
+      // own size, wider than 38 pt fitted, images r5), centred on the tile.
+      let placeholder = false
+      let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
+      _ = TwinWorkspaceIcon.loadedImage(shown)
+      if let drawn = TwinWorkspaceIcon.draw(shown, color: placeholder ? app.palette.accent : nil, fontSize: 18, weight: placeholder ? .semibold : .medium,
+                                            box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance,
+                                            scale: window?.backingScaleFactor ?? 2) {
+        icon.contents = drawn.image
+        icon.contentsScale = window?.backingScaleFactor ?? 2
+        icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2)
       }
-      let size = icon.intrinsicContentSize
-      icon.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
     }
 
     override func updateTrackingAreas() {
@@ -154,5 +178,73 @@ final class TwinWorkspaceColumn: NSView {
       super.resetCursorRects()
       addCursorRect(bounds, cursor: .pointingHand)
     }
+  }
+}
+
+/// The "+" tile (Rows/WorkspaceViews.swift's `WorkspaceCreateButtonView`).
+@MainActor
+final class NewWorkspaceTile: NSView {
+  var action: (() -> Void)?
+  var palette: Palette?
+  var pulse = false
+  private let chip = CAShapeLayer()
+  private let glyph = CALayer()
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
+    layer?.addSublayer(chip)
+    layer?.addSublayer(glyph)
+    setAccessibilityRole(.button)
+    setAccessibilityIdentifier("workspace.create")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    setAccessibilityLabel(pulse ? "Create your first workspace" : "New workspace")
+    chip.frame = bounds
+    chip.path = TwinShapes.continuous(bounds, radius: 10)
+    chip.fillColor = (palette?.frameHighlight ?? .clear).cgColor(in: appearance)
+    chip.opacity = hovering ? 1 : (pulse ? 0.5 : 0)
+    let color = pulse ? (palette?.accentComplement ?? .accentComplement) : .secondaryLabelColor
+    let config = NSImage.SymbolConfiguration(pointSize: 22, weight: pulse ? .semibold : .medium, scale: .small)
+      .applying(.init(paletteColors: [color]))
+    if let image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+      let scale = window?.backingScaleFactor ?? 2
+      glyph.contents = image.layerContents(forContentsScale: scale)
+      glyph.contentsScale = scale
+      glyph.bounds = CGRect(origin: .zero, size: image.size)
+      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      glyph.opacity = hovering || pulse ? 1 : 0.5
+    }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(bounds, cursor: .pointingHand)
   }
 }

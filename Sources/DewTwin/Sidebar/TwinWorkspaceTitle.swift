@@ -6,14 +6,15 @@ import DewCore
 /// edge, its icon 5 pt after; a 36 pt pill that fills with the frame's highlight while hovered (60 % while held), and the
 /// workspace settings' ⋯ at its end while hovered (0.12 s ease). A click opens the workspace's settings.
 ///
-/// Not built yet: the incognito hat, image icons, the extensions' pinned icons, the settings popover, the context menu,
+/// Not built yet: the incognito hat, the extensions' pinned icons, the settings popover, the context menu,
 /// tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
   private let fill = CAShapeLayer()
   private let title = NSTextField(labelWithString: "")
-  private let icon = NSTextField(labelWithString: "")
+  private let icon = CALayer()
+  private var iconSize = CGSize.zero
   private let more = CALayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -27,9 +28,9 @@ final class TwinWorkspaceTitle: NSView {
     layer?.addSublayer(fill)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
-    icon.font = .systemFont(ofSize: 14)
     addSubview(title)
-    addSubview(icon)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
     more.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     more.opacity = 0
     layer?.addSublayer(more)
@@ -68,23 +69,28 @@ final class TwinWorkspaceTitle: NSView {
     ])
     let alpha: CGFloat = italic ? 0.7 : 1
     title.alphaValue = alpha
-    icon.alphaValue = alpha
-    // The icon: an emoji or text glyph at 14 pt (images and symbols are not built yet).
-    switch ws.workspaceIcon {
-    case .symbolOrEmoji(let text) where NSImage(systemSymbolName: text, accessibilityDescription: nil) == nil:
-      icon.stringValue = text
-    default:
-      icon.stringValue = ""
-      TwinStub.notBuilt("workspace title symbol and image icons")
-    }
+    icon.opacity = Float(alpha)
+    // The icon (SidebarIconView: 14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4), not the
+    // incognito hat a second time.
+    let box = Metrics.workspaceTitleIconSize
+    let showsIcon = !(ws.isPrivate && ws.icon == Workspace.incognitoIcon)
+    _ = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
+    let drawn = showsIcon ? TwinWorkspaceIcon.draw(ws.workspaceIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                                   maxGlyphWidth: box + 6, appearance: appearance, scale: window?.backingScaleFactor ?? 2) : nil
+    icon.isHidden = drawn == nil
+    icon.contents = drawn?.image
+    icon.contentsScale = window?.backingScaleFactor ?? 2
+    iconSize = drawn == nil ? .zero : CGSize(width: box, height: box)
     let moreWidth: CGFloat = hovering || editing ? Metrics.leftIconWidth : 0
     let leading = Metrics.tabContentInset - 1
-    let iconSize = icon.stringValue.isEmpty ? .zero : icon.intrinsicContentSize
     let textSize = title.intrinsicContentSize
     let available = bounds.width - leading - Metrics.tabPadding - moreWidth - (iconSize.width > 0 ? 5 + iconSize.width : 0)
     let textWidth = min(ceil(textSize.width), max(0, available))
     title.frame = CGRect(x: leading, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
-    icon.frame = CGRect(x: title.frame.maxX + 5, y: (bounds.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+    if let drawn {
+      let origin = CGPoint(x: title.frame.maxX + 5, y: (bounds.height - box) / 2)
+      icon.frame = drawn.frame.offsetBy(dx: origin.x, dy: origin.y)
+    }
     // ⋯ turned upright, in the page rows' icon slot at the end.
     if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .regular, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {

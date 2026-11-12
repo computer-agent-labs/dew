@@ -1,0 +1,99 @@
+import AppKit
+import DewCore
+
+/// A workspace's icon as an image (DewCore/UI/Icons/WorkspaceIconGlyph.swift's `WorkspaceIconGlyph` and
+/// Rows/SidebarRowSupport.swift's `SidebarIconView`, in Core Graphics): an emoji as text, a letter as `<x>.circle.fill`,
+/// an SF Symbol, the catalog's own symbols (`SidebarGlyph`, today's rules), at the font's size and never clipped; with
+/// `maxGlyphWidth`, a symbol wider than that is fitted to 6 pt less; a loaded image or site icon filled into `size`
+/// and rounded by `imageCornerRadius`, its fallback glyph until it loads.
+@MainActor
+enum TwinWorkspaceIcon {
+  struct Drawn {
+    let image: CGImage
+    /// From the box's top left (a glyph overflows its box, centred).
+    let frame: CGRect
+  }
+
+  /// The image the icon shows, if loaded (`SidebarIconView.imageURL`); reading it follows the loader.
+  static func loadedImage(_ icon: WorkspaceIcon) -> NSImage? {
+    let url: URL? = switch icon {
+    case .symbolOrEmoji: nil
+    case .image(let url, _): url
+    case .favicon(let site, _): FaviconLoader.faviconURL(forSite: site)
+    }
+    return url.flatMap { FaviconLoader.shared.entry(for: $0).image }
+  }
+
+  static func draw(_ icon: WorkspaceIcon, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat,
+                   imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    switch icon {
+    case .symbolOrEmoji(let s):
+      return glyph(s, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
+    case .image(_, let fallback), .favicon(_, let fallback):
+      if let image = loadedImage(icon) {
+        return render(CGSize(width: box, height: box), box: CGSize(width: box, height: box), appearance: appearance, scale: scale) { rect in
+          NSBezierPath(roundedRect: rect, xRadius: imageCornerRadius ?? 0, yRadius: imageCornerRadius ?? 0).addClip()
+          let s = image.size
+          let k = max(rect.width / max(1, s.width), rect.height / max(1, s.height))
+          image.draw(in: CGRect(x: rect.midX - s.width * k / 2, y: rect.midY - s.height * k / 2, width: s.width * k, height: s.height * k))
+        }
+      }
+      return glyph(fallback, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
+    }
+  }
+
+  private static func glyph(_ s: String, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat, maxGlyphWidth: CGFloat?,
+                            appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    let boxSize = CGSize(width: box, height: box)
+    let ink = color ?? .labelColor
+    switch SidebarGlyph.resolve(s) {
+    case .emoji(let emoji):
+      let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: weight)])
+      let t = text.size()
+      return render(CGSize(width: max(box, ceil(t.width)), height: max(box, ceil(t.height))), box: boxSize, appearance: appearance, scale: scale) { rect in
+        text.draw(at: CGPoint(x: rect.midX - t.width / 2, y: rect.midY - t.height / 2))
+      }
+    case .symbol(let name):
+      guard var image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: fontSize, weight: weight)) else { return nil }
+      image = image.withSymbolConfiguration(.init(paletteColors: [ink])) ?? image
+      var size = image.size
+      if let maxGlyphWidth, size.width > maxGlyphWidth {
+        let target = maxGlyphWidth - 6
+        size = CGSize(width: target, height: size.height * target / size.width)
+      }
+      let drawSize = size
+      return render(CGSize(width: max(box, ceil(drawSize.width)), height: max(box, ceil(drawSize.height))), box: boxSize, appearance: appearance,
+                    scale: scale) { rect in
+        image.draw(in: CGRect(x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height))
+      }
+    case .custom(let symbol):
+      guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
+      let height = fontSize * 1.2
+      let size = CGSize(width: image.size.width * height / max(1, image.size.height), height: height)
+      return render(CGSize(width: max(box, ceil(size.width)), height: max(box, ceil(size.height))), box: boxSize, appearance: appearance,
+                    scale: scale) { rect in
+        let target = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+        image.draw(in: target)
+        ink.set()
+        target.fill(using: .sourceAtop)
+      }
+    }
+  }
+
+  private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, _ body: (CGRect) -> Void) -> Drawn? {
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(canvas.width * scale)), pixelsHigh: Int(ceil(canvas.height * scale)),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+    rep.size = canvas
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    appearance.performAsCurrentDrawingAppearance {
+      body(CGRect(x: (canvas.width - box.width) / 2, y: (canvas.height - box.height) / 2, width: box.width, height: box.height))
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    guard let image = rep.cgImage else { return nil }
+    return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
+                                             width: canvas.width, height: canvas.height))
+  }
+}
