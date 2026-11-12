@@ -1,0 +1,117 @@
+import AppKit
+import DewCore
+
+// Surfaces the twin hasn't built yet, under the names shared code calls them by (a same-named stub that says
+// so, counted as not done, never on a measured or proven route). Each comes out of this file when its surface is built.
+
+/// The sign-in card's first-launch intro (Onboarding/Intro/SignInIntro.swift): not in the twin yet; the card shows as is.
+@MainActor final class SignInIntroModel {}
+
+@MainActor
+final class SignInIntro: NSObject {
+  var onFinished: () -> Void = {}
+
+  static func start(app: AppState, window: NSWindow?, userDataDirectory: URL, heldBack: Bool,
+                    arguments: [String] = ProcessInfo.processInfo.arguments) -> SignInIntro? {
+    TwinStub.notBuilt("sign-in intro")
+    return nil
+  }
+}
+
+/// The look checks' scenario runner (DevTools/UIScenarios.swift): the twin's comes with its look proof.
+@MainActor
+enum UIScenarios {
+  static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
+    if !options.passthroughSwitches.isEmpty { TwinStub.notBuilt("UI scenarios") }
+  }
+}
+
+/// The menu bar's agent item (Control/AgentStatusItem.swift).
+@MainActor
+final class AgentStatusItem {
+  static let shared = AgentStatusItem()
+  func install() { TwinStub.notBuilt("agent menu bar item") }
+}
+
+/// What an agent's pointer and marks look like on a screenshot (`dew screen`; AgentCursorOverlay.swift,
+/// AgentPointOverlay.swift): the twin's screenshots show none yet.
+@MainActor
+enum AgentCursorDrawing {
+  static func draw(_ cursor: AgentPresence.Cursor, colour: NSColor, on image: CGImage) -> CGImage? {
+    TwinStub.notBuilt("agent cursor on screenshots")
+    return nil
+  }
+}
+
+@MainActor
+enum AgentPointDrawing {
+  static func draw(_ tabID: UUID, viewSize: CGSize, palette: Palette, scheme: ColorScheme, on image: CGImage) -> CGImage? {
+    TwinStub.notBuilt("agent marks on screenshots")
+    return nil
+  }
+}
+
+/// The agent permission modal (Content/Modals/AgentPermissionModalView.swift): its title, which `dew` prints, is the same.
+@MainActor
+enum AgentPermissionModalView {
+  static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    "\(question.agent.name) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
+  }
+}
+
+/// An agent's question on the page (Content/Feedback/AgentAskCard.swift): its VoiceOver announcement is the same.
+@MainActor
+enum AgentAskCard {
+  /// Said by VoiceOver at once, over what it was reading: the person is needed. Quote marks aren't read out.
+  static func announce(_ text: String) {
+    let spoken = text.replacingOccurrences(of: "“", with: "").replacingOccurrences(of: "”", with: "")
+    NSAccessibility.post(element: NSApp.mainWindow ?? NSApp as Any, notification: .announcementRequested,
+                         userInfo: [.announcement: spoken, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+  }
+}
+
+/// Hindsight's "kept" panel (Hindsight/HindsightKeptPanel.swift).
+@MainActor
+enum HindsightKeptPanel {
+  static func show(_ page: HindsightPage, forget: @escaping @MainActor () -> Void) {
+    TwinStub.notBuilt("Hindsight kept panel")
+  }
+}
+
+/// The guide under the import folder panel (Import/ImportFolderGuide.swift).
+@MainActor
+final class ImportFolderGuide {
+  init(line: String, step: (index: Int, count: Int)?, palette: Palette?) {}
+  func show(on panel: NSOpenPanel) { TwinStub.notBuilt("import folder guide") }
+  func remove() {}
+}
+
+/// The command modal layer (Modals/CommandModalLayer.swift): whether it shows a modal is the same rule.
+@MainActor
+enum CommandModalLayer {
+  /// Popups are the shell's; a modal presented from a mini-window shows there, the others in the main window; ⌥⌘N's bar
+  /// only in its own panel.
+  static func showsContent(_ modals: ModalCenter, miniWindowTabID: UUID? = nil) -> Bool {
+    guard let modal = modals.modal, !modal.isPopup, !modal.isQuickSearch else { return false }
+    return modals.showingInMiniWindowTabID == miniWindowTabID
+  }
+}
+
+/// The mini-window's "Open in workspace" list (Window/MiniWindowWorkspaceList+SwiftUI.swift): which workspaces it offers.
+@MainActor
+enum OpenInWorkspaceList {
+  static func workspaces(for tab: BrowserTab, app: AppState) -> [Workspace] {
+    let current = tab.workspace
+    return (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current && app.actions.canMove(tab, to: $0) }
+  }
+}
+
+extension QuickSearchPanel {
+  /// Room for the bar's shadow on its left and below it (QuickSearch+SwiftUI.swift's: `GlassPanelShadow.reach`).
+  static var shadowRoom: CGFloat { 40 }
+}
+
+/// A popup modal's container (Shell/ShellChrome.swift's `PopupModalContainer`): how far a popup behind another sits.
+enum PopupModalContainer {
+  static let behindOffset: CGFloat = 24
+}

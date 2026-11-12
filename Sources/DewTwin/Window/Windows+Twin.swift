@@ -1,0 +1,47 @@
+import AppKit
+import DewCore
+
+// The twin's side of the other windows' SwiftUI roots (MiniWindows+SwiftUI.swift, HTMLFullscreen+SwiftUI.swift,
+// QuickSearch+SwiftUI.swift, MiniWindowWorkspaceList+SwiftUI.swift). The windows, their controllers and their logic are
+// today's; their contents are later surfaces, so for now each is an empty view (`TwinStub`).
+
+extension MiniWindowController {
+  func makeRootView(tab: BrowserTab) -> NSView {
+    TwinStub.notBuilt("mini-window")
+    return NSView()
+  }
+}
+
+extension HTMLFullscreenWindowController {
+  static func makeRootView(tab: BrowserTab, state: HTMLFullscreenWindowState, app: AppState, window: NSWindow) -> NSView {
+    TwinStub.notBuilt("HTML full screen window")
+    return NSView()
+  }
+}
+
+extension QuickSearchPanel {
+  func makePanelView(system: CommandSystem, app: AppState, maxHeight: CGFloat, resized: @escaping @MainActor (CGSize) -> Void,
+                     closed: @escaping @MainActor () -> Void) -> NSView {
+    TwinStub.notBuilt("Quick Search panel")
+    return NSView()
+  }
+}
+
+extension MiniWindowWorkspaceList {
+  func makeListView(tab: BrowserTab, session: WorkspaceListSession) -> NSView {
+    TwinStub.notBuilt("mini-window workspace list")
+    return NSView()
+  }
+}
+
+extension PermissionGuide {
+  func content(of panel: NSPanel) -> NSView {
+    TwinStub.notBuilt("permission guide")
+    return NSView()
+  }
+}
+
+extension CommandSystem {
+  /// Nothing to warm in the twin yet (the command bar is an M1 surface).
+  func layOutLazySearchOnce(_ model: LazySearchModel) {}
+}
