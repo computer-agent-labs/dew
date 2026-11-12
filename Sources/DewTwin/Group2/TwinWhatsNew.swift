@@ -204,7 +204,7 @@ enum TwinWhatsNew {
       override var isFlipped: Bool { true }
       private var indent: CGFloat { 11 + 6 }
       func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-        var h = ceil(title.intrinsicContentSize.height)
+        var h = ceil(title.twinFrameSize.height)
         for label in lines {
           label.preferredMaxLayoutWidth = width - indent
           h += 6 + ceil(label.intrinsicContentSize.height)
@@ -214,7 +214,7 @@ enum TwinWhatsNew {
       override func layout() {
         super.layout()
         let appearance = effectiveAppearance
-        let ts = title.intrinsicContentSize
+        let ts = title.twinFrameSize
         title.frame = CGRect(x: -2, y: 0, width: ts.width, height: ts.height)
         var y = ceil(ts.height)
         for (label, check) in zip(lines, checks) {
@@ -264,7 +264,7 @@ enum TwinWhatsNew {
       @available(*, unavailable)
       required init?(coder: NSCoder) { fatalError() }
       override var isFlipped: Bool { true }
-      private var indent: CGFloat { (bullets.first?.intrinsicContentSize.width ?? 8) - 4 + 6 }
+      private var indent: CGFloat { (bullets.first?.twinFrameSize.width ?? 8) - 4 + 6 }
       private func fill() {
         for (label, note) in zip(notes, raw) where label.attributedStringValue.length == 0 {
           label.attributedStringValue = TwinWhatsNew.rendered(note, font: .systemFont(ofSize: 13), appearance: effectiveAppearance)
@@ -272,7 +272,7 @@ enum TwinWhatsNew {
       }
       func height(for width: CGFloat, available: CGFloat) -> CGFloat {
         fill()
-        var h: CGFloat = showsVersion ? ceil(version.intrinsicContentSize.height) : 0
+        var h: CGFloat = showsVersion ? ceil(version.twinFrameSize.height) : 0
         for (index, label) in notes.enumerated() {
           label.preferredMaxLayoutWidth = width - indent
           h += (index > 0 || showsVersion ? 6 : 0) + ceil(label.intrinsicContentSize.height)
@@ -284,13 +284,13 @@ enum TwinWhatsNew {
         fill()
         var y: CGFloat = 0
         if showsVersion {
-          let vs = version.intrinsicContentSize
+          let vs = version.twinFrameSize
           version.frame = CGRect(x: -2, y: 0, width: vs.width, height: vs.height)
           y = ceil(vs.height)
         }
         for (index, (label, bullet)) in zip(notes, bullets).enumerated() {
           if index > 0 || showsVersion { y += 6 }
-          let bs = bullet.intrinsicContentSize
+          let bs = bullet.twinFrameSize
           bullet.frame = CGRect(x: -2, y: y, width: bs.width, height: bs.height)
           label.preferredMaxLayoutWidth = bounds.width - indent
           let s = label.intrinsicContentSize

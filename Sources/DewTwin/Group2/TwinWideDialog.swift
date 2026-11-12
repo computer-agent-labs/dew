@@ -47,6 +47,8 @@ final class TwinWideDialog: NSView {
     addSubview(glass)
     icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
+    // Over the glass view (AppKit orders subviews' layers above layers added to the view itself).
+    icon.zPosition = 10
     self.title.font = .boldSystemFont(ofSize: 22)
     self.title.alignment = .left
     self.text.font = .systemFont(ofSize: 13)
@@ -214,7 +216,7 @@ extension TwinPromptCard.ActionButton {
   var naturalWidth: CGFloat {
     let label = NSTextField(labelWithString: accessibilityLabel() ?? "")
     label.font = .systemFont(ofSize: 13, weight: .semibold)
-    return ceil(label.intrinsicContentSize.width - 4) + 30
+    return ceil(label.twinFrameSize.width - 4) + 30
   }
 }
 

@@ -567,17 +567,17 @@ final class TwinWorkspaceColumnPreview: NSView {
         let ps = plusImage?.size ?? .zero
         plus.contents = plusImage?.image
         plus.contentsScale = plusImage?.scale ?? scale
-        let fs = addTitle.intrinsicContentSize
+        let fs = addTitle.twinFrameSize
         let addWidth = fs.width - 4 + 6 + ps.width
         var hint: String?
         for candidate in ["or drag a page here to pin it", "or drag a page here"] {
           addHint.stringValue = candidate
-          if addHint.intrinsicContentSize.width - 4 <= box.width, addWidth <= box.width { hint = candidate; break }
+          if addHint.twinFrameSize.width - 4 <= box.width, addWidth <= box.width { hint = candidate; break }
         }
         let showsAdd = addWidth <= box.width
         addTitle.isHidden = !showsAdd
         addHint.isHidden = hint == nil
-        let hs = addHint.intrinsicContentSize
+        let hs = addHint.twinFrameSize
         let block = (showsAdd ? fs.height : ps.height) + (hint != nil ? 1 + hs.height : 0)
         var y = (box.height - block) / 2
         if showsAdd {
@@ -691,8 +691,8 @@ final class TwinWorkspaceColumnPreview: NSView {
         .foregroundColor: NSColor.labelColor.opacity(0.9),
       ])
       name.alphaValue = italic ? 0.7 : 1
-      let s = name.intrinsicContentSize
-      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, min(ceil(s.width), bounds.width - Metrics.tabPadding - x + 2)),
+      let s = name.twinFrameSize
+      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, bounds.width - Metrics.tabPadding - x + 2),
                           height: ceil(s.height))
     }
   }
@@ -736,7 +736,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       // From the right: Clear (12 pt medium, 7 pt each side), 4 pt, the broom in a 26 pt box; the hairline before them.
       let right = bounds.width - (Metrics.tabContentInset - 10)
       clear.textColor = ink
-      let cs = clear.intrinsicContentSize
+      let cs = clear.twinFrameSize
       let clearBox = CGRect(x: right - (cs.width - 4) - 14, y: 0, width: (cs.width - 4) + 14, height: bounds.height)
       clear.frame = CGRect(x: clearBox.minX + 7 - 2, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
       clear.alphaValue = canClear ? 1 : 0.45

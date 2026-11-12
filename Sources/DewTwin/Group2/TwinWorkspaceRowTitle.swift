@@ -71,7 +71,8 @@ final class TwinWorkspaceRowTitle: NSView {
     addSubview(name)
     more.app = app
     more.action = { [weak self] in self?.moreClicked() }
-    more.alphaValue = 0
+    more.wantsLayer = true
+    more.layer?.opacity = 0
     addSubview(more)
     addSubview(switcherMark)
     E2EViewFramesTwin.tag(switcherMark, "workspaceRow.toggle")
@@ -157,7 +158,6 @@ final class TwinWorkspaceRowTitle: NSView {
       TwinLayerMotion.set(more.layer!, "opacity", to: showsMore ? 1 : 0, animation: animated ? motion : nil)
       TwinLayerMotion.replace(more.layer!, "transform", to: NSValue(caTransform3D: showsMore ? CATransform3DIdentity : CATransform3DMakeTranslation(6, 0, 0)),
                               animation: animated ? motion : nil)
-      more.alphaValue = 1
       more.isEnabledButton = showsMore
     }
     // The pinned extensions before the ⋯ (moving over for it), as many as fit beside the whole name, at most three; the ⋯'s
@@ -238,8 +238,9 @@ final class TwinWorkspaceRowTitle: NSView {
       .foregroundColor: NSColor.labelColor.opacity(0.9),
     ])
     name.alphaValue = italic ? 0.7 : 1
-    let size = name.intrinsicContentSize
-    name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: max(0, min(ceil(size.width), switcherFrame.maxX - x + 2)),
+    let size = name.twinFrameSize
+    // All the room to the button's end (left-aligned, cut with … only past it): a width measured to the glyph cut the last letter.
+    name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: max(0, switcherFrame.maxX - x + 2),
                         height: ceil(size.height))
     setAccessibilityLabel(row.isVisible ? "Hide workspaces" : "\(ws.displayTitle), show workspaces")
     setAccessibilityHelp(othersUnread ? "Another workspace has something new." : "")

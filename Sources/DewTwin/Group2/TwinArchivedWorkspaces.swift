@@ -46,6 +46,8 @@ final class TwinArchivedWorkspaces: NSView {
     addSubview(glass)
     trayIcon.actions = ["contents": NSNull(), "frame": NSNull()]
     layer?.addSublayer(trayIcon)
+    // Over the glass view (AppKit orders subviews' layers above layers added to the view itself).
+    trayIcon.zPosition = 10
     title.font = .boldSystemFont(ofSize: 22)
     subtitle.font = .systemFont(ofSize: 13)
     subtitle.textColor = .secondaryLabelColor
@@ -128,7 +130,7 @@ final class TwinArchivedWorkspaces: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     var y: CGFloat = 35
     // The header: the tray and the title together, centred; Delete all at the right, 35 pt in.
-    let ts = title.intrinsicContentSize
+    let ts = title.twinFrameSize
     var iconWidth: CGFloat = 0
     if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
       trayIcon.contents = image.image
@@ -142,7 +144,7 @@ final class TwinArchivedWorkspaces: NSView {
     let ds = deleteAll.fittingSize
     deleteAll.frame = CGRect(x: bounds.width - 35 - ds.width, y: y + (28 - ds.height) / 2, width: ds.width, height: ds.height)
     y += 28 + 5
-    let ss = subtitle.intrinsicContentSize
+    let ss = subtitle.twinFrameSize
     subtitle.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
     y += ss.height + 10 + 5
     // The strip.
@@ -190,7 +192,7 @@ final class TwinArchivedWorkspaces: NSView {
     empty.isHidden = !none
     emptyHint.isHidden = !none
     if none {
-      let es = empty.intrinsicContentSize, hs = emptyHint.intrinsicContentSize
+      let es = empty.twinFrameSize, hs = emptyHint.twinFrameSize
       let block = es.height + 5 + hs.height
       let top = stripFrame.midY - block / 2
       empty.frame = CGRect(x: (bounds.width - es.width) / 2, y: top, width: es.width, height: es.height)
@@ -223,7 +225,7 @@ final class TwinArchivedWorkspaces: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var fittingSize: NSSize {
-      let s = label.intrinsicContentSize
+      let s = label.twinFrameSize
       return NSSize(width: 10 + 16 + 8 + s.width - 4 + 10, height: 8 + max(16, s.height) + 8)
     }
 
@@ -240,7 +242,7 @@ final class TwinArchivedWorkspaces: NSView {
         glyph.contentsScale = image.scale
         glyph.frame = CGRect(x: 10 + (16 - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
-      let s = label.intrinsicContentSize
+      let s = label.twinFrameSize
       label.frame = CGRect(x: 10 + 16 + 8 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
   }
@@ -391,7 +393,7 @@ final class TwinArchivedWorkspaceCard: NSView {
         clock.frame = CGRect(x: 0, y: (16 - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 4
       }
-      let s = when.intrinsicContentSize
+      let s = when.twinFrameSize
       when.frame = CGRect(x: x - 2, y: (16 - s.height) / 2, width: s.width, height: s.height)
     }
     // The card.
@@ -412,7 +414,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: chip.midX - 9, dy: chip.midY - 9)
     }
-    let ts = title.intrinsicContentSize
+    let ts = title.twinFrameSize
     title.frame = CGRect(x: inner.minX - 2, y: chip.midY - ts.height / 2, width: min(ts.width, chip.minX - 2 - inner.minX + 4), height: ts.height)
     titleStrike.update(trash.hovering, over: title, color: NSColor.secondaryLabelColor.opacity(0.7), baseOpacity: 1, appearance: appearance)
     // The pages, under the header's 10 + 5 pt, above the buttons' 10.
@@ -502,7 +504,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     override var isFlipped: Bool { true }
     override func layout() {
       super.layout()
-      let s = label.intrinsicContentSize
+      let s = label.twinFrameSize
       label.frame = CGRect(x: -2, y: 2, width: s.width, height: s.height)
       if let iconName, let image = TwinSymbols.image(iconName, pointSize: 14, weight: .medium, color: color, appearance: effectiveAppearance,
                                                      scale: window?.backingScaleFactor ?? 2) {
@@ -559,7 +561,7 @@ final class TwinArchivedWorkspaceCard: NSView {
         lock.frame = CGRect(x: right - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         right -= image.size.width + 10
       }
-      let s = title.intrinsicContentSize
+      let s = title.twinFrameSize
       let x = x0 + 15 + 10
       title.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: max(0, min(s.width, right - x + 4)), height: s.height)
       strike.update(struck, over: title, color: .secondaryLabelColor, baseOpacity: 1, appearance: appearance)
@@ -640,7 +642,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let ink = app?.palette.background ?? .white
       word.textColor = ink
-      let ws = word.intrinsicContentSize
+      let ws = word.twinFrameSize
       let glyphs = [(empty, "tray.and.arrow.up"), (filled, "tray.and.arrow.up.fill")].compactMap { l, name in
         TwinSymbols.image(name, pointSize: 16, weight: .semibold, color: ink, appearance: appearance, scale: scale).map { (l, $0) }
       }
