@@ -9,8 +9,20 @@ enum TwinCommandSurfaces {
     let layer = CALayer()
     layer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer.backgroundColor = color.opacity(alpha).cgColor(in: appearance)
-    if let blend { layer.compositingFilter = blend }
+    if let blend { layer.compositingFilter = ciName(blend) }
     return layer
+  }
+
+  /// Core Animation's blend filter for a SwiftUI (W3C) blend mode named as Core Image names it. Core Image's
+  /// luminosity and color are the other way round from SwiftUI's: its "luminosity" keeps the source's hue and
+  /// saturation, so the twin's dim and hover turned what was under them grey (a white page came out 191 against
+  /// today's 203, a blue tint lost its blue).
+  static func ciName(_ swiftUIName: String) -> String {
+    switch swiftUIName {
+    case "luminosityBlendMode": return "colorBlendMode"
+    case "colorBlendMode": return "luminosityBlendMode"
+    default: return swiftUIName
+    }
   }
 
   /// `DarkerSurface`: black 8 % in luminosity, then #D6D6D6 at 45 % in colour burn.

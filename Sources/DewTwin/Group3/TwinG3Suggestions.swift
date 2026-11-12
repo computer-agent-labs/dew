@@ -322,7 +322,7 @@ final class TwinSuggestionList: NSView {
       surface.cornerCurve = .continuous
       surface.masksToBounds = true
       luminosity.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
-      luminosity.compositingFilter = "luminosityBlendMode"
+      luminosity.compositingFilter = TwinCommandSurfaces.ciName("luminosityBlendMode")  // SwiftUI's luminosity
       burn.backgroundColor = NSColor(srgbRed: 0xDA / 255, green: 0xDA / 255, blue: 0xDA / 255, alpha: 0.92).cgColor
       burn.compositingFilter = "colorBurnBlendMode"
       surface.addSublayer(luminosity)

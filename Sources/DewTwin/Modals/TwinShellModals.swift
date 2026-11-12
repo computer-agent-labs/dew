@@ -150,7 +150,7 @@ final class TwinShellModalLayer: NSView {
       super.init(frame: frame)
       wantsLayer = true
       tone.fillRule = .evenOdd
-      tone.compositingFilter = "luminosityBlendMode"
+      tone.compositingFilter = TwinCommandSurfaces.ciName("luminosityBlendMode")  // SwiftUI's luminosity
       tone.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(tone)
     }
