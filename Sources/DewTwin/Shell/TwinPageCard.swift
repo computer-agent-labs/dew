@@ -20,6 +20,10 @@ final class TwinPageCard: NSView {
   private var newPage: TwinNewPage?
   /// A page in a mini-window or its fullscreen window: what stands in its place here.
   private var poppedOut: TwinPoppedOutPlaceholder?
+  /// The error page in the page's place (PaneContent's `ErrorPageView`), for the page and its error's code.
+  private var errorPage: (tab: ObjectIdentifier, code: Int, view: TwinErrorPage)?
+  /// A new page in incognito (PaneContent's `IncognitoNewPageView`).
+  private var incognitoPage: TwinIncognitoNewPage?
   /// ⌘F's bar over the page's top, under the band.
   private var findBar: TwinFindBar?
   /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
@@ -269,7 +273,19 @@ final class TwinPageCard: NSView {
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
   private func showNewPage(_ shown: Bool) {
     let wanted = shown && !app.palette.incognito
-    if shown, app.palette.incognito { TwinStub.notBuilt("incognito new page") }
+    if shown, app.palette.incognito {
+      let view = incognitoPage ?? {
+        let view = TwinIncognitoNewPage()
+        addSubview(view, positioned: .below, relativeTo: band)
+        incognitoPage = view
+        return view
+      }()
+      view.frame = CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset)
+      view.topInset = bandHeight
+    } else if let view = incognitoPage {
+      view.removeFromSuperview()
+      incognitoPage = nil
+    }
     if wanted, newPage == nil {
       let view = TwinNewPage(app: app)
       addSubview(view, positioned: .below, relativeTo: band)
@@ -308,6 +324,8 @@ final class TwinPageCard: NSView {
       suggestions?.removeFromSuperview()
       suggestions = nil
       suggestionsTab = nil
+      errorPage?.view.removeFromSuperview()
+      errorPage = nil
       return
     }
     showNewPage(false)
@@ -326,7 +344,23 @@ final class TwinPageCard: NSView {
       view.removeFromSuperview()
       poppedOut = nil
     }
-    if tab.liveState.loadState.error != nil { TwinStub.notBuilt("error page") }
+    // A load error: the error page in the page's place (not for a page that's away or closing).
+    if !away, !tab.liveState.pendingDeletion, let error = tab.liveState.loadState.error {
+      if errorPage?.tab != ObjectIdentifier(tab) || errorPage?.code != error.code {
+        errorPage?.view.removeFromSuperview()
+        let view = TwinErrorPage(app: app, tab: tab, error: error)
+        addSubview(view, positioned: .below, relativeTo: band)
+        errorPage = (ObjectIdentifier(tab), error.code, view)
+      }
+      let frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
+      errorPage?.view.frame = frame
+      errorPage?.view.topInset = max(0, bandHeight - frame.minY)
+      container.show(nil, frame: contentInClip)
+      return
+    } else if let old = errorPage {
+      old.view.removeFromSuperview()
+      errorPage = nil
+    }
     showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
     showTrouble(tab, frame: contentInClip)
