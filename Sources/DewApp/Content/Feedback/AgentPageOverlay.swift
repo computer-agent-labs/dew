@@ -322,7 +322,7 @@ struct AgentQuestionBanner: View {
   private var colour: Color { AgentPresence.colour(of: question.key, question.colour, else: palette.accent) }
   /// Done's label on its colour (`AgentBannerButtonStyle.ink`); white on Dew Agent's.
   private var ink: Color {
-    if question.key == .agent(DewCaller.processKey(.dewAgent)) { return .white }
+    if DewCaller.isDewAgent(question.key) { return .white }
     return question.colour.map(AgentBannerButtonStyle.ink) ?? palette.background
   }
 
@@ -450,7 +450,7 @@ extension AgentPresence {
   /// An agent's colour on a page (its marker, glow, pointer and question): its session's; Dew Agent's own purple, as its chat
   /// cards are; else `fallback` (Dew's accent).
   static func colour(of key: AgentCallerKey?, _ colour: AgentColour?, else fallback: Color) -> Color {
-    if key == .agent(DewCaller.processKey(.dewAgent)) { return .dewAgent }
+    if let key, DewCaller.isDewAgent(key) { return .dewAgent }
     return colour.map { Color(nsColor: $0.color) } ?? fallback
   }
 }
