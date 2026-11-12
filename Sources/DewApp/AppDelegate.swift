@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     #if DEW_MAX_GLASS
     NSLog("MaxGlass: %@", MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
     #endif
     MaxGlassCensus.startIfAsked()
     _ = DewFont.registerBundledFonts()
@@ -961,3 +962,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private final class SidePanelWindowBox {
   weak var value: AppState?
 }
+
+#if DEW_MAX_GLASS
+extension AppDelegate {
+  /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
+  /// compare them by eye; a toast names the one now showing and what it measured.
+  func installMaxGlassBackdropKey() {
+    _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      nonisolated(unsafe) let e = event
+      let handled = MainActor.assumeIsolated { () -> Bool in
+        guard e.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option, .command],
+              e.charactersIgnoringModifiers?.lowercased() == "g" else { return false }
+        if e.isARepeat { return true }
+        MaxGlassBackdrop.shared.next()
+        // What the active window really shows now: its proof line, written as it redrew for the switch.
+        // No line yet (no window, or it hasn't drawn): the backdrop asked for.
+        let shown = self?.appState?.activeApp.window.flatMap { MaxGlassWallpaperView.shown[$0.windowNumber] }
+        let shows = shown?.shows ?? MaxGlassBackdrop.shared.backdrop.rawValue
+        let (title, kind): (String, MaxGlass.Backdrop?) = switch shows {
+        case "wallpaper": ("Glass: desktop picture", .wallpaper)
+        case "plain": ("Glass: plain frame", .plain)
+        case "solid": ("Glass: solid", nil)
+        default: ("Glass: live", .live)
+        }
+        // Why, then speed, then the watts (speed matters most).
+        let measured = kind.map { [MaxGlassBackdrop.speed($0), "\(MaxGlassBackdrop.watts($0)) moving page (Apple 9.9 W)"] } ?? []
+        let detail = ([shown?.brief ?? ""] + measured).filter { !$0.isEmpty }.joined(separator: " · ")
+        _ = self?.appState?.activeApp.toasts.post(Toast(title: title, text: detail, icon: "square.on.square",
+                                                        keys: ["control", "option", "command", "g"], keysLabel: "Next"))
+        return true
+      }
+      return handled ? nil : event
+    }
+  }
+}
+#endif

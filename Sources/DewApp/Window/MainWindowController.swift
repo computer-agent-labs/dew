@@ -45,13 +45,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.tabbingMode = .disallowed
     window.isOpaque = false
     window.backgroundColor = .clear
-    #if DEW_MAX_GLASS
-    // The max glass twin's wallpaper glass (MaxGlassWallpaper): an opaque window over the desktop picture, blurred once.
-    if MaxGlass.usesWallpaperFrame {
-      window.isOpaque = true
-      window.backgroundColor = .windowBackgroundColor
-    }
-    #endif
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),

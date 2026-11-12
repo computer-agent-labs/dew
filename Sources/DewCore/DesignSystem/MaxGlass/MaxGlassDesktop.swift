@@ -14,15 +14,30 @@ import ImageIO
 /// shows the real desktop: never a wrong picture.
 public enum MaxGlassDesktop {
   public enum Source: Equatable, CustomStringConvertible, Sendable {
+    /// One still picture, laid out as the desktop lays it out.
     case file(URL)
+    /// A named solid colour: its swatch file's colour fills the screen.
+    case swatch(URL)
+    /// A custom solid colour (generic RGB components), filling the screen.
     case colour(red: Double, green: Double, blue: Double)
     case unreadable(String)
 
     public var description: String {
       switch self {
-      case let .file(url): "picture \(url.lastPathComponent)"
-      case let .colour(r, g, b): String(format: "colour %.3f %.3f %.3f", r, g, b)
+      case let .file(url): "picture \(url.path)"
+      case let .swatch(url): "colour \(url.deletingPathExtension().lastPathComponent)"
+      case let .colour(r, g, b): String(format: "colour %.6f %.6f %.6f", r, g, b)
       case let .unreadable(why): "unreadable: \(why)"
+      }
+    }
+
+    /// Short, for a toast: the picture's file name, the colour's name.
+    public var brief: String {
+      switch self {
+      case let .file(url): url.lastPathComponent
+      case let .swatch(url): url.deletingPathExtension().lastPathComponent
+      case .colour: "a custom colour"
+      case let .unreadable(why): why
       }
     }
   }
@@ -59,54 +74,46 @@ public enum MaxGlassDesktop {
       display.flatMap { (store["Displays"] as? [String: Any])?[$0] },
       store["SystemDefault"],
     ]
-    guard let choice = candidates.lazy.compactMap({ $0.flatMap(Choice.init) }).first else {
+    // The first entry that's there decides: one it can't read is unreadable, never a fall-through to an older setting.
+    guard let present = candidates.lazy.compactMap({ $0 as? [String: Any] }).first else {
       return .unreadable("no desktop choice")
     }
-    switch choice.provider {
+    guard let content = (present["Desktop"] as? [String: Any])?["Content"] as? [String: Any],
+          let choices = content["Choices"] as? [[String: Any]], let first = choices.first,
+          let provider = first["Provider"] as? String else { return .unreadable("unknown entry") }
+    // A rotating wallpaper changes by itself: no fixed picture is right for long.
+    if choices.count != 1 { return .unreadable("several choices") }
+    if let shuffle = content["Shuffle"], (shuffle as? String) != "$null" { return .unreadable("shuffle") }
+    let config = plist(first["Configuration"]), options = plist(content["EncodedOptionValues"])
+    let files = first["Files"] as? [Any] ?? []
+    switch provider {
     case "com.apple.wallpaper.choice.color":
-      if let name = (choice.config["systemColor"] as? [String: Any])?.keys.first {
+      if let name = (config["systemColor"] as? [String: Any])?.keys.first {
         let path = "\(solidColours)/\(title(name)).png"
-        return fileExists(path) ? .file(URL(fileURLWithPath: path)) : .unreadable("colour \(name)")
+        return fileExists(path) ? .swatch(URL(fileURLWithPath: path)) : .unreadable("colour \(name)")
       }
-      if let rgb = customColour(choice.options) { return .colour(red: rgb.0, green: rgb.1, blue: rgb.2) }
+      if let rgb = customColour(options) { return .colour(red: rgb.0, green: rgb.1, blue: rgb.2) }
       return .unreadable("custom colour")
     case "com.apple.wallpaper.choice.image":
-      guard let url = choice.files.lazy.compactMap(fileURL).first ?? workspaceURL.flatMap({ $0.path == stockPicture ? nil : $0 })
+      if files.count > 1 { return .unreadable("several pictures") }
+      guard let url = files.first.flatMap(fileURL) ?? workspaceURL.flatMap({ $0.path == stockPicture ? nil : $0 })
       else { return .unreadable("picture with no file") }
       // A dynamic or light/dark picture holds several images that macOS picks between: not drawn exactly.
       return imageCount(url) == 1 ? .file(url) : .unreadable("dynamic picture \(url.lastPathComponent)")
     default:
-      return .unreadable(choice.provider)
+      return .unreadable(provider)
     }
   }
 
   // MARK: The settings file
 
-  private struct Choice {
-    let provider: String
-    let config: [String: Any]
-    let options: [String: Any]
-    let files: [Any]
-
-    init?(_ value: Any) {
-      guard let entry = value as? [String: Any],
-            let content = (entry["Desktop"] as? [String: Any])?["Content"] as? [String: Any],
-            let first = (content["Choices"] as? [[String: Any]])?.first,
-            let provider = first["Provider"] as? String else { return nil }
-      self.provider = provider
-      config = Self.plist(first["Configuration"])
-      options = Self.plist(content["EncodedOptionValues"])
-      files = first["Files"] as? [Any] ?? []
-    }
-
-    private static func plist(_ value: Any?) -> [String: Any] {
-      guard let data = value as? Data, !data.isEmpty,
-            let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return [:] }
-      return dict
-    }
+  private static func plist(_ value: Any?) -> [String: Any] {
+    guard let data = value as? Data, !data.isEmpty,
+          let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return [:] }
+    return dict
   }
 
-  /// `values.customColor.color._0.color.components`: red, green, blue (generic RGB, read as sRGB).
+  /// `values.customColor.color._0.color.components`: red, green, blue (generic RGB).
   private static func customColour(_ options: [String: Any]) -> (Double, Double, Double)? {
     var node: Any? = options
     for key in ["values", "customColor", "color", "_0", "color"] { node = (node as? [String: Any])?[key] }

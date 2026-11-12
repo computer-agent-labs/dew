@@ -11,11 +11,12 @@ final class MaxGlassDesktopTests: XCTestCase {
   private let space = "015891A8-EC9D-4A5D-9C2F-000000000001"
   private let stock = URL(fileURLWithPath: MaxGlassDesktop.stockPicture)
 
-  private func entry(_ provider: String, config: [String: Any]? = nil, options: [String: Any]? = nil, files: [Any] = []) -> [String: Any] {
+  private func entry(_ provider: String, config: [String: Any]? = nil, options: [String: Any]? = nil, files: [Any] = [],
+                     shuffle: Any = "$null", choices: Int = 1) -> [String: Any] {
     func data(_ d: [String: Any]?) -> Any { d.flatMap { try? PropertyListSerialization.data(fromPropertyList: $0, format: .binary, options: 0) } as Any }
     var choice: [String: Any] = ["Provider": provider, "Files": files]
     if let config { choice["Configuration"] = data(config) }
-    var content: [String: Any] = ["Choices": [choice]]
+    var content: [String: Any] = ["Choices": Array(repeating: choice, count: choices), "Shuffle": shuffle]
     if let options { content["EncodedOptionValues"] = data(options) }
     return ["Desktop": ["Content": content]]
   }
@@ -31,7 +32,7 @@ final class MaxGlassDesktopTests: XCTestCase {
     let store: [String: Any] = ["AllSpacesAndDisplays": "$null",
                                 "Displays": [display: entry("com.apple.wallpaper.choice.color",
                                                             config: ["type": "systemColor", "systemColor": ["electricBlue": [:]]])]]
-    XCTAssertEqual(resolve(store, existing: [swatch]), .file(URL(fileURLWithPath: swatch)))
+    XCTAssertEqual(resolve(store, existing: [swatch]), .swatch(URL(fileURLWithPath: swatch)))
   }
 
   func testNamedColourWithoutASwatchFallsBack() {
@@ -68,10 +69,30 @@ final class MaxGlassDesktopTests: XCTestCase {
     var store: [String: Any] = ["Displays": [display: colour("electricBlue")],
                                 "Spaces": [space: ["Displays": [display: colour("yellow")]]],
                                 "SystemDefault": entry("com.apple.wallpaper.choice.sequoia")]
-    XCTAssertEqual(resolve(store, space: space, existing: [blue, yellow]), .file(URL(fileURLWithPath: yellow)))
-    XCTAssertEqual(resolve(store, space: nil, existing: [blue, yellow]), .file(URL(fileURLWithPath: blue)))
+    XCTAssertEqual(resolve(store, space: space, existing: [blue, yellow]), .swatch(URL(fileURLWithPath: yellow)))
+    XCTAssertEqual(resolve(store, space: nil, existing: [blue, yellow]), .swatch(URL(fileURLWithPath: blue)))
     store["AllSpacesAndDisplays"] = entry("com.apple.wallpaper.choice.aerials")
     XCTAssertEqual(resolve(store, space: space, existing: [blue, yellow]), .unreadable("com.apple.wallpaper.choice.aerials"))
+  }
+
+  func testRotatingWallpapersFallBack() {
+    let file = "file:///Users/me/Pictures/coast.jpg"
+    let shuffled: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.image", files: [["relative": file]],
+                                                               shuffle: ["type": "everyHour"])]]
+    XCTAssertEqual(resolve(shuffled), .unreadable("shuffle"))
+    let several: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.image",
+                                                              files: [["relative": file], ["relative": file]])]]
+    XCTAssertEqual(resolve(several), .unreadable("several pictures"))
+    let choices: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.image", files: [["relative": file]], choices: 2)]]
+    XCTAssertEqual(resolve(choices), .unreadable("several choices"))
+  }
+
+  func testAnEntryItCantReadNeverFallsThroughToAnOlderOne() {
+    let swatch = "\(MaxGlassDesktop.solidColours)/Electric Blue.png"
+    let store: [String: Any] = ["Displays": [display: ["Type": "linked"]],
+                                "SystemDefault": entry("com.apple.wallpaper.choice.color",
+                                                       config: ["type": "systemColor", "systemColor": ["electricBlue": [:]]])]
+    XCTAssertEqual(resolve(store, existing: [swatch]), .unreadable("unknown entry"))
   }
 
   func testNoSettingsFileTrustsOnlyARealStillPicture() {

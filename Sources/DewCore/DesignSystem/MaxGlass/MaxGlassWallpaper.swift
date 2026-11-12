@@ -12,49 +12,46 @@ import SwiftUI
 /// content stays a live backdrop inside the window. WindowServer then composites an opaque window: no backdrop is
 /// redone when the page moves (measured: 9.31 W → 5.79 W on a moving page, as an opaque solid frame).
 ///
-/// What it can't show: windows behind Dew, and a moving wallpaper past its first frame. A picture it can't read (a
-/// video wallpaper, a folder macOS keeps from it) leaves the window see-through with live glass (`MaxGlass.arm` says
-/// `backdrop=live(fallback)`).
+/// What it can't show: windows behind Dew, and a moving wallpaper past its first frame. A desktop it can't draw exactly
+/// leaves the window see-through with live glass; the window's line says `backdrop=live (fallback, …)`.
 @MainActor
 public enum MaxGlassWallpaper {
   /// Pixels per point of the rendered picture: it's blurred by ~14 pt, so a half-resolution picture loses nothing.
   static let resolution: CGFloat = 0.5
 
-  /// The desktop picture for `screen`, blurred and coloured for light or dark glass; nil if it can't be read.
-  static func picture(for screen: NSScreen, dark: Bool) -> CGImage? {
+  /// The desktop for `screen`, blurred and coloured for light or dark glass, and what it was made from; nil when the
+  /// desktop can't be drawn exactly (the window then shows live glass).
+  static func picture(for screen: NSScreen, dark: Bool) -> (image: CGImage?, source: MaxGlassDesktop.Source) {
     let source = MaxGlassDesktop.source(for: screen)
-    let url: URL? = if case let .file(file) = source { file } else { nil }
+    let url: URL? = switch source { case let .file(file), let .swatch(file): file; default: nil }
     let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-    let key = Key(screen: screen.displayID, source: "\(source)", modified: modified, size: screen.frame.size, dark: dark)
-    if let hit = cache[key] { return hit }
-    NSLog("MaxGlass: desktop of screen \(key.screen): \(source)")
-    let raw: CGImage
+    let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
+    let placement = options.map { "\($0.key.rawValue)=\($0.value)" }.sorted()
+    let key = Key(screen: screen.displayID, source: "\(source) \(placement)", modified: modified, size: screen.frame.size, dark: dark)
+    if let hit = cache[key] { return (hit, source) }
+    let space = screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+    let laid: CGImage?
     switch source {
     case let .file(file):
-      guard let image = CGImageSourceCreateWithURL(file as CFURL, nil)
-        .flatMap({ CGImageSourceCreateImageAtIndex($0, CGImageSourceGetPrimaryImageIndex($0), nil) }) else {
-        NSLog("MaxGlass: desktop picture unreadable for screen \(key.screen): \(file.path)")
-        return nil
-      }
-      raw = image
+      laid = CGImageSourceCreateWithURL(file as CFURL, nil)
+        .flatMap { CGImageSourceCreateImageAtIndex($0, CGImageSourceGetPrimaryImageIndex($0), nil) }
+        .flatMap { layOut($0, on: screen.frame.size, options: options, space: space) }
+    case let .swatch(file):
+      // A solid colour fills the whole screen, whatever the picture placement says.
+      laid = swatchColour(file).flatMap { solid($0, on: screen.frame.size, space: space) }
     case let .colour(r, g, b):
-      guard let image = flat(CGColor(srgbRed: r, green: g, blue: b, alpha: 1)) else { return nil }
-      raw = image
-    case let .unreadable(why):
-      NSLog("MaxGlass: desktop of screen \(key.screen) can't be read (\(why)); live glass instead")
-      return nil
+      let generic = NSColorSpace.genericRGB.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+      laid = CGColor(colorSpace: generic, components: [r, g, b, 1]).flatMap { solid($0, on: screen.frame.size, space: space) }
+    case .unreadable:
+      return (nil, source)
     }
-    let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
-    let space = screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-    guard let laid = layOut(raw, on: screen.frame.size, options: options, space: space),
-          let picture = glaze(laid, dark: dark, space: space) else { return nil }
+    guard let laid, let picture = glaze(laid, dark: dark, space: space) else {
+      return (nil, .unreadable("unreadable file: \(source)"))
+    }
     if cache.count > 8 { cache.removeAll() }
     cache[key] = picture
-    return picture
+    return (picture, source)
   }
-
-  /// Whether the main screen's picture can be read (decided once, for the window's opacity).
-  public static let isReadable: Bool = NSScreen.main.map { picture(for: $0, dark: false) != nil } ?? false
 
   private struct Key: Hashable {
     let screen: UInt32
@@ -65,13 +62,26 @@ public enum MaxGlassWallpaper {
   }
 
   private static var cache: [Key: CGImage] = [:]
-  /// A one-pixel picture of a solid-colour desktop.
-  private static func flat(_ colour: CGColor) -> CGImage? {
-    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+
+  /// A named colour's swatch file's colour (its first pixel).
+  private static func swatchColour(_ url: URL) -> CGColor? {
+    guard let image = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }),
+          let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    ctx.setFillColor(colour)
-    ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    guard let p = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    return CGColor(colorSpace: space, components: [CGFloat(p[0]) / 255, CGFloat(p[1]) / 255, CGFloat(p[2]) / 255, 1])
+  }
+
+  /// A screen-sized canvas of one colour, at `resolution`.
+  private static func solid(_ colour: CGColor, on size: CGSize, space: CGColorSpace) -> CGImage? {
+    let width = Int(size.width * resolution), height = Int(size.height * resolution)
+    guard width > 0, height > 0,
+          let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    ctx.setFillColor(colour.converted(to: space, intent: .defaultIntent, options: nil) ?? colour)
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
     return ctx.makeImage()
   }
 
@@ -137,6 +147,19 @@ public final class MaxGlassWallpaperView: NSView {
   /// Told whether the window lies over the picture; on false the window is see-through and its glass live.
   var onBacked: (@MainActor (Bool) -> Void)?
   private var backed: Bool?
+  /// The last proof line logged for this window (logged again only when what it shows, or why, changes).
+  private var proof: String?
+  /// What a main window shows now and why, short: the backdrop toast reads it (the proof line is built from it too).
+  public struct Shown: Sendable {
+    /// `wallpaper`, `live`, `plain` or `solid`.
+    public let shows: String
+    /// Why, for the log (a picture's full path).
+    public let why: String
+    /// Why, for the toast (a picture's file name).
+    public let brief: String
+  }
+  /// What each main window shows now, by window number.
+  public static private(set) var shown: [Int: Shown] = [:]
   /// The wallpaper settings file's folder, watched while the window shows: a change in System Settings › Wallpaper
   /// reaches the glass at once.
   private var storeWatch: DispatchSourceFileSystemObject?
@@ -155,10 +178,20 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  public override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if newWindow == nil {
+      storeWatch?.cancel(); storeWatch = nil
+      if let window { Self.shown[window.windowNumber] = nil }
+    }
+  }
+
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     for observer in observers { NotificationCenter.default.removeObserver(observer); NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     observers.removeAll()
+    storeWatch?.cancel()
+    storeWatch = nil
     guard let window else { return }
     let center = NotificationCenter.default
     for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification,
@@ -167,7 +200,8 @@ public final class MaxGlassWallpaperView: NSView {
         MainActor.assumeIsolated { self?.place() }
       })
     }
-    for name in [NSApplication.didChangeScreenParametersNotification, NSApplication.didBecomeActiveNotification] {
+    for name in [NSApplication.didChangeScreenParametersNotification, NSApplication.didBecomeActiveNotification,
+                 MaxGlassBackdrop.didChange] {
       observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.refresh() }
       })
@@ -189,7 +223,13 @@ public final class MaxGlassWallpaperView: NSView {
     let fd = open(folder, O_EVTONLY)
     guard fd >= 0 else { return }
     let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-    source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
+    source.setEventHandler { [weak self, weak source] in
+      MainActor.assumeIsolated {
+        // The folder itself replaced or gone: watch the new one (or none, until the next window move).
+        if let events = source?.data, !events.intersection([.rename, .delete]).isEmpty { self?.watchStore() }
+        self?.refresh()
+      }
+    }
     source.setCancelHandler { close(fd) }
     source.resume()
     storeWatch = source
@@ -206,25 +246,53 @@ public final class MaxGlassWallpaperView: NSView {
   }
 
   private var shownKey: (screen: UInt32, dark: Bool)?
+  /// The backdrop last drawn (a window off its screen during a switch catches up at its next move).
+  private var drawnBackdrop: MaxGlass.Backdrop?
 
-  /// Picks the picture for the window's screen and appearance: with Reduce Transparency a solid colour, as the system's
-  /// glass goes solid; for a screen whose picture can't be read, none, and the window goes see-through with live glass.
+  /// Draws the backdrop showing now (`MaxGlassBackdrop`) for the window's screen and appearance: the desktop picture
+  /// (opaque window; live glass instead when the desktop can't be drawn exactly), live glass (see-through window), or the
+  /// plain frame (opaque window, Dew's solid frame over it). With Reduce Transparency, a solid colour, as the system's
+  /// glass goes solid.
   private func refresh() {
     guard let window, let screen = window.screen else { return }
+    if storeWatch == nil { watchStore() }   // its folder was missing or being replaced: try again
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    let image = reduce ? nil : MaxGlassWallpaper.picture(for: screen, dark: dark)
+    let backdrop = MaxGlassBackdrop.shared.backdrop
+    drawnBackdrop = backdrop
+    var image: CGImage?
+    let shows: String, why: String, brief: String
+    if reduce {
+      (shows, why, brief) = ("solid", "Reduce Transparency", "Reduce Transparency is on")
+    } else {
+      switch backdrop {
+      case .plain:
+        (shows, why, brief) = ("plain", "chosen", "")
+      case .live:
+        (shows, why, brief) = ("live", "chosen", "")
+      case .wallpaper:
+        let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark)
+        image = drawn.image
+        (shows, why, brief) = drawn.image == nil
+          ? ("live", "fallback, \(drawn.source)", "the desktop can't be drawn: \(drawn.source.brief)")
+          : ("wallpaper", "\(drawn.source)", drawn.source.brief)
+      }
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     picture.contents = image
     picture.backgroundColor = reduce ? MaxGlassRecipe.reducedFill(dark: dark) : nil
     CATransaction.commit()
     shownKey = (screen.displayID, dark)
-    let nowBacked = reduce || image != nil
+    // The proof line for this window: what its frame shows, and why (again whenever either changes).
+    let line = "backdrop=\(shows) (\(why))"
+    Self.shown[window.windowNumber] = Shown(shows: shows, why: why, brief: brief)
+    if line != proof {
+      proof = line
+      NSLog("MaxGlass: window %ld %@", window.windowNumber, line)
+    }
+    let nowBacked = shows != "live"
     if nowBacked != backed {
-      // The proof line for this window: what its frame glass ended up as, and why.
-      let why = reduce ? "Reduce Transparency" : "\(MaxGlassDesktop.source(for: screen))"
-      NSLog("MaxGlass: window %d backdrop=%@ (%@)", window.windowNumber, nowBacked ? "wallpaper" : "live", why)
       backed = nowBacked
       window.isOpaque = nowBacked
       window.backgroundColor = nowBacked ? .windowBackgroundColor : .clear
@@ -237,7 +305,8 @@ public final class MaxGlassWallpaperView: NSView {
   /// Puts the picture where the screen is, relative to the window.
   private func place() {
     guard let window, let screen = window.screen else { return }
-    if shownKey?.screen != screen.displayID { return refresh() }
+    if shownKey?.screen != screen.displayID || drawnBackdrop != MaxGlassBackdrop.shared.backdrop { return refresh() }
+    if storeWatch == nil { watchStore() }
     let inWindow = convert(bounds, to: nil)
     let onScreen = window.convertToScreen(inWindow)
     CATransaction.begin()

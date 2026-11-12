@@ -1,5 +1,6 @@
 #if DEW_MAX_GLASS
 import AppKit
+import Observation
 
 /// The "max glass" twin (2026-11-12): a build of Dew whose glass is drawn by our own backdrop layer
 /// (`MaxGlassView`) instead of Apple's Liquid Glass, to measure what the glass costs and what ours saves. Compiled only
@@ -14,15 +15,16 @@ import AppKit
 /// Our glass's knobs, for measuring one at a time:
 /// - `--dew-glass-scale=<0.0625…1>`: the backdrop's sample scale (default 0.5, Apple's);
 /// - `--dew-glass-filter=own|apple`: our filter chain, or Apple's `glassBackground` on our layer (calibration).
-/// - `--dew-glass-backdrop=wallpaper|live`: what our glass shows behind the window (review fork, 2026-11-12): the
-///   desktop picture, blurred once, in an opaque window (`MaxGlassWallpaper`, the default), or a live backdrop in a
-///   see-through window (arm C0).
+/// - `--dew-glass-backdrop=wallpaper|live|plain`: what the frame's glass shows, at launch:
+///   the desktop picture, blurred once, in an opaque window (`MaxGlassWallpaper`, the default); our live backdrop in a
+///   see-through window (arm C0); or Dew's plain theme frame in an opaque window. ⌃⌥⌘G cycles them while Dew runs
+///   (`MaxGlassBackdrop`), so they can be compared by eye.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
 /// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
 public enum MaxGlass {
   public enum Mode: String, Sendable { case own, system, off, offAll = "offall" }
   public enum Filter: String, Sendable { case own, apple }
-  public enum Backdrop: String, Sendable { case wallpaper, live }
+  public enum Backdrop: String, Sendable, CaseIterable { case wallpaper, live, plain }
 
   /// The arm this launch draws. `own` falls back to `system` when this macOS lacks the private classes ours needs
   /// (`MaxGlassRecipe.isSupported`); `arm` says so, so such a run is never scored as ours.
@@ -36,11 +38,8 @@ public enum MaxGlass {
   /// release build asks before an agent may drive a page). Never set in normal use.
   public static let glowAlways = ProcessInfo.processInfo.environment["DEW_SHELL_AGENT_GLOW_ALWAYS"] == "1"
 
-  public static let backdrop: Backdrop = value("--dew-glass-backdrop=").flatMap(Backdrop.init(rawValue:)) ?? .wallpaper
-
-  /// This launch draws wallpaper glass: our glass, the wallpaper backdrop, and a desktop picture it can read (else
-  /// live glass in a see-through window). Decided once: the main windows' opacity follows it.
-  @MainActor public static let usesWallpaperFrame: Bool = mode == .own && backdrop == .wallpaper && MaxGlassWallpaper.isReadable
+  /// The backdrop the twin starts with (`MaxGlassBackdrop.shared` holds the one showing now).
+  public static let initialBackdrop: Backdrop = value("--dew-glass-backdrop=").flatMap(Backdrop.init(rawValue:)) ?? .wallpaper
 
   /// The backdrop's sample scale: Apple's 0.5 unless a launch argument picks another.
   public static let scale: Double = value("--dew-glass-scale=").flatMap(Double.init).map { min(1, max(0.0625, $0)) } ?? 0.5
@@ -57,12 +56,12 @@ public enum MaxGlass {
       + (glowAlways ? " glowAlways=1" : "")
   }
 
-  /// The backdrop part of `arm` (it needs the main actor: it reads the desktop picture once).
+  /// The backdrop part of `arm`: the one asked for and the main screen's desktop (each window then logs what it shows,
+  /// `MaxGlassWallpaperView`).
   @MainActor private static var backdropLabel: String {
     guard mode == .own else { return "" }
     let desktop = NSScreen.main.map { " desktop=\"\(MaxGlassDesktop.source(for: $0))\"" } ?? ""
-    if backdrop == .wallpaper && !usesWallpaperFrame { return " backdrop=live(fallback)" + desktop }
-    return " backdrop=\(backdrop.rawValue)" + (backdrop == .wallpaper ? desktop : "")
+    return " backdrop=\(initialBackdrop.rawValue)" + desktop
   }
 
   /// `--dew-glass-scale=` → the argument, else `DEW_GLASS_SCALE`.
@@ -70,6 +69,41 @@ public enum MaxGlass {
     if let arg = ProcessInfo.processInfo.arguments.last(where: { $0.hasPrefix(prefix) }) { return String(arg.dropFirst(prefix.count)) }
     let name = prefix.dropFirst(2).dropLast().replacingOccurrences(of: "-", with: "_").uppercased()
     return ProcessInfo.processInfo.environment[name].flatMap { $0.isEmpty ? nil : $0 }
+  }
+}
+
+/// The backdrop showing now, switchable while the twin runs (⌃⌥⌘G, `next()`): every main window follows it at once
+/// (`MaxGlassWallpaperView`), and the app's frame turns plain for `.plain`.
+@MainActor @Observable
+public final class MaxGlassBackdrop {
+  public static let shared = MaxGlassBackdrop()
+  public static let didChange = Notification.Name("MaxGlassBackdropDidChange")
+
+  public private(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop
+
+  /// Measured on a test Mac, a moving page, whole-Mac W (Apple's glass: 9.89).
+  public static func watts(_ backdrop: MaxGlass.Backdrop) -> String {
+    switch backdrop {
+    case .wallpaper: "6.3 W"
+    case .live: "8.8 W"
+    case .plain: "about 5.8 W"
+    }
+  }
+
+  /// What each is known to do for speed so far (speed here: smoothness, reactiveness, page speed, loading); only what
+  /// was measured. The wallpaper's is the window worker's opaque-over-a-blurred-picture build.
+  public static func speed(_ backdrop: MaxGlass.Backdrop) -> String {
+    switch backdrop {
+    case .wallpaper: "Speedometer +1.9 (opaque test build)"
+    case .live, .plain: "speed not measured yet"
+    }
+  }
+
+  public func next() {
+    let all = MaxGlass.Backdrop.allCases
+    backdrop = all[(all.firstIndex(of: backdrop)! + 1) % all.count]
+    NSLog("MaxGlass: backdrop switched to %@", backdrop.rawValue)
+    NotificationCenter.default.post(name: Self.didChange, object: nil)
   }
 }
 #endif

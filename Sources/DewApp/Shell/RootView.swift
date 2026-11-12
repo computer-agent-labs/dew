@@ -8,9 +8,9 @@ struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   #if DEW_MAX_GLASS
-  /// This window lies over the desktop picture (the max glass twin's wallpaper glass); false while its screen's picture
-  /// can't be read, when it's see-through with live glass instead (`MaxGlassWallpaperView`).
-  @State private var wallpaperBacked = MaxGlass.usesWallpaperFrame
+  /// This window is opaque under the max glass twin's own glass (the desktop picture or the plain frame); false while it's
+  /// see-through with live glass (`MaxGlassWallpaperView` decides, per window, as the backdrop and the desktop change).
+  @State private var wallpaperBacked = false
   #endif
 
   var body: some View {
@@ -22,7 +22,7 @@ struct RootView: View {
       ZStack(alignment: .topLeading) {
         #if DEW_MAX_GLASS
         // The max glass twin's wallpaper glass: the desktop picture under everything (MaxGlassWallpaper).
-        if MaxGlass.usesWallpaperFrame {
+        if MaxGlass.mode == .own {
           MaxGlassWallpaperBackground { wallpaperBacked = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
@@ -106,6 +106,10 @@ struct RootView: View {
     .ignoresSafeArea()
     #if DEW_MAX_GLASS
     .environment(\.maxGlassWallpaperWindow, wallpaperBacked)
+    // The plain backdrop is Dew's own solid frame (`MaxGlassBackdrop`, ⌃⌥⌘G).
+    .onChange(of: MaxGlassBackdrop.shared.backdrop, initial: true) { _, backdrop in
+      if MaxGlass.mode == .own { app.forcesSolidFrame = backdrop == .plain }
+    }
     #endif
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
       if app.enforcesAccountGate {
