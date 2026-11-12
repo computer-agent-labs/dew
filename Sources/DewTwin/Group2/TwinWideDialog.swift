@@ -1,0 +1,334 @@
+import AppKit
+import DewCore
+
+/// Content a wide dialog lays out at its width: how tall it is there, and at most `available` (it scrolls past that).
+@MainActor
+protocol TwinDialogContent: NSView {
+  func height(for width: CGFloat, available: CGFloat) -> CGFloat
+}
+
+/// A command dialog in its wide style (Modals/Design/ModalDialogView.swift's `ModalDialogView` with `.wide`, and its
+/// `ModalDialogPageContent`, in AppKit): 590 pt, 40 pt in at the sides and 35 at the top and bottom, leading-aligned; the
+/// icon (35 pt bold in a 40 pt box, in `iconColor` or the accent, 10 above, 12 below, 2 pt out to the left), the title
+/// (title bold, wrapping), the text (body, secondary, 18 above and below), any content 20 pt after, then the buttons in a
+/// row 20 pt after (8 apart, left; a third cancel button pushed right), unless the content draws its own; on the panel
+/// glass (r18, rim 1 pt in) with the panel outline. Return and Esc, and any button's own keys, press its button.
+///
+/// `maxHeight`: the card never grows past it; the content gets what's left (`TwinDialogContent`).
+@MainActor
+final class TwinWideDialog: NSView {
+  static let width: CGFloat = 590
+  private let app: AppState
+  private let glass: TwinPanelGlass
+  private let outline = CAShapeLayer()
+  private let icon = CALayer()
+  private let title = NSTextField(wrappingLabelWithString: "")
+  private let text = NSTextField(wrappingLabelWithString: "")
+  private var buttons: [TwinPromptCard.ActionButton] = []
+  private var specs: [TwinPromptCard.Button] = []
+  let content: NSView?
+  private var monitor: Any?
+  private let iconSpec: IconSpec?
+  private let iconColor: NSColor?
+  var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
+
+  init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, text: String? = nil, buttons: [TwinPromptCard.Button] = [],
+       content: NSView? = nil, identifier: String) {
+    self.app = app
+    glass = TwinPanelGlass(app: app)
+    self.content = content
+    self.iconSpec = iconSpec
+    self.iconColor = iconColor
+    specs = buttons
+    super.init(frame: .zero)
+    wantsLayer = true
+    glass.cornerRadius = 18
+    glass.rimInset = 1
+    addSubview(glass)
+    icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    self.title.font = .boldSystemFont(ofSize: 22)
+    self.title.alignment = .left
+    self.text.font = .systemFont(ofSize: 13)
+    self.text.textColor = .secondaryLabelColor
+    self.text.alignment = .left
+    self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(text ?? ""))
+    for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
+    if let content { addSubview(content) }
+    self.buttons = buttons.map { spec in
+      let button = TwinPromptCard.ActionButton(app: app, spec: spec)
+      addSubview(button)
+      return button
+    }
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(outline)
+    setTitle(title)
+    setAccessibilityIdentifier(identifier)
+    setAccessibilityRole(.group)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func setTitle(_ string: String?) {
+    title.stringValue = string ?? ""
+    title.isHidden = (string ?? "").isEmpty
+    needsLayout = true
+  }
+
+  /// The prompts' markdown, leading-aligned.
+  static func leading(_ string: NSAttributedString) -> NSAttributedString {
+    let out = NSMutableAttributedString(attributedString: string)
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .left
+    out.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: out.length))
+    return out
+  }
+
+  /// Return / Esc / a button's own keys press it, while the card is in a window.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard window != nil, !specs.isEmpty else { return }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window else { return event }
+      for spec in self.specs where !spec.triggerKeys.isEmpty && event.matches(keyCapTokens: spec.triggerKeys) {
+        spec.action()
+        return nil
+      }
+      return event
+    }
+  }
+
+  private var inner: CGFloat { Self.width - 80 }
+
+  private struct Measure {
+    var icon: CGFloat
+    var title: CGFloat
+    var text: CGFloat
+    var buttons: CGFloat
+  }
+
+  private func measure() -> Measure {
+    title.preferredMaxLayoutWidth = inner
+    text.preferredMaxLayoutWidth = inner
+    return Measure(icon: iconSpec == nil ? 0 : 10 + 40, title: title.isHidden ? 0 : ceil(title.intrinsicContentSize.height),
+                   text: (text.stringValue.isEmpty) ? 0 : ceil(text.intrinsicContentSize.height),
+                   buttons: buttons.isEmpty ? 0 : TwinPromptCard.ActionButton.height)
+  }
+
+  /// Everything above the content, and below it.
+  private func chrome(_ m: Measure) -> (above: CGFloat, below: CGFloat) {
+    var above: CGFloat = 35 + m.icon + 12 + m.title
+    if m.text > 0 { above += 18 + m.text + 18 }
+    let below: CGFloat = (m.buttons > 0 ? 20 + m.buttons : 0) + 35
+    return (above, below)
+  }
+
+  private func contentHeight(_ m: Measure) -> CGFloat {
+    guard let content else { return 0 }
+    let c = chrome(m)
+    let available = (maxHeight ?? .greatestFiniteMagnitude) - c.above - 20 - c.below
+    if let content = content as? TwinDialogContent { return content.height(for: inner, available: max(0, available)) }
+    return min(content.fittingSize.height, max(0, available))
+  }
+
+  override var fittingSize: NSSize {
+    let m = measure()
+    let c = chrome(m)
+    let h = c.above + (content != nil ? 20 + contentHeight(m) : 0) + c.below
+    return NSSize(width: Self.width, height: maxHeight.map { min(h, $0) } ?? h)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    glass.frame = bounds
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    let m = measure()
+    var y: CGFloat = 35
+    let x: CGFloat = 40
+    if let iconSpec {
+      let box = CGRect(x: x - 2, y: y + 10, width: 40, height: 40)
+      if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
+         let image = TwinSymbols.image(name, pointSize: 35, weight: .bold, color: iconColor ?? app.palette.accent, appearance: appearance, scale: scale) {
+        icon.contents = image.image
+        icon.contentsScale = image.scale
+        let s = image.size
+        let k = min(40 / s.width, 40 / s.height, 1)
+        // Leading in its box, as SwiftUI's leading-aligned stack puts it.
+        icon.frame = CGRect(x: box.minX, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
+      } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? app.palette.accent, fontSize: 35, weight: .bold, size: 40, height: 40),
+                                               cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+        icon.contents = drawn.image
+        icon.contentsScale = scale
+        icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+      }
+      y += 10 + 40
+    }
+    y += 12
+    if !title.isHidden {
+      title.frame = CGRect(x: x - 2, y: y, width: inner + 4, height: m.title)
+      y += m.title
+    }
+    text.isHidden = m.text == 0
+    if m.text > 0 {
+      y += 18
+      text.frame = CGRect(x: x - 2, y: y, width: inner + 4, height: m.text)
+      y += m.text + 18
+    }
+    if let content {
+      y += 20
+      let h = contentHeight(m)
+      content.frame = CGRect(x: x, y: y, width: inner, height: h)
+      y += h
+    }
+    if !buttons.isEmpty {
+      y += 20
+      // In a row from the left (2 pt out), 8 apart; with more than two, a last cancel button goes to the right end.
+      var bx = x - 2
+      for (index, button) in buttons.enumerated() {
+        let w = button.naturalWidth
+        if buttons.count > 2, index == buttons.count - 1, specs[index].role == .cancelAction {
+          button.frame = CGRect(x: x + inner - w, y: y, width: w, height: TwinPromptCard.ActionButton.height)
+        } else {
+          button.frame = CGRect(x: bx, y: y, width: w, height: TwinPromptCard.ActionButton.height)
+        }
+        bx += w + 8
+      }
+    }
+  }
+}
+
+extension TwinPromptCard.ActionButton {
+  /// Its width in a row (not full width): the title, 15 pt each side (`ActionButtonStyle`'s padding).
+  var naturalWidth: CGFloat {
+    let label = NSTextField(labelWithString: accessibilityLabel() ?? "")
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    return ceil(label.intrinsicContentSize.width - 4) + 30
+  }
+}
+
+/// A scroll view only as tall as what's in it, up to a cap (ReportModalViews.swift's `CappedScroll`): its document is a
+/// stack of rows laid out at the view's width.
+@MainActor
+final class TwinCappedScroll: NSScrollView, TwinDialogContent {
+  let stack = Stack()
+  var cap: CGFloat
+
+  init(cap: CGFloat) {
+    self.cap = cap
+    super.init(frame: .zero)
+    drawsBackground = false
+    hasVerticalScroller = true
+    autohidesScrollers = true
+    scrollerStyle = .overlay
+    documentView = stack
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+    min(max(stack.height(for: width), 1), cap, max(1, available))
+  }
+
+  override func layout() {
+    super.layout()
+    let h = stack.height(for: bounds.width)
+    stack.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
+  }
+
+  /// Rows, `spacing` apart, each at the stack's width and its own height.
+  final class Stack: NSView {
+    var spacing: CGFloat = 2
+    var rows: [NSView] = [] {
+      didSet {
+        for row in oldValue where !rows.contains(where: { $0 === row }) { row.removeFromSuperview() }
+        for row in rows where row.superview !== self { addSubview(row) }
+        needsLayout = true
+      }
+    }
+
+    override var isFlipped: Bool { true }
+
+    func height(for width: CGFloat) -> CGFloat {
+      guard !rows.isEmpty else { return 0 }
+      return rows.reduce(0) { $0 + Self.rowHeight($1, width: width) } + spacing * CGFloat(rows.count - 1)
+    }
+
+    static func rowHeight(_ row: NSView, width: CGFloat) -> CGFloat {
+      (row as? TwinDialogContent)?.height(for: width, available: .greatestFiniteMagnitude) ?? row.fittingSize.height
+    }
+
+    override func layout() {
+      super.layout()
+      var y: CGFloat = 0
+      for row in rows {
+        let h = Self.rowHeight(row, width: bounds.width)
+        row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+        y += h + spacing
+      }
+    }
+  }
+}
+
+/// A wrapping label that says how tall it is at a width (`Text(…).fixedSize(horizontal: false, vertical: true)`).
+@MainActor
+final class TwinWrappingLabel: NSTextField, TwinDialogContent {
+  convenience init(_ string: String, font: NSFont, color: NSColor = .labelColor) {
+    self.init(wrappingLabelWithString: string)
+    self.font = font
+    textColor = color
+    isSelectable = false
+  }
+
+  func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+    preferredMaxLayoutWidth = width
+    return ceil(intrinsicContentSize.height)
+  }
+}
+
+/// A link-styled text button (`.buttonStyle(.link)`): the accent's link colour, a pointing hand, no fill.
+@MainActor
+final class TwinLinkButton: NSButton {
+  private let run: () -> Void
+
+  init(_ title: String, identifier: String? = nil, action: @escaping () -> Void) {
+    run = action
+    super.init(frame: .zero)
+    self.title = title
+    isBordered = false
+    bezelStyle = .inline
+    setButtonType(.momentaryChange)
+    attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor, .font: NSFont.systemFont(ofSize: 12)])
+    target = self
+    self.action = #selector(fire)
+    if let identifier { setAccessibilityIdentifier(identifier) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func fire() { run() }
+
+  override var isEnabled: Bool {
+    didSet { alphaValue = isEnabled ? 1 : 0.5 }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+}
