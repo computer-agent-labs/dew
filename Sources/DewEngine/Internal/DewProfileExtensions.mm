@@ -103,11 +103,21 @@ static void EnqueueJob(void (^job)(void (^done)(void))) {
   RunNextJob();
 }
 
+// Installs into the shared profile (`installWebStoreExtensionInSharedProfile:`) not finished yet: each one's failure, called
+// when the account's profile closes under it (its job dropped, or cut off mid-way), so its caller doesn't wait forever.
+static NSMutableDictionary<NSNumber*, void (^)(void)>* g_pendingInstallFailures;
+static NSInteger g_nextPendingInstall;
+
 void DewForgetProfileExtensionStates(void) {
   g_jobGeneration++;
   g_jobs = nil;
   g_jobRunning = NO;
   g_profileStates = nil;  // their management and store pages close with every other browser
+  NSArray<void (^)(void)>* failures = g_pendingInstallFailures.allValues;
+  g_pendingInstallFailures = nil;
+  for (void (^fail)(void) in failures) {
+    dispatch_async(dispatch_get_main_queue(), fail);
+  }
 }
 
 /// Runs `block` once no Chrome dialog acceptance is in progress (user installs / uninstalls), at most after 30 s.
@@ -827,7 +837,25 @@ static BOOL StoreResultMayInstall(NSString* result) {
   __weak DewEngineCore* weakSelf = self;
   NSString* manifestCopy = [manifest copy];
   NSString* nameCopy = [name copy];
-  void (^finish)(BOOL, NSString*) = [completion copy];
+  void (^completionCopy)(BOOL, NSString*) = [completion copy];
+  // Called once: by the job, or with "account closed" when the account's profile closes first.
+  NSNumber* token = @(++g_nextPendingInstall);
+  __block BOOL answered = NO;
+  void (^finish)(BOOL, NSString*) = ^(BOOL installed, NSString* result) {
+    if (answered) {
+      return;
+    }
+    answered = YES;
+    [g_pendingInstallFailures removeObjectForKey:token];
+    completionCopy(installed, result);
+  };
+  if (!g_pendingInstallFailures) {
+    g_pendingInstallFailures = [NSMutableDictionary dictionary];
+  }
+  g_pendingInstallFailures[token] = ^{
+    Log("extensions: install of %s into the shared profile: the account's profile closed first", identifier.UTF8String);
+    finish(NO, @"account closed");
+  };
   EnqueueJob(^(void (^done)(void)) {
     DewEngineCore* s = weakSelf;
     if (!s || s.isQuitting || s.isShutDown) {
@@ -862,6 +890,7 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                         manifest:manifestCopy
                                             name:nameCopy
                                       completion:^(NSString* result) {
+                                        [weakSelf storeAnsweredQuietInstall:identifier mayInstall:StoreResultMayInstall(result)];
                                         [weakSelf waitShared:identifier
                                                     deadline:NowMs() + (StoreResultMayInstall(result) ? 60000 : 0)
                                                   completion:^(BOOL installed) {
@@ -884,8 +913,8 @@ static BOOL StoreResultMayInstall(NSString* result) {
                         manifest:(NSString*)manifest
                             name:(NSString*)name
                       completion:(void (^)(BOOL installed, NSString* result))completion {
-  // An import: the welcome / help tabs the extension opens on its own while it installs are closed unseen.
-  [self setQuietTabsForExtensionInstall:identifier installing:YES];
+  // An import: the welcome / help tabs the extension opens on its own as it installs are closed unseen.
+  [self beginQuietTabsForExtensionInstall:identifier];
   __weak DewEngineCore* weakSelf = self;
   NSString* identifierCopy = [identifier copy];
   void (^finish)(BOOL, NSString*) = [completion copy];
@@ -893,7 +922,7 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                        manifest:manifest
                                            name:name
                                      completion:^(BOOL installed, NSString* result) {
-                                       [weakSelf setQuietTabsForExtensionInstall:identifierCopy installing:NO];
+                                       [weakSelf endQuietTabsForExtensionInstall:identifierCopy installed:installed];
                                        finish(installed, result);
                                      }];
 }

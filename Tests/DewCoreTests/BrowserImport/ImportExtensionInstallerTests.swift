@@ -10,9 +10,15 @@ final class ImportExtensionInstallerTests: XCTestCase {
     var unreachable = false
     var installed: [String] = []
     var calls: [String] = []
+    /// The engine's account closes as this one installs.
+    var accountClosesAt: String?
+    /// The engine stopped waiting for these, then they landed.
+    var landsLate: Set<String> = []
 
     func install(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
       calls.append("install \(id) \(manifest)")
+      if id == accountClosesAt { return (false, "account closed") }
+      if landsLate.contains(id) { return (false, "error:timed out") }
       guard let current = current[id], !unreachable else { return (false, "error:Download interrupted") }
       let needed = lines(current), offered = lines(manifest)
       guard needed.allSatisfy(offered.contains) else { return (false, "error:Manifest file is invalid") }
@@ -27,6 +33,8 @@ final class ImportExtensionInstallerTests: XCTestCase {
     }
 
     func permissionWarnings(forManifest manifest: String) async -> [String]? { lines(manifest) }
+
+    func isInstalled(_ id: String) async -> Bool { installed.contains(id) || landsLate.contains(id) }
 
     /// A manifest here is its permission lines, comma separated.
     private func lines(_ manifest: String) -> [String] { manifest.split(separator: ",").map(String.init) }
@@ -43,7 +51,7 @@ final class ImportExtensionInstallerTests: XCTestCase {
       ext("same", "Read history"), ext("more", "Read history"), ext("gone", "Read history"), ext("older", "Read history,Tabs"),
     ], store: store)
     var events: [String] = []
-    installer.willInstall = { events.append("will \($0.id)") }
+    installer.willInstall = { events.append("will \($0.id)"); return true }
     installer.didInstall = { events.append("did \($0.id)") }
     installer.didNotInstall = { events.append("not \($0.id) storePage=\($1)") }
     installer.askApproval = { ext, lines in
@@ -58,6 +66,7 @@ final class ImportExtensionInstallerTests: XCTestCase {
 
     XCTAssertTrue(finished)
     XCTAssertEqual(store.installed, ["same", "older", "more"], "the one asking for more goes last, after its OK")
+    XCTAssertTrue(installer.unfinished.isEmpty)
     XCTAssertEqual(events, [
       "will same", "did same",
       "will more",
@@ -104,6 +113,71 @@ final class ImportExtensionInstallerTests: XCTestCase {
     await installer.run()
     XCTAssertEqual(asked, [["Read history"]])
     XCTAssertEqual(installer.items.map(\.state), [.added])
+  }
+
+  /// Offline: the first one finds the store unreachable; the rest go straight to their store pages, never tried.
+  func testOnceTheStoreIsUnreachableTheRestAreNotTried() async {
+    let store = FakeStore()
+    store.unreachable = true
+    let installer = ImportExtensionInstaller(extensions: [ext("a", "x"), ext("b", "x"), ext("c", "x", on: false)], store: store)
+    var pages: [String] = []
+    installer.openStorePage = { pages.append($0) }
+    await installer.run()
+    XCTAssertEqual(installer.items.map(\.state), [.storePage, .storePage, .storePage])
+    XCTAssertEqual(pages, ["a", "b", "c"])
+    XCTAssertEqual(store.calls, ["install a x", "fetch a"], "only the first tried")
+    XCTAssertTrue(installer.isFinished)
+  }
+
+  /// The account closes mid-import: the rest stay out, nothing opens, no toast (`onFinished` isn't called), and it
+  /// isn't left "adding".
+  func testTheAccountClosingStopsIt() async {
+    let store = FakeStore()
+    store.current = ["a": "x", "b": "x", "c": "x", "more": "x,y"]
+    store.accountClosesAt = "c"
+    let installer = ImportExtensionInstaller(extensions: [ext("more", "x"), ext("a", "x"), ext("c", "x"), ext("b", "x")], store: store)
+    var pages: [String] = [], notInstalled: [String] = [], asked = false, finished = false
+    installer.openStorePage = { pages.append($0) }
+    installer.didNotInstall = { ext, _ in notInstalled.append(ext.id) }
+    installer.askApproval = { _, _ in asked = true; return true }
+    installer.onFinished = { finished = true }
+    await installer.run()
+    XCTAssertEqual(installer.items.map(\.state), [.stopped, .added, .stopped, .stopped])
+    XCTAssertEqual(installer.stopReason, "account closed")
+    XCTAssertEqual(installer.unfinished.map(\.id), ["more", "c", "b"], "what a later launch would pick up")
+    XCTAssertEqual(notInstalled, ["more", "c", "b"])
+    XCTAssertTrue(pages.isEmpty)
+    XCTAssertFalse(asked)
+    XCTAssertFalse(finished)
+    XCTAssertTrue(installer.isFinished)
+    XCTAssertFalse(installer.isRunning)
+    XCTAssertFalse(store.calls.contains("install b x"))
+  }
+
+  /// The engine stopped waiting, then it landed: it's in, with no store page.
+  func testALateInstallCountsAsAdded() async {
+    let store = FakeStore()
+    store.current = ["slow": "x"]
+    store.landsLate = ["slow"]
+    let installer = ImportExtensionInstaller(extensions: [ext("slow", "x", on: false)], store: store)
+    var pages: [String] = [], added: [String] = []
+    installer.openStorePage = { pages.append($0) }
+    installer.didInstall = { added.append($0.id) }
+    await installer.run()
+    XCTAssertEqual(installer.items.map(\.state), [.added])
+    XCTAssertEqual(added, ["slow"])
+    XCTAssertTrue(pages.isEmpty)
+    XCTAssertFalse(installer.items[0].landsOn)
+  }
+
+  /// One already picked as Dew's lands on even when it was off: the row says "Added", not "Added, off".
+  func testWhereItLandsComesFromWillInstall() async {
+    let store = FakeStore()
+    store.current = ["pm": "x"]
+    let installer = ImportExtensionInstaller(extensions: [ext("pm", "x", on: false)], store: store)
+    installer.willInstall = { _ in true }
+    await installer.run()
+    XCTAssertTrue(installer.items[0].landsOn)
   }
 
   func testRunsOnce() async {

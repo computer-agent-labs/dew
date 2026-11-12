@@ -9,7 +9,9 @@ import DewEngine
 /// - the current manifest read from the store's package lists more (`ExtensionPermissionMessages`), and installs;
 /// - an id the store doesn't have: the package lookup says so;
 /// - nothing comes forward meanwhile: no activation, no key window, no visible dialog, no Dew prompt;
-/// - Chrome records them as store installs (`location` 1, `from_webstore`), which puts them on the store's updates.
+/// - Chrome records them as store installs (`location` 1, `from_webstore`), which puts them on the store's updates;
+/// - the account closing mid-import (one installing, one queued) answers both "account closed" at once, and nothing is
+///   left closing the tabs Chrome opens (with `--account-data`: it needs an account's profiles to close).
 /// The fixtures (`Tests/Fixtures/engine/importext/`) follow the store's versions: a case fails when one of them asks for
 /// a new permission.
 extension SelfTestRunner {
@@ -94,5 +96,43 @@ extension SelfTestRunner {
       }
     }
     for id in [jsonFormatter, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
+    await accountClosesMidInstall(jsonFormatter: (jsonFormatter, await manifest("jsonfmt-older.json")), uBOL: (uBOL, current))
+    for id in [jsonFormatter, uBOL] where ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
   }
+
+  /// One install running, one queued behind it, and the account's profile closes (a switch, a sign-out): both answer
+  /// "account closed" (they waited forever before), and the quiet-tab windows are gone with it.
+  private func accountClosesMidInstall(jsonFormatter: (id: String, manifest: String), uBOL: (id: String, manifest: String)) async {
+    let ext = engine.extensions
+    guard let account = DewEngineBootstrap.accountProfile(engine) else {
+      progress("importext account-closed: skipped, no account's profiles open (run with --account-data)")
+      return
+    }
+    let running = Task { await ext.installFromWebStore(jsonFormatter.id, manifest: jsonFormatter.manifest, name: "JSON Formatter") }
+    let queued = Task { await ext.installFromWebStore(uBOL.id, manifest: uBOL.manifest, name: "uBlock Origin Lite") }
+    try? await Task.sleep(for: .milliseconds(400))
+    let quietBefore = DewEngineBootstrap.hasQuietExtensionInstalls(engine)
+    let t0 = Date()
+    await engine.closeAccountProfiles()
+    let quietAfterClose = DewEngineBootstrap.hasQuietExtensionInstalls(engine)
+    engine.openProfiles(ofAccount: account)
+    let got = MidInstallAnswers()
+    Task { @MainActor in got.running = await running.value }
+    Task { @MainActor in got.queued = await queued.value }
+    while got.running == nil || got.queued == nil, Date().timeIntervalSince(t0) < 15 {
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    let ms = Date().timeIntervalSince(t0) * 1000
+    let detail = "running=\(got.running.map { "\($0)" } ?? "no answer") queued=\(got.queued.map { "\($0)" } ?? "no answer") "
+      + "quiet before=\(quietBefore) after close=\(quietAfterClose) now=\(DewEngineBootstrap.hasQuietExtensionInstalls(engine)) ms=\(Int(ms))"
+    progress("importext account-closed: \(detail)")
+    check("importext-account-closed-answers", got.running?.installed == false && got.queued?.installed == false
+            && got.queued?.result == "account closed", detail, ms: ms)
+    check("importext-account-closed-quiet-cleared", quietBefore && !quietAfterClose && !DewEngineBootstrap.hasQuietExtensionInstalls(engine), detail)
+  }
+}
+
+@MainActor private final class MidInstallAnswers {
+  var running: (installed: Bool, result: String)?
+  var queued: (installed: Bool, result: String)?
 }

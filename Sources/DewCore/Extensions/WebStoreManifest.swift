@@ -15,16 +15,27 @@ public enum WebStoreManifest {
     case unreachable
   }
 
+  /// The engine's Chromium version from its description ("Chromium 154.0.8037.58 (CEF …)"): the store hands out the
+  /// package for that version. Nil when it doesn't say (a mock engine).
+  public static func chromeVersion(fromEngineDescription description: String) -> String? {
+    guard let range = description.range(of: #"Chromium (\d+\.\d+\.\d+\.\d+)"#, options: .regularExpression) else { return nil }
+    return String(description[range].dropFirst("Chromium ".count))
+  }
+
+  /// Without the engine's: a version the store serves every current extension to.
+  public static let fallbackChromeVersion = "154.0.8037.58"
+
   /// The package's address for `id` (Chrome's own update request, as a download).
-  public static func packageURL(_ id: String, chromeVersion: String = "154.0.8037.58") -> URL {
+  public static func packageURL(_ id: String, chromeVersion: String = fallbackChromeVersion) -> URL {
     let id = id.filter { ("a"..."p").contains($0) }
     return URL(string: "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=\(chromeVersion)"
       + "&acceptformat=crx3&x=id%3D\(id)%26uc")!
   }
 
   /// Downloads the current package and reads its manifest.
-  public static func fetch(_ id: String, session: URLSession = .shared, timeout: TimeInterval = 60) async -> Lookup {
-    var request = URLRequest(url: packageURL(id), timeoutInterval: timeout)
+  public static func fetch(_ id: String, chromeVersion: String = fallbackChromeVersion, session: URLSession = .shared,
+                           timeout: TimeInterval = 60) async -> Lookup {
+    var request = URLRequest(url: packageURL(id, chromeVersion: chromeVersion), timeoutInterval: timeout)
     request.cachePolicy = .reloadIgnoringLocalCacheData
     guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else {
       return .unreachable
@@ -52,11 +63,14 @@ public enum WebStoreManifest {
   static func zipStart(_ b: [UInt8]) throws -> Int {
     guard b.count >= 16, b[0] == 0x43, b[1] == 0x72, b[2] == 0x32, b[3] == 0x34 else { return 0 } // "Cr24"
     let version = le32(b, 4)
+    let start: Int
     switch version {
-    case 3: return 12 + Int(le32(b, 8))
-    case 2: return 16 + Int(le32(b, 8)) + Int(le32(b, 12))
+    case 3: start = 12 + Int(le32(b, 8))
+    case 2: start = 16 + Int(le32(b, 8)) + Int(le32(b, 12))
     default: throw Unreadable(reason: "CRX version \(version)")
     }
+    guard start <= b.count else { throw Unreadable(reason: "CRX header runs past the package") }
+    return start
   }
 
   static func le16(_ b: [UInt8], _ i: Int) -> UInt16 { UInt16(b[i]) | UInt16(b[i + 1]) << 8 }
@@ -106,6 +120,8 @@ public enum WebStoreManifest {
     /// Raw deflate (Compression's ZLIB is RFC 1951, no header), into the size the directory gives.
     private func inflate(_ raw: [UInt8], size: Int) throws -> Data {
       guard size > 0 else { return Data() }
+      // A manifest is a few KB: a directory claiming more is a broken package, not a buffer to allocate.
+      guard size <= 4 << 20 else { throw Unreadable(reason: "manifest of \(size) bytes") }
       var out = [UInt8](repeating: 0, count: size)
       let written = raw.withUnsafeBufferPointer { src in
         out.withUnsafeMutableBufferPointer { dst in

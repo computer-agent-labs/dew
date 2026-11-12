@@ -285,6 +285,7 @@ static void InstallExtensionSidePanelHandlers() {
   g_incognito = nil;
   g_incognitoUpdating = NO;
   g_listValid = NO;
+  [self forgetQuietInstallTabs];
   DewForgetProfileExtensionStates();
 }
 

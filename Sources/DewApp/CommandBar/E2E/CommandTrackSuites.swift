@@ -1412,6 +1412,52 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("import: extensions left when Dew quit install at the next launch, with the end toast; another account's are dropped",
+             timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+        _ = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let extensions = try ctx.unwrap(system.extensions, "extensions")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
+        let ids = ["resumeon", "resumeoff"].map { $0 + String(repeating: "b", count: 32 - $0.count) }
+        let store = E2EScriptedWebStore()
+        importer.webStore = store
+        ctx.onCleanup {
+          importer.webStore = nil
+          PendingExtensionInstalls.clear(in: importer.defaults)
+          for id in ids { extensions.model.cancelExpectedInstall(id) }
+          system.env.context.dismissToast(id: "browserImport.extensions")
+        }
+        func record(account: String) -> PendingExtensionInstalls {
+          PendingExtensionInstalls(account: account, items: [
+            .init(id: ids[0], name: "Tab Notes", iconPath: nil, manifest: "{}", isEnabled: true, defaultPick: false),
+            .init(id: ids[1], name: "Reading Ruler", iconPath: nil, manifest: "{}", isEnabled: false, defaultPick: false),
+          ], date: Date())
+        }
+        try await ctx.step("another account's record: dropped, nothing installs") {
+          PendingExtensionInstalls.clear(in: importer.defaults)
+          let other = record(account: importer.accountKey + "-another")
+          importer.defaults.set(try JSONEncoder().encode(other), forKey: PendingExtensionInstalls.key)
+          importer.resumeExtensionInstalls()
+          ctx.expect(importer.resumedInstaller == nil, "not resumed")
+          ctx.expect(PendingExtensionInstalls.load(from: importer.defaults) == nil, "the record is dropped")
+          await ctx.sleep(0.6)
+          ctx.expect(store.installed.isEmpty, "nothing installed", "\(store.installed)")
+        }
+        try await ctx.step("this account's: they install behind the window, each landing as it would have, then the toast") {
+          importer.defaults.set(try JSONEncoder().encode(record(account: importer.accountKey)), forKey: PendingExtensionInstalls.key)
+          importer.resumeExtensionInstalls()
+          let installer = try ctx.unwrap(importer.resumedInstaller, "resumed")
+          ctx.expectEqual(installer.items.map(\.landsOn), [true, false], "on, and off as in the other browser")
+          try await ctx.waitUntil("both tried", timeout: 10) { installer.isFinished }
+          ctx.expectEqual(store.installed, ids, "installed in turn")
+          ctx.expect(PendingExtensionInstalls.load(from: importer.defaults) == nil, "the record is dropped once done")
+          ctx.expect(importer.resumedInstaller == nil, "let go")
+          let toast = app.toasts.visibleToasts.first { $0.id == "browserImport.extensions" }
+          ctx.expectEqual(toast?.title, "Added 2 extensions", "the import's end toast")
+        }
+      }
+
       s.test("import: Arc and Zen land one to one (spaces, pinned, favorites → applets, folders, splits)", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()

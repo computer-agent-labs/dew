@@ -5,14 +5,27 @@ import DewCore
 @MainActor
 final class EngineWebStoreInstaller: WebStoreInstalling {
   let controller: any ExtensionsController
+  /// The engine's Chromium version: the store hands out the package for it.
+  let chromeVersion: String
 
-  init(controller: any ExtensionsController) { self.controller = controller }
+  init(controller: any ExtensionsController, engineDescription: String?) {
+    self.controller = controller
+    chromeVersion = engineDescription.flatMap(WebStoreManifest.chromeVersion(fromEngineDescription:))
+      ?? WebStoreManifest.fallbackChromeVersion
+  }
 
   func install(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
     await controller.installFromWebStore(id, manifest: manifest, name: name)
   }
 
-  func currentManifest(_ id: String) async -> WebStoreManifest.Lookup { await WebStoreManifest.fetch(id) }
+  func currentManifest(_ id: String) async -> WebStoreManifest.Lookup {
+    await WebStoreManifest.fetch(id, chromeVersion: chromeVersion)
+  }
+
+  func isInstalled(_ id: String) async -> Bool {
+    await controller.refresh()
+    return controller.installed.contains { $0.id == id }
+  }
 
   func permissionWarnings(forManifest manifest: String) async -> [String]? {
     ExtensionPermissionMessages.lines(forManifest: manifest)
@@ -58,11 +71,52 @@ extension ImportSystem {
       for (index, item) in flow.extensions.enumerated() { context.openWebStorePage(item.id, switchToTab: index == 0) }
       return
     }
-    let store = webStore ?? EngineWebStoreInstaller(controller: extensions.controller)
-    let installer = ImportExtensionInstaller(extensions: flow.extensions, store: store)
-    installer.willInstall = { [weak extensions] ext in extensions?.expectImportedInstall(ext) }
-    installer.didInstall = { [weak extensions] ext in extensions?.adoptImportedDefault(ext) }
-    installer.didNotInstall = { [weak extensions] ext, _ in extensions?.model.cancelExpectedInstall(ext.id) }
+    flow.installer = startInstalls(flow.extensions, extensions: extensions, flow: flow)
+  }
+
+  /// Dew quit while an import's extensions were still installing (`PendingExtensionInstalls`): the ones left install
+  /// behind the window as they would have, with the same toast at the end. Only for the account they were for: another
+  /// account's services starting drops the record.
+  func resumeExtensionInstalls() {
+    guard let record = PendingExtensionInstalls.load(from: defaults) else { return }
+    guard record.account == accountKey, !record.items.isEmpty, Date().timeIntervalSince(record.date) < 7 * 86_400,
+          let extensions = commands.extensions, resumedInstaller == nil else {
+      if record.account != accountKey || record.items.isEmpty { PendingExtensionInstalls.clear(in: defaults) }
+      return
+    }
+    for item in record.items where item.defaultPick { extensions.pendingDefaultIDs.insert(item.id) }
+    resumedInstaller = startInstalls(record.items.map(\.ext), extensions: extensions, flow: nil)
+  }
+
+  private func startInstalls(_ list: [ImportedExtension], extensions: ExtensionsSystem, flow: ImportFlow?) -> ImportExtensionInstaller {
+    let store = webStore ?? EngineWebStoreInstaller(controller: extensions.controller, engineDescription: engine?.versionDescription)
+    let installer = ImportExtensionInstaller(extensions: list, store: store)
+    // What's left is written down as it goes, for a quit mid-way (`resumeExtensionInstalls`).
+    let note = { [weak self, weak installer, weak extensions] in
+      guard let self, let installer else { return }
+      // Cut off by an account switch: never resumed (for this account or the next).
+      if installer.stopReason == "account closed" { return PendingExtensionInstalls.clear(in: self.defaults, account: self.accountKey) }
+      PendingExtensionInstalls.note(installer.unfinished, account: self.accountKey,
+                                    defaultPicks: extensions?.pendingDefaultIDs ?? [], in: self.defaults)
+    }
+    installer.willInstall = { [weak extensions] ext in
+      defer { note() }
+      return extensions?.expectImportedInstall(ext) ?? ext.isEnabled
+    }
+    installer.didInstall = { [weak extensions] ext in
+      extensions?.adoptImportedDefault(ext)
+      note()
+    }
+    // Its store page opened: it lands as the import said (on, or off) whether it's late or the person adds it there,
+    // announced, since that's the person's own Add. Otherwise a later install of it is an ordinary one.
+    installer.didNotInstall = { [weak extensions] ext, storePage in
+      if storePage {
+        extensions?.expectImportedInstall(ext, announce: true)
+      } else {
+        extensions?.model.cancelExpectedInstall(ext.id)
+      }
+      note()
+    }
     installer.openStorePage = { [weak self] id in self?.context.openWebStorePage(id, switchToTab: false) }
     installer.askApproval = { [weak self, weak flow, weak extensions] ext, lines in
       guard let self, let extensions else { return false }
@@ -71,12 +125,15 @@ extension ImportSystem {
         extensions.presentExtensionPrompt(ImportApprovalRequest(ext, lines: lines) { continuation.resume(returning: $0) })
       }
     }
-    installer.onFinished = { [weak self, weak flow] in
-      guard let self, let flow else { return }
-      self.extensionsDidFinish(flow)
+    installer.onFinished = { [weak self, weak flow, weak installer] in
+      guard let self, let installer else { return }
+      PendingExtensionInstalls.clear(in: self.defaults, account: self.accountKey)
+      self.extensionsDidFinish(installer, flow: flow)
+      if self.resumedInstaller === installer { self.resumedInstaller = nil }
     }
-    flow.installer = installer
+    note()
     Task { @MainActor in await installer.run() }
+    return installer
   }
 
   /// Dew's prompt waits for the import (its list, the setup) and any other modal to be gone.
@@ -89,10 +146,10 @@ extension ImportSystem {
   }
 
   /// All of them tried: when the list isn't on screen to say it, a toast does (the setup's only when some didn't come).
-  private func extensionsDidFinish(_ flow: ImportFlow) {
-    guard let installer = flow.installer, !(flow.stage == .extensions && isShowingFlow(flow)) else { return }
+  private func extensionsDidFinish(_ installer: ImportExtensionInstaller, flow: ImportFlow?) {
+    if let flow, flow.stage == .extensions, isShowingFlow(flow) { return }
     let notAdded = installer.notAdded
-    if flow.inline && notAdded.isEmpty { return }
+    if flow?.inline == true && notAdded.isEmpty { return }
     let added = installer.addedCount
     context.dismissToast(id: "browserImport.extensions")
     context.showToast(ToastRequest(
@@ -104,14 +161,14 @@ extension ImportSystem {
 
   /// "Not in the Chrome Web Store: A, B. Opened in the Chrome Web Store: C. Not added: D."
   static func notAddedText(_ items: [ImportExtensionInstaller.Item]) -> String? {
-    func names(_ state: ImportExtensionState) -> String? {
-      let names = items.filter { $0.state == state }.map(\.ext.name)
+    func names(_ states: ImportExtensionState...) -> String? {
+      let names = items.filter { states.contains($0.state) }.map(\.ext.name)
       return names.isEmpty ? nil : names.formatted(.list(type: .and))
     }
     let parts = [
       names(.notOnStore).map { "Not in the Chrome Web Store: \($0)." },
       names(.storePage).map { "Opened in the Chrome Web Store: \($0)." },
-      names(.declined).map { "Not added: \($0)." },
+      names(.declined, .stopped).map { "Not added: \($0)." },
     ].compactMap { $0 }
     return parts.isEmpty ? nil : parts.joined(separator: " ")
   }
@@ -120,13 +177,15 @@ extension ImportSystem {
 extension ExtensionsSystem {
   /// Where an imported extension lands: on in every workspace, or off when it was off in the other browser, with no "New
   /// extension!" popover for each. The password manager / ad blocker already picked as Dew's (onboarding's Preferences)
-  /// finishes its own setup instead (pinned, on everywhere).
-  func expectImportedInstall(_ ext: ImportedExtension) {
+  /// finishes its own setup instead (pinned, on everywhere). Returns whether it lands on.
+  @discardableResult
+  func expectImportedInstall(_ ext: ImportedExtension, announce: Bool = false) -> Bool {
     if pendingDefaultIDs.contains(ext.id) || currentPasswordManager == ext.id || currentAdBlocker == ext.id {
       model.expectInstall(ext.id, scope: .global)
-    } else {
-      model.expectInstall(ext.id, scope: ext.isEnabled ? .global : .disabled, announce: false)
+      return true
     }
+    model.expectInstall(ext.id, scope: ext.isEnabled ? .global : .disabled, announce: announce)
+    return ext.isEnabled
   }
 
   /// An imported password manager / ad blocker becomes Dew's while Dew's own is (as the old import did): pinned and on
@@ -140,5 +199,51 @@ extension ExtensionsSystem {
     } else if ExtensionDefaults.isAdBlocker(ext.id), currentAdBlocker == ExtensionDefaults.builtIn {
       setDefaultAdBlocker(ext.id)
     }
+  }
+}
+
+/// An import's extensions still to install when Dew quits (`ImportSystem.resumeExtensionInstalls`): each one's copy,
+/// where it lands, and whether it's the password manager / ad blocker picked as Dew's. In the Mac's profile settings,
+/// with the account they were for (another account's services drop it); dropped once they're all tried.
+struct PendingExtensionInstalls: Codable, Equatable {
+  struct Item: Codable, Equatable {
+    var id: String
+    var name: String
+    var iconPath: String?
+    var manifest: String?
+    var isEnabled: Bool
+    var defaultPick: Bool
+
+    var ext: ImportedExtension {
+      ImportedExtension(id: id, name: name, iconFile: iconPath.map { URL(fileURLWithPath: $0) }, manifest: manifest, isEnabled: isEnabled)
+    }
+  }
+
+  var account: String
+  var items: [Item]
+  var date: Date
+
+  static let key = "browserImport.pendingExtensions"
+
+  @MainActor static func note(_ unfinished: [ImportExtensionInstaller.Item], account: String, defaultPicks: Set<String>,
+                              in defaults: UserDefaults) {
+    guard !unfinished.isEmpty else { return clear(in: defaults, account: account) }
+    let items = unfinished.map {
+      Item(id: $0.ext.id, name: $0.ext.name, iconPath: $0.ext.iconFile?.path, manifest: $0.ext.manifest,
+           isEnabled: $0.ext.isEnabled, defaultPick: defaultPicks.contains($0.ext.id))
+    }
+    let record = PendingExtensionInstalls(account: account, items: items, date: Date())
+    if let data = try? JSONEncoder().encode(record) { defaults.set(data, forKey: key) }
+  }
+
+  static func load(from defaults: UserDefaults) -> PendingExtensionInstalls? {
+    defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(PendingExtensionInstalls.self, from: $0) }
+  }
+
+  static func clear(in defaults: UserDefaults) { defaults.removeObject(forKey: key) }
+
+  /// Only that account's: one install run ending late never drops another's record.
+  static func clear(in defaults: UserDefaults, account: String) {
+    if load(from: defaults)?.account == account { clear(in: defaults) }
   }
 }

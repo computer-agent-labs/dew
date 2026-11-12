@@ -264,8 +264,9 @@ NS_SWIFT_UI_ACTOR
 /// with `manifest` (the copy another browser has; Chrome's loose check only refuses permissions it doesn't list) and
 /// completeInstall, so it is a real Web Store install that updates from the store. Queued with the other store jobs.
 /// `result`: the store call's answer ('ok', 'begin:<reason>', 'error:<message>') or why it didn't run. The tabs and
-/// windows Chrome opens for the extension on its own meanwhile and for 10 s after (its welcome or help page) are closed
-/// before they reach the delegate.
+/// windows Chrome opens for the extension on its own (its welcome or help page) are closed before they reach the delegate:
+/// its own pages from now to 10 s after it's in, websites and blank pages from the store's answer to 10 s after. The
+/// account's profile closing first answers NO, "account closed".
 - (void)installWebStoreExtension:(NSString*)identifier
                         manifest:(NSString*)manifest
                             name:(NSString*)name
@@ -276,6 +277,9 @@ NS_SWIFT_UI_ACTOR
 - (void)testInstallCRXAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
 /// Tests: Chrome checks every extension's update URL now (developerPrivate.autoUpdate) and installs updates.
 - (void)testCheckExtensionUpdatesWithCompletion:(void (^)(NSString* _Nullable error))completion;
+
+/// Tests: an import's install still has its quiet-tab window open (`installWebStoreExtension:…`).
+@property(nonatomic, readonly) BOOL testHasQuietExtensionInstalls;
 
 /// Chrome's own New Tab pages opened within `seconds` (after a Web Store install) are closed silently.
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds;

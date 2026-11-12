@@ -168,6 +168,7 @@ enum ImportScriptedRun {
     case .declined: return "declined"
     case .notOnStore: return "notOnStore"
     case .storePage: return "storePage"
+    case .stopped: return "stopped"
     }
   }
 

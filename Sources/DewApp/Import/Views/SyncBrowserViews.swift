@@ -493,10 +493,10 @@ struct ImportExtensionsListView: View {
     case .adding:
       ProgressView().controlSize(.small)
     case .added:
-      Label(item.ext.isEnabled ? "Added" : "Added, off", systemImage: "checkmark").foregroundColor(.secondary)
+      Label(item.landsOn ? "Added" : "Added, off", systemImage: "checkmark").foregroundColor(.secondary)
     case .needsApproval:
       Text("Asks for more access").foregroundColor(.secondary)
-    case .declined:
+    case .declined, .stopped:
       Text("Not added").foregroundColor(.secondary)
     case .notOnStore:
       Text("Not in the Chrome Web Store").foregroundColor(.secondary)

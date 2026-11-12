@@ -55,6 +55,31 @@ final class WebStoreManifestTests: XCTestCase {
     XCTAssertThrowsError(try WebStoreManifest.manifest(fromPackage: Data("Cr24".utf8) + le32(9) + le32(0) + le32(0)))
   }
 
+  /// A header length running past the package (a cut-off download, a bad server) is unreadable, not a crash.
+  func testAHeaderLongerThanThePackageIsUnreadable() throws {
+    let body = try zip(stored: false)
+    XCTAssertThrowsError(try WebStoreManifest.manifest(fromPackage: Data("Cr24".utf8) + le32(3) + le32(0xFFFF_FFF0) + body))
+    XCTAssertThrowsError(try WebStoreManifest.manifest(fromPackage: Data("Cr24".utf8) + le32(3) + le32(body.count + 1) + body))
+    XCTAssertThrowsError(try WebStoreManifest.manifest(fromPackage: Data("Cr24".utf8) + le32(2) + le32(4) + le32(0xFFFF_FFF0) + body))
+    XCTAssertThrowsError(try WebStoreManifest.manifest(fromPackage: Data("Cr24".utf8) + le32(3) + le32(4)))
+  }
+
+  /// Every byte cut off the end of a real package: never a crash.
+  func testATruncatedPackageNeverCrashes() throws {
+    let header = Data(repeating: 7, count: 40)
+    let crx = Data("Cr24".utf8) + le32(3) + le32(header.count) + header + (try zip(stored: false))
+    for length in stride(from: 0, to: crx.count, by: 7) {
+      _ = try? WebStoreManifest.manifest(fromPackage: crx.prefix(length))
+    }
+  }
+
+  func testTheChromeVersionComesFromTheEngine() {
+    XCTAssertEqual(WebStoreManifest.chromeVersion(fromEngineDescription: "Chromium 154.0.8037.58 (CEF 154.0.3+g1+chromium-154)"),
+                   "154.0.8037.58")
+    XCTAssertNil(WebStoreManifest.chromeVersion(fromEngineDescription: "Mock engine"))
+    XCTAssertTrue(WebStoreManifest.packageURL("abc", chromeVersion: "155.0.1.2").absoluteString.contains("prodversion=155.0.1.2&"))
+  }
+
   func testPackageURLAsksTheUpdateServiceForARedirect() {
     let url = WebStoreManifest.packageURL("ddkjiahejlhfcafbddmgiahcphecmpfh").absoluteString
     XCTAssertTrue(url.hasPrefix("https://clients2.google.com/service/update2/crx?response=redirect&"), url)

@@ -55,6 +55,11 @@ final class ImportSystem {
   @ObservationIgnored var treatsFixtureHomeAsProtected = false
   /// The store behind an import's extension installs; nil: the engine's (`EngineWebStoreInstaller`). E2E: scripted.
   @ObservationIgnored var webStore: (any WebStoreInstalling)?
+  /// The open account's data folder ("" where the Mac's data isn't divided): an import's unfinished extension installs
+  /// resume only for it (`resumeExtensionInstalls`).
+  @ObservationIgnored var accountKey = ""
+  /// The installs a launch picked up (`resumeExtensionInstalls`), kept until they're done.
+  @ObservationIgnored var resumedInstaller: ImportExtensionInstaller?
 
   // MARK: App hooks
 
