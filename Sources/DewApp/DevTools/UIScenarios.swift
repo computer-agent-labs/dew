@@ -1766,12 +1766,23 @@ enum WindowSnapshot {
   private typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
 
   static func image(of window: NSWindow) -> CGImage? {
-    if InAppWindowCapture.isOn { return MainActor.assumeIsolated { InAppWindowCapture.image(of: window, rect: nil) } }
+    if InAppWindowCapture.isOn {
+      // Called on the main thread (the scenarios', the permission guide's snapshots).
+      let drawn = MainActor.assumeIsolated { UIClipFrame(ms: 0, image: InAppWindowCapture.image(of: window, rect: nil) ?? Self.blank) }.image
+      return drawn === Self.blank ? nil : drawn
+    }
     guard let handle = dlopen(nil, RTLD_NOW), let sym = dlsym(handle, "CGWindowListCreateImage") else { return nil }
     let fn = unsafeBitCast(sym, to: CreateImage.self)
     // kCGWindowListOptionIncludingWindow = 1 << 3, kCGWindowImageBoundsIgnoreFraming = 1 << 0, BestResolution = 1 << 3
     return fn(.null, 1 << 3, UInt32(window.windowNumber), (1 << 0) | (1 << 3))?.takeRetainedValue()
   }
+
+  /// One clear pixel, for a frame that couldn't be drawn (`image(of:)` gives nil for it).
+  nonisolated(unsafe) static let blank: CGImage = {
+    let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+    return context.makeImage()!
+  }()
 
   @discardableResult
   static func write(window: NSWindow, to url: URL) -> Bool {
