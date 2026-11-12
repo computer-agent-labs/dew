@@ -689,10 +689,15 @@ final class TwinGuideActionButton: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
   private var quiet: Bool { role == nil }
+  /// The keys that press it, shown after the title (`ModalActionButtonView`'s hints): on a main or cancel button always,
+  /// on others while hovered; mirrored (invisibly) before it, so the title stays centred.
+  private let keys: [String]
+  private let caps = TwinActionKeyCaps()
 
-  init(title: String, role: ActionButtonRole?, symbol: String? = nil, palette: Palette?, action: @escaping () -> Void) {
+  init(title: String, role: ActionButtonRole?, symbol: String? = nil, keys: [String] = [], palette: Palette?, action: @escaping () -> Void) {
     self.role = role
     self.symbol = symbol
+    self.keys = keys
     self.palette = palette
     self.action = action
     super.init(frame: .zero)
@@ -707,10 +712,13 @@ final class TwinGuideActionButton: NSView {
     label.maximumNumberOfLines = 1
     label.alignment = .center
     addSubview(label)
+    addSubview(caps)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
   }
+
+  private var shownKeys: [String] { (hovering || role == .mainAction || role == .cancelAction) ? keys : [] }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -722,7 +730,8 @@ final class TwinGuideActionButton: NSView {
   /// The label's size (and its icon's), 15 pt in at the sides and 12 above and below.
   var naturalSize: CGSize {
     let s = label.intrinsicContentSize
-    return CGSize(width: glyphWidth + ceil(s.width - TwinLabelPadding.width) + 30, height: ceil(s.height) + 24)
+    let capsWidth = caps.measure(shownKeys, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    return CGSize(width: glyphWidth + ceil(s.width - TwinLabelPadding.width) + 30 + (capsWidth > 0 ? 2 * (capsWidth + 5) : 0), height: ceil(s.height) + 24)
   }
 
   private var colors: (fill: NSColor, ink: NSColor) {
@@ -742,7 +751,10 @@ final class TwinGuideActionButton: NSView {
                             animation: quiet ? nil : AnimationPolicy.app(.interactiveSpring()))
     label.textColor = c.ink
     let s = label.intrinsicContentSize
-    let textWidth = min(ceil(s.width - TwinLabelPadding.width), max(0, bounds.width - 30 - glyphWidth))
+    let capsWidth = caps.update(shownKeys, hovering: hovering, ink: c.ink, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+    caps.frame.origin = CGPoint(x: bounds.width - 15 - capsWidth, y: (bounds.height - TwinActionKeyCaps.height) / 2)
+    let capsRoom = capsWidth > 0 ? 2 * (capsWidth + 5) : 0
+    let textWidth = min(ceil(s.width - TwinLabelPadding.width), max(0, bounds.width - 30 - glyphWidth - capsRoom))
     let x = (bounds.width - glyphWidth - textWidth) / 2
     if let symbol, let g = TwinIconGlyph.draw(.symbol(symbol), .init(color: c.ink, fontSize: 12, size: 15, height: 15), cache: nil, offline: true,
                                                appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
@@ -1315,5 +1327,91 @@ final class TwinAppDragView: NSView, NSDraggingSource {
 
   func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
     onDragging?(false)
+  }
+}
+
+
+/// A button's key hints (Modals/Design/ModalActionButton.swift's `KeycapView(token:highlighted:size: 17, style:
+/// .actionButton(role))`, as the twin's prompt buttons draw them, TwinPromptCard's `layoutCaps`): no cap, the key in the
+/// button's ink at 50 % (all of it hovered), 13 pt: a letter upper-cased rounded medium kerned −0.75, a word (esc,
+/// space…) rounded medium, a symbol (↩) rounded bold; 2 pt either side, 17 pt tall.
+@MainActor
+final class TwinActionKeyCaps: NSView {
+  static let height: CGFloat = 17
+  private var shown: (keys: [String], color: NSColor)?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  /// Their width for `keys`, without drawing them.
+  func measure(_ keys: [String], appearance: NSAppearance, scale: CGFloat) -> CGFloat {
+    var x: CGFloat = 0
+    for key in keys { x += 4 + Self.piece(key, color: .labelColor, appearance: appearance, scale: scale).width }
+    return x
+  }
+
+  /// Draws `keys` (when they or their colour changed) and returns their width; hidden when there are none.
+  @discardableResult
+  func update(_ keys: [String], hovering: Bool, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
+    let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
+    if shown?.keys != keys || shown?.color != color {
+      shown = (keys, color)
+      subviews.forEach { $0.removeFromSuperview() }
+      layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+      var x: CGFloat = 0
+      for key in keys {
+        x += 2
+        let piece = Self.piece(key, color: color, appearance: appearance, scale: scale)
+        switch piece.content {
+        case .image(let image):
+          let l = CALayer()
+          l.contents = image.image
+          l.contentsScale = image.scale
+          l.frame = CGRect(x: x, y: (Self.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+          layer?.addSublayer(l)
+        case .text(let field):
+          let fs = field.intrinsicContentSize
+          field.frame = CGRect(x: x - 2, y: (Self.height - fs.height) / 2, width: fs.width, height: fs.height)
+          addSubview(field)
+        }
+        x += piece.width + 2
+      }
+      frame.size = CGSize(width: x, height: Self.height)
+    }
+    isHidden = frame.width == 0
+    return frame.width
+  }
+
+  private enum Content {
+    case image(TwinSymbols.Rendered)
+    case text(NSTextField)
+  }
+
+  private static func rounded(_ weight: NSFont.Weight) -> NSFont {
+    let base = NSFont.systemFont(ofSize: 13, weight: weight)
+    return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 13) } ?? base
+  }
+
+  /// One key: an SF Symbol for ↩ and the like, else its letters.
+  private static func piece(_ key: String, color: NSColor, appearance: NSAppearance, scale: CGFloat) -> (content: Content, width: CGFloat) {
+    let symbol = TwinKeycap.symbol(key)
+    let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc", "shift"]
+    if !special.contains(symbol), symbol != "/", !(symbol.count == 1 || symbol.allSatisfy(\.isNumber)),
+       let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: appearance, scale: scale) {
+      return (.image(image), image.size.width)
+    }
+    let single = !special.contains(symbol)
+    let field = NSTextField(labelWithAttributedString: NSAttributedString(string: single ? symbol.uppercased() : symbol, attributes: [
+      .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,
+    ]))
+    return (.text(field), field.intrinsicContentSize.width - 4)
   }
 }

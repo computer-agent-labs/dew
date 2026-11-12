@@ -1479,7 +1479,7 @@ final class TwinImportAction: NSObject {
 /// apart; scrolling past 264 pt), 18 pt, then "Add all" (the main action, ⏎) and "Maybe later" (cancel, ⎋) at the two
 /// ends; 10 pt in at the sides, 5 under.
 ///
-/// Not built yet: the ⏎ and ⎋ key caps on the buttons (the keys work) (`TwinStub`).
+/// The ⏎ and ⎋ key hints on its buttons, as today's `ModalActionButtonView` (`TwinActionKeyCaps`).
 @MainActor
 final class TwinImportExtensionsOfferView: TwinImportStage {
   private let app: AppState
@@ -1502,11 +1502,11 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
     self.flow = flow
     page = TwinImportDialogPage(app: app, icon: .symbol("✅"), title: "Import successful!",
                                 text: "Add your \(flow.browser?.displayName ?? "your browser") extensions from the Chrome Web Store. They'll be disabled by default: activate them later in the workspaces you need them in.")
-    addAll = TwinGuideActionButton(title: "Add all", role: .mainAction, symbol: "puzzlepiece.extension.fill", palette: app.palette) { [weak importer, weak flow] in
+    addAll = TwinGuideActionButton(title: "Add all", role: .mainAction, symbol: "puzzlepiece.extension.fill", keys: ["return"], palette: app.palette) { [weak importer, weak flow] in
       guard let importer, let flow else { return }
       importer.requestAllInstalls(flow)
     }
-    later = TwinGuideActionButton(title: "Maybe later", role: .cancelAction, palette: app.palette) { [weak importer, weak flow] in
+    later = TwinGuideActionButton(title: "Maybe later", role: .cancelAction, keys: ["esc"], palette: app.palette) { [weak importer, weak flow] in
       guard let importer, let flow else { return }
       importer.finishExtensions(flow)
     }
@@ -1520,7 +1520,6 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
     addSubview(scroll)
     addSubview(addAll)
     addSubview(later)
-    TwinStub.notBuilt("key caps on the import's extension buttons")
     update()
   }
 
