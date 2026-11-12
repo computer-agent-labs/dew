@@ -393,6 +393,7 @@ enum TwinPrompts {
                             text: "This website would like to:", buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.mediaCapture")
     default:
+      if let view = Group3Prompts.view(for: modal, presenter: presenter, app: app) { return view }
       TwinStub.notBuilt("page question \(String(describing: modal).prefix(40))")
       return TwinModalStub(app: app, title: "Question", dismiss: dismiss)
     }

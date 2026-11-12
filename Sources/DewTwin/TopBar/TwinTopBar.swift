@@ -23,6 +23,8 @@ final class TwinTopBar: NSView {
   private let mainPill: TwinTitlePill
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   private let sidePill: TwinTitlePill
+  /// An extension's side panel's title in the side row (group 3's `TwinExtensionSidePanelTitle`), by extension.
+  private var extensionTitle: (id: String, view: NSView)?
   private var geometry: ShellGeometry?
   private var observation: TwinObservation?
   /// The buttons' tooltips (TopBarView's `dewToolTip`s).
@@ -265,11 +267,24 @@ final class TwinTopBar: NSView {
     let sideTab = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
     sidePill.isHidden = !(showsMain && split && sideTab != nil)
     if showsMain && split {
-      if sideTab == nil, app.rightPanel.extensionSidePanelID != nil { TwinStub.notBuilt("extension side panel title in the top bar") }
       let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
+      if sideTab == nil, let id = app.rightPanel.extensionSidePanelID {
+        if extensionTitle?.id != id {
+          extensionTitle?.view.removeFromSuperview()
+          extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in addSubview(view); return (id, view) }
+        }
+        if let view = extensionTitle?.view { put(view, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)) }
+      } else if let old = extensionTitle {
+        old.view.removeFromSuperview()
+        extensionTitle = nil
+      }
       sidePill.tab = sideTab
       sidePill.ink = sideInk
       put(sidePill, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight))
+    }
+    if !(showsMain && split), let old = extensionTitle {
+      old.view.removeFromSuperview()
+      extensionTitle = nil
     }
     mainPill.isHidden = !showsMain
     if showsMain {

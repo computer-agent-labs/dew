@@ -36,6 +36,9 @@ final class TwinRootView: NSView {
   private var signInCard: TwinSignInCard?
   /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
   private let shellModals: TwinShellModalLayer
+  /// An extension's popup by its icon (group 3's layer; RootView's anchored popup layer): over the pages and the floating
+  /// sidebar, under the modals.
+  private let extensionPopups: NSView?
   private let sidebarDivider: TwinSidebarDivider
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
@@ -58,6 +61,7 @@ final class TwinRootView: NSView {
     sidebarDivider = TwinSidebarDivider(app: app)
     toasts = TwinToasts(app: app)
     shellModals = TwinShellModalLayer(app: app)
+    extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -75,6 +79,7 @@ final class TwinRootView: NSView {
     addSubview(splitHandle)
     addSubview(sidebar)
     addSubview(sidebarDivider)
+    if let extensionPopups { addSubview(extensionPopups) }
     addSubview(shellModals)
     addSubview(toasts)
     addSubview(keyDim)
@@ -161,6 +166,11 @@ final class TwinRootView: NSView {
     }
     placeWelcomeCard()
     // ModalLayer: not while signed out.
+    if let layer = extensionPopups as? TwinExtensionAnchoredPopupLayer {
+      layer.isHidden = app.requiresSignIn
+      layer.frame = bounds
+      layer.topBarBottom = geo.topBar.maxY
+    }
     shellModals.isHidden = app.requiresSignIn
     if !app.requiresSignIn { shellModals.place(geo) }
     placeModalLayer(geo)

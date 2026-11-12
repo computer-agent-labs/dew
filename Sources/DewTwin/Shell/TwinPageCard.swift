@@ -32,6 +32,9 @@ final class TwinPageCard: NSView {
   private var agentCursor: TwinAgentCursorOverlay?
   /// What agents point out (`AgentPointOverlay`), under the pointer.
   private var agentPoint: TwinAgentPointOverlay?
+  /// The page's suggestion lists (group 3's; PaneCards' `pageOverlays`): logins, then addresses and cards, over the page view.
+  private var suggestions: TwinPageSuggestions?
+  private var suggestionsTab: UUID?
   /// The agent's marker where the card's edge has no room, Dew Agent's notice and a question's banner, over the pointer.
   private var agentPage: (any PageOverlay)?
   /// The card in the root's coordinates (`place`), for where the agent's label goes.
@@ -216,6 +219,13 @@ final class TwinPageCard: NSView {
     }
     agentPoint?.frame = frame
     agentPoint?.origin = frame.origin
+    if suggestionsTab != tab.id {
+      suggestions?.removeFromSuperview()
+      suggestions = Group3Shell.pageSuggestions(app: app, tab: tab)
+      suggestionsTab = tab.id
+      if let suggestions { addSubview(suggestions, positioned: .below, relativeTo: agentPoint) }
+    }
+    suggestions?.frame = frame
     showAgentPage(tab, frame: frame)
   }
 
@@ -295,6 +305,9 @@ final class TwinPageCard: NSView {
       agentPage = nil
       agentPoint?.removeFromSuperview()
       agentPoint = nil
+      suggestions?.removeFromSuperview()
+      suggestions = nil
+      suggestionsTab = nil
       return
     }
     showNewPage(false)

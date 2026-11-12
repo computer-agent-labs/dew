@@ -49,6 +49,8 @@ final class TwinSideViews: NSView {
         // Ask Dew: Dew Agent's chat (`ShellExtras.askDewPanel`), or, in a build without it, the panel with only its
         // composer (`AskDewPanel`).
         view = AppExtras.shell?.askDewPanel(app: app) ?? AskDewPanel(app: app)
+      } else if let group3 = Group3Shell.sideView(app: app) {
+        view = group3
       } else {
         view = NSView()
         TwinStub.notBuilt("side view \(type)")

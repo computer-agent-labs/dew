@@ -104,6 +104,8 @@ final class TwinModalLayer: NSView {
           view = dialog
         } else if let list = TwinListModals.view(for: modal, env: system.env, app: app) {
           view = list
+        } else if let group3 = PasswordCommandModals.view(for: modal, system: system, app: app) {
+          view = group3
         } else {
           view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
@@ -126,7 +128,7 @@ final class TwinModalLayer: NSView {
     let dimensions = ModalLayout.dimensions(for: modal)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
     let width = content is TwinPromptCard ? TwinPromptCard.width : content is TwinAppletPicker ? TwinAppletPicker.width
-      : content is TwinPreferences ? content.fittingSize.width
+      : content is TwinPreferences || content is TwinG3Modal ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480
     let height: CGFloat
     if let search = content as? TwinLazySearch {
@@ -134,7 +136,8 @@ final class TwinModalLayer: NSView {
       height = dimensions.height ?? search.fittingHeight
     } else if content is TwinPromptCard {
       height = content.fittingSize.height
-    } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences {
+    } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
+                || content is TwinG3Modal {
       height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height
@@ -146,6 +149,7 @@ final class TwinModalLayer: NSView {
       return
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
+      + ((content as? TwinG3Modal)?.extraTop(windowHeight: bounds.height) ?? 0)
     content.frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
     if LiquidGlass.isAvailable {

@@ -113,7 +113,18 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private var showDelete: Bool { showCancel && !showSurpriseMe && workspace.tabs.isEmpty }
   private var showsAction: Bool { newTitle != (workspace.title ?? "") || showSurpriseMe }
 
-  private var settingsHeight: CGFloat { 18 + 12 + 24 + 12 + 24 }
+  /// The workspace's extensions after Incognito (group 3's section; `ExtensionsSettingsSlot`), 12 pt below it.
+  private lazy var extensionsSection: TwinPinnedExtensionsSection? = Group3Shell.settingsSection(app: app, workspace: workspace).map { section in
+    addSubview(section)
+    return section
+  }
+  private var extensionsHeight: CGFloat {
+    guard let extensionsSection else { return 0 }
+    let h = extensionsSection.height(width: Self.width - 30)
+    return h > 0 ? 12 + h : 0
+  }
+
+  private var settingsHeight: CGFloat { 18 + 12 + 24 + 12 + 24 + extensionsHeight }
 
   override var fittingSize: NSSize {
     let iconPicker = editing == .icon
@@ -133,7 +144,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       view.removeFromSuperview()
       picker = nil
     }
-    TwinStub.notBuilt("extensions settings in workspace settings")
+    _ = extensionsSection
     incognito.state = workspace.isPrivate ? .on : .off
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
     needsLayout = true
@@ -247,7 +258,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     y += h + 12
     // The settings (hidden under the icon picker).
     let showsPicker = editing == .icon
-    for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognito] as [NSView] {
+    for view in ([preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognito] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
       view.alphaValue = showsPicker ? 0 : 1
     }
     picker?.frame = CGRect(x: 15 - 12, y: y - 12, width: Self.width - 30 + 24, height: max(settingsHeight, 220) + 12)
@@ -271,6 +282,10 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     let ss = incognito.intrinsicContentSize
     row(incognitoLabel, incognitoHelp, dimmed: false, incognito, CGSize(width: ss.width * 0.8, height: ss.height * 0.8))
     incognito.contentFilters = []
+    if let extensionsSection {
+      let h = extensionsSection.height(width: Self.width - 30)
+      extensionsSection.frame = CGRect(x: 15, y: y, width: Self.width - 30, height: h)
+    }
   }
 
   /// "?" (secondary at 50 %) whose tooltip says what the row does.

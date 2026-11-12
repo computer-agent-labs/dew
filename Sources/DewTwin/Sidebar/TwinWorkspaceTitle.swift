@@ -26,6 +26,8 @@ final class TwinWorkspaceTitle: NSView {
   private var observation: TwinObservation?
   private let settings: TwinWorkspaceSettingsPresenter
   private var shownWorkspaceID: UUID?
+  /// The workspace's pinned extensions after the title (group 3's cluster; `ExtensionsTitleRowCluster`), no ⋮ menu.
+  private var cluster: TwinExtensionTitleCluster?
   /// Closed by a click on this title (the popover's own outside click): that click doesn't open it again.
   private var closedAt: Date?
 
@@ -56,6 +58,11 @@ final class TwinWorkspaceTitle: NSView {
       _ = ws.liveState.editingAttribute
       _ = self.app.palette.frameHighlight
       _ = self.app.layout.showLeftPanel
+      if let extensions = self.app.extensions {
+        _ = extensions.model.pinnedExtensions(in: ws.id).count
+        _ = extensions.model.newlyInstalledID
+        _ = extensions.openExtensionID(in: ws.id)
+      }
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
@@ -129,7 +136,28 @@ final class TwinWorkspaceTitle: NSView {
     let moreWidth: CGFloat = hovering || editing ? Metrics.leftIconWidth : 0
     let leading = Metrics.tabContentInset - 1 + hatWidth
     let textSize = title.intrinsicContentSize
-    let available = bounds.width - leading - Metrics.tabPadding - moreWidth - (iconSize.width > 0 ? 5 + iconSize.width : 0)
+    // The pinned icons that fit beside the whole title, at most three (`inlineExtensions`); the ⋯'s room counts though it
+    // only shows on hover.
+    if cluster?.workspaceID != ws.id {
+      cluster?.removeFromSuperview()
+      cluster = Group3Shell.titleCluster(app: app, workspace: ws, overflowMenu: false)
+      if let cluster { addSubview(cluster) }
+    }
+    var clusterWidth: CGFloat = 0
+    if let cluster, let extensions = app.extensions {
+      let wholeTitle = hatWidth + ceil(textSize.width) + (iconSize.width > 0 ? 5 + iconSize.width : 0)
+      let used = Metrics.tabContentInset - 1 + wholeTitle + 4 + Metrics.tabPadding + Metrics.leftIconWidth
+        + extensions.titleExtraIconWidth(in: ws.id)
+      cluster.inlineLimit = extensions.titleInlineLimit(fit: Int(((bounds.width - used) / 29).rounded(.down)), in: ws.id)
+      cluster.rowWidth = bounds.width
+      cluster.rowHovered = hovering || editing
+      cluster.sidebarShown = { [weak self] in (self?.superview as? TwinSidebar)?.isShownOnScreen ?? true }
+      let size = cluster.fittingSize
+      clusterWidth = size.width
+      cluster.frame = CGRect(x: bounds.width - Metrics.tabPadding - moreWidth - size.width, y: (bounds.height - size.height) / 2,
+                             width: size.width, height: size.height)
+    }
+    let available = bounds.width - leading - Metrics.tabPadding - moreWidth - clusterWidth - (iconSize.width > 0 ? 5 + iconSize.width : 0)
     let textWidth = min(ceil(textSize.width), max(0, available))
     title.frame = CGRect(x: leading, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
     if let drawn {
