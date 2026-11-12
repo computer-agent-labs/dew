@@ -25,6 +25,7 @@ final class TwinRootView: NSView {
   private var modalLayer: TwinModalLayer?
   /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
+  private let sidebarDivider: TwinSidebarDivider
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
@@ -40,6 +41,7 @@ final class TwinRootView: NSView {
     sidePanel = TwinPanelGlass(app: app)
     sideViews = TwinSideViews(app: app)
     splitHandle = TwinSplitHandle(app: app)
+    sidebarDivider = TwinSidebarDivider(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -52,6 +54,7 @@ final class TwinRootView: NSView {
     addSubview(topBar)
     addSubview(splitHandle)
     addSubview(sidebar)
+    addSubview(sidebarDivider)
     addSubview(keyDim)
     observeState()
   }
@@ -111,6 +114,11 @@ final class TwinRootView: NSView {
                    motion: motion)
     topBar.place(geo, motion: motion)
     sidebar.place(geo, motion: motion)
+    // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
+    sidebarDivider.isHidden = !(geo.input.sidebarDocked && geo.input.sidebarVisible)
+    if !sidebarDivider.isHidden {
+      sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
+    }
     placeModalLayer(geo)
     keyDim.frame = bounds
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
