@@ -7,8 +7,9 @@ import DewCore
 /// any content, then the buttons full width 8 apart (Return and Esc on the main and cancel ones' key caps); on the panel
 /// glass (r18, rim 1 pt in) with the panel outline. Return and Esc, and any button's own keys, press its button.
 ///
-/// Not built yet: markdown in the text, buttons side by side, the key caps on the buttons, key caps under the title,
-/// image icons (`TwinStub`).
+/// **Bold** and *italic* in the text; key caps under the title for a command dialog.
+///
+/// Not built yet: links in the text, buttons side by side (a wide dialog), the key caps on the buttons (`TwinStub`).
 @MainActor
 final class TwinPromptCard: NSView {
   struct Button {
@@ -16,10 +17,13 @@ final class TwinPromptCard: NSView {
     var role: ActionButtonRole
     var keys: [String] = []
     var testID: String?
+    /// ⏎ / ⎋ (or its own keys) press it (`ModalButton.shortcutEnabled`).
+    var shortcutEnabled = true
     var action: () -> Void
 
     /// `ContentModalButton.triggerShortcuts`.
     var triggerKeys: [String] {
+      guard shortcutEnabled else { return [] }
       guard keys.isEmpty else { return keys }
       switch role {
       case .mainAction: return ["return"]
@@ -40,17 +44,31 @@ final class TwinPromptCard: NSView {
   private let content: NSView?
   private let contentSpacing: CGFloat?
   private var monitor: Any?
-  private let iconName: String?
+  private let iconSpec: IconSpec?
+  private let iconColor: NSColor?
   private let iconFlipped: Bool
+  /// Key caps under the title (`ModalDialogPageContent.keyboardShortcuts`), 8 pt down.
+  private let titleKeys: [String]
+  private var titleCaps: [CALayer] = []
   static let width = Metrics.modalWidthSkinny
 
-  init(app: AppState, title: String?, icon: String?, iconFlipped: Bool = false, text: String?, buttons: [Button], content: NSView? = nil,
-       contentSpacing: CGFloat? = nil, identifier: String) {
+  convenience init(app: AppState, title: String?, icon: String?, iconFlipped: Bool = false, text: String?, buttons: [Button], content: NSView? = nil,
+                   contentSpacing: CGFloat? = nil, identifier: String) {
+    self.init(app: app, title: title, iconSpec: icon.map { .symbol($0) }, iconFlipped: iconFlipped, text: text, buttons: buttons, content: content,
+              contentSpacing: contentSpacing, identifier: identifier)
+  }
+
+  /// A command dialog (Modals/Design/ModalDialogView.swift's `ModalDialogView`, skinny): the same card, any icon (an emoji,
+  /// a symbol) in `iconColor` (the accent by default), key caps under the title.
+  init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
+       text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, identifier: String) {
     self.app = app
     glass = TwinPanelGlass(app: app)
     self.content = content
     self.contentSpacing = contentSpacing
-    iconName = icon
+    self.iconSpec = iconSpec
+    self.iconColor = iconColor
+    self.titleKeys = titleKeys
     self.iconFlipped = iconFlipped
     specs = buttons
     super.init(frame: .zero)
@@ -63,11 +81,11 @@ final class TwinPromptCard: NSView {
     self.title.font = .boldSystemFont(ofSize: 22)
     self.title.alignment = .center
     self.title.isHidden = (title ?? "").isEmpty
-    self.text.stringValue = text ?? ""
-    if let text, text.contains("**") || text.contains("](") { TwinStub.notBuilt("markdown in prompt text") }
     self.text.font = .systemFont(ofSize: 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .center
+    self.text.attributedStringValue = Self.markdown(text ?? "")
+    if let text, text.contains("](") { TwinStub.notBuilt("links in prompt text") }
     self.text.isHidden = (text ?? "").isEmpty
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     if let content { addSubview(content) }
@@ -107,12 +125,40 @@ final class TwinPromptCard: NSView {
     }
   }
 
+  /// `Text(LocalizedStringKey(text))`'s markdown that the prompts use: **bold** and *italic*, 13 pt secondary, centred.
+  static func markdown(_ text: String) -> NSAttributedString {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
+                                               .paragraphStyle: paragraph]
+    let out = NSMutableAttributedString()
+    var rest = Substring(text)
+    while !rest.isEmpty {
+      if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
+        out.append(NSAttributedString(string: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]),
+                                      attributes: base.merging([.font: NSFont.boldSystemFont(ofSize: 13)]) { $1 }))
+        rest = rest[end.upperBound...]
+      } else if rest.hasPrefix("*"), let end = rest.dropFirst().firstIndex(of: "*") {
+        let italic = NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask)
+        out.append(NSAttributedString(string: String(rest[rest.index(after: rest.startIndex)..<end]), attributes: base.merging([.font: italic]) { $1 }))
+        rest = rest[rest.index(after: end)...]
+      } else {
+        let next = rest.dropFirst().firstIndex(of: "*") ?? rest.endIndex
+        out.append(NSAttributedString(string: String(rest[rest.startIndex..<next]), attributes: base))
+        rest = rest[next...]
+      }
+    }
+    return out
+  }
+
   private var inner: CGFloat { Self.width - 40 }
+  /// A row of 24 pt key caps.
+  private var keysHeight: CGFloat { 24 }
 
   private func measure() -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
     title.preferredMaxLayoutWidth = 220
     text.preferredMaxLayoutWidth = 220
-    let iconSize = iconName.flatMap { TwinSymbols.image($0, pointSize: 30, weight: .semibold, color: .labelColor, appearance: effectiveAppearance, scale: 2)?.size }
+    let iconSize: CGSize? = iconSpec == nil ? nil : CGSize(width: 30, height: 30)
     return (iconSize, title.isHidden ? 0 : ceil(title.intrinsicContentSize.height), text.isHidden ? 0 : ceil(text.intrinsicContentSize.height),
             content?.fittingSize.height ?? 0, buttons.isEmpty ? 0 : CGFloat(buttons.count) * ActionButton.height + CGFloat(buttons.count - 1) * 8)
   }
@@ -122,6 +168,7 @@ final class TwinPromptCard: NSView {
     var h: CGFloat = 20
     h += (m.iconSize != nil ? 10 + 30 : 0) + 12
     h += m.title
+    if !titleKeys.isEmpty { h += (m.title > 0 ? 8 : 0) + keysHeight }
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
     if m.buttons > 0 { h += 20 + m.buttons }
@@ -138,14 +185,22 @@ final class TwinPromptCard: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     let m = measure()
     var y: CGFloat = 20
-    if let iconName, let image = TwinSymbols.image(iconName, pointSize: 30, weight: .semibold, color: app.palette.accent, appearance: appearance, scale: scale) {
-      icon.contents = image.image
-      icon.contentsScale = image.scale
+    if let iconSpec {
       let box = CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
-      let s = image.size
-      let k = min(30 / s.width, 30 / s.height, 1)
       icon.setAffineTransform(.identity)
-      icon.frame = CGRect(x: box.midX - s.width * k / 2, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
+      if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
+         let image = TwinSymbols.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? app.palette.accent, appearance: appearance, scale: scale) {
+        icon.contents = image.image
+        icon.contentsScale = image.scale
+        let s = image.size
+        let k = min(30 / s.width, 30 / s.height, 1)
+        icon.frame = CGRect(x: box.midX - s.width * k / 2, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
+      } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? app.palette.accent, fontSize: 30, weight: .semibold, size: 30, height: 30),
+                                               cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+        icon.contents = drawn.image
+        icon.contentsScale = scale
+        icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+      }
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
       y += 10 + 30
     }
@@ -154,6 +209,18 @@ final class TwinPromptCard: NSView {
     if !title.isHidden {
       title.frame = CGRect(x: textX, y: y, width: 224, height: m.title)
       y += m.title
+    }
+    for cap in titleCaps { cap.removeFromSuperlayer() }
+    titleCaps = []
+    if !titleKeys.isEmpty, let host = layer {
+      if !title.isHidden { y += 8 }
+      // `KeycapView`'s look: plain for ⌘;, secondary with ⇧ or →, else primary.
+      let style: TwinKeycap.Style = titleKeys == ["command", ";"] ? .plain
+        : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
+      let drawn = titleKeys.compactMap { TwinKeycap.image($0, style: style, palette: app.palette, appearance: appearance, scale: scale) }
+      let w = drawn.reduce(0) { $0 + $1.layout.width }
+      _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
+      y += keysHeight
     }
     if !text.isHidden {
       y += 18

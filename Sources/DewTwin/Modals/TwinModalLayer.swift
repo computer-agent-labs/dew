@@ -100,6 +100,8 @@ final class TwinModalLayer: NSView {
         if case .lazySearch(let request) = modal {
           view = TwinLazySearch(system: system, app: app, model: system.lazySearchModel(modalID: modals.modalID, request: request),
                                 sessionID: modals.modalID)
+        } else if let dialog = TwinCommandDialogs.view(for: modal, env: system.env, app: app) {
+          view = dialog
         } else {
           view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
@@ -120,11 +122,14 @@ final class TwinModalLayer: NSView {
       return
     }
     let dimensions = ModalLayout.dimensions(for: modal)
-    let width = dimensions.width.map { min($0, bounds.width) } ?? 480
+    // A dialog card is its own width (`ModalDialogView`'s frame), centred.
+    let width = content is TwinPromptCard ? TwinPromptCard.width : dimensions.width.map { min($0, bounds.width) } ?? 480
     let height: CGFloat
     if let search = content as? TwinLazySearch {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
       height = dimensions.height ?? search.fittingHeight
+    } else if content is TwinPromptCard {
+      height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height
     }
@@ -214,5 +219,70 @@ final class TwinModalStub: NSView {
     let body: () -> Void
     init(_ body: @escaping () -> Void) { self.body = body }
     @objc func run() { body() }
+  }
+}
+
+/// The command modals that are `ModalDialogView`s (Modals/CommandModalLayer.swift's `CommandModalContent`): the skinny
+/// dialog card (`TwinPromptCard`) with the modal's copy and buttons.
+@MainActor
+enum TwinCommandDialogs {
+  static func buttons(_ buttons: [ModalButton]) -> [TwinPromptCard.Button] {
+    buttons.map { button in
+      TwinPromptCard.Button(title: button.title, role: button.style, keys: button.keyboardShortcuts, shortcutEnabled: button.shortcutEnabled,
+                            action: button.action)
+    }
+  }
+
+  static func view(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
+    switch modal {
+    case .sensitiveOperation(let operation):
+      if operation.large { TwinStub.notBuilt("wide dialog") }
+      return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
+                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
+    case .modalAlert(let content, let large):
+      if large { TwinStub.notBuilt("wide dialog") }
+      return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
+                            buttons: buttons(content.buttons), identifier: "modal.dialog")
+    case .quitting:
+      return TwinPromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
+                            text: "Hold or double tap ⌘Q to quit the app.", buttons: [], identifier: "modal.dialog")
+    case .setSearchEngine(let engine):
+      return TwinPromptCard(app: app, title: "Change default search engine", iconSpec: engine.icon,
+                            text: "Set **\(engine.name)** as your default search engine?", buttons: buttons([
+                              ModalButton(title: "Use \(engine.name) as default!", style: .mainAction) { [env] in
+                                env.settings.settings.preferredSearchEngine = engine
+                                env.modals.dismiss()
+                              },
+                              ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.dismiss() },
+                            ]), identifier: "modal.dialog")
+    case .displayCapturePermissionPrompt(let host, let share, let deny):
+      return TwinPromptCard(app: app, title: "Share your screen?", iconSpec: .symbol("rectangle.inset.filled.on.rectangle"),
+                            text: "\(host) is requesting to share your screen", buttons: buttons([
+                              ModalButton(title: share.title, style: .mainAction, action: share.injecting { [env] in env.modals.dismiss() }.action),
+                              ModalButton(title: deny.title, style: .cancelAction, action: deny.injecting { [env] in env.modals.dismiss() }.action),
+                            ]), identifier: "modal.dialog")
+    case .deleteWorkspace(let selection):
+      let copy = AlertCatalogue.deleteWorkspace(selection, context: env.context)
+      return TwinPromptCard(app: app, title: "Are you sure?", iconSpec: .symbol("trash.fill"), iconColor: .mildDanger, text: copy.text,
+                            buttons: buttons([
+                              ModalButton(title: copy.mainTitle, style: .mildDanger) { [env] in deleteWorkspaces(selection, env: env) },
+                              ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.present(.archivedWorkspaces) },
+                            ]), identifier: "modal.dialog")
+    default:
+      return nil
+    }
+  }
+
+  /// `CommandModalContent.deleteWorkspaces`.
+  static func deleteWorkspaces(_ selection: DeleteWorkspaceSelection, env: CommandEnvironment) {
+    let ctx = env.context
+    switch selection {
+    case .single(let id):
+      ctx.deleteWorkspace(id, undoable: false)
+      if ctx.archivedWorkspaces.isEmpty { env.modals.dismiss() } else { env.modals.present(.archivedWorkspaces) }
+    case .multiple:
+      for workspace in ctx.archivedWorkspaces { ctx.deleteWorkspace(workspace.id, undoable: false) }
+      env.modals.dismiss()
+    }
   }
 }
