@@ -13,8 +13,8 @@ final class TwinErrorPage: NSView {
   private let seed = UInt64.random(in: .min ... .max)
   private let column = NSView()
   private let emoji = TwinLabel(labelWithString: "")
-  private let title = NSTextField(wrappingLabelWithString: "")
-  private let text = NSTextField(wrappingLabelWithString: "")
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private let button: TwinContentNavigationButton
   private var content: ErrorPageContent?
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
@@ -192,7 +192,7 @@ final class TwinIncognitoNewPage: NSView {
   private let fill = NSView()
   private var glass: NSView?
   private let hat = CALayer()
-  private let line = NSTextField(wrappingLabelWithString: "")
+  private let line = TwinWrapLabel(wrappingLabelWithString: "")
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
   override init(frame: NSRect) {
@@ -246,9 +246,7 @@ final class TwinIncognitoNewPage: NSView {
         rep.size = size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        image.draw(in: NSRect(origin: .zero, size: size))
-        InkGlass.text.withAlphaComponent(0.07).set()
-        NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+        TwinTint.draw(image, in: NSRect(origin: .zero, size: size), color: InkGlass.text.withAlphaComponent(0.07))
         NSGraphicsContext.restoreGraphicsState()
         hat.contents = rep.cgImage
         hat.contentsScale = scale

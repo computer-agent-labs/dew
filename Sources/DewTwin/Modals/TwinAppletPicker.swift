@@ -53,6 +53,7 @@ final class TwinAppletPicker: NSView {
     layer?.addSublayer(outline)
     for l in [titleIcon, glassGlyph] { l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()] }
     layer?.addSublayer(titleIcon)
+    titleIcon.zPosition = 10
     title.font = .boldSystemFont(ofSize: 22)
     subtitle.font = .systemFont(ofSize: 13)
     subtitle.textColor = .secondaryLabelColor
@@ -61,7 +62,9 @@ final class TwinAppletPicker: NSView {
     fieldBox.lineWidth = 0.5
     fieldBox.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
     layer?.addSublayer(fieldBox)
+    fieldBox.zPosition = 10
     layer?.addSublayer(glassGlyph)
+    glassGlyph.zPosition = 10
     navigable = TwinNavigableField(config())
     addSubview(navigable.field)
     scroll.drawsBackground = false

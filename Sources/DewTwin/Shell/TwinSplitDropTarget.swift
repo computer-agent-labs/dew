@@ -26,8 +26,10 @@ final class TwinSplitDropTarget: NSView {
     addSubview(glass)
     tint.actions = ["bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(tint)
+    tint.zPosition = 10
     arrow.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
     layer?.addSublayer(arrow)
+    arrow.zPosition = 10
     observation = TwinObservation(read: { [weak self] in
       _ = self?.app.sidebar.tabDrag?.hoveredTarget
       _ = self?.app.palette.accentAlt

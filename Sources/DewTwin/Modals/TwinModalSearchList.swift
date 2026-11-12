@@ -127,6 +127,8 @@ final class TwinModalSearchList: NSView {
     layer?.addSublayer(outline)
     headerIcon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(headerIcon)
+    // Over the glass subview's layer (a sublayer of the view's own layer is drawn under its subviews').
+    headerIcon.zPosition = 10
     fixed.font = .systemFont(ofSize: 20)
     addSubview(fixed)
     navigable = TwinNavigableField(config())
@@ -775,6 +777,7 @@ final class TwinRenameTabModal: NSView {
     for l in [well, icon] {
       l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
       layer?.addSublayer(l)
+      l.zPosition = 10
     }
     well.cornerRadius = 5
     well.cornerCurve = .continuous
@@ -871,7 +874,7 @@ final class TwinSpinner: NSView {
   private var glass: NSView?
   private let emoji = CALayer()
   private let label = TwinLabel(labelWithString: "")
-  private let note = NSTextField(wrappingLabelWithString: "This could take up to a few minutes.")
+  private let note = TwinWrapLabel(wrappingLabelWithString: "This could take up to a few minutes.")
   private var dots = 0
   private var timer: Timer?
   private let started = Date()
@@ -891,6 +894,7 @@ final class TwinSpinner: NSView {
       addSubview(fill)
     }
     layer?.addSublayer(emoji)
+    emoji.zPosition = 10
     label.font = .boldSystemFont(ofSize: 28)
     label.alignment = .center
     note.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .light)

@@ -15,7 +15,7 @@ final class TwinCardManager: NSView {
   private var locked = true
   private var authenticating = false
   private let lockView: TwinPasswordsLock
-  private let caption = NSTextField(wrappingLabelWithString: "Filled at checkout after Touch ID. On this Mac only; security codes are never saved.")
+  private let caption = TwinWrapLabel(wrappingLabelWithString: "Filled at checkout after Touch ID. On this Mac only; security codes are never saved.")
   private let newButton = TwinStandardButton()
   private let newGlyph = CALayer()
   private let card = NSView()
@@ -23,7 +23,7 @@ final class TwinCardManager: NSView {
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved cards")
   private let headerFill = CALayer()
-  private let empty = NSTextField(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
+  private let empty = TwinWrapLabel(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [TwinAddressRow] = []
   private var selection: UUID?
   private var creating = false

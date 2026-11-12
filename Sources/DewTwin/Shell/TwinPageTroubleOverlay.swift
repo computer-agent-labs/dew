@@ -138,8 +138,8 @@ final class TwinPageTroubleOverlay: NSView {
 @MainActor
 final class TwinPageTroubleCard: NSView {
   private let glass: TwinPanelGlass
-  private let title = NSTextField(wrappingLabelWithString: "")
-  private let text = NSTextField(wrappingLabelWithString: "")
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private let reload: TwinPromptCard.ActionButton
   private let other: TwinPromptCard.ActionButton?
   private let hasText: Bool
@@ -225,8 +225,8 @@ final class TwinPageTroubleCard: NSView {
 final class TwinCrashedPageFallback: NSView {
   private let app: AppState
   private let emoji = TwinLabel(labelWithString: "")
-  private let title = NSTextField(wrappingLabelWithString: "")
-  private let text = NSTextField(wrappingLabelWithString: "")
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private let reload: TwinStandardButton
   private let reloadLabel = TwinLabel(labelWithString: "Reload")
   private let back: TwinStandardButton?

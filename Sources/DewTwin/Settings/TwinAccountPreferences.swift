@@ -409,8 +409,8 @@ final class TwinAutoSyncGrid: NSView {
     /// The accent over the background while chosen or hovered.
     private let tint = CALayer()
     private let iconSpec: Icon
-    private let title = NSTextField(wrappingLabelWithString: "")
-    private let text = NSTextField(wrappingLabelWithString: "")
+    private let title = TwinWrapLabel(wrappingLabelWithString: "")
+    private let text = TwinWrapLabel(wrappingLabelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -472,9 +472,7 @@ final class TwinAutoSyncGrid: NSView {
         if let ns = DewImage.nsImage(named: name) {
           size = CGSize(width: 28 * ns.size.width / max(1, ns.size.height), height: 28)
           image = TwinRaster.draw(size: size, scale: scale, appearance: appearance) {
-            ns.draw(in: NSRect(origin: .zero, size: size))
-            NSColor.labelColor.set()
-            NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+            TwinTint.draw(ns, in: NSRect(origin: .zero, size: size), color: NSColor.labelColor)
           }
         }
       }

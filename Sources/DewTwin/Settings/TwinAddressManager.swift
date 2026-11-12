@@ -19,7 +19,7 @@ final class TwinAddressManager: NSView {
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved addresses")
   private let headerFill = CALayer()
-  private let empty = NSTextField(wrappingLabelWithString: "")
+  private let empty = TwinWrapLabel(wrappingLabelWithString: "")
   private var rows: [TwinAddressRow] = []
   private var selection: UUID?
   private var creating = false
@@ -386,7 +386,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
         let value = draft[keyPath: spec.key]
         let text: NSTextField
         if editing {
-          text = spec.lines ? NSTextField(wrappingLabelWithString: value) : NSTextField(string: value)
+          text = spec.lines ? TwinWrapLabel(wrappingLabelWithString: value) : NSTextField(string: value)
           text.isEditable = true
           text.isSelectable = true
           text.isBordered = false

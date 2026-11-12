@@ -176,7 +176,7 @@ final class TwinPasswordManager: NSView {
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved credentials")
   private let headerFill = CALayer()
-  private let empty = NSTextField(wrappingLabelWithString: "")
+  private let empty = TwinWrapLabel(wrappingLabelWithString: "")
   private var rows: [TwinCredentialRow] = []
   private var selection: SavedCredential?
   private var creating = false
@@ -437,7 +437,7 @@ final class TwinPasswordsLock: NSView {
     self.symbol = symbol
     self.symbolSize = symbolSize
     self.title = TwinLabel(labelWithString: title)
-    self.text = NSTextField(wrappingLabelWithString: text)
+    self.text = TwinWrapLabel(wrappingLabelWithString: text)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 10

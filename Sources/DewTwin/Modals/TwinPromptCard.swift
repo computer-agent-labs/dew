@@ -39,8 +39,8 @@ final class TwinPromptCard: NSView {
   private let glass: TwinPanelGlass
   private let outline = CAShapeLayer()
   private let icon = CALayer()
-  private let title = NSTextField(wrappingLabelWithString: "")
-  private let text = NSTextField(wrappingLabelWithString: "")
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private var buttons: [ActionButton] = []
   private var specs: [Button] = []
   private let content: NSView?
@@ -489,7 +489,7 @@ final class TwinPermissionRows: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     for row in rows {
-      let label = NSTextField(wrappingLabelWithString: row.label + (row.detail.map { "\n" + $0 } ?? ""))
+      let label = TwinWrapLabel(wrappingLabelWithString: row.label + (row.detail.map { "\n" + $0 } ?? ""))
       label.font = .systemFont(ofSize: 13)
       label.textColor = .secondaryLabelColor
       label.isSelectable = false

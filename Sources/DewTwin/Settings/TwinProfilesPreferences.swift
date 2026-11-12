@@ -14,7 +14,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
   private let env: CommandEnvironment
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
-  private let intro = NSTextField(wrappingLabelWithString: "")
+  private let intro = TwinWrapLabel(wrappingLabelWithString: "")
   private let profilesLabel = TwinLabel(labelWithString: "Profiles")
   private let workspacesLabel = TwinLabel(labelWithString: "Workspaces")
   private let newProfile = TwinStandardButton()
@@ -64,7 +64,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     column.addSubview(profilesCard)
     column.addSubview(workspacesCard)
     for note in notes {
-      let label = NSTextField(wrappingLabelWithString: note.text)
+      let label = TwinWrapLabel(wrappingLabelWithString: note.text)
       label.font = TwinSettings.subtitleFont
       column.addSubview(label)
       noteLabels.append(label)

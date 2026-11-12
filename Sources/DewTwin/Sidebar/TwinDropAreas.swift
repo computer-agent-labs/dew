@@ -32,7 +32,7 @@ final class TwinEmptyDropArea: NSView {
   private let app: AppState
   private(set) var section: TabListSection
   private let outline = TwinDropOutline()
-  private let text = NSTextField(wrappingLabelWithString: "")
+  private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private let glyph = CALayer()
   private var observation: TwinObservation?
   private var wasTargeted = false

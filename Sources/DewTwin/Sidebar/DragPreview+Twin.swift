@@ -145,7 +145,7 @@ final class TwinTabDragPreview: NSView {
   private let favicon: TwinFavicon
   private let miniFavicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
-  private let miniTitle = NSTextField(wrappingLabelWithString: "")
+  private let miniTitle = TwinWrapLabel(wrappingLabelWithString: "")
   private var observation: TwinObservation?
   private var outside: Bool?
 

@@ -662,7 +662,7 @@ final class TwinMiniWindowActions: NSView {
 @MainActor
 final class TwinMiniWindowTip: NSView {
   private let titleLabel = TwinLabel(labelWithString: "Links from other apps open here")
-  private let keysLabel = NSTextField(wrappingLabelWithString: "")
+  private let keysLabel = TwinWrapLabel(wrappingLabelWithString: "")
   private let close = NSButton()
   private let dismiss: () -> Void
   private let app: AppState

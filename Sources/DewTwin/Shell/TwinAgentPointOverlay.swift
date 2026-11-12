@@ -402,6 +402,7 @@ final class TwinAgentPointing: NSView {
     dart.addSublayer(fill)
     dart.addSublayer(stroke(path, color: NSColor.white.cgColor, width: TwinAgentShapes.dartEdge))
     sign.layer?.addSublayer(dart)
+    dart.zPosition = 10
     let label = TwinLabel(labelWithString: text)
     label.font = Self.edgeFont
     label.textColor = .labelColor
@@ -427,7 +428,7 @@ final class TwinAgentPointLabel: NSView {
   init(palette: Palette, still: Bool, colour: NSColor, text: NSAttributedString, lines: Int, padding: CGFloat, vertical: CGFloat) {
     glass = TwinAgentGlass(palette: palette, still: still)
     glass.colour = colour
-    label = lines == 1 ? TwinLabel(labelWithAttributedString: text) : NSTextField(wrappingLabelWithString: "")
+    label = lines == 1 ? TwinLabel(labelWithAttributedString: text) : TwinWrapLabel(wrappingLabelWithString: "")
     if lines > 1 { label.attributedStringValue = text }
     label.maximumNumberOfLines = lines
     label.lineBreakMode = lines == 1 ? .byClipping : .byTruncatingTail
@@ -440,6 +441,7 @@ final class TwinAgentPointLabel: NSView {
     dot.backgroundColor = colour.cgColor
     dot.cornerRadius = 3.5
     layer?.addSublayer(dot)
+    dot.zPosition = 10
     addSubview(label)
   }
 

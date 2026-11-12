@@ -74,9 +74,7 @@ enum TwinWorkspaceIcon {
       return render(CGSize(width: max(box, ceil(size.width)), height: max(box, ceil(size.height))), box: boxSize, appearance: appearance,
                     scale: scale) { rect in
         let target = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-        image.draw(in: target)
-        ink.set()
-        target.fill(using: .sourceAtop)
+        TwinTint.draw(image, in: target, color: ink)
       }
     }
   }

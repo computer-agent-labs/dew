@@ -52,7 +52,7 @@ final class TwinTextRow: NSView, TwinListRow {
   let label: NSTextField
 
   init(_ text: String, font: NSFont, color: NSColor = .labelColor, lines: Int = 0) {
-    label = NSTextField(wrappingLabelWithString: text)
+    label = TwinWrapLabel(wrappingLabelWithString: text)
     label.font = font
     label.textColor = color
     label.maximumNumberOfLines = lines
@@ -61,7 +61,7 @@ final class TwinTextRow: NSView, TwinListRow {
   }
 
   init(attributed: NSAttributedString) {
-    label = NSTextField(wrappingLabelWithString: "")
+    label = TwinWrapLabel(wrappingLabelWithString: "")
     label.attributedStringValue = attributed
     super.init(frame: .zero)
     addSubview(label)

@@ -123,7 +123,7 @@ final class TwinSettingsGroupView: NSView {
   private let app: AppState
   private let group: TwinSettings.Group
   private let label = TwinLabel(labelWithString: "")
-  private let footer = NSTextField(wrappingLabelWithString: "")
+  private let footer = TwinWrapLabel(wrappingLabelWithString: "")
   private let card = CALayer()
   private let edge = CAShapeLayer()
   private var rows: [TwinSettingsRowView] = []
@@ -215,7 +215,7 @@ final class TwinSettingsRowView: NSView {
   private let row: TwinSettings.Row
   private let changed: () -> Void
   private let title = TwinLabel(labelWithString: "")
-  private let subtitle = NSTextField(wrappingLabelWithString: "")
+  private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
   private var control: NSView?
   private var custom: NSView?
   private let chevron = CALayer()

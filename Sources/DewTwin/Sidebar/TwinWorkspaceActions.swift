@@ -188,9 +188,7 @@ final class TwinWorkspaceActions: NSView {
       NSGraphicsContext.saveGraphicsState()
       NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
       effectiveAppearance.performAsCurrentDrawingAppearance {
-        image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
-        color.set()
-        NSRect(x: 0, y: 0, width: size, height: size).fill(using: .sourceAtop)
+        TwinTint.draw(image, in: NSRect(x: 0, y: 0, width: size, height: size), color: color)
       }
       NSGraphicsContext.restoreGraphicsState()
       return rep.cgImage

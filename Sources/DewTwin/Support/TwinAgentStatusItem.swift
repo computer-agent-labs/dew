@@ -68,7 +68,7 @@ final class AgentStatusItem: NSObject {
 final class TwinAgentsPanel: NSView {
   private let header = TwinLabel(labelWithString: "Agents")
   private let empty = TwinLabel(labelWithString: "No agent has used Dew lately.")
-  private let footer = NSTextField(wrappingLabelWithString: "Stop refuses an agent's commands until you resume it here.")
+  private let footer = TwinWrapLabel(wrappingLabelWithString: "Stop refuses an agent's commands until you resume it here.")
   private var rows: [NSView] = []
   private var lines: [CALayer] = []
   private var observation: TwinObservation?
@@ -164,7 +164,7 @@ final class TwinAgentsPanelRow: NSView {
   private let agent: AgentPresence.Agent
   private let dot = CALayer()
   private let name = TwinLabel(labelWithString: "")
-  private let status = NSTextField(wrappingLabelWithString: "")
+  private let status = TwinWrapLabel(wrappingLabelWithString: "")
   private var buttons: [NSButton] = []
 
   private var presence: AgentPresence { AgentPresence.shared }

@@ -10,7 +10,7 @@ final class TwinSlowPageOverlay: NSView {
   private let app: AppState
   let tab: BrowserTab
   private let icon = SlowPageIconView()
-  private let title = NSTextField(wrappingLabelWithString: "")
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
   private var tryAgain: TwinPromptCard.ActionButton?
   private var stop: TwinPromptCard.ActionButton?
   private var message: NSView?

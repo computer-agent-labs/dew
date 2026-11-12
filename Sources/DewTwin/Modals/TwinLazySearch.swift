@@ -839,9 +839,7 @@ final class TwinLazySearch: NSView {
           NSGraphicsContext.saveGraphicsState()
           NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
           appearance.performAsCurrentDrawingAppearance {
-            image.draw(in: NSRect(origin: .zero, size: size))
-            NSColor.labelColor.set()
-            NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+            TwinTint.draw(image, in: NSRect(origin: .zero, size: size), color: NSColor.labelColor)
           }
           NSGraphicsContext.restoreGraphicsState()
           hat.contents = rep.cgImage

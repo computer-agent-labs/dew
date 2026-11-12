@@ -221,7 +221,7 @@ final class TwinToolTipBubble: NSView {
     var rows: [Row] = []
     for tip in tips {
       if tip.markdown { TwinStub.notBuilt("tooltip markdown titles") }
-      let label = NSTextField(wrappingLabelWithString: tip.title)
+      let label = TwinWrapLabel(wrappingLabelWithString: tip.title)
       label.font = .systemFont(ofSize: fontSize)
       label.textColor = .labelColor
       label.isSelectable = false

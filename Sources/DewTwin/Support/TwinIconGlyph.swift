@@ -128,9 +128,7 @@ enum TwinIconGlyph {
     guard let tint else { image.draw(in: rect); return }
     // A template's shape in the tint (`foregroundColor`).
     let tinted = NSImage(size: rect.size, flipped: false) { r in
-      image.draw(in: r)
-      tint.set()
-      r.fill(using: .sourceAtop)
+      TwinTint.draw(image, in: r, color: tint)
       return true
     }
     tinted.draw(in: rect)

@@ -13,8 +13,8 @@ final class TwinCrashNoteCard: NSView {
   let note: CrashNote
   private let background: TwinEmbossedCard
   private let emoji = TwinLabel(labelWithString: "🩹")
-  private let title = NSTextField(wrappingLabelWithString: "")
-  private let detail = NSTextField(wrappingLabelWithString: "")
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  private let detail = TwinWrapLabel(wrappingLabelWithString: "")
   private let close = CloseButton()
   private var buttons: [NoteButton] = []
 

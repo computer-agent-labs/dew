@@ -411,6 +411,8 @@ final class TwinAgentGlass: NSView {
     tint.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     tint.cornerCurve = .continuous
     layer?.addSublayer(tint)
+    // Over the glass subview (a sublayer of the view's own layer is drawn under its subviews').
+    tint.zPosition = 4
     layer?.insertSublayer(emboss.shadow, at: 0)
     layer?.addSublayer(emboss.light)
   }
@@ -528,6 +530,7 @@ final class TwinAgentMarkerLabel: NSView {
     addSubview(glass)
     dot.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(dot)
+    dot.zPosition = 10
     for label in [name, pausedText] {
       label.font = .systemFont(ofSize: size, weight: .semibold)
       label.lineBreakMode = .byClipping
@@ -537,6 +540,7 @@ final class TwinAgentMarkerLabel: NSView {
     for d in dividers {
       d.actions = ["bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(d)
+      d.zPosition = 10
     }
     stop.action = { [weak self] in if let self { AgentPresence.shared.stop(self.mark.key) } }
     stop.setAccessibilityIdentifier("agent.marker.stop")
@@ -651,7 +655,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   private let glass: TwinAgentGlass
   private let hand = CALayer()
   private let header = TwinLabel(labelWithString: "")
-  private let message = NSTextField(wrappingLabelWithString: "")
+  private let message = TwinWrapLabel(wrappingLabelWithString: "")
   private let scroll = NSScrollView()
   private let reply: NSTextField?
   private var buttons: [TwinAgentBannerButton] = []
@@ -676,6 +680,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     wantsLayer = true
     addSubview(glass)
     layer?.addSublayer(hand)
+    hand.zPosition = 10
     header.font = .systemFont(ofSize: 12, weight: .semibold)
     header.stringValue = "\(question.label) needs you"
     header.lineBreakMode = .byTruncatingTail

@@ -740,7 +740,7 @@ final class TwinPopupStack: NSView {
       glass.cornerRadius = 14
       addSubview(glass)
       for button in [done, popOut, side] { addSubview(button) }
-      for d in dividers { layer?.addSublayer(d) }
+      for d in dividers { layer?.addSublayer(d); d.zPosition = 10 }
       toolTips = [
         TwinToolTip(on: done, app: app, text: { "Mark pop-up as done" }, side: .above),
         TwinToolTip(on: popOut, app: app, text: { "Pop out to mini-window" }, side: .above),

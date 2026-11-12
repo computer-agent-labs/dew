@@ -33,7 +33,7 @@ final class TwinSettingsListPage: NSView {
   private let app: AppState
   private let build: (TwinSettingsListPage) -> Content
   private let back: TwinBackLink?
-  private let intro = NSTextField(wrappingLabelWithString: "")
+  private let intro = TwinWrapLabel(wrappingLabelWithString: "")
   private let search: TwinPrefSearchField
   let menuButton: TwinSettingsMenuButton
   private let empty = TwinLabel(labelWithString: "")
@@ -330,7 +330,7 @@ final class TwinSelectableRow: NSView, TwinListRow {
   private let icon = CALayer()
   private let iconSpec: IconSpec
   private let title = TwinLabel(labelWithString: "")
-  private let subtitle = NSTextField(wrappingLabelWithString: "")
+  private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
   private let check = CALayer()
   private let selected: Bool
   private let hoverEnabled: () -> Bool
@@ -729,7 +729,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
   private let restore: (Int) -> Void
   private let emoji = TwinLabel(labelWithString: "")
   private let title = TwinLabel(labelWithString: "")
-  private let subtitle = NSTextField(wrappingLabelWithString: "")
+  private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
   private let check = CALayer()
   private let versions = CALayer()
   private let toggleSwitch = NSSwitch()

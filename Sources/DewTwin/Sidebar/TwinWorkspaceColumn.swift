@@ -324,9 +324,7 @@ final class TwinWorkspaceColumn: NSView {
       NSGraphicsContext.saveGraphicsState()
       NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
       appearance.performAsCurrentDrawingAppearance {
-        image.draw(in: NSRect(origin: .zero, size: size))
-        ink.set()
-        NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+        TwinTint.draw(image, in: NSRect(origin: .zero, size: size), color: ink)
       }
       NSGraphicsContext.restoreGraphicsState()
       return rep.cgImage.map { ($0, size) }

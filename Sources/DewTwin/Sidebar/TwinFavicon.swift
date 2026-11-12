@@ -83,9 +83,7 @@ final class TwinFavicon: NSView {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      image.draw(in: NSRect(origin: .zero, size: size))
-      color.set()
-      NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+      TwinTint.draw(image, in: NSRect(origin: .zero, size: size), color: color)
     }
     NSGraphicsContext.restoreGraphicsState()
     return rep.cgImage

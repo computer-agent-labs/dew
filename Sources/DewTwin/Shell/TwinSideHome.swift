@@ -351,7 +351,7 @@ final class TwinDownloadsSide: NSView {
     private let app: AppState
     let entry: DownloadEntry
     private let icon = NSImageView()
-    private let name = NSTextField(wrappingLabelWithString: "")
+    private let name = TwinWrapLabel(wrappingLabelWithString: "")
     private let detail = TwinLabel(labelWithString: "")
     private let openButton = NSButton()
     private let undo = NSButton()

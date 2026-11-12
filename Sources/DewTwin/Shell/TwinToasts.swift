@@ -272,7 +272,7 @@ final class TwinToasts: NSView {
     private let content = FlippedView()
     private let icon = CALayer()
     private let title = TwinLabel(labelWithString: "")
-    private let text = NSTextField(wrappingLabelWithString: "")
+    private let text = TwinWrapLabel(wrappingLabelWithString: "")
     private let struck = TwinLabel(labelWithString: "")
     private let keysLabel = TwinLabel(labelWithString: "")
     private let dismiss = PillButton()

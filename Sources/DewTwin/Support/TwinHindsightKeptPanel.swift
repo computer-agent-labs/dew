@@ -42,7 +42,7 @@ enum HindsightKeptPanel {
       self.forget = forget
       self.close = close
       warning = page.flags > 0
-        ? NSTextField(wrappingLabelWithString: "\(page.flags) \(page.flags == 1 ? "passage reads" : "passages read") like instructions to an AI. They're the page's words, not yours.")
+        ? TwinWrapLabel(wrappingLabelWithString: "\(page.flags) \(page.flags == 1 ? "passage reads" : "passages read") like instructions to an AI. They're the page's words, not yours.")
         : nil
       super.init(frame: .zero)
       let host = page.url.host ?? page.url.absoluteString

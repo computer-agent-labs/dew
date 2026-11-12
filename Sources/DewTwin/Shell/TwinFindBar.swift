@@ -56,6 +56,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     E2EViewFramesTwin.tag(done, "findBar.done.\(tab.id.uuidString)")
     for view in [count, field, previous, next, done] as [NSView] { addSubview(view) }
     layer?.addSublayer(divider)
+    divider.zPosition = 10
     tips = [TwinToolTip(on: previous, app: app, text: { "Previous match" }), TwinToolTip(on: next, app: app, text: { "Next match" })]
     setAccessibilityIdentifier("findBar")
     E2EViewFramesTwin.tag(self, "findBar")
