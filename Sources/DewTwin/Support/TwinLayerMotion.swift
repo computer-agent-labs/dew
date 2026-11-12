@@ -10,10 +10,20 @@ import QuartzCore
 /// overlapping springs sum, as SwiftUI's interpolating springs do; the curve itself is the animation's
 /// (`Animation.caAnimation`). With no animation a changed value changes at once, and any motion of it stops; an
 /// unchanged one leaves its motion running.
+///
+/// `gated`: whether "Enable animations" off makes the change instant. Today's `animationWrapper` reads the policy, but a raw
+/// `withAnimation`, `.animation(_:value:)` or a transition's own animation never does, and a root without the policy in its
+/// environment (the permission guide's hosting view) has it on: those sites pass `gated: false` to keep moving with
+/// animations off, as today's do.
 @MainActor
 enum TwinLayerMotion {
+  private static func runs(_ animation: Animation?, gated: Bool) -> Animation? {
+    guard let animation else { return nil }
+    return !gated || AnimationPolicy.app.enabled ? animation : nil
+  }
+
   /// The layer's frame (in its superlayer's coordinates): bounds size and position, each animated.
-  static func set(_ layer: CALayer, frame: CGRect, animation: Animation?) {
+  static func set(_ layer: CALayer, frame: CGRect, animation: Animation?, gated: Bool = true) {
     let oldBounds = layer.bounds
     let oldPosition = layer.position
     let newBounds = CGRect(origin: oldBounds.origin, size: frame.size)
@@ -25,7 +35,7 @@ enum TwinLayerMotion {
     layer.bounds = newBounds
     layer.position = newPosition
     CATransaction.commit()
-    guard let animation, AnimationPolicy.app.enabled else {
+    guard let animation = runs(animation, gated: gated) else {
       stop(layer, "bounds.size")
       stop(layer, "position")
       return
@@ -45,12 +55,12 @@ enum TwinLayerMotion {
   /// A layer-backed view's frame: AppKit's frame is set at once (layout and hit testing see the end), and its layer's
   /// position and size run to it on `animation`, additively. Views that flip their sublayers (`isFlipped`) keep the
   /// deltas in the same top-down coordinates.
-  static func set(_ view: NSView, frame: CGRect, animation: Animation?) {
+  static func set(_ view: NSView, frame: CGRect, animation: Animation?, gated: Bool = true) {
     let old = view.frame
     guard old != frame else { return }
     view.frame = frame
     guard let layer = view.layer else { return }
-    guard let animation, AnimationPolicy.app.enabled else {
+    guard let animation = runs(animation, gated: gated) else {
       stop(layer, "bounds.size")
       stop(layer, "position")
       return
@@ -68,13 +78,13 @@ enum TwinLayerMotion {
   }
 
   /// A shape layer's path (paths aren't additive: a running motion starts from where it is now).
-  static func set(_ layer: CAShapeLayer, path: CGPath, animation: Animation?) {
+  static func set(_ layer: CAShapeLayer, path: CGPath, animation: Animation?, gated: Bool = true) {
     let from = (layer.presentation() ?? layer).path
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.path = path
     CATransaction.commit()
-    guard let animation, AnimationPolicy.app.enabled, let from, from != path else {
+    guard let animation = runs(animation, gated: gated), let from, from != path else {
       layer.removeAnimation(forKey: "twin.path")
       return
     }
@@ -87,14 +97,17 @@ enum TwinLayerMotion {
   }
 
   /// A scalar property (opacity, corner radius…), additive like frames.
-  static func set(_ layer: CALayer, _ keyPath: String, to value: CGFloat, animation: Animation?) {
+  static func set(_ layer: CALayer, _ keyPath: String, to value: CGFloat, animation: Animation?, gated: Bool = true) {
     let old = (layer.value(forKeyPath: keyPath) as? CGFloat) ?? value
+    // Unchanged: a motion under way goes on, as the frame's does (an ordinary layout pass setting the same opacity with
+    // no animation cut a fade short).
+    guard old != value else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.setValue(value, forKeyPath: keyPath)
     CATransaction.commit()
-    guard let animation, AnimationPolicy.app.enabled, old != value else {
-      if animation == nil || !AnimationPolicy.app.enabled { stop(layer, keyPath) }
+    guard let animation = runs(animation, gated: gated) else {
+      stop(layer, keyPath)
       return
     }
     add(animation, to: layer, keyPath: keyPath, delta: old - value, zero: CGFloat(0))
@@ -102,13 +115,13 @@ enum TwinLayerMotion {
 
   /// A property that can't add (a colour, a transform's scale): from where it shows now to `value`, replacing a motion
   /// already running (it restarts from the shown value without its speed; SwiftUI's spring keeps the speed).
-  static func replace(_ layer: CALayer, _ keyPath: String, to value: Any, animation: Animation?) {
+  static func replace(_ layer: CALayer, _ keyPath: String, to value: Any, animation: Animation?, gated: Bool = true) {
     let shown = layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.setValue(value, forKeyPath: keyPath)
     CATransaction.commit()
-    guard let animation, AnimationPolicy.app.enabled, let shown else {
+    guard let animation = runs(animation, gated: gated), let shown else {
       layer.removeAnimation(forKey: "twin.\(keyPath)")
       return
     }
