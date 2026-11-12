@@ -1,0 +1,1083 @@
+import AppKit
+import DewCore
+
+/// Settings › Passwords (`PasswordsPreferencesView` with `AutofillManagerTabs`, in AppKit): the password manager picker,
+/// 24 pt over the tab strip (Passwords, Addresses, Cards) and the chosen list.
+///
+/// Not built yet: the Addresses and Cards lists, the toolbar's and fields' tooltips (`TwinStub`).
+@MainActor
+final class TwinPasswordsPage: NSView {
+  private let app: AppState
+  private let env: CommandEnvironment
+  private let system: PasswordsSystem?
+  private var group: TwinSettingsGroupView?
+  private var tabs: [TwinAutofillTab] = []
+  private var section: AutofillSection
+  private var content: NSView?
+
+  init(app: AppState, env: CommandEnvironment) {
+    self.app = app
+    self.env = env
+    system = app.passwords
+    section = app.passwords?.autofill == nil ? .passwords : env.autofillSection
+    super.init(frame: .zero)
+    wantsLayer = true
+    TwinStub.notBuilt("Settings › Passwords' Addresses and Cards lists, and its tooltips")
+    rebuildGroup()
+    if system?.autofill != nil {
+      for tab in AutofillSection.allCases {
+        let view = TwinAutofillTab(app: app, title: tab.title) { [weak self] in self?.choose(tab) }
+        view.setAccessibilityIdentifier("autofill.section.\(tab.rawValue)")
+        E2EViewFramesTwin.tag(view, "autofill.section.\(tab.rawValue)")
+        tabs.append(view)
+        addSubview(view)
+      }
+    }
+    showSection()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func rebuildGroup() {
+    group?.removeFromSuperview()
+    group = nil
+    let provider = env.extensions as? any ExtensionDefaultsProviding
+    guard provider != nil else { return needsLayout = true }
+    var rows: [TwinSettings.Row] = []
+    if let provider {
+      let choices = provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }
+      rows.append(TwinSettings.Row(title: "Password manager", subtitle: "Fills in and saves your logins, addresses and cards.",
+                                   control: .picker(id: nil, titles: choices.map(\.title),
+                                                    selected: { choices.firstIndex { $0.id == provider.currentPasswordManager } ?? 0 },
+                                                    pick: { provider.setDefaultPasswordManager(choices[$0].id) })))
+    }
+    let view = TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: rows)) { [weak self] in self?.rebuildGroup() }
+    addSubview(view)
+    group = view
+    needsLayout = true
+  }
+
+  private func choose(_ tab: AutofillSection) {
+    section = tab
+    env.autofillSection = tab
+    showSection()
+  }
+
+  private func showSection() {
+    content?.removeFromSuperview()
+    for (k, tab) in tabs.enumerated() { tab.isSelected = AutofillSection.allCases[k] == section }
+    let view: NSView
+    if let system {
+      switch section {
+      case .passwords: view = TwinPasswordManager(app: app, system: system)
+      case .addresses, .cards:
+        view = TwinSettingsPage(app: app, id: nil) { [section] in
+          [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "Saved \(section.title.lowercased()) aren't in this build yet.")])]
+        }
+      }
+    } else {
+      view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "The password manager isn't in this build.")])] }
+    }
+    addSubview(view)
+    content = view
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    var y: CGFloat = 0
+    if let group {
+      let h = group.height(width: bounds.width)
+      group.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
+      y = h + 24
+    }
+    if !tabs.isEmpty {
+      var x: CGFloat = 0
+      var th: CGFloat = 0
+      for tab in tabs {
+        let s = tab.fittingSize
+        tab.frame = CGRect(x: x, y: y, width: s.width, height: s.height)
+        x += s.width + 4
+        th = max(th, s.height)
+      }
+      y += th + 8
+    }
+    content?.frame = CGRect(x: 0, y: y, width: bounds.width, height: max(300, bounds.height - y))
+  }
+}
+
+/// A tab of the strip: its title (semibold primary when chosen, else grey), 12 pt in, 6 above and below, the accent at 14 %
+/// behind the chosen one, r7.
+@MainActor
+final class TwinAutofillTab: NSView {
+  private let app: AppState
+  private let label = NSTextField(labelWithString: "")
+  private let action: () -> Void
+  var isSelected = false { didSet { needsLayout = true } }
+
+  init(app: AppState, title: String, action: @escaping () -> Void) {
+    self.app = app
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 7
+    layer?.cornerCurve = .continuous
+    label.stringValue = title
+    addSubview(label)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    label.font = .systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
+    let s = label.intrinsicContentSize
+    return NSSize(width: s.width - 4 + 24, height: s.height + 12)
+  }
+
+  override func layout() {
+    super.layout()
+    label.font = .systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
+    label.textColor = isSelected ? .labelColor : .secondaryLabelColor
+    layer?.backgroundColor = app.palette.accent.opacity(isSelected ? 0.14 : 0).cgColor(in: effectiveAppearance)
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: 12 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+  }
+
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// The saved passwords (`PasswordManagerView`): locked until Touch ID or the Mac's password, then a search field with
+/// New, Import and Export (32 pt squares), over the list ("Saved credentials", pinned) and, once one is picked or a new
+/// one started, its card (460 pt) sliding in from the right (slow smooth).
+@MainActor
+final class TwinPasswordManager: NSView {
+  private let app: AppState
+  private let system: PasswordsSystem
+  private var locked = true
+  private var authenticating = false
+  private let lockView: TwinPasswordsLock
+  private let search: TwinPrefSearchField
+  private var toolbar: [TwinStandardButton] = []
+  private let card = NSView()
+  private let listScroll = NSScrollView()
+  private let listColumn = TwinSettingsPage.Flipped()
+  private let header = NSTextField(labelWithString: "Saved credentials")
+  private let headerFill = CALayer()
+  private let empty = NSTextField(wrappingLabelWithString: "")
+  private var rows: [TwinCredentialRow] = []
+  private var selection: SavedCredential?
+  private var creating = false
+  private var detail: TwinCredentialDetail?
+  private var observation: TwinObservation?
+
+  init(app: AppState, system: PasswordsSystem) {
+    self.app = app
+    self.system = system
+    lockView = TwinPasswordsLock(app: app)
+    search = TwinPrefSearchField(app: app, placeholder: "Search credentials by website, username, label…")
+    super.init(frame: .zero)
+    wantsLayer = true
+    lockView.unlock = { [weak self] in self?.unlock() }
+    addSubview(lockView)
+    search.changed = { [weak self] in self?.rebuildList() }
+    addSubview(search)
+    for (icon, label) in [("plus", "New credential"), ("square.and.arrow.down", "Import passwords from a CSV file"),
+                          ("square.and.arrow.up", "Export passwords to a CSV file")] {
+      let button = TwinStandardButton()
+      button.scaleAmount = 0.97
+      button.content.wantsLayer = true
+      let glyph = CALayer()
+      glyph.name = icon
+      button.content.layer?.addSublayer(glyph)
+      button.setAccessibilityLabel(label)
+      toolbar.append(button)
+      addSubview(button)
+    }
+    toolbar[0].action = { [weak self] in self?.startNew() }
+    toolbar[1].action = { [weak self] in self?.system.env.modals.present(.importView(.passwords), keyboardShortcut: false) }
+    toolbar[2].action = { [weak self] in self?.system.exportPasswords() }
+    card.wantsLayer = true
+    card.layer?.cornerRadius = 10
+    card.layer?.cornerCurve = .continuous
+    card.layer?.masksToBounds = true
+    addSubview(card)
+    listScroll.drawsBackground = false
+    listScroll.hasVerticalScroller = false
+    listScroll.documentView = listColumn
+    card.addSubview(listScroll)
+    listColumn.wantsLayer = true
+    empty.font = .systemFont(ofSize: 13)
+    listColumn.addSubview(empty)
+    // The pinned header sits over the scrolling list.
+    headerFill.cornerRadius = 8
+    headerFill.cornerCurve = .continuous
+    card.layer?.addSublayer(headerFill)
+    header.font = .systemFont(ofSize: 15, weight: .semibold)
+    card.addSubview(header)
+    observation = TwinObservation(read: { [weak self] in _ = self?.system.controller.revision }, changed: { [weak self] _ in
+      guard let self else { return }
+      // A login that's gone closes its card.
+      if let s = self.selection, !self.all.contains(where: { $0.id == s.id }) { self.close(animated: true) }
+      self.rebuildList()
+    })
+    rebuildList()
+    showLocked()
+    DispatchQueue.main.async { [weak self] in self?.unlock() }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var all: [SavedCredential] {
+    system.controller.allCredentials().sorted { ($0.prettyHostWithLabel, $0.username) < ($1.prettyHostWithLabel, $1.username) }
+  }
+
+  private var visible: [SavedCredential] {
+    let terms = search.text.lowercased().replacingOccurrences(of: ".", with: " ").split(separator: " ").map(String.init)
+    guard !terms.isEmpty else { return all }
+    return all.filter { credential in
+      let keywords = "\(credential.label) \(credential.prettyHost) \(credential.username)".lowercased()
+      return terms.allSatisfy(keywords.contains)
+    }
+  }
+
+  private func unlock() {
+    guard locked, !authenticating else { return }
+    authenticating = true
+    lockView.authenticating = true
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let ok = await self.system.authenticator.authenticate(reason: "access your saved passwords")
+      self.authenticating = false
+      self.lockView.authenticating = false
+      if ok {
+        self.system.controller.storeDidChange()
+        self.locked = false
+        self.showLocked()
+      }
+    }
+  }
+
+  private func showLocked() {
+    lockView.isHidden = !locked
+    for v in [search as NSView, card] + toolbar { v.isHidden = locked }
+    needsLayout = true
+  }
+
+  private func rebuildList() {
+    for r in rows { r.removeFromSuperview() }
+    let all = self.all
+    let shown = visible
+    empty.isHidden = !shown.isEmpty
+    empty.stringValue = all.isEmpty ? "No saved passwords yet. Sign in to websites, or import passwords from another browser." : "No matches"
+    rows = shown.map { credential in
+      TwinCredentialRow(app: app, credential: credential, isSelected: selection == credential && !creating) { [weak self] in self?.pick(credential) }
+    }
+    for r in rows { listColumn.addSubview(r) }
+    needsLayout = true
+  }
+
+  private func pick(_ credential: SavedCredential) {
+    creating = false
+    if selection == credential {
+      selection = nil
+      close(animated: true)
+    } else {
+      selection = credential
+      open(original: credential)
+    }
+    rebuildList()
+  }
+
+  private func startNew() {
+    creating = true
+    selection = nil
+    open(original: nil)
+    rebuildList()
+  }
+
+  private func open(original: SavedCredential?) {
+    let wasOpen = detail != nil
+    detail?.removeFromSuperview()
+    let view = TwinCredentialDetail(app: app, system: system, original: original) { [weak self] saved in
+      guard let self else { return }
+      self.creating = false
+      self.selection = saved
+      if let saved { self.open(original: saved) } else { self.close(animated: true) }
+      self.rebuildList()
+    }
+    card.addSubview(view)
+    detail = view
+    layoutCard()
+    // Comes in from the right edge, fading in (`.move(edge: .trailing).combined(with: .opacity)`, slow smooth), the
+    // list narrowing beside it.
+    if !wasOpen, let layer = view.layer {
+      let animation = AnimationPolicy.app(.slowSmooth)
+      let end = view.frame
+      view.frame = end.offsetBy(dx: card.bounds.width - end.minX, dy: 0)
+      layer.opacity = 0
+      TwinLayerMotion.set(view, frame: end, animation: animation)
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
+    }
+  }
+
+  private func close(animated: Bool) {
+    guard let view = detail else { return }
+    detail = nil
+    let animation = animated ? AnimationPolicy.app(.slowSmooth) : nil
+    guard let animation, let layer = view.layer else {
+      view.removeFromSuperview()
+      layoutCard()
+      return
+    }
+    let gone = view.frame.offsetBy(dx: card.bounds.width - view.frame.minX, dy: 0)
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { view.removeFromSuperview() }
+    TwinLayerMotion.set(view, frame: gone, animation: animation)
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
+    CATransaction.commit()
+    layoutCard(animation: animation)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    lockView.frame = bounds
+    // The toolbar: the search field and three 32 pt squares, 6 pt apart; 6 pt over the card.
+    let fs = search.fittingSize
+    let bar = max(32, fs.height)
+    var x = bounds.width
+    for button in toolbar.reversed() {
+      x -= 32
+      button.frame = CGRect(x: x, y: (bar - 32) / 2, width: 32, height: 32)
+      button.color = app.palette.background.highlighted(.low)
+      button.radius = 5
+      x -= 6
+      if let glyph = button.content.layer?.sublayers?.first, let name = glyph.name,
+         let g = TwinSymbols.image(name, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        glyph.contents = g.image
+        glyph.contentsScale = g.scale
+        glyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      }
+    }
+    search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, x), height: fs.height)
+    card.frame = CGRect(x: 0, y: bar + 6, width: bounds.width, height: max(0, bounds.height - bar - 6))
+    card.layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    layoutCard()
+  }
+
+  private func layoutCard(animation: Animation? = nil) {
+    let appearance = effectiveAppearance
+    let inner = card.bounds.insetBy(dx: 10, dy: 0)
+    let detailWidth: CGFloat = detail == nil ? 0 : 460 + 10
+    let listRect = CGRect(x: inner.minX, y: 0, width: max(0, inner.width - detailWidth), height: card.bounds.height)
+    TwinLayerMotion.set(listScroll, frame: listRect, animation: animation)
+    if let detail {
+      detail.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 460, height: max(0, card.bounds.height - 20))
+    }
+    // The header: 10 pt from the top, 10 pt in, title 3 semibold on the background a step lighter (r8).
+    header.textColor = .labelColor
+    let hs = header.intrinsicContentSize
+    let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
+    TwinLayerMotion.set(headerFill, frame: headerRect, animation: animation)
+    headerFill.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
+    // The rows under it, 3 pt apart.
+    var y = headerRect.maxY + 3
+    let w = listRect.width
+    if !empty.isHidden {
+      empty.textColor = .secondaryLabelColor
+      let es = empty.sizeThatFits(NSSize(width: w - 20 + 4, height: .greatestFiniteMagnitude))
+      empty.frame = CGRect(x: 10 - 2, y: y + 10, width: w - 20 + 4, height: es.height)
+      y += es.height + 20 + 3
+    }
+    for r in rows {
+      let h = r.height
+      r.frame = CGRect(x: 0, y: y, width: w, height: h)
+      y += h + 3
+    }
+    listColumn.frame = CGRect(x: 0, y: 0, width: w, height: max(listRect.height, y))
+  }
+}
+
+/// "Passwords are locked" (`lockView`): the key (30 pt, the background's colour) on the accent in a 48 pt square (r8),
+/// the words, and Unlock (the main action), 25 pt apart, centred on the background (r10).
+@MainActor
+final class TwinPasswordsLock: NSView {
+  private let app: AppState
+  private let key = CALayer()
+  private let title = NSTextField(labelWithString: "Passwords are locked")
+  private let text = NSTextField(wrappingLabelWithString: "Authorize access with Touch ID or your password to manage passwords saved in Dew.")
+  private var button: TwinPromptCard.ActionButton?
+  var unlock: (() -> Void)?
+  var authenticating = false { didSet { button?.alphaValue = authenticating ? 0.5 : 1 } }
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 10
+    layer?.cornerCurve = .continuous
+    key.cornerRadius = 8
+    key.cornerCurve = .continuous
+    key.contentsGravity = .center
+    layer?.addSublayer(key)
+    title.font = .systemFont(ofSize: 13, weight: .medium)
+    addSubview(title)
+    text.font = .systemFont(ofSize: 13)
+    text.alignment = .center
+    addSubview(text)
+    let b = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Unlock", role: .mainAction, shortcutEnabled: false) { [weak self] in
+      guard let self, !self.authenticating else { return }
+      self.unlock?()
+    })
+    addSubview(b)
+    button = b
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    key.backgroundColor = app.palette.accent.cgColor(in: appearance)
+    if let g = TwinSymbols.image("key.fill", pointSize: 30, color: app.palette.background, appearance: appearance, scale: scale) {
+      key.contents = g.image
+      key.contentsScale = g.scale
+    }
+    title.textColor = .labelColor
+    text.textColor = .secondaryLabelColor
+    let ts = title.intrinsicContentSize
+    let xs = text.sizeThatFits(NSSize(width: bounds.width - 40, height: .greatestFiniteMagnitude))
+    let bl = NSTextField(labelWithString: "Unlock")
+    bl.font = .systemFont(ofSize: 13, weight: .semibold)
+    let bw = bl.intrinsicContentSize.width - 4 + 30
+    let buttonBox: CGFloat = 55
+    let total = 48 + 25 + ts.height + 7 + xs.height + 25 + buttonBox
+    var y = (bounds.height - total) / 2
+    key.frame = CGRect(x: (bounds.width - 48) / 2, y: y, width: 48, height: 48)
+    y += 48 + 25
+    title.frame = CGRect(x: (bounds.width - ts.width) / 2, y: y, width: ts.width, height: ts.height)
+    y += ts.height + 7
+    text.frame = CGRect(x: (bounds.width - xs.width) / 2, y: y, width: xs.width, height: xs.height)
+    y += xs.height + 25
+    button?.frame = CGRect(x: (bounds.width - bw) / 2, y: y + (buttonBox - TwinPromptCard.ActionButton.height) / 2, width: bw,
+                           height: TwinPromptCard.ActionButton.height)
+  }
+}
+
+/// A saved login in the list (`CredentialRow`): its site's icon (20 pt), the site with its label (body medium) over the
+/// username (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
+@MainActor
+final class TwinCredentialRow: NSView {
+  private let app: AppState
+  private let credential: SavedCredential
+  private let isSelected: Bool
+  private let action: () -> Void
+  private let icon = CALayer()
+  private let site = NSTextField(labelWithString: "")
+  private let user = NSTextField(labelWithString: "")
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+
+  init(app: AppState, credential: SavedCredential, isSelected: Bool, action: @escaping () -> Void) {
+    self.app = app
+    self.credential = credential
+    self.isSelected = isSelected
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 6
+    layer?.cornerCurve = .continuous
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    site.font = .systemFont(ofSize: 13, weight: .medium)
+    site.stringValue = credential.prettyHostWithLabel
+    site.lineBreakMode = .byTruncatingTail
+    addSubview(site)
+    user.font = .systemFont(ofSize: 10)
+    user.stringValue = credential.username
+    user.lineBreakMode = .byTruncatingTail
+    addSubview(user)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(credential.prettyHostWithLabel)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  var height: CGFloat { max(20, ceil(site.intrinsicContentSize.height) + ceil(user.intrinsicContentSize.height)) + 20 }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    layer?.backgroundColor = app.palette.accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
+    let spec: IconSpec = URL(string: "https://\(credential.host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
+    if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 20, height: 20), cache: app.commandSystem?.imageCache, offline: false,
+                                      appearance: appearance, scale: scale) {
+      icon.contents = drawn.image
+      icon.contentsScale = scale
+      icon.frame = drawn.frame.offsetBy(dx: 10, dy: (bounds.height - 20) / 2)
+    }
+    site.textColor = .labelColor
+    user.textColor = .secondaryLabelColor
+    let ss = site.intrinsicContentSize
+    let us = user.intrinsicContentSize
+    let x: CGFloat = 10 + 20 + 10
+    let w = max(0, bounds.width - x - 10 + 4)
+    let top = (bounds.height - ss.height - us.height) / 2
+    site.frame = CGRect(x: x - 2, y: top, width: min(ss.width, w), height: ss.height)
+    user.frame = CGRect(x: x - 2, y: top + ss.height, width: min(us.width, w), height: us.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// A login's card (`CredentialDetailView`): its site's icon (30 pt) and "site (label or username)" (headline), Website,
+/// Username, Password (with the generator while editing) and Label (while editing), each in a field with a copy button;
+/// the status line; Delete (→ "Delete permanently") / Cancel / Edit | Save; 20 pt in, on the background with the panel's
+/// outline and shadow.
+@MainActor
+final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
+  private let app: AppState
+  private let system: PasswordsSystem
+  private let original: SavedCredential?
+  private let onSaved: (SavedCredential?) -> Void
+  private var editing: Bool
+  private var host: String
+  private var username: String
+  private var label: String
+  private var password: String
+  private var status: String?
+  private var deleteIntention = false
+  private let icon = CALayer()
+  private let heading = NSTextField(labelWithString: "")
+  private let statusLabel = NSTextField(labelWithString: "")
+  private let warning = NSTextField(labelWithString: "⚠️ Deleting credentials can not be reverted.")
+  private var fields: [Field] = []
+  private let generator = TwinBasicButton(symbol: "slider.horizontal.3")
+  private let generatorFill = CALayer()
+  private var buttons: [TwinStandardButton] = []
+  private var popover: NSPopover?
+
+  private struct Field {
+    let key: String
+    let icon: CALayer
+    let chrome: CALayer
+    let text: NSTextField
+    let copy: TwinBasicButton
+  }
+
+  init(app: AppState, system: PasswordsSystem, original: SavedCredential?, onSaved: @escaping (SavedCredential?) -> Void) {
+    self.app = app
+    self.system = system
+    self.original = original
+    self.onSaved = onSaved
+    editing = original == nil
+    host = original?.host ?? ""
+    username = original?.username ?? ""
+    label = original?.label ?? ""
+    password = original.flatMap { try? system.controller.store.password(host: $0.host, username: $0.username) } ?? ""
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 10
+    layer?.cornerCurve = .continuous
+    layer?.borderWidth = 1
+    layer?.shadowOpacity = 1
+    layer?.shadowRadius = 10
+    layer?.shadowOffset = CGSize(width: 0, height: -3)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    heading.font = .systemFont(ofSize: 13, weight: .semibold)
+    heading.lineBreakMode = .byTruncatingTail
+    addSubview(heading)
+    statusLabel.font = .systemFont(ofSize: 13)
+    addSubview(statusLabel)
+    warning.font = .systemFont(ofSize: 10)
+    addSubview(warning)
+    generatorFill.cornerRadius = 7
+    generatorFill.cornerCurve = .continuous
+    layer?.addSublayer(generatorFill)
+    generator.action = { [weak self] in self?.toggleGenerator() }
+    generator.setAccessibilityLabel("Generate secure password")
+    addSubview(generator)
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// The fields and buttons for the current mode (read-only until Edit).
+  private func rebuild() {
+    for f in fields {
+      f.icon.removeFromSuperlayer()
+      f.chrome.removeFromSuperlayer()
+      f.text.removeFromSuperview()
+      f.copy.removeFromSuperview()
+    }
+    fields = []
+    var specs: [(String, String, String, String, Bool)] = [
+      ("Website", "globe", "website", host, false), ("Username", "person.fill", "username", username, false),
+      ("Password", "key.horizontal.fill", "password", password, true),
+    ]
+    if editing { specs.append(("Label", "tag.fill", "label (optional)", label, false)) }
+    for (title, symbol, placeholder, value, secure) in specs {
+      let iconLayer = CALayer()
+      iconLayer.name = symbol
+      layer?.addSublayer(iconLayer)
+      let chrome = CALayer()
+      chrome.cornerRadius = 7
+      chrome.cornerCurve = .continuous
+      layer?.addSublayer(chrome)
+      let text: NSTextField
+      if secure && !editing {
+        text = NSTextField(labelWithString: value.isEmpty ? "" : String(repeating: "•", count: min(value.count, 16)))
+      } else if secure {
+        text = NSSecureTextField()
+      } else if editing {
+        text = NSTextField()
+      } else {
+        text = NSTextField(labelWithString: value)
+        text.isSelectable = true
+        text.lineBreakMode = .byTruncatingTail
+      }
+      if editing {
+        text.isBordered = false
+        text.drawsBackground = false
+        text.focusRingType = .none
+        text.placeholderString = placeholder
+        text.stringValue = value
+        text.delegate = self
+        text.identifier = NSUserInterfaceItemIdentifier(title)
+      }
+      text.font = .systemFont(ofSize: 13)
+      addSubview(text)
+      let copy = TwinBasicButton(symbol: "doc.on.doc")
+      copy.action = { [weak self] in self?.copyValue(title) }
+      copy.setAccessibilityLabel("Copy \(title.lowercased())")
+      addSubview(copy)
+      fields.append(Field(key: title, icon: iconLayer, chrome: chrome, text: text, copy: copy))
+    }
+    generator.isHidden = !editing
+    generatorFill.isHidden = !editing
+    for b in buttons { b.removeFromSuperview() }
+    buttons = []
+    if editing {
+      if original != nil {
+        buttons.append(button(deleteIntention ? "Delete permanently" : "Delete", color: .mildDanger) { [weak self] in self?.delete() })
+      }
+      buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in self?.cancel() })
+    }
+    buttons.append(button(editing ? "Save" : "Edit", color: app.palette.accent) { [weak self] in self?.save() })
+    needsLayout = true
+  }
+
+  /// `.simple(color)`: the colour at 30 %, 20 % while hovered; 10 × 8 pt in.
+  private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> TwinStandardButton {
+    let b = TwinStandardButton()
+    let l = NSTextField(labelWithString: title)
+    l.font = .systemFont(ofSize: 13)
+    b.content.addSubview(l)
+    b.color = color.opacity(0.3)
+    b.hoveredColor = color.opacity(0.2)
+    b.action = action
+    b.setAccessibilityLabel(title)
+    addSubview(b)
+    return b
+  }
+
+  private func value(_ key: String) -> String {
+    switch key {
+    case "Website": return host
+    case "Username": return username
+    case "Password": return password
+    default: return label
+    }
+  }
+
+  func controlTextDidChange(_ obj: Notification) {
+    guard let field = obj.object as? NSTextField, let key = field.identifier?.rawValue else { return }
+    switch key {
+    case "Website": host = field.stringValue
+    case "Username": username = field.stringValue
+    case "Password": password = field.stringValue
+    default: label = field.stringValue
+    }
+    needsLayout = true
+  }
+
+  private func copyValue(_ key: String) {
+    system.context.copyToPasteboard(value(key))
+    system.context.showToast(ToastRequest(title: "\(key) copied!", icon: "clipboard.fill", importance: .critical))
+  }
+
+  private func save() {
+    guard editing else {
+      editing = true
+      return rebuild()
+    }
+    do {
+      try system.controller.store.replace(original, host: host, username: username, password: password, label: label)
+      system.controller.storeDidChange()
+      editing = false
+      onSaved(SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label))
+    } catch {
+      flash(String(describing: error))
+    }
+  }
+
+  private func flash(_ text: String) {
+    status = text
+    needsLayout = true
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(1.5))
+      guard let self, self.status == text else { return }
+      self.status = nil
+      self.needsLayout = true
+    }
+  }
+
+  private func delete() {
+    guard let original else { return }
+    if deleteIntention {
+      try? system.controller.store.delete(host: original.host, username: original.username)
+      system.controller.storeDidChange()
+      onSaved(nil)
+    } else {
+      deleteIntention = true
+      rebuild()
+    }
+  }
+
+  private func cancel() {
+    deleteIntention = false
+    guard let original else { return onSaved(nil) }
+    editing = false
+    host = original.host
+    username = original.username
+    label = original.label
+    password = (try? system.controller.store.password(host: original.host, username: original.username)) ?? ""
+    rebuild()
+  }
+
+  private func toggleGenerator() {
+    if let popover { popover.performClose(nil); return }
+    let view = TwinPasswordGenerator(app: app) { [weak self] generated in
+      guard let self else { return }
+      if let generated {
+        self.password = generated
+        self.rebuild()
+      }
+      self.popover?.performClose(nil)
+    }
+    let controller = NSViewController()
+    controller.view = view
+    view.frame = CGRect(origin: .zero, size: view.fittingSize)
+    let popover = NSPopover()
+    popover.contentViewController = controller
+    popover.contentSize = view.frame.size
+    popover.behavior = .transient
+    popover.animates = app.preferences.enableAnimations
+    popover.delegate = self
+    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    self.popover = popover
+    popover.show(relativeTo: generator.bounds, of: generator, preferredEdge: .maxX)
+  }
+
+  func popoverDidClose(_ notification: Notification) { popover = nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
+    let inner = bounds.insetBy(dx: 20, dy: 20)
+    var y = inner.minY
+    // The header: 32 pt high, 7 pt under it.
+    let spec: IconSpec = URL(string: "https://\(host.isEmpty ? "example.com" : host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
+    if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 20, size: 30, height: 30), cache: app.commandSystem?.imageCache, offline: false,
+                                      appearance: appearance, scale: scale) {
+      icon.contents = drawn.image
+      icon.contentsScale = scale
+      icon.frame = drawn.frame.offsetBy(dx: inner.minX, dy: y + 1)
+    }
+    heading.stringValue = host.isEmpty ? "New credential" : "\(SavedCredential(host: host, username: username).prettyHost) (\(label.isEmpty ? username : label))"
+    heading.textColor = .labelColor
+    let hs = heading.intrinsicContentSize
+    heading.frame = CGRect(x: inner.minX + 30 + 10 - 2, y: y + (32 - hs.height) / 2, width: min(hs.width, inner.width - 40 + 4), height: hs.height)
+    y += 32 + 7 + 10
+    // The fields, 6 pt apart: the icon (20 pt, grey at 70 %), 8 pt, the field's chrome (8 × 6 pt in, r7).
+    for f in fields {
+      let th = max(16, ceil(f.text.intrinsicContentSize.height))
+      let h = th + 12
+      let sym = f.icon.name ?? ""
+      if let g = TwinSymbols.image(sym, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
+        f.icon.contents = g.image
+        f.icon.contentsScale = g.scale
+        f.icon.frame = CGRect(x: inner.minX + (20 - g.size.width) / 2, y: y + (h - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      }
+      var end = inner.maxX
+      if f.key == "Password", editing {
+        let gs = generator.fittingSize
+        let box = CGSize(width: gs.width + 16, height: gs.height + 12)
+        let rect = CGRect(x: end - box.width, y: y + (h - box.height) / 2, width: box.width, height: box.height)
+        generatorFill.frame = rect
+        generatorFill.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+        generator.frame = rect
+        end = rect.minX - 6
+      }
+      let chrome = CGRect(x: inner.minX + 20 + 8, y: y, width: max(0, end - inner.minX - 28), height: h)
+      f.chrome.frame = chrome
+      f.chrome.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+      let hasValue = !value(f.key).isEmpty
+      f.copy.isHidden = !hasValue
+      var textEnd = chrome.maxX - 8
+      if hasValue {
+        let cs = f.copy.fittingSize
+        f.copy.frame = CGRect(x: textEnd - cs.width, y: chrome.midY - cs.height / 2, width: cs.width, height: cs.height)
+        textEnd = f.copy.frame.minX - 4
+      }
+      f.text.textColor = .labelColor
+      f.text.frame = CGRect(x: chrome.minX + 8 - 2, y: chrome.midY - th / 2, width: max(0, textEnd - chrome.minX - 8 + 4), height: th)
+      y += h + 6
+    }
+    y += 4
+    statusLabel.isHidden = status == nil
+    statusLabel.stringValue = status ?? ""
+    statusLabel.textColor = .mildDanger
+    let ss = statusLabel.intrinsicContentSize
+    statusLabel.frame = CGRect(x: inner.minX - 2, y: y, width: min(ss.width, inner.width + 4), height: ss.height)
+    // The footer at the bottom: the warning (shown once Delete was pressed), 3 pt, the buttons at the end.
+    var bx = inner.maxX
+    var bh: CGFloat = 0
+    for b in buttons.reversed() {
+      guard let l = b.content.subviews.first as? NSTextField else { continue }
+      let ls = l.intrinsicContentSize
+      let s = CGSize(width: ls.width - 4 + 20, height: ls.height + 16)
+      bh = s.height
+      b.frame = CGRect(x: bx - s.width, y: inner.maxY - s.height, width: s.width, height: s.height)
+      l.textColor = .labelColor
+      l.frame = CGRect(x: 8, y: 8, width: ls.width, height: ls.height)
+      bx = b.frame.minX - 8
+    }
+    // Delete sits at the start, the others at the end (a Spacer between).
+    if editing, original != nil, let first = buttons.first {
+      first.frame.origin.x = inner.minX
+    }
+    warning.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+    warning.alphaValue = deleteIntention ? 1 : 0
+    let ws = warning.intrinsicContentSize
+    warning.frame = CGRect(x: inner.minX - 2, y: inner.maxY - bh - 3 - ws.height, width: ws.width, height: ws.height)
+  }
+}
+
+/// "Generate secure password" (`PasswordGeneratorView`, a 300 pt popover, 15 pt in): the length (8–28) on a slider, the
+/// four kinds of character (the last one on can't be turned off), the password in monospace, Cancel / Save.
+@MainActor
+final class TwinPasswordGenerator: NSView {
+  private let app: AppState
+  private var generator = PasswordGenerator()
+  private var generated: String?
+  private let done: (String?) -> Void
+  private let title = NSTextField(labelWithString: "Generate secure password")
+  private let lengthLabel = NSTextField(labelWithString: "")
+  private let slider = NSSlider()
+  private let minLabel = NSTextField(labelWithString: "\(PasswordGenerator.lengthRange.lowerBound)")
+  private let maxLabel = NSTextField(labelWithString: "\(PasswordGenerator.lengthRange.upperBound)")
+  private var toggles: [(NSTextField, NSSwitch, WritableKeyPath<PasswordGenerator, Bool>)] = []
+  private let divider = CALayer()
+  private let output = NSTextField(labelWithString: "")
+  private let cancel = TwinStandardButton()
+  private let save = TwinStandardButton()
+
+  init(app: AppState, done: @escaping (String?) -> Void) {
+    self.app = app
+    self.done = done
+    super.init(frame: .zero)
+    wantsLayer = true
+    title.font = .systemFont(ofSize: 17, weight: .semibold)
+    addSubview(title)
+    lengthLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    addSubview(lengthLabel)
+    slider.minValue = Double(PasswordGenerator.lengthRange.lowerBound)
+    slider.maxValue = Double(PasswordGenerator.lengthRange.upperBound)
+    slider.numberOfTickMarks = PasswordGenerator.lengthRange.count
+    slider.allowsTickMarkValuesOnly = true
+    slider.tickMarkPosition = .below
+    slider.doubleValue = Double(generator.length)
+    let sliderTarget = TwinSettingsRowView.ActionTarget { [weak self] in
+      guard let self else { return }
+      self.generator.length = Int(self.slider.doubleValue)
+      self.regenerate()
+    }
+    slider.target = sliderTarget
+    slider.action = #selector(TwinSettingsRowView.ActionTarget.run)
+    objc_setAssociatedObject(slider, "twin.action", sliderTarget, .OBJC_ASSOCIATION_RETAIN)
+    slider.trackFillColor = app.palette.accent
+    addSubview(slider)
+    for l in [minLabel, maxLabel] {
+      l.font = .systemFont(ofSize: 13)
+      addSubview(l)
+    }
+    for (name, key) in [("Uppercase", \PasswordGenerator.uppercase), ("Lowercase", \PasswordGenerator.lowercase),
+                        ("Numbers", \PasswordGenerator.numbers), ("Special characters", \PasswordGenerator.special)] {
+      let label = NSTextField(labelWithString: name)
+      label.font = TwinSettings.titleFont
+      addSubview(label)
+      let toggle = NSSwitch()
+      toggle.controlSize = .small
+      toggle.state = generator[keyPath: key] ? .on : .off
+      let target = TwinSettingsRowView.ActionTarget { [weak self, weak toggle] in
+        guard let self, let toggle else { return }
+        let on = toggle.state == .on
+        guard self.generator.allowsToggle(to: on) else { toggle.state = .on; return }
+        self.generator[keyPath: key] = on
+        self.regenerate()
+      }
+      toggle.target = target
+      toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)
+      objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+      toggle.setAccessibilityLabel(name)
+      addSubview(toggle)
+      toggles.append((label, toggle, key))
+    }
+    layer?.addSublayer(divider)
+    output.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    output.isSelectable = true
+    addSubview(output)
+    for (b, t) in [(cancel, "Cancel"), (save, "Save")] {
+      let l = NSTextField(labelWithString: t)
+      l.font = .systemFont(ofSize: 13)
+      b.content.addSubview(l)
+      b.setAccessibilityLabel(t)
+      addSubview(b)
+    }
+    cancel.action = { [weak self] in
+      self?.generated = nil
+      self?.done(nil)
+    }
+    save.action = { [weak self] in
+      guard let self, let generated = self.generated else { return }
+      self.done(generated)
+    }
+    regenerate()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func regenerate() {
+    generated = generator.generate()
+    lengthLabel.stringValue = "Password length: \(generator.length)"
+    output.stringValue = generated ?? ""
+    needsLayout = true
+  }
+
+  override var fittingSize: NSSize {
+    NSSize(width: 300, height: layoutAll(width: 300, apply: false))
+  }
+
+  override func layout() {
+    super.layout()
+    _ = layoutAll(width: bounds.width, apply: true)
+  }
+
+  /// Lays the column out (5 pt apart) and says its height.
+  private func layoutAll(width: CGFloat, apply: Bool) -> CGFloat {
+    let appearance = effectiveAppearance
+    let inner = width - 30
+    var y: CGFloat = 15
+    let place = { (view: NSView, frame: CGRect) in if apply { view.frame = frame } }
+    let ts = title.intrinsicContentSize
+    place(title, CGRect(x: 15 - 2, y: y, width: ts.width, height: ts.height))
+    y += ts.height + 10 + 5
+    let ls = lengthLabel.intrinsicContentSize
+    place(lengthLabel, CGRect(x: 15 - 2, y: y, width: ls.width, height: ls.height))
+    y += ls.height + 5
+    let mins = minLabel.intrinsicContentSize, maxs = maxLabel.intrinsicContentSize
+    let sh = slider.intrinsicContentSize.height
+    place(minLabel, CGRect(x: 15 - 2, y: y + (sh - mins.height) / 2, width: mins.width, height: mins.height))
+    place(maxLabel, CGRect(x: 15 + inner - maxs.width + 2, y: y + (sh - maxs.height) / 2, width: maxs.width, height: maxs.height))
+    let sx = 15 + mins.width - 4 + 8
+    place(slider, CGRect(x: sx, y: y, width: max(0, 15 + inner - maxs.width + 4 - 8 - sx), height: sh))
+    y += sh + 5 + 5
+    for (label, toggle, _) in toggles {
+      let ss = toggle.intrinsicContentSize
+      let lh = label.intrinsicContentSize
+      place(toggle, CGRect(x: 15 + inner - ss.width, y: y, width: ss.width, height: ss.height))
+      place(label, CGRect(x: 15 - 2, y: y + (ss.height - lh.height) / 2, width: lh.width, height: lh.height))
+      if apply { label.textColor = .labelColor }
+      y += max(ss.height, lh.height) + 5
+    }
+    y += 8
+    if apply {
+      divider.frame = CGRect(x: 15, y: y, width: inner, height: 1)
+      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+    }
+    y += 1 + 5
+    let os = output.intrinsicContentSize
+    if apply { output.textColor = .labelColor }
+    place(output, CGRect(x: 15 - 2, y: y, width: min(os.width, inner + 4), height: os.height))
+    y += os.height + 5
+    var bx = 15 + inner
+    var bh: CGFloat = 0
+    for (b, color) in [(save, app.palette.accent), (cancel, NSColor.secondaryLabelColor)] {
+      guard let l = b.content.subviews.first as? NSTextField else { continue }
+      let s = l.intrinsicContentSize
+      let size = CGSize(width: s.width - 4 + 20, height: s.height + 16)
+      bh = size.height
+      place(b, CGRect(x: bx - size.width, y: y, width: size.width, height: size.height))
+      if apply {
+        l.frame = CGRect(x: 8, y: 8, width: s.width, height: s.height)
+        l.textColor = .labelColor
+        b.color = color.opacity(0.3)
+        b.hoveredColor = color.opacity(0.2)
+      }
+      bx -= size.width + 5
+    }
+    if apply { save.alphaValue = generated == nil ? 0.5 : 1 }
+    y += bh + 15
+    return y
+  }
+}
