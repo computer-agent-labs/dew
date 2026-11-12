@@ -30,6 +30,10 @@ final class TwinPageCard: NSView {
   private var comeback: TwinPageComebackOverlay?
   /// The agent's pointer and target box over the page view, over everything else on the page.
   private var agentCursor: TwinAgentCursorOverlay?
+  /// The agent's marker where the card's edge has no room, Dew Agent's notice and a question's banner, over the pointer.
+  private var agentPage: (any PageOverlay)?
+  /// The card in the root's coordinates (`place`), for where the agent's label goes.
+  private var cardInRoot: CGRect = .zero
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
@@ -84,6 +88,7 @@ final class TwinPageCard: NSView {
                            width: content.width - 2 * inset, height: content.height - 2 * inset)
     contentRadius = max(0, cornerRadius - inset)
     bandHeight = band
+    cardInRoot = card
     self.cornerRadius = cornerRadius
     TwinLayerMotion.set(self, frame: CGRect(x: clip.minX, y: clip.minY, width: max(0, clip.width), height: max(0, clip.height)),
                         animation: motion)
@@ -201,6 +206,21 @@ final class TwinPageCard: NSView {
       agentCursor = view
     }
     agentCursor?.frame = frame
+    showAgentPage(tab, frame: frame)
+  }
+
+  /// PaneContent's `AgentPageOverlay`: over the whole card, the pointer and the page, under the band.
+  private func showAgentPage(_ tab: BrowserTab, frame: CGRect) {
+    if agentPage?.overlayTab !== tab {
+      agentPage?.removeFromSuperview()
+      let view = TwinAgentPageOverlay(app: app, tab: tab)
+      addSubview(view, positioned: .below, relativeTo: band)
+      agentPage = view
+    }
+    agentPage?.frame = bounds
+    agentPage?.topInset = bandHeight
+    agentPage?.contentFrame = frame
+    agentPage?.place(card: cardInRoot, band: bandHeight)
   }
 
   /// PaneContent's comeback picture, over the page view.
@@ -261,6 +281,8 @@ final class TwinPageCard: NSView {
       comeback = nil
       agentCursor?.removeFromSuperview()
       agentCursor = nil
+      agentPage?.removeFromSuperview()
+      agentPage = nil
       return
     }
     showNewPage(false)

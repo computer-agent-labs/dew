@@ -95,6 +95,19 @@ enum AgentAskCard {
     NSAccessibility.post(element: NSApp.mainWindow ?? NSApp as Any, notification: .announcementRequested,
                          userInfo: [.announcement: spoken, .priority: NSAccessibilityPriorityLevel.high.rawValue])
   }
+
+  /// The keyboard is in a page (its view sits in a `BrowserContainerView`) or in a text field or view: the person's keys
+  /// are theirs.
+  static func personIsTyping(in window: NSWindow) -> Bool {
+    guard let responder = window.firstResponder else { return false }
+    if responder is NSText { return true }
+    var view = responder as? NSView
+    while let current = view {
+      if current is BrowserContainerView { return true }
+      view = current.superview
+    }
+    return false
+  }
 }
 
 /// Hindsight's "kept" panel (Hindsight/HindsightKeptPanel.swift).

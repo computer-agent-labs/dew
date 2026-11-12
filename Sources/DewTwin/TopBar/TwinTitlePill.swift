@@ -231,6 +231,15 @@ final class TwinTitlePill: NSView {
     x = max(x, leftMin + 5)
     x = min(x, bounds.width - rightMin - 5 - groupWidth)
     put(titleGroup, CGRect(x: x, y: 0, width: groupWidth, height: height))
+    // The row between the left-hand controls and the title (window x), for an agent's marker label on the card's edge
+    // (`publishTitleGap`); not a mini-window's (its page has no card).
+    if !miniWindow, window != nil {
+      let pillMinX = convert(CGPoint.zero, to: nil).x
+      // `leftControlsWidth`: one icon's width, the focus indicator's, and back / forward.
+      let controls = CGFloat(1 + (focusSymbol != nil ? 1 : 0)) * Self.iconWidth + CGFloat([canBack, canForward].filter { $0 }.count) * 28
+      let leading = pillMinX + controls + 5, titleMinX = pillMinX + x
+      AgentPresence.shared.setTitleGap(titleMinX > leading ? leading...titleMinX : nil, for: tab.id)
+    }
     if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
     put(favicon, CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15))
     let textHeight = measuredTitle?.height ?? 0

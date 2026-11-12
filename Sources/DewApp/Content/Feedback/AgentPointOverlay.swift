@@ -518,16 +518,3 @@ private struct AgentPointingEdgeSign: View {
   }
 }
 
-/// Text measured as the views draw it, so a part is placed before it's drawn.
-enum AgentPointingText {
-  static func width(_ text: String, _ font: NSFont) -> CGFloat {
-    ceil((text as NSString).size(withAttributes: [.font: font]).width)
-  }
-
-  static func height(_ text: String, _ font: NSFont, width: CGFloat, lines: Int) -> CGFloat {
-    let rect = (text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                               options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
-    let line = ceil(font.ascender - font.descender + font.leading)
-    return min(ceil(rect.height), line * CGFloat(lines))
-  }
-}

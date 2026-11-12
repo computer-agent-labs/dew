@@ -18,6 +18,7 @@ final class TwinRootView: NSView {
   private let topBar: TwinTopBar
   /// The agent's glow round the page cards it acts on, over the top bar (`AgentEdgeGlows`).
   private let agentGlows: TwinAgentEdgeGlows
+  private let agentLabels: TwinAgentEdgeLabels
   private let sidebar: TwinSidebar
   /// Split screen: the side page's card, or the side view on its panel glass (SidePaneCard).
   private let sideCard: TwinPageCard
@@ -47,6 +48,7 @@ final class TwinRootView: NSView {
     mainCard = TwinPageCard(app: app, pane: .main)
     topBar = TwinTopBar(app: app)
     agentGlows = TwinAgentEdgeGlows(app: app)
+    agentLabels = TwinAgentEdgeLabels(app: app)
     sidebar = TwinSidebar(app: app)
     sideCard = TwinPageCard(app: app, pane: .side)
     sidePanel = TwinPanelGlass(app: app)
@@ -69,6 +71,7 @@ final class TwinRootView: NSView {
     addSubview(splitDropTarget)
     addSubview(topBar)
     addSubview(agentGlows)
+    addSubview(agentLabels)
     addSubview(splitHandle)
     addSubview(sidebar)
     addSubview(sidebarDivider)
@@ -148,6 +151,8 @@ final class TwinRootView: NSView {
     topBar.place(geo, motion: motion)
     agentGlows.frame = bounds
     agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
+    agentLabels.frame = bounds
+    agentLabels.place(main: geo.mainCard, side: geo.sideCard, band: geo.toolbarBand)
     sidebar.place(geo, motion: motion)
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
     sidebarDivider.isHidden = !(geo.input.sidebarDocked && geo.input.sidebarVisible)
@@ -355,7 +360,7 @@ final class TwinRootView: NSView {
     for view in subviews where view !== signInCard && view !== toasts && view !== keyDim && view !== standInDesktop {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
-        || view === splitHandle || view === agentGlows { view.isHidden = false }
+        || view === splitHandle || view === agentGlows || view === agentLabels { view.isHidden = false }
     }
   }
 
