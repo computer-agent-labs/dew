@@ -637,7 +637,7 @@ final class TwinReportSheet: NSView {
     init(icon: String, title: String, secondary: Bool = false, wraps: Bool = false) {
       name = icon
       self.wraps = wraps
-      label = wraps ? NSTextField(wrappingLabelWithString: title) : TwinLabel(labelWithString: title)
+      label = wraps ? TwinWrapLabel(wrappingLabelWithString: title) : TwinLabel(labelWithString: title)
       super.init(frame: .zero)
       wantsLayer = true
       self.icon.actions = ["contents": NSNull(), "frame": NSNull()]
@@ -730,7 +730,7 @@ final class TwinReportSheet: NSView {
   final class Caption: NSView, TwinDialogContent {
     private let label: NSTextField
     init(_ text: String) {
-      label = NSTextField(wrappingLabelWithString: text)
+      label = TwinWrapLabel(wrappingLabelWithString: text)
       super.init(frame: .zero)
       label.font = .systemFont(ofSize: 10)
       label.textColor = .secondaryLabelColor
@@ -1464,7 +1464,7 @@ final class TwinReportThread: NSView {
     private let mine: Bool
     init(author: String, text: String, date: Date, mine: Bool) {
       head = TwinLabel(labelWithString: "\(author) · \(date.formatted(date: .abbreviated, time: .shortened))")
-      body = NSTextField(wrappingLabelWithString: text)
+      body = TwinWrapLabel(wrappingLabelWithString: text)
       self.mine = mine
       super.init(frame: .zero)
       wantsLayer = true

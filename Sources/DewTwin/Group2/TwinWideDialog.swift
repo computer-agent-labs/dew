@@ -22,8 +22,8 @@ final class TwinWideDialog: NSView {
   private let glass: TwinPanelGlass
   private let outline = CAShapeLayer()
   private let icon = CALayer()
-  private let title = NSTextField(wrappingLabelWithString: "")
-  private let text = NSTextField(wrappingLabelWithString: "")
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private var buttons: [TwinPromptCard.ActionButton] = []
   private var specs: [TwinPromptCard.Button] = []
   let content: NSView?
@@ -286,11 +286,13 @@ final class TwinCappedScroll: NSScrollView, TwinDialogContent {
   }
 }
 
-/// A wrapping label that says how tall it is at a width (`Text(…).fixedSize(horizontal: false, vertical: true)`).
+/// A wrapping label that says how tall it is at a width (`Text(…).fixedSize(horizontal: false, vertical: true)`), its
+/// lines broken as the kit's `TwinWrapLabel` breaks them (`.standard`, as SwiftUI's Text). Plain strings only.
 @MainActor
 final class TwinWrappingLabel: NSTextField, TwinDialogContent {
   convenience init(_ string: String, font: NSFont, color: NSColor = .labelColor) {
     self.init(wrappingLabelWithString: string)
+    lineBreakStrategy = .standard
     self.font = font
     textColor = color
     isSelectable = false

@@ -36,7 +36,11 @@ enum TwinWhatsNew {
   /// A note as inline markdown: whitespace kept, no blocks, links shown as their text (not clickable), `code` in the
   /// monospaced font on a faint highlight (primary at 9 %). A note that doesn't parse shows as written.
   static func rendered(_ note: String, font: NSFont, appearance: NSAppearance) -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+    // Lines broken as SwiftUI's Text breaks them. TwinWrapLabel's own strategy doesn't reach an attributed string with no
+    // paragraph style (measured on macOS 27: it breaks greedily), so the notes carry one.
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineBreakStrategy = .standard
+    let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     guard let parsed = try? AttributedString(markdown: note, options: options) else { return NSAttributedString(string: note, attributes: base) }
     let out = NSMutableAttributedString()
@@ -183,7 +187,7 @@ enum TwinWhatsNew {
         self.title.font = .systemFont(ofSize: 13, weight: .semibold)
         addSubview(self.title)
         for line in lines {
-          let label = NSTextField(wrappingLabelWithString: line)
+          let label = TwinWrapLabel(wrappingLabelWithString: line)
           label.font = .systemFont(ofSize: 13)
           label.isSelectable = false
           addSubview(label)
@@ -255,7 +259,7 @@ enum TwinWhatsNew {
           bullet.textColor = .secondaryLabelColor
           addSubview(bullet)
           bullets.append(bullet)
-          let label = NSTextField(wrappingLabelWithString: "")
+          let label = TwinWrapLabel(wrappingLabelWithString: "")
           label.isSelectable = false
           addSubview(label)
           notes.append(label)
