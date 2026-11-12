@@ -374,8 +374,8 @@ final class TwinModalSearchList: NSView {
     }
     let field = navigable.field
     let fh = field.intrinsicContentSize.height
-    // The field's cell draws its text 2 pt in: framed 2 pt left so it starts where today's TextField's does.
-    field.frame = CGRect(x: x - 2, y: rowMid - fh / 2, width: max(0, fieldEnd - x + 2), height: fh)
+    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it.
+    field.frame = field.frame(forAlignmentRect: CGRect(x: x, y: rowMid - fh / 2, width: max(0, fieldEnd - x), height: fh))
     done.isHidden = !(celebrating && taskComplete != nil)
     if !done.isHidden {
       let ds = done.intrinsicContentSize
@@ -892,7 +892,7 @@ final class TwinRenameTabModal: NSView {
     let x = well.frame.maxX + 12
     let end = bounds.width - (taskComplete ? done.intrinsicContentSize.width + 10 + 8 : 16)
     let fh = navigable.field.intrinsicContentSize.height
-    navigable.field.frame = CGRect(x: x, y: mid - fh / 2, width: max(0, end - x), height: fh)
+    navigable.field.frame = navigable.field.frame(forAlignmentRect: CGRect(x: x, y: mid - fh / 2, width: max(0, end - x), height: fh))
     let ds = done.intrinsicContentSize
     done.frame = CGRect(x: bounds.width - 10 - ds.width + 2, y: mid - ds.height / 2, width: ds.width, height: ds.height)
   }
