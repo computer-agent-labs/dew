@@ -125,6 +125,8 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
   var heightChanged: (() -> Void)?
   private var shown: Shown?
   private var stage: TwinImportStage?
+  /// The stage last shown (`.animationWrapper(…, value: flow.stage)`'s value).
+  private var lastStage: ImportFlow.Stage?
   private var observation: TwinObservation?
 
   init(app: AppState, importer: ImportSystem, flow: ImportFlow, onSkip: (() -> Void)? = nil) {
@@ -134,8 +136,8 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     self.onSkip = onSkip
     super.init(frame: .zero)
     wantsLayer = true
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.update(animated: true) })
-    update(animated: false)
+    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] in self?.update(motion: $0) })
+    update(motion: nil)
   }
 
   @available(*, unavailable)
@@ -180,7 +182,13 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     }
   }
 
-  private func update(animated: Bool) {
+  /// `motion`: the change's own animation (the transaction's). `.animationWrapper(.easeInOut(duration: 0.2), value:
+  /// flow.stage)` takes over for every change made with a change of stage (the stage's own parts too: its new title,
+  /// what's in the middle coming and going, the buttons going while it imports); other changes keep the change's own.
+  private func update(motion changeMotion: Animation?) {
+    let stageChanged = lastStage != nil && lastStage != flow.stage
+    lastStage = flow.stage
+    let motion = stageChanged ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : changeMotion
     let want = wanted
     if want != shown {
       let old = stage
@@ -193,8 +201,7 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
       }
       addSubview(view)
       stage = view
-      // `.animationWrapper(.easeInOut(duration: 0.2), value: flow.stage)`: the default transition, a cross-fade.
-      let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
+      // The default transition, a cross-fade, on the stage's animation.
       if let layer = view.layer, motion != nil {
         layer.opacity = 0
         TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
@@ -211,7 +218,7 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
         }
       }
     } else {
-      stage?.update()
+      stage?.update(motion)
     }
     needsLayout = true
     heightChanged?()
@@ -236,7 +243,8 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
 /// One stage of the flow: built once, then updated.
 @MainActor
 class TwinImportStage: NSView, TwinListRow {
-  func update() {}
+  /// Shows the flow's state now; `motion` is the change's animation (nil: at once).
+  func update(_ motion: Animation? = nil) {}
   func dismantle() {}
   func height(width: CGFloat) -> CGFloat { 0 }
   override var isFlipped: Bool { true }
@@ -286,7 +294,7 @@ final class TwinImportChooser: TwinImportStage {
     return option.permission == .fullDiskAccess ? "Needs your OK" : nil
   }
 
-  override func update() {
+  override func update(_ motion: Animation? = nil) {
     let options = self.options
     let legacy = importer.importLegacySigmaOS != nil && flow.presetTypes == nil
     let key = options.map { "\($0.browser)|\(tileText($0) ?? "")|\(flow.browser == $0.browser)" }.joined(separator: ";")
@@ -496,6 +504,12 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
   private var bottom: TwinImportButtonRow?
   private var popover: NSPopover?
   private var optionsView: TwinImportOptionsView?
+  /// The change's animation while `update` lays its parts out (the stage's 0.2 s ease with a change of stage).
+  private var layoutMotion: Animation?
+  /// Parts just put in: they come in where they belong, fading in (not sliding from nowhere).
+  private var inserted: Set<ObjectIdentifier> = []
+  /// Parts fading out (`.transition(.opacity)` removals), which take no clicks while they go.
+  private var goingOut = Set<ObjectIdentifier>()
 
   private var secondaryButtonColor: NSColor { NSColor.secondaryLabelColor.opacity(0.4) }
 
@@ -534,26 +548,28 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
   private var importing: Bool { flow.stage == .importing }
   private var busy: Bool { importing || flow.access == .checking || flow.access == .authorizingFolder }
 
-  override func update() {
+  override func update(_ motion: Animation? = nil) {
     let browser = flow.browser ?? .chrome
     let hasData = importer.hasData(browser)
     start.show(icon: importer.icon(for: browser),
                title: importing ? "Importing from \(browser.displayName)…" : "Import from \(browser.displayName)",
                subtitle: hasData ? subtitle(browser) : "No \(browser.displayName) data found on this Mac",
-               color: importer.twinAccent(for: browser) ?? app.palette.accent)
-    start.isEnabledButton = !(busy || !hasData || flow.selectedTypes.isEmpty)
-    options.isEnabled = !busy
+               color: importer.twinAccent(for: browser) ?? app.palette.accent, motion: motion)
+    start.setEnabled(!(busy || !hasData || flow.selectedTypes.isEmpty), motion: motion)
+    options.setEnabled(!busy, motion: motion)
     options.open = flow.showOptions
-    // The part in the middle, built again when what it says changes.
+    // The part in the middle, built again when what it says changes (each `if` branch is its own view: on the change's
+    // animation the old one fades out and the new one in, SwiftUI's default `.opacity` transition).
     let key = middleSignature(browser, hasData: hasData)
     if key != middleKey {
       middleKey = key
-      middle.removeFromSuperview()
+      fadeOut(middle, motion: motion)
       middle = makeMiddle(browser, hasData: hasData)
       addSubview(middle)
+      fadeIn(middle, motion: motion)
     }
     if importing {
-      bottom?.removeFromSuperview()
+      if let bottom { fadeOut(bottom, motion: motion) }
       bottom = nil
     } else if bottom == nil {
       let other = TwinSimpleButton(title: "Other browsers", color: secondaryButtonColor, ink: .secondaryLabelColor, fills: true) { [weak self] in
@@ -567,9 +583,57 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
       let row = TwinImportButtonRow([other, later], spacing: 10, equal: true)
       addSubview(row)
       bottom = row
+      fadeIn(row, motion: motion)
     }
     syncPopover()
+    // What stays moves to its new place on the change's animation.
+    layoutMotion = motion
     needsLayout = true
+    layoutSubtreeIfNeeded()
+    layoutMotion = nil
+  }
+
+  /// A part coming in (`.transition(.opacity)`): at its place at once, fading in on `motion`.
+  private func fadeIn(_ view: NSView, motion: Animation?) {
+    inserted.insert(ObjectIdentifier(view))
+    guard let motion, AnimationPolicy.app.enabled else { return }
+    view.wantsLayer = true
+    guard let layer = view.layer else { return }
+    layer.opacity = 0
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+  }
+
+  /// A part going (`.transition(.opacity)`): it stays where it was, fading out on `motion`, then goes.
+  private func fadeOut(_ view: NSView, motion: Animation?) {
+    inserted.remove(ObjectIdentifier(view))
+    guard let motion, AnimationPolicy.app.enabled, let layer = view.layer else {
+      view.removeFromSuperview()
+      return
+    }
+    let id = ObjectIdentifier(view)
+    goingOut.insert(id)
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self, weak view] in
+      self?.goingOut.remove(id)
+      view?.removeFromSuperview()
+    }
+  }
+
+  /// SwiftUI takes no clicks on a part on its way out: a click there lands on what's under it (a part laid out in its
+  /// place, or the panel).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    guard let hit, let part = twinChild(holding: hit), goingOut.contains(ObjectIdentifier(part)) else { return hit }
+    return twinHitSubviews(point, skipping: { self.goingOut.contains(ObjectIdentifier($0)) }) ?? self
+  }
+
+  /// Puts a part at its place: a part just put in at once, the others on the change's animation.
+  private func place(_ view: NSView, _ frame: CGRect) {
+    if inserted.remove(ObjectIdentifier(view)) != nil {
+      view.frame = frame
+    } else {
+      TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
+    }
   }
 
   /// What will come in: Arc "2 spaces · 7 pinned · 6 favorites", else the kinds picked ("Logins, passwords and history").
@@ -806,15 +870,15 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     let mh = middle.height(width: width)
     if mh > 0 {
       y += 10
-      middle.frame = CGRect(x: 0, y: y, width: width, height: mh)
+      place(middle, CGRect(x: 0, y: y, width: width, height: mh))
       y += mh
     } else {
-      middle.frame = .zero
+      place(middle, .zero)
     }
     if let bottom {
       y += 10
       // `.padding(.horizontal, 1.5)`.
-      bottom.frame = CGRect(x: 1.5, y: y, width: width - 3, height: bottom.height(width: width - 3))
+      place(bottom, CGRect(x: 1.5, y: y, width: width - 3, height: bottom.height(width: width - 3)))
     }
   }
 }
@@ -831,6 +895,16 @@ final class TwinImportStartButton: TwinStandardButton {
   private var iconSpec: IconSpec?
   private var tint: NSColor = .accentMain
   var isEnabledButton = true { didSet { applyEnabled() } }
+  /// The change's animation while `setEnabled` runs.
+  private var enabledMotion: Animation?
+
+  /// `.disabled(_:)` on the change's animation: the half opacity eases (SwiftUI animates the style's opacity).
+  func setEnabled(_ enabled: Bool, motion: Animation?) {
+    guard enabled != isEnabledButton else { return }
+    enabledMotion = motion
+    isEnabledButton = enabled
+    enabledMotion = nil
+  }
 
   init(app: AppState, cache: CommandImageCache?) {
     self.app = app
@@ -857,8 +931,11 @@ final class TwinImportStartButton: TwinStandardButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func show(icon: IconSpec, title: String, subtitle: String, color: NSColor) {
+  func show(icon: IconSpec, title: String, subtitle: String, color: NSColor, motion: Animation? = nil) {
     iconSpec = icon
+    // A text changed on an animation cross-fades (SwiftUI's default content transition for `Text`).
+    if self.title.stringValue != title { TwinImportMotion.fadeText(self.title, motion: motion) }
+    if self.subtitle.stringValue != subtitle { TwinImportMotion.fadeText(self.subtitle, motion: motion) }
     self.title.stringValue = title
     self.subtitle.stringValue = subtitle
     tint = color
@@ -871,7 +948,7 @@ final class TwinImportStartButton: TwinStandardButton {
     // `.simple(color)`: the colour at 30 %, 20 % hovered; disabled, at half opacity with no hover.
     color = tint.opacity(0.3)
     hoveredColor = isEnabledButton ? tint.opacity(0.2) : tint.opacity(0.3)
-    alphaValue = isEnabledButton ? 1 : StandardButtonStyleOpacity.disabled
+    TwinImportMotion.setAlpha(self, isEnabledButton ? 1 : StandardButtonStyleOpacity.disabled, motion: enabledMotion)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { isEnabledButton ? super.hitTest(point) : nil }
@@ -909,12 +986,43 @@ enum StandardButtonStyleOpacity {
   static let disabled: CGFloat = 0.5
 }
 
+/// The import's small motions.
+@MainActor
+enum TwinImportMotion {
+  /// A text about to change on `motion` cross-fades from what it showed (`ContentTransition.opacity`, Text's default).
+  static func fadeText(_ view: NSView, motion: Animation?) {
+    guard let motion, AnimationPolicy.app.enabled, let layer = view.layer else { return }
+    let fade = CATransition()
+    fade.type = .fade
+    fade.duration = motion.duration
+    if case let .bezier(_, x1, y1, x2, y2) = motion.curve {
+      fade.timingFunction = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+    }
+    layer.add(fade, forKey: "twin.text")
+  }
+
+  /// A view's opacity on `motion` (at once without one): AppKit's `alphaValue` and its layer both end at `alpha`.
+  static func setAlpha(_ view: NSView, _ alpha: CGFloat, motion: Animation?) {
+    guard let layer = view.layer, motion != nil, AnimationPolicy.app.enabled else {
+      view.alphaValue = alpha
+      return
+    }
+    let old = layer.opacity
+    view.alphaValue = alpha
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = old
+    CATransaction.commit()
+    TwinLayerMotion.set(layer, "opacity", to: alpha, animation: motion)
+  }
+}
+
 /// The options button (`slider.horizontal.3`, 20 pt semibold, primary, turned a quarter; 60 % while hovered or while its
 /// popover is open, easing over 0.1 s); disabled while the import runs. Its glyph sits at its right edge.
 @MainActor
 final class TwinImportOptionsButton: NSView {
   var action: (() -> Void)?
-  var isEnabled = true { didSet { if isEnabled != oldValue { needsLayout = true } } }
+  private(set) var isEnabled = true
   var open = false { didSet { if open != oldValue { refresh() } } }
   private let glyph = CALayer()
   private var hovering = false
@@ -934,8 +1042,17 @@ final class TwinImportOptionsButton: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// `.disabled(busy)` on the change's animation (the stage's 0.2 s ease when the import starts or ends).
+  func setEnabled(_ enabled: Bool, motion: Animation?) {
+    guard enabled != isEnabled else { return }
+    isEnabled = enabled
+    TwinLayerMotion.set(glyph, "opacity", to: target, animation: motion)
+  }
+
+  private var target: CGFloat { (hovering || open ? 0.6 : 1) * (isEnabled ? 1 : StandardButtonStyleOpacity.disabled) }
+
+  /// The hover / open dimming: `.animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)`.
   private func refresh() {
-    let target: CGFloat = (hovering || open ? 0.6 : 1) * (isEnabled ? 1 : StandardButtonStyleOpacity.disabled)
     TwinLayerMotion.set(glyph, "opacity", to: target, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
   }
 
@@ -1273,8 +1390,12 @@ final class TwinImportOptionsView: NSView {
   }
 
   private func rebuild() {
-    let key = "\(flow.profiles.map(\.id))|\(String(describing: flow.profile?.id))|\(flow.kinds)|\(flow.selectedTypes.sorted { "\($0)" < "\($1)" })|\(flow.keychainAllowed)"
-    if key != builtKey {
+    // The rows are built again when what they say changes; a switch turned only changes its state, so the switch the user
+    // clicked keeps sliding (today's `Toggle` is the same switch from frame to frame).
+    let key = "\(flow.profiles.map(\.id))|\(String(describing: flow.profile?.id))|\(flow.kinds)|\(flow.keychainAllowed)"
+    if key == builtKey {
+      for case let row as TwinPrefToggleRow in rows { if let type = row.type { row.isOn = flow.selectedTypes.contains(type) } }
+    } else {
       builtKey = key
       for row in rows { row.removeFromSuperview() }
       rows = []
@@ -1286,11 +1407,13 @@ final class TwinImportOptionsView: NSView {
       }
       for kind in flow.kinds {
         let type = kind.type
-        rows.append(TwinPrefToggleRow(title: kind.title, subtitle: subtitle(kind), disabled: kind.count == 0, note: countText(kind),
-                                      isOn: flow.selectedTypes.contains(type)) { [weak self] on in
+        let row = TwinPrefToggleRow(title: kind.title, subtitle: subtitle(kind), disabled: kind.count == 0, note: countText(kind),
+                                    isOn: flow.selectedTypes.contains(type)) { [weak self] on in
           guard let self else { return }
           if on { self.flow.selectedTypes.insert(type) } else { self.flow.selectedTypes.remove(type) }
-        })
+        }
+        row.type = type
+        rows.append(row)
       }
       for row in rows { addSubview(row) }
     }
@@ -1387,9 +1510,21 @@ final class TwinPrefToggleRow: NSView {
   private let toggle = NSSwitch()
   private let hasNote: Bool
   private let hasSubtitle: Bool
+  private let disabled: Bool
   private var target: TwinImportAction?
+  /// The kind it turns on (the import's options).
+  var type: ImportDataType?
+  /// On or off (set from the state: the switch already shows a click's).
+  var isOn: Bool {
+    get { toggle.state == .on }
+    set {
+      let state: NSControl.StateValue = (disabled ? false : newValue) ? .on : .off
+      if toggle.state != state { toggle.state = state }
+    }
+  }
 
   init(title: String, subtitle: String?, disabled: Bool, note: String?, isOn: Bool, set: @escaping (Bool) -> Void) {
+    self.disabled = disabled
     hasNote = note != nil
     hasSubtitle = !(subtitle ?? "").isEmpty
     super.init(frame: .zero)
@@ -1544,7 +1679,7 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
     }
   }
 
-  override func update() {
+  override func update(_ motion: Animation? = nil) {
     let key = flow.extensions.map { "\($0.id)|\(importer.isInstalled($0.id))|\(flow.requestedExtensionIDs.contains($0.id))" }.joined(separator: ";")
       + app.palette.accent.rgba(for: effectiveAppearance).hex
     guard key != builtKey else { return }
