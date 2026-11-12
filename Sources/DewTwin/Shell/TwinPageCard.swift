@@ -187,6 +187,8 @@ final class TwinPageCard: NSView {
     guard let tab, !tab.isNewPage else {
       container.show(nil, frame: contentInClip)
       showNewPage(true)
+      findBar?.removeFromSuperview()
+      findBar = nil
       return
     }
     showNewPage(false)
