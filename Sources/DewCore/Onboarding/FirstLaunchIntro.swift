@@ -39,7 +39,8 @@ public enum FirstLaunchIntro {
   /// the focus, only when it's a prompt: an app with no place in the Dock (macOS's permission and password asks come from
   /// such agents) or one of the prompt owners (`IntroStage.promptOwners`). An ordinary app's new window (one opened
   /// behind, a second document, a hover window) stays where it is, and Dew keeps the focus the person gave it with Get
-  /// started (the focus went back to the app they were on).
+  /// started, rather than handing it back to the app they were on. It goes by whose window it is, not what
+  /// it is, so a Dock app's own sign-in window waits and a menu-bar app's ordinary one comes forward.
   public static func isPopup(ownerIsRegularApp: Bool, ownerName: String?, promptOwners: Set<String>) -> Bool {
     !ownerIsRegularApp || ownerName.map(promptOwners.contains) == true
   }
