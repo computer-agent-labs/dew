@@ -279,6 +279,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   private let dot = CALayer()
   private let badge = TwinNumberBadge()
   private let content = CALayer()
+  /// Open in another window: the tile pressed into the glass, over the chip and under the icon.
+  private let glass = TwinPressedInGlass()
 
   init(app: AppState, controller: WorkspaceRowController, workspace: Workspace) {
     self.workspace = workspace
@@ -286,6 +288,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     content.actions = ["opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(content)
     content.addSublayer(chip)
+    content.addSublayer(glass)
+    layerUsesCoreImageFilters = true
     for l in [icon, corner, dot] {
       l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull(), "opacity": NSNull(),
                    "backgroundColor": NSNull()]
@@ -368,7 +372,10 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     let motion = shownOn == nil || shownOn == on ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
     shownOn = on
     TwinLayerMotion.set(chip, "opacity", to: on ? 1 : 0, animation: motion)
-    if shownElsewhere { TwinStub.notBuilt("workspace row tile's pressed-in glass") }
+    glass.isHidden = !shownElsewhere
+    if shownElsewhere {
+      glass.update(rect: cell, cornerRadius: WorkspaceRowSlots.cellRadius, dark: ColorMath.isDark(appearance))
+    }
     // Every icon in the same 18 pt box (an emoji, a symbol and a picture take the same room), in a 20 pt frame.
     let placeholder = false
     let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
