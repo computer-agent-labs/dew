@@ -581,8 +581,12 @@ final class TwinArchivedWorkspaceCard: NSView {
         let work = DispatchWorkItem { [weak self] in
           guard let self, let l = self.word.layer else { return }
           TwinLayerMotion.set(l, "opacity", to: target, animation: motion)
+          // The word's room grows (or goes) on the same curve: the tray slides over as the word comes in.
           self.wordShown = self.cardHovered
+          self.layoutMotion = motion
           self.needsLayout = true
+          self.layoutSubtreeIfNeeded()
+          self.layoutMotion = nil
         }
         pendingWord = work
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
@@ -590,9 +594,12 @@ final class TwinArchivedWorkspaceCard: NSView {
     }
     private var wordShown = false
     private var pendingWord: DispatchWorkItem?
+    /// The curve the next layout's moves run on (the word coming or going), nil otherwise.
+    private var layoutMotion: Animation?
     private let empty = CALayer()
     private let filled = CALayer()
     private let word = NSTextField(labelWithString: "Revive")
+    private let wordMask = CALayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -603,6 +610,12 @@ final class TwinArchivedWorkspaceCard: NSView {
       word.font = NSFont.systemFont(ofSize: 13).rounded(weight: .regular)
       word.wantsLayer = true
       word.layer?.opacity = 0
+      // `Text(hoveringCard ? "Revive" : "")`: the word's room grows from nothing, its letters revealed as it does (a mask that
+      // widens, so the text is never squeezed).
+      wordMask.backgroundColor = NSColor.black.cgColor
+      wordMask.anchorPoint = .zero
+      wordMask.actions = ["bounds": NSNull(), "position": NSNull()]
+      word.layer?.mask = wordMask
       content.addSubview(word)
     }
 
@@ -632,14 +645,19 @@ final class TwinArchivedWorkspaceCard: NSView {
         TwinSymbols.image(name, pointSize: 16, weight: .semibold, color: ink, appearance: appearance, scale: scale).map { (l, $0) }
       }
       let gw = glyphs.map(\.1.size.width).max() ?? 16
-      let total = gw + (wordShown ? 5 + ws.width - 4 : 0)
+      // `HStack(spacing: 5)` keeps its gap beside the empty `Text("")` too: the tray sits 2.5 pt left of centre at rest.
+      let total = gw + 5 + (wordShown ? ws.width - 4 : 0)
       let x = (bounds.width - total) / 2
       for (l, image) in glyphs {
         l.contents = image.image
         l.contentsScale = image.scale
-        l.frame = CGRect(x: x + (gw - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        let place = CGRect(x: x + (gw - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        if l.frame != place { TwinLayerMotion.set(l, frame: place, animation: layoutMotion) }
       }
-      word.frame = CGRect(x: x + gw + 5 - 2, y: (bounds.height - ws.height) / 2, width: ws.width, height: ws.height)
+      let place = CGRect(x: x + gw + 5 - 2, y: (bounds.height - ws.height) / 2, width: ws.width, height: ws.height)
+      if word.frame != place { TwinLayerMotion.set(word, frame: place, animation: layoutMotion) }
+      let shown = CGRect(x: 0, y: 0, width: wordShown ? ws.width : 0, height: ws.height)
+      if wordMask.frame != shown { TwinLayerMotion.set(wordMask, frame: shown, animation: layoutMotion) }
     }
   }
 
