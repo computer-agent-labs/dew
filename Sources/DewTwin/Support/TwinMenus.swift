@@ -1,0 +1,182 @@
+import AppKit
+import DewCore
+
+/// Menus in AppKit from `DewMenuItem`s (the list today's SwiftUI menus are drawn from, DewMenuItem+SwiftUI.swift's
+/// `DewMenuContent`): a button with its symbol, a tick, greyed out when not enabled; a submenu; a divider; a section's
+/// title then its items, as AppKit draws a SwiftUI `Section`.
+@MainActor
+enum TwinMenus {
+  static func menu(_ items: [DewMenuItem]) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    add(items, to: menu)
+    return menu
+  }
+
+  private static func add(_ items: [DewMenuItem], to menu: NSMenu) {
+    for item in items {
+      switch item.kind {
+      case .divider:
+        menu.addItem(.separator())
+      case .section(let inner):
+        if !item.title.isEmpty { menu.addItem(NSMenuItem.sectionHeader(title: item.title)) }
+        add(inner, to: menu)
+      case .submenu(let inner):
+        let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+        entry.image = image(item)
+        entry.isEnabled = item.enabled
+        entry.submenu = Self.menu(inner)
+        menu.addItem(entry)
+      case .action(let perform):
+        let target = Target(perform)
+        let entry = NSMenuItem(title: item.title, action: #selector(Target.run), keyEquivalent: "")
+        entry.target = target
+        entry.representedObject = target
+        entry.image = image(item)
+        entry.state = item.checked ? .on : .off
+        entry.isEnabled = item.enabled
+        if item.role == .destructive {
+          entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: NSColor.systemRed])
+        }
+        menu.addItem(entry)
+      }
+    }
+  }
+
+  private static func image(_ item: DewMenuItem) -> NSImage? {
+    item.image ?? item.systemImage.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+  }
+
+  @MainActor
+  private final class Target: NSObject {
+    let perform: @MainActor () -> Void
+    init(_ perform: @escaping @MainActor () -> Void) { self.perform = perform }
+    @objc func run() { perform() }
+  }
+}
+
+/// A page row's context menu (Sidebar/Rows/TabRowMenuContent.swift's `TabRowMenuContent`, as `DewMenuItem`s): the same
+/// items, order, titles, symbols, enabled states and actions.
+///
+/// Not built yet: the folder items (`FolderPageMenuItems`; `TwinStub`).
+@MainActor
+enum TwinTabRowMenu {
+  static func items(for tab: BrowserTab, app: AppState) -> [DewMenuItem] {
+    let workspace = tab.workspace
+    let isSelectMode = workspace?.isSelectMode ?? false
+    let selectionOrTab: [BrowserTab] = isSelectMode ? (workspace?.liveState.selection ?? [tab]) : [tab]
+    let roots = selectionOrTab.selectionRoots
+    var items: [DewMenuItem] = []
+    items.append(.button("Mark as done", systemImage: "checkmark") {
+      for (i, t) in roots.enumerated() { app.actions.removeTab(t, stackUndo: i != 0) }
+      if isSelectMode, let ws = workspace { app.actions.clearSelection(in: ws) }
+    })
+    items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: isSelectMode || tab.liveState.hasBrowser) {
+      for t in selectionOrTab { app.effects.unload(t) }
+    })
+    items.append(.divider)
+    if isSelectMode {
+      items.append(.button("Lock all", systemImage: "lock") { app.actions.lockTabs(selectionOrTab, locked: true) })
+      items.append(.button("Unlock all", systemImage: "lock.open") { app.actions.lockTabs(selectionOrTab, locked: false) })
+    } else {
+      items.append(.button(tab.locked ? "Unlock" : "Lock", systemImage: tab.locked ? "lock.open" : "lock") { app.actions.toggleLock(tab) })
+    }
+    items.append(.menu("Locked Navigation", systemImage: "lock.rotation", enabled: !isSelectMode && tab.locked, [
+      .button("Reset to Locked URL", systemImage: "arrow.left", enabled: tab.canGoBackToLockedURL) {
+        if let url = app.actions.resetToLockedURL(tab) { app.runtime.navigate(tab, to: url) }
+      },
+      .button("Edit locked URL", systemImage: "lock.doc") { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
+      .button("Replace locked URL with current", systemImage: "lock.doc", enabled: tab.canGoBackToLockedURL) {
+        app.actions.replaceLockedURLWithCurrent(tab)
+      },
+    ]))
+    items.append(.divider)
+    items.append(.button("Rename", systemImage: "character.cursor.ibeam") { app.sidebar.renamingTabID = tab.id })
+    if isSelectMode {
+      items.append(.button("Indent", systemImage: "chevron.right") {
+        for t in selectionOrTab where !t.isSubTab { app.actions.makeSubtab(t, canUndo: false) }
+      })
+      items.append(.button("Remove indents", systemImage: "chevron.left") {
+        for t in selectionOrTab where t.isSubTab { app.actions.removeSubtab(t, canUndo: false) }
+      })
+    } else if tab.isSubTab {
+      items.append(.button("Remove indent", systemImage: "chevron.left") { app.actions.removeSubtab(tab) })
+    } else {
+      items.append(.button("Indent", systemImage: "chevron.right",
+                           enabled: !(workspace?.primaryTabs.first === tab || SubtabUseCase.attachmentParent(for: tab) == nil)) {
+        app.actions.makeSubtab(tab)
+      })
+    }
+    if !isSelectMode {
+      items.append(.button("Duplicate", systemImage: "doc.on.doc") { app.actions.duplicateTab(tab, belowTab: tab) })
+    }
+    TwinStub.notBuilt("folder items in the page menu")
+    items.append(.button("Tag with…", systemImage: "tag", enabled: false) {})
+    if tab.liveState.isMuted {
+      items.append(.button("Unmute page", systemImage: "speaker.wave.2.fill") { app.runtime.browser(for: tab)?.setAudioMuted(false) })
+    } else {
+      items.append(.button("Mute page", systemImage: "speaker.slash.fill", enabled: tab.liveState.hasBrowser) {
+        app.runtime.browser(for: tab)?.setAudioMuted(true)
+      })
+    }
+    items.append(.divider)
+    items.append(.button(tab.displayInSideView ? "Shift to Main area" : "Shift to Split screen",
+                         systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill") {
+      let toSide = !tab.displayInSideView
+      for t in roots where t.displayInSideView != toSide { app.actions.toggleTabInSideView(t) }
+    })
+    if tab.liveState.miniWindowID != nil {
+      items.append(.button("Return to main window", systemImage: "pip.exit") { app.effects.returnFromMiniWindow(tab) })
+    } else {
+      items.append(.button("Open in mini-window", systemImage: "pip") { app.effects.openMiniWindows(for: [tab]) })
+    }
+    if !isSelectMode, app.actions.editsApplets(in: workspace) {
+      items.append(.button("Pin as Applet", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
+    }
+    let targets = app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSpecial && app.actions.canMove(tab, to: $0) }
+    items.append(.menu("Move to…", systemImage: "arrow.left.arrow.right", targets.map { target in
+      .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }
+    } + [.divider, .button("Create new workspace") {
+      // Private pages go to a new private workspace; the others to one named for its pages (no more
+      // throwaway quick workspaces).
+      if tab.isPrivatePage {
+        let ws = app.actions.createPrivateWorkspace(goTo: false)
+        for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: ws, stackUndo: i != 0) }
+        app.actions.goToWorkspace(ws)
+      } else {
+        app.actions.createWorkspace(movingIn: roots)
+      }
+    }]))
+    items.append(.divider)
+    var select: [DewMenuItem] = [isSelectMode
+      ? .button("Quit multiselect") { if let ws = workspace { app.actions.clearSelection(in: ws) } }
+      : .button("Select") { app.actions.toggleSelection(tab) }]
+    if let ws = workspace, ws.liveState.selection.count == ws.tabs.count, isSelectMode {
+      select.append(.button("Deselect all") { app.actions.clearSelection(in: ws) })
+    } else if let ws = workspace {
+      select.append(.button("Select all") { app.actions.selectAll(in: ws) })
+    }
+    items.append(.menu("Multi-select", systemImage: "checklist", select))
+    items.append(.divider)
+    items.append(.menu("Share", systemImage: "paperplane.fill", [
+      .button("Send outside Dew", systemImage: "square.and.arrow.up") {
+        if let url = tab.url { NSSharingServicePicker(items: [url]).show(relativeTo: .zero, of: NSApp.keyWindow?.contentView ?? NSView(), preferredEdge: .minY) }
+      },
+      .button("Copy link", systemImage: "link") {
+        guard let url = tab.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        app.toasts.post(Toast(title: "Copied link", text: url.host() ?? "", icon: "link", iconColorRole: .accent))
+      },
+    ]))
+    items.append(.menu("Co-browsing", systemImage: "person.line.dotted.person.fill", enabled: false, [
+      .button("Add to Shared Section", enabled: false) {}, .button("Create a Private copy", enabled: false) {}, .divider,
+      .button("Turn on co-browsing", enabled: false) {},
+    ]))
+    if let host = tab.url?.host() {
+      items.append(.divider)
+      items.append(.button("Settings for \(host)", systemImage: "doc.badge.gearshape", enabled: false) {})
+    }
+    return items
+  }
+}

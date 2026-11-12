@@ -7,8 +7,8 @@ import DewCore
 /// A sub-page sits 30 pt in. The list works out the hover from the pointer (`TabListController.reconcileHover`, shared);
 /// the row reads it. A click goes where today's does (`AppState.clickTabRow`).
 ///
-/// Built so far: the row at rest and hovered, the click. Not yet: the press travel, the loading progress fill, the ✓ and
-/// the lock, the caret and collapse count, the sub-page indicator's line, rename, the context menu, the middle click, the
+/// Built so far: the row at rest and hovered, the click, rename, the context menu. Not yet: the press travel, the loading progress fill, the ✓ and
+/// the lock, the caret and collapse count, the sub-page indicator's line, Dew Agent's rename suggestion, the folder items in the context menu, the middle click, the
 /// drag source, the done preview, the rename nudge (`TwinStub`).
 @MainActor
 final class TwinTabRow: NSView {
@@ -21,6 +21,9 @@ final class TwinTabRow: NSView {
   private let favicon: TwinFavicon
   private let title = NSTextField(labelWithString: "")
   private var observation: TwinObservation?
+  /// Rename (TabRowView's `SidebarTextField`): the field over the title, and what's typed.
+  private var renameField: SidebarNSTextField?
+  private var renameText = ""
 
   init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
     self.app = app
@@ -77,6 +80,7 @@ final class TwinTabRow: NSView {
     _ = app.palette.frameHighlight
     _ = app.palette.neutralSelection == nil
     _ = app.preferences.colorScheme
+    _ = app.sidebar.renamingTabID
   }
 
   // MARK: State (TabRowView's)
@@ -131,7 +135,45 @@ final class TwinTabRow: NSView {
     let textX = slot.maxX + Metrics.tabPadding
     title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2, width: max(0, pillRect.maxX - Metrics.tabPadding - 7 - textX),
                          height: textHeight)
+    updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: title.frame.width, height: 16))
   }
+
+  private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
+
+  /// TabRowView's rename: the field in the title's place (13 pt, the accent's caret), from the page's own custom title
+  /// (empty: its title is the placeholder); Return or a click away renames, Esc cancels.
+  private func updateRename(frame: CGRect) {
+    guard isRenaming else {
+      renameField?.removeFromSuperview()
+      renameField = nil
+      title.isHidden = false
+      return
+    }
+    title.isHidden = true
+    let field = renameField ?? {
+      let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: true, accent: app.palette.accent)
+      field.endsOnClickAway = true
+      field.drawsBackground = false
+      field.backgroundColor = .clear
+      field.isBezeled = false
+      field.isBordered = false
+      field.focusRingType = .none
+      field.usesSingleLineMode = true
+      field.lineBreakMode = .byTruncatingTail
+      field.cell?.isScrollable = true
+      field.cell?.wraps = false
+      field.placeholderString = tab.renamePlaceholder
+      renameText = tab.overriddenTitle ?? ""
+      field.stringValue = renameText
+      field.delegate = self
+      addSubview(field)
+      renameField = field
+      if tab.overriddenTitle == nil { TwinStub.notBuilt("Dew Agent's title suggestion in rename") }
+      return field
+    }()
+    field.frame = frame
+  }
+
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -141,7 +183,13 @@ final class TwinTabRow: NSView {
   // MARK: Click
 
   override func mouseDown(with event: NSEvent) {
-    if event.clickCount >= 2 { TwinStub.notBuilt("rename by double-click") }
+    // A double click renames (TabRowView's `startRename`), not in select mode.
+    if event.clickCount == 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
+  }
+
+  /// The page's context menu (`TabRowMenuContent`).
+  override func menu(for event: NSEvent) -> NSMenu? {
+    TwinMenus.menu(TwinTabRowMenu.items(for: tab, app: app))
   }
 
   override func mouseUp(with event: NSEvent) {
@@ -152,5 +200,39 @@ final class TwinTabRow: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     if !tab.isActiveInTabList(appletOpen: appletOpen) { addCursorRect(bounds, cursor: .pointingHand) }
+  }
+}
+
+extension TwinTabRow: NSTextFieldDelegate {
+  func controlTextDidBeginEditing(_ notification: Notification) {
+    (notification.object as? SidebarNSTextField)?.configureEditor()
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    renameText = (notification.object as? NSTextField)?.stringValue ?? renameText
+  }
+
+  /// A click away keeps what was typed, as Return does.
+  func controlTextDidEndEditing(_ notification: Notification) {
+    guard isRenaming else { return }
+    app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+    app.sidebar.renamingTabID = nil
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    switch commandSelector {
+    case #selector(NSResponder.insertNewline(_:)):
+      textView.selectedRange = NSRange(location: 0, length: (textView.string as NSString).length)
+      app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+      let app = self.app
+      DispatchQueue.main.async { app.sidebar.renamingTabID = nil }
+      return true
+    case #selector(NSResponder.cancelOperation(_:)):
+      renameText = tab.overriddenTitle ?? ""
+      app.sidebar.renamingTabID = nil
+      return true
+    default:
+      return false
+    }
   }
 }
