@@ -1,5 +1,19 @@
-/// The AppKit twin of Dew: this build's app has no SwiftUI. Shared code that must tell the two
-/// apart reads this (in today's app the same name is false, TwinBuild+Today.swift... not needed yet).
+import Foundation
+
+/// The AppKit twin of Dew: this build's app has no SwiftUI.
 enum TwinBuild {
   static let isTwin = true
+
+  /// Printed once at launch, so a measuring run can prove which arm it ran: the twin,
+  /// and whether the frame's glass is on (`DEW_TWIN_BARE=1` turns it off).
+  static let launchLine: String = {
+    let bare = ProcessInfo.processInfo.environment["DEW_TWIN_BARE"] == "1"
+    return "DEW_ARM twin=appkit glass=\(bare ? "bare" : "on")"
+  }()
+
+  @MainActor static func announce() {
+    print(launchLine)
+    fflush(stdout)
+    FileHandle.standardError.write((launchLine + "\n").data(using: .utf8)!)
+  }
 }

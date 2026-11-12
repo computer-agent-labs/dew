@@ -26,6 +26,7 @@ final class TwinRootView: NSView {
     mainCard = TwinPageCard(app: app, pane: .main)
     topBar = TwinTopBar(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
+    TwinRootView.announceOnce()
     wantsLayer = true
     addSubview(frameBackground)
     addSubview(cardShadow)
@@ -38,6 +39,13 @@ final class TwinRootView: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  private static var announced = false
+  private static func announceOnce() {
+    guard !announced else { return }
+    announced = true
+    TwinBuild.announce()
+  }
 
   // MARK: Layout
 
