@@ -276,7 +276,7 @@ struct ModalTextFieldHeader<Content: View, Settings: View>: View {
                 .contentShape(Rectangle())
                 .accessibilityLabel(showSettings ? "Hide options" : "Options")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.dewPlain)
             .padding(.trailing, 10)
           }
         }

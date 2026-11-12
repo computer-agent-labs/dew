@@ -93,7 +93,7 @@ struct SettingsSelectableRow: View {
       .background(theme.accent.opacity(selected ? 0.12 : hovered ? 0.06 : 0))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .cmdHover { hovering in
       guard hoverEnabled else { return }
       hovered = hovering
@@ -132,7 +132,7 @@ struct SettingsMenuButton<Cells: View>: View {
       // The whole box takes the click, not only the words (its hover fill is clear at rest).
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .cmdHover { hovered = $0 }
     .popover(isPresented: Binding(get: { isPresented && hasChoices }, set: { isPresented = $0 }), arrowEdge: .bottom) {
       VStack(spacing: 0) { cells() }
@@ -173,7 +173,7 @@ struct SettingsMenuCell<Leading: View>: View {
       .contentShape(Rectangle())
       .cmdHover { hovering = $0 }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .accessibilityIdentifier("preferences.menuCell.\(id ?? title)")
     .e2eFrame("preferences.menuCell.\(id ?? title)")
   }

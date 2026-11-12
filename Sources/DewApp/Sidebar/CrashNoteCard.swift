@@ -101,7 +101,7 @@ private struct CrashNoteButton: View {
           .fill(hovering ? colors.hoveredBackground : colors.background))
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .fixedSize()
     .onHover { hovering = $0 }
     .accessibilityIdentifier(id)
@@ -124,7 +124,7 @@ private struct CrashNoteCloseButton: View {
           .fill(Color.primary.opacity(hovering ? 0.07 : 0)))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
     .accessibilityLabel("Close")
     .accessibilityIdentifier("sidebar.crashNote.close")

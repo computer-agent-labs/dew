@@ -197,7 +197,7 @@ private struct HindsightSkippedSitesRow: View {
             HStack(spacing: 4) {
               Text(site).font(SettingsMetrics.subtitleFont)
               Button { keepAgain(site) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
                 .foregroundColor(.secondary)
                 .accessibilityLabel("Keep \(site) again")
             }

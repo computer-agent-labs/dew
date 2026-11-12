@@ -260,7 +260,7 @@ struct AgentMarkerLabel: View {
           .foregroundStyle(Color.alertRed)
           .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .dewPointerStyle(.link)
       .dewToolTip("Stop \(mark.label): its next commands are refused until you resume it")
       .accessibilityIdentifier("agent.marker.stop")
@@ -274,7 +274,7 @@ struct AgentMarkerLabel: View {
             .fixedSize()
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .dewPointerStyle(.link)
         .dewToolTip("Hand this page back to \(mark.label): its next step goes ahead")
         .accessibilityIdentifier("agent.marker.resume")
@@ -515,6 +515,7 @@ struct AgentBannerButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     AgentBannerButton(configuration: configuration, main: main, colour: colour, ink: ink)
+      .dewButtonPointer()
   }
 
   /// White on a deep colour (amaranth, hexflame, persimmon: 3.7–5.9 : 1, bold), near-black on a light one (sunrise, sky,

@@ -155,7 +155,7 @@ struct MigrateBrowserView: View {
         }
         .opacity(hoveredOptions || flow.showOptions ? 0.6 : 1)
         .rotationEffect(.degrees(90))
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .font(.system(size: 20).weight(.semibold))
         .frame(maxWidth: .infinity, alignment: .trailing)
         .cmdHover { hoveredOptions = $0 }

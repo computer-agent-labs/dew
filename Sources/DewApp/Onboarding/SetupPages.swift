@@ -247,7 +247,7 @@ private struct ImportWhatColumn: View {
         if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
       }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     // VoiceOver says whether it comes over (the tick only shows it); done, the row's own words say what landed.
     .accessibilityValue(done ? Text(verbatim: "") : Text(on ? "On" : "Off"))
     // Not `.disabled`: that dims what landed.
@@ -756,7 +756,7 @@ private struct WelcomeColumn: View {
           }
           .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .accessibilityValue(Text(system.keepInDock ? "On" : "Off"))
         .padding(.bottom, 20)
         .e2eFrame("setup.keepInDock")

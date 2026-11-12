@@ -115,7 +115,7 @@ private struct LinkRuleRow: View {
         Button { context.removeLinkRule(id: rule.id) } label: {
           Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .dewToolTip("Remove this rule")
         .accessibilityIdentifier("preferences.linkRules.remove.\(rule.text)")
         .e2eFrame("preferences.linkRules.remove.\(rule.text)")

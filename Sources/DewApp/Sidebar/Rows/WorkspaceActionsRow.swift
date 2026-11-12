@@ -158,7 +158,7 @@ struct TidyBroomButton: View {
         .smoothCornerRadius(7)
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .disabled(!enabled)
       .allowsHitTesting(!busy)
       .opacity(enabled ? 1 : 0.45)
@@ -224,7 +224,7 @@ struct ClearWorkspaceButton: View {
         .smoothCornerRadius(7)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.45)
     .dewToolTip(underRow ? [] : [DewToolTip("Close the unlocked pages in this workspace")], side: .trailing)

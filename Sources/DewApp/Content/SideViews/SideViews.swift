@@ -113,7 +113,7 @@ struct DownloadsSideView: View {
           Text("Back").font(.body)
         }
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .accessibilityIdentifier("sideView.downloads.back")
 
       Text("Downloads").font(.title3.bold())
@@ -122,7 +122,7 @@ struct DownloadsSideView: View {
 
       if app.downloads.hasDownloads {
         Button("Clear all") { app.downloads.clearInactive() }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .font(.callout)
           .foregroundStyle(Color.secondary.opacity(0.6))
           .accessibilityIdentifier("sideView.downloads.clearAll")
@@ -183,27 +183,27 @@ private struct DownloadRow: View {
         if entry.state == .completed {
           if entry.tidied != nil {
             Button("Undo") { app.effects.undoTidy(entry) }
-              .buttonStyle(.plain)
+              .buttonStyle(.dewPlain)
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(Color.secondary)
               .dewToolTip("Give the file its first name back")
               .accessibilityIdentifier("sideView.downloads.undoRename")
           }
           Button(isPDF ? "Open" : "Show", action: openOrShow)
-            .buttonStyle(.plain)
+            .buttonStyle(.dewPlain)
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(hovering ? palette.accent : Color.secondary)
         } else if entry.isActive {
           if entry.danger != .none {
             Button("Keep") { app.effects.keepDownload(entry) }
-              .buttonStyle(.plain)
+              .buttonStyle(.dewPlain)
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(hovering ? palette.accent : Color.secondary)
           }
           Button { entry.item?.cancel() } label: {
             Image(systemName: "multiply.circle.fill")
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .dewToolTip(entry.danger != .none ? "Delete" : "Cancel download")
           .accessibilityLabel(entry.danger != .none ? "Delete" : "Cancel download")
           .foregroundStyle(.secondary)

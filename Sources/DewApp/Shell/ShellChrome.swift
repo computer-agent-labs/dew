@@ -908,6 +908,7 @@ private struct PeekButtonStyle: ButtonStyle {
       .modifier(Face(pressed: configuration.isPressed))
       .scaleEffect(configuration.isPressed ? 0.95 : 1)
       .animationWrapper(.interactiveSpring(), value: configuration.isPressed)
+      .dewButtonPointer()
   }
 
   private struct Face: ViewModifier {

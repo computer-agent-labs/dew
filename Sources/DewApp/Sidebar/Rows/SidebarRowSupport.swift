@@ -151,6 +151,7 @@ struct TabBindingButtonStyle: ButtonStyle {
   @Binding var hovering: Bool
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.tabActionStyle(.icon, hovering: $hovering)
+      .dewButtonPointer()
   }
 }
 

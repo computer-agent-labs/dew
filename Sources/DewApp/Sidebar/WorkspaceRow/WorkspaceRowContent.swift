@@ -297,6 +297,7 @@ extension EnvironmentValues {
 struct WorkspaceRowPressStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     PressBody(configuration: configuration)
+      .dewButtonPointer()
   }
 
   private struct PressBody: View {

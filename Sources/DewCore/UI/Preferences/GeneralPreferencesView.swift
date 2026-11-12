@@ -106,7 +106,7 @@ struct ThemePickerRow: View {
             selection = scheme
             if scheme == .custom { editCustom?() }
           } label: { tile(scheme) }
-            .buttonStyle(.plain)
+            .buttonStyle(.dewPlain)
             .cmdHover { hovered = $0 ? scheme : nil }
             .accessibilityLabel("\(scheme.title) theme")
             .accessibilityAddTraits(selection == scheme ? .isSelected : [])

@@ -76,7 +76,7 @@ struct PermissionGuideView: View {
         .background(Circle().fill(Color.primary.opacity(0.07)))
         .contentShape(Circle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .dewToolTip("Back to \(appName)")
     .accessibilityLabel("Back to \(appName)")
     .accessibilityIdentifier("permissionGuide.back")
@@ -107,7 +107,7 @@ struct PermissionGuideView: View {
           // Turned on, but seen only by a reopened Dew (macOS's own "Later" chosen): the reopen from here too.
           if permission.macOSMayRelaunch {
             Button("Already on? Reopen \(appName)") { guide.relaunch() }
-              .buttonStyle(.plain)
+              .buttonStyle(.dewPlain)
               .font(.system(size: 11.5, weight: .semibold))
               .foregroundStyle(accent)
               .e2eFrame("permissionGuide.relaunchFallbackFrame")
@@ -141,7 +141,7 @@ struct PermissionGuideView: View {
       // Recording where macOS reads it once per process): after a while, offer the reopen anyway.
       if waitedLong && permission.macOSMayRelaunch {
         Button("Already on? Reopen \(appName)") { guide.relaunch() }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .font(.system(size: 11.5, weight: .semibold))
           .foregroundStyle(accent)
           .accessibilityIdentifier("permissionGuide.relaunchFallback")
@@ -215,6 +215,7 @@ private struct QuietButtonStyle: ButtonStyle {
       .scaleEffect(configuration.isPressed ? 0.98 : 1)
       .contentShape(Rectangle())
       .onHover { hovering = $0 }
+      .dewButtonPointer()
   }
 }
 

@@ -104,7 +104,7 @@ struct ReportSheetView: View {
         if isProblem {
           // Every ticked file, as it would go, in a folder of its own.
           Button("See everything") { ReportSheetView.showEverything(bundle.attachments(crash: crash, includeCrash: includeCrash)) }
-            .buttonStyle(.link)
+            .buttonStyle(.link).dewButtonPointer()
             .disabled(selection.count == 0)
             .accessibilityIdentifier("report.seeEverything")
         }
@@ -125,7 +125,7 @@ struct ReportSheetView: View {
           .e2eFrame("report.includeCrash")
           // What's sent, not the original: a copy with the redactions, shown in Finder.
           Button("Show") { ReportSheetView.showRedacted(crash) }
-            .buttonStyle(.link)
+            .buttonStyle(.link).dewButtonPointer()
             .accessibilityIdentifier("report.showCrash")
         }
         Text(crash.tooLarge ? "It's too large to send." : "Your name and folders are taken out before it's sent.")
@@ -415,7 +415,7 @@ private struct ReportRow: View {
       .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
     .accessibilityIdentifier("reports.row.\(report.number)")
     .e2eFrame("reports.row.\(report.number)")
@@ -488,7 +488,7 @@ private struct ReportThreadView: View {
       HStack(spacing: 8) {
         Image(systemName: "paperclip").foregroundStyle(.secondary)
         Text("Crash report sent (\(ByteCountFormatter.string(fromByteCount: Int64(crash.bytes), countStyle: .file)))")
-        Button("Delete it") { deleteAttachments() }.buttonStyle(.link)
+        Button("Delete it") { deleteAttachments() }.buttonStyle(.link).dewButtonPointer()
           .accessibilityIdentifier("report.thread.deleteAttachments")
       }
       .font(.callout)

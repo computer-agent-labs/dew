@@ -804,7 +804,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
-      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width)
+      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
+                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }

@@ -320,7 +320,7 @@ struct SetupPromptCallout: View {
           HStack(spacing: 14) {
             ForEach(actions) { action in
               Button(action.title, action: action.run)
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(SetupColors.accent)
                 .e2eFrame("setup.callout.\(action.id)")

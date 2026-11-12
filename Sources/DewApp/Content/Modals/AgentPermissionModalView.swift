@@ -111,7 +111,7 @@ private struct AgentScopeChooser: View {
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? palette.accent : Color.clear))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier("agentPermission.scope.\(id)")
     .e2eFrame("agentPermission.scope.\(id)")

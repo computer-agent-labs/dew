@@ -60,6 +60,7 @@ struct DewToolTipAnchor: NSViewRepresentable {
         while ObjectIdentifier(window) != moved, let parent = window.parent { window = parent }
         return ObjectIdentifier(window) == moved && !self.pointerIsOverAnchor
       }
+      session.pointerIsOver = { [weak self] in self?.pointerIsOnAnchor ?? false }
       // Not while another app is in front (a control that tracks the pointer in the background would start one).
       guard isPresented, let parent = anchor.window, layer == .standalone || NSApp.isActive,
             DewToolTipCenter.shared.gate(parent, layer) else {
@@ -83,6 +84,11 @@ struct DewToolTipAnchor: NSViewRepresentable {
         return
       }
       if let shown, shown.rows == rows, shown.layout == layout, shown.dark == (scheme == .dark), window != nil { return }
+      // One bubble at a time: another up whose control the pointer is on keeps it, and this one doesn't show.
+      if window == nil, !DewToolTipCenter.shared.mayPresent(session) {
+        Task { @MainActor in DewToolTipCenter.shared.dismiss(session) }
+        return
+      }
       shown = (rows, layout, scheme == .dark)
       place = { [weak self, weak anchor, weak session] in
         guard let self, let anchor, let session, self.window != nil else { return }
@@ -134,6 +140,15 @@ struct DewToolTipAnchor: NSViewRepresentable {
       } else {
         window.orderOut(nil)
       }
+    }
+
+    /// The pointer is on the control itself, nothing over it there (which of two bubbles stays, `mayPresent`): no
+    /// slack, or two neighbours (a title and its row's lock) would both claim it.
+    private var pointerIsOnAnchor: Bool {
+      guard let anchor, let window = anchor.window, window.isVisible, !anchor.isHiddenOrHasHiddenAncestor else { return false }
+      let point = NSEvent.mouseLocation
+      guard window.convertToScreen(anchor.convert(anchor.bounds, to: nil)).contains(point) else { return false }
+      return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber
     }
 
     /// The pointer is over the control, give or take the few points a hover area can reach past it.

@@ -176,7 +176,7 @@ struct SignInModalView: View {
           LoadingEllipsisText(text: providers.isWaitingForSafari ? "Finish signing in with Apple in Safari"
             : providers.appleWebView != nil ? "Finish signing in with Apple" : "Waiting for Google")
           Button("Cancel") { providers.cancel() }
-            .buttonStyle(.plain)
+            .buttonStyle(.dewPlain)
             .foregroundStyle(.secondary)
             .underline()
             .e2eFrame("signin.cancelProvider")
@@ -234,7 +234,7 @@ struct SignInModalView: View {
           .e2eFrame("signin.back")
       }
       .disabled(account.isSubmittingCode)
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .font(.system(size: 12.5))
       .foregroundStyle(.secondary)
       .underline()
@@ -301,7 +301,7 @@ struct SignInModalView: View {
         .font(.system(size: 12.5))
         .padding(.top, 8)
       Button("Skip") { skipName(account) }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .font(.system(size: 12.5))
         .foregroundStyle(.secondary)
         .underline()
@@ -366,7 +366,7 @@ struct SignInModalView: View {
           env?.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions())
           env?.modals.dismiss()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .foregroundColor(.secondary)
         .underline()
       }
@@ -438,7 +438,7 @@ struct SignInModalView: View {
           .e2eFrame("signin.back")
       }
       .disabled(account.isSubmittingCode)
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .font(.callout)
       .foregroundColor(.secondary)
     }

@@ -181,7 +181,7 @@ public struct ToastClearAllButton: View {
         }
         .overlay(Capsule().strokeBorder(Color.primary.opacity(glass ? 0.05 : 0.3), lineWidth: glass ? 1 : 0.5))
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .scaleEffect(hovering ? 1.02 : 1)
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)

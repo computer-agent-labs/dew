@@ -128,6 +128,8 @@ private extension View {
       .allowsHitTesting(shown)
       .disabled(!shown)
       .accessibilityHidden(!shown)
+      // No tooltip either: a still pointer gets no exit as the column goes.
+      .dewToolTipsHidden(!shown)
       .e2eFrame(shown ? e2eID : e2eID + ".hidden")
   }
 }
@@ -177,7 +179,6 @@ private struct AppletTile: View {
     .buttonStyle(BouncyButtonStyle(scale: 0.95))
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered || active)
-    .dewPointerStyle(active ? nil : .link)
     .dewToolTip(tab.titleForTabRow)
     // Only a favicon on the tile: VoiceOver reads the page's name.
     .accessibilityLabel(tab.titleForTabRow)

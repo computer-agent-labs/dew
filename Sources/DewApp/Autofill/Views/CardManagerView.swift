@@ -100,7 +100,7 @@ struct CardManagerView: View {
                 } label: {
                   CardRow(card: card, isSelected: selection == card.id && !creating)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
                 .e2eFrame("autofill.card.row.\(index)")
               }
             } header: {

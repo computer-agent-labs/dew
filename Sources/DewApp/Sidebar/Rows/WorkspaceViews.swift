@@ -324,6 +324,7 @@ private struct PillPressButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .onChange(of: configuration.isPressed) { _, isPressed in pressed = isPressed }
+      .dewButtonPointer()
   }
 }
 
@@ -513,7 +514,7 @@ struct WorkspaceIconEditor: View {
               }
               .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
         }
       }
       .animationWrapper(.interactiveSpring(), value: tab)
@@ -522,7 +523,7 @@ struct WorkspaceIconEditor: View {
           Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundColor(.secondary)
           TextField(tab == 0 ? "Search emojis by keyword" : "Search icons", text: $query).textFieldStyle(.plain)
           if !query.isEmpty {
-            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }.buttonStyle(.plain)
+            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }.buttonStyle(.dewPlain)
           }
         }
         .padding(6)
@@ -581,7 +582,7 @@ struct WorkspaceIconEditor: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accent.opacity(0.1)))
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
         for p in providers {
           _ = p.loadObject(ofClass: URL.self) { url, _ in
@@ -644,7 +645,7 @@ struct IconCell: View {
       // The whole cell takes the click, not only the glyph.
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
     .e2eFrame("workspaceSettings.iconCell.\(value)")
   }

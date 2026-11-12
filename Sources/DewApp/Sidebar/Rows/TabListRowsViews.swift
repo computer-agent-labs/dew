@@ -187,7 +187,7 @@ struct CreatePageButtonView: View {
           .background(iconColor.opacity(hovering ? 0.1 : 0))
           .smoothCornerRadius(10)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         // No key, no "or just use" (New page in the side has none; ⇧⌘T reopens a page).
         .dewToolTip(app.keycaps(inSide ? .newPageInSide : .newPage).isEmpty ? []
                          : [DewToolTip("or just use", shortcut: app.keycaps(inSide ? .newPageInSide : .newPage))],

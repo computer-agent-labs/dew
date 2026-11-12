@@ -556,7 +556,7 @@ private struct OpenInWorkspaceRow: View {
       .onChange(of: hiddenCount) { hovering = false }
       .frame(minWidth: 200)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .accessibilityIdentifier("miniWindow.openIn.workspace")
     .e2eFrame("miniWindow.openIn.workspace.\(workspace.id.uuidString)")
   }
