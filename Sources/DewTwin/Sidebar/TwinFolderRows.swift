@@ -6,7 +6,10 @@ import DewCore
 /// 60 % bold at 85 %) in the pages' icon column, the folder's icon (open or closed outline in the accent, or its emoji or
 /// symbol) one column right, then its name, 13 pt semibold at 85 %, and closed, "· N pages". A click opens or closes it.
 ///
-/// Not built yet: the ✓'s strikethrough of the name, the drag, the icon picker, the peek, the drop-in glow and
+/// A click bounces it (`BouncyButtonStyle.tab`); a drag of 10 pt picks it up with its pages, its place then a dashed outline,
+/// lit where it lands.
+///
+/// Not built yet: the ✓'s strikethrough of the name, the icon picker, the peek, the drop-in glow and
 /// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
 @MainActor
 final class TwinFolderRow: NSView {
@@ -28,6 +31,9 @@ final class TwinFolderRow: NSView {
   private let save = TwinRenameButton()
   private var doneTip: TwinToolTip?
   private var actionsShown: Bool?
+  private let press = TwinPress.tab
+  private var mouseDownPoint: CGPoint?
+  private let dropOutline = TwinDropOutline()
 
   init(app: AppState, folder: PageFolder) {
     self.app = app
@@ -40,6 +46,7 @@ final class TwinFolderRow: NSView {
     layer?.addSublayer(fill)
     layer?.addSublayer(emboss.light)
     layer?.addSublayer(caret)
+    layer?.addSublayer(dropOutline.layer)
     addSubview(icon)
     for label in [title, count] {
       label.lineBreakMode = .byTruncatingTail
@@ -99,11 +106,15 @@ final class TwinFolderRow: NSView {
       _ = self.app.palette.neutralSelection == nil
       _ = self.app.preferences.colorScheme
       _ = self.app.sidebar.renamingFolderItemID
+      _ = self.isDragged
+      _ = self.app.sidebar.tabDrag?.draggedPosition
     }, changed: { [weak self] _ in self?.needsLayout = true })
     needsLayout = true
   }
 
   private var hovered: Bool { app.sidebar.hoveredFolderItemID == folder.id && !app.sidebar.isDragging }
+  /// This row is the dragged folder's: an outline in its place, lit where it lands.
+  private var isDragged: Bool { app.sidebar.tabDrag.map { $0.draggedFolder === folder } ?? false }
 
   override func layout() {
     super.layout()
@@ -118,6 +129,16 @@ final class TwinFolderRow: NSView {
     let hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 / 3) : palette.frameHighlight
     fill.fillColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered)
+    // Dragged: the row hidden, a dashed outline in its place, lit where it lands.
+    let dragged = isDragged
+    fill.isHidden = dragged
+    caret.isHidden = dragged
+    if dragged { emboss.shadow.isHidden = true; emboss.light.isHidden = true }
+    for view in [icon, title, count] as [NSView] { view.alphaValue = dragged ? 0 : 1 }
+    dropOutline.layer.isHidden = !dragged
+    if dragged {
+      dropOutline.update(pill, in: bounds, color: palette.accent, lit: app.sidebar.tabDrag?.draggedPosition != nil, appearance: appearance)
+    }
     // The caret: in the 25 pt column after 5 pt of padding, the inner box 5 pt in from the pill's top and bottom.
     let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
                         height: pill.height - 2 * Metrics.tabPadding)
@@ -198,11 +219,27 @@ final class TwinFolderRow: NSView {
   }
 
   override func mouseDown(with event: NSEvent) {
+    mouseDownPoint = convert(event.locationInWindow, from: nil)
+    press.down(self)
     if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = folder.id }
   }
 
+  /// 10 pt from where it went down, the folder is picked up with its pages, unless it's being renamed.
+  override func mouseDragged(with event: NSEvent) {
+    press.dragged(event, in: self)
+    guard let start = mouseDownPoint, !app.sidebar.isDragging, app.sidebar.renamingFolderItemID != folder.id else { return }
+    let at = convert(event.locationInWindow, from: nil)
+    if hypot(at.x - start.x, at.y - start.y) >= 10 {
+      mouseDownPoint = nil
+      press.up(self)
+      app.dragController.beginFolderDrag(folder)
+    }
+  }
+
   override func mouseUp(with event: NSEvent) {
-    guard event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    press.up(self)
+    defer { mouseDownPoint = nil }
+    guard mouseDownPoint != nil, event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.toggleCollapse(folder)
   }
 
@@ -461,6 +498,45 @@ final class TwinCardSlice: NSView {
     if t > 0 { path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + t, y: rect.minY), radius: t) }
     path.closeSubpath()
     return path
+  }
+}
+
+/// A folder on another folder's card, where a dragged folder would land as a divider (`FolderRowView`'s `card`): the
+/// card's part behind it, the row indented as the card's pages, with the card's room above its first row and under its
+/// last.
+@MainActor
+final class TwinCardedFolderRow: NSView {
+  let row: TwinFolderRow
+  private let slice = TwinCardSlice()
+  private let app: AppState
+  private var edges: SidebarRow.CardEdges
+
+  init(app: AppState, row: TwinFolderRow, edges: SidebarRow.CardEdges) {
+    self.app = app
+    self.row = row
+    self.edges = edges
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(slice)
+    addSubview(row)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(_ edges: SidebarRow.CardEdges) {
+    self.edges = edges
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    slice.frame = bounds
+    slice.show(edges, palette: app.palette)
+    row.frame = CGRect(x: FolderMetrics.indent, y: edges.paddingTop, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
+                       height: max(0, bounds.height - edges.paddingTop - edges.paddingBottom))
   }
 }
 

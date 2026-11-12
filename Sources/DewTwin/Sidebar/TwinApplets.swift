@@ -186,8 +186,11 @@ final class TwinApplets: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
     override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
-    override func mouseDown(with event: NSEvent) {}
+    private let press = TwinPress(scale: 0.95)
+    override func mouseDown(with event: NSEvent) { press.down(self) }
+    override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
     override func mouseUp(with event: NSEvent) {
+      press.up(self)
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       app.actions.goToApplet(tab)
     }
@@ -263,8 +266,12 @@ final class TwinApplets: NSView {
       needsLayout = true
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    /// `BouncyButtonStyle(scale: 0.95)`; the add box's 0.98.
+    var press = TwinPress(scale: 0.95)
+    override func mouseDown(with event: NSEvent) { press.down(self) }
+    override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
     override func mouseUp(with event: NSEvent) {
+      press.up(self)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
 
@@ -309,6 +316,7 @@ final class TwinApplets: NSView {
 
     override init(frame: NSRect) {
       super.init(frame: frame)
+      press = TwinPress(scale: 0.98)
       first.font = .systemFont(ofSize: 13)
       second.font = .systemFont(ofSize: 11)
       addSubview(first)

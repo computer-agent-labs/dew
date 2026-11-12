@@ -188,8 +188,10 @@ final class TwinWorkspaceColumn: NSView {
       needsLayout = true
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    private let press = TwinPress.workspace
+    override func mouseDown(with event: NSEvent) { press.down(self) }
     override func mouseUp(with event: NSEvent) {
+      press.up(self)
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       app.actions.goToWorkspace(workspace)
     }
@@ -262,8 +264,11 @@ final class NewWorkspaceTile: NSView {
 
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-  override func mouseDown(with event: NSEvent) {}
+  private let press = TwinPress.workspace
+  override func mouseDown(with event: NSEvent) { press.down(self) }
+  override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
   override func mouseUp(with event: NSEvent) {
+    press.up(self)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 

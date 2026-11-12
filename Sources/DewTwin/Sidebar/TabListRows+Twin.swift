@@ -40,7 +40,14 @@ struct RowContent {
       }
       return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab)
     case let .folder(folder, card):
-      if card != nil { TwinStub.notBuilt("folder on another folder's card") }
+      if let card {
+        if let carded = current as? TwinCardedFolderRow {
+          carded.row.show(folder)
+          carded.show(card)
+          return carded
+        }
+        return TwinCardedFolderRow(app: app, row: TwinFolderRow(app: app, folder: folder), edges: card)
+      }
       if let row = current as? TwinFolderRow {
         row.show(folder)
         return row
@@ -79,7 +86,7 @@ struct RowContent {
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
       return current.flatMap { $0 is TwinTabRow || $0 is TwinCardedTabRow || $0 is TwinFolderRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow
-        || $0 is TwinDividerRow || $0 is TwinEmptyDropArea || $0 is TwinFolderDropArea ? nil : $0 } ?? NSView()
+        || $0 is TwinDividerRow || $0 is TwinCardedFolderRow || $0 is TwinEmptyDropArea || $0 is TwinFolderDropArea ? nil : $0 } ?? NSView()
     }
   }
 }
