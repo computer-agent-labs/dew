@@ -92,6 +92,13 @@ public enum SetupDigest {
       }
       out.append("")
     }
+    out += extras(scope)
+    return out.joined(separator: "\n")
+  }
+
+  /// The applet sets and link rules, as lines (the digest's and the outline's last sections).
+  static func extras(_ scope: SetupScope) -> [String] {
+    var out: [String] = []
     if !scope.appletSets.isEmpty {
       out.append("Applets (\(BrowserLibrary.maxApplets) places a set):")
       for set in scope.appletSets {
@@ -107,7 +114,7 @@ public enum SetupDigest {
         out.append("  \(rule.match == .exactly ? "is exactly" : "contains") \(rule.text) → \(target)")
       }
     }
-    return out.joined(separator: "\n")
+    return out
   }
 
   static func line(_ page: SetupScope.PageEntry) -> String {

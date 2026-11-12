@@ -122,7 +122,8 @@ enum SetupSnapshots {
 /// design mocks' sidebar — Personal 🌿 (Figma, Linear and Notion pinned, a Reading folder, two pages), Work 💼 (a split
 /// view) and Design 🎨, six favorites — plus a little history, a login, a cookie and an extension.
 enum SetupFixtureHome {
-  static func make() throws -> URL {
+  /// `extraPages`: that many more pages in Arc's Personal space (Set Up with Dew is offered from 15).
+  static func make(extraPages: Int = 0) throws -> URL {
     let fm = FileManager.default
     let home = try FixtureChromeHome.make(withSecrets: true)
     let support = home.appendingPathComponent("Library/Application Support")
@@ -168,7 +169,13 @@ enum SetupFixtureHome {
     container("pin1", ["figma", "linear", "notion", "reading"])
     tab("airbnb", "https://www.airbnb.com/lisbon", "Lisbon · Stays · Airbnb")
     tab("insta", "https://www.instagram.com/", "Instagram")
-    container("unpin1", ["airbnb", "insta"])
+    let extras = (0..<extraPages).map { n in
+      let site = ["github.com/sam-rivera/api/pull/\(n)", "www.figma.com/design/\(n)", "docs.google.com/document/d/\(n)", "www.notion.so/page-\(n)"][n % 4]
+      let title = ["Pull request #\(n) · sam-rivera/api", "Design \(n) – Figma", "Notes \(n) - Google Docs", "Page \(n) – Notion"][n % 4]
+      tab("extra\(n)", "https://\(site)", title)
+      return "extra\(n)"
+    }
+    container("unpin1", ["airbnb", "insta"] + extras)
     tab("linear2", "https://linear.app/team", "Linear – Team")
     container("pin2", ["linear2"])
     tab("doc", "https://docs.google.com/document/", "Launch plan")

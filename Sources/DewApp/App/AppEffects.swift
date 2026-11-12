@@ -172,7 +172,8 @@ final class ModalPresenter {
     case .certificate(let r): r.respond(proceed: false)
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
-    case .confirmation, .popup, .whatsNew: break
+    case .confirmation(let c): c.onDismiss?()
+    case .popup, .whatsNew: break
     case .setupPreview(let model): model.onClose()
     // Closed without an answer (a click beside it, signing out): the waiting commands are refused, nothing is remembered.
     case .agentPermission(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
