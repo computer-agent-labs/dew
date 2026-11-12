@@ -211,7 +211,8 @@ public struct BrowserImporter: Sendable {
         let side = tab.split.map { !splitsSeen.insert($0).inserted } ?? false
         let folder = browser == .opera && !tab.groupIsNamed ? nil : tab.group
         return ImportedSessionTab(url: url, title: tab.title.isEmpty ? nil : tab.title, locked: tab.pinned,
-                                  folders: folder.map { [$0] } ?? [], displayInSideView: side)
+                                  folders: folder.map { [$0] } ?? [], displayInSideView: side,
+                                  folderIsUnnamed: folder != nil && !tab.groupIsNamed)
       }
       guard !tabs.isEmpty else { continue }
       let number = result.count + 1

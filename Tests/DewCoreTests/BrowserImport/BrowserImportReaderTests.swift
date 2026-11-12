@@ -174,6 +174,7 @@ final class BrowserImportReaderTests: XCTestCase {
     let workspace = try XCTUnwrap(BrowserImporter.windowWorkspaces(browser: .chrome, chromeWindows: windows).first)
     XCTAssertEqual(workspace.tabs.map(\.folders), [[], ["Research"], ["Research"], ["Group 1"], [], []])
     XCTAssertEqual(workspace.tabs.map(\.displayInSideView), [false, false, false, false, false, true], "the split view's second page goes to the side")
+    XCTAssertEqual(workspace.tabs.map(\.folderIsUnnamed), [false, false, false, true, false, false], "Group 1 is for Dew Agent to name")
     // Opera's unnamed groups are its automatic Tab Islands: no folder; a named island is one.
     let opera = try XCTUnwrap(BrowserImporter.windowWorkspaces(browser: .opera, chromeWindows: windows).first)
     XCTAssertEqual(opera.tabs.map(\.folders), [[], ["Research"], ["Research"], [], [], []])

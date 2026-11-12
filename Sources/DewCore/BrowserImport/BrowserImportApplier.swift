@@ -54,7 +54,8 @@ public struct BrowserImportApplier {
 
     var created: [Workspace] = []
     if let bookmarks, let favorites = favoritesWorkspace(bookmarks) { created.append(favorites) }
-    created += payload.session.map(makeWorkspace)
+    var unnamedFolders: [UUID] = []
+    created += payload.session.map { makeWorkspace($0, unnamedFolders: &unnamedFolders) }
     // A second import of the same windows or spaces (setup's import, then Import from Browser; or the same browser
     // twice) adds nothing for them: history and bookmarks already de-duplicate.
     created.removeAll(where: isAlreadyImported)
@@ -80,6 +81,9 @@ public struct BrowserImportApplier {
       summary.folders += workspace.folders.count
     }
     summary.workspaces = created.count
+    // Only folders whose workspace came in (one already imported was left out, and its folder with it).
+    let createdFolders = Set(created.flatMap(\.folders).map(\.id))
+    summary.unnamedFolders = unnamedFolders.filter(createdFolders.contains)
     if library.currentWorkspace == nil, let first = created.first { library.currentWorkspace = first }
 
     if let cookieSink, !payload.cookies.isEmpty {
@@ -256,6 +260,12 @@ public struct BrowserImportApplier {
   /// An Arc / Zen space (or a browser window). Their folders become folders (`PageFolder`), and the folders inside them
   /// dividers there (one level of folders; deeper ones are named by their path below the folder).
   func makeWorkspace(_ source: ImportedSessionWorkspace) -> Workspace {
+    var unnamed: [UUID] = []
+    return makeWorkspace(source, unnamedFolders: &unnamed)
+  }
+
+  /// As above; `unnamedFolders` gets the folders made from tab groups without a name of their own.
+  func makeWorkspace(_ source: ImportedSessionWorkspace, unnamedFolders: inout [UUID]) -> Workspace {
     let workspace = Workspace(title: source.title, icon: source.icon)
     var folders: [String: PageFolder] = [:]
     for tabSource in source.tabs {
@@ -274,6 +284,7 @@ public struct BrowserImportApplier {
         folder = PageFolder(name: name)
         workspace.insertFolder(folder)
         folders[name] = folder
+        if tabSource.folderIsUnnamed { unnamedFolders.append(folder.id) }
       }
       var divider: PageDivider?
       if path.count > 1 {

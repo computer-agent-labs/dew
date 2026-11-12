@@ -1243,6 +1243,7 @@ extension BrowserImportSummary {
     result.cookies += other.cookies
     result.passwords += other.passwords
     result.extensions += other.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+    result.unnamedFolders += other.unnamedFolders
     result.succeeded.formUnion(other.succeeded)
     for type in other.succeeded { result.failures[type] = nil }
     for (type, error) in other.failures where !result.succeeded.contains(type) { result.failures[type] = error }
