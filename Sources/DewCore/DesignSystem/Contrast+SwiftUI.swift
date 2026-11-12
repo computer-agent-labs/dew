@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import Synchronization
 
 // SwiftUI's side of the contrast maths (Contrast.swift): kept apart so the AppKit twin shares the
 // maths without SwiftUI.
@@ -32,30 +31,4 @@ extension Color {
       return t.composited(over: b.composited(over: window)).nsColor
     }
   }
-}
-
-/// Memo of `RGBA.readableInk` for dynamic colours, which resolve on every draw (a pure-function cache, like
-/// `ColorOperationCache`).
-final class ReadableInkCache: Sendable {
-  private struct Key: Hashable {
-    var surface: RGBA
-    var preferred: RGBA?
-    var minimum: Double
-    var opacity: Double
-  }
-
-  private let storage = Mutex<[Key: RGBA]>([:])
-
-  func ink(on surface: RGBA, preferring preferred: RGBA?, minimum: Double, opacity: Double) -> RGBA {
-    let key = Key(surface: surface, preferred: preferred, minimum: minimum, opacity: opacity)
-    if let hit = storage.withLock({ $0[key] }) { return hit }
-    let value = surface.readableInk(preferring: preferred, minimum: minimum, opacity: opacity)
-    storage.withLock { table in
-      if table.count >= 1000 { table.removeAll(keepingCapacity: true) }
-      table[key] = value
-    }
-    return value
-  }
-
-  static let shared = ReadableInkCache()
 }

@@ -98,3 +98,29 @@ extension NSColor {
     return RGBA(r: converted.redComponent, g: converted.greenComponent, b: converted.blueComponent, a: converted.alphaComponent)
   }
 }
+
+/// Memo of `RGBA.readableInk` for dynamic colours, which resolve on every draw (a pure-function cache, like
+/// `ColorOperationCache`).
+final class ReadableInkCache: Sendable {
+  private struct Key: Hashable {
+    var surface: RGBA
+    var preferred: RGBA?
+    var minimum: Double
+    var opacity: Double
+  }
+
+  private let storage = Mutex<[Key: RGBA]>([:])
+
+  func ink(on surface: RGBA, preferring preferred: RGBA?, minimum: Double, opacity: Double) -> RGBA {
+    let key = Key(surface: surface, preferred: preferred, minimum: minimum, opacity: opacity)
+    if let hit = storage.withLock({ $0[key] }) { return hit }
+    let value = surface.readableInk(preferring: preferred, minimum: minimum, opacity: opacity)
+    storage.withLock { table in
+      if table.count >= 1000 { table.removeAll(keepingCapacity: true) }
+      table[key] = value
+    }
+    return value
+  }
+
+  static let shared = ReadableInkCache()
+}

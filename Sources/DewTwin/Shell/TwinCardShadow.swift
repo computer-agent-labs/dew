@@ -19,26 +19,37 @@ final class TwinCardShadow: NSView {
     var coverRadius: CGFloat
   }
 
-  private struct Layer {
+  struct Layer: Hashable {
     var lightOpacity: Double
     var darkOpacity: Double
     var blur: CGFloat
     var y: CGFloat
   }
 
-  private static let lift = Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3)
-  private static let contact = Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)
-  private static let layers = [lift, contact]
-  /// How far past a card its shadow reaches: an offset plus three blur radii.
-  static let reach = (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up)
-  static func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
+  /// The shadow's layers: the cards' levitation, or a floating glass panel's (LiquidGlass.swift's `GlassPanelShadow`:
+  /// 11 % light / 32 % dark, blur 16, 3 down; 7 % / 30 %, blur 1.5, 0.5 down; outside the panel only).
+  struct Style: Hashable {
+    var layers: [Layer]
+    /// How far past a card its shadow reaches: an offset plus three blur radii.
+    var reach: CGFloat { (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up) }
+    func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
+
+    static let levitation = Style(layers: [Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3),
+                                           Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)])
+    static let glassPanel = Style(layers: [Layer(lightOpacity: 0.11, darkOpacity: 0.32, blur: 16, y: 3),
+                                           Layer(lightOpacity: 0.07, darkOpacity: 0.3, blur: 1.5, y: 0.5)])
+  }
+
+  let style: Style
+  private var reach: CGFloat { style.reach }
 
   private var sliceLayers: [CALayer] = []
   private let maskLayer = CAShapeLayer()
   private var cards: [Card] = []
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
+  init(style: Style = .levitation) {
+    self.style = style
+    super.init(frame: .zero)
     wantsLayer = true
     layer?.mask = maskLayer
     maskLayer.fillRule = .evenOdd
@@ -64,11 +75,11 @@ final class TwinCardShadow: NSView {
       sliceLayers.append(slice)
     }
     while sliceLayers.count > cards.count { sliceLayers.removeLast().removeFromSuperlayer() }
-    let reach = Self.reach
+    let reach = self.reach
     for (slice, card) in zip(sliceLayers, cards) {
-      let extent = Self.cornerExtent(cornerRadius: card.cornerRadius)
+      let extent = style.cornerExtent(cornerRadius: card.cornerRadius)
       guard card.rect.width >= 2 * extent, card.rect.height >= 2 * extent,
-            let image = Self.slice(cornerRadius: card.cornerRadius, dark: dark, scale: scale) else {
+            let image = Self.slice(style, cornerRadius: card.cornerRadius, dark: dark, scale: scale) else {
         slice.isHidden = true
         continue
       }
@@ -93,6 +104,7 @@ final class TwinCardShadow: NSView {
   // MARK: The slice
 
   private struct SliceKey: Hashable {
+    var style: Style
     var cornerRadius: CGFloat
     var dark: Bool
     var scale: CGFloat
@@ -102,17 +114,18 @@ final class TwinCardShadow: NSView {
   private static let context = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
 
   /// The blurred shapes of a card just big enough for both corners, with `reach` around it (today's `Cast`).
-  static func slice(cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
-    let key = SliceKey(cornerRadius: cornerRadius, dark: dark, scale: scale)
+  static func slice(_ style: Style, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+    let key = SliceKey(style: style, cornerRadius: cornerRadius, dark: dark, scale: scale)
     if let image = slices[key] { return image }
-    let inner = 2 * cornerExtent(cornerRadius: cornerRadius) + 2
+    let reach = style.reach
+    let inner = 2 * style.cornerExtent(cornerRadius: cornerRadius) + 2
     let side = inner + 2 * reach
     let pixels = Int((side * scale).rounded())
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
           let cg = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     var composite: CIImage?
-    for layer in layers {
+    for layer in style.layers {
       // Each layer: the card's shape filled black at its opacity, blurred, moved down.
       guard let shapeContext = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

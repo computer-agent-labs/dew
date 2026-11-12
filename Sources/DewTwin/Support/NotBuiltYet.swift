@@ -86,7 +86,8 @@ final class ImportFolderGuide {
   func remove() {}
 }
 
-/// The command modal layer (Modals/CommandModalLayer.swift): whether it shows a modal is the same rule.
+/// The command modal layer's rule (Modals/CommandModalLayer.swift; the twin's layer is `TwinModalLayer`): whether it shows
+/// a modal.
 @MainActor
 enum CommandModalLayer {
   /// Popups are the shell's; a modal presented from a mini-window shows there, the others in the main window; ⌥⌘N's bar

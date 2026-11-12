@@ -21,6 +21,10 @@ final class TwinRootView: NSView {
   private let sidePanel: TwinPanelGlass
   private let sideViews: TwinSideViews
   private let splitHandle: TwinSplitHandle
+  /// The command modals (⌘T), over the shell, in the active window (made when the command system is there).
+  private var modalLayer: TwinModalLayer?
+  /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
+  private let keyDim = KeyDim()
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
@@ -48,6 +52,7 @@ final class TwinRootView: NSView {
     addSubview(topBar)
     addSubview(splitHandle)
     addSubview(sidebar)
+    addSubview(keyDim)
     observeState()
   }
 
@@ -103,8 +108,41 @@ final class TwinRootView: NSView {
                    motion: motion)
     topBar.place(geo, motion: motion)
     sidebar.place(geo, motion: motion)
+    placeModalLayer(geo)
+    keyDim.frame = bounds
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
+  }
+
+  /// RootView's command modal layer: not while signed out, only in the active window, below the top bar's bottom.
+  private func placeModalLayer(_ geo: ShellGeometry) {
+    let wanted = !app.requiresSignIn && app.isActiveWindow ? app.commandSystem : nil
+    if let system = wanted {
+      let layer = modalLayer ?? {
+        let layer = TwinModalLayer(app: app, system: system)
+        addSubview(layer, positioned: .below, relativeTo: keyDim)
+        modalLayer = layer
+        return layer
+      }()
+      layer.place(size: bounds.size, topBarHeight: geo.topBar.maxY)
+    } else if let layer = modalLayer {
+      layer.removeFromSuperview()
+      modalLayer = nil
+    }
+  }
+
+  /// The not-key dim: grey 0.37 at 12 %, not hit.
+  final class KeyDim: NSView {
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.backgroundColor = NSColor(white: 0.37, alpha: 0.12).cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
   }
 
   /// A card as it casts the levitation shadow (`PaneCard.shadowCard`): its outline 1 pt inside `card`, covered up to
@@ -174,6 +212,19 @@ final class TwinRootView: NSView {
       self.needsLayout = true
     })
     observations.append(geometryObservation!)
+    // The not-key dim, faded in and out (RootView's `animationWrapper(.easeInOut(duration: 0.2), value: isKeyWindow)`);
+    // the command modal layer's presence.
+    keyDim.layer?.opacity = app.isKeyWindow ? 0 : 1
+    observations.append(TwinObservation(read: { _ = app.isKeyWindow }, changed: { [weak self] _ in
+      guard let self else { return }
+      TwinLayerMotion.set(self.keyDim.layer!, "opacity", to: app.isKeyWindow ? 0 : 1,
+                          animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+    }))
+    observations.append(TwinObservation(read: {
+      _ = app.requiresSignIn
+      _ = app.isActiveWindow
+      _ = app.commandSystem
+    }, changed: { [weak self] _ in self?.needsLayout = true }))
     // PaletteInputs.
     observations.append(TwinObservation(read: {
       _ = app.displayedPageColors
