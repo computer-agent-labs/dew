@@ -255,6 +255,10 @@ final class TwinPromptCard: NSView {
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
+    /// Its key caps after the title (`ContentModalActionButton.shortcuts`): ↩ and esc always on Done and Cancel, other
+    /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centred.
+    private let caps = NSView()
+    private var shownCaps: (keys: [String], hovering: Bool, color: NSColor)?
 
     init(app: AppState, spec: Button) {
       self.app = app
@@ -271,7 +275,8 @@ final class TwinPromptCard: NSView {
       let id = spec.testID ?? "promptModal.button.\(spec.title)"
       setAccessibilityIdentifier(id)
       E2EViewFramesTwin.tag(self, id)
-      if !spec.triggerKeys.isEmpty { TwinStub.notBuilt("key caps on prompt buttons") }
+      caps.wantsLayer = true
+      addSubview(caps)
     }
 
     @available(*, unavailable)
@@ -303,8 +308,59 @@ final class TwinPromptCard: NSView {
         let x = (bounds.width - glyphWidth - (s.width - 4)) / 2
         glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       }
+      let capsWidth = layoutCaps(ink: c.ink)
       let labelX = glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
-      label.frame = CGRect(x: labelX, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - 26), height: s.height)
+      let room = bounds.width - 26 - (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
+      label.frame = CGRect(x: max(labelX, (bounds.width - room) / 2 - 2), y: (bounds.height - s.height) / 2, width: min(s.width, room + 4), height: s.height)
+    }
+
+    /// `ContentKeyCapView(style: .actionButton(role), size: 17)`: no cap, the key in the role's ink at 50 % (all of it
+    /// hovered), 13 pt: a letter upper-cased rounded medium kerned −0.75, a word (esc, space…) rounded medium, a symbol
+    /// rounded bold; 2 pt either side; 15 pt in from the button's end. Returns their width.
+    private func layoutCaps(ink: NSColor) -> CGFloat {
+      let keys = (hovering || [.mainAction, .cancelAction].contains(spec.role)) ? spec.triggerKeys : []
+      let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
+      if shownCaps?.keys != keys || shownCaps?.hovering != hovering || shownCaps?.color != color {
+        shownCaps = (keys, hovering, color)
+        caps.subviews.forEach { $0.removeFromSuperview() }
+        caps.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        var x: CGFloat = 0
+        let scale = window?.backingScaleFactor ?? 2
+        func rounded(_ weight: NSFont.Weight) -> NSFont {
+          let base = NSFont.systemFont(ofSize: 13, weight: weight)
+          return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 13) } ?? base
+        }
+        for key in keys {
+          let symbol = TwinKeycap.symbol(key)
+          x += 2
+          let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc", "shift"]
+          if !special.contains(symbol), symbol != "/", !(symbol.count == 1 || symbol.allSatisfy(\.isNumber)),
+             let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: effectiveAppearance, scale: scale) {
+            let l = CALayer()
+            l.contents = image.image
+            l.contentsScale = image.scale
+            l.frame = CGRect(x: x, y: (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+            caps.layer?.addSublayer(l)
+            x += image.size.width
+          } else {
+            let single = special.contains(symbol) == false
+            let text = single ? symbol.uppercased() : symbol
+            let field = NSTextField(labelWithAttributedString: NSAttributedString(string: text, attributes: [
+              .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,
+            ]))
+            let fs = field.intrinsicContentSize
+            field.frame = CGRect(x: x - 2, y: (17 - fs.height) / 2, width: fs.width, height: fs.height)
+            caps.addSubview(field)
+            x += fs.width - 4
+          }
+          x += 2
+        }
+        caps.frame.size = CGSize(width: x, height: 17)
+      }
+      let width = caps.frame.width
+      caps.isHidden = width == 0
+      caps.frame.origin = CGPoint(x: bounds.width - 15 - width, y: (bounds.height - 17) / 2)
+      return width
     }
 
     private func setPressed(_ on: Bool) {
