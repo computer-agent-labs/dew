@@ -18,6 +18,8 @@ final class TwinPageCard: NSView {
   private let container = BrowserContainerView()
   /// A new page's backdrop, up under the band (made when first needed).
   private var newPage: TwinNewPage?
+  /// A page in a mini-window or its fullscreen window: what stands in its place here.
+  private var poppedOut: TwinPoppedOutPlaceholder?
   /// ⌘F's bar over the page's top, under the band.
   private var findBar: TwinFindBar?
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
@@ -186,6 +188,8 @@ final class TwinPageCard: NSView {
     container.layer?.cornerRadius = contentRadius
     guard let tab, !tab.isNewPage else {
       container.show(nil, frame: contentInClip)
+      poppedOut?.removeFromSuperview()
+      poppedOut = nil
       showNewPage(true)
       findBar?.removeFromSuperview()
       findBar = nil
@@ -193,7 +197,20 @@ final class TwinPageCard: NSView {
     }
     showNewPage(false)
     showFindBar(tab)
-    if tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow { TwinStub.notBuilt("popped-out page card") }
+    let away = tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow
+    if away {
+      let view = poppedOut.flatMap { $0.tab === tab ? $0 : nil } ?? {
+        poppedOut?.removeFromSuperview()
+        let view = TwinPoppedOutPlaceholder(app: app, tab: tab)
+        addSubview(view, positioned: .below, relativeTo: band)
+        poppedOut = view
+        return view
+      }()
+      view.frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
+    } else if let view = poppedOut {
+      view.removeFromSuperview()
+      poppedOut = nil
+    }
     if tab.liveState.loadState.error != nil { TwinStub.notBuilt("error page") }
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
       container.show(nil, frame: contentInClip)
@@ -216,5 +233,125 @@ final class TwinPageCard: NSView {
         }
       }
     }
+  }
+}
+
+/// A page that's in a mini-window or its HTML fullscreen window, in its card's place (Content/Feedback/
+/// ContentFeedbackViews.swift's `PoppedOutPlaceholderView`): the main (or side) accent at 30 % on the theme's background;
+/// its icon (30 pt medium, the pop-in icon mirrored) 10 pt round and "Page open in mini-window" (20 pt medium) 5 pt
+/// under it, in secondary at 40 % (80 % hovered: "Bring back page", the icon breathing 1 % on an undamped 1 s spring,
+/// 0.3 s ease between). A click brings the page back (ends the fullscreen).
+@MainActor
+final class TwinPoppedOutPlaceholder: NSView {
+  private let app: AppState
+  let tab: BrowserTab
+  private let tint = CALayer()
+  /// The icon and the words, breathing together.
+  private let stack = NSView()
+  private let icon = CALayer()
+  private let label = NSTextField(labelWithString: "")
+  private var hovering = false
+  private var tracking: NSTrackingArea?
+  private var observation: TwinObservation?
+
+  init(app: AppState, tab: BrowserTab) {
+    self.app = app
+    self.tab = tab
+    super.init(frame: .zero)
+    wantsLayer = true
+    for l in [tint, icon] { l.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "backgroundColor": NSNull()] }
+    layer?.addSublayer(tint)
+    stack.wantsLayer = true
+    addSubview(stack)
+    stack.layer?.addSublayer(icon)
+    label.font = .systemFont(ofSize: 20, weight: .medium)
+    stack.addSubview(label)
+    setAccessibilityIdentifier("content.poppedOutPlaceholder")
+    E2EViewFramesTwin.tag(self, "content.poppedOutPlaceholder.\(tab.id.uuidString)")
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.tab.liveState.inFullscreenWindow
+      _ = self.tab.displayInSideView
+      _ = self.app.palette.background
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var fullscreen: Bool { tab.liveState.inFullscreenWindow }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    tint.frame = bounds
+    tint.backgroundColor = (tab.displayInSideView ? NSColor.accentSide : NSColor.accentMain).opacity(0.3).cgColor(in: appearance)
+    let color = NSColor.secondaryLabelColor.opacity(hovering ? 0.8 : 0.4)
+    let symbol = fullscreen ? (hovering ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") : (hovering ? "pip.exit" : "pip")
+    label.stringValue = fullscreen ? (hovering ? "Exit full screen" : "Playing in full screen") : (hovering ? "Bring back page" : "Page open in mini-window")
+    label.textColor = color
+    let ls = label.intrinsicContentSize
+    var iconSize = CGSize.zero
+    if let image = TwinSymbols.image(symbol, pointSize: 30, weight: .medium, color: color, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+      icon.contents = image.image
+      icon.contentsScale = image.scale
+      icon.bounds = CGRect(origin: .zero, size: image.size)
+      icon.setAffineTransform(CGAffineTransform(scaleX: fullscreen ? 1 : -1, y: 1))
+      iconSize = image.size
+    }
+    let size = CGSize(width: max(iconSize.width + 20, ls.width), height: iconSize.height + 20 + 5 + ls.height)
+    stack.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    icon.position = CGPoint(x: size.width / 2, y: 10 + iconSize.height / 2)
+    label.frame = CGRect(x: (size.width - ls.width) / 2, y: iconSize.height + 20 + 5, width: ls.width, height: ls.height)
+  }
+
+  /// `contentPulsing(hovering, intensity: .soft)`: an undamped 1 s spring between 1 and 1.02 while hovered; at rest at once
+  /// when the pointer leaves (the view is made again without it).
+  private func pulse(_ on: Bool) {
+    guard let layer = stack.layer else { return }
+    layer.removeAnimation(forKey: "twin.pulse")
+    guard on, AnimationPolicy.app.enabled else { return }
+    // About its centre, whatever the layer's anchor.
+    let c = CGPoint(x: stack.bounds.width * (0.5 - layer.anchorPoint.x), y: stack.bounds.height * (0.5 - layer.anchorPoint.y))
+    var grown = CATransform3DMakeTranslation(c.x, c.y, 0)
+    grown = CATransform3DScale(grown, 1.02, 1.02, 1)
+    grown = CATransform3DTranslate(grown, -c.x, -c.y, 0)
+    let breathe = CABasicAnimation(keyPath: "transform")
+    breathe.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+    breathe.toValue = NSValue(caTransform3D: grown)
+    breathe.duration = 0.5
+    breathe.autoreverses = true
+    breathe.repeatCount = .infinity
+    breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer.add(breathe, forKey: "twin.pulse")
+  }
+
+  private func setHovering(_ on: Bool) {
+    hovering = on
+    let fade = CATransition()
+    fade.duration = AnimationPolicy.app.enabled ? 0.3 : 0
+    fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer?.add(fade, forKey: "twin.hover")
+    pulse(on)
+    needsLayout = true
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  override func mouseExited(with event: NSEvent) { setHovering(false) }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    if fullscreen { app.runtime.browser(for: tab)?.exitFullscreen() } else { app.effects.returnFromMiniWindow(tab) }
   }
 }
