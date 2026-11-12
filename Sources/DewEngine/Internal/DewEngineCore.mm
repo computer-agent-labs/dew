@@ -724,6 +724,10 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSInteger _nextHandle;
   NSArray<DewUserScript*>* _userScripts;
   int _scriptsVersion;
+  // The script list as built for _scriptsVersion: every frame that attaches gets a copy, so the
+  // sources aren't converted UTF-8 → UTF-16 → UTF-8 again for each frame.
+  CefRefPtr<CefListValue> _userScriptListCache;
+  int _userScriptListCacheVersion;
   BOOL _shutDown;
   id _powerStateObserver;  // NSProcessInfoPowerStateDidChangeNotification → Energy Saver (ApplyEnergySaver)
   BOOL _quitting;
@@ -2126,6 +2130,14 @@ static NSString* const kWebStoreLabelScript =
 }
 
 - (CefRefPtr<CefListValue>)userScriptList {
+  if (!_userScriptListCache || _userScriptListCacheVersion != _scriptsVersion) {
+    _userScriptListCache = [self buildUserScriptList];
+    _userScriptListCacheVersion = _scriptsVersion;
+  }
+  return _userScriptListCache->Copy();
+}
+
+- (CefRefPtr<CefListValue>)buildUserScriptList {
   CefRefPtr<CefListValue> list = CefListValue::Create();
   size_t i = 0;
   {
@@ -3045,6 +3057,7 @@ class DewNetworkServiceExitWatch {
     return;
   }
   dew::PumpSetRunning(false);
+  _userScriptListCache = nullptr;
   _contexts.clear();
   _incognitoContexts.clear();
   _accountContext = nullptr;
