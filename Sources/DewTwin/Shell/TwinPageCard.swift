@@ -18,8 +18,8 @@ final class TwinPageCard: NSView {
   private let container = BrowserContainerView()
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
-  private let fill = PeekCardEdgesView()
-  private let outline = PeekCardEdgesView()
+  private let fill = TwinCardEdges()
+  private let outline = TwinCardEdges()
   /// The toolbar band: the page's top colour over the page's top, with its faint divider (PaneCard's `ToolbarBandFill`).
   private let band = ToolbarBandFillView()
   private var bandHeight: CGFloat = 0
@@ -36,10 +36,12 @@ final class TwinPageCard: NSView {
     self.pane = pane
     super.init(frame: .zero)
     wantsLayer = true
-    addSubview(fill)
+    layer?.addSublayer(fill.layer)
     addSubview(container)
     addSubview(band)
-    addSubview(outline)
+    // Over the page and the band: its own layer on top, above the subviews' layers.
+    outline.layer.zPosition = 10
+    layer?.addSublayer(outline.layer)
     observation = TwinObservation(read: { [weak self] in self?.readPage() }, changed: { [weak self] motion in
       self?.updatePage(animated: motion != nil)
     })
@@ -69,8 +71,12 @@ final class TwinPageCard: NSView {
     self.cornerRadius = cornerRadius
     TwinLayerMotion.set(self, frame: CGRect(x: clip.minX, y: clip.minY, width: max(0, clip.width), height: max(0, clip.height)),
                         animation: motion)
-    for view in [fill, container, outline] as [NSView] { view.frame = bounds }
-    self.band.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bandHeight)
+    // Its insides move with it, on the same curve: SwiftUI animates every frame inside the card together.
+    let inside = CGRect(origin: .zero, size: CGSize(width: max(0, clip.width), height: max(0, clip.height)))
+    TwinLayerMotion.set(container, frame: inside, animation: motion)
+    fill.place(inside, animation: motion)
+    outline.place(inside, animation: motion)
+    TwinLayerMotion.set(self.band, frame: CGRect(x: 0, y: 0, width: inside.width, height: bandHeight), animation: motion)
     updateBand()
     updateEdges()
     updatePage(animated: motion != nil)
@@ -97,14 +103,14 @@ final class TwinPageCard: NSView {
   private func updateEdges() {
     let appearance = effectiveAppearance
     fill.show(PeekCardEdgesView.Look(filled: true, color: NSColor(white: 0.1, alpha: 0.03).cgColor, lineWidth: 0,
-                                     glow: NSColor.clear.cgColor, cornerRadius: cornerRadius), inset: 0)
+                                     glow: NSColor.clear.cgColor, cornerRadius: cornerRadius))
     let typing = isTyping
     let accent = app.palette.accent
     outline.show(PeekCardEdgesView.Look(filled: false,
                                         color: typing ? accent.cgColor(in: appearance) : NSColor.labelColor.opacity(0.05).cgColor(in: appearance),
                                         lineWidth: typing ? 2 : 1,
                                         glow: typing ? accent.opacity(0.12).cgColor(in: appearance) : NSColor.clear.cgColor,
-                                        cornerRadius: cornerRadius), inset: 0)
+                                        cornerRadius: cornerRadius))
   }
 
   override func viewDidChangeEffectiveAppearance() {
