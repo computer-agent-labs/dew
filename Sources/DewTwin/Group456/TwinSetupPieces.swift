@@ -104,8 +104,8 @@ enum TwinSetupLayers {
   }
 }
 
-/// SwiftUI's `Text` as AppKit labels: a label's frame has 2 pt of padding either side of its text, so the text's own
-/// box is placed and measured here.
+/// SwiftUI's `Text` as AppKit labels: a label's frame can pad its text either side (`TwinLabelPadding`), so the text's
+/// own box is placed and measured here.
 @MainActor
 enum TwinSetupText {
   /// One line (`lineLimit(1)`), cut short at its end.
@@ -148,17 +148,17 @@ enum TwinSetupText {
   /// The text's own size on one line.
   static func size(_ label: NSTextField) -> CGSize {
     let s = label.intrinsicContentSize
-    return CGSize(width: max(0, s.width - 4), height: s.height)
+    return CGSize(width: max(0, s.width - TwinLabelPadding.width), height: s.height)
   }
 
   /// The text's height wrapped at `width`.
   static func height(_ label: NSTextField, width: CGFloat) -> CGFloat {
-    ceil(label.sizeThatFits(NSSize(width: width + 4, height: .greatestFiniteMagnitude)).height)
+    ceil(label.sizeThatFits(NSSize(width: width + TwinLabelPadding.width, height: .greatestFiniteMagnitude)).height)
   }
 
   /// Puts the text's box at `x`, `y`, `width` wide (its own height unless given).
   static func place(_ label: NSTextField, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat? = nil) {
-    label.frame = CGRect(x: x - 2, y: y, width: width + 4, height: height ?? size(label).height)
+    label.frame = CGRect(x: x - TwinLabelPadding.half, y: y, width: width + TwinLabelPadding.width, height: height ?? size(label).height)
   }
 
   /// `Text(LocalizedStringKey(text))`'s markdown as the setup uses it: `**bold**` runs.

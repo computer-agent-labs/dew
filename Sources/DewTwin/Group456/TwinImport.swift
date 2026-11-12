@@ -441,12 +441,12 @@ final class TwinPrefGridTile: NSView {
     let inner = bounds.width - 20
     var y = box.maxY + 8
     let th = TwinPermissionGuideContent.height(title, width: inner)
-    title.frame = CGRect(x: 10 - 2, y: y, width: inner + 4, height: th)
+    title.frame = CGRect(x: 10 - TwinLabelPadding.half, y: y, width: inner + TwinLabelPadding.width, height: th)
     y += th
     if hasText {
       y += 8
       let xh = TwinPermissionGuideContent.height(text, width: inner)
-      text.frame = CGRect(x: 10 - 2, y: y, width: inner + 4, height: xh)
+      text.frame = CGRect(x: 10 - TwinLabelPadding.half, y: y, width: inner + TwinLabelPadding.width, height: xh)
     }
   }
 
@@ -899,8 +899,8 @@ final class TwinImportStartButton: TwinStandardButton {
     let ss = subtitle.intrinsicContentSize
     let spacing: CGFloat = 0
     let top = (bounds.height - ts.height - spacing - ss.height) / 2
-    title.frame = CGRect(x: textX - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
-    subtitle.frame = CGRect(x: textX - 2, y: top + ts.height + spacing, width: min(ss.width, textWidth + 4), height: ss.height)
+    title.frame = CGRect(x: textX - TwinLabelPadding.half, y: top, width: min(ts.width, textWidth + TwinLabelPadding.width), height: ts.height)
+    subtitle.frame = CGRect(x: textX - TwinLabelPadding.half, y: top + ts.height + spacing, width: min(ss.width, textWidth + TwinLabelPadding.width), height: ss.height)
   }
 }
 
@@ -1000,10 +1000,10 @@ final class TwinImportDragRow: NSView, TwinGuidePiece {
   override func layout() {
     super.layout()
     let ls = label.intrinsicContentSize
-    let total = 36 + 10 + ls.width - 4
+    let total = 36 + 10 + ls.width - TwinLabelPadding.width
     let x = (bounds.width - total) / 2
     icon.frame = CGRect(x: x, y: (bounds.height - 36) / 2, width: 36, height: 36)
-    label.frame = CGRect(x: x + 46 - 2, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - x - 46 + 2), height: ls.height)
+    label.frame = CGRect(x: x + 46 - TwinLabelPadding.half, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - x - 46 + TwinLabelPadding.width), height: ls.height)
   }
 }
 
@@ -1197,7 +1197,7 @@ final class TwinSimpleButton: TwinStandardButton, TwinGuidePiece {
 
   var naturalSize: CGSize {
     let s = label.intrinsicContentSize
-    return CGSize(width: ceil(s.width - 4) + 20, height: ceil(s.height) + (slim ? 4 : 16))
+    return CGSize(width: ceil(s.width - TwinLabelPadding.width) + 20, height: ceil(s.height) + (slim ? 4 : 16))
   }
 
   func height(width: CGFloat) -> CGFloat { naturalSize.height }
@@ -1206,7 +1206,7 @@ final class TwinSimpleButton: TwinStandardButton, TwinGuidePiece {
   override func layout() {
     super.layout()
     let s = label.intrinsicContentSize
-    let w = min(s.width, bounds.width - 16)
+    let w = min(s.width, bounds.width - 20 + TwinLabelPadding.width)
     label.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - s.height) / 2, width: w, height: s.height)
   }
 }
@@ -1368,9 +1368,9 @@ final class TwinImportProfileRow: NSView {
   override func layout() {
     super.layout()
     let ls = label.intrinsicContentSize
-    label.frame = CGRect(x: -2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    label.frame = CGRect(x: -TwinLabelPadding.half, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     let ps = popup.intrinsicContentSize
-    let x = ls.width - 4 + 10
+    let x = ls.width - TwinLabelPadding.width + 10
     popup.frame = CGRect(x: x, y: (bounds.height - ps.height) / 2, width: max(0, bounds.width - x), height: ps.height)
   }
 }
@@ -1448,15 +1448,15 @@ final class TwinPrefToggleRow: NSView {
     let top = max(0, ts.height / 2 - lh / 2)
     let tw = textWidth(bounds.width)
     let s = title.intrinsicContentSize
-    title.frame = CGRect(x: -2, y: top, width: min(s.width, tw + 4), height: s.height)
+    title.frame = CGRect(x: -TwinLabelPadding.half, y: top, width: min(s.width, tw + TwinLabelPadding.width), height: s.height)
     if hasNote {
       // `HStack(alignment: .firstTextBaseline)`'s spacing.
       let ns = note.intrinsicContentSize
-      note.frame = CGRect(x: title.frame.maxX - 4 + 8, y: top, width: min(ns.width, max(0, tw - (title.frame.maxX - 4 + 8) + 4)), height: ns.height)
+      note.frame = CGRect(x: title.frame.maxX - TwinLabelPadding.width + 8, y: top, width: min(ns.width, max(0, tw - (title.frame.maxX - TwinLabelPadding.width + 8) + TwinLabelPadding.half)), height: ns.height)
     }
     if hasSubtitle {
       let sh = TwinPermissionGuideContent.height(subtitle, width: tw)
-      subtitle.frame = CGRect(x: -2, y: top + lh + 3, width: tw + 4, height: sh)
+      subtitle.frame = CGRect(x: -TwinLabelPadding.half, y: top + lh + 3, width: tw + TwinLabelPadding.width, height: sh)
     }
     toggle.frame = CGRect(x: bounds.width - ts.width, y: top + lh / 2 - ts.height / 2, width: ts.width, height: ts.height)
   }
@@ -1668,8 +1668,8 @@ final class TwinImportExtensionRow: NSView {
     } else {
       // `Label("Installed", systemImage: "checkmark")`.
       let ls = installedLabel.intrinsicContentSize
-      installedLabel.frame = CGRect(x: right - ls.width + 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
-      right = installedLabel.frame.minX + 2
+      installedLabel.frame = CGRect(x: right - ls.width + TwinLabelPadding.half, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+      right = installedLabel.frame.minX + TwinLabelPadding.half
       if let g = TwinSymbols.image("checkmark", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
         installedGlyph.contents = g.image
         installedGlyph.contentsScale = g.scale
@@ -1680,7 +1680,7 @@ final class TwinImportExtensionRow: NSView {
     }
     let ns = name.intrinsicContentSize
     let nameX = box.maxX + 10
-    name.frame = CGRect(x: nameX - 2, y: (bounds.height - ns.height) / 2, width: max(0, right - nameX + 4), height: ns.height)
+    name.frame = CGRect(x: nameX - TwinLabelPadding.half, y: (bounds.height - ns.height) / 2, width: max(0, right - nameX + TwinLabelPadding.width), height: ns.height)
   }
 }
 
@@ -1734,9 +1734,9 @@ final class TwinImportDialogPage: NSView {
       icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 30) / 2, dy: 10)
     }
     var y: CGFloat = 10 + 30 + 12
-    title.frame = CGRect(x: -2, y: y, width: Self.width + 4, height: titleHeight)
+    title.frame = CGRect(x: -TwinLabelPadding.half, y: y, width: Self.width + TwinLabelPadding.width, height: titleHeight)
     y += titleHeight + 18
-    text.frame = CGRect(x: -2, y: y, width: Self.width + 4, height: textHeight)
+    text.frame = CGRect(x: -TwinLabelPadding.half, y: y, width: Self.width + TwinLabelPadding.width, height: textHeight)
   }
 }
 
@@ -1912,7 +1912,7 @@ final class TwinImportFolderGuideView: NSView {
     let tw = textWidth(width)
     let th = TwinPermissionGuideContent.height(label, width: tw)
     let mid = bounds.height / 2
-    label.frame = CGRect(x: 14 - 2, y: mid - th / 2, width: tw + 4, height: th)
+    label.frame = CGRect(x: 14 - TwinLabelPadding.half, y: mid - th / 2, width: tw + TwinLabelPadding.width, height: th)
     var right = bounds.width - 14
     arrow?.frame = CGRect(x: right - 22, y: mid - 11, width: 22, height: 22)
     right -= 22 + 9
