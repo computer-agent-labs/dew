@@ -10,8 +10,11 @@ import DewCore
 /// After the regular tiles, the "+" tile (a new workspace): ＋ at title size, small, secondary at 50 %, on the frame's
 /// highlight while hovered.
 ///
-/// Not built yet: the corner badges, the number badges, the pressed-in look of a
-/// workspace shown in another window, the badge glow, drag and drop, scrolling, tooltips, the bouncy press (`TwinStub`).
+/// ⌘ held, the first nine tiles show their number (`ShortcutNumberBadge`); a click bounces the tile
+/// (`BouncyButtonStyle.workspace`).
+///
+/// Not built yet: the corner badges, the pressed-in look of a workspace shown in another window, the badge glow, drag
+/// and drop, scrolling, tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
@@ -35,6 +38,7 @@ final class TwinWorkspaceColumn: NSView {
       guard let self else { return }
       _ = self.app.library.visibleWorkspaces.map(\.id)
       _ = self.app.currentWorkspace?.id
+      _ = self.app.sidebar.showWorkspaceNumbers
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
@@ -49,7 +53,7 @@ final class TwinWorkspaceColumn: NSView {
     let regular = visible.filter { !$0.isSpecial }
     let special = visible.filter(\.isSpecial)
     var seen = Set<UUID>()
-    func place(_ ws: Workspace, y: CGFloat) {
+    func place(_ ws: Workspace, y: CGFloat, number: Int? = nil) {
       let tile = tiles[ws.id] ?? {
         let tile = Tile(app: app, workspace: ws)
         tiles[ws.id] = tile
@@ -58,12 +62,13 @@ final class TwinWorkspaceColumn: NSView {
       }()
       seen.insert(ws.id)
       tile.frame = CGRect(x: 3, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
+      tile.number = number
       tile.needsLayout = true
     }
     // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the column starts 3 pt up.
     var y: CGFloat = 0
-    for ws in regular {
-      place(ws, y: y)
+    for (index, ws) in regular.enumerated() {
+      place(ws, y: y, number: app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil)
       y += Metrics.workspaceTilePitch
     }
     // NewWorkspaceButton: 1 pt above and below its 3 pt padding; always there (no quick workspace
@@ -116,6 +121,9 @@ final class TwinWorkspaceColumn: NSView {
     private var hovering = false
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
+    private let badge = TwinNumberBadge()
+    /// ⌘ held: the number ⌘ and it takes (1…9).
+    var number: Int?
 
     init(app: AppState, workspace: Workspace) {
       self.app = app
@@ -126,6 +134,7 @@ final class TwinWorkspaceColumn: NSView {
       layer?.addSublayer(fill)
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(icon)
+      addSubview(badge)
       setAccessibilityRole(.button)
       setAccessibilityLabel(workspace.displayTitle)
       observation = TwinObservation(read: { [weak self] in
@@ -168,6 +177,8 @@ final class TwinWorkspaceColumn: NSView {
         icon.contentsScale = window?.backingScaleFactor ?? 2
         icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2)
       }
+      badge.isHidden = number == nil
+      if let number { badge.show(number, inCornerOf: bounds) }
     }
 
     override func updateTrackingAreas() {

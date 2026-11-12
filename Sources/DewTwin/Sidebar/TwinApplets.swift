@@ -7,8 +7,9 @@ import DewCore
 /// A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 % light / 6 % dark) with the rows' emboss, the
 /// open applet's tint at 28 % (14 % hovered), easing over 0.1 s. A click opens the applet; its menu as today's.
 ///
-/// Not built yet: the ⌥ number badges, dragging tiles within the set, its drop outline, the bouncy press, the
-/// fastSnap as the set changes (`TwinStub`).
+/// ⌥ held, the current set's tiles show their number; a click bounces a tile (0.95, the add box 0.98).
+///
+/// Not built yet: dragging tiles within the set, its drop outline, the fastSnap as the set changes (`TwinStub`).
 @MainActor
 final class TwinApplets: NSView {
   private let app: AppState
@@ -41,6 +42,7 @@ final class TwinApplets: NSView {
       _ = self.app.sidebar.appletDrag != nil
       _ = self.app.activeApplet?.id
       _ = self.app.palette.accent
+      _ = self.app.commandSystem?.env.keyboard.appletBadgePlaces
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
@@ -79,7 +81,9 @@ final class TwinApplets: NSView {
     }
     let applets = app.library.applets(for: workspace)
     if app.sidebar.tabDrag != nil || app.sidebar.appletDrag != nil { TwinStub.notBuilt("applets drag and drop") }
-    if !(app.commandSystem?.env.keyboard.appletBadgePlaces ?? []).isEmpty { TwinStub.notBuilt("applet number badges") }
+    // ⌥-hold badges number the current workspace's set.
+    let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
+    let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
     let width = bounds.width
     addBox.isHidden = !applets.isEmpty
     if applets.isEmpty {
@@ -108,6 +112,8 @@ final class TwinApplets: NSView {
       tile.isHidden = !shown
       if index < frames.count { tile.frame = frames[index] }
       E2EViewFramesTwin.tag(tile, shown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
+      // A hidden tile has no badge (nor its E2E frame).
+      tile.number = shown && numbered.contains(index) ? index + 1 : nil
       tile.needsLayout = true
     }
     for (id, tile) in tiles where !seen.contains(id) { tile.removeFromSuperview(); tiles[id] = nil }
@@ -128,6 +134,9 @@ final class TwinApplets: NSView {
     private var hovered = false
     private var tracking: NSTrackingArea?
     private var toolTip2: TwinToolTip?
+    private let badge = TwinNumberBadge()
+    /// ⌥ held: the number ⌥ and it takes (1…6).
+    var number: Int?
 
     init(app: AppState, tab: BrowserTab, workspace: Workspace) {
       self.app = app
@@ -146,6 +155,7 @@ final class TwinApplets: NSView {
       favicon.size = 18
       favicon.cornerRadius = 3.8
       addSubview(favicon)
+      addSubview(badge)
       setAccessibilityRole(.button)
       setAccessibilityLabel(tab.titleForTabRow)
       toolTip2 = TwinToolTip(on: self, app: app, text: { [weak tab] in tab?.titleForTabRow ?? "" })
@@ -174,6 +184,11 @@ final class TwinApplets: NSView {
                               animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
       favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
+      badge.isHidden = number == nil
+      if let number {
+        badge.show(number, inCornerOf: bounds)
+        E2EViewFramesTwin.tag(badge, "applets.number.\(number)")
+      }
     }
 
     override func updateTrackingAreas() {
