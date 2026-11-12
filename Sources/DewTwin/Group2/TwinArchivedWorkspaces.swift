@@ -79,6 +79,7 @@ final class TwinArchivedWorkspaces: NSView {
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
+    outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("modal.archivedWorkspaces")
     observation = TwinObservation(read: { [weak self] in
@@ -577,7 +578,8 @@ final class TwinArchivedWorkspaceCard: NSView {
       didSet {
         guard cardHovered != oldValue else { return }
         let motion = AnimationPolicy.app(.easeInOut(duration: 0.5))
-        let wait: TimeInterval = cardHovered ? 1 : 0
+        // The second's wait is the animation's `.delay(1)`: with animations off the word comes at once, as today.
+        let wait: TimeInterval = cardHovered && AnimationPolicy.app.enabled ? 1 : 0
         let target: CGFloat = cardHovered ? 1 : 0
         pendingWord?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -715,7 +717,10 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
     card.cornerRadius = 15
     card.cornerCurve = .continuous
     card.opacity = 0.7
-    for l in [card, bars, border] as [CALayer] { l.actions = ["frame": NSNull(), "path": NSNull(), "backgroundColor": NSNull()] }
+    for l in [card, bars, border] as [CALayer] {
+      l.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "backgroundColor": NSNull(), "fillColor": NSNull(),
+                   "strokeColor": NSNull()]
+    }
     layer?.addSublayer(card)
     card.addSublayer(bars)
     border.fillColor = nil

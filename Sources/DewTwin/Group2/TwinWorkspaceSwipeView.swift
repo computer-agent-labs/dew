@@ -529,6 +529,10 @@ final class TwinWorkspaceColumnPreview: NSView {
     override func layout() {
       super.layout()
       guard let workspace else { return }
+      // Drawn only: nothing in it ever fades on its own.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      defer { CATransaction.commit() }
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let dark = ColorMath.isDark(appearance)
