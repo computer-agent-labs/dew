@@ -8,7 +8,9 @@ import DewCore
 ///
 /// Incognito's banner on top; ⌥⌘N's bar has an × at its end.
 ///
-/// Not built yet: the filter chips, the history slides (`TwinStub`).
+/// The filter and an omnibox extension lead the field.
+///
+/// Not built yet: the history slides (`TwinStub`).
 @MainActor
 final class TwinLazySearch: NSView {
   static let maxContentHeight: CGFloat = 430
@@ -218,7 +220,7 @@ final class TwinLazySearch: NSView {
       keyboardMoved(from: previous, to: model.highlightedIndex, options: options)
     }
     field.update(Self.fieldConfig(model, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count))
-    if model.filter != nil || model.omniboxExtension != nil { TwinStub.notBuilt("Lazy Search filter chips") }
+    updatePrefixChips()
     layOutList()
     needsLayout = true
     superview?.needsLayout = true
@@ -265,6 +267,28 @@ final class TwinLazySearch: NSView {
   var fittingHeight: CGFloat { bannerHeight + Self.headerHeight + listHeight + footerHeight }
   /// Incognito's banner over the header (`IncognitoSearchBanner`), and ⌥⌘N's ×.
   private var banner: IncognitoBanner?
+  /// The prefix chips before the field: the filter, an omnibox extension.
+  private var prefixChips: [NSView] = []
+  private var prefixKey = ""
+
+  private func updatePrefixChips() {
+    let filter = model.filter
+    let key = "\(filter.map { String(describing: $0) } ?? "")|\(model.omniboxExtension?.name ?? "")"
+    guard key != prefixKey else { return }
+    prefixKey = key
+    for chip in prefixChips { chip.removeFromSuperview() }
+    prefixChips = []
+    if let filter, filter != .ai {
+      let chip = FilterChip(name: filter.chipName) { [weak self] in self?.model.filter = nil }
+      clip.addSubview(chip)
+      prefixChips.append(chip)
+    }
+    if let ext = model.omniboxExtension {
+      let chip = FilterChip(name: ext.name) { [weak self] in self?.model.setOmniboxExtension(nil) }
+      clip.addSubview(chip)
+      prefixChips.append(chip)
+    }
+  }
   private var closeButton: CloseButton?
   private var bannerHeight: CGFloat { banner?.fittingSize.height ?? 0 }
 
@@ -439,8 +463,20 @@ final class TwinLazySearch: NSView {
       pickCount.frame = CGRect(x: x - 2, y: headerY + (Self.headerHeight - ps.height) / 2, width: ps.width, height: ps.height)
       trailing = x - 10
     }
-    // The field: 12 pt after the icon's 29 pt, 5 pt back.
-    let fieldX = 20.5 + 29 + 12 - 5 - 1
+    // The prefix chips 12 pt after the icon's 29 pt (10 apart), then the field
+    // 12 pt on, 5 pt back.
+    var fieldX = 20.5 + 29 + 12 - 5 - 1
+    if !prefixChips.isEmpty {
+      // Where the field would start: the chips there, the field 12 pt after them.
+      var x = fieldX
+      for (k, chip) in prefixChips.enumerated() {
+        let s = chip.fittingSize
+        chip.frame = CGRect(x: x, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height)
+        x += s.width
+        if k + 1 < prefixChips.count { x += 10 }
+      }
+      fieldX = x + 12
+    }
     let fieldHeight = ceil(field.field.intrinsicContentSize.height)
     field.field.frame = CGRect(x: fieldX, y: headerY + (Self.headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
     // The ghost completion behind the field: what was typed in clear, then the rest and the hint at secondary 50 %.
@@ -684,6 +720,71 @@ final class TwinLazySearch: NSView {
     override func mouseUp(with event: NSEvent) {
       guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       owner?.clicked(index, option: option)
+    }
+  }
+
+  /// A filter's chip (`FilterChip`): its name (20 pt light, secondary) and › (× hovered, 15 pt wide), 6 pt above and below,
+  /// 30 pt; hovered, secondary at 80 % on secondary 10 % (r5, 8 pt out). A click takes the filter off.
+  final class FilterChip: NSView {
+    private let remove: () -> Void
+    private let label = NSTextField(labelWithString: "")
+    private let glyph = CALayer()
+    private let fill = CALayer()
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init(name: String, remove: @escaping () -> Void) {
+      self.remove = remove
+      super.init(frame: .zero)
+      wantsLayer = true
+      fill.cornerRadius = 5
+      fill.cornerCurve = .continuous
+      layer?.addSublayer(fill)
+      label.stringValue = "\(name) "
+      label.font = .systemFont(ofSize: 20, weight: .light)
+      addSubview(label)
+      layer?.addSublayer(glyph)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(name)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize { NSSize(width: 1 + (label.intrinsicContentSize.width - 4) + 15, height: 30) }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let ink = NSColor.secondaryLabelColor.opacity(hovering ? 0.8 : 1)
+      fill.frame = bounds.insetBy(dx: -8, dy: 0)
+      fill.backgroundColor = NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
+      label.textColor = ink
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: 1 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+      if let image = TwinSymbols.image(hovering ? "xmark.circle.fill" : "chevron.right", pointSize: 13, color: ink, appearance: appearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyph.frame = CGRect(x: bounds.width - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width,
+                             height: image.size.height)
+      }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { remove() }
     }
   }
 
