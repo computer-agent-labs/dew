@@ -6,7 +6,7 @@ import DewCore
 /// edge, its icon 5 pt after; a 36 pt pill that fills with the frame's highlight while hovered (60 % while held), and the
 /// workspace settings' ⋯ at its end while hovered (0.12 s ease). A click opens the workspace's settings.
 ///
-/// Not built yet: the incognito hat, the extensions' pinned icons, the settings popover, the context menu,
+/// Not built yet: the incognito hat, the extensions' pinned icons, the settings popover,
 /// tooltips (`TwinStub`).
 @MainActor
 final class TwinWorkspaceTitle: NSView {
@@ -118,6 +118,11 @@ final class TwinWorkspaceTitle: NSView {
     guard bounds.contains(convert(event.locationInWindow, from: nil)), let ws = app.currentWorkspace else { return }
     ws.liveState.editingAttribute = ws.liveState.editingAttribute == nil ? .settings : nil
     if ws.liveState.editingAttribute != nil { TwinStub.notBuilt("workspace settings popover") }
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard let ws = app.currentWorkspace else { return nil }
+    return TwinMenus.menu(TwinWorkspaceMenu.items(for: ws, app: app))
   }
 
   override func resetCursorRects() {

@@ -198,6 +198,10 @@ final class TwinWorkspaceColumn: NSView {
       super.resetCursorRects()
       addCursorRect(bounds, cursor: .pointingHand)
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+      TwinMenus.menu(TwinWorkspaceMenu.items(for: workspace, app: app))
+    }
   }
 }
 

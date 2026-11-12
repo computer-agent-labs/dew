@@ -180,3 +180,62 @@ enum TwinTabRowMenu {
     return items
   }
 }
+
+/// A workspace's tile and title menu (Sidebar/SidebarView.swift's `WorkspaceContextMenuContent`): its name greyed as a
+/// heading, Rename, Change Icon, More Settings…, then Clean up and Delete (a quick workspace) or Archive.
+@MainActor
+enum TwinWorkspaceMenu {
+  static func items(for workspace: Workspace, app: AppState) -> [DewMenuItem] {
+    [
+      .button("Settings for \(workspace.titleWithIcon())", enabled: false) {},
+      .divider,
+      .button("Rename") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .title },
+      .button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon },
+      .button("More Settings…") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
+      .divider,
+      .button("Clean up", enabled: !workspace.tabs.allSatisfy(\.locked)) { app.actions.confirmClearWorkspace(workspace) },
+      workspace.closesWhenEmpty
+        ? .button("Delete", enabled: !workspace.isSpecial) { app.actions.deleteWorkspace(workspace) }
+        : .button("Archive", enabled: !workspace.isSpecial) { app.actions.archiveWorkspace(workspace) },
+    ]
+  }
+}
+
+/// A folder row's menu (Rows/FolderRowViews.swift's `FolderMenuContent` and `MoveToFolderMenu`).
+@MainActor
+enum TwinFolderMenu {
+  static func items(for folder: PageFolder, app: AppState) -> [DewMenuItem] {
+    var items: [DewMenuItem] = [
+      .button("New Page in Folder", systemImage: "plus") { app.actions.newPage(in: folder) },
+      .button("Paste Link into Folder", systemImage: "doc.on.clipboard") { FolderLinkActions.paste(into: folder, app: app) },
+      .button("New Divider", systemImage: "minus") {
+        let divider = app.actions.createDivider(in: folder)
+        app.sidebar.renamingFolderItemID = divider.id
+      },
+    ]
+    if let workspace = folder.workspace {
+      let others = FolderLayout.shownFolders(of: workspace).filter { $0 !== folder }
+      if !others.isEmpty {
+        items.append(.menu("Move to Folder", systemImage: "folder", others.map { target in
+          .menu(target.displayName, [
+            .button("As Pages") { app.actions.mergeFolder(folder, into: target, asDivider: false) },
+            .button("As a Divider") { app.actions.mergeFolder(folder, into: target) },
+          ])
+        }))
+      }
+    }
+    items += [
+      .divider,
+      .button("Rename", systemImage: "character.cursor.ibeam") { app.sidebar.renamingFolderItemID = folder.id },
+      .button("Change Icon…", systemImage: "face.smiling") { app.sidebar.iconPickerItemID = folder.id },
+      .button(folder.isCollapsed ? "Open Folder" : "Close Folder", systemImage: folder.isCollapsed ? "chevron.down" : "chevron.right") {
+        app.actions.toggleCollapse(folder)
+      },
+      .button("Copy All Links", systemImage: "link") { FolderLinkActions.copy(app.actions.links(in: folder), from: folder.displayName, app: app) },
+      .divider,
+      .button("Remove Folder, Keep Pages", systemImage: "folder.badge.minus") { app.actions.removeFolder(folder) },
+      .button("Mark Folder as Done…", systemImage: "checkmark") { app.actions.requestMarkFolderAsDone(folder) },
+    ]
+    return items
+  }
+}

@@ -6,7 +6,7 @@ import DewCore
 /// 60 % bold at 85 %) in the pages' icon column, the folder's icon (open or closed outline in the accent, or its emoji or
 /// symbol) one column right, then its name, 13 pt semibold at 85 %, and closed, "· N pages". A click opens or closes it.
 ///
-/// Not built yet: rename, ⋯ and ✓ on hover, the drag, the context menu, the icon picker, the peek, the drop-in glow and
+/// Not built yet: rename, ⋯ and ✓ on hover, the drag, the icon picker, the peek, the drop-in glow and
 /// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
 @MainActor
 final class TwinFolderRow: NSView {
@@ -162,6 +162,11 @@ final class TwinFolderRow: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: .pointingHand)
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    if app.sidebar.iconPickerItemID != nil { TwinStub.notBuilt("folder icon picker") }
+    return TwinMenus.menu(TwinFolderMenu.items(for: folder, app: app))
   }
 }
 
