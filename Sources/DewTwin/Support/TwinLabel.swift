@@ -35,10 +35,20 @@ final class TwinWrapLabel: NSTextField {
     get { super.attributedStringValue }
     set {
       // A paragraph style of its own would override the field's strategy: give it the same.
+      // An attributed string without a paragraph style breaks greedily whatever the field's strategy (task 7's
+      // measure: 247 against SwiftUI's 216 at the same width): every range gets one, with the field's alignment.
       let m = NSMutableAttributedString(attributedString: newValue)
+      let fieldAlignment = alignment
       m.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: m.length)) { value, range, _ in
-        guard let style = value as? NSParagraphStyle, style.lineBreakStrategy != .standard else { return }
-        let copy = style.mutableCopy() as! NSMutableParagraphStyle
+        let copy: NSMutableParagraphStyle
+        if let style = value as? NSParagraphStyle {
+          guard style.lineBreakStrategy != .standard else { return }
+          copy = style.mutableCopy() as! NSMutableParagraphStyle
+        } else {
+          copy = NSMutableParagraphStyle()
+          copy.alignment = fieldAlignment
+          copy.lineBreakMode = .byWordWrapping
+        }
         copy.lineBreakStrategy = .standard
         m.addAttribute(.paragraphStyle, value: copy, range: range)
       }

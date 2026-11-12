@@ -59,6 +59,10 @@ final class TwinModalSearchList: NSView {
   private let iconName: String?
   private let celebrating: Bool
   private let primary: Bool
+  /// The highlighted row's `HoveredSurface`, drawn on the glass's fill (not in the scroll view, whose clip composited
+  /// its blend layers with nothing under them): at the row, inside the list's visible part.
+  private let highlightSurface = TwinSurfaceLayer()
+  private var highlightKey = ""
   private let maxContentHeight: CGFloat
   private let options: [TwinModalOption]
   private let searchOverride: ((String) -> [TwinModalOption])?
@@ -140,6 +144,12 @@ final class TwinModalSearchList: NSView {
     scroll.hasVerticalScroller = false
     scroll.documentView = list
     addSubview(scroll)
+    glass.contentView.wantsLayer = true
+    glass.contentView.layer?.addSublayer(highlightSurface)
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.placeHighlight() }
+    }
     if let hint {
       let pill = HintPill(app: app, hint: hint)
       addSubview(pill)
@@ -204,6 +214,7 @@ final class TwinModalSearchList: NSView {
     let previous = highlight
     highlight = index
     for (k, row) in rows.enumerated() { row.setHighlighted(k == index) }
+    placeHighlight()
     if showSettingsOverride != nil || iconColorOverride != nil {
       let options = searched
       if let forced = showSettingsOverride?(options.indices.contains(index) ? options[index] : nil) { showSettings = forced }
@@ -363,7 +374,8 @@ final class TwinModalSearchList: NSView {
     }
     let field = navigable.field
     let fh = field.intrinsicContentSize.height
-    field.frame = CGRect(x: x, y: rowMid - fh / 2, width: max(0, fieldEnd - x), height: fh)
+    // The field's cell draws its text 2 pt in: framed 2 pt left so it starts where today's TextField's does.
+    field.frame = CGRect(x: x - 2, y: rowMid - fh / 2, width: max(0, fieldEnd - x + 2), height: fh)
     done.isHidden = !(celebrating && taskComplete != nil)
     if !done.isHidden {
       let ds = done.intrinsicContentSize
@@ -388,6 +400,30 @@ final class TwinModalSearchList: NSView {
     for (k, row) in rows.enumerated() {
       row.frame = CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: card.width, height: Self.rowHeight)
     }
+    placeHighlight()
+  }
+
+  /// The highlighted row's ground on the glass's fill, in `HoveredSurface`'s blend modes, its 6 pt corners on each layer
+  /// (a mask would composite them apart again).
+  private func placeHighlight() {
+    let appearance = effectiveAppearance
+    let shows = !scroll.isHidden && rows.indices.contains(highlight) && taskComplete == nil
+    highlightSurface.isHidden = !shows
+    guard shows else { return }
+    let tint = primary ? app.palette.accent : app.palette.accentAlt
+    let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
+    if key != highlightKey {
+      highlightKey = key
+      let layers = TwinCommandSurfaces.hovered(tint: tint, appearance: appearance)
+      for l in layers { l.cornerRadius = 6; l.cornerCurve = .continuous }
+      highlightSurface.show(layers)
+    }
+    let row = CGRect(x: 8, y: CGFloat(highlight) * Self.rowHeight, width: list.bounds.width - 16, height: Self.rowHeight)
+    let visible = list.convert(row, to: glass.contentView).intersection(scroll.contentView.convert(scroll.contentView.bounds, to: glass.contentView))
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    highlightSurface.frame = visible.isNull ? .zero : visible
+    CATransaction.commit()
   }
 
   final class FlippedList: NSView { override var isFlipped: Bool { true } }
@@ -484,7 +520,7 @@ final class TwinModalSearchList: NSView {
       guard let option else { return }
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      surface.isHidden = !highlighted
+      surface.isHidden = true  // the list draws the highlighted row's ground on the glass (`placeHighlight`)
       surface.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: bounds.height)
       let tint = primary ? app.palette.accent : app.palette.accentAlt
       let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"

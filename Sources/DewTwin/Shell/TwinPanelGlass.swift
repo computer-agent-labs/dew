@@ -15,6 +15,8 @@ final class TwinPanelGlass: NSView {
   /// Without the rim (`PageFrost`: the frame's glass over a stuck page, a plain rectangle).
   var showsRim = true { didSet { needsLayout = true } }
   private let fill = NSView()
+  /// The view the glass's fill is: what's drawn over it blends with the fill, as SwiftUI's views over a `PanelGlass` do.
+  var contentView: NSView { fill }
   private var glass: NSView?
   private let darkRim = CAShapeLayer()
   private let lightRim = CAGradientLayer()
