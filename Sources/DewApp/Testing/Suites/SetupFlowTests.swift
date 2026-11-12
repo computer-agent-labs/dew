@@ -223,12 +223,28 @@ extension DewAccountSuites {
       try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
       ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search engine")
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
-      // Every tile's line fits at the one size (none shrinks, none is cut off).
+      // DuckDuckGo, the widest value offered, at the tiles' one size: in each look, then Light again.
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-basics-duckduckgo-\(look.rawValue)")
+      }
+      setup.colorScheme = .light
+      // Every tile's line and value fits at the one size (none shrinks, none is cut off).
       for line in ["From the address bar", "With Option-Return", "Blocks ads and trackers", "Shows ads", "Dew Agent, previews, names",
                    "Built in, synced", "Not filled in", "An extension", "Single keys, no ⌘", "Like other browsers"] {
-        ctx.expect(SetupBasicsDetail.fits(line), "\"\(line)\" fits its tile")
+        ctx.expect(SetupBasicsMetrics.fits(detail: line), "\"\(line)\" fits its tile")
       }
-      ctx.expect(!SetupBasicsDetail.fits("1,214 from Microsoft Edge"), "a long browser name doesn't: the line says \"imported\" then")
+      ctx.expect(!SetupBasicsMetrics.fits(detail: "1,214 from ChatGPT Atlas"), "a long browser name doesn't: the line says \"imported\" then")
+      let values = SearchEngine.allCases.filter(\.usableAsInitialDefault).map(\.displayTitle)
+        + ExtensionDefaults.passwordManagers.map(\.name)
+        + ["Dew", "None", "Extension", "Modern", "Traditional"]
+      for value in values { ctx.expect(SetupBasicsMetrics.fits(value: value), "\"\(value)\" fits as a value") }
+      // And as drawn: DuckDuckGo's tile gives its value (icon, gap, name) the room the name needs.
+      let duck = try await ctx.visibleControl("setup.basics.search.value", in: w, "Search's value")
+      let need = 16 + SetupBasicsMetrics.iconGap
+        + ("DuckDuckGo" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: SetupBasicsMetrics.valueSize, weight: .semibold)]).width
+      ctx.expect(duck.width >= need, "DuckDuckGo isn't cut off: \(duck.width) pt for \(need)")
       ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
                  "AI off: every feature, each keeping its own switch")
       if case .lazySearch(let search) = setup.previewSpec.overlay {

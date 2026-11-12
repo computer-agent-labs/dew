@@ -559,10 +559,10 @@ private struct BasicsColumn: View {
   private func passwordsDetail(_ current: String) -> String {
     switch current {
     case ExtensionDefaults.builtIn:
-      // "2,145 from Chrome"; with a browser's name too long for the line ("Microsoft Edge"), "2,145 imported".
+      // "2,145 from Chrome"; with a browser's name too long for the line ("ChatGPT Atlas"), "2,145 imported".
       if let imported = system.importedPasswords {
         let from = "\(imported.count) from \(imported.source)"
-        return SetupBasicsDetail.fits(from) ? from : "\(imported.count) imported"
+        return SetupBasicsMetrics.fits(detail: from) ? from : "\(imported.count) imported"
       }
       return "Built in, synced"
     case ExtensionDefaults.off: return "Not filled in"
@@ -617,12 +617,13 @@ private struct SetupBasicsValue: View {
   var logo = false
 
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: SetupBasicsMetrics.iconGap) {
       // A solid square mark (Perplexity) inset a little, so it weighs the same as the airy ones.
       if let icon { PreviewFavicon(icon, size: icon == .asset("perplexity") ? 14 : 16).frame(width: 16, height: 16) }
       if let symbol { Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).frame(width: 16) }
       if logo { DewLogoImage().frame(width: 16, height: 16) }
-      Text(verbatim: text).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+      // One size for every value (2026-11-11): the tile makes room for the widest offered ("DuckDuckGo").
+      Text(verbatim: text).font(.system(size: SetupBasicsMetrics.valueSize, weight: .semibold)).lineLimit(1)
     }
   }
 }
@@ -646,9 +647,12 @@ private struct SetupBasicsTile<Value: View>: View {
     } label: {
       VStack(alignment: .leading, spacing: 4) {
         Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-        HStack(spacing: 6) {
+        // The value fills the row and pushes the control to the edge: one gap between them (a Spacer would be a child
+        // of its own, two gaps, and "DuckDuckGo" was cut off).
+        HStack(spacing: SetupBasicsMetrics.controlGap) {
           value
-          Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .e2eFrame("setup.basics.\(id).value")
           if let toggle {
             SetupSwitch(on: toggle)
           } else {
@@ -659,11 +663,11 @@ private struct SetupBasicsTile<Value: View>: View {
         .background { SetupMenuAnchor(box: anchor) }
         // One size for every tile's line (a shrunk one read as inconsistent): the words fit instead
         // (`fits`).
-        Text(detail).font(.system(size: SetupBasicsDetail.size)).foregroundStyle(.secondary).lineLimit(1)
+        Text(detail).font(.system(size: SetupBasicsMetrics.detailSize)).foregroundStyle(.secondary).lineLimit(1)
       }
-      .padding(.horizontal, 10)
+      .padding(.horizontal, SetupBasicsMetrics.sidePadding)
       .padding(.vertical, 9)
-      .frame(width: 150, height: 80, alignment: .topLeading)
+      .frame(width: SetupBasicsMetrics.tileWidth, height: 80, alignment: .topLeading)
       .background { SetupSelectableCard(selected: false, cornerRadius: 12) }
       .contentShape(Rectangle())
     }
@@ -672,14 +676,34 @@ private struct SetupBasicsTile<Value: View>: View {
   }
 }
 
-/// The tiles' line under the value: one size, and the room it has (the tile's 150 pt less its 10 pt sides).
-enum SetupBasicsDetail {
-  static let size: CGFloat = 11.5
-  static let width: CGFloat = 130
+/// The basics' tiles: two side by side fill the step's column (2 × 150 + 10 = 310), every value and line at one size.
+/// The room inside (8 pt sides, 4 pt gaps) is what the widest value offered needs: "DuckDuckGo" at 16 pt semibold is
+/// 98.8 pt, beside its 16 pt icon and the menu's 10 pt chevron (nothing shrinks).
+enum SetupBasicsMetrics {
+  static let tileWidth: CGFloat = 150
+  static let sidePadding: CGFloat = 8
+  /// Between a value's icon and its name, and between the value and the chevron or switch.
+  static let iconGap: CGFloat = 4
+  static let controlGap: CGFloat = 4
+  static let valueSize: CGFloat = 16
+  static let detailSize: CGFloat = 11.5
+  /// The room a line under the value has: the tile less its sides.
+  static var lineWidth: CGFloat { tileWidth - 2 * sidePadding }
+  /// The room a value's name has next to its 16 pt icon and a 10 pt chevron.
+  static var valueWidth: CGFloat { lineWidth - 16 - iconGap - controlGap - 10 }
 
-  /// `text` fits the line at its size (no tile's line shrinks or is cut off).
-  static func fits(_ text: String) -> Bool {
-    (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width <= width
+  /// `text` fits the line under the value at its size (no tile's line shrinks or is cut off).
+  static func fits(detail text: String) -> Bool {
+    width(text, NSFont.systemFont(ofSize: detailSize)) <= lineWidth
+  }
+
+  /// `text` fits as a menu tile's value (no value shrinks).
+  static func fits(value text: String) -> Bool {
+    width(text, NSFont.systemFont(ofSize: valueSize, weight: .semibold)) <= valueWidth
+  }
+
+  private static func width(_ text: String, _ font: NSFont) -> CGFloat {
+    (text as NSString).size(withAttributes: [.font: font]).width
   }
 }
 
