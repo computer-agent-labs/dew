@@ -102,6 +102,8 @@ final class TwinModalLayer: NSView {
                                 sessionID: modals.modalID)
         } else if let dialog = TwinCommandDialogs.view(for: modal, env: system.env, app: app) {
           view = dialog
+        } else if let list = TwinListModals.view(for: modal, env: system.env, app: app) {
+          view = list
         } else {
           view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
@@ -129,6 +131,8 @@ final class TwinModalLayer: NSView {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
       height = dimensions.height ?? search.fittingHeight
     } else if content is TwinPromptCard {
+      height = content.fittingSize.height
+    } else if content is TwinModalSearchList {
       height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height

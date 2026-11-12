@@ -1,0 +1,682 @@
+import AppKit
+import DewCore
+
+/// A row of a list modal (Modals/Design/ModalSearchList.swift's `ModalOption`, its colour on NSColor).
+struct TwinModalOption {
+  var id = UUID()
+  var title: String
+  var subtitle: String?
+  var rightText: String?
+  var icon: IconSpec
+  var iconColor: NSColor?
+  var iconSize: CGFloat?
+  var applyCircleMask = true
+  var shortcutLabels: [String]?
+  var disabled = false
+  /// What the highlighted row says while ⌥ is held, and what ⌥⏎ or an ⌥-click does instead (the shelf picker's "Also
+  /// here"). Nil: ⌥ chooses as a plain pick does.
+  var optionRightText: String? = nil
+  var optionAction: (@MainActor () -> Void)? = nil
+  var action: @MainActor () -> Void
+
+  /// ⌥ held for the event choosing it (⌥⏎, an ⌥-click), or now (`ModalOption.optionHeld`).
+  @MainActor static var optionHeld: Bool {
+    // Pointer action: none — ⌥ held as a row is chosen (⌥⏎ or an ⌥-click) takes its ⌥ choice; the click itself is the row's
+    (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option)
+  }
+}
+
+/// The "icon + field + list" modal (Modals/Design/ModalSearchList.swift's `ModalSearchList`, in AppKit), on the panel glass
+/// (r14, its rim 1 pt in) with the panel outline: a 60 pt field row (its icon, 20 pt medium, 15 pt before the field; a
+/// fixed placeholder like "Free pages in" before what's typed, faded while it's empty), then the rows (at most 250 pt,
+/// 8 pt under them): each its icon in a 30 pt box, its title (14 pt, 10 pt in) and subtitle, at 70 % unless
+/// highlighted, its right text and key caps; the highlighted one on the hovered surface (r6, 8 pt in), pulsing 0.8 %
+/// for 0.1 s. Typing filters (key labels first, then titles, then subtitles); ↑/↓ move, ⏎ or a click chooses: the row's
+/// icon takes the field's place and its title the field, "Done 🎉" slides in for a modal that celebrates, and the modal
+/// closes after 0.3 s (0.5 s celebrating) before the row acts. Esc closes it. A hint pill can come above it.
+///
+/// Not built yet: the popover and history styles, the settings gear and its view (`TwinStub`).
+@MainActor
+final class TwinModalSearchList: NSView {
+  struct Hint {
+    var title: String
+    var icon = "💡"
+    var showAfter: TimeInterval = 2
+    var fadeInDuration: TimeInterval = 1
+  }
+
+  enum Style { case compact, standard }
+
+  private let env: CommandEnvironment
+  private let app: AppState
+  private let fixedPlaceholder: String?
+  private let placeholder: String
+  private let style: Style
+  private let iconName: String?
+  private let celebrating: Bool
+  private let primary: Bool
+  private let maxContentHeight: CGFloat
+  private let options: [TwinModalOption]
+  private let searchOverride: ((String) -> [TwinModalOption])?
+  private let cancelAction: (() -> Void)?
+  private var text: String
+  private var highlight = 0
+  private var byMouse = false
+  private var blockHover = false
+  private var taskComplete: TwinModalOption?
+  /// ⌥ is held: the highlighted row says what its ⌥ choice does (`optionRightText`). Watched only while a row has one.
+  private var optionHeld = false {
+    didSet { if optionHeld != oldValue { rows.forEach { $0.optionHeld = optionHeld } } }
+  }
+  private var flagsMonitor: Any?
+  private let glass: TwinPanelGlass
+  private let outline = CAShapeLayer()
+  private let headerIcon = CALayer()
+  private let fixed = NSTextField(labelWithString: "")
+  private var navigable: TwinNavigableField!
+  private let done = NSTextField(labelWithString: "Done 🎉")
+  private let scroll = NSScrollView()
+  private let list = FlippedList()
+  private var rows: [Row] = []
+  private var hintView: HintPill?
+  private var blockTimer: DispatchWorkItem?
+
+  static let width: CGFloat = Metrics.modalWidthSkinny
+  static let rowHeight: CGFloat = 60
+
+  init(env: CommandEnvironment, app: AppState, fixedPlaceholder: String? = nil, placeholder: String = "", initialText: String? = nil,
+       style: Style = .standard, iconName: String? = nil, celebratingCompletion: Bool = false, primary: Bool = true, maxContentHeight: CGFloat = 250,
+       options: [TwinModalOption], searchOptionsOverride: ((String) -> [TwinModalOption])? = nil, hint: Hint? = nil, cancel: (() -> Void)? = nil) {
+    self.env = env
+    self.app = app
+    self.fixedPlaceholder = fixedPlaceholder
+    self.placeholder = placeholder
+    self.style = style
+    self.iconName = iconName
+    celebrating = celebratingCompletion
+    self.primary = primary
+    self.maxContentHeight = maxContentHeight
+    self.options = options
+    searchOverride = searchOptionsOverride
+    cancelAction = cancel
+    text = initialText ?? ""
+    glass = TwinPanelGlass(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    glass.cornerRadius = 14
+    glass.rimInset = 1
+    addSubview(glass)
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    layer?.addSublayer(outline)
+    headerIcon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(headerIcon)
+    fixed.font = .systemFont(ofSize: 20)
+    addSubview(fixed)
+    navigable = TwinNavigableField(config())
+    addSubview(navigable.field)
+    done.font = .systemFont(ofSize: 14)
+    done.isHidden = true
+    addSubview(done)
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = false
+    scroll.documentView = list
+    addSubview(scroll)
+    if let hint {
+      let pill = HintPill(app: app, hint: hint)
+      addSubview(pill)
+      hintView = pill
+    }
+    setAccessibilityIdentifier("modal.list")
+    blockHoverBriefly()
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// `ModalSearchList.filter`.
+  private var searched: [TwinModalOption] {
+    var result: [TwinModalOption] = []
+    if text.isEmpty {
+      result = options
+    } else if !options.isEmpty {
+      let lower = text.lowercased()
+      var shortcuts: [TwinModalOption] = [], titles: [TwinModalOption] = [], subtitles: [TwinModalOption] = []
+      for option in options {
+        if let labels = option.shortcutLabels, labels.map({ $0.lowercased() }).contains(lower) { shortcuts.append(option); continue }
+        if option.title.lowercased().contains(lower) { titles.append(option); continue }
+        if option.subtitle?.lowercased().contains(lower) ?? false { subtitles.append(option) }
+      }
+      shortcuts.sort { ($0.shortcutLabels?.count ?? 0) < ($1.shortcutLabels?.count ?? 0) }
+      result = shortcuts + titles + subtitles
+    }
+    if let searchOverride { result += searchOverride(text) }
+    return result
+  }
+
+  private func config() -> TwinNavigableField.Config {
+    TwinNavigableField.Config(placeholder: placeholder, text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
+      guard let self, value != self.text else { return }
+      self.text = value
+      self.highlight = 0
+      self.rebuild()
+    }, fontSize: 20, insertionColor: primary ? app.palette.accent : app.palette.accentAlt, numberOfOptions: searched.count,
+    highlightedIndex: { [weak self] in self?.highlight ?? 0 }, setHighlightedIndex: { [weak self] index in
+      guard let self else { return }
+      self.setHighlight(index, byMouse: false)
+    }, choose: { [weak self] index in self?.choose(index) }, cancel: { [weak self] in self?.dismiss() }, disabled: taskComplete != nil)
+  }
+
+  private func setHighlight(_ index: Int, byMouse mouse: Bool) {
+    guard index != highlight else { return }
+    let previous = highlight
+    highlight = index
+    for (k, row) in rows.enumerated() { row.setHighlighted(k == index) }
+    guard !mouse else { return }
+    // `ModalOptionList`: keyboard moves keep the next row in view.
+    let options = searched
+    guard !options.isEmpty else { return }
+    let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
+    blockHoverBriefly()
+    list.scrollToVisible(CGRect(x: 0, y: CGFloat(target) * Self.rowHeight, width: list.bounds.width, height: Self.rowHeight))
+  }
+
+  private func blockHoverBriefly() {
+    blockHover = true
+    blockTimer?.cancel()
+    let work = DispatchWorkItem { [weak self] in self?.blockHover = false }
+    blockTimer = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+  }
+
+  private func hovered(_ index: Int) {
+    guard !blockHover, index != highlight else { return }
+    setHighlight(index, byMouse: true)
+  }
+
+  private func choose(_ index: Int) {
+    let options = searched
+    guard !options.isEmpty, taskComplete == nil else { return }
+    let option = options[min(index, options.count - 1)]
+    guard !option.disabled else { return }
+    let action = TwinModalOption.optionHeld ? (option.optionAction ?? option.action) : option.action
+    taskComplete = option
+    text = option.title
+    navigable.update(config())
+    rebuild()
+    let delay = celebrating ? env.timing.modalCelebrateDelay : env.timing.modalChooseDelay
+    let modalID = env.modals.modalID
+    let env = self.env
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+      // Closed meanwhile (Esc, a click out) or replaced: the choice is dropped.
+      guard env.modals.modalID == modalID else { return }
+      env.modals.dismiss()
+      action()
+    }
+  }
+
+  /// `ModalSearchList`'s `.onAppear` / `.onDisappear`: only a list with an ⌥ choice watches the key, while it's shown.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
+      flagsMonitor = nil
+      optionHeld = false
+    } else if flagsMonitor == nil, options.contains(where: { $0.optionAction != nil }) {
+      flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+        self?.optionHeld = event.modifierFlags.contains(.option)
+        return event
+      }
+    }
+  }
+
+  private func dismiss() {
+    if let cancelAction { cancelAction() } else { env.modals.dismiss() }
+  }
+
+  override func cancelOperation(_ sender: Any?) { dismiss() }
+
+  private func rebuild() {
+    let options = taskComplete == nil ? searched : []
+    while rows.count < options.count {
+      let row = Row(app: app)
+      let k = rows.count
+      row.onHover = { [weak self] in self?.hovered(k) }
+      row.onClick = { [weak self] in self?.choose(k) }
+      list.addSubview(row)
+      rows.append(row)
+    }
+    while rows.count > options.count { rows.removeLast().removeFromSuperview() }
+    for (k, (row, option)) in zip(rows, options).enumerated() {
+      row.show(option, highlighted: k == highlight, primary: primary)
+    }
+    navigable?.update(config())
+    superview?.needsLayout = true
+    needsLayout = true
+  }
+
+  private var listHeight: CGFloat {
+    let count = taskComplete == nil ? searched.count : 0
+    let content = count == 0 ? 0 : CGFloat(count) * Self.rowHeight + 8
+    return min(content, maxContentHeight)
+  }
+
+  private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
+
+  override var fittingSize: NSSize {
+    NSSize(width: Self.width, height: hintHeight + 60 + listHeight)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    var top: CGFloat = 0
+    if let hintView {
+      let size = hintView.fittingSize
+      hintView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: size.height)
+      top = size.height + 6
+    }
+    let card = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    glass.frame = card
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    // The field row: 20.5 pt in; the icon in a 25 pt box (4 pt more in compact), 15 pt after it in standard.
+    var x = card.minX + 20.5 + (style == .compact ? 4 : 0)
+    let rowMid = card.minY + 30
+    headerIcon.isHidden = true
+    if let option = taskComplete {
+      if let drawn = TwinIconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: 20, weight: .medium, size: 20, height: 20),
+                                        cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+        headerIcon.isHidden = false
+        headerIcon.contents = drawn.image
+        headerIcon.contentsScale = scale
+        headerIcon.frame = drawn.frame.offsetBy(dx: x, dy: rowMid - 10)
+      }
+    } else if let iconName, let image = TwinSymbols.image(iconName, pointSize: 20, weight: .medium, color: .labelColor, appearance: appearance, scale: scale) {
+      headerIcon.isHidden = false
+      headerIcon.contents = image.image
+      headerIcon.contentsScale = image.scale
+      headerIcon.frame = CGRect(x: x, y: rowMid - image.size.height / 2, width: image.size.width, height: image.size.height)
+    }
+    x += 25 + (style == .standard ? 15 : 0) + 12 - 5
+    let fieldEnd = card.maxX - (celebrating && taskComplete != nil ? done.intrinsicContentSize.width + 10 : 16)
+    if let fixedPlaceholder {
+      fixed.isHidden = false
+      fixed.stringValue = fixedPlaceholder + (fixedPlaceholder.last == "#" ? "" : " ")
+      fixed.textColor = text.isEmpty ? NSColor.secondaryLabelColor.opacity(0.5) : .labelColor
+      let fs = fixed.intrinsicContentSize
+      fixed.frame = CGRect(x: x - 2, y: rowMid - fs.height / 2, width: fs.width, height: fs.height)
+      x += fs.width - 4
+    } else {
+      fixed.isHidden = true
+    }
+    let field = navigable.field
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: x, y: rowMid - fh / 2, width: max(0, fieldEnd - x), height: fh)
+    done.isHidden = !(celebrating && taskComplete != nil)
+    if !done.isHidden {
+      let ds = done.intrinsicContentSize
+      done.frame = CGRect(x: card.maxX - 10 - ds.width + 2, y: rowMid - ds.height / 2, width: ds.width, height: ds.height)
+    }
+    // The rows.
+    scroll.isHidden = taskComplete != nil
+    scroll.frame = CGRect(x: card.minX, y: card.minY + 60, width: card.width, height: listHeight)
+    let count = rows.count
+    list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : CGFloat(count) * Self.rowHeight + 8)
+    for (k, row) in rows.enumerated() {
+      row.frame = CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: card.width, height: Self.rowHeight)
+    }
+  }
+
+  final class FlippedList: NSView { override var isFlipped: Bool { true } }
+
+  /// `ModalOptionRow`: 20 pt in, 15 above and below.
+  final class Row: NSView {
+    var onHover: (() -> Void)?
+    var onClick: (() -> Void)?
+    private let app: AppState
+    private let surface = TwinSurfaceLayer()
+    private let icon = CALayer()
+    private let title = NSTextField(labelWithString: "")
+    private let subtitle = NSTextField(labelWithString: "")
+    private let right = NSTextField(labelWithString: "")
+    private var caps: [CALayer] = []
+    private var option: TwinModalOption?
+    private var highlighted = false
+    /// ⌥ held (the list's): the highlighted row shows its `optionRightText`.
+    var optionHeld = false { didSet { if optionHeld != oldValue, highlighted { needsLayout = true } } }
+    private var primary = true
+    private var surfaceKey = ""
+    private var tracking: NSTrackingArea?
+
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
+      wantsLayer = true
+      surface.masksToBounds = true
+      surface.cornerRadius = 6
+      surface.cornerCurve = .continuous
+      layer?.addSublayer(surface)
+      icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(icon)
+      for label in [title, subtitle, right] {
+        label.font = .systemFont(ofSize: 14)
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        addSubview(label)
+      }
+      subtitle.textColor = .secondaryLabelColor
+      right.textColor = .secondaryLabelColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func show(_ option: TwinModalOption, highlighted: Bool, primary: Bool) {
+      self.option = option
+      self.primary = primary
+      self.highlighted = highlighted
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(option.title)
+      needsLayout = true
+    }
+
+    func setHighlighted(_ on: Bool) {
+      guard on != highlighted else { return }
+      highlighted = on
+      needsLayout = true
+      // The row pulses as it lights: 0.8 % for 0.1 s, on fastSnap.
+      guard on, let layer else { return }
+      let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
+      var grown = CATransform3DMakeTranslation(c.x, c.y, 0)
+      grown = CATransform3DScale(grown, 1.008, 1.008, 1)
+      grown = CATransform3DTranslate(grown, -c.x, -c.y, 0)
+      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: grown), animation: AnimationPolicy.app(.fastSnap))
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+        guard let layer = self?.layer else { return }
+        TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), animation: AnimationPolicy.app(.fastSnap))
+      }
+    }
+
+    /// `ModalOptionRow.iconSize`: 27 pt for a lettered circle, 20 for other circles, else 16.
+    private func iconSize(_ option: TwinModalOption) -> CGFloat {
+      if let size = option.iconSize { return size }
+      let name: String?
+      switch option.icon {
+      case .symbol(let s): name = s
+      case .favicon(_, let fallback), .image(_, let fallback): name = fallback
+      default: name = nil
+      }
+      if let name, name.contains("circle.fill") {
+        let chars = Array(name)
+        return chars.count > 1 && chars[1] == "." ? 27 : 20
+      }
+      return 16
+    }
+
+    override func layout() {
+      super.layout()
+      guard let option else { return }
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      surface.isHidden = !highlighted
+      surface.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: bounds.height)
+      let tint = primary ? app.palette.accent : app.palette.accentAlt
+      let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
+      if highlighted, key != surfaceKey {
+        surfaceKey = key
+        surface.show(TwinCommandSurfaces.hovered(tint: tint, appearance: appearance))
+      }
+      var x: CGFloat = 20
+      let size = iconSize(option)
+      if let drawn = TwinIconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: size, size: 30, height: 30,
+                                                           imageCornerRadius: option.applyCircleMask ? 15 : nil),
+                                        cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+        icon.contents = drawn.image
+        icon.contentsScale = scale
+        icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - 30) / 2)
+      }
+      x += 30 + 10 + 10
+      var end = bounds.width - 20
+      for cap in caps { cap.removeFromSuperlayer() }
+      caps = []
+      if let labels = option.shortcutLabels, let host = layer {
+        let style: TwinKeycap.Style = labels.contains("shift") || labels.contains("arrow.right") ? .secondary : .primary
+        let drawn = labels.compactMap { TwinKeycap.image($0, style: style, palette: app.palette, appearance: appearance, scale: scale) }
+        let w = drawn.reduce(0) { $0 + $1.layout.width }
+        end -= w
+        _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: end, midY: bounds.height / 2, scale: scale)
+      }
+      if let rightText = highlighted && optionHeld ? (option.optionRightText ?? option.rightText) : option.rightText {
+        right.isHidden = false
+        right.stringValue = rightText
+        let rs = right.intrinsicContentSize
+        end -= rs.width - 4
+        right.frame = CGRect(x: end - 2, y: (bounds.height - rs.height) / 2, width: rs.width, height: rs.height)
+        end -= 10
+      } else {
+        right.isHidden = true
+      }
+      title.stringValue = option.title
+      title.textColor = .labelColor
+      let ts = title.intrinsicContentSize
+      subtitle.isHidden = option.subtitle == nil
+      subtitle.stringValue = option.subtitle ?? ""
+      let ss = subtitle.intrinsicContentSize
+      let textHeight = ts.height + (option.subtitle == nil ? 0 : 2 + ss.height)
+      let top = (bounds.height - textHeight) / 2
+      title.frame = CGRect(x: x - 2, y: top, width: max(0, min(ts.width, end - x + 4)), height: ts.height)
+      subtitle.frame = CGRect(x: x - 2, y: top + ts.height + 2, width: max(0, min(ss.width, end - x + 4)), height: ss.height)
+      for label in [title, subtitle] { label.alphaValue = highlighted ? 1 : 0.7 }
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?() }
+    override func mouseMoved(with event: NSEvent) { onHover?() }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+  }
+
+  /// `ModalHintPill`: its icon (24 pt in 30) and title (14 pt), 10 pt in and 5 above and below, on the panel glass (r14),
+  /// coming up 50 pt and fading in after `showAfter`.
+  final class HintPill: NSView {
+    private let glass: TwinPanelGlass
+    private let icon = CALayer()
+    private let label = NSTextField(labelWithString: "")
+    private let hint: Hint
+
+    init(app: AppState, hint: Hint) {
+      self.hint = hint
+      glass = TwinPanelGlass(app: app)
+      super.init(frame: .zero)
+      wantsLayer = true
+      glass.cornerRadius = 14
+      glass.rimInset = 1
+      addSubview(glass)
+      layer?.addSublayer(icon)
+      label.font = .systemFont(ofSize: 14)
+      label.attributedStringValue = TwinPromptCard.markdown(hint.title)
+      label.textColor = .labelColor
+      addSubview(label)
+      layer?.opacity = 0
+      DispatchQueue.main.asyncAfter(deadline: .now() + hint.showAfter) { [weak self] in
+        guard let self, let layer = self.layer else { return }
+        let motion = AnimationPolicy.app(.easeInOut(duration: hint.fadeInDuration))
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+        TwinLayerMotion.replace(layer, "transform.translation.y", to: 0, animation: motion)
+      }
+      layer?.setValue(50, forKeyPath: "transform.translation.y")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize { NSSize(width: TwinModalSearchList.width, height: 30 + 10) }
+
+    override func layout() {
+      super.layout()
+      glass.frame = bounds
+      let appearance = effectiveAppearance
+      if let drawn = TwinIconGlyph.draw(.symbol(hint.icon), .init(color: nil, fontSize: 24, size: 30, height: 30), cache: nil, offline: true,
+                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+        icon.contents = drawn.image
+        icon.contentsScale = window?.backingScaleFactor ?? 2
+        icon.frame = drawn.frame.offsetBy(dx: 10, dy: 5)
+      }
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: 10 + 30 + 10 - 2, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - 50 - 10), height: ls.height)
+    }
+  }
+}
+
+/// The list modals (Modals/CommandModalLayer.swift's `CommandModalContent` cases that are a `ModalSearchList`), their
+/// options as today's views build them.
+@MainActor
+enum TwinListModals {
+  static func view(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
+    let list = { (fixed: String?, placeholder: String, icon: String?, celebrating: Bool, primary: Bool, max: CGFloat, initial: String?,
+                  style: TwinModalSearchList.Style, options: [TwinModalOption], search: ((String) -> [TwinModalOption])?,
+                  hint: TwinModalSearchList.Hint?) in
+      TwinModalSearchList(env: env, app: app, fixedPlaceholder: fixed, placeholder: placeholder, initialText: initial, style: style, iconName: icon,
+                          celebratingCompletion: celebrating, primary: primary, maxContentHeight: max, options: options,
+                          searchOptionsOverride: search, hint: hint)
+    }
+    switch modal {
+    case .clearTabs:
+      // "Free pages": unload the web content of every loaded page in a set of workspaces, keeping the pages.
+      let all = env.context.visibleWorkspaces.map(\.id)
+      let current = env.context.currentWorkspaceID.map { [$0] } ?? []
+      let others = all.filter { $0 != env.context.currentWorkspaceID }
+      let icon = IconSpec.symbol("arrow.triangle.2.circlepath")
+      return list("Free pages in", "", "bolt.fill", true, true, 250, nil, .standard, [
+        TwinModalOption(title: "this workspace", icon: icon, shortcutLabels: ["1"]) { env.context.freeTabs(inWorkspaces: current) },
+        TwinModalOption(title: "all other workspaces", icon: icon, shortcutLabels: ["2"]) { env.context.freeTabs(inWorkspaces: others) },
+        TwinModalOption(title: "all workspaces", icon: icon, shortcutLabels: ["3"]) { env.context.freeTabs(inWorkspaces: all) },
+      ], nil, nil)
+    case .editLockedUrl(let tabID):
+      let tab = env.context.tab(tabID)
+      let locked = tab?.lockedURL?.absoluteString ?? ""
+      return list(nil, "", "lock.doc", true, tab.map { !$0.isInSideView } ?? true, 250, tab?.lockedURL?.absoluteString, .compact, [], { text in
+        guard text != locked else { return [] }
+        return [TwinModalOption(title: "Save locked URL", icon: .symbol("")) { env.context.editLockedURL(tabID, urlString: text) }]
+      }, TwinModalSearchList.Hint(title: "Reset this locked page to the link below", icon: "🔒", showAfter: 0.5, fadeInDuration: 0.5))
+    case .changeSearchEngine:
+      let current = env.settings.settings.preferredSearchEngine
+      let options = SearchEngine.allCases.filter(\.usableAsDefault).enumerated().map { index, engine -> TwinModalOption in
+        if case .custom = engine, case .custom = current {
+          return TwinModalOption(title: "Edit custom search engine", icon: .symbol("magnifyingglass")) { env.modals.present(.editCustomSearchEngine) }
+        }
+        return TwinModalOption(title: engine.displayTitle, subtitle: engine.displaySubtitle.isEmpty ? nil : engine.displaySubtitle, icon: engine.icon,
+                               shortcutLabels: ["\(index + 1)"]) {
+          if case .custom = engine { env.modals.present(.editCustomSearchEngine) } else { env.settings.settings.preferredSearchEngine = engine }
+        }
+      }
+      return list(nil, "Choose a search engine", "magnifyingglass", true, true, 250, nil, .standard, options, nil, nil)
+    case .changePreferredColorScheme:
+      let options = ColorSchemeSetting.allCases.enumerated().map { index, setting in
+        TwinModalOption(title: setting.title, subtitle: setting.subtitle.isEmpty ? nil : setting.subtitle, icon: .symbol(setting.icon),
+                        shortcutLabels: ["\(index + 1)"]) {
+          env.context.colorScheme = setting
+          if setting == .custom { env.context.showThemePicker() }
+        }
+      }
+      return list("Change color scheme to", "", "arrow.up.arrow.down", true, true, 250, nil, .standard, options, nil, nil)
+    case .changeNotificationSetting:
+      let options = WebNotificationSetting.allCases.enumerated().map { index, setting in
+        TwinModalOption(title: setting.title, subtitle: setting.text, icon: .symbol(setting.icon), shortcutLabels: ["\(index + 1)"]) {
+          env.context.notificationSetting = setting
+        }
+      }
+      return list(nil, "Choose your notification settings", "bell.circle.fill", true, true, 250, nil, .standard, options, nil, nil)
+    case .workspaceMoveView(let target):
+      return workspaceMove(target, env: env, list: list)
+    case .help:
+      let unread = env.backend?.reports.unread ?? 0
+      let reports = unread == 0 ? "See what you've sent and the Dew team's answers."
+        : unread == 1 ? "1 report has news. Open it to read." : "\(unread) reports have news. Open them to read."
+      let options = [
+        TwinModalOption(title: "Ask how to do anything", subtitle: "Dew Agent answers from Dew's own Help, and can change settings for you.",
+                        icon: .symbol("questionmark.bubble.fill"), shortcutLabels: ["1"]) { env.run(.askHowTo) },
+        TwinModalOption(title: "Report a problem", subtitle: "Tell the Dew team what went wrong.", icon: .symbol("exclamationmark.bubble.fill"),
+                        shortcutLabels: ["2"]) { env.run(.openFeedbackForm) },
+        TwinModalOption(title: "Dew is slow right now", subtitle: "Catch what Dew is doing, and send it with a report.", icon: .symbol("tortoise.fill"),
+                        shortcutLabels: ["3"]) { env.run(.reportSlow) },
+        TwinModalOption(title: "Suggest an idea", subtitle: "Tell the Dew team what you'd like Dew to do.", icon: .symbol("lightbulb.fill"),
+                        shortcutLabels: ["4"]) { env.run(.suggestIdea) },
+        TwinModalOption(title: "Your reports", subtitle: reports, icon: .symbol("tray.full.fill"), shortcutLabels: ["5"]) { env.run(.showReports) },
+        TwinModalOption(title: "Shortcuts cheat sheet", icon: .symbol("keyboard"), shortcutLabels: ["6"]) { env.run(.toggleCheatSheet) },
+        TwinModalOption(title: "Restart walkthrough", icon: .symbol("checklist"), shortcutLabels: ["7"]) { env.run(.restartWalkthrough) },
+        TwinModalOption(title: "Search all Dew functions", icon: .symbol("square.2.stack.3d"),
+                        shortcutLabels: env.shortcuts.keycaps(for: .lazySearchCommands)) { env.run(.lazySearchCommands) },
+      ]
+      return list(nil, "What are you looking for?", "questionmark.circle.fill", true, true, 500, nil, .standard, options, nil, nil)
+    default:
+      return nil
+    }
+  }
+
+  /// `WorkspaceMoveModalView`: the workspaces the pages can move to (private pages only to private workspaces), then
+  /// "Create new workspace" (named after what's typed, its icon its first letter's circle or a favourite emoji).
+  private static func workspaceMove(_ target: ModalTarget, env: CommandEnvironment,
+                                    list: (String?, String, String?, Bool, Bool, CGFloat, String?, TwinModalSearchList.Style, [TwinModalOption],
+                                           ((String) -> [TwinModalOption])?, TwinModalSearchList.Hint?) -> TwinModalSearchList) -> NSView {
+    let primary: Bool = {
+      switch target {
+      case .selection: return true
+      case .tab(let id): return env.context.tab(id).map { !$0.isInSideView } ?? true
+      }
+    }()
+    let movesPrivate = target.tabIDs.first.flatMap { env.context.tab($0)?.isPrivate } ?? (env.context.currentWorkspace?.isPrivate ?? false)
+    let move = { (workspaceID: UUID) in
+      let ids = target.tabIDs
+      for (index, tabID) in ids.enumerated() {
+        if let parentID = env.context.tab(tabID)?.parentID, ids.contains(parentID) { continue }
+        env.context.moveTab(tabID, toWorkspace: workspaceID, stackUndo: index > 0)
+      }
+      env.context.selectedTabIDs = []
+    }
+    let options = env.context.visibleWorkspaces.filter { $0.isPrivate == movesPrivate }.enumerated().map { index, workspace in
+      TwinModalOption(title: workspace.title, icon: workspace.iconSpec, shortcutLabels: ["\(index + 1)"]) { move(workspace.id) }
+    }
+    let createID = UUID()
+    let favorites = ["🐵", "💼", "📖", "💻", "💬", "📆", "🧬", "❤️", "✉️", "🧭", "🦄", "🎲", "📈", "✅", "📝", "👀", "🥑", "🧠", "🚀", "😇"]
+    return list("Move page to", "", "arrow.up.arrow.down", true, primary, 250, nil, .standard, options, { text in
+      [TwinModalOption(id: createID, title: "Create new workspace", icon: .symbol("plus"), applyCircleMask: false, shortcutLabels: ["+"]) {
+        let newID: UUID?
+        if text.isEmpty, movesPrivate {
+          newID = env.context.createPrivateWorkspace()
+        } else if text.isEmpty {
+          return
+        } else {
+          let icon: String
+          if let first = text.first, first.isLetter || first.isNumber { icon = "\(first.lowercased()).circle.fill" } else { icon = favorites.randomElement() ?? "🫥" }
+          newID = env.context.createWorkspace(title: text, icon: icon, isPrivate: movesPrivate, switchTo: true)
+        }
+        guard let newID else { return }
+        move(newID)
+        if !text.isEmpty, let app = env.context as? AppState, let workspace = app.library.workspaces.first(where: { $0.id == newID }) {
+          AppExtras.modals?.magicRename(workspace, app: app)
+        }
+      }]
+    }, nil)
+  }
+}
