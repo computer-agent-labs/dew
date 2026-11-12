@@ -30,7 +30,7 @@ export function createReportsRoutes(ctx) {
   if (!state.reports) state.reports = [];
 
   const view = (t) => ({
-    code: t.code, number: codeNumber(t.code), kind: t.kind, title: t.title, text: t.text, status: t.status, closedReason: t.closedReason ?? null,
+    id: t.id, code: t.code, number: codeNumber(t.code), kind: t.kind, title: t.title, text: t.text, status: t.status, closedReason: t.closedReason ?? null,
     fixedInBuild: t.fixedInBuild ?? null, fixedInVersion: t.fixedInVersion ?? null, fixedNote: t.fixedNote ?? null, createdAt: t.createdAt, updatedAt: t.updatedForPersonAt,
     unread: t.updatedForPersonAt > t.personSeenAt, app: t.app, mac: t.mac,
     attachments: t.attachments.map(({kind, name, bytes}) => ({kind, name, bytes})),
@@ -103,7 +103,7 @@ export function createReportsRoutes(ctx) {
         return sendError(res, 429, 'too_many_open', `You have ${LIMITS.open} open reports. Add to one of them, or wait for an answer.`);
       }
       const at = now();
-      const t = {code: freshCode(), email: user.email, kind: b.kind, title: titleFrom(b.title, text), text, status: 'received',
+      const t = {id: `tk_${state.reports.length + 1}`, code: freshCode(), email: user.email, kind: b.kind, title: titleFrom(b.title, text), text, status: 'received',
                  app: b.app, mac: b.mac, attachments, crash: attachments.find((a) => a.kind === 'crash') || null, createdAt: at, updatedForPersonAt: at, personSeenAt: at, messages: []};
       state.reports.push(t);
       return sendJSON(res, 201, {ticket: view(t)});

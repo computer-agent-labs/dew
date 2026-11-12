@@ -34,8 +34,14 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     public var bytes: Int
   }
 
-  /// Its name, DEW-7K2M: `DEW-` and 4 random characters.
+  /// Its name, DEW-7K2M: `DEW-` and 4 random characters. A report from before codes that the server hasn't given one
+  /// yet shows its number, DEW-12.
   public var code: String
+  /// What stays the same when that report gets its code: the server's id for it (the code, from a server before
+  /// codes). What was noticed is kept by it, so the migration raises no notices.
+  public var key: String
+  /// The report in the server's routes (`/v1/tickets/<ref>`): its code, or its number until it has one.
+  public var ref: String
   public var kind: DewReportKind
   public var title: String
   public var text: String
@@ -56,16 +62,16 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var mac: Mac
   public var attachments: [Attachment]
 
-  public var id: String { code }
+  public var id: String { key }
 
   enum CodingKeys: String, CodingKey {
-    case code, kind, title, text, status, closedReason, fixedInBuild, fixedInVersion, fixedNote, createdAt, updatedAt, unread, app, mac, attachments
+    case key = "id", code, kind, title, text, status, closedReason, fixedInBuild, fixedInVersion, fixedNote, createdAt, updatedAt, unread, app, mac, attachments
   }
 
-  public init(code: String, kind: DewReportKind, title: String, text: String, status: Status, closedReason: ClosedReason? = nil,
+  public init(code: String, key: String? = nil, kind: DewReportKind, title: String, text: String, status: Status, closedReason: ClosedReason? = nil,
               fixedInBuild: Int? = nil, fixedInVersion: String? = nil, fixedNote: String? = nil, createdAt: Double, updatedAt: Double,
               unread: Bool = false, app: App, mac: Mac, attachments: [Attachment] = []) {
-    self.code = code; self.kind = kind; self.title = title; self.text = text; self.status = status
+    self.code = code; self.key = key ?? code; ref = code; self.kind = kind; self.title = title; self.text = text; self.status = status
     self.closedReason = closedReason; self.fixedInBuild = fixedInBuild; self.fixedInVersion = fixedInVersion; self.fixedNote = fixedNote; self.createdAt = createdAt; self.updatedAt = updatedAt
     self.unread = unread; self.app = app; self.mac = mac; self.attachments = attachments
   }
@@ -77,9 +83,14 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     if let code = try c.decodeIfPresent(String.self, forKey: .code) {
       self.code = code
+      ref = code
     } else {
-      code = "DEW-\(try decoder.container(keyedBy: LegacyKeys.self).decode(Int.self, forKey: .number))"
+      // A server from before codes, or a report the migration hasn't reached.
+      let number = try decoder.container(keyedBy: LegacyKeys.self).decode(Int.self, forKey: .number)
+      code = "DEW-\(number)"
+      ref = String(number)
     }
+    key = try c.decodeIfPresent(String.self, forKey: .key) ?? code
     kind = (try? c.decode(DewReportKind.self, forKey: .kind)) ?? .problem
     title = try c.decode(String.self, forKey: .title)
     text = try c.decode(String.self, forKey: .text)

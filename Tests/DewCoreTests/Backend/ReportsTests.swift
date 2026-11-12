@@ -7,7 +7,7 @@ import XCTest
 final class ReportsTests: XCTestCase {
   static func reportJSON(number: Int = 1, kind: String = "problem", status: String = "received", updatedAt: Double = 1_000,
                          unread: Bool = false, fixedInBuild: Int? = nil, closedReason: String? = nil) -> [String: Any] {
-    ["code": code(number), "number": number, "kind": kind, "title": "Pages go blank", "text": "Pages go blank after the Mac wakes.", "status": status,
+    ["id": "tk_\(number)", "code": code(number), "number": number, "kind": kind, "title": "Pages go blank", "text": "Pages go blank after the Mac wakes.", "status": status,
      "closedReason": closedReason as Any? ?? NSNull(), "fixedInBuild": fixedInBuild as Any? ?? NSNull(), "createdAt": 500.0 + Double(number),
      "updatedAt": updatedAt, "unread": unread, "app": ["version": "0.0.40 (41)", "build": 41],
      "mac": ["model": "Mac14,6, Apple M3 Pro, 36 GB", "macOS": "26.1"], "attachments": [] as [Any]]
@@ -78,11 +78,66 @@ final class ReportsTests: XCTestCase {
   func testAReportIsNamedByItsCodeAndAServerBeforeCodesStillReads() throws {
     let coded = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: Self.reportJSON(number: 7)))
     XCTAssertEqual(coded.code, "DEW-0007")
-    XCTAssertEqual(coded.id, "DEW-0007")
+    XCTAssertEqual(coded.ref, "DEW-0007")
+    XCTAssertEqual(coded.key, "tk_7")
+    // A server from before codes: no code, no id.
     var old = Self.reportJSON(number: 12)
     old["code"] = nil
+    old["id"] = nil
     let numbered = try JSONDecoder().decode(DewReport.self, from: JSONSerialization.data(withJSONObject: old))
     XCTAssertEqual(numbered.code, "DEW-12")
+    XCTAssertEqual(numbered.ref, "12")
+    XCTAssertEqual(numbered.key, "DEW-12")
+  }
+
+  /// A server that hasn't yet given an old report its code: it comes with `code: null` and its number.
+  static func unmigratedJSON(_ number: Int, updatedAt: Double = 1_000, unread: Bool = false, status: String = "received") -> [String: Any] {
+    var json = reportJSON(number: number, status: status, updatedAt: updatedAt, unread: unread)
+    json["code"] = NSNull()
+    return json
+  }
+
+  func testAReportTheMigrationHasntReachedIsAskedForByItsNumber() async throws {
+    let transport = FakeDewTransport()
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.unmigratedJSON(12, updatedAt: 2_000, unread: true)], "unread": 1]))
+    transport.set("GET", "/v1/tickets/12", .json(["ticket": Self.unmigratedJSON(12, updatedAt: 2_000, unread: true),
+                                                  "messages": [["author": "dew", "text": "Which site?", "at": 2_000.0]]]))
+    transport.set("POST", "/v1/tickets/12/seen", .json(["ticket": Self.unmigratedJSON(12, updatedAt: 2_000)]))
+    transport.set("POST", "/v1/tickets/12/messages", .json(["ticket": Self.unmigratedJSON(12, updatedAt: 3_000), "messages": [] as [Any]]))
+    transport.set("DELETE", "/v1/tickets/12/attachments", .json(["ticket": Self.unmigratedJSON(12, updatedAt: 3_000)]))
+    let (store, _) = makeStore(transport)
+    await store.refresh()
+    XCTAssertEqual(store.reports.map(\.code), ["DEW-12"])
+    XCTAssertEqual(store.reports.map(\.key), ["tk_12"])
+    let thread = try await store.thread("DEW-12")
+    XCTAssertEqual(thread.messages.map(\.text), ["Which site?"])
+    XCTAssertFalse(thread.ticket.unread)
+    XCTAssertEqual(transport.requests("POST", "/v1/tickets/12/seen").count, 1)
+    _ = try await store.reply("DEW-12", text: "On wake.")
+    XCTAssertEqual(transport.requests("POST", "/v1/tickets/12/messages").count, 1)
+    _ = try await store.deleteAttachments("DEW-12")
+    XCTAssertEqual(transport.requests("DELETE", "/v1/tickets/12/attachments").count, 1)
+  }
+
+  func testTheMigrationRaisesNoNoticeForAReportAlreadyNoticed() async {
+    let transport = FakeDewTransport()
+    let (store, _) = makeStore(transport)
+    var notices: [String] = []
+    store.onNotice = { notices.append($0.code) }
+    // A look before the migration, then a change, noticed once.
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.unmigratedJSON(12)], "unread": 0]))
+    await store.refresh()
+    transport.set("GET", "/v1/tickets", .json(["tickets": [Self.unmigratedJSON(12, updatedAt: 2_000, unread: true, status: "needs_info")], "unread": 1]))
+    await store.refresh()
+    XCTAssertEqual(notices, ["DEW-12"])
+    // The migration gives it a code (and a new number); the id stays.
+    var migrated = Self.reportJSON(number: 12, status: "needs_info", updatedAt: 2_000, unread: true)
+    migrated["code"] = "DEW-7K2M"
+    migrated["number"] = 248_916
+    transport.set("GET", "/v1/tickets", .json(["tickets": [migrated], "unread": 1]))
+    await store.refresh()
+    XCTAssertEqual(store.reports.map(\.code), ["DEW-7K2M"])
+    XCTAssertEqual(notices, ["DEW-12"], "the new name isn't a new change")
   }
 
   func testTheFirstLookAfterCodesIsQuietWhateverWasNoticedByNumber() async {
@@ -96,7 +151,7 @@ final class ReportsTests: XCTestCase {
     store.onNotice = { notices.append($0.code) }
     await store.refresh()
     XCTAssertEqual(notices, [], "every report's name changed with codes: no toast for each")
-    XCTAssertEqual((defaults.dictionary(forKey: "reports.noticedCodes.u_1") as? [String: Double])?[c(1)], 1_000)
+    XCTAssertEqual((defaults.dictionary(forKey: "reports.noticedIDs.u_1") as? [String: Double])?["tk_1"], 1_000)
   }
 
   func testAnUnknownStatusStillShows() throws {
