@@ -1,5 +1,5 @@
 #if DEW_MAX_GLASS
-import Foundation
+import AppKit
 
 /// The "max glass" twin (2026-11-12): a build of Dew whose glass is drawn by our own backdrop layer
 /// (`MaxGlassView`) instead of Apple's Liquid Glass, to measure what the glass costs and what ours saves. Compiled only
@@ -60,8 +60,9 @@ public enum MaxGlass {
   /// The backdrop part of `arm` (it needs the main actor: it reads the desktop picture once).
   @MainActor private static var backdropLabel: String {
     guard mode == .own else { return "" }
-    if backdrop == .wallpaper && !usesWallpaperFrame { return " backdrop=live(fallback)" }
-    return " backdrop=\(backdrop.rawValue)"
+    let desktop = NSScreen.main.map { " desktop=\"\(MaxGlassDesktop.source(for: $0))\"" } ?? ""
+    if backdrop == .wallpaper && !usesWallpaperFrame { return " backdrop=live(fallback)" + desktop }
+    return " backdrop=\(backdrop.rawValue)" + (backdrop == .wallpaper ? desktop : "")
   }
 
   /// `--dew-glass-scale=` → the argument, else `DEW_GLASS_SCALE`.

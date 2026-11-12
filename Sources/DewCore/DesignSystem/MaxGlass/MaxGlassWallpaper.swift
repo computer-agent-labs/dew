@@ -37,8 +37,8 @@ public enum MaxGlassWallpaper {
         return nil
       }
       raw = image
-    case let .colour(colour):
-      guard let image = flat(colour) else { return nil }
+    case let .colour(r, g, b):
+      guard let image = flat(CGColor(srgbRed: r, green: g, blue: b, alpha: 1)) else { return nil }
       raw = image
     case let .unreadable(why):
       NSLog("MaxGlass: desktop of screen \(key.screen) can't be read (\(why)); live glass instead")
@@ -137,6 +137,9 @@ public final class MaxGlassWallpaperView: NSView {
   /// Told whether the window lies over the picture; on false the window is see-through and its glass live.
   var onBacked: (@MainActor (Bool) -> Void)?
   private var backed: Bool?
+  /// The wallpaper settings file's folder, watched while the window shows: a change in System Settings › Wallpaper
+  /// reaches the glass at once.
+  private var storeWatch: DispatchSourceFileSystemObject?
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
@@ -174,7 +177,22 @@ public final class MaxGlassWallpaperView: NSView {
         MainActor.assumeIsolated { self?.refresh() }
       })
     }
+    watchStore()
     refresh()
+  }
+
+  /// Refreshes when the wallpaper settings file is written (it's replaced whole, so the folder is watched).
+  private func watchStore() {
+    storeWatch?.cancel()
+    storeWatch = nil
+    let folder = MaxGlassDesktop.storeURL.deletingLastPathComponent().path
+    let fd = open(folder, O_EVTONLY)
+    guard fd >= 0 else { return }
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+    source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
+    source.setCancelHandler { close(fd) }
+    source.resume()
+    storeWatch = source
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -204,6 +222,9 @@ public final class MaxGlassWallpaperView: NSView {
     shownKey = (screen.displayID, dark)
     let nowBacked = reduce || image != nil
     if nowBacked != backed {
+      // The proof line for this window: what its frame glass ended up as, and why.
+      let why = reduce ? "Reduce Transparency" : "\(MaxGlassDesktop.source(for: screen))"
+      NSLog("MaxGlass: window %d backdrop=%@ (%@)", window.windowNumber, nowBacked ? "wallpaper" : "live", why)
       backed = nowBacked
       window.isOpaque = nowBacked
       window.backgroundColor = nowBacked ? .windowBackgroundColor : .clear

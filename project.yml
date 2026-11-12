@@ -263,6 +263,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.coretests
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION)
 
   # The engine's parts that need neither CEF nor the app (Sources/DewEngine/Internal headers).
   DewEngineTests:
