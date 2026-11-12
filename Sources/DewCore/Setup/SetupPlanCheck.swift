@@ -18,6 +18,31 @@ public enum SetupPlanCheck {
     public var description: String { problems.joined(separator: "\n") }
   }
 
+  /// The plan with its commonest slips mended before it's read (found by the setup eval): an existing folder's id given
+  /// as a plain item is that folder; an applet given as a bare site ("linear.app") or an address is `host:<site>` when
+  /// it's one of the person's.
+  static func mended(_ plan: SetupPlan, scope: SetupScope) -> SetupPlan {
+    var plan = plan
+    for i in plan.workspaces.indices {
+      plan.workspaces[i].items = plan.workspaces[i].items?.map { item in
+        if case .ref(let id) = item, scope.folder(id) != nil { return .folder(SetupPlan.FolderPlan(folder: id)) }
+        return item
+      }
+    }
+    if var sets = plan.applets {
+      for i in sets.indices {
+        sets[i].items = sets[i].items.map { id in
+          if scope.applet(id) != nil || scope.page(id) != nil || id.lowercased().hasPrefix("host:") { return id }
+          let bare = id.replacingOccurrences(of: #"^[a-z]+://"#, with: "", options: .regularExpression).split(separator: "/").first.map(String.init) ?? id
+          let host = SetupScope.normalizedHost(bare)
+          return scope.knownHosts.contains(host) ? "host:\(host)" : id
+        }
+      }
+      plan.applets = sets
+    }
+    return plan
+  }
+
   // Limits.
   public static let maximumNewWorkspaces = 6
   /// Workspaces setup can see after the plan, at most (or as many as there are, when there are more already).
@@ -37,6 +62,7 @@ public enum SetupPlanCheck {
                            now: Date = Date()) -> Result<SetupChange, Failure> {
     var problems: [String] = []
     var change = SetupChange()
+    let plan = mended(plan, scope: scope)
 
     // Pages still in setup's reach (the library may have changed since the scope was read).
     func usable(_ entry: SetupScope.PageEntry) -> Bool {
@@ -72,8 +98,12 @@ public enum SetupPlanCheck {
       placedAt[ObjectIdentifier(entry.page)] = key
       return entry.page
     }
+    /// The workspace being read's locked pages: listed again in its items (the setup eval's commonest slip), they're
+    /// left where `locked` puts them rather than refused as placed twice.
+    var lockedHere: Set<String> = []
     /// The pages an id in a list names: a page, or a group's pages not named on their own.
     func pages(_ id: String, in key: String, by: String) -> [BrowserTab] {
+      if by != "locked", lockedHere.contains(id) { return [] }
       if let entry = scope.page(id) {
         return place(entry, as: id, in: key).map { [$0] } ?? []
       }
@@ -168,7 +198,9 @@ public enum SetupPlanCheck {
 
       // Pages, in order.
       var locked: [BrowserTab] = []
+      lockedHere = []
       for id in wsPlan.locked ?? [] { locked += pages(id, in: key, by: "locked") }
+      lockedHere = Set(wsPlan.locked ?? [])
       var entries: [SetupChange.Entry] = []
       for item in wsPlan.items ?? [] {
         switch item {
@@ -322,7 +354,7 @@ public enum SetupPlanCheck {
                                                      : placedAt[ObjectIdentifier(page.parent!)].map { $0 == key } ?? true)
       }
       if !staying.isEmpty {
-        problems.append("\(key) still has \(staying.count) pages after the plan: only a workspace left empty is archived.")
+        note(&change, "\(key) still has \(staying.count) pages after the plan: not archived (only a workspace left empty is).")
         continue
       }
       if !change.archive.contains(entry.workspace) { change.archive.append(entry.workspace) }
@@ -330,7 +362,7 @@ public enum SetupPlanCheck {
 
     // 5. Link rules (links from other apps), only for the person's sites.
     let archivedKeys = Set(change.archive.compactMap { ws in scope.workspaces.first { $0.workspace === ws }?.id })
-    if (plan.rules ?? []).count > maximumRules { problems.append("At most \(maximumRules) rules.") }
+    if (plan.rules ?? []).count > maximumRules { note(&change, "Only the first \(maximumRules) link rules were kept.") }
     for rulePlan in (plan.rules ?? []).prefix(maximumRules) {
       let match: LinkRule.Match
       let text: String

@@ -131,8 +131,35 @@ final class SetupTests: XCTestCase {
     let a = page("a", "https://a.com", in: w2)
     page("b", "https://b.com", in: w2)
     let s = scope()
-    let text = problems(#"{"workspaces": [{"ws": "w1", "items": ["\#(id(a, in: s))"]}], "archive": ["w2"]}"#, s)
-    XCTAssertTrue(text.contains("still has 1 pages"), text)
+    // Not refused (planners do it): the workspace stays, and the planner is told why.
+    guard let change = change(#"{"workspaces": [{"ws": "w1", "items": ["\#(id(a, in: s))"]}], "archive": ["w2"]}"#, s) else { return }
+    XCTAssertTrue(change.archive.isEmpty)
+    XCTAssertTrue(change.notes.contains { $0.contains("still has 1 pages after the plan: not archived") }, "\(change.notes)")
+  }
+
+  func testThePlansCommonestSlipsAreMendedNotRefused() {
+    let mail = page("Inbox", "https://mail.google.com/mail", in: w1)
+    let pr = page("PR 1", "https://github.com/x/pull/1", in: w1)
+    let folder = PageFolder(name: "Reading")
+    w1.insertFolder(folder)
+    for n in 1...4 { page("Essay \(n)", "https://essays.example/\(n)", in: w1).setMembership(FolderMembership(folderID: folder.id)) }
+    let s = scope()
+    let fid = s.folders[0].id
+    // A locked page listed again in items; an existing folder's id as a plain item; a bare site and an address as applets;
+    // six rules.
+    let plan = """
+      {"workspaces": [{"ws": "w1", "title": "Work", "locked": ["\(id(mail, in: s))"], "items": ["\(id(mail, in: s))", "\(fid)", "\(id(pr, in: s))"]}],
+       "applets": [{"set": "\(s.appletSets.first?.id ?? "s1")", "items": ["github.com", "https://mail.google.com/mail/u/0"]}],
+       "rules": [\((1...6).map { _ in #"{"contains": "github.com", "to": "w1"}"# }.joined(separator: ","))]}
+      """
+    guard let change = change(plan, s) else { return }
+    let work = change.workspaces[0]
+    XCTAssertEqual(work.locked, [mail], "locked, and not placed twice")
+    XCTAssertEqual(work.entries.count, 2, "the folder and the PR")
+    if case .folder(let f) = work.entries[0] { XCTAssertTrue(f.existing === folder) } else { XCTFail("the folder by its id") }
+    XCTAssertEqual(change.applets.first?.items.count, 2, "both sites as applets")
+    XCTAssertLessThanOrEqual(change.rules.count, 5)
+    XCTAssertTrue(change.notes.contains("Only the first 5 link rules were kept."), "\(change.notes)")
   }
 
   func testAppletsInUseStayAndReplacingOnesSaysWhy() {
