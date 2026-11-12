@@ -7,8 +7,8 @@ import DewCore
 /// (with a hole for a shown sidebar when a page asks a question), a click there answers no / closes / asks to close a
 /// pop-up (`backdropTapped`), then the modal's card.
 ///
-/// Built so far: Peek, and the page questions on today's card (`TwinPrompts`). Not built yet: the pop-ups' cards (a
-/// placeholder says so), Peek's find bar (`TwinStub`).
+/// Built so far: Peek, pop-ups (`TwinPopupStack`), the page questions on today's card (`TwinPrompts`). Not built yet:
+/// Peek's find bar, the rest of the page questions (a placeholder says so; `TwinStub`).
 @MainActor
 final class TwinShellModalLayer: NSView {
   private let app: AppState
@@ -114,20 +114,23 @@ final class TwinShellModalLayer: NSView {
       let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
       let hole = app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
       backdrop.showTone(effectiveAppearance, hole: hole)
-      if shownModalID != modalID || stub == nil {
+      let keepsPopups: Bool = { if case .popup = modal { return stub is TwinPopupStack } else { return false } }()
+      if !keepsPopups, shownModalID != modalID || stub == nil {
         stub?.removeFromSuperview()
         let view: NSView
         if case .popup = modal {
-          TwinStub.notBuilt("shell modal pop-up")
-          view = TwinModalStub(app: app, title: "Pop-up") { [weak self] in
-            guard let self, let modal = self.app.modals.current else { return }
-            Self.backdropTapped(modal, in: self.app.modals, app: self.app)
-          }
+          view = TwinPopupStack(app: app, presenter: app.modals)
         } else {
           view = TwinPrompts.view(for: modal, presenter: app.modals, app: app)
         }
         addSubview(view)
         stub = view
+      }
+      if let popups = stub as? TwinPopupStack, case .popup(let handle, let sourceID) = modal {
+        popups.frame = bounds
+        popups.show(front: handle, sourceTabID: sourceID)
+        shownModalID = modalID
+        return
       }
       let size = stub?.fittingSize ?? .zero
       stub?.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(),
@@ -553,6 +556,233 @@ final class TwinPeekButtons: NSView {
     override func resetCursorRects() {
       super.resetCursorRects()
       addCursorRect(bounds, cursor: .pointingHand)
+    }
+  }
+}
+
+/// A pop-up's card (ShellChrome.swift's `PresentedModalView` and `PopupModalContainer`, PromptModalViews.swift's
+/// `PopupActionBar`, in AppKit): the page in a card rounded like the page cards, with the panel outline and the high
+/// elevation, its size the one an extension's window asked for within the window (else 548 × 548), and above it at
+/// its right the action bar (done · pop out · send to split screen, 25 × 30 pt each, hairlines between, on the panel
+/// glass, r14), sliding up 40 pt and in over 0.5 s. A pop-up waiting under another shows its top edge 24 pt above the
+/// front one, dimmed 22 %, with no bar.
+@MainActor
+final class TwinPopupStack: NSView {
+  private let app: AppState
+  private let presenter: ModalPresenter
+  private var cards: [BrowserID: Card] = [:]
+  private let bar: ActionBar
+  static let margin: CGFloat = 16
+  static let minimum = CGSize(width: 200, height: 120)
+  static let behindOffset: CGFloat = 24
+
+  init(app: AppState, presenter: ModalPresenter) {
+    self.app = app
+    self.presenter = presenter
+    bar = ActionBar(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(bar)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+
+  /// `popupLimit(in:)` and `popupCardSize(requested:standard:limit:)`.
+  private func cardSize(for handle: any BrowserHandle, in window: CGSize) -> CGSize {
+    let area = CGSize(width: window.width, height: window.height - Metrics.topBarHeight)
+    let limit = CGSize(width: max(Self.minimum.width, area.width - 2 * Self.margin),
+                       height: max(Self.minimum.height, area.height - 2 * Self.margin - ActionBar.height - 8))
+    guard let requested = app.runtime.popupContentSize(of: handle), requested.width > 0, requested.height > 0 else { return Metrics.popupModalSize }
+    return CGSize(width: min(max(requested.width, Self.minimum.width), limit.width).rounded(),
+                  height: min(max(requested.height, Self.minimum.height), limit.height).rounded())
+  }
+
+  /// Lays the front pop-up (and the one waiting under it) out in `bounds`, centred, 15 pt lower (half the top bar).
+  func show(front: any BrowserHandle, sourceTabID: UUID) {
+    let waiting = presenter.stack.dropLast().reversed().lazy.compactMap { modal -> (any BrowserHandle)? in
+      guard case .popup(let handle, let source) = modal, source == sourceTabID, !self.app.runtime.isPeek(handle) else { return nil }
+      return handle
+    }.first
+    let handles: [(any BrowserHandle, Bool)] = (waiting.map { [($0, true)] } ?? []) + [(front, false)]
+    let ids = Set(handles.map(\.0.id))
+    for (id, card) in cards where !ids.contains(id) { card.removeFromSuperview(); cards[id] = nil }
+    let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+    let frontSize = cardSize(for: front, in: bounds.size)
+    let blockHeight = ActionBar.height + 8 + frontSize.height
+    let top = (bounds.height - blockHeight) / 2 + Metrics.topBarHeight / 2
+    for (handle, behind) in handles {
+      let card = cards[handle.id] ?? {
+        let card = Card(app: app, presenter: presenter, handle: handle)
+        addSubview(card, positioned: .below, relativeTo: bar)
+        cards[handle.id] = card
+        return card
+      }()
+      let size = cardSize(for: handle, in: bounds.size)
+      let x = ((bounds.width - frontSize.width) / 2 + frontSize.width - size.width).rounded()
+      let frame = CGRect(x: x, y: (top + ActionBar.height + 8 - (behind ? Self.behindOffset : 0)).rounded(), width: size.width, height: size.height)
+      TwinLayerMotion.set(card, frame: frame, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      card.show(behind: behind, cornerRadius: radius)
+    }
+    if let frontCard = cards[front.id] { addSubview(frontCard, positioned: .below, relativeTo: bar) }
+    let barSize = bar.fittingSize
+    let cardX = ((bounds.width - frontSize.width) / 2).rounded()
+    bar.frame = CGRect(x: cardX + frontSize.width - barSize.width, y: top.rounded(), width: barSize.width, height: barSize.height)
+    bar.show(
+      done: { [weak self] in
+        guard let self else { return }
+        self.app.runtime.closePopup(front)
+        self.presenter.dismissPopup(browserID: front.id)
+      },
+      popOut: { [weak self] in
+        guard let self else { return }
+        let source = self.app.library.tab(withID: sourceTabID)
+        self.presenter.dismissPopup(browserID: front.id)
+        if let tab = self.app.runtime.adoptPopup(front, inSide: false, asChildOf: source) { self.app.effects.openMiniWindows(for: [tab]) }
+      },
+      sendToSide: { [weak self] in
+        guard let self else { return }
+        self.presenter.dismissPopup(browserID: front.id)
+        self.app.runtime.adoptPopup(front, inSide: true, asChildOf: nil)
+      },
+      entrance: front.id)
+  }
+
+  final class Card: NSView {
+    private let app: AppState
+    private let presenter: ModalPresenter
+    private let handle: any BrowserHandle
+    private let page = BrowserContainerView()
+    private let ground = CALayer()
+    private let outline = CAShapeLayer()
+    private let dim = CALayer()
+
+    init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
+      self.app = app
+      self.presenter = presenter
+      self.handle = handle
+      super.init(frame: .zero)
+      wantsLayer = true
+      ground.shadowColor = NSColor.black.cgColor
+      ground.shadowOpacity = 0.3
+      ground.shadowRadius = 10
+      ground.shadowOffset = CGSize(width: 0, height: 7)
+      layer?.addSublayer(ground)
+      addSubview(page)
+      outline.fillColor = nil
+      outline.lineWidth = 1
+      outline.zPosition = 5
+      layer?.addSublayer(outline)
+      dim.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+      dim.zPosition = 6
+      layer?.addSublayer(dim)
+      setAccessibilityIdentifier("popup.card")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func show(behind: Bool, cornerRadius: CGFloat) {
+      let appearance = effectiveAppearance
+      page.frame = bounds
+      page.layer?.cornerRadius = cornerRadius
+      page.layer?.cornerCurve = WindowCorners.layerCurve
+      page.layer?.masksToBounds = true
+      if presenter.holds(handle) {
+        handle.setVisible(true)
+        page.show(handle.view, frame: CGRect(origin: .zero, size: bounds.size))
+      }
+      ground.frame = bounds
+      ground.cornerRadius = cornerRadius
+      ground.backgroundColor = app.palette.background.cgColor(in: appearance)
+      ground.shadowPath = TwinShapes.continuous(bounds, radius: cornerRadius)
+      outline.frame = bounds
+      outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5)
+      outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+      dim.frame = bounds
+      dim.cornerRadius = cornerRadius
+      TwinLayerMotion.set(dim, "opacity", to: behind ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      if behind { setAccessibilityIdentifier("popup.waiting") }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      // The card behind takes its clicks itself (nothing reaches its page).
+      dim.opacity > 0.5 ? (frame.contains(point) ? self : nil) : super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+  }
+
+  /// `PopupActionBar`.
+  final class ActionBar: NSView {
+    static let height: CGFloat = 30
+    private let glass: TwinPanelGlass
+    private let done = TwinTopBarButton(symbol: "checkmark", identifier: "popup.done")
+    private let popOut = TwinTopBarButton(symbol: "pip.exit", identifier: "popup.popOut")
+    private let side = TwinTopBarButton(symbol: "rectangle.righthalf.inset.fill.arrow.right", identifier: "popup.sendToSide")
+    private let dividers = [CALayer(), CALayer()]
+    private var toolTips: [TwinToolTip] = []
+    private var entrance: BrowserID?
+
+    init(app: AppState) {
+      glass = TwinPanelGlass(app: app)
+      super.init(frame: .zero)
+      wantsLayer = true
+      glass.cornerRadius = 14
+      addSubview(glass)
+      for button in [done, popOut, side] { addSubview(button) }
+      for d in dividers { layer?.addSublayer(d) }
+      toolTips = [
+        TwinToolTip(on: done, app: app, text: { "Mark pop-up as done" }, side: .above),
+        TwinToolTip(on: popOut, app: app, text: { "Pop out to mini-window" }, side: .above),
+        TwinToolTip(on: side, app: app, text: { "Send to split screen" }, side: .above),
+      ]
+      for tip in toolTips { tip.layer = .modal }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize { NSSize(width: 3 * 25 + 2, height: Self.height) }
+
+    func show(done: @escaping () -> Void, popOut: @escaping () -> Void, sendToSide: @escaping () -> Void, entrance: BrowserID) {
+      self.done.action = done
+      self.popOut.action = popOut
+      side.action = sendToSide
+      glass.frame = bounds
+      var x: CGFloat = 0
+      for (index, button) in [self.done, self.popOut, side].enumerated() {
+        button.frame = CGRect(x: x, y: 0, width: 25, height: Self.height)
+        x += 25
+        if index < 2 {
+          dividers[index].frame = CGRect(x: x, y: 5, width: 1, height: Self.height - 10)
+          dividers[index].backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
+          x += 1
+        }
+      }
+      // `onAppear`: up 40 pt and in, 0.5 s ease in and out, once per pop-up.
+      guard entrance != self.entrance, let layer else { return }
+      self.entrance = entrance
+      guard AnimationPolicy.app.enabled else { return }
+      let ease = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
+      for (keyPath, from) in [("opacity", 0.0), ("transform.translation.y", 40.0)] {
+        let animation = CABasicAnimation(keyPath: keyPath)
+        animation.fromValue = from
+        animation.toValue = keyPath == "opacity" ? 1.0 : 0.0
+        animation.duration = 0.5
+        animation.timingFunction = ease
+        layer.add(animation, forKey: "dew.popup.bar.\(keyPath)")
+      }
     }
   }
 }
