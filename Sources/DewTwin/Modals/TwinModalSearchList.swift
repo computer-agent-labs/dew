@@ -35,7 +35,11 @@ struct TwinModalOption {
 /// icon takes the field's place and its title the field, "Done 🎉" slides in for a modal that celebrates, and the modal
 /// closes after 0.3 s (0.5 s celebrating) before the row acts. Esc closes it. A hint pill can come above it.
 ///
-/// Not built yet: the popover and history styles, the settings gear and its view (`TwinStub`).
+/// Options under the field (`settingsView`, the tags' colours): shown on opening (`showSettingsOnOpen`), or as the
+/// highlighted row asks (`showSettingsOverride`), with a hairline under them; the field's icon in the highlighted row's
+/// colour (`iconColorOverride`).
+///
+/// Not built yet: the popover and history styles, the settings gear (`TwinStub`).
 @MainActor
 final class TwinModalSearchList: NSView {
   struct Hint {
@@ -59,6 +63,11 @@ final class TwinModalSearchList: NSView {
   private let options: [TwinModalOption]
   private let searchOverride: ((String) -> [TwinModalOption])?
   private let cancelAction: (() -> Void)?
+  private let iconColorOverride: ((TwinModalOption?) -> NSColor?)?
+  private let showSettingsOverride: ((TwinModalOption?) -> Bool?)?
+  private let settingsView: NSView?
+  private let settingsDivider = CALayer()
+  private var showSettings: Bool
   private var text: String
   private var highlight = 0
   private var byMouse = false
@@ -86,7 +95,9 @@ final class TwinModalSearchList: NSView {
 
   init(env: CommandEnvironment, app: AppState, fixedPlaceholder: String? = nil, placeholder: String = "", initialText: String? = nil,
        style: Style = .standard, iconName: String? = nil, celebratingCompletion: Bool = false, primary: Bool = true, maxContentHeight: CGFloat = 250,
-       options: [TwinModalOption], searchOptionsOverride: ((String) -> [TwinModalOption])? = nil, hint: Hint? = nil, cancel: (() -> Void)? = nil) {
+       options: [TwinModalOption], searchOptionsOverride: ((String) -> [TwinModalOption])? = nil, hint: Hint? = nil, cancel: (() -> Void)? = nil,
+       iconColorOverride: ((TwinModalOption?) -> NSColor?)? = nil, showSettingsOnOpen: Bool = false,
+       showSettingsOverride: ((TwinModalOption?) -> Bool?)? = nil, settingsView: NSView? = nil) {
     self.env = env
     self.app = app
     self.fixedPlaceholder = fixedPlaceholder
@@ -99,6 +110,10 @@ final class TwinModalSearchList: NSView {
     self.options = options
     searchOverride = searchOptionsOverride
     cancelAction = cancel
+    self.iconColorOverride = iconColorOverride
+    self.showSettingsOverride = showSettingsOverride
+    self.settingsView = settingsView
+    showSettings = showSettingsOnOpen
     text = initialText ?? ""
     glass = TwinPanelGlass(app: app)
     super.init(frame: .zero)
@@ -128,8 +143,14 @@ final class TwinModalSearchList: NSView {
       addSubview(pill)
       hintView = pill
     }
+    if let settingsView {
+      addSubview(settingsView)
+      settingsDivider.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+      layer?.addSublayer(settingsDivider)
+    }
     setAccessibilityIdentifier("modal.list")
     blockHoverBriefly()
+    if let forced = showSettingsOverride?(searched.first) { showSettings = forced }
     rebuild()
   }
 
@@ -162,7 +183,12 @@ final class TwinModalSearchList: NSView {
     TwinNavigableField.Config(placeholder: placeholder, text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
       guard let self, value != self.text else { return }
       self.text = value
+      let moved = self.highlight != 0
       self.highlight = 0
+      // `onChange(of: text)`, then `onChange(of: highlight.index)` when the highlight went back to the top.
+      let first = self.searched.first
+      if self.showSettingsOverride?(first) == false { self.showSettings = false }
+      if moved, let forced = self.showSettingsOverride?(first) { self.showSettings = forced }
       self.rebuild()
     }, fontSize: 20, insertionColor: primary ? app.palette.accent : app.palette.accentAlt, numberOfOptions: searched.count,
     highlightedIndex: { [weak self] in self?.highlight ?? 0 }, setHighlightedIndex: { [weak self] index in
@@ -176,6 +202,12 @@ final class TwinModalSearchList: NSView {
     let previous = highlight
     highlight = index
     for (k, row) in rows.enumerated() { row.setHighlighted(k == index) }
+    if showSettingsOverride != nil || iconColorOverride != nil {
+      let options = searched
+      if let forced = showSettingsOverride?(options.indices.contains(index) ? options[index] : nil) { showSettings = forced }
+      superview?.needsLayout = true
+      needsLayout = true
+    }
     guard !mouse else { return }
     // `ModalOptionList`: keyboard moves keep the next row in view.
     let options = searched
@@ -240,6 +272,9 @@ final class TwinModalSearchList: NSView {
 
   override func cancelOperation(_ sender: Any?) { dismiss() }
 
+  /// The rows again, as the options they come from changed (a colour picked under the field).
+  func refreshOptions() { rebuild() }
+
   private func rebuild() {
     let options = taskComplete == nil ? searched : []
     while rows.count < options.count {
@@ -267,8 +302,14 @@ final class TwinModalSearchList: NSView {
 
   private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
 
+  /// The options under the field and their hairline, while shown.
+  private var settingsHeight: CGFloat {
+    guard showSettings, let settingsView else { return 0 }
+    return settingsView.fittingSize.height + 1
+  }
+
   override var fittingSize: NSSize {
-    NSSize(width: Self.width, height: hintHeight + 60 + listHeight)
+    NSSize(width: Self.width, height: hintHeight + 60 + settingsHeight + listHeight)
   }
 
   override func layout() {
@@ -298,7 +339,9 @@ final class TwinModalSearchList: NSView {
         headerIcon.contentsScale = scale
         headerIcon.frame = drawn.frame.offsetBy(dx: x, dy: rowMid - 10)
       }
-    } else if let iconName, let image = TwinSymbols.image(iconName, pointSize: 20, weight: .medium, color: .labelColor, appearance: appearance, scale: scale) {
+    } else if let iconName, let image = TwinSymbols.image(iconName, pointSize: 20, weight: .medium,
+                                                         color: iconColorOverride?(searched.indices.contains(highlight) ? searched[highlight] : nil) ?? .labelColor,
+                                                         appearance: appearance, scale: scale) {
       headerIcon.isHidden = false
       headerIcon.contents = image.image
       headerIcon.contentsScale = image.scale
@@ -324,9 +367,20 @@ final class TwinModalSearchList: NSView {
       let ds = done.intrinsicContentSize
       done.frame = CGRect(x: card.maxX - 10 - ds.width + 2, y: rowMid - ds.height / 2, width: ds.width, height: ds.height)
     }
+    // The options under the field, and a hairline (`Divider`) under them.
+    if let settingsView {
+      settingsView.isHidden = !showSettings
+      settingsDivider.isHidden = !showSettings
+      if showSettings {
+        let h = settingsView.fittingSize.height
+        settingsView.frame = CGRect(x: card.minX, y: card.minY + 60, width: card.width, height: h)
+        settingsDivider.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
+        settingsDivider.frame = CGRect(x: card.minX, y: card.minY + 60 + h, width: card.width, height: 1)
+      }
+    }
     // The rows.
     scroll.isHidden = taskComplete != nil
-    scroll.frame = CGRect(x: card.minX, y: card.minY + 60, width: card.width, height: listHeight)
+    scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
     let count = rows.count
     list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : CGFloat(count) * Self.rowHeight + 8)
     for (k, row) in rows.enumerated() {
