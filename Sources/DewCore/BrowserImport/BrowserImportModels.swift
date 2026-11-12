@@ -3,7 +3,7 @@ import Foundation
 /// A browser Dew can import from. Declaration order is the grid order:
 /// the browsers people switch from most first, then the other Chromium ones.
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
-  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, sidekick
+  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, sidekick
 
   /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit).
   public enum Family: Sendable { case safari, chromium, firefox, orion }
@@ -26,6 +26,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .opera: return "Opera"
     case .vivaldi: return "Vivaldi"
     case .helium: return "Helium"
+    case .aside: return "Aside"
     case .sidekick: return "Sidekick"
     }
   }
@@ -65,6 +66,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .sidekick: return "bolt.fill"
     case .vivaldi: return "v.circle.fill"
     case .helium: return "asterisk"
+    case .aside: return "circle.circle"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
     }
@@ -87,6 +89,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .sidekick: return ["com.pushplaylabs.sidekick"]
     case .vivaldi: return ["com.vivaldi.Vivaldi"]
     case .helium: return ["net.imput.helium"]
+    case .aside: return ["at.studio.AsideBrowser"]
     case .edge: return ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev"]
     }
   }
@@ -113,6 +116,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .sidekick: return "Library/Application Support/Sidekick"
     case .vivaldi: return "Library/Application Support/Vivaldi"
     case .helium: return "Library/Application Support/net.imput.helium"
+    case .aside: return "Library/Application Support/Aside"
     case .edge: return "Library/Application Support/Microsoft Edge"
     }
   }
@@ -313,14 +317,17 @@ public struct ImportedSessionTab: Sendable, Equatable {
   /// named by the rest (`BrowserImportApplier`; one level of folders in Dew).
   public var folders: [String]
   public var displayInSideView: Bool
+  /// Its folder is a tab group without a name of its own ("Group N"): Dew Agent may name it after the import.
+  public var folderIsUnnamed: Bool
   public init(url: URL, title: String? = nil, overriddenTitle: String? = nil, locked: Bool = false, folders: [String] = [],
-              displayInSideView: Bool = false) {
+              displayInSideView: Bool = false, folderIsUnnamed: Bool = false) {
     self.url = url
     self.title = title
     self.overriddenTitle = overriddenTitle
     self.locked = locked
     self.folders = folders
     self.displayInSideView = displayInSideView
+    self.folderIsUnnamed = folderIsUnnamed
   }
 }
 
@@ -451,6 +458,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var cookies = 0
   public var passwords = 0
   public var extensions: [ImportedExtension] = []
+  /// Folders made from tab groups without a name of their own ("Group N"), for Dew Agent to name (`DewAgentNaming.folder`).
+  public var unnamedFolders: [UUID] = []
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]
 

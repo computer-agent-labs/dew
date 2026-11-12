@@ -197,9 +197,14 @@ extension UISuites {
     }
 
     // A page's title in its row (it was macOS's tooltip on every row): the whole title, only while the row cuts it off.
-    s.test("tooltips: a page's whole title shows beside its row only while the row cuts it off",
+    // With page previews on (the default) the page's card shows the whole title instead (`UIPageHoverCardTests`): this
+    // is what turning them off gives back.
+    s.test("tooltips: with page previews off, a page's whole title shows beside its row only while the row cuts it off",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
+      let previewsOn = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews
+      try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews = false
+      ctx.onCleanup { (NSApp.delegate as? AppDelegate)?.appState?.preferences.pagePreviews = previewsOn }
       let long = "A page whose title goes on and on, well past the width of the sidebar's row, so the row cuts it off"
       let t = try await ctx.workspace(d, "Titles", tree: [("short", []), ("long", []), ("other", [])],
                                       urls: [try ctx.fixture("/theme", ["title": "Short title"]), try ctx.fixture("/theme", ["title": long]),

@@ -33,9 +33,13 @@ public final class DewToolTipCenter {
     }
   }
 
+  /// Posted by `dismissAll`: what isn't a tooltip session but goes the same way listens (a page's preview card).
+  public static let didDismissAll = Notification.Name("DewToolTipCenter.didDismissAll")
+
   /// Takes every waiting or shown tooltip away, until the pointer leaves its control and comes back.
   public func dismissAll() {
     dismiss { _ in true }
+    NotificationCenter.default.post(name: Self.didDismissAll, object: self)
   }
 
   /// What the gate kept from showing has gone (a folder's peek closed): the tooltip whose delay ended meanwhile shows.
@@ -123,7 +127,8 @@ public final class DewToolTipCenter {
 
   private func handle(scroll: Bool) {
     guard scroll else {
-      dismissAll()
+      // Not `dismissAll`: a page's card watches clicks and keys itself, and keeps that row's card away after one.
+      dismiss { _ in true }
       return
     }
     timing.reset()

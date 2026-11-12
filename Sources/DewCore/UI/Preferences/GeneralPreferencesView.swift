@@ -49,6 +49,7 @@ struct GeneralPreferencesView: View {
         SettingsToggle("Tips and shortcut hints", subtitle: "Small notes that point out features and their keys.", id: "Fewer hints",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.reduceHints) },
                                      set: { ctx.setBoolPreference(.reduceHints, !$0); revision += 1 }))
+        SettingsToggle("Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.", isOn: pref(.pagePreviews))
       }
 
       SettingsGroup("Search") {

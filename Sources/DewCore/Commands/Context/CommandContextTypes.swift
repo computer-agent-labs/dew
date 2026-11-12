@@ -293,6 +293,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Stored inverted: the "Always show top bar" row shows `!enableAutoHideTopbar`.
   case enableAutoHideTopbar
   case enableAnimations, reduceHints, orderedLockedTabList, showUrlInTitleBar, prefer60FPS, enableNudges
+  /// Settings › General "Page previews": a page's card when the pointer rests on its row (`PageHoverCard`).
+  case pagePreviews
   /// "Only Color Loaded Page Icons", shown in Advanced.
   case onlyColorLoadedTabIcons, glassBackground
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).

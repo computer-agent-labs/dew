@@ -126,6 +126,26 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(third.workspaces, 1, "a renamed Favorites workspace isn't the bookmarks bar any more")
   }
 
+  /// The folders made from tab groups without a name are listed for Dew Agent to name; a named group's folder isn't, nor
+  /// one whose workspace a re-import left out.
+  func testUnnamedGroupFoldersAreListed() async throws {
+    let tab = { (host: String, folder: String?, unnamed: Bool) in
+      ImportedSessionTab(url: URL(string: "https://\(host)/")!, folders: folder.map { [$0] } ?? [], folderIsUnnamed: unnamed)
+    }
+    var payload = BrowserImportPayload(browser: .chrome)
+    payload.session = [ImportedSessionWorkspace(title: "Chrome window 1", icon: "1.circle.fill",
+                                                tabs: [tab("a.example", "Group 1", true), tab("b.example", "Research", false), tab("c.example", nil, false)])]
+    payload.succeeded = [.session]
+    let library = BrowserLibrary()
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+    let summary = try await applier.apply(payload)
+    let workspace = try XCTUnwrap(library.workspaces.first)
+    XCTAssertEqual(summary.unnamedFolders, workspace.folders.filter { $0.name == "Group 1" }.map(\.id))
+    XCTAssertEqual(summary.unnamedFolders.count, 1)
+    let again = try await applier.apply(payload)
+    XCTAssertTrue(again.unnamedFolders.isEmpty)
+  }
+
   /// Browsers' visit times have fractions finer than the millisecond the database keeps (Chrome's and Firefox's are in
   /// µs): a re-import still finds every one of them there. A key rounded to the millisecond missed those whose fraction
   /// was half a millisecond or more, and added them again.

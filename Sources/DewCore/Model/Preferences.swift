@@ -31,6 +31,9 @@ public final class Preferences {
   public var enableAutoHideTopBar: Bool { didSet { defaults.set(enableAutoHideTopBar, forKey: Keys.enableAutoHideTopBar) } }
   /// "Reduce informational hints" (default off): fewer toasts and shortcut hints.
   public var reduceHints: Bool { didSet { defaults.set(reduceHints, forKey: Keys.reduceHints) } }
+  /// "Page previews" (default on): resting the pointer on a page's row in the sidebar shows its card (`PageHoverCard`);
+  /// off, the row shows a cut-off title's tooltip instead, as before.
+  public var pagePreviews: Bool { didSet { defaults.set(pagePreviews, forKey: Keys.pagePreviews) } }
   /// "Preview URL": hovering a link shows its address (default off).
   public var showLinksOnHover: Bool { didSet { defaults.set(showLinksOnHover, forKey: Keys.showLinksOnHover) } }
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
@@ -87,6 +90,7 @@ public final class Preferences {
     showURLInTitleBar = defaults.object(forKey: Keys.showURLInTitleBar) as? Bool ?? false
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
+    pagePreviews = defaults.object(forKey: Keys.pagePreviews) as? Bool ?? true
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     enableWorkspaceRow = defaults.object(forKey: Keys.enableWorkspaceRow) as? Bool ?? false
@@ -128,6 +132,7 @@ public final class Preferences {
     case .enableAutoHideTopbar: return enableAutoHideTopBar
     case .enableAnimations: return enableAnimations
     case .reduceHints: return reduceHints
+    case .pagePreviews: return pagePreviews
     case .orderedLockedTabList: return orderedLockedTabList
     case .showUrlInTitleBar: return showURLInTitleBar
     case .prefer60FPS: return prefer60FPS
@@ -150,6 +155,7 @@ public final class Preferences {
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
     case .enableAnimations: enableAnimations = value
     case .reduceHints: reduceHints = value
+    case .pagePreviews: pagePreviews = value
     case .orderedLockedTabList: orderedLockedTabList = value
     case .showUrlInTitleBar: showURLInTitleBar = value
     case .prefer60FPS: prefer60FPS = value
@@ -195,6 +201,7 @@ public final class Preferences {
     public static let showURLInTitleBar = "showUrlInTitleBar"
     public static let enableAutoHideTopBar = "enableAutoHideTopbar"
     public static let reduceHints = "reduceHints"
+    public static let pagePreviews = "pagePreviews"
     public static let showLinksOnHover = "showLinksOnHover"
     public static let downloadsFolder = "downloadsFolder"
     public static let enableWorkspaceRow = "enableWorkspaceRow"

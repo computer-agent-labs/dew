@@ -186,6 +186,7 @@ struct TabRowView: View {
     // pages for scroll / drag performance): drop the previous page's rename text, hover and press, and its ✓ preview.
     .onChange(of: tab.id) { old, _ in
       app.sidebar.hover.dropDonePreview(ofTabID: old)
+      if app.sidebar.pageButtonHoverID == old { app.sidebar.pageButtonHoverID = nil }
       endHover()
       pressRelease?.cancel()
       pressed = false
@@ -240,7 +241,10 @@ struct TabRowView: View {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
                             || (app.sidebar.hoveringCleanUp && !tab.locked),
-                          revealsTitle: !showRenameNudge)
+                          // The page's card shows its whole title (`PageHoverCardController`): no tooltip as well. A page on
+                          // screen has no card, so it keeps its tooltip.
+                          revealsTitle: !showRenameNudge
+                            && !(app.preferences.pagePreviews && !app.runtime.visibleTabIDs.contains(tab.id)))
             }
             if showRenameNudge {
               Text("double-click to rename")
@@ -334,6 +338,7 @@ struct TabRowView: View {
         .transition(.simplePivotY(reversed: true, policy: animationPolicy))
     } else if showCaretIcon {
       CollapseCaret(tab: tab)
+        .pageRowButtonHover(tab, app: app)
     } else {
       TabRowIcon(tab: tab, isHighlighted: isHighlighted, showBackToLockedURL: showGoBackToLockedURL,
                  isRenaming: isRenaming, hoveringLeftHalf: hoveringLeftHalf, renameWithDew: renameWithDew)
@@ -410,6 +415,7 @@ struct TabRowView: View {
       }
     }
     .animationWrapper(.interactiveSpring(), value: isLongHovered || tab.locked)
+    .pageRowButtonHover(tab, app: app)
   }
 
   // MARK: Actions
@@ -694,6 +700,8 @@ struct BackToLockedURLButton: View {
                               shortcut: tab.displayInSideView ? app.keycaps(.goBackToSideLockedUrl) : app.keycaps(.goBackToMainLockedUrl))],
                   side: .trailing)
       .accessibilityLabel("Go back to locked page")
+      // In the icon slot or after it: either way the page's card makes way for its tooltip.
+      .pageRowButtonHover(tab, app: app)
   }
 }
 

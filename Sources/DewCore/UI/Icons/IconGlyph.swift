@@ -217,10 +217,7 @@ public enum IconTextKind: Equatable {
     return .symbol("circle.dashed")
   }
 
-  public static func isSingleEmoji(_ s: String) -> Bool {
-    guard s.count == 1, let character = s.first else { return false }
-    return character.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }
-  }
+  public static func isSingleEmoji(_ s: String) -> Bool { s.isSingleEmoji }
 }
 
 /// Renders an `IconSpec`.

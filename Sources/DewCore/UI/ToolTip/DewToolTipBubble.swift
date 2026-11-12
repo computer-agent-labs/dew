@@ -18,11 +18,16 @@ struct DewToolTipBubble: View {
 /// Where the frame is solid (full screen, before macOS 26), the frame colour with the same emboss and the toasts'
 /// hairline: a tooltip floats over pages, so it is never see-through there, and a page of the frame's own colour still
 /// shows its edge.
-struct DewToolTipBackground: View {
+/// A page's preview card (`PageHoverCard`) is the same bubble at a floating card's corner.
+public struct DewToolTipBackground: View {
   @Environment(Palette.self) private var palette: Palette?
+  private let radius: CGFloat
 
-  var body: some View {
-    let radius = DewToolTipMetrics.cornerRadius
+  public init(cornerRadius: CGFloat = DewToolTipMetrics.cornerRadius) {
+    radius = cornerRadius
+  }
+
+  public var body: some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     Group {
       if let palette {

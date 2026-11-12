@@ -303,8 +303,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let importer = ImportSystem(commands: commands, library: app.library, database: app.database, engine: app.engine)
     // The profile's own preferences (a `--user-data-dir` profile has its own suite, never the installed app's).
     importer.defaults = Self.profileDefaults(options)
-    importer.onImportApplied = { [weak app] _ in
+    importer.onImportApplied = { [weak app] summary in
       guard let app else { return }
+      // Imported tab groups without a name: Dew Agent names them in the background (Name pages and workspaces on).
+      AppExtras.core?.importedUnnamedFolders(summary.unnamedFolders, in: app)
       Task { @MainActor in
         await app.historyIndex.reload(from: app.history)
         for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
