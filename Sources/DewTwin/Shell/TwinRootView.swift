@@ -5,7 +5,8 @@ import DewCore
 /// cards, and the state plumbing RootView's modifiers did (the palette's inputs, the panes' pages, the window's title and
 /// appearance). Laid out from `ShellGeometry`, as RootView is.
 ///
-/// Built so far: the frame and the main page card. The rest of the shell is a later milestone;
+/// Built so far: the frame, the cards' shadow, the main page card with its band, the top bar's left
+/// segment and right-hand buttons. The rest of the shell is a later milestone;
 /// what isn't built yet says so (`TwinStub`).
 @MainActor
 final class TwinRootView: NSView {
@@ -13,6 +14,7 @@ final class TwinRootView: NSView {
   private let frameBackground: TwinFrameBackground
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
+  private let topBar: TwinTopBar
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
@@ -22,11 +24,13 @@ final class TwinRootView: NSView {
     self.app = app
     frameBackground = TwinFrameBackground(app: app)
     mainCard = TwinPageCard(app: app, pane: .main)
+    topBar = TwinTopBar(app: app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     wantsLayer = true
     addSubview(frameBackground)
     addSubview(cardShadow)
     addSubview(mainCard)
+    addSubview(topBar)
     observeState()
   }
 
@@ -49,6 +53,7 @@ final class TwinRootView: NSView {
     cardShadow.show([Self.shadowCard(card: geo.mainCard, cornerRadius: geo.cornerRadius)], animation: motion)
     mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                    motion: motion)
+    topBar.place(geo, motion: motion)
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
   }

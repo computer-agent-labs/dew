@@ -1,0 +1,86 @@
+import AppKit
+import DewCore
+
+/// SF Symbols as layer contents (SwiftUI's `Image(systemName:)` with `.font(.system(size:weight:))` and a foreground
+/// style): rendered once per symbol, size, weight, colour, appearance and scale.
+@MainActor
+enum TwinSymbols {
+  struct Rendered {
+    let image: CGImage
+    let size: CGSize
+    let scale: CGFloat
+  }
+
+  private struct Key: Hashable {
+    var name: String
+    var pointSize: CGFloat
+    var weight: CGFloat
+    var color: String
+    var scale: CGFloat
+  }
+
+  private static var cache: [Key: Rendered] = [:]
+
+  /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.
+  static func image(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
+                    appearance: NSAppearance, scale: CGFloat) -> Rendered? {
+    var resolved = color
+    appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
+    let key = Key(name: name, pointSize: pointSize, weight: weight.rawValue,
+                  color: "\(resolved.redComponent),\(resolved.greenComponent),\(resolved.blueComponent),\(resolved.alphaComponent)",
+                  scale: scale)
+    if let cached = cache[key] { return cached }
+    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
+      .applying(NSImage.SymbolConfiguration(paletteColors: [resolved]))
+    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
+      return nil
+    }
+    let size = symbol.size
+    let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+    rep.size = size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    appearance.performAsCurrentDrawingAppearance {
+      symbol.draw(in: CGRect(origin: .zero, size: size))
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    guard let cg = rep.cgImage else { return nil }
+    let rendered = Rendered(image: cg, size: size, scale: scale)
+    cache[key] = rendered
+    return rendered
+  }
+}
+
+/// The twin's E2E click targets (E2EViewFrames.swift's registry, which the specs read): an AppKit view registers under
+/// the same id SwiftUI's `.e2eFrame(_:)` gives today's control.
+@MainActor
+enum E2EViewFramesTwin {
+  /// Tags `view` under `id` while it's in a window (under `--e2e` only).
+  static func tag(_ view: NSView, _ id: String) {
+    guard E2EViewFrames.enabled else { return }
+    let probe = Probe(id: id)
+    probe.frame = view.bounds
+    probe.autoresizingMask = [.width, .height]
+    view.addSubview(probe)
+  }
+
+  private final class Probe: NSView {
+    let id: String
+    init(id: String) {
+      self.id = id
+      super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window != nil { E2EViewFrames.register(self, id: id) } else { E2EViewFrames.unregister(self, id: id) }
+    }
+  }
+}

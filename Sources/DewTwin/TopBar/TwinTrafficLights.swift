@@ -1,0 +1,161 @@
+import AppKit
+import DewCore
+
+/// The window's stoplights (TrafficLightsView.swift, in Core Animation): raspberry close, mandarin minimize, fig full
+/// screen, 12 pt, 7 pt apart. Each light: its colour (grey at 50 % in a window that isn't key), a 1 pt ring inside it
+/// at 50 % multiplied over it, and its glyph (SF Rounded, heavy) at 50 % multiplied, shown while the pointer is on it
+/// (0.1 s ease in out). The fig light is the system's own zoom button under a veil (`NativeZoomButtonNSView`), so its
+/// hover menu (tiling, full screen) is macOS's.
+@MainActor
+final class TwinTrafficLights: NSView {
+  private let app: AppState
+  private var lights: [Light] = []
+  private var observation: TwinObservation?
+  private var hovered: Light?
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    lights = [
+      Light(color: .accentComplement, symbol: "multiply", label: "Close", identifier: "topbar.trafficLights.close") { [weak app] in
+        guard let app else { return }
+        app.services.windows.close(app)
+      },
+      Light(color: .accentMain, symbol: "minus", label: "Minimize", identifier: "topbar.trafficLights.minimize") { [weak app] in
+        (app?.window ?? NSApp.keyWindow)?.miniaturize(nil)
+      },
+      Light(color: .accentSide, symbol: "arrow.up.backward.and.arrow.down.forward", label: nil,
+            identifier: "topbar.trafficLights.fullScreen", action: nil),
+    ]
+    for light in lights {
+      addSubview(light)
+      light.onHover = { [weak self, weak light] inside in
+        guard let self, let light else { return }
+        light.setHovered(inside && !self.app.sidebar.isDragging)
+      }
+    }
+    observation = TwinObservation(read: { [weak self] in _ = self?.app.isKeyWindow }, changed: { [weak self] _ in
+      self?.updateKey()
+    })
+    updateKey()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var intrinsicContentSize: NSSize {
+    let size = Metrics.stoplightSize
+    return NSSize(width: 3 * size + 2 * Metrics.stoplightSpacing, height: size)
+  }
+
+  override func layout() {
+    super.layout()
+    let size = Metrics.stoplightSize
+    for (i, light) in lights.enumerated() {
+      light.frame = CGRect(x: CGFloat(i) * (size + Metrics.stoplightSpacing), y: (bounds.height - size) / 2, width: size, height: size)
+    }
+  }
+
+  private func updateKey() {
+    for light in lights { light.isKey = app.isKeyWindow }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    for light in lights { light.needsLayout = true }
+  }
+
+  /// One light: its fill, its ring, its glyph; a button, or the veiled system zoom button.
+  final class Light: TopBarTrackingNSView {
+    private let color: NSColor
+    private let symbol: String
+    private let action: (() -> Void)?
+    private let fill = CAShapeLayer()
+    private let ring = CAShapeLayer()
+    private let glyph = CALayer()
+    private let zoom: NativeZoomButtonNSView?
+    var isKey = true { didSet { if isKey != oldValue { needsLayout = true } } }
+    private var shown = false
+
+    init(color: NSColor, symbol: String, label: String?, identifier: String, action: (() -> Void)?) {
+      self.color = color
+      self.symbol = symbol
+      self.action = action
+      zoom = action == nil ? NativeZoomButtonNSView() : nil
+      super.init(frame: .zero)
+      wantsLayer = true
+      for sublayer in [fill, ring, glyph] {
+        sublayer.actions = ["contents": NSNull(), "path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
+                            "bounds": NSNull(), "position": NSNull()]
+        layer?.addSublayer(sublayer)
+      }
+      ring.fillColor = nil
+      ring.lineWidth = 1
+      ring.compositingFilter = "multiplyBlendMode"
+      glyph.compositingFilter = "multiplyBlendMode"
+      glyph.opacity = 0
+      if let zoom {
+        zoom.onHover = { [weak self] inside in self?.onHover?(inside) }
+        addSubview(zoom)
+        setAccessibilityElement(false)
+      } else {
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label ?? "")
+      }
+      setAccessibilityIdentifier(identifier)
+      E2EViewFramesTwin.tag(self, identifier)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let size = bounds.size
+      let appearance = effectiveAppearance
+      fill.frame = bounds
+      fill.path = CGPath(ellipseIn: bounds, transform: nil)
+      fill.fillColor = (isKey ? color : NSColor.gray.opacity(0.5)).cgColor(in: appearance)
+      ring.frame = bounds
+      // `strokeBorder`: the 1 pt line inside the circle.
+      ring.path = CGPath(ellipseIn: bounds.insetBy(dx: 0.5, dy: 0.5), transform: nil)
+      ring.strokeColor = (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance)
+      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal).
+      let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
+      if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5), appearance: appearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        let fit = min(box / image.size.width, box / image.size.height)
+        let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+        glyph.contents = image.image
+        glyph.frame = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
+      }
+      zoom?.frame = bounds
+    }
+
+    func setHovered(_ on: Bool) {
+      guard on != shown else { return }
+      shown = on
+      TwinLayerMotion.set(glyph, "opacity", to: on ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+      if action == nil { super.mouseDown(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+      guard let action, contains(event) else { return }
+      action()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+      guard let action else { return false }
+      action()
+      return true
+    }
+  }
+}

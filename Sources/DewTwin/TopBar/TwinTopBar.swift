@@ -1,0 +1,175 @@
+import AppKit
+import DewCore
+
+/// The top bar (TopBar/TopBarView.swift, in AppKit): 48 pt, its 30 pt row centred on the cards' band below the top
+/// margin. The left segment (stoplights, sidebar toggle, Lazy Search) heads a docked sidebar on the frame, or sits on the
+/// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
+///
+/// Built so far: the left segment and the right-hand buttons, at rest. Not yet: the page's row (back / forward, the
+/// title pill), downloads, the split-screen side row, the left segment's arrival and departure and the focus-mode wipe,
+/// tooltips (`TwinStub`).
+@MainActor
+final class TwinTopBar: NSView {
+  private let app: AppState
+  private let lights: TwinTrafficLights
+  private let sidebarToggle: TwinTopBarButton
+  private let lazySearch: TwinTopBarButton
+  private let focusMode: TwinTopBarButton
+  private let dewAgent: TwinTopBarButton
+  private let splitScreen: TwinTopBarButton
+  private var geometry: ShellGeometry?
+  private var observation: TwinObservation?
+  /// The window's drag surface, double-click zoom and "Always show top bar" menu (`TopBarWindowChrome`), under each
+  /// segment; the left one's hover keeps a shown sidebar open.
+  private let leftChrome = TopBarChromeNSView()
+  private let mainChrome = TopBarChromeNSView()
+
+  /// Space between a card's edge and the controls on its band (TopBarView's).
+  static let cardInset: CGFloat = 7
+  static let stoplightsInset: CGFloat = 15
+  static let cardStoplightsInset: CGFloat = 23
+
+  init(app: AppState) {
+    self.app = app
+    lights = TwinTrafficLights(app: app)
+    sidebarToggle = TwinTopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
+    lazySearch = TwinTopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
+    focusMode = TwinTopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
+    dewAgent = TwinTopBarButton(symbol: "", identifier: "topbar.dewAgent")
+    splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
+    super.init(frame: .zero)
+    wantsLayer = true
+    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, focusMode, dewAgent, splitScreen] as [NSView] { addSubview(view) }
+    leftChrome.onHover = { [weak app] inside in
+      guard let app else { return }
+      app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
+    }
+    for chrome in [leftChrome, mainChrome] {
+      chrome.setAlwaysShowTopBar = { [weak app] on in
+        guard let app else { return }
+        app.preferences.enableAutoHideTopBar = !on
+        app.layout.autoHideTopBar = !on
+      }
+    }
+    sidebarToggle.action = { [weak app] in
+      guard let app else { return }
+      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+    }
+    lazySearch.action = { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .search)) }
+    focusMode.action = { [weak app] in
+      guard let app else { return }
+      let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
+      DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
+    }
+    dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
+    splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
+    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func place(_ geometry: ShellGeometry, motion: Animation?) {
+    self.geometry = geometry
+    TwinLayerMotion.set(self, frame: geometry.topBar, animation: motion)
+    needsLayout = true
+  }
+
+  private func readState() {
+    _ = app.isFullScreen
+    _ = app.focus.focusMode
+    _ = app.rightPanel.showing
+    _ = app.rightPanel.sideViewType
+    _ = app.currentWorkspace == nil
+    _ = app.mainPaneTab?.liveState.isDewAgentRewording
+    _ = app.backend?.ai.isOn(.chat)
+    _ = PaneToolbarTint.main(app, palette: app.palette).ink
+    _ = app.preferences.enableAutoHideTopBar
+  }
+
+  /// The row's top in the strip (TopBarView's `rowTop`).
+  static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
+    geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
+  }
+
+  override func layout() {
+    super.layout()
+    guard let geometry else { return }
+    let rowTop = Self.rowTop(geometry)
+    let rowHeight = Metrics.topBarRowHeight
+    let mainInk = PaneToolbarTint.main(app, palette: app.palette).ink
+    let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
+
+    // Left segment.
+    let showsLeft = geometry.showsTopBarLeftSegment && !geometry.sidebarPanelShown
+    for view in [lights, sidebarToggle, lazySearch] as [NSView] { view.isHidden = !showsLeft }
+    if showsLeft {
+      let onFrame = sidebarVisible
+      var x = onFrame || app.isFullScreen ? Self.stoplightsInset : Self.cardStoplightsInset
+      lights.isHidden = app.isFullScreen
+      if !app.isFullScreen {
+        let size = lights.intrinsicContentSize
+        lights.frame = CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+        x = lights.frame.maxX + 5 + 10
+      }
+      let segmentInk = sidebarVisible ? nil : mainInk
+      sidebarToggle.ink = segmentInk
+      lazySearch.ink = segmentInk
+      let toggleSize = sidebarToggle.intrinsicContentSize
+      sidebarToggle.frame = CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height)
+      let searchSize = lazySearch.intrinsicContentSize
+      let searchX: CGFloat
+      if let width = geometry.topBarLeftSegmentWidth {
+        // At the segment's end, over a sidebar; hidden when it no longer fits (a sidebar dragged narrower).
+        searchX = max(sidebarToggle.frame.maxX + 10, width - Metrics.appMargin - searchSize.width)
+        lazySearch.isHidden = width < Metrics.sidebarMinWidth && searchX + searchSize.width + Metrics.appMargin > width
+      } else {
+        searchX = sidebarToggle.frame.maxX + 10
+      }
+      lazySearch.frame = CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height)
+    }
+
+    let leftWidth = showsLeft ? max(geometry.topBarLeftSegmentWidth ?? 0, lazySearch.isHidden ? sidebarToggle.frame.maxX + Metrics.appMargin
+                                                                                          : lazySearch.frame.maxX + Metrics.appMargin) : 0
+    leftChrome.isHidden = !showsLeft
+    mainChrome.isHidden = !geometry.showsTopBarMainSegment
+    leftChrome.frame = CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height)
+    mainChrome.frame = CGRect(x: leftWidth, y: 0, width: max(0, bounds.width - leftWidth), height: bounds.height)
+    for chrome in [leftChrome, mainChrome] { chrome.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar }
+
+    // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
+    let showsMain = geometry.showsTopBarMainSegment && !ModalLayerTwin.peekShown(app)
+    let sideInk = PaneToolbarTint.side(app, palette: app.palette).ink
+    let rightInk = geometry.sideCard != nil && !geometry.input.rightPanelOverlay ? sideInk : mainInk
+    focusMode.symbol = app.focus.focusMode ? "target" : "circle.circle"
+    let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
+    let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
+    let showsDewAgent = dewAgentActive || rewording || app.backend?.ai.isOn(.chat) != false
+    splitScreen.isEnabled = app.currentWorkspace != nil
+    var right = bounds.width - 15
+    for (button, shown) in [(splitScreen, true), (dewAgent, showsDewAgent), (focusMode, true)] {
+      button.ink = rightInk
+      button.isHidden = !showsMain || !shown
+      guard showsMain, shown else { continue }
+      let size = button.intrinsicContentSize
+      right -= size.width
+      button.frame = CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+      // The two groups (focus + Dew Agent, then split screen) are 8 pt apart (SwiftUI's HStack spacing).
+      if button === splitScreen { right -= 8 }
+    }
+    if showsDewAgent { TwinStub.notBuilt("Dew Agent top bar glyph") }
+    if app.downloads.hasDownloads { TwinStub.notBuilt("downloads glyph") }
+    if showsMain { TwinStub.notBuilt("top bar page row (back / forward, title pill)") }
+  }
+}
+
+/// ModalLayer's Peek check without SwiftUI (ShellChrome.swift's `ModalLayer.peekShown`).
+@MainActor
+enum ModalLayerTwin {
+  static func peekShown(_ app: AppState) -> Bool {
+    guard case .popup(let handle, _)? = app.modals.current else { return false }
+    return app.runtime.isPeek(handle)
+  }
+}
