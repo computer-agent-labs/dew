@@ -493,6 +493,8 @@ final class TwinPeekButtons: NSView {
     private let hover = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
     private let glyph = TwinStillLayer()
+    /// Held: pressed into the glass (`PressedInGlass`), over the glyph as today's overlay.
+    private let pressedIn = TwinPressedInGlass()
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
@@ -511,6 +513,9 @@ final class TwinPeekButtons: NSView {
       layer?.addSublayer(hover)
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(glyph)
+      layerUsesCoreImageFilters = true
+      pressedIn.isHidden = true
+      layer?.addSublayer(pressedIn)
       setAccessibilityRole(.button)
     }
 
@@ -529,7 +534,8 @@ final class TwinPeekButtons: NSView {
       tint.fillColor = (app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)).cgColor(in: appearance)
       hover.fillColor = NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance)
       emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: !pressed)
-      if pressed { TwinStub.notBuilt("Peek button pressed-in glass") }
+      pressedIn.isHidden = !pressed
+      if pressed { pressedIn.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance)) }
       if let image = TwinSymbols.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = image.image
