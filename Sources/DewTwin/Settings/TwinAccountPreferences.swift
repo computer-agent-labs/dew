@@ -4,12 +4,9 @@ import DewCore
 /// Settings › Account (`AccountPreferencesView`, in AppKit): signed in, who you are with "Log out" on the same row, "Bring
 /// over your SigmaOS data" while there is some, the check-in's last error with "Retry"; signed out, "Sign in to Dew".
 /// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now".
-///
-/// Not built yet: the email's "Copy" tooltip (`TwinStub`).
 @MainActor
 enum TwinAccountPreferences {
   static func page(env: CommandEnvironment, app: AppState) -> NSView {
-    TwinStub.notBuilt("Settings › Account's Copy tooltip")
     let page = TwinSettingsPage(app: app, id: "account") {
       guard let backend = env.backend else {
         return [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "Your account isn't available in this build.")])]
@@ -113,7 +110,7 @@ final class TwinAccountProfileRow: NSView {
   init(app: AppState, profile: DewAccount.Profile, logOut action: @escaping () -> Void) {
     self.app = app
     self.profile = profile
-    email = TwinCopyField(text: profile.email)
+    email = TwinCopyField(text: profile.email, app: app)
     super.init(frame: .zero)
     wantsLayer = true
     avatar.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -258,9 +255,11 @@ final class TwinCopyField: NSView {
   private var hovering = false
   private var copied = false
   private var tracking: NSTrackingArea?
+  private var tip: TwinToolTip?
 
-  init(text: String) {
+  init(text: String, app: AppState? = nil) {
     super.init(frame: .zero)
+    tip = TwinToolTip(on: self, app: app) { [DewToolTip("Copy")] }  // `.dewToolTip("Copy")`
     wantsLayer = true
     fill.cornerRadius = 5
     fill.cornerCurve = .continuous

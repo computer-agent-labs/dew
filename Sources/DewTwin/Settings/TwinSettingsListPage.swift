@@ -669,7 +669,6 @@ final class TwinMenuCellList: NSView {
 @MainActor
 enum TwinTweaksPreferences {
   static func page(library: BrowserLibrary, app: AppState) -> NSView {
-    TwinStub.notBuilt("Settings › Tweaks' Versions tooltip and the switch's grey tint while all are off")
     @MainActor final class State { var kind: String?; var toRemove: Set<UUID> = [] }
     let st = State()
     return TwinSettingsListPage(app: app, placeholder: "Search tweaks") { page in
@@ -732,6 +731,9 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
   private let check = TwinStillLayer()
   private let versions = TwinStillLayer()
+  /// The versions button's box for its tooltip (`.dewToolTip("Versions")`); clicks go to the row.
+  private let versionsHost = TwinClickThroughView()
+  private var versionsTip: TwinToolTip?
   private let toggleSwitch = NSSwitch()
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -814,6 +816,11 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
       versions.contents = g.image
       versions.contentsScale = g.scale
       versions.frame = CGRect(x: r.midX - g.size.width / 2, y: r.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+      if versionsHost.superview == nil {
+        addSubview(versionsHost)
+        versionsTip = TwinToolTip(on: versionsHost, app: app) { [DewToolTip("Versions")] }
+      }
+      versionsHost.frame = r
       end = r.minX - 8
     }
     check.isHidden = !selected
@@ -1035,5 +1042,19 @@ enum TwinAgentAccessPreferences {
                    menu: .init(title: agent?.agentName ?? "All agents", hasChoices: groups.count > 1, id: "agentAccess.agent", cells: cells),
                    rows: views)
     }
+  }
+}
+
+/// A view that only marks a place (a tooltip's host over a drawn button): clicks go to the view under it.
+final class TwinClickThroughView: NSView {
+  /// What VoiceOver's press does, when it stands for a button (the tweak's Versions).
+  var press: (() -> Void)?
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func accessibilityPerformPress() -> Bool {
+    guard let press else { return false }
+    press()
+    return true
   }
 }

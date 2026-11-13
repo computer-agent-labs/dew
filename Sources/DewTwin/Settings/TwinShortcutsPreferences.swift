@@ -5,11 +5,11 @@ import DewCore
 /// search field with "Reset to default", and every remappable command by category, one card each, with its keys in
 /// boxes you click to record new ones; a clash's count and "Show conflicts" under the list.
 ///
-/// Not built yet: the remove button's "Remove shortcut" tooltip (`TwinStub`).
+/// The remove button says "Remove shortcut" in a tooltip.
 @MainActor
 final class TwinShortcutsPage: NSView {
   private let env: CommandEnvironment
-  private let app: AppState
+  let app: AppState
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
   private let fade = TwinStillGradientLayer()
@@ -34,7 +34,6 @@ final class TwinShortcutsPage: NSView {
     search = TwinPrefSearchField(app: app, placeholder: "Search shortcuts")
     super.init(frame: .zero)
     wantsLayer = true
-    TwinStub.notBuilt("Settings › Shortcuts' Remove shortcut tooltip")
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
@@ -504,6 +503,7 @@ final class TwinShortcutRemapRow: NSView {
   private let revert = TwinBasicButton(title: "Revert to Default", font: TwinSettings.subtitleFont)
   private var boxes: [KeyBox] = []
   private var removes: [TwinBasicButton?] = []
+  private var removeTips: [TwinToolTip] = []
   private var tracking: NSTrackingArea?
 
   private var env: CommandEnvironment? { page.map { $0.envForRows } }
@@ -532,6 +532,7 @@ final class TwinShortcutRemapRow: NSView {
         let remove = TwinBasicButton(symbol: "multiply.circle.fill", color: .secondaryLabelColor)
         remove.action = { store.clear(shortcut, for: command.id) }
         remove.setAccessibilityLabel("Remove shortcut")
+        removeTips.append(TwinToolTip(on: remove, app: page.app) { [DewToolTip("Remove shortcut")] })
         removes.append(remove)
         addSubview(remove)
       } else {

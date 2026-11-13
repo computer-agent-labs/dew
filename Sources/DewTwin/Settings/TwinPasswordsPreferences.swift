@@ -4,7 +4,7 @@ import DewCore
 /// Settings › Passwords (`PasswordsPreferencesView` with `AutofillManagerTabs`, in AppKit): the password manager picker,
 /// 24 pt over the tab strip (Passwords, Addresses, Cards) and the chosen list.
 ///
-/// Not built yet: the toolbar's and fields' tooltips (`TwinStub`).
+/// Tooltips: the toolbar's buttons; each field's name on its icon and "Copy …" on its copy button; the generator.
 @MainActor
 final class TwinPasswordsPage: NSView {
   private let app: AppState
@@ -22,7 +22,6 @@ final class TwinPasswordsPage: NSView {
     section = app.passwords?.autofill == nil ? .passwords : env.autofillSection
     super.init(frame: .zero)
     wantsLayer = true
-    TwinStub.notBuilt("Settings › Passwords' tooltips")
     rebuildGroup()
     if system?.autofill != nil {
       for tab in AutofillSection.allCases {
@@ -171,6 +170,7 @@ final class TwinPasswordManager: NSView {
   private let lockView: TwinPasswordsLock
   private let search: TwinPrefSearchField
   private var toolbar: [TwinStandardButton] = []
+  private var toolbarTips: [TwinToolTip] = []
   private let card = NSView()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
@@ -203,6 +203,7 @@ final class TwinPasswordManager: NSView {
       glyph.name = icon
       button.content.layer?.addSublayer(glyph)
       button.setAccessibilityLabel(label)
+      toolbarTips.append(TwinToolTip(on: button, app: app) { [DewToolTip(label)] })  // `.dewToolTip(help)`
       toolbar.append(button)
       addSubview(button)
     }
@@ -601,6 +602,10 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private let warning = TwinLabel(labelWithString: "⚠️ Deleting credentials can not be reverted.")
   private var fields: [Field] = []
   private let generator = TwinBasicButton(symbol: "slider.horizontal.3")
+  private var generatorTip: TwinToolTip?
+  /// `.dewToolTip(title, side: .leading)` on a field's icon, "Copy …" on its copy button.
+  private var iconHosts: [String: NSView] = [:]
+  private var fieldTips: [TwinToolTip] = []
   private let generatorFill = TwinStillLayer()
   private var buttons: [TwinStandardButton] = []
   private var popover: NSPopover?
@@ -645,6 +650,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     layer?.addSublayer(generatorFill)
     generator.action = { [weak self] in self?.toggleGenerator() }
     generator.setAccessibilityLabel("Generate secure password")
+    generatorTip = TwinToolTip(on: generator, app: app) { [DewToolTip("Generate secure password")] }
     addSubview(generator)
     rebuild()
   }
@@ -663,6 +669,9 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       f.copy.removeFromSuperview()
     }
     fields = []
+    iconHosts.values.forEach { $0.removeFromSuperview() }
+    iconHosts = [:]
+    fieldTips = []
     var specs: [(String, String, String, String, Bool)] = [
       ("Website", "globe", "website", host, false), ("Username", "person.fill", "username", username, false),
       ("Password", "key.horizontal.fill", "password", password, true),
@@ -703,6 +712,11 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       copy.action = { [weak self] in self?.copyValue(title) }
       copy.setAccessibilityLabel("Copy \(title.lowercased())")
       addSubview(copy)
+      fieldTips.append(TwinToolTip(on: copy, app: app) { [DewToolTip("Copy \(title.lowercased())")] })
+      let host = NSView()
+      addSubview(host)
+      iconHosts[title] = host
+      fieldTips.append(TwinToolTip(on: host, app: app, side: .leading) { [DewToolTip(title)] })
       fields.append(Field(key: title, icon: iconLayer, chrome: chrome, text: text, copy: copy))
     }
     generator.isHidden = !editing
@@ -864,6 +878,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
         f.icon.contents = g.image
         f.icon.contentsScale = g.scale
         f.icon.frame = CGRect(x: inner.minX + (20 - g.size.width) / 2, y: y + (h - g.size.height) / 2, width: g.size.width, height: g.size.height)
+        iconHosts[f.key]?.frame = CGRect(x: inner.minX, y: y, width: 20, height: h)
       }
       var end = inner.maxX
       if f.key == "Password", editing {

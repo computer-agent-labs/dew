@@ -7,7 +7,7 @@ import DewCore
 /// grey), up to four of its workspaces' icons and its ⋯ menu (rename, colour, use for new workspaces, delete). A double
 /// click on the name renames it in place.
 ///
-/// Not built yet: the tooltips (the chip's, the workspace icons') (`TwinStub`).
+/// Tooltips: the "Default" chip's ("New workspaces start in this profile") and each workspace icon's name.
 @MainActor
 final class TwinProfilesPage: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -39,7 +39,6 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     self.app = app
     self.env = env
     super.init(frame: .zero)
-    TwinStub.notBuilt("Settings › Profiles' tooltips")
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = false
     scroll.documentView = column
@@ -368,6 +367,9 @@ final class TwinProfileRow: NSView, TwinListRow {
   private let chipFill = TwinStillLayer()
   private let summary = TwinLabel(labelWithString: "")
   private var icons: [CALayer] = []
+  /// Each icon's 22 pt box, for its tooltip (`.dewToolTip(ws.displayTitle)`).
+  private var iconHosts: [NSView] = []
+  private var tips: [TwinToolTip] = []
   private let more = TwinBasicButton(symbol: "ellipsis.circle.fill", pointSize: 17, color: .secondaryLabelColor, weight: .semibold)
   private var field: NSTextField?
 
@@ -406,6 +408,14 @@ final class TwinProfileRow: NSView, TwinListRow {
       layer?.addSublayer(icon)
       icons.append(icon)
     }
+    for ws in workspaces.prefix(4) {
+      let host = NSView()
+      addSubview(host)
+      iconHosts.append(host)
+      let title = ws.displayTitle
+      tips.append(TwinToolTip(on: host, app: app) { [DewToolTip(title)] })
+    }
+    tips.append(TwinToolTip(on: chip, app: app) { [DewToolTip("New workspaces start in this profile")] })
     more.action = { [weak self] in
       guard let self else { return }
       TwinMenus.menu(self.menuItems()).popUp(positioning: nil, at: CGPoint(x: 0, y: self.more.bounds.maxY + 2), in: self.more)
@@ -461,6 +471,7 @@ final class TwinProfileRow: NSView, TwinListRow {
           icons[k].contentsScale = scale
           icons[k].frame = drawn.frame.offsetBy(dx: x + 2, dy: (bounds.height - 18) / 2)
         }
+        iconHosts[k].frame = CGRect(x: x, y: (bounds.height - 22) / 2, width: 22, height: 22)
         x += 22 - 4
       }
       end -= iconsWidth + 10

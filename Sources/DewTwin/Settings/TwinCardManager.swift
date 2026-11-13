@@ -7,7 +7,7 @@ import DewCore
 /// Number (•••• last four until Edit), Name on card, Expiry beside Nickname, with copy buttons, Edit / Save / Cancel and
 /// Delete (→ "Delete permanently").
 ///
-/// Not built yet: the tooltips (`TwinStub`).
+/// Tooltips: New card; each field's name on its icon (or on its words without one), "Copy …" on its copy button.
 @MainActor
 final class TwinCardManager: NSView {
   private let app: AppState
@@ -17,6 +17,7 @@ final class TwinCardManager: NSView {
   private let lockView: TwinPasswordsLock
   private let caption = TwinWrapLabel(wrappingLabelWithString: "Filled at checkout after Touch ID. On this Mac only; security codes are never saved.")
   private let newButton = TwinStandardButton()
+  private var newTip: TwinToolTip?
   private let newGlyph = TwinStillLayer()
   private let card = NSView()
   private let listScroll = NSScrollView()
@@ -37,7 +38,7 @@ final class TwinCardManager: NSView {
                                  text: "Authorize access with Touch ID or your password to manage cards saved in Dew.")
     super.init(frame: .zero)
     wantsLayer = true
-    TwinStub.notBuilt("saved cards' tooltips")
+    newTip = TwinToolTip(on: newButton, app: app) { [DewToolTip("New card")] }
     lockView.unlock = { [weak self] in self?.unlock() }
     addSubview(lockView)
     caption.font = .systemFont(ofSize: 10)
@@ -250,6 +251,9 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
   private let icon = TwinStillLayer()
   private let heading = TwinLabel(labelWithString: "")
   private var views: [[(field: Field, chrome: CALayer, iconLayer: CALayer, text: NSTextField, copy: TwinBasicButton)]] = []
+  /// `.dewToolTip(title, side: .leading)` on a field's icon (or on its text when it has none), "Copy …" on its copy button.
+  private var iconHosts: [NSView] = []
+  private var fieldTips: [TwinToolTip] = []
   private let statusLabel = TwinLabel(labelWithString: "")
   private let warning = TwinLabel(labelWithString: "⚠️ Deleting a card can not be reverted.")
   private var buttons: [TwinStandardButton] = []
@@ -301,6 +305,9 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
   private func rebuild() {
     for line in views { for v in line { v.chrome.removeFromSuperlayer(); v.iconLayer.removeFromSuperlayer(); v.text.removeFromSuperview(); v.copy.removeFromSuperview() } }
     views = []
+    iconHosts.forEach { $0.removeFromSuperview() }
+    iconHosts = []
+    fieldTips = []
     for fields in Self.layout {
       var line: [(field: Field, chrome: CALayer, iconLayer: CALayer, text: NSTextField, copy: TwinBasicButton)] = []
       for field in fields where editing || !value(field.title).isEmpty {
@@ -334,6 +341,16 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
         copy.setAccessibilityLabel("Copy \(title.lowercased())")
         copy.isHidden = editing || v.isEmpty
         addSubview(copy)
+        fieldTips.append(TwinToolTip(on: copy, app: app) { [DewToolTip("Copy \(title.lowercased())")] })
+        if field.icon != nil {
+          let host = NSView()
+          host.identifier = NSUserInterfaceItemIdentifier("icon.\(title)")
+          addSubview(host)
+          iconHosts.append(host)
+          fieldTips.append(TwinToolTip(on: host, app: app, side: .leading) { [DewToolTip(title)] })
+        } else {
+          fieldTips.append(TwinToolTip(on: text, app: app, side: .leading) { [DewToolTip(title)] })
+        }
         line.append((field, chrome, iconLayer, text, copy))
       }
       if !line.isEmpty { views.append(line) }
@@ -444,6 +461,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
           v.iconLayer.contents = g.image
           v.iconLayer.contentsScale = g.scale
           v.iconLayer.frame = CGRect(x: x + (20 - g.size.width) / 2, y: y + 8, width: g.size.width, height: g.size.height)
+          iconHosts.first { $0.identifier?.rawValue == "icon.\(v.field.title)" }?.frame = CGRect(x: x, y: y, width: 20, height: v.iconLayer.frame.maxY - y + 8)
           fx += 28
         }
         let cw = max(0, x + fieldWidth - fx)

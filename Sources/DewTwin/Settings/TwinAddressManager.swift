@@ -6,13 +6,14 @@ import DewCore
 /// started, its card (460 pt) sliding in from the right: Label, Name, Company, Street, City, State / region, Postcode,
 /// Country, Phone, Email, with Edit / Save / Cancel and Delete (→ "Delete permanently"). No lock.
 ///
-/// Not built yet: the fields' tooltips (`TwinStub`).
+/// Tooltips: New address; each field's name on its icon (or on its words without one).
 @MainActor
 final class TwinAddressManager: NSView {
   private let app: AppState
   private let system: AutofillSystem
   private let search: TwinPrefSearchField
   private let newButton = TwinStandardButton()
+  private var newTip: TwinToolTip?
   private let newGlyph = TwinStillLayer()
   private let card = NSView()
   private let listScroll = NSScrollView()
@@ -32,7 +33,7 @@ final class TwinAddressManager: NSView {
     search = TwinPrefSearchField(app: app, placeholder: "Search addresses by name, street, city…")
     super.init(frame: .zero)
     wantsLayer = true
-    TwinStub.notBuilt("saved addresses' tooltips")
+    newTip = TwinToolTip(on: newButton, app: app) { [DewToolTip("New address")] }
     search.changed = { [weak self] in self?.rebuildList() }
     addSubview(search)
     newButton.content.wantsLayer = true
@@ -317,6 +318,9 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
   private let column = TwinSettingsPage.Flipped()
   /// Each line: one field or two side by side.
   private var lines: [[(spec: Spec, chrome: CALayer, iconLayer: CALayer, text: NSTextField)]] = []
+  /// `.dewToolTip(title, side: .leading)` on a field's icon, or on its words when it has none.
+  private var iconHosts: [String: NSView] = [:]
+  private var fieldTips: [TwinToolTip] = []
   private let statusLabel = TwinLabel(labelWithString: "")
   private let warning = TwinLabel(labelWithString: "⚠️ Deleting an address can not be reverted.")
   private var buttons: [TwinStandardButton] = []
@@ -374,6 +378,9 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
   private func rebuild() {
     for line in lines { for f in line { f.chrome.removeFromSuperlayer(); f.iconLayer.removeFromSuperlayer(); f.text.removeFromSuperview() } }
     lines = []
+    iconHosts.values.forEach { $0.removeFromSuperview() }
+    iconHosts = [:]
+    fieldTips = []
     for specs in specLines {
       var line: [(spec: Spec, chrome: CALayer, iconLayer: CALayer, text: NSTextField)] = []
       for spec in specs where editing || !draft[keyPath: spec.key].isEmpty {
@@ -406,6 +413,15 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
         text.font = .systemFont(ofSize: 13)
         text.setAccessibilityHelp(spec.title)
         column.addSubview(text)
+        let title = spec.title
+        if spec.icon != nil {
+          let host = NSView()
+          column.addSubview(host)
+          iconHosts[title] = host
+          fieldTips.append(TwinToolTip(on: host, app: app, side: .leading) { [DewToolTip(title)] })
+        } else {
+          fieldTips.append(TwinToolTip(on: text, app: app, side: .leading) { [DewToolTip(title)] })
+        }
         line.append((spec, chrome, iconLayer, text))
       }
       if !line.isEmpty { lines.append(line) }
@@ -543,6 +559,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
           f.iconLayer.isHidden = false
           fx += 20 + 8
           f.iconLayer.frame = CGRect(x: x + (20 - g.size.width) / 2, y: y + 8, width: g.size.width, height: g.size.height)
+          iconHosts[f.spec.title]?.frame = CGRect(x: x, y: y, width: 20, height: f.iconLayer.frame.maxY - y + 8)
         } else {
           f.iconLayer.isHidden = true
         }
