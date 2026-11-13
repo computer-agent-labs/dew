@@ -84,6 +84,11 @@ final class TwinSitePreferencesList: NSView {
   private var kept: (host: String, index: Int)?
   private var lastHosts: [String] = []
   private var observing: SitePreferenceStore?
+  private var lastEditorWidth: CGFloat = 0
+  var showsTitleForFitting: Bool { showsTitle }
+  var titleHeightForFitting: CGFloat { title.intrinsicContentSize.height }
+  var rowCountForFitting: Int { rows.count }
+  func editorHeightForFitting(width: CGFloat) -> CGFloat? { editorView?.height(width: width) }
 
   init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState, initialSelection: InitialSelection, showsTitle: Bool) {
     self.sites = sites
@@ -209,10 +214,73 @@ final class TwinSitePreferencesList: NSView {
     listColumn.frame = CGRect(x: 0, y: 0, width: 150, height: max(listHeight, ry))
     let ex = sideWidth + 8
     editorScroll.frame = CGRect(x: ex, y: 0, width: max(0, bounds.width - ex), height: bounds.height)
+    lastEditorWidth = editorScroll.frame.width
     if let editorView {
       let h = editorView.height(width: editorScroll.frame.width) + 8
       editorView.frame = CGRect(x: 0, y: 0, width: editorScroll.frame.width, height: max(h, bounds.height))
     }
+  }
+}
+
+extension TwinSitePreferencesList {
+  /// Its height at its ideal size (`.fixedSize(horizontal: false, vertical: true)`, the Website settings modal): the
+  /// column (its title, the sites up to 450 pt, Default under a hairline) beside the chosen site's settings, the taller.
+  func fittingHeight(width: CGFloat) -> CGFloat {
+    let rowHeight: CGFloat = 15 + 20 + 4
+    var column: CGFloat = 10
+    if showsTitleForFitting {
+      column += ceil(titleHeightForFitting) + 20 + 4
+    } else {
+      column += rowHeight + 4 + 5 + 4
+    }
+    column += min(450, CGFloat(rowCountForFitting) * rowHeight)
+    if showsTitleForFitting { column += 4 + 4 + 1 + 10 + rowHeight }
+    column += 10
+    let editor = (editorHeightForFitting(width: max(0, width - 178)) ?? 0) + 8
+    return max(column, editor)
+  }
+}
+
+/// The `.preferencesList` modal (`SitePreferencesModalView`, "Website settings"): the list at its ideal height, 548 pt wide,
+/// on the panel colour (solid), r18, with the panel outline.
+@MainActor
+final class TwinPreferencesListModal: NSView {
+  static let cornerRadius: CGFloat = 18
+  private let app: AppState
+  private let list: TwinSitePreferencesList
+  private let outline = TwinStillShapeLayer()
+
+  init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState) {
+    self.app = app
+    list = TwinSitePreferencesList(sites: sites, env: env, app: app, initialSelection: .firstSite, showsTitle: true)
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = Self.cornerRadius
+    layer?.cornerCurve = .continuous
+    layer?.masksToBounds = true
+    addSubview(list)
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    layer?.addSublayer(outline)
+    setAccessibilityIdentifier("modal.preferencesList")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize { NSSize(width: 548, height: ceil(list.fittingHeight(width: 548))) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    list.frame = bounds
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
   }
 }
 

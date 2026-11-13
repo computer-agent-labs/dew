@@ -171,7 +171,8 @@ final class TwinModalLayer: NSView {
       panelShadow.isHidden = false
       panelShadow.frame = bounds
       // The import panel's corners are r18 (its glass's rim 1 pt in).
-      let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1 : 13
+      let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1
+        : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1 : 13
       panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: stageMotion)
     } else {
       panelShadow.isHidden = true
@@ -351,6 +352,11 @@ enum TwinCommandDialogs {
     }
   }
 
+  static func backendStub(title: String, icon: IconSpec, text: String, env: CommandEnvironment, app: AppState) -> NSView {
+    TwinPromptCard(app: app, title: title, iconSpec: icon, text: text,
+                   buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }]), identifier: "modal.dialog")
+  }
+
   static func view(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
     switch modal {
     case .sensitiveOperation(let operation):
@@ -361,6 +367,13 @@ enum TwinCommandDialogs {
       if large { TwinStub.notBuilt("wide dialog") }
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
                             buttons: buttons(content.buttons), identifier: "modal.dialog")
+    // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
+    case .preferencesList:
+      // `SitePreferencesModalView` ("Website settings"); without site settings, the stub.
+      guard let sites = app.commandSystem?.sitePreferences else { return nil }
+      return TwinPreferencesListModal(sites: sites, env: env, app: app)
+    case .openOtherApp(_, _, let appName):
+      return backendStub(title: "Opening \(appName)", icon: .symbol("arrow.up.forward.app.fill"), text: "This isn't in this build.", env: env, app: app)
     case .quitting:
       return TwinPromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
                             text: "Hold or double tap ⌘Q to quit the app.", buttons: [], identifier: "modal.dialog")
