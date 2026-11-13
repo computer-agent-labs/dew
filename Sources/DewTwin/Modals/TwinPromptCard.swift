@@ -213,7 +213,8 @@ final class TwinPromptCard: NSView {
         // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centred on the 30 pt box, not shrunk into it.
         let s = image.size
         icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
-      } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? app.palette.accent, fontSize: 30, weight: .semibold, size: 30, height: 30),
+      } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? app.palette.accent, fontSize: 30, weight: .semibold, size: 30, height: 30,
+                                                                                  palette: app.palette),
                                                cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
         icon.contents = drawn.image
         icon.contentsScale = scale
