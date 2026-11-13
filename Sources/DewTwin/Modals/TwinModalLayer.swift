@@ -135,14 +135,16 @@ final class TwinModalLayer: NSView {
     }
     let dimensions = ModalLayout.dimensions(for: modal)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
-    let width = content is TwinPromptCard ? TwinPromptCard.width : content is TwinAppletPicker ? TwinAppletPicker.width
+    // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
+    let wide = content is TwinWideDialog || content is TwinAutoSyncModal
+    let width = content is TwinPromptCard ? TwinPromptCard.width : wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
       : content is TwinPreferences || content is TwinG3Modal ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480
     let height: CGFloat
     if let search = content as? TwinLazySearch {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
       height = dimensions.height ?? search.fittingHeight
-    } else if content is TwinPromptCard {
+    } else if content is TwinPromptCard || wide {
       height = content.fittingSize.height
     } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
                 || content is TwinG3Modal {
@@ -158,8 +160,10 @@ final class TwinModalLayer: NSView {
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       + ((content as? TwinG3Modal)?.extraTop(windowHeight: bounds.height) ?? 0)
+    // In a box of a set height (auto-sync's 548), a wide dialog sits in its middle (`.frame(width:height:)` centres it).
+    let boxed = wide ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0
     let frame = TwinGroup2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
-      ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
+      ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: top + boxed, width: width, height: height)
     // The import panel's height eases with its stage (SyncBrowserModalView's `animationWrapper(.easeInOut(duration: 0.2),
     // value: stage)`); the window resizing or a new modal places it at once.
     let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
@@ -172,7 +176,7 @@ final class TwinModalLayer: NSView {
       panelShadow.frame = bounds
       // The import panel's corners are r18 (its glass's rim 1 pt in).
       let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1
-        : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1 : 13
+        : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1 : wide ? 17 : 13
       panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: stageMotion)
     } else {
       panelShadow.isHidden = true
@@ -360,14 +364,23 @@ enum TwinCommandDialogs {
   static func view(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
     switch modal {
     case .sensitiveOperation(let operation):
-      if operation.large { TwinStub.notBuilt("wide dialog") }
+      if operation.large {
+        // `style: .wide`.
+        return TwinWideDialog(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
+                              buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
+      }
       return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
                             buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
     case .modalAlert(let content, let large):
-      if large { TwinStub.notBuilt("wide dialog") }
+      if large {
+        return TwinWideDialog(app: app, title: content.title, iconSpec: content.icon, text: content.text, buttons: buttons(content.buttons),
+                              identifier: "modal.dialog")
+      }
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
                             buttons: buttons(content.buttons), identifier: "modal.dialog")
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
+    case .autoSyncPreferences:
+      return TwinAutoSyncModal(app: app, env: env)
     case .preferencesList:
       // `SitePreferencesModalView` ("Website settings"); without site settings, the stub.
       guard let sites = app.commandSystem?.sitePreferences else { return nil }
