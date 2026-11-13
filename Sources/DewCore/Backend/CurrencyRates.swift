@@ -16,36 +16,76 @@ public struct CurrencyRates: Codable, Equatable, Sendable {
   public var rates: [String: Double]
   /// When the server fetched them (milliseconds since 1970).
   public var fetchedAt: Double
-  /// The currencies that aren't `source`'s: each one's source (`sources`' key), a central bank's day or an official peg.
+  /// The currencies the ECB lacks, against the euro, apart from `rates` so an app from before them never credits
+  /// the ECB for them: each one's source (`currencySources`, a key of `sources`) and that source's own day
+  /// (`sourceTables`), for conversions within it.
+  public var extraRates: [String: Double]?
   public var currencySources: [String: String]?
   public var sources: [String: Source]?
+  public var sourceTables: [String: Table]?
 
-  /// Where a currency's rate is from, cited as "Rates from <name>" with its day (a peg's day is the ECB's, whose rate
-  /// for the anchor it goes through).
+  /// Where a currency's rate is from, cited as "Rates from <name>" with its day. `cadence`: "daily", "monthly" (good 40
+  /// days) or "fixed" (a peg, its day the ECB's); `viaEcb`: its euro rate goes through the ECB's.
   public struct Source: Codable, Equatable, Sendable {
     public var name: String
     public var url: String?
     public var date: String
-    public init(name: String, url: String? = nil, date: String) { self.name = name; self.url = url; self.date = date }
+    public var cadence: String?
+    public var viaEcb: Bool?
+    public init(name: String, url: String? = nil, date: String, cadence: String? = nil, viaEcb: Bool? = nil) {
+      self.name = name; self.url = url; self.date = date; self.cadence = cadence; self.viaEcb = viaEcb
+    }
+  }
+
+  /// A source's own day: `rates[code]` per one `base`.
+  public struct Table: Codable, Equatable, Sendable {
+    public var base: String
+    public var date: String
+    public var rates: [String: Double]
+    public init(base: String, date: String, rates: [String: Double]) { self.base = base; self.date = date; self.rates = rates }
+    func rate(_ code: String) -> Double? { code == base ? 1 : rates[code].flatMap { $0 > 0 ? $0 : nil } }
   }
 
   public init(source: String, sourceName: String, sourceURL: String? = nil, date: String, base: String, rates: [String: Double],
-              fetchedAt: Double, currencySources: [String: String]? = nil, sources: [String: Source]? = nil) {
+              fetchedAt: Double, extraRates: [String: Double]? = nil, currencySources: [String: String]? = nil,
+              sources: [String: Source]? = nil, sourceTables: [String: Table]? = nil) {
     self.source = source; self.sourceName = sourceName; self.sourceURL = sourceURL; self.date = date; self.base = base
-    self.rates = rates; self.fetchedAt = fetchedAt; self.currencySources = currencySources; self.sources = sources
+    self.rates = rates; self.fetchedAt = fetchedAt; self.extraRates = extraRates; self.currencySources = currencySources
+    self.sources = sources; self.sourceTables = sourceTables
   }
 
   /// `code`'s source's key and description: its own when it has one, else the table's (the ECB's).
   public func source(of code: String) -> (key: String, source: Source) {
     if let key = currencySources?[code], let source = sources?[key] { return (key, source) }
-    return (self.source, Source(name: sourceName, url: sourceURL, date: date))
+    return (self.source, ecbSource)
+  }
+
+  private var ecbSource: Source { Source(name: sourceName, url: sourceURL, date: date, cadence: "daily", viaEcb: true) }
+
+  /// `amount` of `from` in `to`, and the sources cited for it. Within one source's own day when it has both (HMRC's
+  /// month: "rates from Nov 1" is all of it); else through the euro, crediting each side's source, and the ECB whenever
+  /// its rates are used (any side but the euro and the pegs to it, and the sources with their own euro rate).
+  public func conversion(_ amount: Double, from: String, to: String) -> (value: Double, cited: [(key: String, source: Source)])? {
+    let sides = [source(of: from), source(of: to)]
+    for side in sides where side.key != source && !Self.isPeg(side.key) {
+      if let table = sourceTables?[side.key], let fromRate = table.rate(from), let toRate = table.rate(to) {
+        return (amount / fromRate * toRate, [side])
+      }
+    }
+    guard let value = convert(amount, from: from, to: to) else { return nil }
+    var cited: [(key: String, source: Source)] = []
+    func cite(_ side: (key: String, source: Source)) { if !cited.contains(where: { $0.key == side.key }) { cited.append(side) } }
+    for code in [from, to] where code != base { cite(source(of: code)) }
+    let usesEcb = [from, to].contains { $0 != base && (source(of: $0).key == source || source(of: $0).source.viaEcb == true) }
+    if usesEcb || cited.isEmpty { cite((source, ecbSource)) }
+    return (value, cited)
   }
 
   /// Whether a source is an official peg (its rate doesn't change day to day; its day is the ECB's).
   public static func isPeg(_ key: String) -> Bool { key.hasPrefix("peg:") }
 
   /// Units of `code` per one `base`: the base itself is 1; nil for a currency the table doesn't have.
-  public func rate(_ code: String) -> Double? { code == base ? 1 : rates[code].flatMap { $0 > 0 ? $0 : nil } }
+  public func rate(_ code: String) -> Double? { code == base ? 1 : (rates[code] ?? extraRates?[code]).flatMap { $0 > 0 ? $0 : nil } }
 
   /// `amount` of `from` in `to`, through the base (the ECB's rates are all against the euro).
   public func convert(_ amount: Double, from: String, to: String) -> Double? {

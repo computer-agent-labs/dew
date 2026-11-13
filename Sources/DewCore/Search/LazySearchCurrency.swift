@@ -22,8 +22,9 @@ extension LazySearchLocalAnswer {
   static let pound = CurrencyName(main: "GBP", conflicts: ["EGP", "LBP", "SYP", "SDG", "SSP", "GIP", "FKP"])
   static let rupee = CurrencyName(main: "INR", conflicts: ["PKR", "LKR", "NPR", "MUR", "SCR"])
   static let peso = CurrencyName(main: "MXN", also: ["PHP"], conflicts: otherPesos)
-  static let dirham = CurrencyName(main: "AED", also: ["MAD"])
-  static let riyal = CurrencyName(main: "SAR", also: ["QAR", "OMR"], conflicts: ["YER", "IRR"])
+  // Several currencies, none the obvious one: only where the region says which.
+  static let dirham = CurrencyName(also: ["AED", "MAD"])
+  static let riyal = CurrencyName(also: ["SAR", "QAR", "OMR", "YER", "IRR"])
   static let dinar = CurrencyName(also: ["KWD", "BHD", "JOD", "IQD", "DZD", "TND", "RSD", "LYD"])
   static let shilling = CurrencyName(also: ["KES", "TZS", "UGX", "SOS"])
   static let krone = CurrencyName(also: ["NOK", "DKK"])
@@ -74,7 +75,7 @@ extension LazySearchLocalAnswer {
     add("HUF", ["forint", "forints", "hungarian forint"])
     add("CZK", ["kč", "koruna", "czech koruna"])
     add("RON", ["leu", "lei", "romanian leu"])
-    // The currencies from the pegs, Norges Bank, the National Bank of Kazakhstan and HMRC (2026-11-12).
+    // The currencies from the pegs, the National Bank of Kazakhstan and HMRC.
     add(dirham, ["dirham", "dirhams", "dhs"])
     add("AED", ["uae dirham", "uae dirhams", "emirati dirham", "emirati dirhams"])
     add("MAD", ["moroccan dirham", "moroccan dirhams"])
@@ -141,16 +142,16 @@ extension LazySearchLocalAnswer {
       .trimmingCharacters(in: .whitespaces)
     guard !name.isEmpty, !name.contains(where: \.isNumber), let from = currencyCode(name, rates: rates, locale: locale),
           let to = currencyCode(right, rates: rates, locale: locale), from != to,
-          let converted = rates.convert(amount, from: from, to: to), converted.isFinite, converted < 1e15 else { return nil }
-    // Each currency's source (the ECB's, a central bank's, an official peg), and their older day. Rates a month old (a
-    // Mac offline that long) answer nothing: the date on the row wouldn't make them right.
-    var cited: [(key: String, source: CurrencyRates.Source)] = []
-    for each in [rates.source(of: from), rates.source(of: to)] where !cited.contains(where: { $0.key == each.key }) {
-      cited.append(each)
+          let conversion = rates.conversion(amount, from: from, to: to), conversion.value.isFinite, conversion.value < 1e15
+    else { return nil }
+    let converted = conversion.value, cited = conversion.cited
+    // The sources the conversion used (`CurrencyRates.conversion`), and their oldest day. Rates too old for their kind
+    // (a month for a day's, 40 days for a month's; a Mac offline that long) answer nothing: the date on the row wouldn't
+    // make them right.
+    for (_, source) in cited {
+      guard let day = CurrencyRates.day(source.date), now.timeIntervalSince(day) < Self.maxAge(source) else { return nil }
     }
-    guard let day = cited.compactMap({ CurrencyRates.day($0.source.date) }).min(), now.timeIntervalSince(day) < maxAge else {
-      return nil
-    }
+    guard let day = cited.compactMap({ CurrencyRates.day($0.source.date) }).min() else { return nil }
 
     let money = NumberFormatter()
     money.locale = locale
@@ -204,8 +205,11 @@ extension LazySearchLocalAnswer {
                                  spoken: "\(shown), \(question). \(note).", note: note)
   }
 
-  /// Older rates answer nothing (30 days).
+  /// Older rates answer nothing: 30 days for a day's rates, 40 for a month's (HMRC's), whose day is its 1st.
   static let maxAge: TimeInterval = 30 * 24 * 60 * 60
+  static func maxAge(_ source: CurrencyRates.Source) -> TimeInterval {
+    source.cadence == "monthly" ? 40 * 24 * 60 * 60 : maxAge
+  }
   /// Rates more days old than this say their day on the row.
   static let staleAfterDays = 3
 
