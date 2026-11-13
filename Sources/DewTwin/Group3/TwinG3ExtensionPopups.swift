@@ -197,20 +197,21 @@ final class TwinExtensionBrowserBox: NSView {
   }
 }
 
-/// A plain glyph button (`.buttonStyle(.basic)`, or `.standard(color: .clear, hoveredColor: primary 8 %, pressedColor: 5 %,
-/// radius 6)` with `hoverFill`): its symbol in a colour; a tooltip.
+/// A glyph button in one of today's styles: `.basic` (the glyph at 70 %, 90 % hovered, 100 % pressed, on an interactive
+/// spring), `.plain` (no look of its own) or `.standard(color: .clear, hoveredColor:, pressedColor:, radius: 6)` (the fill
+/// on an interactive spring while hovered, its pressed fill and a 97 % press, springing back on (0.2, 0.3)). With
+/// animations off every change is at once. A tooltip.
 @MainActor
 final class TwinG3GlyphButton: NSView {
+  enum Style { case basic, plain, standard(hovered: NSColor, pressed: NSColor) }
   var action: (() -> Void)?
-  var symbol: String { didSet { needsLayout = true } }
+  private(set) var symbol: String
   var pointSize: CGFloat
   var weight: NSFont.Weight
-  var color: NSColor { didSet { needsLayout = true } }
-  /// `.standard`'s hover and press fills (r6); nil: none (`.basic`).
-  var hoverFill: (hovered: NSColor, pressed: NSColor)?
-  /// `.basic`'s press: 80 % while held.
-  var dimsWhenPressed = true
+  private(set) var color: NSColor
+  var style: Style = .basic { didSet { restyle(animated: false) } }
   private let glyph = TwinStillLayer()
+  private let press = TwinPress(scale: 0.97)
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
@@ -225,10 +226,10 @@ final class TwinG3GlyphButton: NSView {
     wantsLayer = true
     layer?.cornerRadius = 6
     layer?.cornerCurve = .continuous
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    restyle(animated: false)
   }
 
   @available(*, unavailable)
@@ -241,19 +242,57 @@ final class TwinG3GlyphButton: NSView {
     setAccessibilityLabel(text)
   }
 
+  /// A new symbol or colour; under an animation the glyph crossfades to it (SwiftUI's change of an `Image` in a transaction).
+  func show(symbol: String, color: NSColor, animation: Animation? = nil) {
+    guard symbol != self.symbol || color != self.color else { return }
+    // The old look fades out over the new one fading in, both on `animation`'s own curve.
+    if let animation = AnimationPolicy.app.enabled ? animation : nil, glyph.contents != nil, let host = layer {
+      let old = TwinStillLayer()
+      old.contents = glyph.contents
+      old.contentsScale = glyph.contentsScale
+      old.frame = glyph.frame
+      old.opacity = glyph.presentation()?.opacity ?? glyph.opacity
+      host.addSublayer(old)
+      let target = CGFloat(glyph.opacity)
+      TwinLayerMotion.set(glyph, "opacity", to: 0, animation: nil)
+      TwinLayerMotion.set(glyph, "opacity", to: target, animation: animation)
+      TwinLayerMotion.set(old, "opacity", to: 0, animation: animation)
+      DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { old.removeFromSuperlayer() }
+    }
+    self.symbol = symbol
+    self.color = color
+    needsLayout = true
+  }
+
   var glyphSize: CGSize {
     TwinSymbols.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: effectiveAppearance, scale: 2)?.size ?? .zero
   }
 
   override var fittingSize: NSSize { glyphSize }
 
+  /// The style's look for the pointer and the press, on the style's spring (`spring`: the press's own, for a press or a
+  /// release; else the hover's interactive spring).
+  private func restyle(animated: Bool, spring pressSpring: Animation? = nil) {
+    guard let layer else { return }
+    let spring = animated ? (pressSpring ?? AnimationPolicy.app(.interactiveSpring())) : nil
+    switch style {
+    case .basic:
+      // `BasicButtonStyle.opacity`: 70 %, 90 % hovered, 100 % pressed.
+      let opacity: CGFloat = hovering ? (pressed ? 1 : 0.9) : 0.7
+      // Compared as the layer keeps it (a Float): 0.7 isn't exactly 0.7 there.
+      if glyph.opacity != Float(opacity) { TwinLayerMotion.set(glyph, "opacity", to: opacity, animation: spring) }
+    case .plain:
+      glyph.opacity = 1
+    case .standard(let hovered, let pressedFill):
+      glyph.opacity = 1
+      let fill = (pressed ? pressedFill : hovering ? hovered : .clear).cgColor(in: effectiveAppearance)
+      if layer.backgroundColor != fill { TwinLayerMotion.replace(layer, "backgroundColor", to: fill, animation: spring) }
+    }
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    if let hoverFill {
-      let fill = pressed ? hoverFill.pressed : hovering ? hoverFill.hovered : .clear
-      layer?.backgroundColor = fill.cgColor(in: appearance)
-    }
     if let image = TwinSymbols.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = image.image
@@ -261,7 +300,7 @@ final class TwinG3GlyphButton: NSView {
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
     }
-    glyph.opacity = pressed && dimsWhenPressed && hoverFill == nil ? 0.8 : 1
+    restyle(animated: false)
   }
 
   override func updateTrackingAreas() {
@@ -272,17 +311,24 @@ final class TwinG3GlyphButton: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-  override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
-  override func mouseDragged(with event: NSEvent) {
-    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-    if inside != pressed { pressed = inside; needsLayout = true }
+  private func setPressed(_ on: Bool) {
+    guard on != pressed else { return }
+    pressed = on
+    if case .standard = style { if on { press.down(self) } else { press.up(self) } }
+    // `StandardButtonBody`: the press wrapper animates the fill too, interactive in and spring (0.2, 0.3) out. `.basic`
+    // keeps its interactive spring for every change.
+    var pressSpring: Animation?
+    if case .standard = style { pressSpring = AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) }
+    restyle(animated: true, spring: pressSpring)
   }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; restyle(animated: true) }
+  override func mouseExited(with event: NSEvent) { hovering = false; restyle(animated: true) }
+  override func mouseDown(with event: NSEvent) { setPressed(true) }
+  override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-    pressed = false
-    needsLayout = true
+    setPressed(false)
     if inside { action?() }
   }
   override func accessibilityPerformPress() -> Bool { action?(); return true }
@@ -721,7 +767,8 @@ final class TwinExtensionSidePanelTitle: NSView {
   }
 }
 
-/// A text button with a leading symbol (`.buttonStyle(.basic)`: body, primary, 80 % pressed).
+/// A text button with a leading symbol (`.buttonStyle(.basic)`: body, primary; at 70 %, 90 % hovered, 100 % pressed, on an
+/// interactive spring).
 @MainActor
 final class TwinG3TextButton: NSView {
   var action: (() -> Void)?
@@ -729,17 +776,19 @@ final class TwinG3TextButton: NSView {
   private let glyph = TwinStillLayer()
   private let symbol: String?
   private let spacing: CGFloat
+  private var hovering = false
   private var pressed = false
+  private var tracking: NSTrackingArea?
 
   init(title: String, symbol: String?, spacing: CGFloat, font: NSFont = .systemFont(ofSize: 13)) {
     self.symbol = symbol
     self.spacing = spacing
     super.init(frame: .zero)
     wantsLayer = true
+    layer?.opacity = 0.7
     label.stringValue = title
     label.font = font
     addSubview(label)
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -773,14 +822,35 @@ final class TwinG3TextButton: NSView {
     }
     let l = label.intrinsicContentSize
     label.frame = CGRect(x: x - 2, y: (bounds.height - l.height) / 2, width: l.width, height: l.height)
-    layer?.opacity = pressed ? 0.8 : 1
   }
 
-  override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
+  /// `BasicButtonStyle.opacity` on an interactive spring.
+  private func restyle() {
+    guard let layer else { return }
+    let opacity: CGFloat = hovering ? (pressed ? 1 : 0.9) : 0.7
+    if layer.opacity != Float(opacity) { TwinLayerMotion.set(layer, "opacity", to: opacity, animation: AnimationPolicy.app(.interactiveSpring())) }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true; restyle() }
+  override func mouseExited(with event: NSEvent) { hovering = false; restyle() }
+  override func mouseDown(with event: NSEvent) { pressed = true; restyle() }
+  override func mouseDragged(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    if inside != pressed { pressed = inside; restyle() }
+  }
   override func mouseUp(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     pressed = false
-    needsLayout = true
-    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    restyle()
+    if inside { action?() }
   }
   override func accessibilityPerformPress() -> Bool { action?(); return true }
 }
@@ -1018,7 +1088,7 @@ final class TwinExtensionPopoverCard: NSView {
     addSubview(icon)
     addSubview(name)
     for (button, help) in [(toSide, "Send to side"), (close, "Close")] {
-      button.hoverFill = (NSColor.labelColor.opacity(0.08), NSColor.labelColor.opacity(0.05))
+      button.style = .standard(hovered: NSColor.labelColor.opacity(0.08), pressed: NSColor.labelColor.opacity(0.05))
       button.setTip(app, help)
       addSubview(button)
     }

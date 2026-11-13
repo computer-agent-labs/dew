@@ -23,6 +23,7 @@ final class TwinExtensionsManager: NSView {
   private var storeView: StoreGrid?
   private var observation: TwinObservation?
   private var springing = false
+  private var nudgeFade = 0
 
   init(app: AppState, system: ExtensionsSystem) {
     self.app = app
@@ -74,7 +75,12 @@ final class TwinExtensionsManager: NSView {
 
   /// `.animationWrapper(.interactiveSpring(), value: showInfo)`: the nudge fades and the rest moves.
   private func setInfo(_ on: Bool) {
+    // A second click on a nudge already going changes nothing.
+    guard on != showInfo else { return }
     showInfo = on
+    nudge.acceptsClicks = on
+    // The ⓘ crossfades to its new look on the same spring.
+    header.infoAnimation = AnimationPolicy.app(.interactiveSpring())
     withAppAnimation(.interactiveSpring()) {
       self.springing = true
       self.layoutBody(animation: AnimationPolicy.app(.interactiveSpring()))
@@ -117,11 +123,25 @@ final class TwinExtensionsManager: NSView {
     let infoShown = showInfo && !storeMode
     let nh = nudge.height(width: inner.width)
     TwinLayerMotion.set(nudge, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: nh), animation: animation)
-    if let layer = nudge.layer {
-      TwinLayerMotion.set(layer, "opacity", to: infoShown ? 1 : 0, animation: animation)
+    // A plain layout pass leaves a running fade alone; the nudge hides once it has faded out.
+    let opacity: CGFloat = infoShown ? 1 : 0
+    if let layer = nudge.layer, CGFloat(layer.opacity) != opacity { TwinLayerMotion.set(layer, "opacity", to: opacity, animation: animation) }
+    if infoShown {
+      nudgeFade += 1
+      nudge.isHidden = false
+      y += nh + 10
+    } else if !nudge.isHidden {
+      if let animation {
+        nudgeFade += 1
+        let generation = nudgeFade
+        DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self] in
+          guard let self, self.nudgeFade == generation, !(self.showInfo && !self.storeMode) else { return }
+          self.nudge.isHidden = true
+        }
+      } else if nudge.layer?.animationKeys()?.isEmpty ?? true {
+        nudge.isHidden = true
+      }
     }
-    nudge.isHidden = !infoShown && animation == nil
-    if infoShown { nudge.isHidden = false; y += nh + 10 }
     storeButton.isHidden = !storeMode
     if storeMode {
       let sh = storeButton.fittingSize.height
@@ -148,6 +168,8 @@ final class TwinExtensionsManager: NSView {
     var loadUnpacked: (() -> Void)?
     var storeMode = false { didSet { if storeMode != oldValue { needsLayout = true } } }
     var showInfo = false { didSet { if showInfo != oldValue { needsLayout = true } } }
+    /// The animation the next ⓘ change happens under (a click on it springs; a hover doesn't).
+    var infoAnimation: Animation?
     private let app: AppState
     private let backButton = TwinG3TextButton(title: "Back", symbol: "chevron.left", spacing: 3)
     private let plus = TwinG3GlyphButton(symbol: "plus.app.fill", pointSize: 22)
@@ -166,7 +188,7 @@ final class TwinExtensionsManager: NSView {
       plus.action = { [weak self] in self?.add?() }
       more.setAccessibilityLabel("More")
       more.action = { [weak self] in self?.openMore() }
-      infoButton.dimsWhenPressed = false
+      infoButton.style = .plain
       infoButton.action = { [weak self] in self?.info?() }
       E2EViewFramesTwin.tag(infoButton, "extensions.info.toggle")
       for view in [backButton, plus, more, title, infoButton] as [NSView] { addSubview(view) }
@@ -219,8 +241,9 @@ final class TwinExtensionsManager: NSView {
       more.frame = CGRect(x: bounds.width - 23, y: (h - 23) / 2, width: 23, height: 23)
       infoButton.isHidden = storeMode
       let lit = showInfo || infoHovered
-      infoButton.symbol = "questionmark.circle\(lit ? ".fill" : "")"
-      infoButton.color = lit ? .information : NSColor.secondaryLabelColor.opacity(0.7)
+      infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
+                      animation: infoAnimation)
+      infoAnimation = nil
       title.stringValue = storeMode ? "Popular Extensions" : "Extensions"
       title.preferredMaxLayoutWidth = max(0, bounds.width - 120 - (storeMode ? 0 : 6 + 20))
       let t = title.intrinsicContentSize
@@ -241,6 +264,8 @@ final class TwinExtensionsManager: NSView {
   /// 10 % (over the theme's colour before macOS 26), r8.
   final class InfoNudge: NSView {
     var gotIt: (() -> Void)?
+    /// Off while it fades out (SwiftUI's leaving view takes no clicks).
+    var acceptsClicks = true
     private let app: AppState
     private let bulb = TwinStillLayer()
     private let heading = twinG3Label("Extensions in Dew", font: TwinG3Fonts.rounded(17, .bold), alignment: .center, lines: 1)
@@ -340,6 +365,8 @@ final class TwinExtensionsManager: NSView {
       button.textColor = app.palette.background
       button.frame = CGRect(x: 0, y: (bh - ceil(b.height)) / 2, width: w, height: ceil(b.height))
     }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { acceptsClicks ? super.hitTest(point) : nil }
 
     override func mouseUp(with event: NSEvent) {
       if buttonPlate.frame.contains(convert(event.locationInWindow, from: nil)) { gotIt?() }
@@ -984,6 +1011,7 @@ final class TwinExtensionsManager: NSView {
       layer?.cornerRadius = 5
       layer?.cornerCurve = .continuous
       for view in [icon, name, state, info] as [NSView] { addSubview(view) }
+      info.style = .plain
       info.setTip(app, "Open in the Web Store")
       info.setAccessibilityLabel("Open \(entry.name) in the Web Store")
       info.action = { [weak self] in self?.openDetail() }
@@ -1128,7 +1156,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
         guard let self else { return }
         self.system.model.setPinned(info.id, in: workspaceID, pinned: !self.isPinned)
       }
-      pin.dimsWhenPressed = false
+      pin.style = .plain
       addSubview(pin)
       E2EViewFramesTwin.tag(pin, "extension.tile.pin.\(info.id)")
     }
@@ -1170,7 +1198,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     }
     if pin.superview != nil {
       let pinned = isPinned
-      pin.color = pinned ? app.palette.accent.opacity(pinHovered ? 0.7 : 1) : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.5 : 0.1)
+      pin.show(symbol: "pin.fill", color: pinned ? app.palette.accent.opacity(pinHovered ? 0.7 : 1) : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.5 : 0.1))
       pin.alphaValue = pinHovered ? 0.7 : 1
       if pinTip == nil { pinTip = TwinToolTip(on: pin, app: app, text: { [weak self] in self?.isPinned == true ? "Unpin" : "Pin to left panel" }) }
       pin.setAccessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")

@@ -317,8 +317,23 @@ final class TwinExtensionIconButton: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { hover(true) }
+  override func mouseExited(with event: NSEvent) { hover(false) }
+
+  /// The hover fill fades in `layout()`; the puzzle piece's ink (primary 50 → 60 %) crossfades on the same 0.1 s ease
+  /// (a picture icon isn't tinted).
+  private func hover(_ on: Bool) {
+    hovering = on
+    if let info, AnimationPolicy.app.enabled, icon.image == nil, system.icon(info.id) == nil, let layer = icon.layer {
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = 0.1
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      layer.add(fade, forKey: "twin.tint")
+    }
+    needsLayout = true
+  }
+
   override func mouseDown(with event: NSEvent) { pressed = true }
   override func mouseUp(with event: NSEvent) {
     defer { pressed = false }
@@ -451,10 +466,14 @@ final class TwinExtensionOverflowButton: NSView {
 
   /// `.opacity(visible ? 1 : 0)` on slowSmooth.
   func setVisible(_ shown: Bool) {
-    guard shown != visible else { return }
+    // Its first look is at once (SwiftUI animates only a change).
+    defer { shownOnce = true }
+    guard shown != visible || !shownOnce else { return }
     visible = shown
-    TwinLayerMotion.set(layer!, "opacity", to: shown ? 1 : 0, animation: AnimationPolicy.app(.slowSmooth))
+    TwinLayerMotion.set(layer!, "opacity", to: shown ? 1 : 0, animation: shownOnce ? AnimationPolicy.app(.slowSmooth) : nil)
   }
+
+  private var shownOnce = false
 
   override var fittingSize: NSSize { NSSize(width: Metrics.leftIconWidth, height: TwinExtensionIconButton.width) }
 
