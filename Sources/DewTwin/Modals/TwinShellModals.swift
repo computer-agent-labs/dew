@@ -253,6 +253,7 @@ final class TwinPeek: NSView {
   private let sourceTabID: UUID
   private let presenter: ModalPresenter
   private let ground = TwinStillLayer()
+  private let wideGround = TwinStillLayer()
   private let outline = TwinStillShapeLayer()
   private let page = BrowserContainerView()
   private let buttons: TwinPeekButtons
@@ -285,12 +286,18 @@ final class TwinPeek: NSView {
     wantsLayer = true
     ground.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "shadowPath": NSNull()]
     ground.cornerCurve = .continuous
-    // `withElevation(.high)` (Apple's big shadow, reversed): black 30 % r10 7 down; 9 % r80 4 down (the faint wide one
-    // is left to the first's shadow here; `TwinStub`).
+    // `withElevation(.high)` (Apple's big shadow, reversed): black 30 % r10 7 down on the card's ground, and under it the
+    // faint wide one, 9 % r80 4 down, on a ground of its own that opens with it.
     ground.shadowColor = NSColor.black.cgColor
     ground.shadowOpacity = 0.3
     ground.shadowRadius = 10
     ground.shadowOffset = CGSize(width: 0, height: 7)
+    wideGround.actions = ground.actions
+    wideGround.shadowColor = NSColor.black.cgColor
+    wideGround.shadowOpacity = 0.09
+    wideGround.shadowRadius = 80
+    wideGround.shadowOffset = CGSize(width: 0, height: 4)
+    layer?.addSublayer(wideGround)
     layer?.addSublayer(ground)
     addSubview(page)
     outline.fillColor = nil
@@ -303,7 +310,6 @@ final class TwinPeek: NSView {
     buttons.keep = { [weak self] in self?.keep() }
     buttons.sendToSide = { [weak self] in self?.sendToSide() }
     buttons.popOut = { [weak self] in self?.popOut() }
-    TwinStub.notBuilt("Peek's wide faint shadow")
     findClip.wantsLayer = true
     findClip.layer?.masksToBounds = true
     findClip.layer?.cornerCurve = .continuous
@@ -368,18 +374,22 @@ final class TwinPeek: NSView {
     if !opened {
       opened = true
       ground.frame = slit
+      wideGround.frame = slit
       outline.frame = bounds
       outline.path = TwinShapes.continuous(slit.insetBy(dx: 0.5, dy: 0.5), radius: min(cornerRadius, 1))
       if open != nil, card.width > 0, card.height > 0, let layer = page.layer { Self.openLikeAnEye(layer, size: card.size, cornerRadius: cornerRadius) }
       buttons.slideIn()
     }
     TwinLayerMotion.set(ground, frame: card, animation: open)
+    TwinLayerMotion.set(wideGround, frame: card, animation: open)
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: card.size), radius: cornerRadius)
+    wideGround.shadowPath = ground.shadowPath
     // `withElevation(.high)` is on the eye's own shape: its shadow opens from the slit with it, on the same spring.
     if opening, let open, let motion = open.caAnimation(keyPath: "shadowPath") as? CABasicAnimation {
       motion.fromValue = TwinShapes.continuous(CGRect(origin: .zero, size: slit.size), radius: min(cornerRadius, 1))
       motion.toValue = ground.shadowPath
       ground.add(motion, forKey: "twin.shadowPath")
+      wideGround.add(motion, forKey: "twin.shadowPath")
       ShellPerfCounters.motion(motion.duration)
     }
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: open)
