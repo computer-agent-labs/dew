@@ -40,24 +40,42 @@ final class TwinNewPage: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Shown (`onAppear`) or gone (`onDisappear`): the palette's wallpaper follows.
+  /// Shown (`onAppear`) or gone (`onDisappear`): the palette's wallpaper follows. Gone also when its card leaves the window
+  /// or is hidden above it (the side card's new page while a split closes): it only heard its own `isHidden` and
+  /// `removeFromSuperview`, so the wallpaper look stayed on and every page after it showed the light Magic look.
+  private var shown = false
+
+  private func updateShown() {
+    let visible = window != nil && !isHiddenOrHasHiddenAncestor
+    guard visible != shown else { return }
+    shown = visible
+    if visible { appeared() } else { disappeared() }
+  }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    timer?.invalidate()
-    timer = nil
-    guard window != nil, !isHidden else { return }
-    appeared()
+    updateShown()
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    updateShown()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    updateShown()
   }
 
   override var isHidden: Bool {
-    didSet {
-      guard isHidden != oldValue, window != nil else { return }
-      if isHidden { disappeared() } else { appeared() }
-    }
+    didSet { if isHidden != oldValue { updateShown() } }
   }
 
   override func removeFromSuperview() {
-    if window != nil, !isHidden { disappeared() }
+    if shown {
+      shown = false
+      disappeared()
+    }
     super.removeFromSuperview()
   }
 
