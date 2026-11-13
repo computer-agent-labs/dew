@@ -259,7 +259,16 @@ final class TwinPeek: NSView {
   private var opened = false
   /// ⌘F over the Peek's page: the find bar over its top, inside the card's rounded shape, sliding in and out from the
   /// top on easeInOut 0.2 (`FindBarView(peek:find:).transition(.move(edge: .top))`).
-  private let findClip = TwinSettingsPage.Flipped()
+  private let findClip = FindClip()
+
+  /// The find bar's clip: it takes no clicks of its own (the Peek's page is under it), only the bar's.
+  final class FindClip: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let hit = super.hitTest(point)
+      return hit === self ? nil : hit
+    }
+  }
   private var findBar: TwinFindBar?
   private var findObservation: TwinObservation?
 
