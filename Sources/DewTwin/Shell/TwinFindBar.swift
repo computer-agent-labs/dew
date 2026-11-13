@@ -135,8 +135,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   override func layout() {
     super.layout()
     let tint = self.tint
-    let appearance = tint.colorScheme.map { NSAppearance(named: $0 == .dark ? .darkAqua : .aqua)! } ?? effectiveAppearance
-    self.appearance = tint.colorScheme.map { NSAppearance(named: $0 == .dark ? .darkAqua : .aqua)! }
+    let appearance = tint.colorScheme?.appearance ?? effectiveAppearance
+    self.appearance = tint.colorScheme?.appearance
     glass.frame = bounds
     fill.frame = glass.bounds
     fill.layer?.backgroundColor = tint.color.cgColor(in: appearance)

@@ -122,6 +122,11 @@ final class TwinTitlePill: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   private func observe() {
     observation?.cancel()
     laidCanGoBack = tab?.liveState.canGoBack
@@ -617,6 +622,11 @@ final class TwinNavButton: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
@@ -698,6 +708,11 @@ final class TwinPillIconButton: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -776,6 +791,11 @@ final class TwinBreadcrumb: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
 
   /// What it was last drawn for: the top bar lays out on every shell change, and redrawing the icon and setting the
   /// name's colour each time was a share of a toggle's commit (2 ms in a trace).

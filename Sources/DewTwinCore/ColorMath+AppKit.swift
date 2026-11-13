@@ -8,8 +8,14 @@ import AppKit
 public enum ColorScheme: Hashable, Sendable, CaseIterable {
   case light, dark
 
-  /// The AppKit appearance for it.
-  public var appearance: NSAppearance? { NSAppearance(named: self == .dark ? .darkAqua : .aqua) }
+  /// The AppKit appearance for it: with Increase Contrast on, the high-contrast one, as SwiftUI's `.colorScheme` keeps it.
+  public var appearance: NSAppearance? {
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    switch self {
+    case .dark: return NSAppearance(named: contrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
+    case .light: return NSAppearance(named: contrast ? .accessibilityHighContrastAqua : .aqua)
+    }
+  }
 }
 
 extension NSColor {
