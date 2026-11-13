@@ -23,6 +23,8 @@ final class TwinModalLayer: NSView {
   private var fade = 0
   private var topBarHeight: CGFloat = 0
   private var observation: TwinObservation?
+  /// Ctrl-Tab's recent pages (`RecentPagesSwitcherView`), in the main window's layer.
+  private var recentPages: TwinRecentPagesSwitcher?
   /// A mini-window's own layer (`CommandModalLayer(miniWindowTabID:)`): the command modals presented while it was key
   /// (Save password?, credentials, …), over its page; nil, the main window's.
   private let miniWindowTabID: UUID?
@@ -39,6 +41,13 @@ final class TwinModalLayer: NSView {
     backdrop.app = app
     addSubview(backdrop)
     addSubview(panelShadow)
+    // Ctrl-Tab's recent pages, over the backdrop and under a modal (the main window's only).
+    if miniWindowTabID == nil {
+      let switcher = TwinRecentPagesSwitcher(app: app, env: system.env)
+      // (Under the modal's shadow, which goes with the modal.)
+      addSubview(switcher, positioned: .below, relativeTo: panelShadow)
+      recentPages = switcher
+    }
     if miniWindowTabID == nil { system.modalHostingView = self }
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
@@ -56,9 +65,10 @@ final class TwinModalLayer: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// `CommandModalHostingView.hitTest`: only while a command modal shows.
+  /// `CommandModalHostingView.hitTest`: only while a command modal or the recent pages show.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    CommandModalLayer.showsContent(system.env.modals, miniWindowTabID: miniWindowTabID) ? super.hitTest(point) : nil
+    let recent = miniWindowTabID == nil && system.env.recentPages.isVisible
+    return recent || CommandModalLayer.showsContent(system.env.modals, miniWindowTabID: miniWindowTabID) ? super.hitTest(point) : nil
   }
 
   /// The key that opened the command bar lays it out at once (`KeyboardMonitor.layOutCommandBar`), so its field takes the
@@ -132,6 +142,7 @@ final class TwinModalLayer: NSView {
   override func layout() {
     super.layout()
     backdrop.frame = bounds
+    recentPages?.frame = bounds
     let modals = system.env.modals
     guard let content, let modal = modals.modal else {
       panelShadow.isHidden = true
