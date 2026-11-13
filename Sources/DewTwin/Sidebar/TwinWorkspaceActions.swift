@@ -92,6 +92,7 @@ final class TwinWorkspaceActions: NSView {
       _ = self.app.sidebar.tabDrag?.hoveredTarget
       _ = self.app.sidebar.isDragging
       _ = self.app.workspaceRow.coversActionsRow
+      _ = self.app.layout.sidebarVisible
       _ = self.app.palette.accent
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
@@ -110,13 +111,16 @@ final class TwinWorkspaceActions: NSView {
     let lockedSection = app.preferences.lockedSectionEnabled
     // (Unnamed with Classic sidebar on, as before the Locked section.)
     setAccessibilityLabel(app.preferences.lockedSectionEnabled ? "Locked pages are above this line" : "")
-    // A drag starting, or the panel covering the line: no exit comes for a still pointer.
-    if app.sidebar.isDragging || app.workspaceRow.coversActionsRow {
+    // A drag starting, the panel covering the line, or the sidebar sliding away (`onChange(of: sidebarShown)`; it stays
+    // unhidden past the window's edge): no exit comes for a still pointer.
+    if app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible {
       clear.endHover()
       broom.endHover()
     }
     // A page dragged from under the line: "Drop above to lock" in the line's place (not for one above it already).
     if let drag = app.sidebar.tabDrag, lockedSection, !SidebarRowsBuilder.startsAboveHairline(drag) {
+      // Each drag makes today's hint anew: it starts from its resting look.
+      if dropHint.isHidden { dropHint.reset() }
       dropHint.isHidden = false
       dropHint.frame = bounds
       dropHint.show(targeted: drag.hoveredTarget == .lockedSection, accent: app.palette.accent)
@@ -130,8 +134,6 @@ final class TwinWorkspaceActions: NSView {
       hairline.isHidden = true
       return
     }
-    // Each drag makes today's hint anew: it starts from its resting look.
-    if !dropHint.isHidden { dropHint.reset() }
     dropHint.isHidden = true
     clear.isHidden = false
     // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
