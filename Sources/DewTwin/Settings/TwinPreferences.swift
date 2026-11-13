@@ -407,9 +407,11 @@ enum TwinGeneralPreferences {
     let pref = { (key: AppPreference) -> TwinSettings.Control in
       .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
     }
-    TwinStub.notBuilt("Settings › Pages & Links' link rules and apps opened without asking")
-    return TwinSettingsPage(app: app, id: "pagesAndLinks") {
+    let ruleState = TwinLinkRulesState()
+    weak var page: TwinSettingsPage?
+    let built = TwinSettingsPage(app: app, id: "pagesAndLinks") {
       let status = ctx.defaultBrowserStatus
+      let routes = status.routesLinksToDew
       let modes = LinkPreviewMode.allCases
       let workspaces = ctx.workspaces.filter { !$0.isSpecial && !$0.isPrivate }
       var places: [(String, PagePreference.OpenInWorkspace)] = workspaces.map { (IconText.titleWithIcon($0), .workspace(workspaceId: $0.id.uuidString)) }
@@ -423,12 +425,19 @@ enum TwinGeneralPreferences {
       }
       links.append(TwinSettings.Row(title: "Preview in the mini-window first", subtitle: "A link that skips it opens in its workspace, with a toast to move it.",
                                     control: .picker(id: "Preview links in the mini-window first", titles: modes.map(\.title),
-                                                     selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] })))
+                                                     selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] }),
+                                    unavailable: !routes))
       if let editor {
         links.append(TwinSettings.Row(title: "Preferred workspace", subtitle: "Where links without a rule go.",
                                       control: .picker(id: nil, titles: places.map(\.0), selected: { places.firstIndex { $0.1 == editor.openIn } ?? 0 },
-                                                       pick: { editor.setOpenIn(places[$0].1) })))
+                                                       pick: { editor.setOpenIn(places[$0].1) }),
+                                      unavailable: !routes))
       }
+      // `LinkRulesSection` (greyed while links from other apps skip Dew) and `AppsOpenedWithoutAskingRows`.
+      let rules = TwinLinkRulesView(app: app, context: ctx, state: ruleState)
+      links.append(TwinSettings.Row(title: "Always open in", custom: { width in (rules, rules.height(width: width)) }, unavailable: !routes))
+      let apps = TwinAppsOpenedWithoutAskingView(context: ctx) { page?.reload() }
+      links.append(TwinSettings.Row(title: "Apps that open without asking", custom: { width in (apps, apps.height(width: width)) }))
       return [
         TwinSettings.Group(title: "Links from other apps", footer: nil, rows: links),
         TwinSettings.Group(title: "Hover and peek", footer: nil, rows: [
@@ -451,6 +460,8 @@ enum TwinGeneralPreferences {
         ]),
       ]
     }
+    page = built
+    return built
   }
 
 

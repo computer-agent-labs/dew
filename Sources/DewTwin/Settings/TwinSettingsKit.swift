@@ -38,6 +38,9 @@ enum TwinSettings {
     var controlDisabled = false
     /// A picker's width other than `SettingsMetrics.pickerWidth` (180).
     var controlWidth: CGFloat?
+    /// Can't be used right now (`settingsUnavailable`: Dew isn't the default browser): the row at 45 %, its controls
+    /// disabled, taking no clicks.
+    var unavailable = false
   }
 
   struct Group {
@@ -60,7 +63,7 @@ enum TwinSettings {
         case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
         case .spinner: kind = "spinner"
         }
-        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)"
+        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)"
       }.joined(separator: ";")
     }.joined(separator: "\n")
   }
@@ -400,7 +403,21 @@ final class TwinSettingsRowView: NSView {
       title.isHidden = true
       subtitle.isHidden = true
     }
+    if row.unavailable {
+      alphaValue = 0.45
+      Self.disable(self)
+    }
   }
+
+  /// `.disabled(true)`: every control in the row greyed.
+  private static func disable(_ view: NSView) {
+    for sub in view.subviews {
+      (sub as? NSControl)?.isEnabled = false
+      disable(sub)
+    }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { row.unavailable ? nil : super.hitTest(point) }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
