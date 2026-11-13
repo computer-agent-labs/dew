@@ -96,6 +96,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private func update() {
     if field.stringValue != session.query, field.currentEditor() == nil { field.stringValue = session.query }
     toggle.state = session.remember ? .on : .off
+    TwinAccent.apply(app.palette.accent, to: toggle)  // `.tint(palette.accent)`
     if session.focusRequest != lastFocus {
       lastFocus = session.focusRequest
       window?.makeFirstResponder(field)

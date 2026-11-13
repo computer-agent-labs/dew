@@ -62,7 +62,7 @@ final class TwinCheatSheet: NSView {
       _ = self?.env.settings.settings.expertMode
       _ = self?.palette.background
     }, changed: { [weak self] _ in self?.needsLayout = true })
-    TwinStub.notBuilt("cheat sheet switch tint and soft scroll edge")
+    TwinStub.notBuilt("cheat sheet soft scroll edge")
   }
 
   @available(*, unavailable)
@@ -108,6 +108,9 @@ final class TwinCheatSheet: NSView {
     let width = bounds.width - 2 * inset
     expert.state = env.settings.settings.expertMode ? .on : .off
     split.state = includeSplitScreen ? .on : .off
+    // `CheatSheetToggle(tint:)`: Expert Mode in the theme's accent, Split Screen in the side accent.
+    TwinAccent.apply(palette.accent, to: expert)
+    TwinAccent.apply(.accentSide, to: split)
     // Two toggles side by side, each half the width (5 pt apart): a regular switch drawn at 80 % in its full-size
     // slot (`scaleEffect` keeps the layout size), the title 10 pt after it, tops aligned.
     var y: CGFloat = 5

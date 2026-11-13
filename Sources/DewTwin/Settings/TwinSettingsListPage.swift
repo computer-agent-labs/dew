@@ -767,6 +767,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
     toggleSwitch.controlSize = .small
     toggleSwitch.state = showsOn ? .on : .off
     toggleSwitch.isEnabled = tweak.recipe.knownKind != nil
+    TwinAccent.apply(allOff ? .secondaryLabelColor : app.palette.accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
     let target = TwinSettingsRowView.ActionTarget { [weak toggleSwitch] in setOn(toggleSwitch?.state == .on) }
     toggleSwitch.target = target
     toggleSwitch.action = #selector(TwinSettingsRowView.ActionTarget.run)

@@ -159,6 +159,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     _ = extensionsSection
     incognito.state = workspace.isPrivate ? .on : .off
+    TwinAccent.apply(app.palette.accent, to: incognito)  // `.tint(palette.accent)`
     field.focusOnDemand = editing != .title
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
     needsLayout = true

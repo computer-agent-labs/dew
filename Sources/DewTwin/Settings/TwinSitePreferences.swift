@@ -400,6 +400,7 @@ final class TwinSitePreferencesView: NSView {
       let toggle = NSSwitch()
       toggle.controlSize = .small
       toggle.state = editor.adBlockOn ? .on : .off
+      TwinAccent.apply(app.palette.accent, to: toggle)  // `.tint(theme.accent)`
       let target = TwinSettingsRowView.ActionTarget { [weak toggle, editor] in editor.setAdBlock(toggle?.state == .on) }
       toggle.target = target
       toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)

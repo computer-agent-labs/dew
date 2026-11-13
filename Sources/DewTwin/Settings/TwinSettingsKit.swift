@@ -45,6 +45,25 @@ enum TwinSettings {
     var footer: String?
     var rows: [Row]
   }
+
+  /// What a page shows apart from its values: its groups, rows, their kinds and words. The same shape after a change
+  /// keeps the rows and refreshes their values (a clicked switch slides, as today's keeps its switch); another rebuilds.
+  static func shape(_ groups: [Group]) -> String {
+    groups.map { g in
+      "\(g.title ?? "")#\(g.footer ?? "")#" + g.rows.map { r in
+        let kind: String
+        switch r.control {
+        case .none: kind = "none"
+        case let .toggle(id, disabled, disabledValue, _, _): kind = "toggle:\(id ?? ""):\(disabled):\(disabledValue)"
+        case let .picker(id, titles, _, _): kind = "picker:\(id ?? ""):\(titles.joined(separator: ","))"
+        case let .button(title, prominent, id, _): kind = "button:\(title):\(prominent):\(id ?? "")"
+        case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
+        case .spinner: kind = "spinner"
+        }
+        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)"
+      }.joined(separator: ";")
+    }.joined(separator: "\n")
+  }
 }
 
 /// A tab's page (`SettingsPage`): the groups in a column that scrolls inside the fixed page height.
@@ -93,7 +112,17 @@ final class TwinSettingsPage: NSView {
     show()
   }
 
+  private var shownShape: String?
+
   private func show() {
+    // The accent is part of it: buttons and menus take it when made (a new accent rebuilds them).
+    let shape = TwinSettings.shape(built) + "\n" + String(describing: app.palette.accent)
+    if shape == shownShape, !shape.contains("custom"), groups.count == built.count {
+      for (view, group) in zip(groups, built) { view.refresh(group) }
+      needsLayout = true
+      return
+    }
+    shownShape = shape
     for g in groups { g.removeFromSuperview() }
     groups = built.map { TwinSettingsGroupView(app: app, group: $0) { [weak self] in self?.reload() } }
     for g in groups { column.addSubview(g) }
@@ -129,6 +158,11 @@ final class TwinSettingsGroupView: NSView {
   private let edge = TwinStillShapeLayer()
   private var rows: [TwinSettingsRowView] = []
   private var hairlines: [CALayer] = []
+
+  /// The same rows with new values (`TwinSettings.shape` unchanged).
+  func refresh(_ group: TwinSettings.Group) {
+    for (view, row) in zip(rows, group.rows) { view.refresh(row) }
+  }
 
   init(app: AppState, group: TwinSettings.Group, changed: @escaping () -> Void) {
     self.app = app
@@ -213,8 +247,51 @@ final class TwinSettingsGroupView: NSView {
 @MainActor
 final class TwinSettingsRowView: NSView {
   private let app: AppState
-  private let row: TwinSettings.Row
+  private var row: TwinSettings.Row
   private let changed: () -> Void
+
+  /// The row's new values in place: a switch keeps its view (it slides on a click, as today's), a menu its pick; the
+  /// actions are the new row's.
+  func refresh(_ newRow: TwinSettings.Row) {
+    row = newRow
+    switch newRow.control {
+    case let .toggle(_, disabled, disabledValue, get, set):
+      guard let toggle = control as? NSSwitch else { return }
+      TwinAccent.apply(disabled ? .secondaryLabelColor : app.palette.accent, to: toggle)
+      let on: NSControl.StateValue = (disabled ? disabledValue : get()) ? .on : .off
+      if toggle.state != on { toggle.state = on }
+      toggle.isEnabled = !disabled
+      let changed = self.changed
+      let target = ActionTarget { [weak toggle] in
+        guard let toggle else { return }
+        set(toggle.state == .on)
+        changed()
+      }
+      toggle.target = target
+      toggle.action = #selector(ActionTarget.run)
+      objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+    case let .picker(_, _, selected, pick):
+      guard let popup = control as? NSPopUpButton else { return }
+      if popup.indexOfSelectedItem != selected() { popup.selectItem(at: selected()) }
+      let changed = self.changed
+      let target = ActionTarget { [weak popup] in
+        guard let popup else { return }
+        pick(popup.indexOfSelectedItem)
+        changed()
+      }
+      popup.target = target
+      popup.action = #selector(ActionTarget.run)
+      objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+    case let .button(_, _, _, action):
+      guard let button = control as? TwinStandardButton, !newRow.controlDisabled else { return }
+      let changed = self.changed
+      button.action = { action(); changed() }
+    case .none, .link, .spinner:
+      break
+    }
+    needsLayout = true
+  }
+
   private let title = TwinLabel(labelWithString: "")
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
   private var control: NSView?
