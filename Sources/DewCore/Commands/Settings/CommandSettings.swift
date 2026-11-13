@@ -33,6 +33,8 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   /// Macs. Live sync sends none of it (a new profile's defaults never replace the keyboard the person set up on another
   /// Mac), and the account's values replace it when they arrive. Any change to what syncs (`accountSettings`) clears it.
   public var untouched = true
+  /// Lazy Search's own Site Search keywords: keyword → search address with `[searchTerms]` or `%s` ("yt" then Tab).
+  public var siteSearchShortcuts: [String: String] = [:]
 
   public init() {}
 
@@ -70,7 +72,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, shortcutPreferenceSetByHand
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
-    case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched
+    case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched, siteSearchShortcuts
     case pageKeptShortcutToastDay, pageKeptShortcutToastKeys
   }
 
@@ -98,6 +100,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     // Saved before the mark existed: the file is written once anything changes (the "Shortcuts disabled" toast's day
     // included), so it's untouched while what syncs is still a new profile's.
     untouched = (try? c.decodeIfPresent(Bool.self, forKey: .untouched)) ?? sameForAccount(as: d)
+    siteSearchShortcuts = (try? c.decodeIfPresent([String: String].self, forKey: .siteSearchShortcuts)) ?? d.siteSearchShortcuts
   }
 }
 

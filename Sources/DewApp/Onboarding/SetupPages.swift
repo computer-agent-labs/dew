@@ -43,7 +43,9 @@ struct SetupView: View {
   }
 
   private var header: SetupStepHeader {
-    SetupStepHeader(step: model.step, count: model.stepCount, canGoBack: model.canGoBack, showsBack: model.showsBack) { system.goBack() }
+    // Not while macOS asks about the default browser: its prompt would stay up over the pages after (2026-11-11).
+    SetupStepHeader(step: model.step, count: model.stepCount, canGoBack: model.canGoBack && !system.askingForDefault,
+                    showsBack: model.showsBack) { system.goBack() }
   }
 
   @ViewBuilder private var column: some View {
@@ -170,6 +172,7 @@ private struct ImportWhatColumn: View {
                 subtitle: done ? "Right where you had it." : "Untick anything you’d rather leave in \(sourceName).",
                 primary: primary) {
       VStack(alignment: .leading, spacing: 14) {
+        profiles
         list(rows)
         callout
       }
@@ -186,11 +189,62 @@ private struct ImportWhatColumn: View {
         : progress == nil ? "Checking with your Mac…" : "Bringing it over…"
       return SetupPrimaryButton(title: title, progress: progress?.fraction ?? 0) {}
     case .pick, .what:
-      if flow?.selectedTypes.isEmpty ?? true {
+      if flow?.nothingSelected ?? true {
         return SetupPrimaryButton(title: "Continue without it") { system.startFresh() }
       }
       return SetupPrimaryButton(title: "Bring it over") { system.bringItOver() }
     }
+  }
+
+  /// A browser with two or more profiles: each one, ticked (all come over unless unticked). The first
+  /// ticked goes into Personal, each other into a Dew profile of its name. Hidden once it's done, and with one profile.
+  @ViewBuilder private var profiles: some View {
+    let profiles = system.importProfiles
+    if !profiles.isEmpty, !done {
+      let rows = VStack(spacing: 0) {
+        ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
+          profileRow(profile, last: index == profiles.count - 1)
+        }
+      }
+      Group {
+        if profiles.count > 3 { ScrollView { rows }.frame(height: 25 * 3 + 12) } else { rows }
+      }
+      .padding(.vertical, 2)
+      .background { SetupListWell() }
+      .e2eFrame("setup.importProfiles")
+    }
+  }
+
+  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
+    let on = system.isProfileOn(profile)
+    let destination = system.importDestination(profile)
+    return Button { system.toggleProfile(profile) } label: {
+      HStack(spacing: 9) {
+        Image(systemName: "person.crop.circle").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).frame(width: 18)
+        HStack(spacing: 5) {
+          Text(verbatim: profile.name).font(.system(size: 12.5, weight: .semibold))
+          if on {
+            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
+            (destination.map { Text(verbatim: $0) } ?? Text("Its own profile")).font(.system(size: 12.5)).foregroundStyle(.secondary)
+          }
+        }
+        .lineLimit(1)
+        Spacer(minLength: 4)
+        SetupCheckbox(on: on).frame(width: 14, height: 14).padding(.leading, 2)
+      }
+      .foregroundStyle(.primary)
+      .opacity(on ? 1 : 0.55)
+      .padding(.horizontal, 10)
+      .frame(height: 25)
+      .contentShape(Rectangle())
+      .overlay(alignment: .bottom) {
+        if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
+      }
+    }
+    .buttonStyle(.plain)
+    .accessibilityValue(Text(on ? "On" : "Off"))
+    .allowsHitTesting(stage == .what)
+    .e2eFrame("setup.importProfile.\(profile.name)")
   }
 
   private func list(_ rows: [SetupImportRow]) -> some View {
@@ -247,7 +301,7 @@ private struct ImportWhatColumn: View {
         if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
       }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     // VoiceOver says whether it comes over (the tick only shows it); done, the row's own words say what landed.
     .accessibilityValue(done ? Text(verbatim: "") : Text(on ? "On" : "Off"))
     // Not `.disabled`: that dims what landed.
@@ -356,9 +410,10 @@ private struct PickAppsColumn: View {
   let header: SetupStepHeader
 
   var body: some View {
-    let picked = system.pickedApps.count
+    // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
+    let adding = system.newPickCount
     SetupColumn(header: header, title: "Pick your apps", subtitle: "One click away, at the top of your sidebar.",
-                primary: SetupPrimaryButton(title: picked == 0 ? "Continue" : "Add \(picked) app\(picked == 1 ? "" : "s")") {
+                primary: SetupPrimaryButton(title: adding == 0 ? "Continue" : "Add \(adding) app\(adding == 1 ? "" : "s")") {
                   Task { await system.model.next() }
                 },
                 secondary: SetupSecondaryButton(title: "Not now", id: "setup.skipApps") { system.skipApps() }) {
@@ -471,7 +526,7 @@ private struct BasicsColumn: View {
         // The two switches share a row.
         HStack(spacing: 10) {
           adBlockerTile
-          SetupBasicsTile(id: "ai", label: "AI", detail: "Dew Agent, previews and names", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
+          SetupBasicsTile(id: "ai", label: "AI", detail: "Dew Agent, previews, names", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
             SetupBasicsValue(text: system.aiOn ? "On" : "Off", symbol: "sparkles", color: system.aiOn ? SetupColors.grape : .secondary)
           }
         }
@@ -500,11 +555,15 @@ private struct BasicsColumn: View {
     }
   }
 
-  /// "214 from Arc, synced" when the import brought passwords, else what the built-in one is.
+  /// "214 from Arc" when the import brought passwords, else what the built-in one is.
   private func passwordsDetail(_ current: String) -> String {
     switch current {
     case ExtensionDefaults.builtIn:
-      if let imported = system.importedPasswords { return "\(imported.count) from \(imported.source), synced" }
+      // "2,145 from Chrome"; with a browser's name too long for the line ("ChatGPT Atlas"), "2,145 imported".
+      if let imported = system.importedPasswords {
+        let from = "\(imported.count) from \(imported.source)"
+        return SetupBasicsDetail.fits(from) ? from : "\(imported.count) imported"
+      }
       return "Built in, synced"
     case ExtensionDefaults.off: return "Not filled in"
     default: return "An extension"
@@ -598,7 +657,9 @@ private struct SetupBasicsTile<Value: View>: View {
         }
         .frame(height: 24)
         .background { SetupMenuAnchor(box: anchor) }
-        Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+        // One size for every tile's line (a shrunk one read as inconsistent): the words fit instead
+        // (`fits`).
+        Text(detail).font(.system(size: SetupBasicsDetail.size)).foregroundStyle(.secondary).lineLimit(1)
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 9)
@@ -608,6 +669,17 @@ private struct SetupBasicsTile<Value: View>: View {
     }
     .buttonStyle(SignInPressStyle())
     .e2eFrame("setup.basics.\(id)")
+  }
+}
+
+/// The tiles' line under the value: one size, and the room it has (the tile's 150 pt less its 10 pt sides).
+enum SetupBasicsDetail {
+  static let size: CGFloat = 11.5
+  static let width: CGFloat = 130
+
+  /// `text` fits the line at its size (no tile's line shrinks or is cut off).
+  static func fits(_ text: String) -> Bool {
+    (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width <= width
   }
 }
 
@@ -660,7 +732,9 @@ enum SetupMenu {
     case .asset(let name): image = NSImage(named: "signin-fav-\(name)")
     case .dew: image = NSApp.applicationIconImage
     case let .site(page, favicon):
+      // A site's icon not fetched yet (Ecosia's, the first time the menu opens): a magnifier, so the row lines up.
       image = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false)
+        ?? NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
     }
     guard let copy = image?.copy() as? NSImage else { return nil }
     copy.size = NSSize(width: 16, height: 16)
@@ -687,7 +761,11 @@ private struct DefaultBrowserColumn: View {
                 primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default") {
                   Task { await system.model.next() }
                 },
-                secondary: already ? nil : SetupSecondaryButton(title: "Not now", id: "setup.notNow") { system.model.advance() }) {
+                // Not now goes on even while macOS asks (2026-11-12): someone who never answers isn't held on the
+                // page. macOS's prompt stays (Dew can't take it away), and its answer still counts when it comes.
+                secondary: already ? nil : SetupSecondaryButton(title: "Not now", id: "setup.notNow") {
+                  if system.askingForDefault { system.notNowWhileAsking() } else { system.model.advance() }
+                }) {
       VStack(alignment: .leading, spacing: 0) {
         // The switch, on the same neutral glass as the other steps' lists: today's browser to Dew, down to the callout.
         HStack(spacing: 22) {
@@ -748,7 +826,7 @@ private struct WelcomeColumn: View {
         .e2eFrame("setup.welcomeTitle")
       Text("Welcome home.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
       Spacer()
-      if !system.isInDock {
+      if system.offersKeepInDock {
         Button { system.keepInDock.toggle() } label: {
           HStack(spacing: 9) {
             SetupCheckbox(on: system.keepInDock, size: 18)
@@ -756,7 +834,7 @@ private struct WelcomeColumn: View {
           }
           .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .accessibilityValue(Text(system.keepInDock ? "On" : "Off"))
         .padding(.bottom, 20)
         .e2eFrame("setup.keepInDock")

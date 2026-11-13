@@ -805,6 +805,7 @@ struct PressShrinkButtonStyle: ButtonStyle {
     configuration.label
       .pressShrink(configuration.isPressed, scale: scale)
       .contentShape(Rectangle())
+      .dewButtonPointer()
   }
 }
 
@@ -822,6 +823,7 @@ struct PressReportingButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.onChange(of: configuration.isPressed) { _, isPressed in pressed(isPressed) }
+      .dewButtonPointer()
   }
 }
 

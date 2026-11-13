@@ -224,6 +224,21 @@ final class HindsightStoreTests: XCTestCase {
     XCTAssertEqual(page?.text, bread)
   }
 
+  func testKeptSaysWhichVersionsAreStillThere() async throws {
+    let store = try makeStore()
+    try await store.keep(page("https://a.example", "A", bread), calendar: calendar)
+    try await store.keep(page("https://b.example", "B", bread), calendar: calendar)
+    let ids = try await store.search(HindsightSearch("hydration"), now: start).map(\.id)
+    XCTAssertEqual(ids.count, 2)
+    let empty = try await store.kept([])
+    XCTAssertEqual(empty, [])
+    _ = try await store.forget(urls: [URL(string: "https://a.example")!])
+    let kept = try await store.kept(ids + ["gone"])
+    XCTAssertEqual(kept.count, 1, "only B, and nothing for an id that never was")
+    let title = try await store.read(try XCTUnwrap(kept.first))?.title
+    XCTAssertEqual(title, "B")
+  }
+
   func testABuildWithoutSQLCipherWontWriteTheFile() throws {
     try XCTSkipIf(HindsightDatabase.isEncrypting, "this build's SQLite is SQLCipher")
     let url = temporaryFile()

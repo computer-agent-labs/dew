@@ -40,6 +40,8 @@ public final class LazySearchModel {
   @ObservationIgnored public var keptDebounce: TimeInterval = 0.12
   /// Builder runs (tests / perf).
   @ObservationIgnored public private(set) var computeCount = 0
+  /// How long the last rebuild of the rows took (ms): the bar's own work per key, apart from drawing (climb E2E).
+  @ObservationIgnored public private(set) var lastRecomputeMs: Double = 0
 
   public let createLastTab: Bool
   /// The request came from a private page (`LazySearchRequest.isPrivate`).
@@ -51,10 +53,49 @@ public final class LazySearchModel {
   /// ⌥⌘N's bar: the addresses it opens go into a mini-window (`LazySearchRequest.opensInMiniWindow`).
   @ObservationIgnored public let opensInMiniWindow: Bool
   public private(set) var text: String
+  /// The text isn't what the person typed: input another agent delivered (`dew ui type`, `AgentInput`), or what the bar
+  /// opened with (⌘L's address, a search's terms: the page's). Asking Dew with it is not the person's question (no auto
+  /// mode, not the person's words for Dew Agent's checks). The person's own edit makes it theirs.
+  @ObservationIgnored public private(set) var textNotTypedByPerson = false
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
   public var lockedModifiers: LazySearchModifiers
   public var highlightedIndex = 0
+  /// Site Search: "yt" then Tab (or "yt ") searches YouTube directly.
+  public private(set) var siteSearch: SiteSearch?
+  /// Bumped whenever the bar empties or rewrites the field itself (a mode entered, "/ ", an extension's keyword): the
+  /// field shows `searchText` then, even when no render saw the typed text in between (keys typed faster than a frame
+  /// could leave "cla" in the field after Tab opened Agents).
+  public private(set) var textRevision = 0
+  /// An app's places (`AppScopes.places`), read once a presentation: its history doesn't change while the bar is open.
+  @ObservationIgnored private var appPlacesCache: [String: [AppPlace]] = [:]
+  @ObservationIgnored private var visitedAppsCache: Set<String>?
+  @ObservationIgnored private var learnedSiteSearchesCache: [SiteSearch]?
+  @ObservationIgnored private var siteIndexCache: SiteSearch.SiteIndex?
+  @ObservationIgnored private var siteSearchByHost: [String: SiteSearch] = [:]
+
+  /// The web apps of the catalog you've been to (their hosts or a team's subdomain, as acme.slack.com), once a
+  /// presentation: their rows are offered by name.
+  public var visitedAppIDs: Set<String> {
+    if let cached = visitedAppsCache { return cached }
+    var ids = Set<String>()
+    for domain in snapshot.domains {
+      if let app = AppScopes.app(for: URL(string: "https://\(domain)")) { ids.insert(app.id) }
+    }
+    for tab in snapshot.tabs + snapshot.applets { if let app = AppScopes.app(for: tab.url) { ids.insert(app.id) } }
+    visitedAppsCache = ids
+    return ids
+  }
+
+  /// The places in a web app you've been, most used first (its scope's rows).
+  public func appPlaces(_ appID: String) -> [AppPlace] {
+    if let cached = appPlacesCache[appID] { return cached }
+    let places = AppScopes.places(appID: appID, history: snapshot.history, tabs: snapshot.tabs + snapshot.applets)
+    appPlacesCache[appID] = places
+    return places
+  }
+  /// Pages removed from the results with ⌘⌫ while the bar is open (History removed them too; Undo brings them back).
+  public private(set) var removedPageURLs: Set<URL> = []
   public private(set) var sections: [LazySearchSection] = []
   public private(set) var flatOptions: [LazySearchOption] = []
   @ObservationIgnored private var flatSectionTitles: [String] = []
@@ -107,6 +148,7 @@ public final class LazySearchModel {
     self.suggestionsClient = suggestionsClient
     self.snapshot = snapshot ?? LazySearchSnapshot.capture(env)
     self.text = request.text ?? ""
+    self.textNotTypedByPerson = !(request.text ?? "").isEmpty
     self.filterValue = request.filter
     self.lockedModifiers = request.modifiers ?? []
     self.createLastTab = request.createLastTab
@@ -141,14 +183,24 @@ public final class LazySearchModel {
   private func setSearchText(_ newValue: String) {
     guard newValue != text else { return }
     text = newValue
+    textNotTypedByPerson = AgentInput.isActive
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
     showAllOmniboxResults = false
+    // "/ " lists only commands; what follows filters them.
+    if filterValue == nil, omniboxExtension == nil, siteSearch == nil, newValue.hasPrefix("/ ") {
+      filterValue = .command
+      text = String(newValue.dropFirst(2))
+      textRevision += 1
+      recompute()
+      return
+    }
     // "{keyword} " switches into that extension's omnibox (not in private browsing: the extension would get the text).
     if omniboxExtension == nil, !isPrivate,
        let ext = snapshot.extensions.first(where: { $0.omniboxKeyword.map { newValue == "\($0) " } ?? false }) {
       setOmniboxExtension(ext)
       text = ""
+      textRevision += 1
     }
     recompute()
     scheduleSuggestions()
@@ -191,6 +243,11 @@ public final class LazySearchModel {
   /// Re-reads the app state (e.g. after a tab finished loading while the bar is open).
   public func refreshSnapshot() {
     snapshot = LazySearchSnapshot.capture(env)
+    appPlacesCache = [:]
+    visitedAppsCache = nil
+    learnedSiteSearchesCache = nil
+    siteIndexCache = nil
+    siteSearchByHost = [:]
     visits = nil
     if filterValue == .history { loadVisits() }
     recompute()
@@ -248,10 +305,12 @@ public final class LazySearchModel {
 
   /// Inline-completion candidates: ranked domains, then Google suggestions (disabled under filters).
   public var autoCompleteSuggestions: [String] {
-    filterValue?.hasSeparateStructure == true ? [] : snapshot.domains + searchSuggestions
+    // Site Search and Ask take what's typed as it is: no site to complete.
+    filterValue?.hasSeparateStructure == true || siteSearch != nil ? [] : snapshot.domains + searchSuggestions
   }
 
   public var placeholder: String {
+    if let siteSearch { return "Search \(siteSearch.name)…" }
     guard let placeholder = filterValue?.placeholder, !placeholder.isEmpty else {
       return isPrivate ? Self.privatePlaceholder : Self.defaultPlaceholder
     }
@@ -266,7 +325,8 @@ public final class LazySearchModel {
     // History opens fresh pages: no Replace. Picking rows swaps Split Screen for "N selected · Remove · Cancel".
     case .history: return isPickingHistory ? [] : [.side]
     case .command, .commandCategory, .newDocs: return [.side]
-    case .ai: return []
+    case .ai, .agents, .askDew, .agent: return []
+    case .app: return LazySearchModifiers.allCases
     default: return LazySearchModifiers.allCases
     }
   }
@@ -278,16 +338,31 @@ public final class LazySearchModel {
   }
 
   public func secondaryText(_ action: LazySearchSecondaryAction) -> String {
-    "Duplicate"
+    switch action {
+    case .duplicate: return "Duplicate"
+    case .stopAgent: return "Stop"
+    case .resumeAgent: return "Resume"
+    }
   }
 
   public func secondaryShortDescription(_ action: LazySearchSecondaryAction) -> String {
-    "duplicate"
+    switch action {
+    case .duplicate: return "duplicate"
+    case .stopAgent: return "stop the agent"
+    case .resumeAgent: return "let it go on"
+    }
   }
 
   public func secondaryIcon(_ action: LazySearchSecondaryAction) -> IconSpec {
-    .symbol("doc.on.doc")
+    switch action {
+    case .duplicate: return .symbol("doc.on.doc")
+    case .stopAgent: return .symbol("stop.circle")
+    case .resumeAgent: return .symbol("play.circle")
+    }
   }
+
+  /// Agents mode is open ("agents" ⇥): agents with no page to show are listed too.
+  public var isAgentsMode: Bool { filterValue == .agents }
 
   /// Header icon: the highlighted row's icon while typing (not for workspace rows; the ⌘ action's icon while ⌘ is
   /// held), else the filter's icon.
@@ -296,6 +371,10 @@ public final class LazySearchModel {
     guard let option = selectedOption, !text.isEmpty else { return nil }
     switch option.action {
     case .workspace: return nil
+    // A question: Search's engine and Ask Dew are both offered; the field says neither (a Google "G"
+    // over a Dew Agent row).
+    case .search where !useSecondaryAction && flatOptions.contains(where: { if case .ask = $0.action { return true }; return false }):
+      return nil
     default:
       if useSecondaryAction, let secondary = option.secondaryAction { return secondaryIcon(secondary) }
       return option.icon
@@ -305,7 +384,9 @@ public final class LazySearchModel {
   /// Ghost text: typed text (or the inline suggestion) and the remainder completed from the
   /// highlighted row's URL (minus scheme/www) or title (cut at " – ", " - ", " | ").
   public var ghostText: (typed: String, completion: String) {
-    let typed = currentAutocompleteSuggestion ?? text
+    // The inline completion is in the field only while Go to is highlighted; with another row first (an open page to
+    // switch to), the ghost follows what's typed, or a lone "/" floated after it.
+    let typed = isGoToHighlighted ? (currentAutocompleteSuggestion ?? text) : text
     // History filters its list: a completed address would only crowd the header (and its picks).
     guard filterValue != .history, let option = selectedOption, !typed.isEmpty else { return (typed, "") }
     let lowered = Self.stripScheme(typed).lowercased()
@@ -327,11 +408,8 @@ public final class LazySearchModel {
     if URL.isWebsite(fullText) { return nil }
     if URL.isWebsite(text), let host = option.url?.host, host.contains(".") { return " - \(host)" }
     if let secondary = option.secondaryAction, useSecondaryAction { return " - \(secondaryText(secondary))" }
-    let engine = snapshot.searchEngine
-    if case .search = option.action { return " - \(engine.name) Search" }
-    if let url = option.url, url.absoluteString.contains(engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: "")) {
-      return " - \(engine.name) Search"
-    }
+    // No "– Google Search" after what's typed: the Search row already says "on Google".
+    if case .search = option.action { return nil }
     if let host = option.url?.host, host.contains(".") { return " - \(host)" }
     return nil
   }
@@ -350,6 +428,62 @@ public final class LazySearchModel {
 
   private static func stripScheme(_ string: String) -> String {
     string.strip(prefix: "http://").strip(prefix: "https://").strip(prefix: "www.")
+  }
+
+  // MARK: - Ask Dew
+
+  /// Typed text can go to Dew Agent as a question (the Ask Dew row):
+  /// something typed, in the default mode (not History, Commands, an extension's omnibox and the like), Ask Dew on, not
+  /// private browsing (Dew Agent is off there), not about a private page, and not ⌥⌘N's bar (it floats over another app;
+  /// Dew Agent answers in the main window's panel).
+  public var canAskDew: Bool {
+    guard !disabled, filterValue == nil, omniboxExtension == nil, !opensInMiniWindow, !isPrivate, snapshot.askDewOn,
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    // A private page in a normal workspace (a mini-window's, a split page): Dew Agent is off for it. Read from the app: the
+    // snapshot leaves private pages out of normal workspaces.
+    return askDewTabID.flatMap { env.context.tab($0) }.map { !$0.isPrivate } ?? true
+  }
+
+  /// The page Dew Agent is asked about: the one Replace would navigate, the split page with ⇧.
+  private var askDewTabID: UUID? { replacedTabID(side: openInSide) }
+
+  /// Settings whose words the text has (`LazySearchSettings`), in the default mode. Computed once per text; the values
+  /// are read when the bar opens and as it's typed in.
+  public var settingRows: [LazySearchSettings.Row] {
+    let text = self.text
+    if let cached = settingsCache, cached.text == text { return cached.value }
+    let value = filterValue == nil && omniboxExtension == nil ? LazySearchSettings.rows(for: text, env: env) : []
+    settingsCache = (text, value)
+    return value
+  }
+  @ObservationIgnored private var settingsCache: (text: String, value: [LazySearchSettings.Row])?
+
+  /// The Ask Dew row's "– about …": the page Dew Agent would be asked about (the one Replace would navigate, the split
+  /// page with ⇧), when it's a web page with a title.
+  var askDewSubtitle: String? {
+    guard let tab = askDewTabID.flatMap({ snapshot.tabByID[$0] }), let scheme = tab.url?.scheme, scheme == "http" || scheme == "https" else {
+      return nil
+    }
+    let title = tab.rowTitle
+    return title.isEmpty ? nil : "– about \(title)"
+  }
+
+  /// The Ask Dew row's ⏎ (or the Help row's, `help`): the typed text goes to Dew Agent about the page Replace would navigate
+  /// (the split page with ⇧), or to Dew Agent's Help, as the person's question, or another agent's when one typed it or chose
+  /// the row (`AgentInput`). The bar closes once the app took it; when it's refused there (Ask Dew off, signed out, a
+  /// private page, Dew Agent still working: it says why), the bar and the text stay. False only when it can't be asked here.
+  @discardableResult
+  public func askDew(help: Bool = false) -> Bool {
+    guard canAskDew else { return false }
+    let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let byAgent = AgentInput.isActive || textNotTypedByPerson
+    // How to do something in Dew: Dew Agent's Help mode (it knows Dew's commands and settings, and changes them on a card).
+    let taken = help ? env.context.askHelpFromSearch(question, byAgent: byAgent)
+      : env.context.askDewFromSearch(question, tabID: askDewTabID, byAgent: byAgent)
+    guard taken else { return true }
+    disabled = true
+    if env.modals.modal?.isLazySearch == true { env.modals.dismiss() }
+    return true
   }
 
   // MARK: - Answers on the Mac
@@ -393,7 +527,14 @@ public final class LazySearchModel {
     let option = flatOptions[index]
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
-    perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: useSecondaryAction ? option.secondaryAction : nil)
+    let secondary = useSecondaryAction ? option.secondaryAction : nil
+    perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
+  }
+
+  /// A row's secondary action by a click on its "Duplicate ⌘⏎" (a mouse's ⌘⏎).
+  public func chooseSecondary(_ option: LazySearchOption) {
+    guard let index = flatOptions.firstIndex(where: { $0.id == option.id }), let secondary = option.secondaryAction, !option.disabled else { return }
+    perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
   }
 
   public func perform(_ option: LazySearchOption, sectionTitle: String = "", secondaryAction: LazySearchSecondaryAction? = nil) {
@@ -407,11 +548,80 @@ public final class LazySearchModel {
       if env.modals.modal?.isLazySearch == true { env.modals.dismiss() }
     }
 
+    if secondaryAction == .stopAgent || secondaryAction == .resumeAgent {
+      // Stays open: the row turns to "stopped" (or back) where it is.
+      if let agentID = option.agentID { env.lazySearchStopAgent?(agentID, secondaryAction == .stopAgent) }
+      refreshSnapshot()
+      return
+    }
+
     switch option.action {
+    case .askDew:
+      askDew()
+
+    case let .setting(key, value, _):
+      finish()
+      if let value {
+        // A row another agent chose (`dew ui`, `dew press`) changes nothing: settings are the person's.
+        guard !AgentInput.isActive else { return ctx.showToast(ToastRequest(title: "Only you can change settings", icon: "slider.horizontal.3")) }
+        ctx.changeSettingFromSearch(key: key, to: value)
+      } else if let setting = DewSettings.setting(key) {
+        env.modals.present(.accountPreferences(LazySearchSettings.category(setting.section)))
+      }
+
+    case .askHelp:
+      // The Help row (or Ask Dew's, when the text reads as how to do something): Dew Agent's Help, whatever the text
+      // reads as.
+      askDew(help: true)
+
+    case .report(let code):
+      finish()
+      env.modals.present(.reports(code: code))
+
     case .copyAnswer(let text):
       finish()
       ctx.copyToPasteboard(text)
       ctx.showToast(ToastRequest(title: "Copied \(text)", icon: "doc.on.doc", decaying: true))
+
+    case .enterMode(let mode):
+      enterMode(mode)
+
+    case .settings(let category):
+      finish()
+      env.modals.present(.accountPreferences(category))
+
+    case let .answerAgent(id, done, reply):
+      finish()
+      env.lazySearchAnswerAgent?(id, done, reply)
+
+    case let .openInApp(url, appID):
+      // In the app's own page when there's one (its applet first, this workspace's next, then the latest used): Slack
+      // goes to the channel in the Slack applet, not in a new page. ⌘, ⌥ and ⇧ open it as any address would.
+      if !duplicate, !here, !side, !opensInMiniWindow, !isPrivate, let tab = appTab(appID) {
+        // (An applet isn't one of the listed pages: shown as it is.)
+        if snapshot.tabByID[tab.id] != nil { performTab(tab.id, side: false, here: false, duplicate: false) } else { ctx.goToTab(tab.id) }
+        // (The whole address: a Gmail thread or a Telegram chat differs only after "#".)
+        if tab.url?.absoluteString != url.absoluteString { ctx.navigate(tabID: tab.id, to: url) }
+      } else {
+        open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
+      }
+      finish()
+
+    case let .stopAgent(id, stop):
+      env.lazySearchStopAgent?(id, stop)
+      refreshSnapshot()
+
+    case .pasteAndGo:
+      // Read only now, when it's asked for: a link opens, other text is searched.
+      let copied = ctx.pasteboardString()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if let seen = env.copySeen { env.copySeen = (seen.count, seen.at, true) }
+      guard !copied.isEmpty else {
+        finish()
+        return ctx.showToast(ToastRequest(title: "Nothing copied", icon: "doc.on.clipboard", importance: .critical, sentiment: .negative))
+      }
+      let link = !copied.contains(where: \.isWhitespace) && (URL.isWebsite(copied) || URL.isLocalPath(copied))
+      open(String(copied.prefix(2000)), engine: snapshot.searchEngine, forceSearch: !link, here: here && !duplicate, side: side)
+      finish()
 
     case .setUpHindsight:
       finish()
@@ -461,13 +671,19 @@ public final class LazySearchModel {
       finish()
 
     case .search(let query):
-      open(query, engine: snapshot.searchEngine, forceSearch: true, here: here && !duplicate, side: side)
+      open(query, engine: siteSearch?.engine ?? snapshot.searchEngine, forceSearch: true, here: here && !duplicate, side: side)
       finish()
 
     case .command(let id):
       // Dismiss first: commands often present their own modal.
       finish()
       env.run(id)
+
+    case .ask(let query):
+      if isPrivate { finish(); return ctx.showToast(.dewAgentOffInIncognito) }
+      // Main's hand-off to Dew Agent: whose question it is, refused while a chat works (the bar stays, with the text).
+      guard ctx.askDewFromSearch(query, tabID: replacedTabID(side: side), byAgent: AgentInput.isActive || textNotTypedByPerson) else { return }
+      finish()
 
     case let .reword(prompt, inSide):
       finish()
@@ -508,6 +724,17 @@ public final class LazySearchModel {
   /// (switching workspace). Where the bar's pages go is private (an incognito workspace, or a private page's URL edited in
   /// a mini-window): a page of another workspace opens there instead (`opensHere`). A private page's address never goes
   /// into a normal workspace or page (it would be saved, synced and added to history there).
+  /// The page a web app's places open in: its applet in this workspace, else an open page of it here, else the most
+  /// recently used one anywhere (not one being closed).
+  private func appTab(_ appID: String) -> TabSummary? {
+    func ofApp(_ tab: TabSummary) -> Bool {
+      !tab.isPendingDeletion && !snapshot.pendingTabIDs.contains(tab.id) && AppScopes.app(for: tab.url)?.id == appID
+    }
+    if let applet = snapshot.applets.first(where: ofApp) { return applet }
+    let tabs = snapshot.tabs.filter(ofApp).sorted { ($0.lastAccessed ?? .distantPast) > ($1.lastAccessed ?? .distantPast) }
+    return tabs.first { $0.workspaceID == snapshot.currentWorkspaceID } ?? tabs.first
+  }
+
   private func performTab(_ id: UUID, side: Bool, here: Bool, duplicate: Bool) {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
@@ -567,7 +794,7 @@ public final class LazySearchModel {
         break
       }
     }
-    return option.action.verb
+    return option.verb ?? option.action.verb
   }
 
   /// Replace navigates the current main/split tab (the edited page when the bar
@@ -577,7 +804,12 @@ public final class LazySearchModel {
     let ctx = env.context
     if opensInMiniWindow { return ctx.openInMiniWindow(url) }
     if here, let tabID = replacedTabID(side: side) {
-      ctx.navigate(tabID: tabID, to: url)
+      // ⌘L then Enter on the address as it is: a reload, not a second visit of the same address.
+      if let current = snapshot.tabByID[tabID]?.url, current.absoluteString == url.absoluteString {
+        ctx.reload(tabID, ignoringCache: false)
+      } else {
+        ctx.navigate(tabID: tabID, to: url)
+      }
     } else {
       ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab,
                                                       workspaceID: targetWorkspaceID))
@@ -661,6 +893,7 @@ public final class LazySearchModel {
   /// then deletes the line).
   @discardableResult
   public func removeHighlightedHistory() -> Bool {
+    if filterValue == nil { return removeHighlightedPage() }
     guard filterValue == .history else { return false }
     if isPickingHistory {
       removeHistory(Array(historyPicks))
@@ -756,6 +989,9 @@ public final class LazySearchModel {
     defer { lastHistoryEditMs = Date().timeIntervalSince(started) * 1000 }
     let keep = flatOptions[safe: highlightPastClosingRows]?.id
     dropVisits(removed)
+    // Out of what Hindsight kept too: its "In page text" rows are built from what it found, not from the visits, so a
+    // removed row slid out and came back (and a visit's page showed up there once its visit left).
+    removedPageURLs.formUnion(removed)
     leavingHistoryURLs.subtract(removed)
     slidOutHistoryURLs.subtract(removed)
     gapClosedHistoryURLs.subtract(removed)
@@ -772,6 +1008,7 @@ public final class LazySearchModel {
     let started = Date()
     defer { lastHistoryEditMs = Date().timeIntervalSince(started) * 1000 }
     leavingHistoryURLs.subtract(rows)
+    removedPageURLs.subtract(rows.union(dropped.map(\.url)))
     let listed = Set((visits ?? []).map(\.url))
     let back = Set(dropped.map(\.url)).subtracting(listed)
     addVisits(dropped.filter { back.contains($0.url) })
@@ -809,7 +1046,8 @@ public final class LazySearchModel {
     suggestionsTask?.cancel()
     suggestionsTask = nil
     let query = text
-    guard filterValue == nil, !query.trimmingCharacters(in: .whitespaces).isEmpty, !isPrivate else { return }
+    // Not in Site Search either: what's typed there is for that site, not for Google's suggestions.
+    guard filterValue == nil, siteSearch == nil, !query.trimmingCharacters(in: .whitespaces).isEmpty, !isPrivate else { return }
     let client = suggestionsClient
     let delay = suggestionsDebounce
     suggestionsTask = Task { [weak self] in
@@ -935,6 +1173,8 @@ public final class LazySearchModel {
   public func recompute(keepingHighlight: Bool = false) {
     computeCount += 1
     let keep = keepingHighlight ? flatOptions[safe: highlightedIndex]?.id : nil
+    let started = DispatchTime.now().uptimeNanoseconds
+    defer { lastRecomputeMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6 }
     var built = LazySearchOptionsBuilder(model: self).build()
     // ⌥⌘N's bar floats over another app: only rows that open a page (in a mini-window). Workspaces, commands and the
     // like would act on the main window, out of sight behind that app.
@@ -950,7 +1190,7 @@ public final class LazySearchModel {
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
     // The highlighted Search row searches the inline suggestion.
-    if let suggestion = currentAutocompleteSuggestion, filterValue?.hasSeparateStructure != true {
+    if let suggestion = currentAutocompleteSuggestion, filterValue?.hasSeparateStructure != true, siteSearch == nil {
       var offset = 0
       for s in built.indices {
         let local = highlightedIndex - offset
@@ -989,8 +1229,238 @@ private extension LazySearchAction {
   /// Opens or shows a page: what ⌥⌘N's bar lists (`LazySearchModel.opensInMiniWindow`).
   var opensPage: Bool {
     switch self {
-    case .historyVisit, .historyItem, .tab, .applet, .goTo, .search: return true
+    case .historyVisit, .historyItem, .tab, .applet, .goTo, .search, .openInApp, .pasteAndGo: return true
     default: return false
     }
   }
 }
+
+// MARK: - Lazy Search: Tab, Site Search, removing a page anywhere
+
+extension LazySearchModel {
+  /// Tab before the field moves the highlight. Returns true when Tab did something here instead:
+  /// - the highlighted row is a mode ("Search YouTube ⇥", "Agents ⇥", "Ask Dew ⇥") → that mode;
+  /// - what's typed is a mode's keyword ("yt", "agents", "ask") → that mode;
+  /// - an empty bar → every command (⌘K's list).
+  /// Otherwise (false) the field accepts the grey completion or moves to the next row, as before.
+  /// Where Tab goes from a row, nil when nowhere: a mode row opens its mode; an agent's row, its reply scope ("Claude
+  /// Code ›"); a page of a web app (an applet, an open page, one from history, Go to), that app's places ("Slack ›",
+  /// 2026-11-11); any other website's page, Site Search on that site. On the empty bar only a mode row: Tab there lists
+  /// every command.
+  public func tabMode(for option: LazySearchOption) -> LazySearchMode? {
+    if case .enterMode(let mode) = option.action { return mode }
+    let typed = text.trimmingCharacters(in: .whitespaces)
+    if let id = option.agentID, filterValue != .agent(id: id, name: option.title) { return .filter(.agent(id: id, name: option.title)) }
+    guard !typed.isEmpty else { return nil }
+    // (Not in private browsing: an app's search and a site's would get what's typed.)
+    guard filterValue == nil, siteSearch == nil, omniboxExtension == nil, !isPrivate else { return nil }
+    if let app = option.appScope { return .filter(.app(id: app.id, name: app.name)) }
+    if let site = siteSearch(forPage: option) { return .site(site) }
+    return nil
+  }
+
+  /// The one row Tab acts on, which alone shows the tab key ("air" showed ⇥ on Ask Dew and on Airtable): the
+  /// highlighted row when it goes somewhere, else the first row that does.
+  public var tabTargetIndex: Int? {
+    // One letter with a grey completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
+    if text.count == 1, !ghostText.completion.isEmpty { return nil }
+    if let option = selectedOption, tabMode(for: option) != nil { return highlightedIndex }
+    // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
+    if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil {
+      return flatOptions.firstIndex { if case .enterMode = $0.action { return true }; return false }
+    }
+    return flatOptions.firstIndex { tabMode(for: $0) != nil }
+  }
+
+  /// What Tab does from a row, for its key's tooltip.
+  public func tabHint(for mode: LazySearchMode) -> String {
+    switch mode {
+    case .site(let site): return "Search \(site.name)"
+    case .filter(.app(_, let name)): return "Places in \(name)"
+    case .filter(.agent(_, let name)): return "Reply to \(name)"
+    case .filter(.command): return "Every command"
+    case .filter(.agents): return "Your agents"
+    case .filter(.askDew): return "Ask Dew"
+    case .filter(.history): return "History"
+    case .filter: return "Open"
+    }
+  }
+
+  /// A website's page row's Site Search: a built-in or your keyword for that site, else the site's own search learned
+  /// from history, else your search engine on that site (`SiteSearch` + Sites).
+  public func siteSearch(forPage option: LazySearchOption) -> SiteSearch? {
+    switch option.action {
+    case .historyItem, .historyVisit, .tab, .goTo: break
+    default: return nil
+    }
+    guard let url = option.url, ["http", "https"].contains(url.scheme ?? ""), let host = url.host()?.lowercased(), host.contains(".") else { return nil }
+    if let cached = siteSearchByHost[host] { return cached }
+    let site = knownSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
+      ?? learnedSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
+      ?? SiteSearch.onEngine(host: host, name: siteIndex.name(for: host), engine: snapshot.searchEngine)
+    siteSearchByHost[host] = site
+    return site
+  }
+
+  /// The built-in Site Search keywords with yours over them.
+  public var knownSiteSearches: [SiteSearch] {
+    let custom = env.settings.settings.siteSearchShortcuts
+    return custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) } + SiteSearch.builtIn.filter { custom[$0.keyword] == nil }
+  }
+
+  /// Sites you've searched on (`SiteSearch.learned`), once a presentation; none whose keyword is yours.
+  public var learnedSiteSearches: [SiteSearch] {
+    if let cached = learnedSiteSearchesCache { return cached }
+    let taken = Set(SiteSearch.builtIn.map(\.keyword)).union(env.settings.settings.siteSearchShortcuts.keys)
+    let learned = siteIndex.learned(taken: taken)
+    learnedSiteSearchesCache = learned
+    return learned
+  }
+
+  /// History read once a presentation for sites' names and searches (`SiteSearch.SiteIndex`).
+  private var siteIndex: SiteSearch.SiteIndex {
+    if let cached = siteIndexCache { return cached }
+    let index = SiteSearch.SiteIndex(history: snapshot.history)
+    siteIndexCache = index
+    return index
+  }
+
+  public func handleTab(backward: Bool = false) -> Bool {
+    guard !backward else { return false }
+    if let index = tabTargetIndex, let option = flatOptions[safe: index], let mode = tabMode(for: option) {
+      enterMode(mode)
+      return true
+    }
+    let typed = text.trimmingCharacters(in: .whitespaces)
+    // (One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.)
+    let completes = text.count == 1 && !ghostText.completion.isEmpty
+    if !completes, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty, let mode = mode(forKeyword: typed) {
+      enterMode(mode)
+      return true
+    }
+    guard typed.isEmpty, omniboxExtension == nil, siteSearch == nil, filterValue == nil else { return false }
+    filter = .command
+    highlightedIndex = 0
+    return true
+  }
+
+  /// The mode a keyword opens: a Site Search keyword (yours first), "agents", "ask" / "dewAgent". Not in private browsing
+  /// (the site or Dew Agent would get what's typed), except Commands.
+  public func mode(forKeyword typed: String) -> LazySearchMode? {
+    let keyword = typed.lowercased()
+    if keyword == "/" { return .filter(.command) }
+    guard !isPrivate else { return nil }
+    if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
+    if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
+    if ["agents", "agent"].contains(keyword) { return .filter(.agents) }
+    let legacyAgentID = "dewAgent"
+    if ["ask", legacyAgentID].contains(keyword), snapshot.askDewOn { return .filter(.askDew) }
+    return nil
+  }
+
+  /// Switches into a mode, the field emptied for what's searched there.
+  public func enterMode(_ mode: LazySearchMode) {
+    highlightedIndex = 0
+    switch mode {
+    case .site(let site):
+      siteSearch = site
+      suggestionsTask?.cancel()
+      searchSuggestions = []
+      // (The previous text's grey completion would be searched on the site otherwise.)
+      currentAutocompleteSuggestion = nil
+      text = ""
+      textRevision += 1
+      recompute()
+    case .filter(let filter):
+      text = ""
+      textRevision += 1
+      if self.filter == filter { recompute() } else { self.filter = filter }
+    }
+  }
+
+  /// ⌫ on an empty field steps back out: Site Search, then a filter.
+  public func stepBack() {
+    if siteSearch != nil { return clearSiteSearch() }
+    if filterValue != nil, filterValue != .history || !isPickingHistory { filter = nil }
+  }
+
+  /// Leaves Site Search (the chip's ×, or ⌫ on an empty field).
+  public func clearSiteSearch() {
+    guard siteSearch != nil else { return }
+    siteSearch = nil
+    highlightedIndex = 0
+    recompute()
+  }
+
+  /// ⌘⌫ outside History: removes the highlighted page from history. It leaves the results at once; History's toast
+  /// offers Undo. Only a row that then leaves takes the key: an open page's row (the one with ⌘ Duplicate) stays listed,
+  /// so ⌘⌫ there would do nothing you could see and keep the typed line from being deleted in one go. The field deletes
+  /// the line instead.
+  func removeHighlightedPage() -> Bool {
+    guard let option = selectedOption else { return false }
+    return removePage(option)
+  }
+
+  /// A page row's ✕ (and ⌘⌫): removes the page from history, out of the results at once, Undo in the toast.
+  /// Closes an open page from its row's ✕ (Undo: ⌘Z, as any closed page); the list then shows the pages left.
+  @discardableResult public func closePage(_ option: LazySearchOption) -> Bool {
+    guard let id = option.closableTabID else { return false }
+    env.context.closeTab(id, source: .app, stackUndo: true, userInitiated: true, canUndo: true)
+    refreshSnapshot()
+    return true
+  }
+
+  @discardableResult public func removePage(_ option: LazySearchOption) -> Bool {
+    guard option.isRemovablePage else { return false }
+    let url: URL
+    switch option.action {
+    case .historyItem(let address, _, _): url = address
+    case .historyVisit(let address): url = address
+    default: return false
+    }
+    removedPageURLs.insert(url)
+    env.context.removeHistory(urls: [url], pages: 1, title: option.title) { [weak self] in
+      self?.removedPageURLs.remove(url)
+      self?.recompute()
+    }
+    recompute()
+    return true
+  }
+}
+
+/// A Site Search target: a keyword, the site's name and its search address.
+public struct SiteSearch: Equatable, Hashable, Sendable {
+  public var keyword: String
+  public var name: String
+  public var engine: SearchEngine
+
+  /// Built-in keywords (Arc's Site Search defaults, and the engines Dew already knows): two letters or more, so a
+  /// one-letter Tab still accepts the grey completion ("w" → wikipedia.org). Settings' `siteSearchShortcuts` (keyword →
+  /// address with `[searchTerms]` or `%s`) adds to and overrides them. Only Tab enters Site Search: a space after "yt"
+  /// stays typing ("yt music" is a search).
+  public static let builtIn: [SiteSearch] = [
+    SiteSearch(keyword: "yt", name: "YouTube", engine: .youtube),
+    SiteSearch(keyword: "wiki", name: "Wikipedia", engine: .wikipedia),
+    SiteSearch(keyword: "maps", name: "Google Maps", engine: .googleMaps),
+    SiteSearch(keyword: "img", name: "Google Images", engine: .googleImages),
+    SiteSearch(keyword: "amz", name: "Amazon", engine: .amazon),
+    SiteSearch(keyword: "gh", name: "GitHub", engine: .custom("https://github.com/search?q=[searchTerms]")),
+    SiteSearch(keyword: "rd", name: "Reddit", engine: .custom("https://www.reddit.com/search/?q=[searchTerms]")),
+    SiteSearch(keyword: "gpt", name: "ChatGPT", engine: .chatGPT),
+    SiteSearch(keyword: "pp", name: "Perplexity", engine: .perplexity),
+    SiteSearch(keyword: "ddg", name: "DuckDuckGo", engine: .duckDuckGo),
+    SiteSearch(keyword: "mail", name: "Gmail", engine: .gmail),
+  ]
+
+  public static func match(_ typed: String, custom: [String: String]) -> SiteSearch? {
+    let keyword = typed.lowercased().trimmingCharacters(in: .whitespaces)
+    guard !keyword.isEmpty, !keyword.contains(" ") else { return nil }
+    if let template = custom[keyword] {
+      let normalized = template.replacingOccurrences(of: "%s", with: "[searchTerms]")
+      let engine = SearchEngine.custom(normalized)
+      return SiteSearch(keyword: keyword, name: engine.name, engine: engine)
+    }
+    return builtIn.first { $0.keyword == keyword }
+  }
+}
+

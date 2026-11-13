@@ -13,13 +13,15 @@ extension BrowserActions {
   // MARK: Creating
 
   /// New Folder (right-click on the list's empty space, the command bar): an empty folder at the end of Main, named
-  /// "New Folder". The caller starts its rename.
+  /// "New Folder"; `locked` ("New Locked Folder"): at the end of the Locked section, above the hairline
+  /// (`LockedSection`). The caller starts its rename.
   @discardableResult
-  public func createFolder(in workspace: Workspace? = nil, name: String = PageFolder.defaultName) -> PageFolder? {
+  public func createFolder(in workspace: Workspace? = nil, name: String = PageFolder.defaultName, locked: Bool = false) -> PageFolder? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
-    let folder = PageFolder(name: name)
-    // After the last Main page: pages added at the end later show under it.
-    folder.anchor = FolderAnchor(after: FolderLayout.entries(of: workspace).last { !$0.families.isEmpty }?.families.last?.root.id)
+    let folder = PageFolder(name: name, isLocked: locked)
+    // After the last page on its side of the hairline: pages added at the end later show under it.
+    let entries = FolderLayout.entries(of: workspace).filter { !$0.families.isEmpty && (!locked || LockedSection.holds($0)) }
+    folder.anchor = FolderAnchor(after: entries.last?.families.last?.root.id)
     workspace.insertFolder(folder)
     return folder
   }
@@ -54,10 +56,12 @@ extension BrowserActions {
     }
     let roots = groupedRoots(pages)
     guard let workspace = roots.first?.workspace else { return nil }
-    let folder = PageFolder()
+    // On the first page's side of the hairline (`LockedSection`): the others take that side's lock with it.
+    let folder = PageFolder(isLocked: roots.first.map(LockedSection.contains) ?? false)
     workspace.insertFolder(folder)
     // The folder shows where its first page is, with its pages in their order (`FolderLayout.normalize`).
     for root in roots { root.setMembership(FolderMembership(folderID: folder.id)) }
+    matchLock(of: roots, to: folder)
     FolderLayout.normalize(workspace)
     workspace.liveState.selection = []
     return .folder(folder)
@@ -102,7 +106,8 @@ extension BrowserActions {
   @discardableResult
   public func newPage(in folder: PageFolder, divider: PageDivider? = nil, url: URL? = nil, openCommandBar: Bool = true) -> BrowserTab? {
     guard let workspace = folder.workspace,
-          let tab = createTab(in: workspace, url: url ?? BrowserTab.newPageURL, switchToTab: false, createLastTab: true) else { return nil }
+          let tab = createTab(in: workspace, url: url ?? BrowserTab.newPageURL, switchToTab: false, placement: .end) else { return nil }
+    // (In a locked folder it's locked with it: a New Page takes its first address as its locked one, `applyLock`.)
     move([tab], into: folder, divider: divider)
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
@@ -195,6 +200,8 @@ extension BrowserActions {
     let membership = FolderMembership(folderID: folder.id, dividerID: divider?.id)
     place(roots, at: gap, in: workspace)
     for root in roots { root.setMembership(membership) }
+    // In a locked folder they're locked, in one under the hairline unlocked (`LockedSection`).
+    matchLock(of: roots, to: folder)
     FolderLayout.normalize(workspace)
   }
 
@@ -279,7 +286,7 @@ extension BrowserActions {
   /// its loose pages loose there. The target stays open or closed. Undoable.
   public func mergeFolder(_ folder: PageFolder, into target: PageFolder, at gap: FolderLayout.Gap? = nil, asDivider: Bool = true) {
     guard folder !== target, let workspace = target.workspace, folder.workspace === workspace else { return }
-    let snapshot = FolderSnapshot(workspace)
+    let snapshot = LockSnapshot(workspace)
     FolderLayout.normalize(workspace)
     let sections = FolderLayout.sections(of: folder)
     let head = asDivider ? PageDivider(name: folder.name == PageFolder.defaultName ? "" : folder.name, icon: folder.icon) : nil
@@ -309,6 +316,8 @@ extension BrowserActions {
     for page in workspace.tabs where page.parent == nil && page.folderID == folder.id {
       let divider = page.dividerID.flatMap { kept.contains($0) ? $0 : nil } ?? head?.id
       page.setMembership(FolderMembership(folderID: target.id, dividerID: divider))
+      // Across the hairline they take the target's lock.
+      applyLock(target.isLocked, to: page)
     }
     workspace.removeFolder(folder)
     FolderLayout.normalize(workspace)
@@ -322,7 +331,7 @@ extension BrowserActions {
   /// icon, and open or closed. `asDivider` false ("As Pages"): the divider goes away, its pages loose there. Undoable.
   public func moveDivider(_ divider: PageDivider, into target: PageFolder, at gap: FolderLayout.Gap? = nil, asDivider: Bool = true) {
     guard let source = divider.folder, let workspace = target.workspace, source.workspace === workspace else { return }
-    let snapshot = FolderSnapshot(workspace)
+    let snapshot = LockSnapshot(workspace)
     FolderLayout.normalize(workspace)
     let roots = FolderLayout.pages(under: divider).filter { $0.parent == nil }
     let named = pagesNaming(divider, in: source)
@@ -335,7 +344,10 @@ extension BrowserActions {
     }
     place(roots, at: at, in: workspace)
     // Its pages in the split screen too, for when they come back.
-    for page in named { page.setMembership(FolderMembership(folderID: target.id, dividerID: asDivider ? divider.id : nil)) }
+    for page in named {
+      page.setMembership(FolderMembership(folderID: target.id, dividerID: asDivider ? divider.id : nil))
+      applyLock(target.isLocked, to: page)
+    }
     FolderLayout.normalize(workspace)
     fx.registerUndo(title: "Divider moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
   }
@@ -343,10 +355,11 @@ extension BrowserActions {
   /// A divider dragged out of its folder, or "Turn into Folder" on it (`gap` nil: right under its folder): one level of
   /// folders, so it becomes a folder there named after it, with its pages, its icon, and open or closed (the mirror of a
   /// folder dropped into another). Undoable.
+  /// `locked` (nil: as its folder): the side of the hairline it lands on; its pages take that lock.
   @discardableResult
-  public func makeFolder(of divider: PageDivider, at gap: FolderLayout.Gap? = nil) -> PageFolder? {
+  public func makeFolder(of divider: PageDivider, at gap: FolderLayout.Gap? = nil, locked: Bool? = nil) -> PageFolder? {
     guard let source = divider.folder, let workspace = source.workspace else { return nil }
-    let snapshot = FolderSnapshot(workspace)
+    let snapshot = LockSnapshot(workspace)
     let roots = FolderLayout.pages(under: divider).filter { $0.parent == nil }
     let named = pagesNaming(divider, in: source)
     let moving = Set(roots.map(ObjectIdentifier.init))
@@ -357,13 +370,16 @@ extension BrowserActions {
       source.setAnchor(FolderAnchor(before: first.id))
     }
     let folder = PageFolder(name: divider.name.isEmpty ? PageFolder.defaultName : divider.name, icon: divider.icon,
-                            isCollapsed: divider.isCollapsed)
+                            isCollapsed: divider.isCollapsed, isLocked: locked ?? LockedSection.isLocked(source))
     // One without pages shows there too.
     folder.anchor = FolderAnchor(before: at?.below?.id, after: at?.below == nil ? at?.last.map { $0.parent ?? $0 }?.id : nil)
     place(roots, at: at, in: workspace)
     source.removeDivider(divider)
     workspace.insertFolder(folder)
-    for page in named { page.setMembership(FolderMembership(folderID: folder.id)) }
+    for page in named {
+      page.setMembership(FolderMembership(folderID: folder.id))
+      applyLock(folder.isLocked, to: page)
+    }
     FolderLayout.normalize(workspace)
     fx.registerUndo(title: "Divider moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
     fx.present(toast: .init(title: "Now a folder", icon: "folder", primary: true, showsUndo: true))
@@ -490,28 +506,49 @@ struct FolderSnapshot {
   }
 
   /// Back as it was: the folders, their dividers and their anchors, each page's section, and the order of the pages still
-  /// there (pages added since go after them).
-  func restore() {
+  /// there. A page added since stays by the page it's after now (so one opened right under a page that goes back down
+  /// goes down with it). (A page's folder gone since, by sync, shows it outside folders: `FolderLayout.resolve`.)
+  /// `keepingAdditions` (a lock's Undo, which made and removed no folder): the folders and dividers stay
+  /// as they are, one made since too; only the anchors of the ones still there go back.
+  func restore(keepingAdditions: Bool = false) {
     guard let workspace else { return }
-    let wanted = Set(folders.map { ObjectIdentifier($0.folder) })
-    for folder in workspace.folders where !wanted.contains(ObjectIdentifier(folder)) { workspace.removeFolder(folder) }
-    for (folder, dividers, anchor) in folders {
-      workspace.insertFolder(folder)
-      folder.setAnchor(anchor)
-      for divider in folder.dividers where !dividers.contains(divider) { folder.removeDivider(divider) }
-      for (i, divider) in dividers.enumerated() where folder.dividers[safe: i] !== divider {
-        divider.folder?.removeDivider(divider)
-        folder.insertDivider(divider, at: i)
+    if keepingAdditions {
+      for (folder, _, anchor) in folders where folder.workspace === workspace { folder.setAnchor(anchor) }
+      for (divider, anchor) in dividerAnchors where divider.folder?.workspace === workspace { divider.setAnchor(anchor) }
+    } else {
+      let wanted = Set(folders.map { ObjectIdentifier($0.folder) })
+      for folder in workspace.folders where !wanted.contains(ObjectIdentifier(folder)) { workspace.removeFolder(folder) }
+      for (folder, dividers, anchor) in folders {
+        workspace.insertFolder(folder)
+        folder.setAnchor(anchor)
+        for divider in folder.dividers where !dividers.contains(divider) { folder.removeDivider(divider) }
+        for (i, divider) in dividers.enumerated() where folder.dividers[safe: i] !== divider {
+          divider.folder?.removeDivider(divider)
+          folder.insertDivider(divider, at: i)
+        }
       }
+      for (divider, anchor) in dividerAnchors { divider.setAnchor(anchor) }
     }
-    for (divider, anchor) in dividerAnchors { divider.setAnchor(anchor) }
     for (tab, membership) in memberships where tab.workspace === workspace && tab.parent == nil {
       tab.setMembership(membership)
     }
     let rank = Dictionary(order.enumerated().map { (ObjectIdentifier($1), $0) }, uniquingKeysWith: { a, _ in a })
     let current = workspace.tabs
-    let kept = current.filter { rank[ObjectIdentifier($0)] != nil }.sorted { rank[ObjectIdentifier($0)]! < rank[ObjectIdentifier($1)]! }
-    workspace.reorderTabs(kept + current.filter { rank[ObjectIdentifier($0)] == nil })
+    var ordered = current.filter { rank[ObjectIdentifier($0)] != nil }.sorted { rank[ObjectIdentifier($0)]! < rank[ObjectIdentifier($1)]! }
+    // A page added since stays by the page it's after now, not at the list's end: a subpage at the end of its page's
+    // subpages, a page after that page and its subpages as they are back (a page's subpages are the rows right after
+    // it; a page opened right under one whose subpage is back mustn't part them).
+    func familyEnd(from index: Int) -> Int {
+      var end = index + 1
+      while end < ordered.count, ordered[end].parent != nil { end += 1 }
+      return end
+    }
+    for (i, tab) in current.enumerated() where rank[ObjectIdentifier(tab)] == nil {
+      let anchor = tab.parent.flatMap { parent in ordered.firstIndex { $0 === parent } }
+        ?? (i > 0 ? ordered.firstIndex { $0 === current[i - 1] } : nil)
+      ordered.insert(tab, at: anchor.map(familyEnd) ?? 0)
+    }
+    workspace.reorderTabs(ordered)
     FolderLayout.normalize(workspace)
   }
 }

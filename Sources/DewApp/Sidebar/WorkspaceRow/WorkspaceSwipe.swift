@@ -463,13 +463,15 @@ extension EnvironmentValues {
 /// buttons, hovers or test frames in a preview.
 private struct WorkspaceActionsPreview: View {
   let workspace: Workspace
+  /// The list's first row (no Locked section above it).
+  let atTop: Bool
   @Environment(AppState.self) private var app
 
   var body: some View {
     // Tidy is private: the row shows no broom.
     let showsTidy = false
     let canTidy = false
-    let canClear = workspace.tabs.contains { !$0.locked }
+    let canClear = workspace.tabs.contains(where: LockedSection.isClearTarget)
     HStack(spacing: 0) {
       // `TidyWaveLine`'s resting hairline.
       Rectangle().fill(Color.primary.opacity(0.14)).frame(height: 0.5).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -498,6 +500,9 @@ private struct WorkspaceActionsPreview: View {
     .padding(.leading, Metrics.tabContentInset - 7)
     .padding(.trailing, Metrics.tabContentInset - 10)
     .frame(height: WorkspaceActionsRow.height)
+    // As the list's row (`WorkspaceActionsRow.rowHeight`).
+    .padding(.top, atTop ? 0 : WorkspaceActionsRow.roomBelow)
+    .padding(.bottom, WorkspaceActionsRow.roomBelow)
   }
 }
 
@@ -517,15 +522,19 @@ struct WorkspaceColumnPreview: View {
         AppletsSectionView(workspace: workspace)
           .padding(.bottom, TabColumnView.appletsToTitle)
       }
+      let classicSidebar = !app.preferences.lockedSectionEnabled
       WorkspaceTitlePreview(workspace: workspace)
-        .padding(.bottom, TabColumnView.titleToActions)
-      WorkspaceActionsPreview(workspace: workspace)
-        .padding(.bottom, TabColumnView.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
+        .padding(.bottom, classicSidebar ? TabColumnView.titleToActions : TabColumnView.titleToList(of: workspace))
+      if classicSidebar {
+        // With Classic sidebar on, as the column has it: the line above the list.
+        WorkspaceActionsPreview(workspace: workspace, atTop: true).frame(height: WorkspaceActionsRow.rowHeight(atTop: true))
+      }
+      // The list's rows as it shows them: the Locked section, the hairline, the New Page button, the pages.
       let rows = Array(SidebarRowsBuilder.rows(for: workspace, drag: nil)
         .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1)))
       VStack(alignment: .leading, spacing: 0) {
         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          PreviewRow(row: row, atTop: index == 0)
+          PreviewRow(row: row, workspace: workspace, atTop: index == 0)
         }
       }
       Spacer(minLength: 0)
@@ -541,6 +550,7 @@ struct WorkspaceColumnPreview: View {
 /// One list row of a preview, at the list's height for it.
 private struct PreviewRow: View {
   let row: SidebarRow
+  let workspace: Workspace
   let atTop: Bool
 
   var body: some View {
@@ -549,15 +559,19 @@ private struct PreviewRow: View {
       switch row.kind {
       case .header(let section):
         TabListDividerView(section: section, atTop: atTop).frame(height: TabListDividerView.height(atTop: atTop))
+      case .actions:
+        WorkspaceActionsPreview(workspace: workspace, atTop: atTop).frame(height: WorkspaceActionsRow.rowHeight(atTop: atTop))
       case .tab(let tab, let section):
         TabRowCell(tab: tab, section: section, rowID: row.id, card: row.card).frame(height: Metrics.tabRowPitch + card)
       case .createPage(let section):
-        CreatePageButtonView(section: section).frame(height: Metrics.tabRowPitch)
+        CreatePageButtonView(section: section, workspace: workspace).frame(height: Metrics.tabRowPitch)
       case .folder(let folder):
         FolderRowView(folder: folder, card: row.card).frame(height: Metrics.tabRowPitch + card)
       case .divider(let divider, let folder):
         DividerRowView(divider: divider, folder: folder, card: row.card).frame(height: FolderMetrics.dividerRowHeight + card)
-      case .emptyDropArea, .folderDropArea:
+      case .sideLockLine:
+        SideLockLine().frame(height: SideLockLine.rowHeight)
+      case .emptyDropArea, .folderDropArea, .lockDropArea:
         Color.clear.frame(height: Metrics.tabRowPitch)
       }
     }

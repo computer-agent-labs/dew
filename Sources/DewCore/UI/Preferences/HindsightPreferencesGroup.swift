@@ -43,8 +43,8 @@ struct HindsightPreferencesGroup: View {
     let _ = revision
     SettingsGroup("Hindsight", footer: settings.isOn
                   ? "Dew keeps the text of pages you read for 10 seconds or more. Never private pages, incognito workspaces, "
-                    + "pages with a password or card field, or what agents browse. Nothing goes to Dew's server."
-                  : "Search a page's words in History (⌘Y) once it's on. Kept on this Mac, never sent anywhere.") {
+                    + "pages with a password or card field, or what agents browse. Kept on this Mac."
+                  : "Search a page's words in History (⌘Y) once it's on. Kept on this Mac.") {
       SettingsToggle("Hindsight", subtitle: "Find pages you've read by what they said. Kept on this Mac.", id: "Hindsight",
                      isOn: Binding(get: { settings.isOn }, set: { on in
                        if on { hindsight.turnOn(); revision += 1; refresh() } else { askToTurnOff() }
@@ -56,7 +56,7 @@ struct HindsightPreferencesGroup: View {
           ForEach(Self.keepChoices, id: \.title) { choice in Text(choice.title).tag(choice.months ?? -1) }
         }
         ForEach(Self.kinds, id: \.kind) { item in
-          SettingsToggle("Also keep \(item.title.lowercased())", subtitle: item.subtitle, id: "Hindsight \(item.kind.rawValue)",
+          SettingsToggle("Also keep \(item.title.lowercased())", subtitle: item.subtitle + " When you ask Dew about one, the passages it uses go to Dew Agent.", id: "Hindsight \(item.kind.rawValue)",
                          isOn: Binding(get: { settings.alsoKeep.contains(item.kind) },
                                        set: { hindsight.setAlsoKeep(item.kind, $0); revision += 1 }))
         }
@@ -197,7 +197,7 @@ private struct HindsightSkippedSitesRow: View {
             HStack(spacing: 4) {
               Text(site).font(SettingsMetrics.subtitleFont)
               Button { keepAgain(site) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
                 .foregroundColor(.secondary)
                 .accessibilityLabel("Keep \(site) again")
             }

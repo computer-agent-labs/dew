@@ -223,7 +223,7 @@ struct AgentMarkerLabel: View {
           .foregroundStyle(Color.alertRed)
           .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .dewPointerStyle(.link)
       .dewToolTip("Stop \(mark.label): its next commands are refused until you resume it")
       .accessibilityIdentifier("agent.marker.stop")
@@ -237,7 +237,7 @@ struct AgentMarkerLabel: View {
             .fixedSize()
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .dewPointerStyle(.link)
         .dewToolTip("Hand this page back to \(mark.label): its next step goes ahead")
         .accessibilityIdentifier("agent.marker.resume")
@@ -285,7 +285,7 @@ struct AgentQuestionBanner: View {
   private var colour: Color { AgentPresence.colour(of: question.key, question.colour, else: palette.accent) }
   /// Done's label on its colour (`AgentBannerButtonStyle.ink`); white on Dew Agent's.
   private var ink: Color {
-    if question.key == .agent(DewCaller.processKey(.dewAgent)) { return .white }
+    if DewCaller.isDewAgent(question.key) { return .white }
     return question.colour.map(AgentBannerButtonStyle.ink) ?? palette.background
   }
 
@@ -413,7 +413,7 @@ extension AgentPresence {
   /// An agent's colour on a page (its marker, glow, pointer and question): its session's; Dew Agent's own purple, as its chat
   /// cards are; else `fallback` (Dew's accent).
   static func colour(of key: AgentCallerKey?, _ colour: AgentColour?, else fallback: Color) -> Color {
-    if key == .agent(DewCaller.processKey(.dewAgent)) { return .dewAgent }
+    if let key, DewCaller.isDewAgent(key) { return .dewAgent }
     return colour.map { Color(nsColor: $0.color) } ?? fallback
   }
 }
@@ -457,6 +457,7 @@ struct AgentBannerButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     AgentBannerButton(configuration: configuration, main: main, colour: colour, ink: ink)
+      .dewButtonPointer()
   }
 
   /// White on a deep colour (amaranth, hexflame, persimmon: 3.7–5.9 : 1, bold), near-black on a light one (sunrise, sky,

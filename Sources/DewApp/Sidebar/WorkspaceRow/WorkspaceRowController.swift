@@ -5,8 +5,9 @@ import os
 /// Every open / close decision, for hand tests (`log stream --level debug --predicate 'category == "workspaceRow"'`).
 let workspaceRowLog = Logger(subsystem: "com.dewbrowser.macos", category: "workspaceRow")
 
-/// The workspace row (Settings › Advanced › Experimental › "Workspace row"; 2026-11-07): the sidebar's workspace column gives way to a row
-/// of workspaces that drops under the workspace's title, over the first pages, like a drop of water falling from the
+/// The workspace row (Settings › Advanced › Experimental › "Classic sidebar" off): the sidebar's workspace column gives
+/// way to a row of workspaces that drops under the workspace's title, over the first pages, like a drop of water
+/// falling from the
 /// title's icon and spreading into the row (`WorkspaceRowView`, Core Animation). One per window.
 ///
 /// When it opens (`WorkspaceRowState` keeps the reasons; any one keeps it open):

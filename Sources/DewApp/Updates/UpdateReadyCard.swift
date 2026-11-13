@@ -77,7 +77,7 @@ struct UpdateReadyCard: View {
         .background { EmbossedGlassCircle(hovering: hovering) }
         .contentShape(Circle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
     .dewToolTip([DewToolTip("Restart to get version \(version)")], side: .above)
     .accessibilityLabel("Restart now")

@@ -60,6 +60,7 @@ public struct TopBarButtonStyle: ButtonStyle {
       .modifier(HoverScale(disabled: disabled))
       .smoothCornerRadius(cornerRadius)
       .frame(alignment: .trailing)
+      .dewButtonPointer(enabled: !disabled)
   }
 
   /// Half opacity when disabled, by the option or by the environment (once, not twice when both say so).
@@ -108,6 +109,7 @@ public struct BouncyButtonStyle: ButtonStyle {
       .applyIf(!allowInternalAnimations) { $0.transaction { $0.animation = nil } }
       .scaleEffect(configuration.isPressed ? scale : 0.9999)
       .animationWrapper(configuration.isPressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: configuration.isPressed)
+      .dewButtonPointer()
   }
 }
 
@@ -127,6 +129,7 @@ public struct BasicButtonStyle: ButtonStyle {
 
   public func makeBody(configuration: Configuration) -> some View {
     BasicButtonBody(configuration: configuration, invertHoverOpacity: invertHoverOpacity)
+      .dewButtonPointer()
   }
 
   public static func opacity(hovered: Bool, pressed: Bool, invertHoverOpacity: Bool = true) -> Double {
@@ -244,6 +247,7 @@ public struct StandardButtonStyle: ButtonStyle {
 
   public func makeBody(configuration: Configuration) -> some View {
     StandardButtonBody(configuration: configuration, style: self)
+      .dewButtonPointer(enabled: !disabled)
   }
 }
 
@@ -340,6 +344,7 @@ public struct ActionButtonStyle: ButtonStyle {
 
   public func makeBody(configuration: Configuration) -> some View {
     ActionButtonBody(configuration: configuration, role: role)
+      .dewButtonPointer()
   }
 
   /// Colours for `role` given the palette's background and accent.
@@ -424,6 +429,7 @@ public struct NavigationButtonStyle: ButtonStyle {
 
   public func makeBody(configuration: Configuration) -> some View {
     NavigationButtonBody(configuration: configuration, role: role, inModal: inModal)
+      .dewButtonPointer()
   }
 }
 
@@ -483,7 +489,7 @@ private struct TabActionModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .font(.system(size: 13, weight: style.weight))
       .foregroundStyle(Color.primary.opacity(style == .icon || hovering ? 0.6 : 0.5))
       // Icons rest a little fainter than hovered; at 66 % (of primary 60 %) an unselected row's lock all but vanished.

@@ -8,10 +8,17 @@ import DewCore
 /// throwaway profile. `--ui-import-browser-no-prompt` stops at the first macOS prompt instead of bringing it up (and
 /// leaves out the Keychain kinds), for unattended runs; `--ui-import-browser-open-only` only opens the import (and counts);
 /// `--ui-import-browser-profile=<folder>` imports that profile ("Default", "Profile 1") instead of the last used one.
+/// Extensions come over only when the spec names them (`chrome:extensions`): they install for real, and the report says
+/// how each one went (by store id) once all were tried, or after 5 minutes, with the list's picture
+/// (`extensions-list.png`). `--ui-import-browser-home=<dir>` reads the browser's data under that home instead of this
+/// Mac's (a copy of a profile, changed for a check); `--ui-import-browser-allow-more` then answers Dew's prompt for one
+/// whose current version asks for more with Allow (`extensions-asks-for-more.png`) and reports again once it's in. 12 s
+/// later it counts the tabs open (`tabsAfterInstalls`: none come from the installs) and takes the window
+/// (`after-installs.png`).
 @MainActor
 enum ImportScriptedRun {
   static func run(spec: String, importer: ImportSystem, app: AppState, reportDirectory: URL, noPrompt: Bool, openOnly: Bool = false,
-                  profileFolder: String? = nil, quitWhenDone: Bool) {
+                  profileFolder: String? = nil, home: String? = nil, allowMore: Bool = false, quitWhenDone: Bool) {
     let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
     guard let browser = parts.first.flatMap(ImportBrowser.init(rawValue:)) else {
       print("BROWSER-IMPORT unknown browser \(spec)")
@@ -19,7 +26,8 @@ enum ImportScriptedRun {
       return
     }
     var types = parts.count > 1 ? Set(parts[1].split(separator: ",").compactMap { ImportDataType(rawValue: String($0)) }) : Set(browser.supportedTypes)
-    types.subtract([.extensions]) // the offer opens Web Store pages
+    if parts.count < 2 { types.subtract([.extensions]) } // real installs: only when asked for
+    if let home { importer.locator = BrowserImportLocator(homeDirectory: URL(fileURLWithPath: (home as NSString).expandingTildeInPath)) }
     if noPrompt { types.subtract([.cookies, .passwords]) }
     Task { @MainActor in
       let started = Date()
@@ -64,7 +72,38 @@ enum ImportScriptedRun {
       if let problem = flow.problem { report["problem"] = ["kind": String(describing: problem.kind), "kinds": problem.kinds.map(\.rawValue).sorted()] }
       if let summary = flow.summary { report["summary"] = summaryReport(summary) }
       report["library"] = libraryReport(app.library)
+      if let installer = flow.installer {
+        let started = Date()
+        _ = await wait(seconds: 5 * 60) { installer.isFinished || installer.handledCount == installer.total }
+        report["extensionInstalls"] = installer.items.map { ["id": $0.id, "on": $0.ext.isEnabled, "state": stateName($0.state)] as [String: Any] }
+        report["extensionSeconds"] = (Date().timeIntervalSince(started) * 10).rounded() / 10
+        report["extensionsInstalled"] = installer.items.filter { importer.commands.extensions?.model.info($0.id) != nil }.map(\.id)
+        report["extensionsActiveHere"] = installer.items.filter { item in
+          importer.commands.extensions.map { $0.model.isActive(item.id, in: $0.currentWorkspaceID) } ?? false
+        }.map(\.id)
+        report["defaultAdBlocker"] = importer.commands.extensions?.currentAdBlocker
+        report["defaultPasswordManager"] = importer.commands.extensions?.currentPasswordManager
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        snapshot(app, "extensions-list", in: reportDirectory)
+        if flow.stage == .extensions { importer.finishExtensions(flow) }
+        if allowMore, !installer.awaitingApproval.isEmpty, let extensions = importer.commands.extensions {
+          report["promptShown"] = await wait(seconds: 30) { extensions.pendingPrompt != nil }
+          report["promptLines"] = extensions.pendingPrompt?.lines.count
+          try? await Task.sleep(nanoseconds: 800_000_000) // the prompt ignores a yes right as it shows
+          snapshot(app, "extensions-asks-for-more", in: reportDirectory)
+          extensions.answerExtensionPrompt(allow: true)
+          _ = await wait(seconds: 120) { installer.isFinished }
+          report["extensionInstallsAfterAllow"] = installer.items.map { ["id": $0.id, "state": stateName($0.state)] }
+          report["extensionsInstalledAfterAllow"] = installer.items.filter { extensions.model.info($0.id) != nil }.map(\.id)
+        }
+      }
       if flow.stage == .extensions { importer.finishExtensions(flow) }
+      if flow.installer != nil {
+        // What the installs left open (an extension's welcome page closes unseen): 12 s past the last one, its window.
+        try? await Task.sleep(nanoseconds: 12_000_000_000)
+        report["tabsAfterInstalls"] = app.library.regularVisibleWorkspaces.reduce(0) { $0 + $1.tabs.count }
+        snapshot(app, "after-installs", in: reportDirectory)
+      }
       finish(report, directory: reportDirectory, quit: quitWhenDone)
     }
   }
@@ -113,6 +152,24 @@ enum ImportScriptedRun {
     if icon.isEmpty { return "none" }
     if icon.hasSuffix(".circle.fill"), Int(icon.prefix { $0.isNumber }) != nil { return "numbered" }
     return icon.unicodeScalars.first?.properties.isEmojiPresentation == true || icon.count == 1 ? "emoji" : "symbol"
+  }
+
+  private static func snapshot(_ app: AppState, _ name: String, in directory: URL) {
+    guard let window = app.window else { return }
+    _ = WindowSnapshot.write(window: window, to: directory.appendingPathComponent("\(name).png"))
+  }
+
+  private static func stateName(_ state: ImportExtensionState) -> String {
+    switch state {
+    case .waiting: return "waiting"
+    case .adding: return "adding"
+    case .added: return "added"
+    case .needsApproval(let lines): return "needsApproval(\(lines.count))"
+    case .declined: return "declined"
+    case .notOnStore: return "notOnStore"
+    case .storePage: return "storePage"
+    case .stopped: return "stopped"
+    }
   }
 
   private static func errorKind(_ error: BrowserImportError) -> String {

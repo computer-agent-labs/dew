@@ -108,7 +108,7 @@ final class AppState {
   @ObservationIgnored private(set) var dragController: DragController!
   @ObservationIgnored private(set) var edgeReveal: EdgeRevealController!
   @ObservationIgnored private(set) var commandHold: CommandHoldMonitor!
-  /// Settings › Advanced › Experimental › "Workspace row": the row of workspaces under the title.
+  /// Settings › Advanced › Experimental › "Classic sidebar" off: the row of workspaces under the title.
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
   @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
@@ -592,18 +592,19 @@ final class AppState {
       for app in allWindows { app.layout.autoHideTopBar = preferences.enableAutoHideTopBar }
     case .allowThirdPartyCookies:
       enginePreferences.applyThirdPartyCookies()
-    case .orderedLockedTabList:
-      // "Organize my locked pages": every workspace is re-ordered, locked pages first.
-      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .enableAnimations:
       AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     case .preferHardwareVideoOnYouTube:
       // YouTube pages loaded from now on get the script (or no longer do).
       PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
-    case .enableWorkspaceRow:
+    case .classicSidebar:
       for app in allWindows { app.workspaceRowSettingChanged() }
-    case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints,
+      // (The Locked section follows the switch by itself: `Preferences.onClassicSidebarChange`.)
+    case .orderedLockedTabList:
+      // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
+      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
+    case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks:
       break
@@ -686,6 +687,13 @@ final class SidebarUIState {
   @ObservationIgnored var peekSuppressedID: UUID?
   /// The folder whose row's ✓ the pointer is on: its peek keeps out of the way of the ✓'s tooltip (`FolderPeek`).
   @ObservationIgnored var folderButtonHoverID: UUID?
+  /// The page whose row's button (✓, lock, ⋯, its sound, its mini-window, the caret) the pointer is on: its preview card
+  /// keeps out of the way of the button's tooltip (`PageHoverCardController`).
+  @ObservationIgnored var pageButtonHoverID: UUID? {
+    didSet { if pageButtonHoverID != oldValue { onPageButtonHoverChange?() } }
+  }
+  /// The list samples its hover again when that changes (no pointer move need come with it).
+  @ObservationIgnored var onPageButtonHoverChange: (() -> Void)?
   /// Pages just dropped into a closed folder or divider (`FolderDropIn`): its row plays the drop-in.
   var dropIn: FolderDropIn?
   /// How many times a page has landed in each closed folder or divider row: the trigger of its bounce and glow.

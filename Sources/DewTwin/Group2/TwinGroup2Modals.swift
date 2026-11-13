@@ -12,8 +12,8 @@ enum TwinGroup2Modals {
       return TwinArchivedWorkspaces(env: env, app: app)
     case .report(let request):
       return TwinReportSheet(env: env, app: app, request: request)
-    case .reports(let number):
-      return TwinReports(env: env, app: app, number: number)
+    case .reports(let code):
+      return TwinReports(env: env, app: app, code: code)
     case .extensionLauncher:
       return TwinExtensionLauncher.view(env: env, app: app)
     default:

@@ -166,7 +166,6 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     _ = flow.mayNeedRelaunch
     _ = flow.keychainAllowed
     _ = flow.extensions
-    _ = flow.requestedExtensionIDs
     _ = flow.profiles
     _ = flow.profile
     for item in flow.extensions { _ = importer.isInstalled(item.id) }
@@ -1740,14 +1739,14 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
   }
 
   override func update(_ motion: Animation? = nil) {
-    let key = flow.extensions.map { "\($0.id)|\(importer.isInstalled($0.id))|\(flow.requestedExtensionIDs.contains($0.id))" }.joined(separator: ";")
+    let key = flow.extensions.map { "\($0.id)|\(importer.isInstalled($0.id))|\(false)" }.joined(separator: ";")
       + app.palette.accent.rgba(for: effectiveAppearance).hex
     guard key != builtKey else { return }
     builtKey = key
     for row in rows { row.removeFromSuperview() }
     rows = flow.extensions.map { item in
       let installed = importer.isInstalled(item.id)
-      let requested = flow.requestedExtensionIDs.contains(item.id)
+      let requested = false
       return TwinImportExtensionRow(app: app, item: item, installed: installed, requested: requested, cache: importer.commands.imageCache) { [weak self] in
         guard let self else { return }
         self.importer.requestInstall(item.id, in: self.flow, switchToTab: false)

@@ -56,6 +56,9 @@ public final class KeyEventPipeline {
   private var holdingQuitKeyCode: UInt16?
   private let quitTimer = DelayedAction()
   private let longPressTimer = DelayedAction()
+  /// A key was pressed while the modifiers now held were down (⌥⌫): they made a shortcut, not a tap, so their release
+  /// isn't the first tap of a double-tap. Otherwise two quick ⌥⌫ (a word each) would lock ⌥ Replace in Lazy Search.
+  private var modifiersMadeAChord = false
   private let escapeUnfocus = DelayedAction()
 
   /// Day formatter for the once-a-day "Shortcuts disabled" toast.
@@ -80,6 +83,11 @@ public final class KeyEventPipeline {
     let keys = shortcutCharacters(event)
     let keyCharacter = keys.label
     let flags = event.relevantModifiers
+    // A key the pipeline sees between two modifier presses: the second press isn't a double-tap (⌥ tap, a letter, ⌥
+    // again), and the modifiers held with it don't count as a tap when let go. Held: what flagsChanged reported, not the
+    // event's flags, which carry fn on every arrow (↓ to a row, then double-tap ⌘ still locks).
+    keyboard.lastNonEmptyModifiers = nil
+    if !keyboard.currentModifiers.isEmpty { modifiersMadeAChord = true }
 
     // 1. Non-app windows: ⌘W closes them; the HTML-fullscreen video window keeps the PiP shortcut.
     if case .other(let fullscreenTabID) = snapshot.window {
@@ -196,6 +204,15 @@ public final class KeyEventPipeline {
       overrideMapping = env.guaranteedMappingState(snapshot)
     }
 
+    // 9b. The Workspaces sheet: the keys that open it close it again (the command toggles), though its search field
+    // has the keyboard and a modal is up (no mapping applies there). Only keys with ⌘, as in any field being typed in:
+    // a single key someone gave the command types its letter in the search. Held, they close it once.
+    if env.modals.modal == .workspaceOverview, snapshot.miniWindowTabID == nil, overrideMapping == nil,
+       flags.contains(.command), isShortcut(event, keys: keys, of: .showAllWorkspaces) {
+      if !event.isARepeat { env.run(.showAllWorkspaces, keyboardShortcut: true) }
+      return consumed(event)
+    }
+
     // 10. ⌃H/J/K/L: move focus to main (⇧: split) web area first; the page's smooth scroller does the scrolling.
     if flags.contains(.control), let character = keyCharacter, "jhkl".contains(character) {
       guard env.strictMappingState(snapshot) == .app else { return .passThrough }
@@ -212,8 +229,8 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
-    // 12. ⌘A selects all pages in multi-select mode.
-    if env.strictMappingState(snapshot) == .app, flags.contains(.command), keyCharacter == "a" {
+    // 12. ⌘A selects all pages in multi-select mode. ⌘A alone: ⇧⌘A is a shortcut's (the Workspaces sheet).
+    if env.strictMappingState(snapshot) == .app, flags == .command, keyCharacter == "a" {
       guard context.isSelectMode else { return .passThrough }
       env.run(.selectAllPages, keyboardShortcut: true)
       return consumed(event)
@@ -321,6 +338,15 @@ public final class KeyEventPipeline {
     return nil
   }
 
+  /// Whether the event is one of `id`'s keys in the app's mapping, matched as the dispatch matches them.
+  private func isShortcut(_ event: KeyEvent, keys: ShortcutKeyCharacters, of id: CommandID) -> Bool {
+    let eventFlags = event.relevantModifiers.subtracting(env.overrideFlag)
+    let shortcuts = (env.shortcuts.appMapping[id] ?? []).filter { !env.shortcuts.isDisabled($0) }
+    return matchTiers(event, keys: keys).contains { tier in
+      shortcuts.contains { tier.matches($0, shortcutFlags: $0.matchingModifiers(overrideFlag: env.overrideFlag), eventFlags: eventFlags) }
+    }
+  }
+
   /// ⌘; (step 11). Where no key prints ";" (French, Spanish, German…), the key macOS gives ⌘; (`commandKeyCode`), as for
   /// the mapping's ⌘ shortcuts.
   private func isToggleFocusKey(_ event: KeyEvent, keyCharacter: Character?) -> Bool {
@@ -375,6 +401,8 @@ public final class KeyEventPipeline {
           if !override { processShortcutOnKeyUp = (event.keyCode, event.modifiers, keptShortcut(event, snapshot: snapshot)) }
           return nil
         }
+        // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
+        if event.isARepeat, pair.id == .showAllWorkspaces { return consumed(event) }
         env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
         env.classicShortcutNudgeIfNeeded(for: shortcut)
         return consumed(event)
@@ -539,9 +567,10 @@ public final class KeyEventPipeline {
     if !flags.isEmpty, let last = keyboard.lastNonEmptyModifiers {
       doubleTapped = last.flags == flags && abs(last.timestamp - timestamp) < env.timing.modifierDoubleTap
     }
-    if !keyboard.currentModifiers.isEmpty {
+    if !keyboard.currentModifiers.isEmpty, !modifiersMadeAChord {
       keyboard.lastNonEmptyModifiers = (keyboard.currentModifiers, keyboard.currentModifiersTimestamp)
     }
+    if flags.isEmpty { modifiersMadeAChord = false }
     keyboard.currentModifiers = flags
     keyboard.currentModifiersTimestamp = timestamp
     keyboard.modifiersDoubleTapped = doubleTapped

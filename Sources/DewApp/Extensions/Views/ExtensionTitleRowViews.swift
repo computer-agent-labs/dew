@@ -400,7 +400,7 @@ private struct ExtensionSettingsTile: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovered ? 0.1 : 0.06)))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .dewPointerStyle(.link)
@@ -420,7 +420,7 @@ private struct ExtensionSettingsTile: View {
           }
           .contentShape(Circle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .dewPointerStyle(.link)
       .offset(x: 5, y: 5)
       .accessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")
@@ -480,7 +480,7 @@ private struct AddExtensionTile: View {
     }
     .menuStyle(.button)
     .menuIndicator(.hidden)
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .fixedSize()
     .opensMenu(items)
     .onHover { hovered = $0 }
@@ -540,7 +540,7 @@ struct ExtensionNavButton: View {
       .smoothCornerRadius(7)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .cmdHover { hovered = $0 }
   }
 }

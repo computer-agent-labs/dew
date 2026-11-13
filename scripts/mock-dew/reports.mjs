@@ -3,9 +3,9 @@
 // daily count, no file storage (each file's text, or base64 for a crash dump, is kept on the report).
 //
 // Controls (under /mock-api), standing in for the server's developer controls:
-//   POST /__mock/report-status {number, status, closedReason?, fixedInBuild?, fixedInVersion?, fixedNote?}
+//   POST /__mock/report-status {code, status, closedReason?, fixedInBuild?, fixedInVersion?, fixedNote?}
 //                                                                                a status change (fixed, with a version and note)
-//   POST /__mock/report-reply {number, text, internal?}                         the Dew team's message
+//   POST /__mock/report-reply {code, text, internal?}                           the Dew team's message
 //   GET  /__mock/reports                                                        every report, its files included
 //                                                                                (`attachments`; `crash` is the crash report's)
 
@@ -14,6 +14,9 @@ const LIMITS = {title: 120, text: 4000, reply: 4000, attachment: 2 * 1024 * 1024
 const KINDS = ['crash', 'health', 'journal', 'log', 'sample', 'metrickit', 'minidump'];
 const STATUSES = ['received', 'investigating', 'needs_info', 'planned', 'fixing', 'fixed', 'closed'];
 const ENDED = new Set(['fixed', 'closed']);
+// A report's code, as the server's (`lib/tickets.ts`): DEW- and 4 random characters of Crockford's base32.
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const codeNumber = (code) => [...code.slice(4)].reduce((n, c) => n * 32 + CODE_ALPHABET.indexOf(c), 0);
 
 function titleFrom(given, text) {
   const source = ((given || '').trim() || text.split('\n').find((l) => l.trim())?.trim() || '').replace(/\s+/g, ' ');
@@ -27,7 +30,7 @@ export function createReportsRoutes(ctx) {
   if (!state.reports) state.reports = [];
 
   const view = (t) => ({
-    number: t.number, kind: t.kind, title: t.title, text: t.text, status: t.status, closedReason: t.closedReason ?? null,
+    id: t.id, code: t.code, number: codeNumber(t.code), kind: t.kind, title: t.title, text: t.text, status: t.status, closedReason: t.closedReason ?? null,
     fixedInBuild: t.fixedInBuild ?? null, fixedInVersion: t.fixedInVersion ?? null, fixedNote: t.fixedNote ?? null, createdAt: t.createdAt, updatedAt: t.updatedForPersonAt,
     unread: t.updatedForPersonAt > t.personSeenAt, app: t.app, mac: t.mac,
     attachments: t.attachments.map(({kind, name, bytes}) => ({kind, name, bytes})),
@@ -35,7 +38,13 @@ export function createReportsRoutes(ctx) {
   const messages = (t) => t.messages.filter((m) => m.visibility === 'person').map(({author, text, at}) => ({author, text, at}));
   // A later write than the last one, even within the same millisecond (the app compares these times).
   const now = () => { state.reportClock = Math.max(Date.now(), (state.reportClock || 0) + 1); return state.reportClock; };
-  const byNumber = (n) => state.reports.find((t) => t.number === n);
+  const byCode = (code) => state.reports.find((t) => t.code === String(code || '').toUpperCase());
+  const freshCode = () => {
+    for (;;) {
+      const code = 'DEW-' + Array.from({length: 4}, () => CODE_ALPHABET[Math.floor(Math.random() * 32)]).join('');
+      if (!byCode(code)) return code;
+    }
+  };
 
   return async function route(r) {
     const {req, res, path, mount} = r;
@@ -45,7 +54,7 @@ export function createReportsRoutes(ctx) {
     if (path === '/__mock/reports' && m === 'GET') return sendJSON(res, 200, state.reports.map((t) => ({...view(t), email: t.email, crash: t.crash, attachments: t.attachments, messages: t.messages})));
     if (path === '/__mock/report-status' && m === 'POST') {
       const b = r.json() || {};
-      const t = byNumber(b.number);
+      const t = byCode(b.code);
       if (!t || !STATUSES.includes(b.status)) return sendError(res, 400, 'bad_request', 'mock: unknown report or status');
       Object.assign(t, {status: b.status, closedReason: b.status === 'closed' ? b.closedReason : undefined,
                         fixedInBuild: b.status === 'fixed' ? b.fixedInBuild : undefined,
@@ -55,7 +64,7 @@ export function createReportsRoutes(ctx) {
     }
     if (path === '/__mock/report-reply' && m === 'POST') {
       const b = r.json() || {};
-      const t = byNumber(b.number);
+      const t = byCode(b.code);
       if (!t || !b.text) return sendError(res, 400, 'bad_request', 'mock: unknown report or empty text');
       t.messages.push({author: 'dew', visibility: b.internal ? 'internal' : 'person', text: b.text, at: now()});
       if (!b.internal) t.updatedForPersonAt = now();
@@ -94,7 +103,7 @@ export function createReportsRoutes(ctx) {
         return sendError(res, 429, 'too_many_open', `You have ${LIMITS.open} open reports. Add to one of them, or wait for an answer.`);
       }
       const at = now();
-      const t = {number: state.reports.length + 1, email: user.email, kind: b.kind, title: titleFrom(b.title, text), text, status: 'received',
+      const t = {id: `tk_${state.reports.length + 1}`, code: freshCode(), email: user.email, kind: b.kind, title: titleFrom(b.title, text), text, status: 'received',
                  app: b.app, mac: b.mac, attachments, crash: attachments.find((a) => a.kind === 'crash') || null, createdAt: at, updatedForPersonAt: at, personSeenAt: at, messages: []};
       state.reports.push(t);
       return sendJSON(res, 201, {ticket: view(t)});
@@ -103,8 +112,9 @@ export function createReportsRoutes(ctx) {
       const tickets = state.reports.filter((t) => t.email === user.email).sort((a, b) => b.updatedForPersonAt - a.updatedForPersonAt).slice(0, 100).map(view);
       return sendJSON(res, 200, {tickets, unread: tickets.filter((t) => t.unread).length});
     }
-    const match = /^\/v1\/tickets\/(\d+)(\/[a-z]+)?$/.exec(path);
-    const t = match && byNumber(Number(match[1]));
+    // `DEW-7K2M`, or an app before codes' number.
+    const match = /^\/v1\/tickets\/(DEW-[0-9A-Z]{4}|\d+)(\/[a-z]+)?$/i.exec(path);
+    const t = match && (/^\d+$/.test(match[1]) ? state.reports.find((x) => codeNumber(x.code) === Number(match[1])) : byCode(match[1]));
     if (!t || t.email !== user.email) return sendError(res, 404, 'not_found', 'No such report.');
     const rest = match[2] || '';
     if (m === 'GET' && !rest) return sendJSON(res, 200, {ticket: view(t), messages: messages(t)});

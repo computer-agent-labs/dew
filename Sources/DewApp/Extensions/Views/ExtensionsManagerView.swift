@@ -106,7 +106,7 @@ struct ExtensionsManagerView: View {
             Image(systemName: "questionmark.circle\(showInfo || hoveringInfo ? ".fill" : "")")
               .foregroundColor(showInfo || hoveringInfo ? .information : Color.secondary.opacity(0.7))
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .font(.title2)
           .cmdHover { hoveringInfo = $0 }
           .e2eFrame("extensions.info.toggle")
@@ -145,7 +145,7 @@ struct ExtensionsManagerView: View {
             .background(Color.information)
             .smoothCornerRadius(5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .e2eFrame("extensions.info.gotIt")
       }
       .frame(maxHeight: 15)
@@ -306,7 +306,7 @@ struct ExtensionSectionTitle: View {
       Text(title).fontWeight(.medium).foregroundColor(.secondary).lineLimit(1)
       if !keycaps.isEmpty {
         HStack(spacing: 0) {
-          ForEach(Array(keycaps.enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: 16, style: .primary) }
+          ForEach(Array(ShortcutModifiers.menuOrdered(keycaps).enumerated()), id: \.offset) { _, key in KeycapView(token: key, size: 16, style: .primary) }
         }
       }
       Spacer()
@@ -370,7 +370,7 @@ struct ExtensionManagerTile: View {
             .foregroundColor(isPinned ? theme.accent.opacity(pinHovered ? 0.7 : 1) : Color.secondary.opacity(pinHovered ? 0.5 : 0.1))
             .opacity(pinHovered ? 0.7 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .cmdHover { pinHovered = $0 }
         .dewToolTip(isPinned ? "Unpin" : "Pin to left panel")
         .accessibilityLabel(isPinned ? "Unpin \(info.name)" : "Pin \(info.name)")
@@ -518,7 +518,7 @@ struct ExtensionsStoreGrid: View {
         }
         .cmdHover { hovered = $0 }
         Button(action: openDetail) { Image(systemName: "info.circle.fill").foregroundColor(.secondary) }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .dewToolTip("Open in the Web Store")
           .accessibilityLabel("Open \(entry.name) in the Web Store")
           .padding(10)

@@ -26,6 +26,10 @@ final class OnboardingSystem {
   var showsAllSources = false
   /// "Start fresh": no import, Pick your apps next.
   private(set) var startedFresh = false
+  /// An import landed before a relaunch (the flow's summary is gone with it): the preview keeps the user's library.
+  private(set) var importLanded = false
+  /// Pick your apps' place on the path as it was before a relaunch (nil: none kept).
+  @ObservationIgnored private var keptShowsApps: Bool?
   @ObservationIgnored private var importPrepared = false
   /// Follows the flow while it imports, waits for a permission or shows a problem (`followImport`).
   @ObservationIgnored private var importFollower: Task<Void, Never>?
@@ -68,6 +72,11 @@ final class OnboardingSystem {
   var keepInDock = true
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
+  /// Dew can be kept there: it's in an Applications folder (not run from its disk image or Downloads). Read with
+  /// `isInDock`.
+  private(set) var canKeepInDock = true
+  /// The welcome card offers "Keep Dew in the Dock".
+  var offersKeepInDock: Bool { !isInDock && canKeepInDock }
 
   // MARK: Shell hooks
 
@@ -75,6 +84,11 @@ final class OnboardingSystem {
   @ObservationIgnored var onFinished: () -> Void = {}
   /// Snapshot/test builds: never touch the system default browser.
   @ObservationIgnored var allowsDefaultBrowserChange = true
+  /// Tests: stands in for macOS's default-browser prompt (returns once "answered").
+  @ObservationIgnored var askForDefault: (() async -> Void)?
+  /// macOS's default-browser call while it's out (it returns once its prompt is answered).
+  @ObservationIgnored private var macOSCall: Task<Bool, Never>?
+  @ObservationIgnored private var defaultAskCancelled = false
   /// Snapshot/test builds: never touch the Dock.
   @ObservationIgnored var allowsDockChange = true
   /// Tests: the Dock as it would be.
@@ -115,6 +129,7 @@ final class OnboardingSystem {
       return app.onboarding === self && !app.requiresSignIn
     }
     followSignIn(app)
+    resumeWhereItWas()
     onFinished = { [weak app] in
       guard let app else { return }
       app.backend?.account.finishedSetup()
@@ -136,16 +151,35 @@ final class OnboardingSystem {
     return true
   }
 
+  /// A relaunch mid-setup (a quit, the import's Quit & Reopen): setup opens at the page it had reached, with what was
+  /// decided before it (Start fresh, an import that landed); Back still reaches the browsers.
+  private func resumeWhereItWas() {
+    let state = store.load()
+    guard let page = state.resumePage, !model.completed else { return }
+    startedFresh = state.startedFresh ?? false
+    importLanded = state.importLanded ?? false
+    keptShowsApps = state.showsApps
+    updatePath()
+    model.go(to: page)
+  }
+
   /// The page changed: what it needs.
   func pageDidAppear() {
+    if !model.completed {
+      store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil,
+                         showsApps: model.showsApps)
+    }
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
     if model.page != .importData { stopWaitingForSwitch() }
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
+    case .apps: adoptAppsAlreadyAdded()
     case .defaultBrowser: refreshDefaultBrowser()
-    case .welcome: isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
+    case .welcome:
+      isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
+      canKeepInDock = dock.canAdd(Bundle.main.bundleURL)
     default: break
     }
   }
@@ -153,6 +187,27 @@ final class OnboardingSystem {
   private func finish() {
     store.markCompleted()
     onFinished()
+  }
+
+  /// The route was taken (`follow(_:)`): a later check-in doesn't change it under the user.
+  @ObservationIgnored private var routeTaken = false
+
+  /// The signed-in account's route (`DewAccount.SetupRoute`), taken once, before setup has moved on: the whole setup, or
+  /// the short one (its library comes by sync, which the account's routing turns on: `AppState.syncLibraryOnNewMac`).
+  func follow(_ route: DewAccount.SetupRoute) {
+    guard !routeTaken, !model.completed else { return }
+    let untouched = model.page == .importData && model.importStage == .pick
+    switch route {
+    case .full:
+      routeTaken = true
+    case .short:
+      // A setup already under way (resumed past the browsers) keeps its path unless it's on the short one's pages.
+      guard untouched || [.defaultBrowser, .welcome].contains(model.page) else { routeTaken = true; return }
+      routeTaken = true
+      model.takeShortPath()
+    case .serverWithoutFlag:
+      break
+    }
   }
 
   /// A returning account already completed setup on another profile/device.
@@ -167,6 +222,10 @@ final class OnboardingSystem {
   private func updatePath() {
     if startedFresh { model.showsApps = true; return }
     if let summary = importSummary { model.showsApps = summary.applets == 0 && libraryAppletCount == 0; return }
+    // Before a relaunch: what it brought is in the library now.
+    // Before a relaunch: the path as it was (the library now holds the apps setup added, which mustn't take Pick your
+    // apps away), else what it brought.
+    if importLanded { model.showsApps = keptShowsApps ?? (libraryAppletCount == 0); return }
     model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
   }
 
@@ -232,6 +291,20 @@ final class OnboardingSystem {
     if isOn(row) { flow.selectedTypes.subtract(row.types) } else { flow.selectedTypes.formUnion(row.types) }
   }
 
+  /// The browser's profiles when it has several (each ticked unless left out), else none.
+  var importProfiles: [ImportProfile] { importFlow.map { $0.showsProfiles ? $0.profiles : [] } ?? [] }
+  func isProfileOn(_ profile: ImportProfile) -> Bool { importFlow?.isIncluded(profile) ?? false }
+  /// Where a profile lands ("Personal", an existing Dew profile's name; nil: a new one of its own).
+  func importDestination(_ profile: ImportProfile) -> String? {
+    guard let importer, let flow = importFlow else { return nil }
+    return importer.destination(of: profile, in: flow)
+  }
+
+  func toggleProfile(_ profile: ImportProfile) {
+    guard let importer, let flow = importFlow, flow.stage != .importing else { return }
+    importer.toggleProfile(profile, in: flow)
+  }
+
   /// Something came over (the result, and the user's library in the preview from then on).
   var importSummary: BrowserImportSummary? {
     guard let summary = importFlow?.summary, !summary.succeeded.isEmpty else { return nil }
@@ -255,8 +328,6 @@ final class OnboardingSystem {
     importFollower = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         guard let self, let flow = self.importFlow, self.model.page == .importData else { return }
-        // The extensions it found: their Web Store pages open behind the setup (once each).
-        if flow.stage == .extensions { self.importer?.requestAllInstalls(flow) }
         let stage = Self.stage(of: flow)
         if self.model.importStage != stage { self.model.importStage = stage }
         if stage == .done { self.updatePath() }
@@ -291,7 +362,6 @@ final class OnboardingSystem {
     if flow.stage == .importing { importer.cancelImport(flow); return }
     if importSummary != nil {
       importer.finishWithoutDeclined(flow)
-      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
       model.importStage = .done
       updatePath()
     } else if flow.problem?.canContinueWithout == true {
@@ -309,7 +379,6 @@ final class OnboardingSystem {
   func leaveImport() {
     if let importer, let flow = importFlow {
       if flow.problem != nil { importer.finishWithoutDeclined(flow) }
-      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
     }
     importFollower?.cancel()
     updatePath()
@@ -402,6 +471,25 @@ final class OnboardingSystem {
     }
   }
 
+  /// The tiles' apps already among the applets that setup isn't keeping track of: added before a relaunch (setup starts
+  /// over, its picks stay in the sidebar). They show picked and count as setup's, so picking one again doesn't add it a
+  /// second time, and unpicking it takes it off as it would have before the relaunch.
+  private func adoptAppsAlreadyAdded() {
+    guard let app else { return }
+    let tracked = Set(addedApplets.values)
+    for applet in app.library.applets(for: app.library.currentWorkspace) where !tracked.contains(applet.id) {
+      guard let host = AppletCatalog.normalizedHost(applet.url?.host()),
+            let choice = Self.appChoices.first(where: { choice in
+              addedApplets[choice.id] == nil && AppletCatalog.all.first { $0.id == choice.id }?.hosts.contains(host) == true
+            }) else { continue }
+      addedApplets[choice.id] = applet.id
+      if !pickedApps.contains(choice.id) { pickedApps.append(choice.id) }
+    }
+  }
+
+  /// Picks Continue will add (not already applets): what its "Add N apps" counts.
+  var newPickCount: Int { pickedApps.filter { addedApplets[$0] == nil }.count }
+
   /// "Skip for now".
   func skipApps() {
     pickedApps = Array(addedApplets.keys)
@@ -444,22 +532,53 @@ final class OnboardingSystem {
     defaultBrowserName = appURL.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
   }
 
-  /// "Make Dew my default": asks macOS (the system shows its confirmation), then waits up to 6 s for the change.
-  /// Stays on the page when declined, and says so.
+  /// "Make Dew my default": asks macOS (the system shows its prompt) and waits for the answer: macOS's no, or a yes
+  /// read back, or its prompt gone (`DefaultBrowserWait`), whichever comes first. Stays on the page when declined, and
+  /// says so. While the prompt is up the page waits (`askingForDefault`): the preview and Back follow it; Not now goes on.
   private func makeDewDefault() async -> Bool {
     refreshDefaultBrowser()
     if dewIsDefault { return true }
-    guard allowsDefaultBrowserChange else { return true }
+    let ask: (() async -> Void)? = askForDefault ?? (allowsDefaultBrowserChange ? { [weak self] in
+      guard let self else { return }
+      // A call still out (Not now left its prompt up, then Back and ask again): wait on it rather than ask twice.
+      let call = macOSCall ?? Task { await DefaultBrowser.askMacOS() }
+      macOSCall = call
+      _ = await DefaultBrowserWait(ask: { await call.value }, isDefault: { DefaultBrowser.isDew },
+                                   promptShowing: { IntroStage.promptShowing }, changing: { DefaultBrowser.handlesHTTP },
+                                   stopped: { [weak self] in self?.defaultAskCancelled ?? true },
+                                   onAnswer: { [weak self] in
+                                     self?.macOSCall = nil
+                                     self?.defaultAnswerArrived()
+                                   }).run()
+    } : nil)
+    guard let ask else { return true }
     // One ask at a time (Return fires the button too): two would mean two of macOS's prompts.
     guard !askingForDefault else { return false }
     askingForDefault = true
+    defaultAskCancelled = false
     // Asking again after a decline: the page says macOS is about to ask, not that it was declined.
     defaultDeclined = false
     defer { askingForDefault = false }
-    _ = await DefaultBrowser.makeDewDefault()
+    await ask()
     refreshDefaultBrowser()
-    defaultDeclined = !dewIsDefault
+    defaultDeclined = !dewIsDefault && !defaultAskCancelled
     return dewIsDefault
+  }
+
+  /// Not now while macOS asks (someone who never answers would wait for ever): setup goes on. Dew
+  /// can't take macOS's prompt away, so it stays until it's answered, and the answer still counts (`defaultAnswerArrived`).
+  func notNowWhileAsking() {
+    guard askingForDefault else { return }
+    defaultAskCancelled = true
+    model.advance()
+  }
+
+  /// macOS's call came back after the page stopped waiting (its prompt had gone, or Not now): the page reads the
+  /// default browser again, so a yes that was slow to show, or came after Not now, still counts.
+  private func defaultAnswerArrived() {
+    guard !askingForDefault else { return }
+    refreshDefaultBrowser()
+    if dewIsDefault { defaultDeclined = false }
   }
 
   // MARK: Welcome
@@ -479,7 +598,7 @@ final class OnboardingSystem {
   var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
 
   private func keepInDockIfAsked() {
-    guard keepInDock, !isInDock, allowsDockChange else { return }
+    guard keepInDock, offersKeepInDock, allowsDockChange else { return }
     if dock.add(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier) { isInDock = true }
   }
 }
@@ -492,6 +611,12 @@ protocol SetupDock {
   func contains(_ appURL: URL, bundleID: String?) -> Bool
   /// Adds the app at the end of the kept apps; false when it couldn't.
   func add(_ appURL: URL, bundleID: String?) -> Bool
+  /// The app at `appURL` can be kept there (`add` would take it).
+  func canAdd(_ appURL: URL) -> Bool
+}
+
+extension SetupDock {
+  func canAdd(_ appURL: URL) -> Bool { true }
 }
 
 /// The real Dock: its preferences, then a restart of the Dock so it shows (as the Dock's own "Keep in Dock" would).
@@ -510,10 +635,15 @@ struct SystemDock: SetupDock {
     }
   }
 
+  /// Only an app in an Applications folder: one run from its disk image (gone once it's ejected) or Downloads isn't kept.
+  func canAdd(_ appURL: URL) -> Bool {
+    let path = appURL.standardizedFileURL.path
+    return ["/Applications/", NSHomeDirectory() + "/Applications/"].contains { path.hasPrefix($0) }
+  }
+
   func add(_ appURL: URL, bundleID: String?) -> Bool {
     let path = appURL.standardizedFileURL.path
-    let applications = ["/Applications/", NSHomeDirectory() + "/Applications/"]
-    guard applications.contains(where: { path.hasPrefix($0) }), !contains(appURL, bundleID: bundleID) else { return false }
+    guard canAdd(appURL), !contains(appURL, bundleID: bundleID) else { return false }
     var tiles = CFPreferencesCopyAppValue(Self.key, Self.domain) as? [[String: Any]] ?? []
     var data: [String: Any] = [
       "file-data": ["_CFURLString": appURL.absoluteString, "_CFURLStringType": 15],

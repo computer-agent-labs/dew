@@ -27,6 +27,13 @@ struct CommandModalLayer: View {
       ModalBackdropLayer(shown: shows, blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground) {
         modals.clickOut(keyboardShortcut: false)
       }
+      if miniWindowTabID == nil, system.env.recentPages.isVisible {
+        Color.clear.contentShape(Rectangle()).onTapGesture { system.env.recentPages.cancel() }
+        RecentPagesSwitcherView(env: system.env, maxHeight: windowSize.height - 32)
+          .frame(width: min(620, windowSize.width - 32))
+          .glassPanelShadow()
+          .padding(.top, max(16, (windowSize.height - min(CGFloat(system.env.recentPages.pages.count * 45 + 44), windowSize.height - 32)) / 2))
+      }
       if let modal = modals.modal, shows {
 
         let dimensions = ModalLayout.dimensions(for: modal)
@@ -69,7 +76,10 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.sizingOptions = []
     view.safeAreaRegions = []
     let modals = system.env.modals
-    view.receivesEvents = { [weak modals] in modals.map { CommandModalLayer.showsContent($0) } ?? false }
+    let recentPages = system.env.recentPages
+    view.receivesEvents = { [weak modals, weak recentPages] in
+      recentPages?.isVisible == true || (modals.map { CommandModalLayer.showsContent($0) } ?? false)
+    }
     system.modalHostingView = view
     return view
   }
@@ -243,7 +253,8 @@ struct CommandModalContent: View {
   let modal: Modal
   let modalID: UUID
   let windowSize: CGSize
-  /// The top bar above the layer's modals (the report sheet keeps clear of it: `ReportSheetRoom`).
+  /// The top bar above the layer's modals (the report sheet keeps clear of it: `ReportSheetRoom`; the Workspaces sheet
+  /// sizes itself from the window less it).
   var topBarHeight: CGFloat = 0
 
   private var env: CommandEnvironment { system.env }
@@ -280,6 +291,17 @@ struct CommandModalContent: View {
 
     case .archivedWorkspaces:
       ArchivedWorkspacesModalView(env: env)
+
+    case .workspaceOverview:
+      if let app = env.context as? AppState {
+        WorkspaceOverviewModalView(app: app, env: env, size: WorkspaceOverviewLayout.size(in: windowSize, topBarHeight: topBarHeight))
+      }
+
+    case .shelves:
+      ShelvesModalView(env: env)
+
+    case .shelfPicker(let request):
+      ShelfPickerModalView(request: request)
 
     case .appletPicker:
       AppletPickerModalView(env: env)
@@ -348,8 +370,8 @@ struct CommandModalContent: View {
       ReportSheetView(request: request, room: ReportSheetRoom(windowHeight: windowSize.height, topBar: topBarHeight,
                                                               top: ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)))
 
-    case .reports(let number):
-      ReportsModalView(number: number)
+    case .reports(let code):
+      ReportsModalView(code: code)
 
     case .workspaceMoveView(let target):
       WorkspaceMoveModalView(target: target)

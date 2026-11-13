@@ -62,6 +62,8 @@ final class DewToolTipSession {
   /// This window moved or changed size: whether that took the control from under the pointer
   /// (`DewToolTipAnchor.Coordinator`).
   @ObservationIgnored var leftPointer: ((ObjectIdentifier) -> Bool)?
+  /// The pointer is over the control (`DewToolTipAnchor.Coordinator`): which of two bubbles stays (`mayPresent`).
+  @ObservationIgnored var pointerIsOver: (() -> Bool)?
   /// It takes no part in tooltips showing at once after one another: a cut-off text, a control inside a row.
   var alwaysWaits: Bool { kind == .reveal || inLane }
   @ObservationIgnored private var task: Task<Void, Never>?

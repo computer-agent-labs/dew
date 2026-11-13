@@ -156,49 +156,6 @@ final class SubtabUseCaseTests: XCTestCase {
 }
 
 @MainActor
-final class LockedTabOrderingTests: XCTestCase {
-  private var workspace: Workspace!
-  private var library: BrowserLibrary!
-
-  override func setUp() async throws {
-    library = Fixture.library()
-    workspace = Fixture.workspace("W", in: library)
-  }
-
-  @discardableResult
-  private func tab(_ host: String, locked: Bool) -> BrowserTab {
-    let t = Fixture.tab("https://\(host)", in: workspace)
-    t.locked = locked
-    return t
-  }
-
-  func testOrderingDisabled_isNil() {
-    let locked = tab("locked", locked: true)
-    XCTAssertNil(LockedTabOrdering.reorderTarget(for: locked, orderedLockedTabList: false))
-  }
-
-  func testLockedTab_alreadyAtTop_isNil() {
-    let l1 = tab("l1", locked: true); tab("l2", locked: true); tab("u1", locked: false)
-    XCTAssertNil(LockedTabOrdering.reorderTarget(for: l1, orderedLockedTabList: true))
-  }
-
-  func testLockedTab_belowAnUnlockedTab_movesAboveIt() throws {
-    let u1 = tab("u1", locked: false)
-    let l1 = tab("l1", locked: true)
-    let target = try XCTUnwrap(LockedTabOrdering.reorderTarget(for: l1, orderedLockedTabList: true))
-    XCTAssertEqual(target.tab, u1)
-    XCTAssertTrue(target.isAbove)
-  }
-
-  func testUnlockedTab_aboveLockedTabs_movesBelowThem() throws {
-    let u1 = tab("u1", locked: false); tab("l1", locked: true); let l2 = tab("l2", locked: true)
-    let target = try XCTUnwrap(LockedTabOrdering.reorderTarget(for: u1, orderedLockedTabList: true))
-    XCTAssertEqual(target.tab, l2)
-    XCTAssertFalse(target.isAbove)
-  }
-}
-
-@MainActor
 final class TabRemovalSelectionTests: XCTestCase {
   private var workspace: Workspace!
   private var library: BrowserLibrary!

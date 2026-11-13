@@ -14,6 +14,22 @@ import GRDB
 ///   first new workspace, locked);
 /// - cookies → `cookieSink` (the engine's `setCookies`) with every attribute, in batches;
 /// - passwords → `passwordSink` (Dew Keychain).
+/// Where one source profile's import lands (several profiles of a browser imported at once): Personal (the browser's
+/// last-used profile, or the only one), or a Dew profile named after the source profile —
+/// found by name on a re-import, else made — whose cookies, applets and workspaces are its own. History, bookmarks and
+/// passwords are shared.
+public struct BrowserImportTarget: Sendable, Equatable {
+  /// The source profile's name; nil: Personal.
+  public var profileName: String?
+  /// The tag its bookmarks get besides the browser's (several profiles imported at once).
+  public var profileTag: String?
+  public init(profileName: String? = nil, profileTag: String? = nil) {
+    self.profileName = profileName
+    self.profileTag = profileTag
+  }
+  public static let personal = BrowserImportTarget()
+}
+
 @MainActor
 public struct BrowserImportApplier {
   /// Old threshold for turning the bookmarks bar into a workspace.
@@ -28,10 +44,16 @@ public struct BrowserImportApplier {
     self.database = database
   }
 
-  /// Applies everything in `payload`. `cookieSink` receives `HTTPCookie`s and returns how many were stored;
-  /// `passwordSink` the logins, returning how many were saved.
-  public func apply(_ payload: BrowserImportPayload, cookieSink: (([HTTPCookie]) async -> Int)? = nil,
+  /// Applies everything in `payload` into `target`. `cookieSink` receives `HTTPCookie`s for a Chromium profile (the
+  /// target's) and returns how many were stored; `passwordSink` the logins, returning how many were saved.
+  public func apply(_ payload: BrowserImportPayload, into target: BrowserImportTarget = .personal,
+                    cookieSink: (([HTTPCookie], ProfileKind) async -> Int)? = nil,
                     passwordSink: (([ImportedPassword]) async -> Int)? = nil) async throws -> BrowserImportSummary {
+    // A Dew profile is made only for a source profile that brings something of its own (windows or spaces, a bookmarks
+    // bar, favorites, cookies): one with only history or bookmarks shares those and makes none.
+    let ownsSomething = !payload.session.isEmpty || !payload.applets.isEmpty || !payload.cookies.isEmpty
+      || !(payload.bookmarks?.bar.isEmpty ?? true)
+    let profile = target.profileName == nil || ownsSomething ? dewProfile(for: target, browser: payload.browser) : nil
     var summary = BrowserImportSummary(browser: payload.browser)
     summary.succeeded = payload.succeeded
     summary.failures = payload.failures
@@ -43,7 +65,8 @@ public struct BrowserImportApplier {
     if !history.isEmpty || bookmarks != nil {
       let counts = try await database.writer.write { db in
         let historyCounts = try Self.writeHistory(history, in: db)
-        let bookmarkCounts = try bookmarks.map { try Self.writeBookmarks($0, browserTag: browserTag, in: db) } ?? (bookmarks: 0, tags: 0)
+        let bookmarkCounts = try bookmarks.map { try Self.writeBookmarks($0, browserTag: browserTag, profileTag: target.profileTag, in: db) }
+          ?? (bookmarks: 0, tags: 0)
         return (historyCounts.items, historyCounts.visits, bookmarkCounts.bookmarks, bookmarkCounts.tags)
       }
       summary.historyItems = counts.0
@@ -54,21 +77,37 @@ public struct BrowserImportApplier {
 
     var created: [Workspace] = []
     if let bookmarks, let favorites = favoritesWorkspace(bookmarks) { created.append(favorites) }
-    created += payload.session.map(makeWorkspace)
+    var unnamedFolders: [UUID] = []
+    created += payload.session.map { makeWorkspace($0, unnamedFolders: &unnamedFolders) }
+    // Another profile's: on that profile, and named so (a browser's windows; Arc's and Zen's spaces keep their names).
+    if let profile, !profile.isPersonal {
+      for workspace in created {
+        workspace.profileID = profile.id
+        if workspace.title == "Favorites" || !payload.browser.importsSpaces {
+          workspace.title = "\(workspace.title ?? "") (\(profile.name))"
+        }
+      }
+    }
     // A second import of the same windows or spaces (setup's import, then Import from Browser; or the same browser
     // twice) adds nothing for them: history and bookmarks already de-duplicate.
     created.removeAll(where: isAlreadyImported)
     // Favorites past the applet places that an earlier import already made locked pages (its "Favorites" folder) don't
     // come in again: with every space already imported, they'd make a new "Favorites" workspace each time.
-    let lockedPages = Set(library.workspacesArray.flatMap(\.tabs).filter(\.locked).compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
-    let overflow = addApplets(payload.applets, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
+    // Only the target profile's workspaces: another profile's favorites go in its own Favorites folder.
+    let targetProfileID = profile.flatMap { $0.isPersonal ? nil : $0.id }
+    let lockedPages = Set(library.workspacesArray.filter { $0.profileID == targetProfileID }.flatMap(\.tabs).filter(\.locked)
+      .compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
+    let appletScope: AppletScope = profile.map { $0.isPersonal ? .shared : .profile($0.id) } ?? .shared
+    let overflow = addApplets(payload.applets, in: appletScope, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
     if !overflow.isEmpty {
-      let target = created.first { !payload.session.isEmpty && $0.title != "Favorites" } ?? {
-        let workspace = Workspace(title: "Favorites", icon: "⭐️")
+      let favoritesTitle = profile.map { $0.isPersonal ? "Favorites" : "Favorites (\($0.name))" } ?? "Favorites"
+      let folderTarget = created.first { !payload.session.isEmpty && $0.title != favoritesTitle } ?? {
+        let workspace = Workspace(title: favoritesTitle, icon: "⭐️")
+        if let profile, !profile.isPersonal { workspace.profileID = profile.id }
         created.append(workspace)
         return workspace
       }()
-      addFavoritesFolder(overflow, to: target)
+      addFavoritesFolder(overflow, to: folderTarget)
     }
     var index = CreateWorkspaceUseCase.insertionIndex(in: library)
     for workspace in created {
@@ -80,13 +119,17 @@ public struct BrowserImportApplier {
       summary.folders += workspace.folders.count
     }
     summary.workspaces = created.count
+    // Only folders whose workspace came in (one already imported was left out, and its folder with it).
+    let createdFolders = Set(created.flatMap(\.folders).map(\.id))
+    summary.unnamedFolders = unnamedFolders.filter(createdFolders.contains)
     if library.currentWorkspace == nil, let first = created.first { library.currentWorkspace = first }
 
     if let cookieSink, !payload.cookies.isEmpty {
       let cookies = payload.cookies.compactMap(\.httpCookie)
+      let engineProfile = profile?.engineProfile ?? .shared
       var stored = 0
       for start in stride(from: 0, to: cookies.count, by: Self.cookieBatchSize) {
-        stored += await cookieSink(Array(cookies[start..<min(start + Self.cookieBatchSize, cookies.count)]))
+        stored += await cookieSink(Array(cookies[start..<min(start + Self.cookieBatchSize, cookies.count)]), engineProfile)
       }
       summary.cookies = stored
     }
@@ -98,19 +141,51 @@ public struct BrowserImportApplier {
 
   // MARK: Applets
 
-  /// Arc favorites / Zen essentials into the shared applets (pages already there are skipped); returns the ones that
-  /// didn't fit.
-  func addApplets(_ sources: [ImportedSessionTab], summary: inout BrowserImportSummary) -> [ImportedSessionTab] {
+  /// The name a source profile's Dew profile has: its own, or "<Name> (<Browser>)" when that's Personal's (or what
+  /// Personal was renamed to; case aside), so a profile named "Personal" never becomes "Personal 2", "Personal 3"… on
+  /// each import. The same name finds it again next time.
+  public static func dewProfileName(source: String, browser: ImportBrowser, personalName: String) -> String {
+    var name = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    func isPersonals(_ candidate: String) -> Bool { candidate.caseInsensitiveCompare(personalName) == .orderedSame }
+    if isPersonals(name) { name = "\(name) (\(browser.displayName))" }
+    // Personal renamed to that very name too: a fixed suffix, the same at every import.
+    while isPersonals(name) { name += " 2" }
+    return name
+  }
+
+  /// The existing Dew profile (not Personal) a source profile lands in, by `dewProfileName`; nil when there's none yet.
+  public static func existingDewProfile(source: String, browser: ImportBrowser, in library: BrowserLibrary) -> BrowserProfile? {
+    let name = dewProfileName(source: source, browser: browser, personalName: library.personalProfile.name)
+    return library.profiles.first { !$0.isPersonal && $0.name.caseInsensitiveCompare(name) == .orderedSame }
+  }
+
+  /// The Dew profile `target` lands in: Personal, or the one of the source profile's name (`dewProfileName`), made if
+  /// there's none (a renamed one isn't found: an import makes a new one with the source's name).
+  func dewProfile(for target: BrowserImportTarget, browser: ImportBrowser) -> BrowserProfile? {
+    guard let source = target.profileName?.trimmingCharacters(in: .whitespacesAndNewlines), !source.isEmpty else {
+      return library.personalProfile
+    }
+    if let existing = Self.existingDewProfile(source: source, browser: browser, in: library) { return existing }
+    let name = Self.dewProfileName(source: source, browser: browser, personalName: library.personalProfile.name)
+    let profile = BrowserProfile(name: BrowserProfile.uniqueName(name, avoiding: library.profiles.map(\.name)),
+                                 color: ProfileColor.next(after: library.profiles.map(\.color)))
+    library.addProfile(profile)
+    return profile
+  }
+
+  /// Arc favorites / Zen essentials into the applets of `scope` (pages already there are skipped); returns the ones
+  /// that didn't fit.
+  func addApplets(_ sources: [ImportedSessionTab], in scope: AppletScope = .shared, summary: inout BrowserImportSummary) -> [ImportedSessionTab] {
     var overflow: [ImportedSessionTab] = []
-    var known = Set(library.applets(in: .shared).compactMap { $0.url.map(Self.pageKey) })
+    var known = Set(library.applets(in: scope).compactMap { $0.url.map(Self.pageKey) })
     for source in sources where known.insert(Self.pageKey(source.url)).inserted {
-      guard library.applets(in: .shared).count < BrowserLibrary.maxApplets else {
+      guard library.applets(in: scope).count < BrowserLibrary.maxApplets else {
         overflow.append(source)
         continue
       }
       let tab = BrowserTab(url: source.url, title: source.title ?? "")
       tab.overriddenTitle = source.overriddenTitle
-      library.insertApplet(tab, in: .shared)
+      library.insertApplet(tab, in: scope)
       summary.applets += 1
     }
     return overflow
@@ -128,6 +203,8 @@ public struct BrowserImportApplier {
       workspace.insertIntoTabs(tab, at: offset)
       tab.setMembership(FolderMembership(folderID: folder.id))
     }
+    // Its pages are locked: a locked folder, in the Locked section (`LockedSection`).
+    LockedSection.repair(workspace, migrating: true)
     FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
   }
@@ -139,7 +216,7 @@ public struct BrowserImportApplier {
     let pages = Set(workspace.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
     guard let title = workspace.title else { return false }
     return library.workspacesArray.contains { existing in
-      existing !== workspace && existing.title?.caseInsensitiveCompare(title) == .orderedSame
+      existing !== workspace && existing.profileID == workspace.profileID && existing.title?.caseInsensitiveCompare(title) == .orderedSame
         && pages.isSubset(of: Set(existing.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) }))
     }
   }
@@ -220,7 +297,8 @@ public struct BrowserImportApplier {
     return trimmed
   }
 
-  nonisolated static func writeBookmarks(_ bookmarks: ImportedBookmarks, browserTag: String, in db: Database) throws -> (bookmarks: Int, tags: Int) {
+  nonisolated static func writeBookmarks(_ bookmarks: ImportedBookmarks, browserTag: String, profileTag: String? = nil,
+                                         in db: Database) throws -> (bookmarks: Int, tags: Int) {
     var seen = Set<String>()
     for entry in (bookmarks.bar + bookmarks.other).flatMap({ $0.flattened() }) {
       let url = entry.bookmark.url
@@ -256,6 +334,12 @@ public struct BrowserImportApplier {
   /// An Arc / Zen space (or a browser window). Their folders become folders (`PageFolder`), and the folders inside them
   /// dividers there (one level of folders; deeper ones are named by their path below the folder).
   func makeWorkspace(_ source: ImportedSessionWorkspace) -> Workspace {
+    var unnamed: [UUID] = []
+    return makeWorkspace(source, unnamedFolders: &unnamed)
+  }
+
+  /// As above; `unnamedFolders` gets the folders made from tab groups without a name of their own.
+  func makeWorkspace(_ source: ImportedSessionWorkspace, unnamedFolders: inout [UUID]) -> Workspace {
     let workspace = Workspace(title: source.title, icon: source.icon)
     var folders: [String: PageFolder] = [:]
     for tabSource in source.tabs {
@@ -274,6 +358,7 @@ public struct BrowserImportApplier {
         folder = PageFolder(name: name)
         workspace.insertFolder(folder)
         folders[name] = folder
+        if tabSource.folderIsUnnamed { unnamedFolders.append(folder.id) }
       }
       var divider: PageDivider?
       if path.count > 1 {
@@ -288,6 +373,9 @@ public struct BrowserImportApplier {
       }
       tab.setMembership(FolderMembership(folderID: folder.id, dividerID: divider?.id))
     }
+    // Arc's and Zen's folders hold pinned pages: locked folders, in the Locked section; one that came with unpinned
+    // pages too is split (`LockedSection.repair`). Pinned pages outside folders go above the hairline as they are.
+    LockedSection.repair(workspace, migrating: true)
     FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
     workspace.secondaryTab = workspace.secondaryTabs.first

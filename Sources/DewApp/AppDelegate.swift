@@ -207,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in pendingURLs { open(url) }
         pendingURLs = []
         if app.onboarding == nil { importer?.resumePendingImport() }
+        importer?.resumeExtensionInstalls()
         return
       }
       if !AppActivation.startedInBackground { AppActivation.activate() }
@@ -218,6 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
                               openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
                               profileFolder: options.passthroughSwitches["ui-import-browser-profile"].flatMap { $0 },
+                              home: options.passthroughSwitches["ui-import-browser-home"].flatMap { $0 },
+                              allowMore: options.passthroughSwitches.keys.contains("ui-import-browser-allow-more"),
                               quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
       } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
         LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
@@ -227,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       for url in pendingURLs { open(url) }
       pendingURLs = []
       if app.onboarding == nil { importer?.resumePendingImport() }
+      importer?.resumeExtensionInstalls()
       PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
     }
   }
@@ -298,8 +302,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let importer = ImportSystem(commands: commands, library: app.library, database: app.database, engine: app.engine)
     // The profile's own preferences (a `--user-data-dir` profile has its own suite, never the installed app's).
     importer.defaults = Self.profileDefaults(options)
-    importer.onImportApplied = { [weak app] _ in
+    importer.accountKey = options.accountDirectory?.lastPathComponent ?? ""
+    importer.setupIsShowing = { [weak app] in app?.onboarding != nil }
+    importer.onImportApplied = { [weak app] summary in
       guard let app else { return }
+      // Imported tab groups without a name: Dew Agent names them in the background (Name pages and workspaces on).
+      AppExtras.core?.importedUnnamedFolders(summary.unnamedFolders, in: app)
       Task { @MainActor in
         await app.historyIndex.reload(from: app.history)
         for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
@@ -307,6 +315,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     importer.importLegacySigmaOS = { [weak self] in if let app = self?.appState { LegacyImportFlow.run(app: app) } }
     self.importer = importer
+    // Lazy Search lists the agents asking a question or at work (`AppChatExtras.commandsMade`).
+    AppExtras.appChat?.commandsMade(env, app: app)
     PermissionGuide.shared.defaults = importer.defaults
     PermissionGuide.shared.relaunchApp = { [weak env] in env?.relaunchApp() }
     PermissionGuide.shared.palette = { [weak app] in app?.palette }

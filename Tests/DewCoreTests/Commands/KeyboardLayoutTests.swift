@@ -444,7 +444,7 @@ final class KeyboardLayoutTests: XCTestCase {
     let us = try rig("com.apple.keylayout.US", mode: .traditional)
     XCTAssertEqual(us.layout.eventCharacters(forKeyCode: USKeyLayout.keyCode(for: "i")!, flags: .control), "\t")
     XCTAssertNil(press(us, "i", .control)?.command)
-    XCTAssertEqual(press(try rig("com.apple.keylayout.US", mode: .traditional), keyCode: 48, .control).command, .nextPageInActive, "⌃Tab")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.US", mode: .traditional), keyCode: 48, .control).command, .recentPageNext, "⌃Tab")
   }
 
   /// Inside a page's field the page hands an unused ⌘ key back and Dew offers it to the main menu before the second

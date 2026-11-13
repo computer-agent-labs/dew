@@ -28,6 +28,7 @@ extension DewCommands {
     } else {
       if args.has("cursor") { throw Failure("--cursor goes with --page or --tab: a window's screenshot leaves the agent's pointer out", code: 2) }
       let window = try screenshotWindow(args)
+      try refuseOverPersonsReading(window)
       if let state = windowState(of: window) {
         try await requireAgentAccess(toPagesIn: state)
       } else if isAsking {
@@ -41,6 +42,34 @@ extension DewCommands {
     try write(image, to: output)
     what += " \(image.width)×\(image.height)"
     return Output(output.path, data: ["path": output.path, "width": image.width, "height": image.height, "what": what, "scale": scale])
+  }
+
+  /// What of the person's reading a window shows that a screenshot through `dew mcp` mustn't carry, as `dew ui state`
+  /// leaves it out: the command bar's rows of what Hindsight kept (History's "In page text", "From pages you read"),
+  /// History (⌘Y) itself, which `dew history` is kept from, Settings › AI, where Hindsight lists the sites it skips, and
+  /// a passage of a page the person read quoted open under a Dew Agent answer ("From what you read"). nil: none.
+  static func personsReading(in state: AppState) -> String? {
+    if let modals = state.commandSystem?.env.modals, case .accountPreferences(let category)? = modals.modal,
+       (modals.shownPreferencesCategory ?? category) == .dewAgent {
+      return "Settings › AI, with the sites Hindsight skips"
+    }
+    if AppExtras.commandLine?.quotesReading(in: state) == true {
+      return "the Dew Agent panel with a passage of a page the person read quoted open under an answer (From what you read)"
+    }
+    guard let model = state.commandSystem?.currentLazySearchModel else { return nil }
+    if case .history = model.filter { return "History (⌘Y)" }
+    if model.flatOptions.contains(where: \.fromHindsight) { return "what Hindsight kept of pages the person read, in the command bar" }
+    return nil
+  }
+
+  /// Through `dew mcp`, no window picture while it shows the person's reading (`personsReading`). Synchronous: called
+  /// right before the capture and again right after it, with nothing awaited in between.
+  func refuseOverPersonsReading(_ window: NSWindow) throws {
+    guard Self.forAgentTool, let state = windowState(of: window), let shown = Self.personsReading(in: state) else { return }
+    throw Failure("""
+      the window shows \(shown), which is the person's: a screenshot through dew mcp isn't taken over it. Take the \
+      page alone (--page), or try again once the person closes it
+      """)
   }
 
   func screenshotURL(_ args: DewArguments) throws -> URL {
@@ -137,6 +166,9 @@ extension DewCommands {
     guard let chrome = WindowServerCapture.windowImage(window) else {
       throw Failure("couldn't capture the window (it may be minimized or on a display that's asleep)")
     }
+    // Again, in the same main-actor turn as the picture: the bar or Settings may have opened while this waited (an
+    // agent-access card, the markers going), and the picture is dropped then.
+    try refuseOverPersonsReading(window)
     let scale = CGFloat(chrome.width) / max(window.frame.width, 1)
     var pages: [(CGImage, CGRect)] = []
     for tab in app.windowVisibleTabs {

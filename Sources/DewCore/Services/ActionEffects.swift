@@ -86,6 +86,8 @@ public protocol ActionEffects: AnyObject {
   func offerLinkRuleMove(to workspace: Workspace)
   /// Open or close the split-screen side panel (and show the side web view when opening).
   func setSplitScreen(open: Bool)
+  /// The split screen is open: the side panel shows, on the Side page (not Dew Agent or another side view).
+  var isSplitScreenOpen: Bool { get }
   /// Show the side panel's home (no side page).
   func showSideHome()
   /// The tab became the active page of its pane in the current workspace.
@@ -96,6 +98,9 @@ public protocol ActionEffects: AnyObject {
   func openMiniWindows(for tabs: [BrowserTab])
   /// Open the command bar ("Lazy Search") for a fresh New Page (main or side).
   func openCommandBarForNewPage(inSide: Bool)
+  /// Pages just moved to another workspace (`BrowserActions.moveTab(…inPlace:)`): the ones whose browser is in another
+  /// cookie jar than their workspace's now open again there. Returns whether one did.
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool
 }
 
 public extension ActionEffects {
@@ -108,11 +113,13 @@ public extension ActionEffects {
   func deleteProfileData(_ profile: ProfileKind) {}
   func offerLinkRuleMove(to workspace: Workspace) {}
   func setSplitScreen(open: Bool) {}
+  var isSplitScreenOpen: Bool { false }
   func showSideHome() {}
   func didActivate(_ tab: BrowserTab) {}
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func openMiniWindows(for tabs: [BrowserTab]) {}
   func openCommandBarForNewPage(inSide: Bool) {}
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
 }
 
 /// No-op effects (tests / headless).
@@ -135,6 +142,9 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var miniWindowRequests: [[BrowserTab]] = []
   public private(set) var newPageCommandBarRequests: [Bool] = []
   public private(set) var linkRuleMoveOffers: [Workspace] = []
+  public private(set) var reopenRequests: [[BrowserTab]] = []
+  /// What `reopenInWorkspaceProfile` answers: whether a page was in another cookie jar and opened again.
+  public var reopensPages = false
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
   public func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
@@ -145,10 +155,15 @@ public final class RecordingEffects: ActionEffects {
   public func workspaceProfileDidChange(_ workspace: Workspace) { profileChanges.append(workspace) }
   public func deleteProfileData(_ profile: ProfileKind) { deletedProfileData.append(profile) }
   public func setSplitScreen(open: Bool) { splitScreenOpen = open }
+  public var isSplitScreenOpen: Bool { splitScreenOpen == true }
   public func didActivate(_ tab: BrowserTab) { activated.append(tab) }
   public func openMiniWindows(for tabs: [BrowserTab]) { miniWindowRequests.append(tabs) }
   public func openCommandBarForNewPage(inSide: Bool) { newPageCommandBarRequests.append(inSide) }
   public func offerLinkRuleMove(to workspace: Workspace) { linkRuleMoveOffers.append(workspace) }
+  public func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool {
+    reopenRequests.append(tabs)
+    return reopensPages
+  }
   /// Runs the most recent undo (and chained ones), like ⌘Z.
   public func performUndo() {
     while let last = undoStack.popLast() {

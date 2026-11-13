@@ -4,7 +4,7 @@ import DewCore
 /// The sidebar's bottom (2026-11-05): no footer. Sync went (auto-sync does it) and ⌘ went to the top bar, then
 /// into Lazy Search (the top bar over the sidebar is the magnifier only): its "Search all Dew Commands"
 /// row and ⌘K open the Command Line on the cheat sheet and feedback. What's last in the page column ends level with
-/// the last workspace tile (Shared with me): a pinned New Page row, Main's or the split screen's, or the update card,
+/// the workspace column's last tile (All workspaces, under Shared with me): a pinned New Page row, Main's or the split screen's, or the update card,
 /// which pushes the list up. The workspace title, in the footer from 09-29, is back above the first page
 /// (at a page row's size, more space to the applets and the first page than between pages, the pinned
 /// extensions at its right end); a click on it opens Workspace Settings, where the name and icon are edited.
@@ -85,7 +85,7 @@ extension UISuites {
       }
     }
 
-    s.test("sidebar bottom: a pinned New Page row (Main's, then the split screen's) and the update card end level with Shared with me's tile",
+    s.test("sidebar bottom: a pinned New Page row (Main's, then the split screen's) and the update card end level with the workspace column's last tile (All workspaces)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -104,8 +104,8 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 3) { o.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil } }
       try await ctx.clickRow(d, w, o[0])
       @MainActor func order(_ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, t.ws).filter { ctx.tab(d, $0)?.area == area } }
-      let shared = try ctx.unwrap(app.library.visibleWorkspaces.last(where: \.isSpecial), "Shared with me")
-      @MainActor func tile() -> NSRect? { d.e2eWorkspaceTileFrame(workspaceID: shared.id.uuidString) }
+      // The workspace column's last tile: All workspaces, under Quick's and Agents'.
+      @MainActor func tile() -> NSRect? { E2EViewFrames.frame("sidebar.allWorkspaces", in: w) }
       /// A part's pinned row's pill (36 pt, 2 pt inside its 40 pt row), window coordinates.
       @MainActor func pill(_ part: TabListContainerView.Part) -> NSRect? {
         guard let pin = part.pin else { return nil }
@@ -114,8 +114,8 @@ extension UISuites {
       }
 
       try await ctx.waitUntil("Main's New Page row pinned", timeout: 3) { container.pin?.section == .main && tile() != nil }
-      let tileFrame = try ctx.unwrap(tile(), "Shared with me's tile"), mainPill = try ctx.unwrap(pill(container.main), "pinned pill")
-      ctx.log("Shared with me \(tileFrame), pinned New Page pill \(mainPill)")
+      let tileFrame = try ctx.unwrap(tile(), "the column's last tile"), mainPill = try ctx.unwrap(pill(container.main), "pinned pill")
+      ctx.log("All workspaces \(tileFrame), pinned New Page pill \(mainPill)")
       ctx.expect(abs(mainPill.minY - tileFrame.minY) < 0.5, "the pinned New Page pill ends level with the tile",
                  "pill bottom \(mainPill.minY), tile bottom \(tileFrame.minY)")
       _ = ctx.capture(w, "bottom-new-page")

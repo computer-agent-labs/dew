@@ -29,6 +29,9 @@ public enum MoveTabUseCase {
       ? tabList[..<oldIndexInTabList].last
       : tabList[..<oldIndexInTabList].last(where: { $0.parent?.id == tab.parent?.id }) else { return nil }
 
+    // ⌥↑ stops at its list's line (`LockedSection`; the split screen's too): the first page under it doesn't go up
+    // among the locked ones. Only Lock puts a page there, never a key held a moment too long.
+    guard LockedSection.contains(otherTab) == LockedSection.contains(tab) else { return nil }
     guard let newIndex = workspace.tabsArray.firstIndex(of: otherTab) else { return nil }
 
     if let tabParent = tab.parent, !ignoreChildren {
@@ -62,6 +65,8 @@ public enum MoveTabUseCase {
       ? tabList[(oldIndexInTabList + 1)...].first
       : tabList[(oldIndexInTabList + 1)...].first(where: { ignoreChildren || $0.parent == tab.parent }) else { return nil }
 
+    // ⌥↓ stops at the line too: the last locked page doesn't go down among the others.
+    guard LockedSection.contains(otherTab) == LockedSection.contains(tab) else { return nil }
     guard let newIndex = workspace.tabsArray.firstIndex(of: otherTab) else { return nil }
 
     var reparent: (tab: BrowserTab, newParent: BrowserTab?)?

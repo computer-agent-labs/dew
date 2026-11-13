@@ -2,7 +2,9 @@ import CoreGraphics
 import XCTest
 @testable import DewCore
 
-/// The New Page row pinned to the list's bottom edge (2026-10-01): which rows pin, and where.
+/// The New Page row kept in view, anchored to the top of the page list, with the line right above it anchored too:
+/// where the rows are, and
+/// where the unit's copy sits while its rows are out of view.
 @MainActor
 final class StickyCreatePageRowTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -15,9 +17,10 @@ final class StickyCreatePageRowTests: XCTestCase {
   }
 
   @discardableResult
-  private func tab(_ n: String, side: Bool = false) -> BrowserTab {
+  private func tab(_ n: String, side: Bool = false, locked: Bool = false) -> BrowserTab {
     let t = Fixture.tab("https://\(n).com", title: n, in: ws)
     t.displayInSideView = side
+    t.locked = locked
     return t
   }
 
@@ -25,104 +28,113 @@ final class StickyCreatePageRowTests: XCTestCase {
     SidebarRowsBuilder.rows(for: ws, drag: drag)
   }
 
-  private func describe(_ anchors: [StickyCreatePageRow.Anchor], in rows: [SidebarRow]) -> [String] {
-    anchors.map { "\(rows[$0.row].debugID) from \(rows[$0.contentRow].debugID.split(separator: ".").prefix(1).joined())#\($0.contentRow)" }
+  private func kinds(_ rows: [SidebarRow]) -> [String] {
+    rows.map { $0.debugID.hasPrefix("tab.") ? "tab" : $0.debugID }
   }
 
-  // MARK: Anchors
+  // MARK: Where the rows are
 
-  func testMainSectionWithoutHeaderStartsAtItsFirstPage() {
+  func testTheButtonIsTheFirstRowOfThePagesRightUnderTheHairline() {
     tab("a"); tab("b")
     let rows = rows()
-    XCTAssertEqual(rows.map(\.debugID).last, "create.main")
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 2, contentRow: 0)])
+    XCTAssertEqual(kinds(rows), ["actions", "create.main", "tab", "tab"])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 0, count: 2)], "the hairline and the button, one unit")
   }
 
-  func testEachSectionStartsBelowItsHeader() {
+  func testTheLockedSectionIsAboveTheHairlineAndTheButtonUnderIt() {
+    tab("a"); let l = tab("l", locked: true); tab("b")
+    let rows = rows()
+    XCTAssertEqual(kinds(rows), ["tab", "actions", "create.main", "tab", "tab"])
+    XCTAssertEqual(rows.first?.tab, l, "the locked page first, wherever it is in the list")
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 1, count: 2)])
+  }
+
+  /// Next to a Side section each list has its label again: without them the two lists are hard to tell apart.
+  func testEachSectionHasItsLabelThenItsButton() {
     tab("a"); tab("b"); tab("s1", side: true); tab("s2", side: true)
     let rows = rows()
-    XCTAssertEqual(rows.map(\.debugID).filter { !$0.hasPrefix("tab.") },
-                   ["header.main", "create.main", "header.side", "create.side"])
-    XCTAssertEqual(describe(StickyCreatePageRow.anchors(in: rows), in: rows), ["create.main from tab#1", "create.side from tab#5"])
+    XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
+    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows), 5)
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[..<5])), [.init(section: .main, row: 1, count: 2)])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[5...])), [.init(section: .side, row: 1)], "no line without locked side pages")
   }
 
-  func testWhileDraggingTheSideSectionEndsWithItsDropAreaInsteadOfItsNewPageRow() {
+  /// The Side section's locked pages show first, above its own line, which is anchored with its
+  /// button as Main's.
+  func testTheSideSectionsLockedPagesAreAboveItsLine() {
+    tab("a"); tab("s1", side: true); let l = tab("s2", side: true, locked: true)
+    let rows = rows()
+    XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "header.side", "tab", "sideLine", "create.side", "tab"])
+    XCTAssertEqual(rows[5].tab, l, "the locked side page first, wherever it is in the list")
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[4...])), [.init(section: .side, row: 2, count: 2)])
+  }
+
+  func testWhileDraggingTheLabelsShowAndAnEmptySideSectionIsItsDropArea() {
     let a = tab("a"); tab("b")
     let rows = rows(drag: TabDragSession(draggingTab: a))
-    XCTAssertEqual(rows.map(\.debugID).filter { !$0.hasPrefix("tab.") }, ["header.main", "create.main", "header.side", "empty.side"])
-    XCTAssertEqual(describe(StickyCreatePageRow.anchors(in: rows), in: rows), ["create.main from tab#1"])
+    XCTAssertEqual(kinds(rows), ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "empty.side"])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 2, count: 2)])
+    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows), 6)
   }
 
-  func testTheEmptyWorkspaceButtonDoesntPin() {
-    XCTAssertEqual(rows().map(\.debugID), ["create.empty"])
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows()), [])
+  /// "Drop here to lock" shows for a page that isn't above the hairline, not for one that is.
+  func testTheLockDropAreaShowsForAPageUnderTheHairlineOnly() {
+    tab("a"); let l = tab("l", locked: true)
+    XCTAssertFalse(kinds(rows(drag: TabDragSession(draggingTab: l))).contains("lockDrop"))
+    XCTAssertFalse(kinds(rows()).contains("lockDrop"), "only while dragging")
   }
 
-  // MARK: Where it pins (40 pt row, 400 pt list)
-
-  private func pinned(_ naturalTop: CGFloat, content: CGFloat = -1000, viewport: CGFloat = 400) -> CGFloat? {
-    StickyCreatePageRow.pinnedTop(naturalTop: naturalTop, contentTop: content, height: 40, viewport: viewport)
+  /// A workspace without pages has only the button: an empty workspace doesn't need the line.
+  func testAnEmptyWorkspaceHasOnlyTheButton() {
+    XCTAssertEqual(kinds(rows()), ["create.main"])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows()), [.init(section: .main, row: 0)])
+    tab("a")
+    XCTAssertEqual(kinds(rows()), ["actions", "create.main", "tab"])
   }
 
-  func testInViewOrScrolledPastItStaysInItsPlace() {
+  // MARK: Where the copy sits on the bottom edge (40 pt row, 400 pt part)
+
+  private func pinned(_ naturalTop: CGFloat, viewport: CGFloat = 400) -> CGFloat? {
+    StickyCreatePageRow.pinnedTop(naturalTop: naturalTop, height: 40, viewport: viewport)
+  }
+
+  func testInViewOrScrolledPastItIsNotPinnedOnTheBottomEdge() {
     XCTAssertNil(pinned(300), "above the bottom edge")
     XCTAssertNil(pinned(360), "exactly on the bottom edge")
     XCTAssertNil(pinned(360.4), "within half a point")
-    XCTAssertNil(pinned(-100, content: -2000), "scrolled past at the top")
+    XCTAssertNil(pinned(-100), "scrolled past at the top: the top edge's copy (StickySectionHeader)")
   }
 
-  func testBelowTheBottomEdgeItPinsThere() {
-    XCTAssertEqual(pinned(361, content: 0), 360, "cut by a point")
-    XCTAssertEqual(pinned(5000, content: -3000), 360, "far below")
-  }
-
-  func testASectionStartingNearTheBottomCarriesItUnderItsHeader() {
-    XCTAssertEqual(pinned(900, content: 380), 380, "hangs below the section's header, partly out of view")
-    XCTAssertEqual(pinned(900, content: 399), 399)
-    XCTAssertNil(pinned(900, content: 399.6), "the section starts at the bottom edge")
-    XCTAssertNil(pinned(900, content: 450), "the section starts below the list")
-  }
-
-  func testASectionWithNothingAboveTheRowOrAListTooShortNeverPins() {
-    XCTAssertNil(pinned(380, content: 380), "the row is the section's only row")
+  func testBelowTheBottomEdgeItsCopySitsThere() {
+    XCTAssertEqual(pinned(361), 360, "cut by a point")
+    XCTAssertEqual(pinned(5000), 360, "far below, under a long Locked section")
     XCTAssertNil(pinned(500, viewport: 40), "no room above the row")
   }
 
-  /// Scrolling through a main section of 30 pages and a side section of 10, a point at a time: each New Page row
-  /// (pinned or in its place) never jumps and stays on the bottom edge while its section runs past it.
-  func testScrollingThroughBothSectionsMovesTheRowsSmoothly() {
+  /// Scrolling a list of 20 locked pages and 30 others through a 500 pt part, a point at a time: the hairline and the
+  /// button (34 + 40 pt), or their copy on the bottom edge and then on the top edge, never jump and are always in view.
+  func testScrollingThroughALongLockedSectionKeepsTheButtonInView() {
+    for i in 0..<20 { tab("l\(i)", locked: true) }
     for i in 0..<30 { tab("m\(i)") }
-    for i in 0..<10 { tab("s\(i)", side: true) }
     let rows = rows()
-    let heights: [CGFloat] = rows.map { if case .header = $0.kind { return 34 } else { return 40 } }
+    let heights: [CGFloat] = rows.map { if case .actions = $0.kind { return 34 } else { return 40 } }
     var tops: [CGFloat] = [0]
     for h in heights { tops.append(tops.last! + h) }
     let viewport: CGFloat = 500
-    let anchors = StickyCreatePageRow.anchors(in: rows)
-    XCTAssertEqual(anchors.map(\.section), [.main, .side])
-    var previous: [TabListSection: CGFloat] = [:]
+    let anchor = try! XCTUnwrap(StickyCreatePageRow.anchors(in: rows).first)
+    XCTAssertEqual(anchor.row, 20, "the hairline's row: the unit's first")
+    XCTAssertEqual(anchor.count, 2)
+    var previous: CGFloat?
     for offset in stride(from: CGFloat(0), through: tops.last! - viewport, by: 1) {
-      var pins = 0
-      for anchor in anchors {
-        let natural = tops[anchor.row] - offset
-        let content = tops[anchor.contentRow] - offset
-        let pin = StickyCreatePageRow.pinnedTop(naturalTop: natural, contentTop: content, height: 40, viewport: viewport)
-        // Where the row is drawn, held at the list's edges once it's out of view.
-        let shown = min(max(pin ?? natural, -40), viewport)
-        if let pin {
-          pins += 1
-          XCTAssertGreaterThanOrEqual(pin, viewport - 40, "pinned on the bottom edge or below it, offset \(offset)")
-          XCTAssertGreaterThanOrEqual(pin, content, "never above its section's first row, offset \(offset)")
-        }
-        if content < viewport - 40 && natural > viewport - 40 {
-          XCTAssertEqual(shown, viewport - 40, "in view while its section is, offset \(offset)")
-        }
-        if let last = previous[anchor.section] {
-          XCTAssertLessThanOrEqual(abs(shown - last), 1.001, "\(anchor.section) jumped at offset \(offset)")
-        }
-        previous[anchor.section] = shown
-      }
-      XCTAssertLessThanOrEqual(pins, 1, "one row pinned at a time, offset \(offset)")
+      let natural = tops[anchor.row] - offset
+      let bottom = StickyCreatePageRow.pinnedTop(naturalTop: natural, height: 74, viewport: viewport)
+      let top = StickySectionHeader.pin(headers: [(index: anchor.row, top: tops[anchor.row])], height: 74, offset: offset)
+      XCTAssertFalse(bottom != nil && top != nil, "one copy at a time, offset \(offset)")
+      let shown = bottom ?? top?.top ?? natural
+      XCTAssertGreaterThanOrEqual(shown, 0, "in view, offset \(offset)")
+      XCTAssertLessThanOrEqual(shown, viewport - 74 + 0.5, "in view, offset \(offset)")
+      if let previous { XCTAssertLessThanOrEqual(abs(shown - previous), 1.001, "jumped at offset \(offset)") }
+      previous = shown
     }
   }
 }

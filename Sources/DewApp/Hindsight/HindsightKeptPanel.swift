@@ -43,7 +43,7 @@ enum HindsightKeptPanel {
         .padding(10)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
         HStack {
-          Text("Only this Mac has it.").font(.system(size: 12)).foregroundColor(.secondary)
+          Text(AppExtras.hindsight?.keptNote ?? "Kept on this Mac.").font(.system(size: 12)).foregroundColor(.secondary)
           Spacer()
           Button("Forget this page", role: .destructive, action: forget)
           Button("Close", action: close).keyboardShortcut(.defaultAction)

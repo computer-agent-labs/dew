@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import SwiftUI
 
@@ -16,8 +17,9 @@ struct LazySearchView: View {
   var isWarmUp = false
   @State private var highlight = HighlightState()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorScheme) private var colorScheme
 
-  static let maxContentHeight: CGFloat = 430
+  static let maxContentHeight: CGFloat = 450
 
   // MARK: Colours
 
@@ -36,6 +38,10 @@ struct LazySearchView: View {
     return theme.accent
   }
 
+  /// The highlight's tint: none. A held or locked modifier shows in its chip's key, pressed in and tinted; the row
+  /// keeps its one neutral pill. (2026-11-11 had the row take the modifier's tinted glass.)
+  private var modifierTint: Color? { nil }
+
   // MARK: Body
 
   var body: some View {
@@ -49,23 +55,26 @@ struct LazySearchView: View {
         let results = model.historyResultCount
         if !model.allMatchingHistoryFound || results > 0 {
           HStack(spacing: 12) {
-            Spacer()
             if !model.allMatchingHistoryFound {
               Button { model.incrementHistoryOptions() } label: { Text("View more…").foregroundColor(.secondary) }
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
             }
             if results > 0 {
               HistoryRemoveResultsButton(count: results) { model.removeAllHistoryResults() }
             }
             Spacer()
           }
-          .padding(.bottom, 15)
+          // At the titles' inset, under the fade rather than on it.
+          .padding(.leading, 24)
+          .padding(.bottom, 12)
         }
       }
     }
     // Private browsing: icons only from this Mac (nothing typed or listed reaches a server).
     .environment(\.commandImagesOffline, model.isPrivate)
     .background(PanelGlass(rimInset: 1))
+    // Light mode: a near-opaque fill under the glass, so the page behind doesn't show through as a seam.
+    .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
     // Rows scrolled past the bottom drew under the rounded border: the keycaps of the row after the last visible one
     // showed below the panel (dogfood, 2026-11-06).
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -74,6 +83,9 @@ struct LazySearchView: View {
       model.applyLockGesture(model.env.keyboard.lastLockGestureModifiers)
     }
     .onChange(of: model.openInSide) { _, _ in model.recompute() }
+    // Rows follow the app while the bar is open: switching workspace re-reads what's open (it stayed as it was when the
+    // bar opened).
+    .onChange(of: model.env.context.currentWorkspaceID) { _, _ in model.refreshSnapshot() }
     .onChange(of: model.openHere) { _, openHere in
       model.env.modals.blurBackground = !openHere && model.env.context.primaryTab?.isNewPage == false
     }
@@ -84,7 +96,10 @@ struct LazySearchView: View {
   private var headerIcon: some View {
     Group {
       // History shows its clock (`LazySearchFilter.icon`), not the magnifying glass (2026-11-02).
-      if let icon = model.headerIcon {
+      // A mode's chip carries its icon: the field keeps the plain magnifier then.
+      if showsModeChip {
+        Image(systemName: "magnifyingglass").foregroundColor(.primary).font(.system(size: 20).weight(.medium))
+      } else if let icon = model.headerIcon {
         // Rounded corners (r3 on the 20 pt box) for images only: clipping every header icon would cut wide symbols
         // (`folder.badge.minus` at 18 pt medium is about 25 pt wide).
         IconGlyph(icon: icon, font: .system(size: 18).weight(.medium), size: 20, imageCornerRadius: 3)
@@ -97,16 +112,47 @@ struct LazySearchView: View {
     .padding(.leading, 4)
   }
 
+  private var showsModeChip: Bool {
+    (model.filter != nil && model.filter != .ai) || model.omniboxExtension != nil || model.siteSearch != nil
+  }
+
+  /// A site's or an extension's colour, from its icon (the accent until it's read).
+  private func iconTint(_ icon: IconSpec?) -> Color {
+    icon?.imageURL.flatMap { imageCache?.accentColor(for: $0, offline: model.isPrivate) }?.monoChromeSafe ?? theme.accent
+  }
+
+  /// The mode's chip: its name, icon and tint (the accent for Dew's own lists, the picked site's or
+  /// agent's colour otherwise).
+  private func modeChip(_ filter: LazySearchFilter) -> (name: String, icon: IconSpec?, tint: Color) {
+    switch filter {
+    case .agent(_, let name):
+      let asset = LazySearchAgent.logoAsset(forName: name)
+      return (name, asset.map { .asset($0) } ?? .symbol("cursorarrow.rays"), agentBrandColor(name) ?? theme.accent)
+    case .askDew: return (filter.chipName, filter.icon, .accentSide)
+    case .app(let id, let name):
+      let icon: IconSpec? = AppScopes.app(id: id).map { .favicon(page: $0.url, fallback: "app") }
+      return (name, icon, iconTint(icon))
+    default: return (filter.chipName, filter.icon, theme.accent)
+    }
+  }
+
   @ViewBuilder private var prefixChips: some View {
     let filter = model.filter
     let showsFilter = filter != nil && filter != .ai
-    if showsFilter || model.omniboxExtension != nil {
+    if showsFilter || model.omniboxExtension != nil || model.siteSearch != nil {
       HStack(spacing: 10) {
-        if let filter, filter != .ai {
-          FilterChip(name: filter.chipName) { model.filter = nil }
+        if showsFilter, let filter {
+          let chip = modeChip(filter)
+          ModeChip(name: chip.name, icon: chip.icon, tint: chip.tint) { model.filter = nil }
         }
         if let ext = model.omniboxExtension {
-          FilterChip(name: ext.name) { model.setOmniboxExtension(nil) }
+          let icon: IconSpec? = ext.iconURL.map { .image($0, fallback: "puzzlepiece.extension") }
+          ModeChip(name: ext.name, icon: icon, tint: iconTint(icon)) { model.setOmniboxExtension(nil) }
+        }
+        if let site = model.siteSearch {
+          let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
+          let icon: IconSpec? = model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") }
+          ModeChip(name: site.name, icon: icon, tint: iconTint(icon)) { model.clearSiteSearch() }
         }
       }
     }
@@ -134,9 +180,12 @@ struct LazySearchView: View {
             autoCompleteSuggestions: model.autoCompleteSuggestions,
             choose: { model.choose(at: $0) }),
           replaceSearchText: ghost.completion.isEmpty ? nil : { model.acceptGhostCompletion() },
+          onEmptyDelete: { model.stepBack() },
           onSuggestionChange: { model.setAutocompleteSuggestion($0) },
           cancel: { model.env.modals.clickOut(keyboardShortcut: true) },
           onCommandDelete: { model.removeHighlightedHistory() },
+          onTab: { model.handleTab(backward: $0) },
+          textRevision: model.textRevision,
           disabled: model.disabled,
           selectTextOnSubmit: true,
           autoFocus: !isWarmUp)
@@ -154,10 +203,27 @@ struct LazySearchView: View {
                          cancel: { model.cancelHistoryPicks() })
             .padding(.trailing, 20)
         } else if !model.modifierChips.isEmpty {
+          // ⌥ Replace / ⇧ Side Page in the field, as the bar always had them (the climb's footer of
+          // key hints was one strip too many).
+          // A chip that doesn't apply here (Replace in ⌘K and History) keeps its place, hidden: Split Screen stays put
+          // between states.
           HStack(spacing: 8) {
-            ForEach(model.modifierChips, id: \.rawValue) { modifier in
+            // ⌘ Duplicate, only for a row with an open page to duplicate; hidden in its place otherwise, so the chips
+            // beside it stay put.
+            let duplicable = model.selectedOption.map { $0.secondaryAction == .duplicate && !$0.disabled && $0.closableTabID != nil } ?? false
+            DuplicateChip(active: duplicable && model.useSecondaryAction) {
+              if let selected = model.selectedOption { model.chooseSecondary(selected) }
+            }
+            .opacity(duplicable ? 1 : 0)
+            .allowsHitTesting(duplicable)
+            .accessibilityHidden(!duplicable)
+            ForEach(LazySearchModifiers.allCases, id: \.rawValue) { modifier in
+              let applies = model.modifierChips.contains(modifier)
               ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
                            pressed: model.pressedModifiers.contains(modifier)) { model.toggleLock(modifier) }
+                .opacity(applies ? 1 : 0)
+                .allowsHitTesting(applies)
+                .accessibilityHidden(!applies)
             }
           }
           .padding(.trailing, 20)
@@ -177,12 +243,33 @@ struct LazySearchView: View {
 
   // MARK: List
 
+  static let rowHeight: CGFloat = 45
+  /// A group name's height: 12 pt medium's line, 10 above and 4 below (`LazySearchSectionHeader`).
+  static let headerHeight: CGFloat = 14 + ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 12, weight: .medium)))
+
+  /// The list's tallest height that ends on a whole row, at most `maxContentHeight`: a long list ends on a full row, as
+  /// Arc's and Figma's do (an early try cut rows in half; a fade in their place still showed half a row).
+  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool = true) -> (height: CGFloat, capped: Bool) {
+    var height: CGFloat = 0
+    var fits: CGFloat = 0
+    for section in sections {
+      if headers, !section.title.isEmpty { height += headerHeight }
+      for _ in section.options {
+        height += rowHeight
+        guard height <= maxContentHeight - 8 else { return (max(fits, rowHeight), true) }
+        fits = height
+      }
+    }
+    return (maxContentHeight, false)
+  }
+
   private var list: some View {
     let sections = model.sections
     let lazy = model.flatOptions.count > 20
+    let snapped = Self.snappedMaxHeight(sections, headers: headers)
     return ScrollViewReader { proxy in
       // As tall as the rows, up to `maxContentHeight`, sized in the same layout pass as the rows.
-      ContentHeightCappedLayout(maxHeight: Self.maxContentHeight) {
+      ContentHeightCappedLayout(maxHeight: snapped.height) {
         ScrollView(.vertical, showsIndicators: false) {
           if lazy {
             LazyVStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
@@ -191,6 +278,9 @@ struct LazySearchView: View {
           }
         }
       }
+      // A capped list keeps the inset a short one has under its last row (its 8 pt spacer scrolled out of view): the last
+      // row's highlight touched the card's edge.
+      .padding(.bottom, snapped.capped ? 8 : 0)
       // History: a removed row slides out to the right, then the rows under it close the gap; Undo reverses it
       // (2026-11-03). Only these edits animate, not typing. Off with Reduce Motion and "Allow Animations".
       .animationWrapper(reduceMotion ? nil : .smooth(duration: 0.3), value: model.historyEdits)
@@ -224,14 +314,48 @@ struct LazySearchView: View {
     return slides
   }
 
+  /// Group names above the rows only where every row is one kind and the groups are what you scan by: History's days,
+  /// the command list's categories. Elsewhere each row says its kind on its right (2026-11-11).
+  private var headers: Bool { Self.showsHeaders(model.filter) }
+
+  static func showsHeaders(_ filter: LazySearchFilter?) -> Bool {
+    switch filter {
+    case .history, .command, .commandCategory, .newDocs: return true
+    default: return false
+    }
+  }
+
+  /// A group's name as one row's kind: "Pages" → "Page".
+  static func rowLabel(_ section: String) -> String? {
+    switch section {
+    case "": return nil
+    case "Recent pages": return "Recent"
+    case "Pages": return "Page"
+    case "Commands": return "Command"
+    case "Workspaces": return "Workspace"
+    case "Agents": return "Agent"
+    case "Tags": return "Tag"
+    case "Folders": return "Folder"
+    case "Applets": return "Applet"
+    case "With this page": return "Dew Agent"
+    case "Settings": return "Setting"
+    case "Your reports": return "Report"
+    case "From pages you read": return "Read"
+    case "Answer": return nil
+    default: return section
+    }
+  }
+
   @ViewBuilder private func sectionViews(_ sections: [LazySearchSection]) -> some View {
     let actionText = model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption))
     let slides = historySlides()
     // A row going: the next one has the highlight from the start of its slide.
     let highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
+    // The one row Tab acts on shows the tab key (`LazySearchModel.tabTargetIndex`).
+    let tabIndex = model.tabTargetIndex
     ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
       let offset = sections[..<sectionIndex].reduce(0) { $0 + $1.options.count }
-      if !section.title.isEmpty {
+      if headers, !section.title.isEmpty {
         LazySearchSectionHeader(title: section.title)
           .offset(y: slides.isEmpty ? 0 : -slides[offset])
       }
@@ -241,7 +365,7 @@ struct LazySearchView: View {
         Group {
           if option.style == .history {
             LazySearchHistoryRow(model: model, option: option, highlighted: isHighlighted,
-                                 highlightColor: isHighlighted ? highlightColor(for: option) : .clear,
+                                 highlightColor: isHighlighted ? modifierTint : nil,
                                  actionText: isHighlighted ? actionText : "", picked: model.isHistoryPicked(option),
                                  picking: model.isPickingHistory, pickedTint: theme.accent.opacity(0.14), wantsAccent: theme.isMagic,
                                  slidOut: model.isHistorySlidOut(option))
@@ -254,8 +378,9 @@ struct LazySearchView: View {
               .equatable()
           } else {
             LazySearchRow(model: model, option: option, highlighted: isHighlighted,
-                          highlightColor: isHighlighted ? highlightColor(for: option) : .clear, actionText: isHighlighted ? actionText : "",
-                          highlight: highlight, wantsAccent: theme.isMagic)
+                          highlightColor: isHighlighted ? modifierTint : nil, actionText: isHighlighted ? actionText : "",
+                          highlight: highlight, wantsAccent: theme.isMagic, label: headers ? nil : Self.rowLabel(section.title),
+                          tabHint: index == tabIndex ? model.tabMode(for: option).map(model.tabHint) : nil)
               .equatable()
           }
         }
@@ -329,7 +454,7 @@ private struct CloseBarButton: View {
           .fill(Color.primary.opacity(hovering ? 0.12 : 0.07)))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
     // No tooltip: this is ⌥⌘N's bar, where none shows (`ToolTipGate`).
     .accessibilityLabel("Close")

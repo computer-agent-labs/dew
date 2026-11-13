@@ -253,6 +253,7 @@ struct FolderRowView: View {
       .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
       .dewToolTipLane()
+      .dewToolTipRowHovered(hovered)
       // On the ✓, its tooltip, not the peek (`FolderPeek.restedRow`).
       .onChange(of: hoveringDone) { _, onDone in
         if onDone {
@@ -416,7 +417,7 @@ struct DividerRowView: View {
         if !isRenaming { app.dragController.beginDividerDrag(divider) }
       })
     }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .opacity(dragged != nil ? 0 : 1)
       .overlay {
         if let dragged {
@@ -435,6 +436,7 @@ struct DividerRowView: View {
       .padding(.bottom, card?.paddingBottom ?? 0)
       .background { if let card { FolderCardSlice(edges: card) } }
       .dewToolTipLane()
+      .dewToolTipRowHovered(hovered)
       // As a closed folder's row: its peek comes out where its tooltips would.
       .dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
@@ -627,6 +629,14 @@ struct FolderMenuContent: View {
     Button { app.actions.toggleCollapse(folder) } label: {
       Label(folder.isCollapsed ? "Open Folder" : "Close Folder", systemImage: folder.isCollapsed ? "chevron.down" : "chevron.right")
     }
+    // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
+    // (`LockedSection`).
+    // (Not with Classic sidebar on: no Locked section.)
+    if LockedSection.isEnabled {
+      Button { app.actions.setLocked(!folder.isLocked, for: folder) } label: {
+        Label(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock")
+      }
+    }
     Button { FolderLinkActions.copy(app.actions.links(in: folder), from: folder.displayName, app: app) } label: {
       Label("Copy All Links", systemImage: "link")
     }
@@ -775,10 +785,10 @@ struct FolderIconPicker: View {
               .background { if tab == i { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(palette.accent.opacity(0.1)) } }
               .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
         }
         Button("Default") { onPick(nil) }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .foregroundColor(.secondary)
           .padding(.horizontal, 8)
       }

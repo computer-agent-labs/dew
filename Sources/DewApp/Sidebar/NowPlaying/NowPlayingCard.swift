@@ -121,7 +121,7 @@ struct NowPlayingCard: View {
       }
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .dewPointerStyle(.link)
     .focused($focus, equals: "open")
     .accessibilityLabel("Go to the page")
@@ -156,7 +156,7 @@ struct NowPlayingCard: View {
               .frame(width: Self.controlWidth, height: 24)
               .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .dewPointerStyle(.link)
           // Not a keyboard stop: focus on it would grow the card, which takes it away. The row's next control grows the
           // card, and the title above it goes to the page.

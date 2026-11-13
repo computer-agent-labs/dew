@@ -137,8 +137,11 @@ public protocol CommandContext: AnyObject {
   func archiveWorkspace(_ workspaceID: UUID)
   func unarchiveWorkspace(_ workspaceID: UUID)
   func deleteWorkspace(_ workspaceID: UUID, undoable: Bool)
-  /// Mark every non-locked, non-snoozed page of the workspace as done (after the "sweep sweep" confirmation).
+  /// Mark as done the workspace's pages that aren't locked, nor above its hairline (`LockedSection`), after
+  /// the "sweep sweep" confirmation.
   func clearWorkspace(_ workspaceID: UUID)
+  /// How many pages `clearWorkspace` would close (the confirmation's count).
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int
 
   // MARK: - Actions: chrome
 
@@ -247,6 +250,17 @@ public protocol CommandContext: AnyObject {
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
   func runAICommand(_ prompt: String, tabID: UUID?)
+  /// Lazy Search's Ask Dew row: the typed text as a question about `tabID`'s page (the one in front when nil), as typed
+  /// (no placeholders); `byAgent` when another agent typed it or chose the row. False when it's refused here (Ask Dew
+  /// off, signed out, a private page, Dew Agent still working on another question), having said why: the bar stays open with
+  /// the text.
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool
+  /// Lazy Search's Help row (or the Ask Dew row, on how to do something): Dew Agent's Help mode with the typed text asked,
+  /// as `askDewFromSearch` asks (whose it is, refused while a chat works, false when refused).
+  func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool
+  /// A setting's row, chosen: changes it (the person's own act, as in Settings; never another agent's, `AgentInput`),
+  /// with a toast that undoes it, kept in Help's list of changes so Dew Agent can undo it too.
+  func changeSettingFromSearch(key: String, to value: String)
   /// Asks macOS to make Dew the default browser (the system confirms); true once it is.
   func makeDefaultBrowser() async -> Bool
 
@@ -271,6 +285,11 @@ public protocol CommandContext: AnyObject {
   func toggleExtensionPopup(_ extensionID: String)
   func importUnpackedExtension()
   func copyToPasteboard(_ string: String)
+  /// The clipboard's text, if any ("Paste link as new page").
+  func pasteboardString() -> String?
+  /// The clipboard's change count while it holds text or a link, else nil. Reads only what kind of thing is there, not
+  /// the thing: Paste and Go offers its row without reading the clipboard (no paste prompt from macOS until it's picked).
+  func pasteboardTextChangeCount() -> Int?
   /// Opens the system share sheet / Mail etc. for pages (backend-free part of sharing).
   func openURLExternally(_ url: URL)
   /// Summarize / reword / translate / Dew Agent (Dew backend features).
@@ -290,6 +309,10 @@ public protocol CommandContext: AnyObject {
   var activeDownloadCount: Int { get }
   func startWalkthrough()
   func endWalkthrough()
+  /// This build has notes of recent updates to show (a published build; default: none).
+  var hasWhatsNew: Bool { get }
+  /// Shows them, as What's New… in the app menu does (default: nothing).
+  func showWhatsNew()
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
   func handlePopup(_ popupID: UUID, action: PopupAction)
   /// The override key (fn/⌃) was pressed/released: mirror into `AppFocusState.overrideMode` (whose sidebar peek asks
@@ -368,6 +391,9 @@ public extension CommandContext {
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool { false }
+  func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool { false }
+  func changeSettingFromSearch(key: String, to value: String) {}
 }
 
 public extension CommandContext {
@@ -398,6 +424,10 @@ public extension CommandContext {
   func newFolder() {}
   /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
   func tidyWorkspace(_ workspaceID: UUID) {}
+  /// Without the app's model (previews, tests): the pages that aren't locked.
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
+    tabs(inWorkspace: workspaceID).filter { !$0.isLocked }.count
+  }
 }
 
 public extension CommandContext {
@@ -429,6 +459,10 @@ public extension CommandContext {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(string, forType: .string)
   }
+  func pasteboardString() -> String? { NSPasteboard.general.string(forType: .string) }
+  func pasteboardTextChangeCount() -> Int? {
+    NSPasteboard.general.availableType(from: [.string, .URL]) == nil ? nil : NSPasteboard.general.changeCount
+  }
   func openURLExternally(_ url: URL) { NSWorkspace.shared.open(url) }
   func performAIAction(_ action: AIAction, tabID: UUID?) {
     showToast(ToastRequest(title: "Dew Agent is not available yet", subtitle: "This feature needs the Dew backend.", icon: "sparkles", sentiment: .negative))
@@ -443,6 +477,8 @@ public extension CommandContext {
   var activeDownloadCount: Int { 0 }
   func startWalkthrough() {}
   func endWalkthrough() {}
+  var hasWhatsNew: Bool { false }
+  func showWhatsNew() {}
   func handlePopup(_ popupID: UUID, action: PopupAction) {}
   func overrideModeDidChange(_ on: Bool) {}
   var isShowingUIModal: Bool { false }

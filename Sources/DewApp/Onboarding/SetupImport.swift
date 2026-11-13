@@ -93,24 +93,44 @@ enum SetupImport {
     let secrets = supported.intersection([.passwords, .cookies])
     if !secrets.isEmpty {
       let passwords = secrets.contains(.passwords)
-      rows.append(SetupImportRow(id: passwords ? "passwords" : "logins", types: secrets, symbol: "key.fill", title: passwords ? "Passwords" : "Logins",
-                                 count: passwords ? landed(summary?.passwords ?? 0, .passwords) ?? counted(.passwords)
+      // "Passwords and logins": saved passwords and the sites' logins (cookies) are one row, counted together, so a
+      // browser without saved passwords doesn't read "Passwords 0" when its logins came over.
+      let landedSecrets = (summary?.succeeded.contains(.passwords) == true ? summary?.passwords ?? 0 : 0)
+        + (summary?.succeeded.contains(.cookies) == true ? summary?.cookies ?? 0 : 0)
+      let countedSecrets = [flow.kind(of: .passwords)?.count, flow.kind(of: .cookies)?.count].compactMap { $0 }
+      rows.append(SetupImportRow(id: passwords ? "passwords" : "logins", types: secrets, symbol: "key.fill",
+                                 title: passwords ? "Passwords and logins" : "Logins",
+                                 count: passwords ? (summary?.succeeded.isDisjoint(with: secrets) == false ? format(landedSecrets)
+                                                     : countedSecrets.isEmpty ? nil : format(countedSecrets.reduce(0, +)))
                                    : landed(summary?.cookies ?? 0, .cookies) ?? counted(.cookies)))
     }
     if supported.contains(.history) {
       rows.append(SetupImportRow(id: "history", types: [.history], symbol: "clock.arrow.circlepath", title: "History",
                                  count: landed(summary?.historyItems ?? 0, .history) ?? counted(.history)))
     }
-    if supported.contains(.extensions) {
+    if supported.contains(.extensions), !noExtensionsCame(flow) {
       rows.append(SetupImportRow(id: "extensions", types: [.extensions], symbol: "puzzlepiece.extension.fill", title: "Extensions",
-                                 count: landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
+                                 count: extensionsCount(flow) ?? landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
     }
     return rows
   }
 
-  /// What the setup ticks when a browser is picked: everything it has but its extensions (their Web Store pages open).
+  /// All tried and none came over (none on the store, or each denied or cut off): no Extensions row rather than "0".
+  static func noExtensionsCame(_ flow: ImportFlow) -> Bool {
+    guard let installer = flow.installer, installer.addedCount == 0, installer.awaitingApproval.isEmpty else { return false }
+    return installer.isFinished || installer.handledCount == installer.total
+  }
+
+  /// Once the import is over its extensions install behind the setup: "Adding 2 of 6…", then how many came in.
+  static func extensionsCount(_ flow: ImportFlow) -> String? {
+    guard let installer = flow.installer else { return nil }
+    if installer.isFinished || installer.handledCount == installer.total { return format(installer.addedCount) }
+    return "Adding \(format(installer.handledCount + 1)) of \(format(installer.total))…"
+  }
+
+  /// What the setup ticks when a browser is picked: everything it has, its extensions too (they install by themselves).
   static func initialTypes(_ browser: ImportBrowser) -> [ImportDataType] {
-    browser.supportedTypes.filter { $0 != .extensions }
+    browser.supportedTypes
   }
 
   static func format(_ n: Int) -> String { n.formatted(.number) }

@@ -48,7 +48,7 @@ struct MigrateBrowserView: View {
       case .confirm, .importing, .finished:
         confirm
       case .extensions:
-        ImportExtensionsOfferView(importer: importer, flow: flow)
+        ImportExtensionsListView(importer: importer, flow: flow)
       }
     }
     .frame(maxWidth: flow.stage == .chooseBrowser || flow.stage == .extensions ? nil : 385)
@@ -145,7 +145,7 @@ struct MigrateBrowserView: View {
         }
         .buttonStyle(.simple(importer.accent(for: browser) ?? theme.accent))
         .layoutPriority(2)
-        .disabled(busy || !hasData || flow.selectedTypes.isEmpty)
+        .disabled(busy || !hasData || flow.nothingSelected)
         .accessibilityIdentifier("import.start")
 
         Button {
@@ -155,7 +155,7 @@ struct MigrateBrowserView: View {
         }
         .opacity(hoveredOptions || flow.showOptions ? 0.6 : 1)
         .rotationEffect(.degrees(90))
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .font(.system(size: 20).weight(.semibold))
         .frame(maxWidth: .infinity, alignment: .trailing)
         .cmdHover { hoveredOptions = $0 }
@@ -366,7 +366,7 @@ struct MigrateBrowserView: View {
   }
 }
 
-/// Options popover (old: profile picker "Import from:" + one toggle per data type), 320 pt wide. Each kind shows how
+/// Options popover (old: profile picker "Import from:"; now a tick per profile, then one toggle per data type), 320 pt wide. Each kind shows how
 /// much there is and what macOS asks for it. Esc closes it.
 struct ImportOptionsView: View {
   @Environment(Palette.self) private var palette: Palette?
@@ -378,19 +378,18 @@ struct ImportOptionsView: View {
     ZStack {
       Color.clear.popoverFill(theme.background)
       VStack(alignment: .leading, spacing: 14) {
-        if flow.profiles.count > 1 {
-          HStack(alignment: .center, spacing: 10) {
-            Text("Import from:")
-              .foregroundColor(.secondary)
-            Picker(selection: Binding(get: { flow.profile }, set: { profile in if let profile { importer.selectProfile(profile, in: flow) } })) {
-              ForEach(flow.profiles) { profile in
-                Text(profile.name).tag(Optional(profile))
-              }
-            } label: {
-              EmptyView()
+        if flow.showsProfiles {
+          // Every profile comes over by default; untick one to leave it. The first ticked goes into Personal, the others
+          // into Dew profiles of their names.
+          VStack(alignment: .leading, spacing: 8) {
+            Text("Profiles").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+            ForEach(Array(flow.profiles.enumerated()), id: \.element.id) { _, profile in
+              PrefToggleRow(title: profile.name, subtitle: nil, disabled: false,
+                            note: flow.isIncluded(profile) ? importer.destination(of: profile, in: flow) ?? "Its own profile" : nil,
+                            isOn: Binding(get: { flow.isIncluded(profile) }, set: { _ in importer.toggleProfile(profile, in: flow) }))
             }
-            .accentColor(theme.accent)
           }
+          Divider()
         }
         ForEach(flow.kinds) { kind in
           PrefToggleRow(title: kind.title, subtitle: subtitle(kind), disabled: kind.count == 0, note: countText(kind), isOn: Binding(
@@ -418,9 +417,10 @@ struct ImportOptionsView: View {
   }
 }
 
-/// After an import with Web Store extensions: add the same ones (their store pages open; "Add to Chrome" shows the
-/// Dew install prompt). Replaces the old "Import successful!" alert, whose extensions installed silently.
-struct ImportExtensionsOfferView: View {
+/// After an import with Web Store extensions: they install by themselves (`ImportSystem.installExtensions`), and this
+/// lists them as they come in. "Done" closes it; the ones still adding go on behind. Replaces the offer to open their
+/// store pages ("Add all" / "Maybe later").
+struct ImportExtensionsListView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let importer: ImportSystem
@@ -429,27 +429,29 @@ struct ImportExtensionsOfferView: View {
   private var browserName: String { flow.browser?.displayName ?? "your browser" }
 
   var body: some View {
+    let items = flow.installer?.shown ?? flow.extensions.map { ImportExtensionInstaller.Item(ext: $0, state: .waiting) }
+    let anyOff = items.contains { !$0.ext.isEnabled }
+    let adding = flow.installer.map { !$0.isFinished && $0.handledCount < $0.total } ?? true
     VStack(spacing: 18) {
       ModalDialogPageContent(
-        icon: .symbol("✅"), title: "Import successful!",
-        text: "Add your \(browserName) extensions from the Chrome Web Store. They'll be disabled by default: activate them later in the workspaces you need them in.")
+        icon: .symbol("🧩"), title: "Your extensions",
+        text: "\(adding ? "Adding your \(browserName) extensions. They're" : "Your \(browserName) extensions are") on in every workspace"
+          + "\(anyOff ? ", except those you had turned off" : "").")
 
       ScrollView {
         VStack(spacing: 6) {
-          ForEach(flow.extensions) { item in
+          ForEach(items) { item in
             row(item)
           }
         }
         .padding(.horizontal, 2)
       }
-      .frame(maxHeight: min(CGFloat(flow.extensions.count) * 44, 264))
+      .frame(maxHeight: max(0, min(CGFloat(items.count) * 44 - 6, 262))) // rows of 38 and 6 between: five whole, then it scrolls
+      .e2eFrame("import.extensions.list")
 
       HStack(spacing: 8) {
-        ModalActionButtonView(button: ModalButton(title: "Add all", icon: .symbol("puzzlepiece.extension.fill"), style: .mainAction) {
-          importer.requestAllInstalls(flow)
-        }, skinny: false)
         Spacer(minLength: 0)
-        ModalActionButtonView(button: ModalButton(title: "Maybe later", style: .cancelAction) {
+        ModalActionButtonView(button: ModalButton(title: "Done", style: .mainAction) {
           importer.finishExtensions(flow)
         }, skinny: false)
       }
@@ -458,31 +460,40 @@ struct ImportExtensionsOfferView: View {
     .padding(.bottom, 5)
   }
 
-  private func row(_ item: ImportedExtension) -> some View {
-    let installed = importer.isInstalled(item.id)
-    let requested = flow.requestedExtensionIDs.contains(item.id)
-    return HStack(spacing: 10) {
-      IconGlyph(icon: item.iconFile.map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill"),
+  private func row(_ item: ImportExtensionInstaller.Item) -> some View {
+    HStack(spacing: 10) {
+      IconGlyph(icon: item.ext.iconFile.map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill"),
                 font: .system(size: 18), size: 24)
         .frame(width: 28, height: 28)
-      Text(item.name)
+      Text(item.ext.name)
         .font(.system(size: 14, weight: .medium))
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
-      if installed {
-        Label("Installed", systemImage: "checkmark")
-          .foregroundColor(.secondary)
-      } else {
-        Button(requested ? "Opened" : "Add") {
-          importer.requestInstall(item.id, in: flow, switchToTab: false)
-        }
-        .buttonStyle(.simple(theme.accent, slim: true))
-        .disabled(requested)
-      }
+      status(item)
     }
     .padding(.horizontal, 10)
-    .padding(.vertical, 6)
+    .frame(height: 38)
     .background(theme.background.highlighted(.low))
     .smoothCornerRadius(8)
+    .e2eFrame("import.extensions.\(item.id)")
+  }
+
+  @ViewBuilder
+  private func status(_ item: ImportExtensionInstaller.Item) -> some View {
+    switch item.state {
+    case .waiting:
+      Text("Waiting").foregroundColor(.secondary)
+    case .adding, .needsApproval: // one asking for more: pending until Dew's prompt for it is answered
+      ProgressView().controlSize(.small)
+    case .added:
+      Label(item.landsOn ? "Added" : "Added, off", systemImage: "checkmark").foregroundColor(.secondary)
+    case .declined, .notOnStore: // its prompt answered no: nothing to say (one not on the store has no row)
+      EmptyView()
+    case .stopped:
+      Text("Not added").foregroundColor(.secondary)
+    case .storePage:
+      Button("Open in Web Store") { importer.context.openWebStorePage(item.id, switchToTab: true) }
+        .buttonStyle(.simple(theme.accent, slim: true))
+    }
   }
 }

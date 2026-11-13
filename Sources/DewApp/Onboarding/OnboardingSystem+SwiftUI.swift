@@ -16,7 +16,7 @@ extension OnboardingSystem {
   /// The app on the right, as the page shows it: the example profile until an import landed or the user started fresh,
   /// then their own library; what the page sets marked on it.
   var previewSpec: SetupPreviewSpec {
-    let usesLibrary = startedFresh || importSummary != nil
+    let usesLibrary = startedFresh || importLanded || importSummary != nil
     let library = app.map { SetupPreviewSpec.library($0.library) } ?? .example
     var spec = usesLibrary ? library : .example
     switch model.page {
@@ -51,9 +51,10 @@ extension OnboardingSystem {
     if model.page == .basics {
       spec.overlay = .lazySearch(lazySearchLook)
     }
-    // macOS's prompt, until Dew is the default (then there's nothing to confirm).
+    // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the
+    // picture (two prompts at once, the picture's looking like the one to click): the preview waits for it instead.
     if model.page == .defaultBrowser, !dewIsDefault {
-      spec.overlay = .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
+      spec.overlay = askingForDefault ? .macOSAsking : .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
     }
     return spec
   }

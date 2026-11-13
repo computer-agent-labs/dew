@@ -11,6 +11,9 @@ extension AppState {
     backend.sync = sync
     installLiveSync(backend: backend, sync: sync, shortcuts: shortcuts)
     sync.start()
+    // At launch the account's routing ran before sync existed (`installBackend`): a synced library on a new Mac turns
+    // Workspaces & Pages on now, from the cached profile, not at the next check-in.
+    syncLibraryOnNewMac(backend.account)
   }
 
   /// Live sync: the session store hands it each batch's changes, it unloads pages
@@ -43,6 +46,9 @@ extension AppState {
     _ = actions.ensureWorkspaceExists()
     for profile in summary.deletedProfiles { effects.deleteProfileData(profile.engineProfile) }
     actions.unloadUnshownApplets()
+    // A Mac on a build from before the Locked section may have locked a subpage where it is: it goes above the hairline.
+    // (Folders are left as they come: theirs and their pages' changes can be in separate batches.)
+    if !summary.isEmpty { actions.repairLockedSections() }
     if summary.sitesChanged {
       runtime.sitePreferenceDidChange(host: nil)
       enginePreferences.applyDefaultContentSettings()

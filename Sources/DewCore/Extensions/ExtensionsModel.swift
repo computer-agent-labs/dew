@@ -56,6 +56,8 @@ public final class ExtensionsModel {
   public var newlyInstalledID: String?
   /// Scope chosen in the install prompt, applied when the extension shows up in `installed`.
   @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
+  /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
+  @ObservationIgnored private var quietInstalls: Set<String> = []
   /// Apply workspace scoping to Chrome's enable state (a faithful mapping).
   @ObservationIgnored public var mapsWorkspaceScopeToChrome = true
   /// Called after every settings change (scope, pins, defaults) — e.g. to re-sync separate-cookies workspaces.
@@ -82,7 +84,7 @@ public final class ExtensionsModel {
       changed = true
       if let scope = pendingScopes.removeValue(forKey: info.id) {
         apply(scope, to: info.id)
-        newlyInstalledID = info.id
+        if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
       } else if info.isEnabled, scope(of: info.id, in: nil) == .disabled {
         // Installed outside Dew (first launch, import, engine default flow): active everywhere.
         settings.globalActiveIDs.append(info.id)
@@ -273,8 +275,18 @@ public final class ExtensionsModel {
     save()
   }
 
-  /// Scope to apply once an install approved in the Dew prompt completes.
-  public func expectInstall(_ id: String, scope: ExtensionScope) { pendingScopes[id] = scope }
+  /// Scope to apply once an install approved in the Dew prompt completes. `announce`: it becomes `newlyInstalledID` (the
+  /// "New extension!" popover, a default's setup); an import's extensions come in quietly.
+  public func expectInstall(_ id: String, scope: ExtensionScope, announce: Bool = true) {
+    pendingScopes[id] = scope
+    if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }
+  }
+
+  /// An expected install that won't happen (declined, or it failed): a later install of it is an ordinary one.
+  public func cancelExpectedInstall(_ id: String) {
+    pendingScopes[id] = nil
+    quietInstalls.remove(id)
+  }
 
   public func dismissNewExtension() { newlyInstalledID = nil }
 

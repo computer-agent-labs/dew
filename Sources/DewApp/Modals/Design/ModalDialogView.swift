@@ -127,7 +127,7 @@ struct ModalDialogPageContent: View {
         }
         if !keyboardShortcuts.isEmpty {
           HStack(spacing: 0) {
-            ForEach(Array(keyboardShortcuts.enumerated()), id: \.offset) { _, key in KeycapView(token: key, style: keycapStyle) }
+            ForEach(Array(ShortcutModifiers.menuOrdered(keyboardShortcuts).enumerated()), id: \.offset) { _, key in KeycapView(token: key, style: keycapStyle) }
           }
         }
       }

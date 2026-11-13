@@ -270,7 +270,7 @@ public struct PrefGridTile: View {
       .smoothCornerRadius(10)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .cmdHover { hovered = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
@@ -294,7 +294,7 @@ public struct PrefCloseButton: View {
           .opacity(hovered ? 1 : 0)
       }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .cmdHover { hovered = $0 }
     .accessibilityLabel("Close")
     .accessibilityIdentifier("preferences.close")

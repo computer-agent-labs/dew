@@ -165,7 +165,7 @@ struct FolderPeekView: View {
       }
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hoveredID = $0 ? page.id : (hoveredID == page.id ? nil : hoveredID) }
     .id(page.id)
     .accessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")

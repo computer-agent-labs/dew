@@ -78,6 +78,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     case lazySearch(LazySearch)
     /// macOS's "change your default web browser" prompt, naming the current default (Default browser).
     case defaultBrowserAlert(current: String)
+    /// macOS's real prompt is up (Default browser): the preview dims and blurs under "Answer macOS's prompt", rather
+    /// than leaving a bare window, which is confusing.
+    case macOSAsking
   }
 
   /// What Lazy Search shows over the page on The basics: a search in the engine picked, and Dew Agent's while AI is on.
@@ -133,8 +136,17 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   // MARK: The example profile
 
-  /// The sign-in's example profile: six applets, three locked pages, a folder of a trip, a subpage, Airbnb's page.
-  public static let example = SetupPreviewSpec(
+  /// The sign-in's example profile: six applets, three locked pages, a folder of a trip, a subpage, Airbnb's page. New Page
+  /// right under the locked pages with the Locked section on, last with Classic sidebar on (as the list shows it).
+  @MainActor public static var example: SetupPreviewSpec {
+    guard !LockedSection.isEnabled else { return lockedSectionExample }
+    var spec = lockedSectionExample
+    spec.items.removeAll { $0 == .newPage }
+    spec.items.append(.newPage)
+    return spec
+  }
+
+  private static let lockedSectionExample = SetupPreviewSpec(
     applets: ["gmail", "calendar", "slack", "notion", "figma", "spotify"].map { .asset($0) },
     workspaces: ["🏠", "💼", "📚"],
     title: "Home",
@@ -143,6 +155,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
       .page(icon: .asset("chatgpt"), title: "ChatGPT", locked: true),
       .page(icon: .asset("youtube"), title: "YouTube", locked: true),
       .page(icon: .asset("pinterest"), title: "Pinterest", locked: true),
+      // New Page right under the locked pages, as in the app (`LockedSection`).
+      .newPage,
       .folder(icon: "✈️", name: "Lisbon trip", pages: [
         .page(icon: .asset("airbnb"), title: "Lisbon · Stays · Airbnb", selected: true),
         .page(icon: .asset("flights"), title: "SFO → LIS · Google Flights"),
@@ -152,7 +166,6 @@ public struct SetupPreviewSpec: Equatable, Sendable {
       .page(icon: .asset("nytcooking"), title: "NYT Cooking"),
       .page(icon: .asset("nytcooking"), title: "Pastéis de nata", child: true),
       .page(icon: .asset("unsplash"), title: "Unsplash"),
-      .newPage,
     ],
     page: .image(asset: "signin-page-airbnb", icon: .asset("airbnb"), title: "Airbnb | Lisbon - Vacation Rentals & Places to Stay"))
 
@@ -170,10 +183,13 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     let workspaces = ordered.prefix(4).map { workspaceIcon($0) }
     let applets = library.applets(for: current).filter { !excluded.contains($0.id) }.prefix(BrowserLibrary.maxApplets)
       .map { Icon?.some(icon(of: $0)) }
-    var items: [Item] = []
+    // The Locked section (locked pages and locked folders), New Page, then the rest, as the list shows them
+    // (`LockedSection`).
+    var locked: [Item] = [], rest: [Item] = []
     if let current {
       let primary = current.primaryTab
       for entry in FolderLayout.entries(of: current) {
+        var items: [Item] = []
         switch entry {
         case .page(let family):
           items += family.tabs.filter { !$0.isNewPage }.map { page($0, selected: $0 === primary) }
@@ -181,11 +197,12 @@ public struct SetupPreviewSpec: Equatable, Sendable {
           let pages = sections.flatMap(\.families).flatMap(\.tabs).filter { !$0.isNewPage }.map { page($0, selected: $0 === primary) }
           items.append(.folder(icon: folder.icon, name: folder.name, pages: pages))
         }
+        if LockedSection.holds(entry) { locked += items } else { rest += items }
       }
     }
     // What fits above the window's bottom edge (the rows start at 200 of 860, 40 each; a folder's card adds a little).
-    items = fitting(items, height: 600)
-    items.append(.newPage)
+    // (With Classic sidebar on, as before the Locked section: the list's own order, New Page last.)
+    let items = LockedSection.isEnabled ? fitting(locked + [.newPage] + rest, height: 640) : fitting(locked + rest, height: 600) + [.newPage]
     return SetupPreviewSpec(applets: applets + Array(repeating: nil, count: max(0, BrowserLibrary.maxApplets - applets.count)),
                             workspaces: workspaces.isEmpty ? ["🏠"] : Array(workspaces),
                             title: current?.displayTitle ?? "Home",

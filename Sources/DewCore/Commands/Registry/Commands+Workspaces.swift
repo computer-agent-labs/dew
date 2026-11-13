@@ -81,6 +81,15 @@ extension Commands {
         for workspace in inv.context.workspaces where workspace.tabCount == 0 && !workspace.isSpecial { inv.context.deleteWorkspace(workspace.id, undoable: true) }
       },
 
+      // A workspace viewer: every workspace with its pages, in one sheet.
+      CommandDefinition(.showAllWorkspaces, row: { _ in
+        CommandRow(title: "Show all workspaces", subtitle: "every page, to jump to or move", icon: .symbol("square.grid.2x2.fill"),
+                   category: .workspaces, keywords: "overview manage spaces viewer library move pages", priority: .medium)
+      }) { inv in
+        // Its keys and its tile close it again.
+        inv.modals.toggle(.workspaceOverview) { $0 == .workspaceOverview }
+      },
+
       CommandDefinition(.viewArchivedWorkspacesToggle, row: { _ in
         CommandRow(title: "Show archived workspaces", icon: .symbol("tray.full.fill"), category: .workspaces, keywords: "view deleted removed", priority: .medium)
       }) { inv in
@@ -98,7 +107,8 @@ extension Commands {
 
       CommandDefinition(.clearWorkspace, row: { env in
         let workspace = env.context.currentWorkspace
-        let clearable = workspace.map { ws in env.context.tabFlags(inWorkspace: ws.id).contains { !$0.isLocked } } ?? false
+        // What Clear closes (`LockedSection.clearTargets`): not an unlocked subpage of a locked page, above the hairline.
+        let clearable = workspace.map { env.context.clearablePageCount(inWorkspace: $0.id) > 0 } ?? false
         return CommandRow(title: "Clean up workspace", subtitle: workspace?.title, icon: .symbol("tornado"), disabled: !clearable,
                           category: .workspaces, keywords: "clear clean delete remove", priority: .medium)
       }) { inv in
@@ -124,10 +134,10 @@ extension Commands {
 public extension CommandEnvironment {
   /// "sweep sweep" confirmation.
   func confirmClearWorkspace(_ workspace: WorkspaceSummary) {
-    let count = context.tabs(inWorkspace: workspace.id).filter { !$0.isLocked }.count
+    let count = context.clearablePageCount(inWorkspace: workspace.id)
     modals.present(.sensitiveOperation(SensitiveOperation(
       title: "sweep sweep",
-      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, locked pages will be spared.",
+      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, locked pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
       icon: .symbol("🧹"),
       buttons: [
         ModalButton(title: "Clean up", icon: .symbol("tornado"), style: .mainAction) { [weak self] in self?.context.clearWorkspace(workspace.id) },

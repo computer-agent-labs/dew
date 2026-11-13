@@ -3,7 +3,7 @@ import Foundation
 /// A browser Dew can import from. Declaration order is the grid order:
 /// the browsers people switch from most first, then the other Chromium ones.
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
-  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, sidekick
+  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, sidekick
 
   /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit).
   public enum Family: Sendable { case safari, chromium, firefox, orion }
@@ -26,6 +26,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .opera: return "Opera"
     case .vivaldi: return "Vivaldi"
     case .helium: return "Helium"
+    case .aside: return "Aside"
     case .sidekick: return "Sidekick"
     }
   }
@@ -65,6 +66,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .sidekick: return "bolt.fill"
     case .vivaldi: return "v.circle.fill"
     case .helium: return "asterisk"
+    case .aside: return "circle.circle"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
     }
@@ -87,6 +89,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .sidekick: return ["com.pushplaylabs.sidekick"]
     case .vivaldi: return ["com.vivaldi.Vivaldi"]
     case .helium: return ["net.imput.helium"]
+    case .aside: return ["at.studio.AsideBrowser"]
     case .edge: return ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev"]
     }
   }
@@ -113,6 +116,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .sidekick: return "Library/Application Support/Sidekick"
     case .vivaldi: return "Library/Application Support/Vivaldi"
     case .helium: return "Library/Application Support/net.imput.helium"
+    case .aside: return "Library/Application Support/Aside"
     case .edge: return "Library/Application Support/Microsoft Edge"
     }
   }
@@ -225,7 +229,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .passwords: return "Passwords"
     case .bookmarks: return "Bookmarks"
     case .session: return "Open tabs"
-    case .extensions: return "Extensions (beta)"
+    case .extensions: return "Extensions"
     }
   }
 
@@ -241,7 +245,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .cookies: return "Stay signed in to your sites in Dew."
     case .passwords: return "Saved to Dew Keychain, filled in for you."
     case .bookmarks: return "Searchable in Dew, tagged by their folders."
-    case .extensions: return "Added from the Chrome Web Store, off until you turn them on in a workspace."
+    case .extensions: return "Added from the Chrome Web Store, on in every workspace."
     }
   }
 }
@@ -251,9 +255,13 @@ public struct ImportProfile: Sendable, Hashable, Identifiable {
   public var id: String { directory.path }
   public var name: String
   public var directory: URL
-  public init(name: String, directory: URL) {
+  /// The browser's own default (original) profile: the one an import puts in Personal (`BrowserImportLocator`). Stable:
+  /// it doesn't follow the profile last used.
+  public var isDefault: Bool
+  public init(name: String, directory: URL, isDefault: Bool = false) {
     self.name = name
     self.directory = directory
+    self.isDefault = isDefault
   }
 }
 
@@ -313,14 +321,17 @@ public struct ImportedSessionTab: Sendable, Equatable {
   /// named by the rest (`BrowserImportApplier`; one level of folders in Dew).
   public var folders: [String]
   public var displayInSideView: Bool
+  /// Its folder is a tab group without a name of its own ("Group N"): Dew Agent may name it after the import.
+  public var folderIsUnnamed: Bool
   public init(url: URL, title: String? = nil, overriddenTitle: String? = nil, locked: Bool = false, folders: [String] = [],
-              displayInSideView: Bool = false) {
+              displayInSideView: Bool = false, folderIsUnnamed: Bool = false) {
     self.url = url
     self.title = title
     self.overriddenTitle = overriddenTitle
     self.locked = locked
     self.folders = folders
     self.displayInSideView = displayInSideView
+    self.folderIsUnnamed = folderIsUnnamed
   }
 }
 
@@ -351,10 +362,17 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
   public var id: String
   public var name: String
   public var iconFile: URL?
-  public init(id: String, name: String, iconFile: URL? = nil) {
+  /// Its `manifest.json` as the profile has it (Chrome's `key` left out): what Dew hands the store's install call, whose
+  /// check passes when the store's current version asks for no more than this copy did (`ImportExtensionInstaller`).
+  public var manifest: String?
+  /// On in the browser it comes from; one turned off there comes over off.
+  public var isEnabled: Bool
+  public init(id: String, name: String, iconFile: URL? = nil, manifest: String? = nil, isEnabled: Bool = true) {
     self.id = id
     self.name = name
     self.iconFile = iconFile
+    self.manifest = manifest
+    self.isEnabled = isEnabled
   }
 }
 
@@ -451,6 +469,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var cookies = 0
   public var passwords = 0
   public var extensions: [ImportedExtension] = []
+  /// Folders made from tab groups without a name of their own ("Group N"), for Dew Agent to name (`DewAgentNaming.folder`).
+  public var unnamedFolders: [UUID] = []
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]
 
@@ -458,6 +478,45 @@ public struct BrowserImportSummary: Sendable, Equatable {
 
   /// Kinds the user can still bring after allowing access (declined Keychain / folder prompts).
   public var declined: Set<ImportDataType> { Set(failures.filter { $0.value.isPermission }.keys) }
+
+  /// Several profiles' results as one: the counts added, the kinds that came in from any profile, and every failure
+  /// that matters even where another profile's same kind came in (a declined Keychain, a cancel, an unreadable file);
+  /// a kind one profile just doesn't have (not found, not supported) is a failure only if no profile brought it.
+  /// Unlike a retry's merge, one profile's success doesn't hide another's failure.
+  public static func combined(_ parts: [BrowserImportSummary]) -> BrowserImportSummary? {
+    guard var result = parts.first else { return nil }
+    for part in parts.dropFirst() {
+      result.historyItems += part.historyItems
+      result.visits += part.visits
+      result.bookmarks += part.bookmarks
+      result.tags += part.tags
+      result.workspaces += part.workspaces
+      result.tabs += part.tabs
+      result.lockedPages += part.lockedPages
+      result.folders += part.folders
+      result.sidePages += part.sidePages
+      result.applets += part.applets
+      result.cookies += part.cookies
+      result.passwords += part.passwords
+      result.extensions += part.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+      // Every profile's "Group N" folders, so Dew Agent names another profile's too.
+      result.unnamedFolders += part.unnamedFolders
+      result.succeeded.formUnion(part.succeeded)
+      for (type, error) in part.failures where result.failures[type] == nil || Self.isAbsence(result.failures[type]!) {
+        result.failures[type] = error
+      }
+    }
+    for (type, error) in result.failures where Self.isAbsence(error) && result.succeeded.contains(type) { result.failures[type] = nil }
+    return result
+  }
+
+  /// A profile doesn't have this kind (nothing to bring), as opposed to a failure.
+  static func isAbsence(_ error: BrowserImportError) -> Bool {
+    switch error {
+    case .notFound, .unsupported: return true
+    default: return false
+    }
+  }
 
   /// "3 workspaces · 48 locked pages · 6 applets · 1,204 history items · 812 cookies".
   public var detailText: String {

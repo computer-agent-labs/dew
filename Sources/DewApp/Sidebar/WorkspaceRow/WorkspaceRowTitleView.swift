@@ -138,7 +138,7 @@ struct WorkspaceRowTitleView: View {
       .frame(height: Metrics.tabPillHeight)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .dewPointerStyle(.link)
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { switcherFrame = $0; report() }

@@ -14,8 +14,9 @@ typealias RowContent = AnyView
 /// `withObservationTracking`, so only structural changes (order, sections, nesting, collapse, drag slot) rebuild the row
 /// list — titles/favicons/progress update inside the SwiftUI rows directly. The Side section has its own table under
 /// the Main one: it follows Main, or sits on the list's bottom edge as tall as its pages, up to 70 % of the window's
-/// height (`SideSectionPlacement`; 2026-10-07 and 2026-10-08), and a section's New Page row pins to its part's
-/// bottom edge instead of scrolling out of sight (`TabListContainerView`).
+/// height (`SideSectionPlacement`; 2026-10-07 and 2026-10-08). Main's rows are the Locked section, the hairline
+/// with Tidy and Clear, the New Page button, then the rest (`LockedSection`; 2026-11-11); a section's New Page
+/// row stays in view on its part's top or bottom edge instead of scrolling out of sight (`TabListContainerView`).
 struct TabListTable: NSViewRepresentable {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -93,6 +94,26 @@ extension TabListController {
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
   }
 
+  /// The copy of a section's anchored unit (stuck on its part's top edge, or pinned on its bottom edge): its line as the
+  /// list has it, and its New Page button; `titleAtTop` non-nil: the part's title row stuck above it; `unit` false: the
+  /// title alone. The copy takes the clicks, and VoiceOver reads the rows themselves.
+  func makeAnchoredCopy(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool) -> RowContent {
+    let workspace = self.workspace
+    return AnyView(VStack(spacing: 0) {
+      if let titleAtTop { TabListDividerView(section: section, atTop: titleAtTop) }
+      if unit {
+        if line, section == .main, let workspace {
+          WorkspaceActionsRow(workspace: workspace, atTop: lineAtTop)
+        } else if line, section == .side {
+          SideLockLine()
+        }
+        CreatePageButtonView(section: section)
+      }
+    }
+    .accessibilityHidden(true)
+    .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
+  }
+
   /// The copy of `section`'s label stuck on a part's top edge.
   func makeSectionLabelRow(_ section: TabListSection, atTop: Bool) -> RowContent {
     AnyView(TabListDividerView(section: section, atTop: atTop)
@@ -112,6 +133,12 @@ extension TabListController {
     switch row.kind {
     case .header(let section):
       TabListDividerView(section: section, atTop: atTop)
+    case .actions:
+      if let workspace { WorkspaceActionsRow(workspace: workspace, atTop: atTop) }
+    case .lockDropArea:
+      LockDropAreaCell()
+    case .sideLockLine:
+      SideLockLine()
     case .tab(let tab, let section):
       TabRowCell(tab: tab, section: section, rowID: row.id, card: row.card)
     case .createPage(let section):

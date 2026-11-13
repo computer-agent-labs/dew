@@ -77,6 +77,7 @@ struct ContentBouncyPrimitiveButtonStyle: PrimitiveButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     BouncyBody(configuration: configuration, scale: scale, delay: delay)
+      .dewButtonPointer()
   }
 
   struct BouncyBody: View {

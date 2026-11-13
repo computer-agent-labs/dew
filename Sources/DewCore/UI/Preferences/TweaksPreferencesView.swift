@@ -110,7 +110,7 @@ private struct TweakRow: View {
         }
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .accessibilityIdentifier("preferences.row.\(id)")
       .e2eFrame("preferences.row.\(id)")
 
@@ -121,7 +121,7 @@ private struct TweakRow: View {
             .frame(width: 24, height: 24)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .dewToolTip("Versions")
         .accessibilityLabel("Versions")
         .popover(isPresented: $showVersions, arrowEdge: .bottom) {

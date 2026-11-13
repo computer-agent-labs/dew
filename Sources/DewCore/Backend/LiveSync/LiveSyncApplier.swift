@@ -246,6 +246,8 @@ public struct LiveSyncApplier {
         if let v = f["name"]?.string { folder.name = v }
         if let v = f["icon"] { folder.icon = v.string }
         if let v = f["collapsed"]?.bool { folder.isCollapsed = v }
+        // A Mac on an earlier build sends none: the folder stays where it is here.
+        if let v = f["locked"]?.bool { folder.isLocked = v }
         if f["before"] != nil || f["after"] != nil {
           folder.setAnchor(FolderAnchor(before: f["before"]?.uuid ?? (f["before"] == nil ? folder.anchor.before : nil),
                                         after: f["after"]?.uuid ?? (f["after"] == nil ? folder.anchor.after : nil)))
@@ -585,6 +587,7 @@ public struct LiveSyncApplier {
         for feature in AIFeature.synced {
           if let v = f[feature.key]?.bool { a.ai.set(feature, on: v) }
         }
+        if let v = f["tidyInstructions"]?.string, v != a.tidyInstructions { a.tidyInstructions = v }
         summary.changed += 1
       }
     }

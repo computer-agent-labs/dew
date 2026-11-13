@@ -51,6 +51,10 @@ enum UIScenarios {
   static var snapshotDir = URL(fileURLWithPath: "/tmp/dew-ui-snapshots")
   /// Extensions `wsextensions` pinned (its cleanup unpins only those).
   static var pinnedByScenario: [String] = []
+  /// The incognito workspace the `wsoverview…` scenarios add.
+  static var overviewIncognito: Workspace?
+  /// Expert Mode before `keycapscheatsheet*` turned it on (their reset puts it back).
+  static var expertModeBefore: Bool?
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
   static var sidebarWidthBefore: CGFloat?
   /// The workspace `extghostswitch` left (its reset goes back).
@@ -167,6 +171,36 @@ enum UIScenarios {
     view.subviews.forEach { scrollToBottom(in: $0, height: height) }
   }
 
+  /// Types `text` as posted keys into the key window: into the editable field whose placeholder is `placeholder` (made
+  /// first responder), or wherever the focus is (`nil`).
+  @MainActor
+  static func typeText(_ text: String, intoFieldWithPlaceholder placeholder: String?, window: NSWindow) {
+    let target = NSApp.keyWindow ?? window
+    if let placeholder {
+      func field(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable, field.placeholderString == placeholder { return field }
+        return view.subviews.lazy.compactMap(field(in:)).first
+      }
+      if let found = ([target, window] + NSApp.windows).lazy.compactMap({ $0.contentView.flatMap(field(in:)) }).first {
+        found.window?.makeFirstResponder(found)
+        for character in text { postKey(String(character), window: found.window ?? target) }
+        return
+      }
+    }
+    for character in text { postKey(String(character), window: target) }
+  }
+
+  /// Puts `text` in `field` as typing would: the field takes the focus and its editor inserts the text (its delegate
+  /// sees the change). Posted keys into the key window when there is no field.
+  @MainActor
+  static func insertText(_ text: String, into field: NSTextField?, window: NSWindow) {
+    guard let field, let host = field.window, host.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+      for character in text { postKey(String(character), window: NSApp.keyWindow ?? window) }
+      return
+    }
+    editor.insertText(text, replacementRange: editor.selectedRange())
+  }
+
   /// Posts a key down/up pair through `NSApp` (seen by the local monitors like real input).
   @MainActor
   static func postKey(_ characters: String, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) {
@@ -184,7 +218,8 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
+    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
@@ -197,7 +232,7 @@ enum UIScenarios {
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
-      prefslook, prefslookdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
+      prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
@@ -210,7 +245,8 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
-      extlaunch, extlaunchdark, swipechain
+      extlaunch, extlaunchdark, swipechain,
+      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -402,12 +438,27 @@ enum UIScenarios {
         app.toasts.post(Toast(id: "ui.toast.progress", title: "Downloading…", text: "Archive.zip", icon: "arrow.down.circle.fill",
                               sticky: true, progress: 0.4))
         app.toasts.post(Toast(id: "ui.toast.undo", title: "Page closed", sticky: true,
-                              action: Toast.Action(title: "Undo", shortcutHint: ["⌘", "Z"]) {}))
+                              action: Toast.Action(title: "Undo", shortcutHint: ["command", "Z"]) {}))
         app.toasts.post(Toast(id: "ui.toast.done", title: "Download complete!", text: "Shottr-1.9.3b.dmg", icon: "arrow.down.circle.fill",
                               iconColorRole: .success, sticky: true, action: Toast.Action(title: "Show in Finder") {}))
         // At rest even with the pointer resting over the stack (hover only reports changes).
         app.toasts.isHovered = self == .toastshover
         try? await Task.sleep(for: .milliseconds(self == .toastshover ? 900 : 600))
+      case .toastkeys, .toastkeysdark:
+        // Key caps in a toast's action, as `ShortcutStore.keycaps` spells them: ⌘Z, and three-key ⇧⌘K and ⌥⌘←,
+        // in a fanned-out stack.
+        if self == .toastkeysdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        app.toasts.post(Toast(id: "ui.toast.keys.two", title: "Page closed", sticky: true,
+                              action: Toast.Action(title: "Undo", shortcutHint: ["command", "Z"]) {}))
+        app.toasts.post(Toast(id: "ui.toast.keys.three", title: "Pages tidied", sticky: true,
+                              action: Toast.Action(title: "Undo", shortcutHint: ["shift", "command", "K"]) {}))
+        app.toasts.post(Toast(id: "ui.toast.keys.arrow", title: "Page moved", sticky: true,
+                              action: Toast.Action(title: "Undo", shortcutHint: ["command", "option", "arrow.left"]) {}))
+        app.toasts.isHovered = true
+        try? await Task.sleep(for: .milliseconds(900))
       case .find:
         if let t = app.focusedTab {
           t.liveState.findQuery = "lorem"
@@ -526,6 +577,34 @@ enum UIScenarios {
         UIScenarios.postKey("k", modifiers: .command, window: window)
       case .cheatsheet:
         app.toggleSideView(.cheatSheet)
+      case .keycapsprefs, .keycapsprefsdark, .keycapscheatsheet, .keycapscheatsheetdark, .keycapscommands, .keycapscommandsdark:
+        // Key caps' before/after: Settings › Shortcuts, the cheat sheet (in Expert Mode, which lists ⌥ / ⌃ keys) and the
+        // command bar's commands filtered to "window": New window ⌥⌘N, close window ⇧⌘W (two modifiers, in macOS's
+        // order).
+        if [.keycapsprefsdark, .keycapscheatsheetdark, .keycapscommandsdark].contains(self) {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        switch self {
+        case .keycapsprefs, .keycapsprefsdark:
+          app.commandSystem?.env.modals.present(.accountPreferences(.shortcuts))
+          try? await Task.sleep(for: .milliseconds(600))
+          UIScenarios.typeText("window", intoFieldWithPlaceholder: "Search shortcuts", window: window)
+        case .keycapscheatsheet, .keycapscheatsheetdark:
+          if let env = app.commandSystem?.env {
+            UIScenarios.expertModeBefore = env.settings.settings.expertMode
+            env.settings.settings.expertMode = true
+          }
+          app.toggleSideView(.cheatSheet)
+          try? await Task.sleep(for: .milliseconds(600))
+          UIScenarios.typeText("window", intoFieldWithPlaceholder: "Search Commands…", window: window)
+        default:
+          UIScenarios.postKey("k", modifiers: .command, window: window)
+          try? await Task.sleep(for: .milliseconds(900))
+          // The bar's own field (it isn't in the main window's views): text put in its editor, as typing does.
+          UIScenarios.insertText("window", into: CommandBarFieldRegistry.field, window: window)
+        }
+        try? await Task.sleep(for: .milliseconds(600))
       case .onboarding:
         // The setup's first page in the card.
         if let system = SetupSnapshots.makeSystem(app: app) {
@@ -638,6 +717,16 @@ enum UIScenarios {
         }
         app.commandSystem?.env.modals.present(.accountPreferences(category))
         try? await Task.sleep(for: .milliseconds(500))
+      case .prefssitesearch, .prefssitesearchdark:
+        // Settings › General › Site Search in the Light (or Dark) theme, with two keywords of the person's own: one new,
+        // one that replaces a built-in keyword.
+        app.preferences.colorScheme = self == .prefssitesearchdark ? .dark : .light
+        app.updatePalette()
+        if let env = app.commandSystem?.env {
+          env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s", "yt": "https://music.youtube.com/search?q=%s"]
+          env.modals.present(.accountPreferences(.siteSearch))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
       case .prefslook, .prefslookdark:
         // Settings › General scrolled to Look: the theme's cards, in the Light (or Dark) theme.
         app.preferences.colorScheme = self == .prefslookdark ? .dark : .light
@@ -722,6 +811,15 @@ enum UIScenarios {
         app.rightPanel.sideViewType = .downloadManager
         app.rightPanel.showing = true
         try? await Task.sleep(for: .seconds(1))
+      case .sidehome, .sidehomedark:
+        // The right panel's home: its rows' shortcuts in text key caps.
+        if self == .sidehomedark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        app.rightPanel.sideViewType = .home
+        app.rightPanel.showing = true
+        try? await Task.sleep(for: .milliseconds(600))
       case .extensions:
         app.rightPanel.sideViewType = .extensions
         app.rightPanel.showing = true
@@ -1242,6 +1340,24 @@ enum UIScenarios {
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
           app.dragController.handleDragged(e)
         }
+      case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
+        // The Workspaces sheet over the demo's workspaces (folders and dividers in the first), an incognito one among
+        // them (its pages kept back); `…search` with a search typed, `…drag` with a page held over another card.
+        app.preferences.colorScheme = self == .wsoverviewdark ? .dark : .light
+        app.updatePalette()
+        if let ws { DemoContent.seedFolderScene(app: app, in: ws) }
+        let incognito = app.actions.createPrivateWorkspace(goTo: false)
+        _ = app.actions.createTab(in: incognito, url: URL(string: "https://example.com/private")!)
+        app.actions.moveWorkspace(incognito, to: 2)   // in the picture, not past the sheet's edge
+        UIScenarios.overviewIncognito = incognito
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(700))
+        if self == .wsoverviewsearch { for character in "git" { UIScenarios.postKey(String(character), window: window) } }
+        if self == .wsoverviewdrag, let state = WorkspaceOverviewState.shown, let page = ws?.primaryTabs.first,
+           let target = app.library.workspaces.first(where: { $0 !== ws && !$0.isPrivate }), let frame = state.cardFrames[target.id] {
+          state.beginDrag(page, at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        try? await Task.sleep(for: .milliseconds(600))
       case .appletpicker, .appletpickertyped:
         DemoContent.seedApplets(app: app, count: 4)
         app.commandSystem?.env.modals.present(.appletPicker)
@@ -1431,6 +1547,11 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .prefssitesearch, .prefssitesearchdark:
+        app.commandSystem?.env.modals.dismiss()
+        app.commandSystem?.env.settings.settings.siteSearchShortcuts = [:]
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
            .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
         app.commandSystem?.env.modals.dismiss()
@@ -1508,6 +1629,12 @@ enum UIScenarios {
         if let ws = app.currentWorkspace { DemoContent.clearFolderScene(app: app, in: ws) }
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .sidehome, .sidehomedark:
+        app.rightPanel.showing = false
+        if self == .sidehomedark {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
@@ -1549,12 +1676,25 @@ enum UIScenarios {
         while app.modals.current != nil { app.modals.dismiss() }
       case .commandbar, .commandtyped, .commandpalette, .editurl:
         app.commandSystem?.env.modals.dismiss()
+      case .keycapsprefs, .keycapsprefsdark, .keycapscheatsheet, .keycapscheatsheetdark, .keycapscommands, .keycapscommandsdark:
+        app.commandSystem?.env.modals.dismiss()
+        if self == .keycapscheatsheet || self == .keycapscheatsheetdark {
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+          if let before = UIScenarios.expertModeBefore { app.commandSystem?.env.settings.settings.expertMode = before }
+          UIScenarios.expertModeBefore = nil
+        }
+        if [.keycapsprefsdark, .keycapscheatsheetdark, .keycapscommandsdark].contains(self) {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .toasts, .toastshover, .toastsdark:
+      case .toasts, .toastshover, .toastsdark, .toastkeys, .toastkeysdark:
         app.toasts.clearAll()
-        if self == .toastsdark {
+        app.toasts.isHovered = false
+        if self == .toastsdark || self == .toastkeysdark {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
@@ -1623,6 +1763,14 @@ enum UIScenarios {
         }
         UIScenarios.pinnedByScenario = []
         DemoContent.clearApplets(app: app)
+      case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
+        WorkspaceOverviewState.shown?.cancelDrag()
+        app.commandSystem?.env.modals.dismiss()
+        if let incognito = UIScenarios.overviewIncognito { app.actions.deleteWorkspace(incognito, undoable: false, userInitiated: false) }
+        UIScenarios.overviewIncognito = nil
+        if let ws = app.currentWorkspace { DemoContent.clearFolderScene(app: app, in: ws) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .appletpicker, .appletpickertyped:
         app.commandSystem?.env.modals.dismiss()
         DemoContent.clearApplets(app: app)
@@ -2049,4 +2197,15 @@ protocol UIScenarioExtras: AnyObject {
   var names: [String] { get }
   func perform(_ name: String, app: AppState, window: NSWindow) async
   func reset(_ name: String, app: AppState) async
+}
+
+extension UIScenarios {
+  /// The first view of `type` in `view`'s tree, `view` included, depth first.
+  @MainActor
+  static func firstView<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+    guard let view else { return nil }
+    if let match = view as? T { return match }
+    for sub in view.subviews { if let found = firstView(type, in: sub) { return found } }
+    return nil
+  }
 }

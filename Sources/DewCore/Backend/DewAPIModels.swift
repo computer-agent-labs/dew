@@ -18,11 +18,17 @@ public struct DewUser: Decodable, Sendable, Equatable {
   public var accountMarks: [String: Bool]
   /// The account's cloud session as of the check-in that brought this user (not part of the user on the wire).
   public var syncHead: DewSyncHead?
+  /// Dew's setup was finished on some Mac. Nil: a server from before the flag.
+  public var setupFinished: Bool?
+  /// The account's live sync has a workspace: a library a new Mac gets by syncing. Nil: a server from before.
+  public var hasSyncedLibrary: Bool?
 
-  enum CodingKeys: String, CodingKey, CaseIterable { case id, email, name, pictureUrl, createdAt, providers }
+  enum CodingKeys: String, CodingKey, CaseIterable { case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary }
 
   public init(id: String, email: String, name: String = "", pictureURL: URL? = nil, createdAt: Date? = nil, providers: [DewSignInMethod] = [],
-              accountMarks: [String: Bool] = [:], syncHead: DewSyncHead? = nil) {
+              accountMarks: [String: Bool] = [:], syncHead: DewSyncHead? = nil, setupFinished: Bool? = nil, hasSyncedLibrary: Bool? = nil) {
+    self.setupFinished = setupFinished
+    self.hasSyncedLibrary = hasSyncedLibrary
     self.id = id
     self.email = email
     self.name = name
@@ -42,6 +48,8 @@ public struct DewUser: Decodable, Sendable, Equatable {
     createdAt = (try? c.decodeIfPresent(Double.self, forKey: .createdAt)).flatMap { $0.map { Date(timeIntervalSince1970: $0 / 1000) } }
     providers = ((try? c.decodeIfPresent([String].self, forKey: .providers)) ?? nil)?.compactMap(DewSignInMethod.init(rawValue:)) ?? []
     accountMarks = AccountMarks.decode(decoder, besides: CodingKeys.self)
+    setupFinished = (try? c.decodeIfPresent(Bool.self, forKey: .setupFinished)) ?? nil
+    hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
     syncHead = nil
   }
 

@@ -131,6 +131,31 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.scope(of: "unpacked.new.ext", in: work), .global, "installed outside the prompt → everywhere")
   }
 
+  /// An import's extensions come in with their scope but quietly (no "New extension!" popover each); one that won't come
+  /// (declined, failed) leaves nothing waiting, so a later install of it is an ordinary one.
+  func testQuietAndCancelledExpectedInstalls() {
+    func info(_ id: String, enabled: Bool = true) -> ExtensionInfo {
+      ExtensionInfo(id: id, name: id, version: "1", description: "", isEnabled: enabled, iconPNG: nil, hasPopup: true,
+                    optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: [])
+    }
+    model.expectInstall("quiet.on", scope: .global, announce: false)
+    model.expectInstall("quiet.off", scope: .disabled, announce: false)
+    model.expectInstall("dropped", scope: .disabled, announce: false)
+    model.cancelExpectedInstall("dropped")
+    controller.installed += [info("quiet.on"), info("quiet.off"), info("dropped")]
+    model.reloadInstalled()
+    XCTAssertNil(model.newlyInstalledID, "no popover for an import's")
+    XCTAssertEqual(model.scope(of: "quiet.on", in: work), .global)
+    XCTAssertEqual(model.scope(of: "quiet.off", in: work), .disabled, "off in the other browser: off here")
+    XCTAssertEqual(model.scope(of: "dropped", in: work), .global, "no longer expected: an ordinary install, on everywhere")
+
+    model.expectInstall("loud", scope: .global, announce: false)
+    model.expectInstall("loud", scope: .global)
+    controller.installed.append(info("loud"))
+    model.reloadInstalled()
+    XCTAssertEqual(model.newlyInstalledID, "loud", "expected again with an announcement: it has one")
+  }
+
   func testReinstalledExtensionGetsThePromptsScopeAgain() async throws {
     // An uninstalled extension is forgotten: if it stayed "known", installing it again would ignore "Add to all
     // workspaces", give it no scope, and no workspace — and no other profile — would have it.

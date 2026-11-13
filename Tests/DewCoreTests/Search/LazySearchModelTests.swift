@@ -30,85 +30,82 @@ final class LazySearchModelTests: XCTestCase {
   private func rows(_ model: LazySearchModel, _ section: String) -> [LazySearchOption] {
     model.sections.first { $0.title == section }?.options ?? []
   }
+  private func isSearch(_ option: LazySearchOption?) -> Bool { if case .search = option?.action { return true }; return false }
+  private func isGoTo(_ option: LazySearchOption?) -> Bool { if case .goTo = option?.action { return true }; return false }
+  private func searchRow(_ model: LazySearchModel) -> LazySearchOption? { model.flatOptions.first { isSearch($0) } }
 
   // MARK: Empty state
 
+  /// The empty bar: the page you were last on first, then recent pages and the other workspaces,
+  /// each once; no "Search all Dew Commands" row (⌘K is in the footer).
   func testEmptyStateSections() {
     withServer()
     let model = makeModel()
-    XCTAssertEqual(titles(model), ["Top Hits", "", "Active Media", "Workspaces", "Recent Workspaces", "Recent Pages"])
-    XCTAssertEqual(rows(model, "Top Hits").map(\.title), ["GitHub", "Hacker News", "SwiftUI | Apple Developer Documentation"],
-                   "current workspace has ≤1 top hit → global top 3 by score")
-    XCTAssertEqual(rows(model, "").map(\.title), ["Search all Dew Commands"])
-    XCTAssertEqual(rows(model, "").first?.keycaps, ["command", "k"])
-    let media = rows(model, "Active Media")
-    XCTAssertEqual(media.map(\.title), ["YouTube – lo-fi beats", "Mute all pages currently playing audio"])
-    XCTAssertEqual(media.first?.subtitle, "– currently playing")
-    XCTAssertEqual(media.first?.subtitleIcon, .symbol("speaker.wave.2.fill"))
-    XCTAssertEqual(media.first?.secondaryAction, .duplicate)
-    XCTAssertEqual(rows(model, "Workspaces").map(\.title), ["Work", "Personal", "Research"])
-    XCTAssertEqual(rows(model, "Workspaces").map(\.subtitle), ["– 3 open pages", "– 2 open pages", "– 1 open page"])
-    XCTAssertEqual(rows(model, "Recent Workspaces").map(\.title), ["Personal", "Research"])
-    XCTAssertEqual(rows(model, "Recent Workspaces").first?.subtitle, "– 1 hour ago")
-    let recent = rows(model, "Recent Pages")
-    XCTAssertEqual(recent.map(\.title), ["YouTube – lo-fi beats", "Linear – Issues", "The Verge"], "excludes the main tab")
+    XCTAssertEqual(titles(model), ["Recent pages", "Workspaces", ""])
+    // The two commands always there: every command (Tab) and customer support.
+    XCTAssertEqual(model.flatOptions.suffix(2).map(\.title), ["Commands", "Customer support"])
+    XCTAssertEqual(model.flatOptions.suffix(2).first?.action, .enterMode(.filter(.command)))
+    let recent = rows(model, "Recent pages")
+    XCTAssertEqual(recent.map(\.title), ["YouTube – lo-fi beats", "Linear – Issues", "The Verge"], "up to 3, the main tab left out")
     XCTAssertEqual(recent[1].subtitle, "– 10 minutes ago in Work")
-    XCTAssertEqual(recent[1].subtitleIcon, .symbol("💼"))
+    XCTAssertNil(recent[1].subtitleIcon, "no workspace emoji after the text")
+    XCTAssertEqual(recent.first?.secondaryAction, .duplicate)
+    XCTAssertEqual(rows(model, "Workspaces").map(\.title), ["Personal", "Research"], "the others, the current one left out")
+    XCTAssertEqual(rows(model, "Workspaces").first?.subtitle, "– 1 hour ago")
+    XCTAssertFalse(model.flatOptions.contains { $0.title == "Search all Dew Commands" })
+    XCTAssertEqual(model.highlightedIndex, 0, "Enter goes back to the last page")
     XCTAssertEqual(model.placeholder, "Search or ask a question…")
     XCTAssertEqual(model.modifierChips, [.here, .side])
   }
 
   func testWalkthroughPagesStepHidesPageSections() {
     context.chrome.walkthroughOnPagesStep = true
-    XCTAssertEqual(titles(makeModel()), [""])
+    XCTAssertEqual(titles(makeModel()), [])
   }
 
   // MARK: Typing
 
-  func testTypingRanksOpenTabsAsTopHits() {
+  func testTypingRanksOpenTabsAsPages() {
     let model = makeModel()
     model.searchText = "git"
-    XCTAssertEqual(titles(model).prefix(2), ["Search", "Top Hits"])
-    let search = rows(model, "Search")[0]
+    let search = searchRow(model)!
     XCTAssertEqual(search.title, "git")
     XCTAssertEqual(search.subtitle, "– on Google")
-    let hit = rows(model, "Top Hits")[0]
-    XCTAssertEqual(hit.title, "GitHub")
+    let hit = rows(model, "Pages").first { $0.title == "GitHub" } ?? model.flatOptions.first { $0.title == "GitHub" }!
     XCTAssertEqual(hit.subtitle, "– already open here")
     XCTAssertEqual(hit.action, .historyItem(url: URL(string: "https://github.com")!, openTabID: context.tabs[0].id, pendingDeletion: false))
-    XCTAssertEqual(rows(model, "Top Hits").count, 1, "the history item of an open tab isn't listed twice")
+    XCTAssertEqual(model.flatOptions.filter { $0.title == "GitHub" && $0.url?.host() == "github.com" && $0.style != .command }.count, 1,
+                   "the history item of an open tab isn't listed twice")
     XCTAssertEqual(model.highlightedIndex, 0)
-    XCTAssertEqual(model.ghostText.completion, "")
-    XCTAssertEqual(model.ghostHint(fullText: "git"), " - Google Search")
   }
 
   func testOtherWorkspaceTabsSayWhereTheyAre() {
     let model = makeModel()
     model.searchText = "verge"
-    let hit = rows(model, "Top Hits")[0]
+    let hit = model.flatOptions.first { $0.title == "The Verge" }!
     XCTAssertEqual(hit.subtitle, "– already open in Personal")
-    XCTAssertEqual(hit.subtitleIcon, .symbol("🏠"))
+    XCTAssertNil(hit.subtitleIcon, "the workspace's name, not its emoji too")
   }
 
-  func testInlineDomainSuggestionAddsGoTo() {
+  /// A site the person visits, offered by the inline completion, leads the list above Search.
+  func testInlineDomainSuggestionLeadsWithGoTo() {
     let model = makeModel()
     model.searchText = "git"
     model.setAutocompleteSuggestion("github.com")
-    XCTAssertEqual(titles(model).first, "Go to")
-    XCTAssertEqual(rows(model, "Go to")[0].title, "github.com")
+    XCTAssertTrue(isGoTo(model.flatOptions.first))
+    XCTAssertEqual(model.flatOptions.first?.title, "github.com")
     XCTAssertTrue(model.isGoToHighlighted)
     XCTAssertEqual(model.ghostText.typed, "github.com")
     XCTAssertNil(model.ghostHint(fullText: "github.com"))
-    XCTAssertTrue(model.autoCompleteSuggestions.contains("github.com"))
     XCTAssertEqual(model.autoCompleteSuggestions.first, "github.com", "history domain outranks the defaults")
-    XCTAssertEqual(rows(model, "Search")[0].title, "git", "Search isn't highlighted: it keeps the typed text")
+    XCTAssertEqual(searchRow(model)?.title, "git", "Search isn't highlighted: it keeps the typed text")
   }
 
   func testHighlightedSearchRowSearchesTheInlineSuggestion() {
     let model = makeModel()
     model.searchText = "swift c"
     model.setAutocompleteSuggestion("swift concurrency")
-    XCTAssertEqual(titles(model).first, "Search")
+    XCTAssertTrue(isSearch(model.flatOptions.first))
     XCTAssertEqual(model.flatOptions[0].title, "swift concurrency")
     model.choose(at: 0)
     XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=swift%20concurrency,side:false,last:false)")
@@ -139,34 +136,382 @@ final class LazySearchModelTests: XCTestCase {
     }
   }
 
-  func testWebsiteTextGoesToAndCommandsSection() {
+  /// A typed address leads; a command whose name starts with what's typed leads too (it came 6th: "pin" → Pin page).
+  func testTypedAddressAndExactCommandLead() {
     let model = makeModel()
     model.searchText = "example.com"
-    XCTAssertEqual(titles(model).prefix(2), ["Go to", "Search"])
-    XCTAssertEqual(rows(model, "Go to")[0].url?.absoluteString, "https://example.com")
+    XCTAssertTrue(isGoTo(model.flatOptions.first))
+    XCTAssertEqual(model.flatOptions.first?.url?.absoluteString, "https://example.com")
+    XCTAssertTrue(isSearch(model.flatOptions[1]))
     model.searchText = "new page"
-    let commands = rows(model, "Commands")
-    XCTAssertFalse(commands.isEmpty)
-    XCTAssertLessThanOrEqual(commands.count, 3)
-    XCTAssertEqual(commands.first?.action, .command(.newPage), "critical priority first")
-    XCTAssertEqual(commands.first?.style, .command)
+    XCTAssertEqual(model.flatOptions.first?.action, .command(.newPage), "the command named so leads, above Search")
+    XCTAssertEqual(model.flatOptions.first?.style, .command)
+    XCTAssertLessThanOrEqual(rows(model, "Commands").count, 3)
   }
 
-  func testShowAllCommandsRowRules() {
+  func testNoShowAllCommandsRow() {
     let model = makeModel()
-    model.searchText = "search all"
-    XCTAssertTrue(model.flatOptions.contains { $0.title == "Search all Dew Commands" })
-    model.searchText = "dew"
-    XCTAssertTrue(model.flatOptions.contains { $0.title == "Search all Dew Commands" }, "the app's name brings it up")
-    model.searchText = "zzzz"
-    XCTAssertFalse(model.flatOptions.contains { $0.title == "Search all Dew Commands" })
-    XCTAssertEqual(titles(model), ["Search"])
+    for text in ["search all", "dew", "zzzz"] {
+      model.searchText = text
+      XCTAssertFalse(model.flatOptions.contains { $0.title == "Search all Dew Commands" }, text)
+    }
+    XCTAssertEqual(model.flatOptions.count, 1, "nothing matches zzzz: Search alone")
   }
 
   func testAWorkspaceTypedByNameLeads() {
     let model = makeModel()
     model.searchText = "pers"
-    XCTAssertEqual(rows(model, "Workspaces").map(\.title), ["Personal"])
+    XCTAssertEqual(model.flatOptions.first?.title, "Personal", "a workspace typed by name leads")
+  }
+
+  /// "/ " lists only commands; ⌫ on the empty field goes back.
+  func testSlashSpaceListsCommands() {
+    let model = makeModel()
+    model.searchText = "/ "
+    XCTAssertEqual(model.filter, .command)
+    XCTAssertEqual(model.searchText, "")
+    model.searchText = "reload"
+    XCTAssertTrue(model.flatOptions.contains { $0.action == .command(.reloadPage) })
+    model.searchText = ""
+    model.stepBack()
+    XCTAssertNil(model.filter)
+  }
+
+  /// Tab on the empty bar lists every command; with text typed it moves the highlight or accepts the grey text.
+  func testTabOnTheEmptyBarListsCommands() {
+    let model = makeModel()
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.filter, .command)
+    model.stepBack()
+    XCTAssertNil(model.filter, "⌫ on the empty field goes back")
+
+    // With text typed, Tab goes to the row with the tab key (2026-11-12): GitHub's places here.
+    let typing = makeModel()
+    typing.searchText = "git"
+    XCTAssertNotNil(typing.tabTargetIndex)
+    XCTAssertTrue(typing.handleTab())
+    XCTAssertEqual(typing.filter, .app(id: "github", name: "GitHub"))
+    // Nothing to go to: Tab moves the highlight or accepts the grey text, as before.
+    let plain = makeModel()
+    plain.searchText = "zzqx"
+    XCTAssertNil(plain.tabTargetIndex)
+    XCTAssertFalse(plain.handleTab())
+  }
+
+  /// A question or an instruction is offered to Dew Agent right under Search; two words, or a site, aren't.
+  func testQuestionsOfferAskDewUnderSearch() {
+    let model = makeModel()
+    model.searchText = "what does this page say about pricing"
+    // One Ask Dew row: main's (first, when the text surely reads as one for Dew Agent) or this one under Search.
+    let asks = model.flatOptions.filter { option in
+      switch option.action { case .ask, .askDew: return true; default: return false }
+    }
+    XCTAssertEqual(asks.count, 1)
+    XCTAssertTrue(model.flatOptions.contains { isSearch($0) })
+
+    let search = makeModel()
+    search.searchText = "weather tomorrow"
+    XCTAssertFalse(search.flatOptions.contains { if case .ask = $0.action { return true }; return false })
+    search.searchText = "best running shoes"
+    XCTAssertFalse(search.flatOptions.contains { if case .ask = $0.action { return true }; return false }, "a search, not a question")
+    search.searchText = "is this open on sundays?"
+    XCTAssertTrue(search.flatOptions.contains { option in
+      switch option.action { case .ask, .askDew: return true; default: return false }
+    })
+  }
+
+  /// Agents driving Dew lead the empty bar (the one asking first); typed by name, the agent leads, and Enter shows its
+  /// page.
+  func testAgentsOnTheEmptyBarAndByName() {
+    let page = context.tabs[0].id
+    env.lazySearchAgents = {
+      [LazySearchAgent(id: "a", name: "Claude Code", status: "asks: Which card?", tabID: page, isAsking: true),
+       LazySearchAgent(id: "b", name: "Codex", status: "working", tabID: page, isAsking: false)]
+    }
+    let model = makeModel()
+    XCTAssertEqual(titles(model).first, "Agents")
+    XCTAssertEqual(rows(model, "Agents").map(\.title), ["Claude Code", "Codex"])
+    XCTAssertEqual(model.verb(for: rows(model, "Agents").first), "Answer")
+    XCTAssertFalse(titles(model).contains("Workspaces"), "with agents listed the empty bar stays short")
+    model.searchText = "cla"
+    XCTAssertEqual(model.flatOptions.first?.title, "Claude Code")
+    XCTAssertEqual(model.flatOptions.first?.action, .tab(id: page, pendingDeletion: false))
+    model.searchText = "agents"
+    XCTAssertEqual(model.flatOptions.first?.action, .enterMode(.filter(.agents)), "\"agents\" offers Agents mode first")
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Claude Code" }, "and lists the agents at work under it")
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Codex" })
+  }
+
+  /// Typing what names an open page: switching to it comes first, then a new page or a search (2026-11-11).
+  func testAnOpenPageNamedLeadsAboveSearch() {
+    let model = makeModel()
+    model.searchText = "linear"
+    let linear = context.tabs[1].id
+    let first = model.flatOptions.first
+    switch first?.action {
+    case .tab(let id, _): XCTAssertEqual(id, linear)
+    case .historyItem(_, let id, _): XCTAssertEqual(id, linear)
+    default: XCTFail("the open Linear page leads, got \(String(describing: first?.action))")
+    }
+    XCTAssertTrue(model.flatOptions.dropFirst().prefix(2).contains { isSearch($0) || isGoTo($0) }, "a new page or a search second")
+    model.searchText = "github"
+    XCTAssertFalse(model.flatOptions.first.map { if case .historyItem(_, let id?, _) = $0.action { return id == context.tabs[0].id }; return false } ?? false,
+                   "the page in front isn't offered to switch to first")
+  }
+
+  /// A workspace typed by name stays first even when an open page's title starts the same way.
+  func testAWorkspaceNamedBeatsAnOpenPageNamedAlike() {
+    let research = context.workspaces[2]
+    context.tabs.append(TabSummary(workspaceID: context.workspaces[1].id, title: "Research notes", url: URL(string: "https://notes.example/r"),
+                                   lastAccessed: Date()))
+    let model = makeModel()
+    model.searchText = "research"
+    XCTAssertEqual(model.flatOptions.first?.action, .workspace(research.id))
+  }
+
+  /// Modes are found by typing their name and entered with Tab or Enter: Site Search, Agents, Ask Dew, "/" commands.
+  func testModeRowsAndTab() {
+    let model = makeModel()
+    model.searchText = "wikipedia"
+    let row = model.flatOptions.first { $0.title == "Search Wikipedia" }
+    XCTAssertNotNil(row, "typing a site's name offers its Site Search")
+    model.searchText = "youtube"
+    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.app(id: "youtube", name: "YouTube"))) },
+                  "a web app's own row (its places, search and actions) covers its name")
+    model.searchText = "yt"
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.siteSearch?.name, "YouTube")
+    model.stepBack()
+    XCTAssertNil(model.siteSearch)
+
+    model.searchText = "agents"
+    XCTAssertEqual(model.flatOptions.first?.action, .enterMode(.filter(.agents)), "a keyword typed in full leads")
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.filter, .agents)
+    model.stepBack()
+    model.searchText = "ask"
+    model.choose(at: 0)
+    XCTAssertEqual(model.filter, .askDew, "Enter on the mode row opens it too")
+    model.stepBack()
+    model.searchText = "/"
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.filter, .command)
+  }
+
+  /// "air" matches Airtable: Dew's own modes are named from 4 letters, an app from 3; one row alone shows the tab
+  /// key and Tab opens it, so Tab never stands for both Dew Agent and a site.
+  func testOneTabTargetAndAirFindsAirtable() {
+    context.tabs.append(TabSummary(workspaceID: context.workspaces[0].id, title: "Roadmap - Airtable",
+                                   url: URL(string: "https://airtable.com/appX/tblY"), lastAccessed: Date()))
+    let model = makeModel()
+    model.searchText = "air"
+    XCTAssertFalse(model.flatOptions.contains { $0.action == .enterMode(.filter(.askDew)) }, "not Ask Dew yet")
+    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.app(id: "airtable", name: "Airtable"))) })
+    let target = try! XCTUnwrap(model.tabTargetIndex)
+    let mode = model.tabMode(for: model.flatOptions[target])
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(mode, .filter(.app(id: "airtable", name: "Airtable")), "the highlighted Airtable page, or Airtable's row")
+    XCTAssertEqual(model.filter, .app(id: "airtable", name: "Airtable"))
+    model.stepBack()
+    model.searchText = "agen"
+    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.agents)) }, "4 letters name Agents")
+    // On the empty bar Tab is Commands, whatever row is highlighted.
+    model.searchText = ""
+    XCTAssertEqual(model.tabTargetIndex.map { model.flatOptions[$0].title }, "Commands")
+  }
+
+  /// Every website has a Site Search from its row: its own search when history shows one, else your engine on that
+  /// site.
+  func testEveryWebsiteRowHasASiteSearch() {
+    context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/search?query=pricing&tab=posts")!,
+                                        lastVisitTitle: "Search | Bookface", visitScore: 300))
+    context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/posts/1")!,
+                                        lastVisitTitle: "Demo Day RSVP | Bookface", visitScore: 500))
+    context.history.append(HistoryEntry(url: URL(string: "https://blog.example.org/a-post")!, lastVisitTitle: "A post", visitScore: 400))
+    // Another site calling itself Bookface: still one "Search Bookface" row.
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.ycombinator.com/search?q=a")!, lastVisitTitle: "Search | Bookface", visitScore: 50))
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.ycombinator.com/x")!, lastVisitTitle: "X | Bookface", visitScore: 50))
+    let model = makeModel()
+    model.searchText = "bookface"
+    XCTAssertEqual(model.flatOptions.filter { $0.title == "Search Bookface" }.count, 1, "a site searched on is offered by name, once")
+    let page = try! XCTUnwrap(model.flatOptions.first { $0.url?.host() == "forum.example.com" && $0.style != .command })
+    XCTAssertEqual(model.siteSearch(forPage: page)?.engine.searchURLTemplate,
+                   "https://forum.example.com/search?query=[searchTerms]&tab=posts", "its own search, learned from history")
+    model.highlightedIndex = model.flatOptions.firstIndex(of: page)!
+    XCTAssertEqual(model.tabTargetIndex, model.highlightedIndex)
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.siteSearch?.name, "Bookface")
+    model.stepBack()
+    model.searchText = "a post"
+    let other = try! XCTUnwrap(model.flatOptions.first { $0.url?.host() == "blog.example.org" })
+    XCTAssertEqual(model.siteSearch(forPage: other)?.engine.searchURLTemplate,
+                   "https://www.google.com/search?q=site%3Ablog.example.org%20[searchTerms]", "no search known: Google on that site")
+    XCTAssertEqual(SiteSearch.learned(from: context.history).map(\.keyword), ["bookface", "investorsycombinator"])
+    XCTAssertNil(SiteSearch.searchTemplate(in: URL(string: "https://www.google.com/search?q=x")!), "a search engine isn't a site")
+    XCTAssertNil(SiteSearch.searchTemplate(in: URL(string: "https://example.com/item?s=5")!), "a weak key off a search page")
+    XCTAssertEqual(SiteSearch.searchTemplate(in: URL(string: "https://example.org:8443/find?s=old%20news&action=search&page=3&utm_source=x")!),
+                   "https://example.org:8443/find?s=[searchTerms]&action=search", "port and settings kept, the visit's own left out")
+    // Two sites of one name: one keyword each.
+    let docs = SiteSearch.learned(from: [
+      HistoryEntry(url: URL(string: "https://docs.alpha.com/search?q=a")!, lastVisitTitle: "A", visitScore: 500),
+      HistoryEntry(url: URL(string: "https://docs.beta.com/search?q=b")!, lastVisitTitle: "B", visitScore: 100),
+    ])
+    XCTAssertEqual(docs.map(\.keyword), ["docs", "docsbeta"])
+  }
+
+  /// The highlighted page's ✕: an open page closes; Duplicate ⌘⏎ clicked duplicates.
+  func testRowCloseAndDuplicateByClick() {
+    let model = makeModel()
+    model.searchText = "verge"
+    let verge = try! XCTUnwrap(model.flatOptions.first { $0.title == "The Verge" })
+    let id = context.tabs[4].id
+    XCTAssertTrue(verge.isClosablePage)
+    model.chooseSecondary(verge)
+    XCTAssertEqual(lastAction, "duplicateTabHere(\(id),side:false)")
+    XCTAssertTrue(model.closePage(verge))
+    XCTAssertTrue(context.log.contains("closeTab(\(id))"))
+  }
+
+  /// Ask Dew mode: Enter asks about the page; empty, what Dew Agent does with it.
+  func testAskDewMode() {
+    let model = makeModel()
+    model.enterMode(.filter(.askDew))
+    XCTAssertEqual(model.placeholder, "Ask about this page…")
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Reword or translate this page" })
+    model.searchText = "is it any good"
+    XCTAssertEqual(model.flatOptions.map(\.action), [.ask(query: "is it any good")])
+    model.choose(at: 0)
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("askDewFromSearch(is it any good,") }, "main's hand-off: \(context.log.suffix(3))")
+  }
+
+  /// Agents mode lists every agent seen lately, idle and stopped too; ⌘⏎ stops one.
+  func testAgentsMode() {
+    final class Box { var calls: [(String, Bool)] = [] }
+    let stopped = Box()
+    env.lazySearchAgents = {
+      [LazySearchAgent(id: "a", name: "Claude Code", status: "working on GitHub", tabID: self.context.tabs[0].id, isAsking: false),
+       LazySearchAgent(id: "b", name: "Hermes Agent", status: "active 5 minutes ago", tabID: nil, isAsking: false, isWorking: false)]
+    }
+    env.lazySearchStopAgent = { id, stop in stopped.calls.append((id, stop)) }
+    let empty = makeModel()
+    XCTAssertEqual(rows(empty, "Agents").map(\.title), ["Claude Code"], "the empty bar lists only agents at work or asking")
+    XCTAssertEqual(rows(empty, "Agents").first?.icon, .asset("agent-claude"), "an agent shows its own logo")
+    let model = makeModel()
+    model.enterMode(.filter(.agents))
+    XCTAssertEqual(model.flatOptions.map(\.title), ["Claude Code", "Hermes Agent"])
+    XCTAssertEqual(model.flatOptions[1].icon, .asset("agent-hermes"))
+    XCTAssertEqual(model.verb(for: model.flatOptions[1]), "Access")
+    XCTAssertEqual(model.flatOptions[0].secondaryAction, .stopAgent)
+    model.perform(model.flatOptions[0], secondaryAction: .stopAgent)
+    XCTAssertEqual(stopped.calls.map(\.0), ["a"])
+    XCTAssertEqual(stopped.calls.map(\.1), [true])
+    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "Grok Bot"), "agent-grokbot")
+    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "OpenClaw"), "agent-openclaw")
+    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "Muse"), "agent-muse")
+    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "Codex"), "agent-codex")
+    XCTAssertNil(LazySearchAgent.logoAsset(forName: "Terminal"))
+  }
+
+  /// Review fixes: "ask dew" (with its space) finds Ask Dew; an agent on a page this bar doesn't list keeps the page
+  /// and its question to itself.
+  func testModeNameWithASpaceAndPrivateAgentPages() {
+    let model = makeModel()
+    model.searchText = "ask dew"
+    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.askDew)) })
+    let hiddenPage = UUID()
+    env.lazySearchAgents = { [LazySearchAgent(id: "p", name: "Codex", status: "asks: the card ending 4242?", tabID: hiddenPage, isAsking: true)] }
+    let bar = makeModel()
+    let row = rows(bar, "Agents").first
+    XCTAssertEqual(row?.subtitle, "– asks you something on a private page")
+    XCTAssertNotEqual(row?.action, .tab(id: hiddenPage, pendingDeletion: false))
+  }
+
+  /// An agent's row: Tab opens its scope, where what's typed answers its question.
+  func testAgentScopeRepliesToItsQuestion() {
+    final class Box { var calls: [(String, Bool, String?)] = [] }
+    let answered = Box()
+    var asking = LazySearchAgent(id: "a", name: "Claude Code", status: "asks: Which card?", tabID: context.tabs[0].id, isAsking: true)
+    asking.allowsReply = true
+    env.lazySearchAgents = { [asking] }
+    env.lazySearchAnswerAgent = { id, done, reply in answered.calls.append((id, done, reply)) }
+    let model = makeModel()
+    // Highlighted elsewhere, Tab on the empty bar is Commands even with the agent listed above it.
+    model.highlightedIndex = model.flatOptions.count - 1  // Customer support
+    XCTAssertEqual(model.tabTargetIndex.map { model.flatOptions[$0].title }, "Commands")
+    model.highlightedIndex = model.flatOptions.firstIndex { $0.agentID == "a" }!
+    XCTAssertEqual(model.tabTargetIndex, model.highlightedIndex, "the highlighted agent takes the tab key")
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.filter, .agent(id: "a", name: "Claude Code"))
+    XCTAssertEqual(model.placeholder, "Reply to Claude Code…")
+    model.searchText = "the blue one"
+    model.choose(at: 0)
+    XCTAssertEqual(answered.calls.first?.0, "a")
+    XCTAssertEqual(answered.calls.first?.1, true)
+    XCTAssertEqual(answered.calls.first?.2, "the blue one")
+  }
+
+  /// An open page comes first from its first letters, as a search box's autofill does.
+  func testAnOpenPageLeadsFromItsFirstLetters() {
+    let model = makeModel()
+    model.searchText = "lin"
+    let linear = context.tabs[1].id
+    switch model.flatOptions.first?.action {
+    case .tab(let id, _): XCTAssertEqual(id, linear)
+    case .historyItem(_, let id, _): XCTAssertEqual(id, linear)
+    default: XCTFail("the open Linear page leads after 3 letters")
+    }
+  }
+
+  /// Paste and Go: a fresh copy puts its row first on the empty bar (without reading the clipboard); picked, a link
+  /// opens, and the row doesn't come back for that copy.
+  func testPasteAndGo() {
+    context.pasteboard = "example.com/a"
+    let model = makeModel()
+    XCTAssertEqual(model.flatOptions.first?.action, .pasteAndGo)
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(http://example.com/a,side:false,last:false)")
+    let again = makeModel()
+    XCTAssertNotEqual(again.flatOptions.first?.action, .pasteAndGo, "used once, not offered again for the same copy")
+    context.pasteboardChangeCount += 1
+    context.pasteboard = "pasta recipes"
+    let text = makeModel()
+    text.choose(at: 0)
+    XCTAssertTrue(lastAction?.contains("google.com/search") == true, "copied words are searched: \(lastAction ?? "")")
+  }
+
+  /// ⌘⌥V / "Paste link as new page" opens the copied address; plain words aren't a link.
+  func testPasteLinkAsNewPage() {
+    context.pasteboard = "example.com/a"
+    env.run(.pasteLinkAsNewPage)
+    XCTAssertEqual(lastAction, "createTab(http://example.com/a,side:false,last:false)")
+    context.pasteboard = "just some words"
+    let before = context.log.count
+    env.run(.pasteLinkAsNewPage)
+    XCTAssertFalse(context.log.dropFirst(before).contains { $0.hasPrefix("createTab") }, "no page for words")
+  }
+
+  /// "yt" then Tab searches YouTube directly; a space after "yt" stays typing.
+  func testSiteSearch() {
+    let model = makeModel()
+    model.searchText = "yt "
+    XCTAssertNil(model.siteSearch, "a space doesn't switch (\"yt music\" is a search)")
+    model.searchText = "yt"
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.siteSearch?.name, "YouTube")
+    XCTAssertEqual(model.searchText, "")
+    XCTAssertEqual(model.placeholder, "Search YouTube…")
+    model.searchText = "lofi"
+    XCTAssertEqual(model.flatOptions.map(\.subtitle), ["– on YouTube"])
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(https://www.youtube.com/results?search_query=lofi,side:false,last:false)")
+
+    env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s"]
+    let custom = makeModel()
+    custom.searchText = "hn"
+    XCTAssertTrue(custom.handleTab())
+    custom.searchText = "swift"
+    custom.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(https://hn.algolia.com/?q=swift,side:false,last:false)")
   }
 
   // MARK: Execution
@@ -184,16 +529,16 @@ final class LazySearchModelTests: XCTestCase {
   func testHostWithPortGoesTo() {
     let model = makeModel()
     model.searchText = "127.0.0.1:8765/find/many.html"
-    XCTAssertEqual(titles(model).first, "Go to")
+    XCTAssertTrue(isGoTo(model.flatOptions.first))
     model.choose(at: 0)
     XCTAssertEqual(lastAction, "createTab(http://127.0.0.1:8765/find/many.html,side:false,last:false)")
 
     let invalid = makeModel()
     invalid.searchText = "tab127.0.0.1:8765/find/many.html"
-    XCTAssertEqual(titles(invalid).first, "Search", "not an address (Chromium refuses the host): no Go to")
+    XCTAssertFalse(invalid.flatOptions.contains { isGoTo($0) }, "not an address (Chromium refuses the host): no Go to")
     for text in ["tab127.0.0.1:8765/", "10:30", "16:9", "1.5:1"] {
       invalid.searchText = text
-      XCTAssertEqual(titles(invalid).first, "Search", "\(text): no Go to")
+      XCTAssertFalse(invalid.flatOptions.contains { isGoTo($0) }, "\(text): no Go to")
     }
   }
 
@@ -304,6 +649,292 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(context.currentWorkspaceID, current, "not gone to the page (goToTab switches workspace)")
   }
 
+  // MARK: Ask Dew (the row's ⏎)
+
+  func testAskDewSendsTheTypedTextAboutThePage() {
+    let model = makeModel()
+    model.searchText = "  compare the plans on this page "
+    XCTAssertTrue(model.canAskDew)
+    XCTAssertTrue(model.askDew())
+    XCTAssertEqual(lastAction, "askDewFromSearch(compare the plans on this page,tab:\(context.primaryTabID!))", "the person's question")
+    XCTAssertNil(env.modals.modal, "the bar closes")
+    XCTAssertTrue(model.disabled)
+    XCTAssertFalse(model.askDew(), "once")
+  }
+
+  func testAskDewAsksAboutTheEditedPage() {
+    let edited = context.tabs[2].id
+    let model = makeModel(LazySearchRequest(tabID: edited))
+    model.searchText = "what does this say"
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(what does this say,tab:\(edited))")
+  }
+
+  func testShiftAsksAboutTheSplitPage() {
+    context.secondaryTabID = context.tabs[1].id
+    defer { context.secondaryTabID = nil }
+    let model = makeModel(LazySearchRequest(modifiers: [.side]))
+    model.searchText = "compare these two"
+    XCTAssertTrue(model.askDew(), "⇧ held on the Ask Dew row")
+    XCTAssertEqual(lastAction, "askDewFromSearch(compare these two,tab:\(context.tabs[1].id))", "the split page")
+  }
+
+  func testTextAnotherAgentTypedAsksAsThatAgent() async {
+    var model = makeModel()
+    await AgentInput.during { model.searchText = "summarize this" }
+    XCTAssertTrue(model.textNotTypedByPerson)
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(summarize this,tab:\(context.primaryTabID!),byAgent)", "typed by an agent")
+    // The person's own edit makes it theirs.
+    model = makeModel()
+    await AgentInput.during { model.searchText = "summarize this" }
+    model.searchText = "summarize this page"
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(summarize this page,tab:\(context.primaryTabID!))")
+    // The person's text, another agent's key.
+    model = makeModel()
+    model.searchText = "summarize"
+    await AgentInput.during { model.askDew() }
+    XCTAssertEqual(lastAction, "askDewFromSearch(summarize,tab:\(context.primaryTabID!),byAgent)")
+  }
+
+  func testTextTheBarOpenedWithIsntThePersons() {
+    // ⌘L: the page's address (or its search's terms), not typed by the person.
+    let edited = context.tabs[0].id
+    let model = makeModel(LazySearchRequest(text: "github stars", tabID: edited))
+    XCTAssertTrue(model.textNotTypedByPerson)
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(github stars,tab:\(edited),byAgent)", "not the person's words")
+    let edit = makeModel(LazySearchRequest(text: "github stars", tabID: edited))
+    edit.searchText = "github stars this week"
+    XCTAssertFalse(edit.textNotTypedByPerson, "the person's edit makes it theirs")
+  }
+
+  func testARefusedQuestionKeepsTheBarAndTheText() {
+    context.acceptsDewAgentQuestions = false
+    defer { context.acceptsDewAgentQuestions = true }
+    let model = makeModel()
+    model.searchText = "why is the sky blue"
+    XCTAssertTrue(model.askDew(), "handled: the app said why")
+    XCTAssertNotNil(env.modals.modal, "the bar stays (the app said why)")
+    XCTAssertFalse(model.disabled)
+    XCTAssertEqual(model.searchText, "why is the sky blue")
+  }
+
+  func testNoAskDewAboutAPrivateSplitPage() {
+    context.tabs[1].isPrivate = true
+    context.secondaryTabID = context.tabs[1].id
+    defer { context.tabs[1].isPrivate = false; context.secondaryTabID = nil }
+    let main = makeModel()
+    main.searchText = "compare these two"
+    XCTAssertTrue(main.canAskDew, "the main page isn't private")
+    let side = makeModel(LazySearchRequest(modifiers: [.side]))
+    side.searchText = "compare these two"
+    XCTAssertFalse(side.canAskDew, "the split page is")
+    let before = context.log.count
+    XCTAssertFalse(side.askDew())
+    XCTAssertEqual(context.log.count, before, "nothing asked")
+  }
+
+  func testNoAskDewWhereDewAgentIsOff() {
+    func refused(_ model: LazySearchModel, _ why: String) {
+      model.searchText = "why is the sky blue"
+      XCTAssertFalse(model.canAskDew, why)
+      let before = context.log.count
+      XCTAssertFalse(model.askDew(), why)
+      XCTAssertEqual(context.log.count, before, why)
+    }
+    XCTAssertFalse(makeModel().canAskDew, "nothing typed")
+    var snapshot = LazySearchSnapshot.capture(env)
+    snapshot.askDewOn = false
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    refused(LazySearchModel(env: env, snapshot: snapshot), "Ask Dew off in Settings › AI")
+    refused(makeModel(LazySearchRequest(filter: .history)), "History")
+    refused(makeModel(LazySearchRequest(filter: .command)), "Commands")
+    refused(makeModel(LazySearchRequest(opensInMiniWindow: true)), "⌥⌘N's bar")
+    refused(makeModel(LazySearchRequest(isPrivate: true)), "a private page's address")
+    context.workspaces[0].isPrivate = true
+    refused(makeModel(), "an incognito workspace")
+    context.workspaces[0].isPrivate = false
+  }
+
+  // MARK: Settings and Help
+
+  func testASettingIsARowWithItsValueAndChangesOnReturn() {
+    let model = makeModel()
+    model.searchText = "dark mode"
+    XCTAssertEqual(titles(model).first, "Settings", "a setting, read as one: first")
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.title, "Theme")
+    XCTAssertEqual(row?.subtitle, "– Magic", "its value now")
+    XCTAssertEqual(model.verb(for: model.selectedOption), "Switch to Dark")
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "changeSettingFromSearch(theme,dark)")
+    XCTAssertNil(env.modals.modal, "the bar closes")
+  }
+
+  func testTurnOffSaysWhatToChangeASwitchTo() {
+    var model = makeModel()
+    model.searchText = "turn off animations"
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.title, "Allow animations")
+    XCTAssertEqual(row?.subtitle, "– On")
+    XCTAssertEqual(row?.action, .setting(key: "animations", value: "false", verb: "Turn off"))
+    model = makeModel()
+    model.searchText = "turn on animations"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "animations", value: nil, verb: "Open"), "already on: Settings")
+  }
+
+  func testASettingOnlyThePersonChangesOpensSettings() {
+    let model = makeModel()
+    model.searchText = "cookies"
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.title, "Third-party cookies")
+    XCTAssertEqual(row?.action, .setting(key: "third-party-cookies", value: nil, verb: "Open"), "not Help's to change: Settings opens there")
+    model.perform(row!)
+    guard case .accountPreferences = env.modals.modal else { return XCTFail("Settings open, \(String(describing: env.modals.modal))") }
+  }
+
+  func testAnotherAgentsReturnChangesNoSetting() async {
+    let model = makeModel()
+    model.searchText = "dark mode"
+    let row = rows(model, "Settings").first!
+    await AgentInput.during { model.perform(row) }
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("changeSettingFromSearch") }, "settings are the person's")
+    XCTAssertTrue(context.log.contains("toast:Only you can change settings"))
+  }
+
+  func testTextThatIsntThePersonsOnlyOpensSettings() async {
+    let model = makeModel()
+    await AgentInput.during { model.searchText = "dark mode" }
+    let row = rows(model, "Settings").first
+    XCTAssertEqual(row?.action, .setting(key: "theme", value: nil, verb: "Open"), "another agent's words: Settings opens, nothing changes")
+    model.searchText = "dark mode "
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "theme", value: "dark", verb: "Switch to Dark"), "the person's edit")
+  }
+
+  func testTidysInstructionsShowCutShortOnOneLine() {
+    let defaults = UserDefaults(suiteName: "LazySearchTidyText-\(UUID().uuidString)")!
+    env.backend = DewBackend(config: DewTestConfig.config, transport: FakeDewTransport(), tokenStore: MemoryDewTokenStore(), defaults: defaults)
+    env.backend?.dewAgentSettings.tidyInstructions = "Keep GitHub and Linear together.\n" + String(repeating: "Group the rest by project. ", count: 18)
+    let model = makeModel()
+    model.searchText = "how tidy sorts"
+    let row = rows(model, "Settings").first { $0.title == "How Tidy sorts" }
+    XCTAssertEqual(row?.subtitle, "– Keep GitHub and Linear together. Group…", "one line, at most 40 characters, as Help's cards show it")
+    env.backend?.dewAgentSettings.tidyInstructions = ""
+    model.searchText = "how tidy sorts "
+    XCTAssertEqual(rows(model, "Settings").first { $0.title == "How Tidy sorts" }?.subtitle, "– Nothing")
+  }
+
+  func testASwitchTurnsOnlyForItsOwnWords() {
+    let model = makeModel()
+    model.searchText = "youtube video"
+    let row = rows(model, "Settings").first { $0.title.lowercased().contains("youtube") }
+    XCTAssertEqual(row?.action, .setting(key: "hardware-video-on-youtube", value: nil, verb: "Open"),
+                   "not the switch's own words: Settings, not a switch turned")
+  }
+
+  func testShowAndHideTurnAReduceSettingTheOtherWay() {
+    let model = makeModel()
+    model.searchText = "hide hints"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "reduce-hints", value: "true", verb: "Turn on"),
+                   "hiding hints is reducing them")
+    model.searchText = "show hints"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "reduce-hints", value: nil, verb: "Open"),
+                   "already showing them: not Turn on")
+  }
+
+  func testWeakWordsSayNothing() {
+    let model = makeModel()
+    model.searchText = "stop youtube video"
+    XCTAssertFalse(rows(model, "Settings").contains { $0.title.lowercased().contains("youtube") }, "\"stop\" isn't a direction")
+    model.searchText = "block cookies"
+    XCTAssertEqual(rows(model, "Settings").first?.title, "Third-party cookies", "found by its own words; Settings opens")
+  }
+
+  func testTheHelpRowAsksHelpWhateverTheTextReadsAs() {
+    let model = makeModel()
+    model.searchText = "dark mode"
+    let help = try? XCTUnwrap(rows(model, "Help").first)
+    model.perform(help!)
+    XCTAssertEqual(lastAction, "askHelpFromSearch(dark mode)")
+  }
+
+  func testNoSettingRowsForOtherText() {
+    let model = makeModel()
+    model.searchText = "github"
+    XCTAssertTrue(model.settingRows.isEmpty)
+    XCTAssertFalse(titles(model).contains("Settings"))
+    // No research engine row left (Look it up is gone): its name once found "Research engine: Dew".
+    for text in ["dew", "research engine", "perplexity"] {
+      model.searchText = text
+      XCTAssertFalse(model.settingRows.contains { $0.title.lowercased().contains("research") }, text)
+    }
+  }
+
+  // MARK: Your reports
+
+  private func modelWithReports() -> LazySearchModel {
+    var snapshot = LazySearchSnapshot.capture(env)
+    snapshot.reports = [
+      .init(code: "DEW-7K2M", title: "Sync stops after the Mac sleeps", status: "Fixed in 0.0.41", isIdea: false, createdAt: 2),
+      .init(code: "DEW-9QX4", title: "Sync tabs between workspaces", status: "Planned", isIdea: true, createdAt: 3),
+      .init(code: "DEW-99", title: "Video stutters on YouTube", status: "Looking into it", isIdea: false, createdAt: 1),
+      .init(code: "DEW-DEWX", title: "Downloads stall halfway", status: "Received", isIdea: false, createdAt: 0),
+      .init(code: "DEW-8H01", title: "Pinned pages lose their icons", status: "Received", isIdea: false, createdAt: 0),
+    ]
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    return LazySearchModel(env: env, snapshot: snapshot)
+  }
+
+  func testYourReportsAreFoundByTitleWithTheirStatus() {
+    let model = modelWithReports()
+    model.searchText = "report sync"
+    let found = rows(model, "Your reports")
+    XCTAssertEqual(found.map(\.title), ["DEW-9QX4 Sync tabs between workspaces", "DEW-7K2M Sync stops after the Mac sleeps"], "newest first")
+    XCTAssertEqual(found.last?.subtitle, "– Fixed in 0.0.41")
+    XCTAssertEqual(found.first?.icon, .symbol("lightbulb"), "an idea")
+    for text in ["dew sync", "bug sync", "sync reports"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").count, 2, "\(text): asks for reports, and isn't a title word")
+    }
+    for text in ["sync", "sync tabs between workspaces", "report", "reports", "bug"] {
+      model.searchText = text
+      XCTAssertTrue(rows(model, "Your reports").isEmpty, "\(text): no reports without a report word and a title word")
+    }
+    model.searchText = "report sync"
+    model.perform(rows(model, "Your reports").last!)
+    guard case .reports(let code) = env.modals.modal else { return XCTFail("Your reports open") }
+    XCTAssertEqual(code, "DEW-7K2M", "open at it")
+  }
+
+  func testYourReportsAreFoundByCode() {
+    let model = modelWithReports()
+    for text in ["DEW-7K2M", "dew-7k2m", "dew 7k2m", "7K2M", "7k2m"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-7K2M Sync stops after the Mac sleeps"], text)
+    }
+    model.searchText = "dew-99"
+    XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-99 Video stutters on YouTube"], "a report from before codes")
+    for text in ["report DEW-7K2M", "bug 7K2M", "DEW-7K2M report", "reports dew-7k2m"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-7K2M Sync stops after the Mac sleeps"],
+                     "\(text): a code with a report word around it")
+    }
+    for text in ["DEW-DEWX", "dew-dewx", "dew dewx", "report dew-dewx"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-DEWX Downloads stall halfway"], "\(text): only a leading DEW is dropped")
+    }
+    for text in ["DEW-8HOI", "dew-8hol", "8H0L"] {
+      model.searchText = text
+      XCTAssertEqual(rows(model, "Your reports").map(\.title), ["DEW-8H01 Pinned pages lose their icons"], "\(text): O reads as 0, I and L as 1")
+    }
+    for text in ["dew", "de", "s", "7K2"] {
+      model.searchText = text
+      XCTAssertTrue(rows(model, "Your reports").isEmpty, "\(text): no list of every report, and a code only whole")
+    }
+  }
+
   // MARK: Answers on the Mac
 
   func testASumIsAnsweredFirstAndCopied() {
@@ -319,7 +950,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertNil(env.modals.modal, "the bar closes")
   }
 
-  func testAWordedSumIsAnsweredFirst() {
+  func testAnAnswerStaysAboveAskDew() {
     let model = makeModel()
     model.searchText = "what is 18 times 23"
     XCTAssertEqual(rows(model, "Answer").first?.title, "414")
@@ -332,10 +963,11 @@ final class LazySearchModelTests: XCTestCase {
     let model = makeModel()
     model.searchText = "what is 18 times 23"
     let names = titles(model)
-    let top = try XCTUnwrap(names.firstIndex(of: "Top Hits"), "the open page is found: \(names)")
-    XCTAssertTrue(rows(model, "Top Hits").contains { LazySearchOptionsBuilder.isOpenPage($0) })
+    // (The calm list names Top Hits "Pages", or leads with the open page.)
+    let top = try XCTUnwrap(model.sections.firstIndex { $0.options.contains(where: LazySearchOptionsBuilder.isOpenPage) },
+                            "the open page is found: \(names)")
     let answer = try XCTUnwrap(names.firstIndex(of: "Answer"))
-    XCTAssertGreaterThan(answer, top, "under the open page")
+    if top == 0 { XCTAssertGreaterThan(answer, top, "under the open page") } else { XCTAssertEqual(answer, 0, "first: \(names)") }
     // A Go-to row stays above it too; Top Hits without an open page doesn't.
     func section(_ title: String, _ action: LazySearchAction) -> LazySearchSection {
       LazySearchSection(title: title, options: [LazySearchOption(id: title, action: action, title: title, icon: .symbol("circle"))])
@@ -346,6 +978,11 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(LazySearchOptionsBuilder.promotedIndex([search, goTo]), 2, "under Go to wherever it is")
     let closedHit = section("Top Hits", .historyItem(url: URL(string: "https://example.com")!, openTabID: nil, pendingDeletion: false))
     XCTAssertEqual(LazySearchOptionsBuilder.promotedIndex([closedHit, search]), 0, "a page that isn't open doesn't hold it down")
+    // The calm list: only its lead (first, untitled) holds a promotion down, not an untitled section further down.
+    let openRow = LazySearchOption(id: "lead|open", action: .tab(id: UUID(), pendingDeletion: false), title: "Open", icon: .symbol("circle"))
+    let goToRow = LazySearchOption(id: "lead|goto", action: .goTo("example.com"), title: "example.com", icon: .symbol("globe"))
+    XCTAssertEqual(LazySearchOptionsBuilder.promotedIndex([search, LazySearchSection(title: "", options: [openRow])]), 0)
+    XCTAssertEqual(LazySearchOptionsBuilder.promotedIndex([LazySearchSection(title: "", options: [goToRow]), search]), 1)
   }
 
   func testLocalAnswersShowInPrivateBrowsing() {
@@ -378,7 +1015,7 @@ final class LazySearchModelTests: XCTestCase {
     let verge = context.tabs[4].id
     context.closeTab(verge, source: .app, stackUndo: true, userInitiated: true, canUndo: true)
     let model = makeModel()
-    let row = rows(model, "Recent Pages").first { $0.title == "The Verge" }!
+    let row = rows(model, "Recent pages").first { $0.title == "The Verge" }!
     XCTAssertTrue(row.subtitle!.hasPrefix("– done "))
     model.perform(row)
     XCTAssertEqual(lastAction, "createTab(https://theverge.com,side:false,last:false)")
@@ -388,7 +1025,7 @@ final class LazySearchModelTests: XCTestCase {
 
   func testCommandPaletteCategoriesAndShowMore() {
     let model = makeModel(LazySearchRequest(filter: .command))
-    XCTAssertEqual(Array(titles(model).prefix(3)), ["", "New Features", "Workspaces"], "no commands of yours: no Your commands section")
+    XCTAssertEqual(Array(titles(model).prefix(3)), ["Suggested", "New Features", "Workspaces"], "no commands of yours: no Your commands section")
     let pages = rows(model, "Page")
     XCTAssertEqual(pages.count, 5)
     XCTAssertEqual(pages.last?.title, "Show more")
@@ -419,7 +1056,7 @@ final class LazySearchModelTests: XCTestCase {
 
   func testPaletteSearchAndShowAllSwitchesFilter() {
     let model = makeModel()
-    model.perform(rows(model, "")[0])
+    model.filter = .command
     XCTAssertEqual(model.filter, .command)
     XCTAssertTrue(env.modals.isPresented)
     model.searchText = "reload"
@@ -480,7 +1117,7 @@ final class LazySearchModelTests: XCTestCase {
                                                   suggestions: [.init(content: "yc", description: "(Post) Hello world")])
     let model = makeModel()
     model.searchText = "x"
-    XCTAssertTrue(rows(model, "Search").contains { $0.subtitle == "– on Bookface" })
+    XCTAssertTrue(model.flatOptions.contains { $0.subtitle == "– on Bookface" })
     model.searchText = "bf "
     XCTAssertEqual(model.omniboxExtension?.id, "ext")
     XCTAssertEqual(model.searchText, "")
@@ -694,6 +1331,25 @@ final class LazySearchModelTests: XCTestCase {
     let history = historyModel()
     history.searchText = "nothing like this"
     XCTAssertFalse(history.removeHighlightedHistory(), "no row: ⌘⌫ deletes the typed text")
+  }
+
+  /// With an open page highlighted (its row offers ⌘ Duplicate), ⌘⌫ deletes the typed line: "removing" it from history
+  /// would change nothing you could see, since an open page stays listed, and the line could never go in one go.
+  func testCommandDeleteOnAnOpenPageDeletesTheTypedLine() {
+    let model = makeModel()
+    model.searchText = "git"
+    // The result that leads to the open page (a page's own .tab row was never removable).
+    let index = try! XCTUnwrap(model.flatOptions.firstIndex { option in
+      guard case .historyItem(_, _?, _) = option.action else { return false }
+      return option.title == "GitHub" && option.secondaryAction == .duplicate
+    })
+    model.highlightedIndex = index
+    XCTAssertFalse(model.selectedOption!.isRemovablePage)
+    let before = context.log.count
+    XCTAssertFalse(model.removeHighlightedHistory(), "the field deletes the line")
+    XCTAssertFalse(context.log.dropFirst(before).contains { $0.hasPrefix("removeHistory") }, "and the page's history stays")
+    XCTAssertFalse(model.removePage(model.selectedOption!), "its ✕ closes it instead; removing would leave it listed")
+    XCTAssertEqual(model.flatOptions[index].title, "GitHub")
   }
 
   func testHistoryPicksRangeAndRemove() {

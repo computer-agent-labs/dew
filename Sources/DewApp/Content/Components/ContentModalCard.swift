@@ -207,7 +207,7 @@ struct ContentModalActionButton: View {
   private var shortcuts: some View {
     if showsShortcuts, hovering || [.mainAction, .cancelAction].contains(button.role), !button.triggerShortcuts.isEmpty {
       HStack(spacing: 0) {
-        ForEach(Array(button.triggerShortcuts.enumerated()), id: \.offset) { _, key in
+        ForEach(Array(ShortcutModifiers.menuOrdered(button.triggerShortcuts).enumerated()), id: \.offset) { _, key in
           ContentKeyCapView(keyboardShortcut: key, highlighted: hovering, size: 17, style: .actionButton(button.role))
         }
       }

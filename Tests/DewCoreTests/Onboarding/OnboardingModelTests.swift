@@ -122,4 +122,51 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(store.load(), OnboardingStateStore.State(completed: true, completedAt: Date(timeIntervalSince1970: 100)))
     XCTAssertFalse(store.shouldPresent(arguments: ["Dew"]))
   }
+
+  /// An account set up on another Mac with a synced library: the default browser, then the welcome; nothing before the
+  /// first (no chevron), back from the welcome to it.
+  func testShortPath() async {
+    let model = OnboardingModel()
+    model.takeShortPath()
+    XCTAssertEqual(model.path, [.defaultBrowser, .welcome])
+    XCTAssertEqual(model.page, .defaultBrowser)
+    XCTAssertEqual(model.stepCount, 2)
+    XCTAssertEqual(model.step, 1)
+    XCTAssertFalse(model.canGoBack)
+    XCTAssertFalse(model.showsBack)
+    await model.next()
+    XCTAssertEqual(model.page, .welcome)
+    XCTAssertTrue(model.canGoBack && model.showsBack)
+    model.back()
+    XCTAssertEqual(model.page, .defaultBrowser)
+    // Taken on the welcome (a resumed setup), it stays there.
+    let resumed = OnboardingModel()
+    resumed.go(to: .welcome)
+    resumed.takeShortPath()
+    XCTAssertEqual(resumed.page, .welcome)
+  }
+
+  /// A relaunch mid-setup picks up at the page reached; the import page and a finished setup don't.
+  func testStateStoreKeepsProgressUntilDone() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = OnboardingStateStore(userDataDirectory: directory)
+    XCTAssertNil(store.load().resumePage, "nothing yet")
+    store.saveProgress(page: .importData, startedFresh: false, importLanded: false)
+    XCTAssertNil(store.load().resumePage, "the import page starts over")
+    store.saveProgress(page: .basics, startedFresh: true, importLanded: false)
+    XCTAssertEqual(store.load().resumePage, .basics)
+    XCTAssertEqual(store.load().startedFresh, true)
+    store.saveProgress(page: .look, startedFresh: false, importLanded: true, showsApps: true)
+    XCTAssertEqual(store.load().showsApps, true, "Pick your apps' place on the path is kept")
+    XCTAssertEqual(store.load().importLanded, true)
+    XCTAssertTrue(store.shouldPresent(arguments: ["Dew"]), "still to finish")
+    store.markCompleted(at: Date(timeIntervalSince1970: 100))
+    XCTAssertNil(store.load().resumePage, "done: nothing to resume")
+    store.saveProgress(page: .look, startedFresh: false, importLanded: true)
+    XCTAssertTrue(store.load().completed, "progress never undoes a finished setup")
+    // A file from before progress was kept still reads.
+    try Data(#"{"completed":false}"#.utf8).write(to: store.url)
+    XCTAssertEqual(store.load(), OnboardingStateStore.State())
+  }
 }

@@ -146,6 +146,8 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   /// AI › Agent access: what agents may read and control (`AgentAccessView`), a page of its own under the AI tab, as
   /// Websites › Data is under Websites.
   case agentAccess
+  /// General › Site Search: Lazy Search's keywords (`SiteSearchPreferencesView`), a page of its own under General.
+  case siteSearch
 
   public enum WebsiteSection: Hashable, Sendable { case settings, manageWebsiteData }
 
@@ -163,7 +165,8 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   public var name: String {
     switch self {
     case .agentAccess: return Self.agentAccessHost.name
-    case .general: return "General"
+    case .general, .siteSearch: return "General"
+    // Not in a build without AI's list (`PreferencesView.isAvailable`).
     case .dewAgent: return "AI"
     case .pagesAndLinks: return "Pages & Links"
     case .websiteSettings: return "Websites"
@@ -178,7 +181,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
 
   public var icon: IconSpec {
     switch self {
-    case .general: return .symbol("gearshape")
+    case .general, .siteSearch: return .symbol("gearshape")
     case .dewAgent, .agentAccess: return .custom("dew.sparkle.filled")
     case .pagesAndLinks: return .symbol("link")
     case .websiteSettings: return .symbol("globe")
@@ -192,12 +195,13 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   }
 
   /// Same tab regardless of the website sub-section (old quirk: Websites › Data doesn't highlight the tab is fixed here),
-  /// and Agent access is its host's (`agentAccessHost`).
+  /// Agent access is its host's (`agentAccessHost`), and Site Search is General's.
   public func isSameTab(as other: PreferencesCategory) -> Bool {
     switch (self, other) {
     case (.websiteSettings, .websiteSettings): return true
     case (.agentAccess, .agentAccess): return true
     case (.agentAccess, let tab), (let tab, .agentAccess): return tab == Self.agentAccessHost
+    case (.general, .siteSearch), (.siteSearch, .general): return true
     default: return self == other
     }
   }
@@ -275,6 +279,10 @@ public enum Modal: Equatable {
   case askForName
   case quitting
   case archivedWorkspaces
+  /// The Workspaces sheet: every open workspace as a card with its pages (`WorkspaceOverview`).
+  case workspaceOverview
+  /// Shelves: Unsorted and the shelves as cards.
+  case shelves
   /// Where a saved page goes: Unsorted, a shelf or a folder, a new shelf, or off Shelves.
   case shelfPicker(ShelfPickerRequest)
   case deleteWorkspace(DeleteWorkspaceSelection)
@@ -291,7 +299,7 @@ public enum Modal: Equatable {
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
   /// Help › Your reports: the list, or one report and its thread.
-  case reports(number: Int?)
+  case reports(code: String?)
 
   public static func == (lhs: Modal, rhs: Modal) -> Bool {
     switch (lhs, rhs) {
@@ -299,8 +307,8 @@ public enum Modal: Equatable {
          (.changeNotificationSetting, .changeNotificationSetting), (.autoSyncPreferences, .autoSyncPreferences), (.help, .help),
          (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine), (.proFallbackModal, .proFallbackModal),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
-         (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces),
-         (.signIn, .signIn), (.appletPicker, .appletPicker):
+         (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces), (.shelves, .shelves),
+         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.appletPicker, .appletPicker), (.organizeQuick, .organizeQuick):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
@@ -386,6 +394,8 @@ public enum Modal: Equatable {
     case .askForName: return "Ask for name"
     case .quitting: return "Quitting"
     case .archivedWorkspaces: return "Archived workspaces"
+    case .workspaceOverview: return "Workspaces"
+    case .shelves: return "Shelves"
     case .shelfPicker: return "Pick a shelf"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"

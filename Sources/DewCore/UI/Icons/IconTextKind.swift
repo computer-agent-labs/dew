@@ -13,7 +13,7 @@ public extension IconSpec {
   }
 }
 
-/// Old `IconView` rules for a string icon, plus the design-system catalog's custom symbols by name (`DewSymbol`: the
+/// Rules for a string icon, plus the design-system catalog's custom symbols by name (`DewSymbol`: the
 /// incognito workspace's icon).
 public enum IconTextKind: Equatable {
   case emoji(String)
@@ -28,8 +28,5 @@ public enum IconTextKind: Equatable {
     return .symbol("circle.dashed")
   }
 
-  public static func isSingleEmoji(_ s: String) -> Bool {
-    guard s.count == 1, let character = s.first else { return false }
-    return character.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }
-  }
+  public static func isSingleEmoji(_ s: String) -> Bool { s.isSingleEmoji }
 }

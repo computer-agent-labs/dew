@@ -1305,7 +1305,7 @@ final class TabRuntimeTests: XCTestCase {
     let request = LazySearchRequest()
     env.modals.present(.lazySearch(request))
     let model = LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient())
-    let recent = try XCTUnwrap(model.sections.first { $0.title == "Recent Pages" }).options.map(\.title)
+    let recent = try XCTUnwrap(model.sections.first { $0.title == "Recent pages" }).options.map(\.title)
     XCTAssertEqual(recent.first, "Shown a moment ago")
     XCTAssertFalse(recent.contains("Opened in the background"), "\(recent)")
     // Shown, it's a recent page like any other.

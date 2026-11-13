@@ -30,7 +30,7 @@ final class BrowserImportApplierTests: XCTestCase {
     }
     var received: [HTTPCookie] = []
     var logins: [ImportedPassword] = []
-    let summary = try await BrowserImportApplier(library: library, database: database).apply(payload, cookieSink: { cookies in
+    let summary = try await BrowserImportApplier(library: library, database: database).apply(payload, cookieSink: { cookies, _ in
       received += cookies
       return cookies.count
     }, passwordSink: { passwords in
@@ -105,6 +105,128 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(counts.2, 8)
   }
 
+  /// Several profiles at once: the last used goes into Personal; another lands in a Dew
+  /// profile of its name — its windows on it and named so, its bookmarks bar "Favorites (Work)", its cookies in that
+  /// profile's store — and both profiles' bookmarks get a tag of the profile's name. Imported again: the same Dew
+  /// profile, nothing twice.
+  func testAnotherProfileLandsInADewProfileOfItsName() async throws {
+    try fixture.makeChrome()
+    let payload = read(.chrome, [.bookmarks, .session, .cookies])
+    let library = BrowserLibrary()
+    let database = try AppDatabase.inMemory()
+    let applier = BrowserImportApplier(library: library, database: database)
+    var sinks: [ProfileKind] = []
+    let sink: ([HTTPCookie], ProfileKind) async -> Int = { cookies, profile in sinks.append(profile); return cookies.count }
+    _ = try await applier.apply(payload, into: BrowserImportTarget(profileTag: "Personal"), cookieSink: sink)
+    let work = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work", profileTag: "Work"), cookieSink: sink)
+    XCTAssertEqual(work.workspaces, 3, "the same pages on another profile are that profile's own")
+    let workProfile = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
+    XCTAssertEqual(library.profiles.count, 2)
+    let onWork = library.workspaces.filter { $0.profileID == workProfile.id }
+    XCTAssertEqual(onWork.map { $0.title ?? "" }, ["Favorites (Work)", "Chrome window 1 (Work)", "Chrome window 2 (Work)"])
+    XCTAssertEqual(library.workspaces.filter { $0.profileID == nil }.map { $0.title ?? "" }, ["Favorites", "Chrome window 1", "Chrome window 2"])
+    XCTAssertEqual(sinks, [.shared, .isolated(id: workProfile.id.uuidString)])
+    let tags = try await tagNames(of: "https://papers.example.com/1", in: database)
+    XCTAssertTrue(tags.contains("Work") && tags.contains("Personal"), "\(tags)")
+
+    let again = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work", profileTag: "Work"), cookieSink: sink)
+    XCTAssertEqual(again.workspaces, 0)
+    XCTAssertEqual(library.profiles.count, 2, "found by name, not made again")
+
+    // A profile with nothing of its own (only history) makes no Dew profile.
+    var historyOnly = read(.chrome, [.history])
+    historyOnly.session = []
+    _ = try await applier.apply(historyOnly, into: BrowserImportTarget(profileName: "School", profileTag: "School"))
+    XCTAssertFalse(library.profiles.contains { $0.name == "School" })
+  }
+
+  /// Several profiles' results: one profile's cookies coming in doesn't hide another's declined Keychain or cancel; a
+  /// kind one profile just doesn't have isn't a failure when another brought it.
+  func testOneProfilesSuccessDoesntHideAnothersFailure() {
+    let personalGroup = UUID(), workGroup = UUID()
+    var first = BrowserImportSummary(browser: .chrome)
+    first.cookies = 40
+    first.succeeded = [.cookies, .history, .session]
+    first.unnamedFolders = [personalGroup]
+    var second = BrowserImportSummary(browser: .chrome)
+    second.succeeded = [.history]
+    second.unnamedFolders = [workGroup]
+    second.failures = [.cookies: .keychainDenied, .session: .notFound("Sessions"), .bookmarks: .cancelled]
+    let combined = BrowserImportSummary.combined([first, second])
+    XCTAssertEqual(combined?.cookies, 40)
+    XCTAssertEqual(combined?.unnamedFolders, [personalGroup, workGroup], "every profile's unnamed groups get named")
+    XCTAssertEqual(combined?.succeeded, [.cookies, .history, .session])
+    XCTAssertEqual(combined?.failures[.cookies], .keychainDenied, "the second profile's cookies didn't come in")
+    XCTAssertEqual(combined?.failures[.bookmarks], .cancelled)
+    XCTAssertNil(combined?.failures[.session], "the second profile has no open windows: nothing failed")
+    // In the other order too.
+    XCTAssertEqual(BrowserImportSummary.combined([second, first])?.failures[.cookies], .keychainDenied)
+    // A kind no profile has stays "not found".
+    var third = BrowserImportSummary(browser: .chrome)
+    third.failures = [.passwords: .notFound("Login Data")]
+    XCTAssertEqual(BrowserImportSummary.combined([first, third])?.failures[.passwords], .notFound("Login Data"))
+  }
+
+  /// A second Arc profile's favorites past the applet places go in its own Favorites folder, even when Personal already
+  /// has the same pages locked (its own import).
+  func testAnotherProfilesExtraFavoritesArentTakenForPersonals() async throws {
+    try fixture.makeArc()
+    let library = BrowserLibrary()
+    for index in 0..<BrowserLibrary.maxApplets {
+      library.insertApplet(BrowserTab(url: URL(string: "https://app\(index).example.com/")!, title: "App"), in: .shared)
+    }
+    var payload = read(.arc, [.session])
+    payload.applets += (0..<BrowserLibrary.maxApplets).map { ImportedSessionTab(url: URL(string: "https://work\($0).example.com/")!, locked: true) }
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+    _ = try await applier.apply(payload)
+    XCTAssertTrue(library.workspaces.contains { $0.folders.contains { $0.name == "Favorites" } }, "Personal's extra favorites")
+    _ = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"))
+    let work = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
+    let workPages = library.workspaces.filter { $0.profileID == work.id }.flatMap(\.tabs)
+      .filter { FolderLayout.folder(of: $0)?.name == "Favorites" }.compactMap { $0.url?.host }
+    // Its first six favorites are its applets; the last two, locked in Personal's folder too, go in its own.
+    XCTAssertEqual(Set(workPages), ["work4.example.com", "work5.example.com"], "\(workPages)")
+    XCTAssertEqual(library.applets(in: .profile(work.id)).count, BrowserLibrary.maxApplets)
+  }
+
+  /// A source profile named like Dew's Personal (not the browser's default) lands in "Personal (Chrome)", found again by
+  /// that name: a second import makes no "Personal 2". The same when Personal was renamed to the source's name.
+  func testASourceProfileNamedPersonalKeepsOneDewProfile() async throws {
+    try fixture.makeChrome()
+    let payload = read(.chrome, [.session])
+    let library = BrowserLibrary()
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+    _ = try await applier.apply(payload, into: BrowserImportTarget(profileName: "personal"))
+    let second = try await applier.apply(payload, into: BrowserImportTarget(profileName: "personal"))
+    XCTAssertEqual(library.profiles.map(\.name), ["Personal", "personal (Chrome)"])
+    XCTAssertEqual(second.workspaces, 0)
+
+    let renamed = BrowserLibrary()
+    var personal = renamed.personalProfile
+    personal.name = "Work"
+    renamed.updateProfile(personal)
+    let other = BrowserImportApplier(library: renamed, database: try AppDatabase.inMemory())
+    _ = try await other.apply(payload, into: BrowserImportTarget(profileName: "Work"))
+    _ = try await other.apply(payload, into: BrowserImportTarget(profileName: "Work"))
+    XCTAssertEqual(renamed.profiles.map(\.name), ["Work", "Work (Chrome)"])
+    XCTAssertEqual(BrowserImportApplier.dewProfileName(source: "Work (Chrome)", browser: .chrome, personalName: "Work (Chrome)"),
+                   "Work (Chrome) (Chrome)", "Personal renamed to the fixed name itself: still one fixed name")
+  }
+
+  /// Arc favorites of another profile are that Dew profile's applets.
+  func testAnotherProfilesFavoritesAreItsApplets() async throws {
+    try fixture.makeArc()
+    let library = BrowserLibrary()
+    let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+      .apply(read(.arc, [.session]), into: BrowserImportTarget(profileName: "Work"))
+    let work = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
+    XCTAssertEqual(summary.applets, 2)
+    XCTAssertEqual(library.applets(in: .profile(work.id)).count, 2)
+    XCTAssertTrue(library.applets(in: .shared).isEmpty)
+    XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Work", "Empty"], "Arc's spaces keep their names")
+    XCTAssertTrue(library.workspaces.allSatisfy { $0.profileID == work.id })
+  }
+
   /// Importing the same windows again (setup's import, then Import from Browser) adds no workspace whose pages are all
   /// in a workspace of the same name already; a window that gained a page, or a renamed workspace, still comes in.
   func testReimportDoesNotDuplicateWorkspaces() async throws {
@@ -124,6 +246,26 @@ final class BrowserImportApplierTests: XCTestCase {
     library.workspaces[0].title = "Bar"
     let third = try await applier.apply(read(.chrome, [.bookmarks]))
     XCTAssertEqual(third.workspaces, 1, "a renamed Favorites workspace isn't the bookmarks bar any more")
+  }
+
+  /// The folders made from tab groups without a name are listed for Dew Agent to name; a named group's folder isn't, nor
+  /// one whose workspace a re-import left out.
+  func testUnnamedGroupFoldersAreListed() async throws {
+    let tab = { (host: String, folder: String?, unnamed: Bool) in
+      ImportedSessionTab(url: URL(string: "https://\(host)/")!, folders: folder.map { [$0] } ?? [], folderIsUnnamed: unnamed)
+    }
+    var payload = BrowserImportPayload(browser: .chrome)
+    payload.session = [ImportedSessionWorkspace(title: "Chrome window 1", icon: "1.circle.fill",
+                                                tabs: [tab("a.example", "Group 1", true), tab("b.example", "Research", false), tab("c.example", nil, false)])]
+    payload.succeeded = [.session]
+    let library = BrowserLibrary()
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+    let summary = try await applier.apply(payload)
+    let workspace = try XCTUnwrap(library.workspaces.first)
+    XCTAssertEqual(summary.unnamedFolders, workspace.folders.filter { $0.name == "Group 1" }.map(\.id))
+    XCTAssertEqual(summary.unnamedFolders.count, 1)
+    let again = try await applier.apply(payload)
+    XCTAssertTrue(again.unnamedFolders.isEmpty)
   }
 
   /// Browsers' visit times have fractions finer than the millisecond the database keeps (Chrome's and Firefox's are in

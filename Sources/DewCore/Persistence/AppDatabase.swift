@@ -212,6 +212,22 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v9-tips") { db in
       try applyLearnedRecords(db, keys: "key = 'tips/all'")
     }
+    // The Locked section (`LockedSection`): a folder above the workspace's hairline (`PageFolder.isLocked`). Existing
+    // folders start under it; loading puts the ones holding locked pages right (`LockedSection.repair`).
+    m.registerMigration("v10-locked-section") { db in
+      try db.alter(table: "folder") { t in t.add(column: "locked", .boolean).notNull().defaults(to: false) }
+      // A folder locked on another Mac while this one ran an earlier build: its record's `locked` was taken in and
+      // left. The folder takes it here, so it isn't sent back as unlocked with the folder's next change. Only that
+      // field (not the records applied again, `applyLearnedRecords`): what the first launch puts right in the folders
+      // (`LockedSection.repair`) stays this Mac's change, and goes to the others.
+      for row in try Row.fetchAll(db, sql: "SELECT key, base FROM liveRecord WHERE key LIKE 'folder/%' AND base IS NOT NULL") {
+        let key: String = row["key"]
+        guard let base: String = row["base"], let json = try? JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any],
+              json["deletedAt"] == nil || json["deletedAt"] is NSNull,
+              let fields = json["fields"] as? [String: Any], fields["locked"] as? Bool == true else { continue }
+        try db.execute(sql: "UPDATE folder SET locked = 1 WHERE id = ?", arguments: [String(key.dropFirst("folder/".count))])
+      }
+    }
     return m
   }
 

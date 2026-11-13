@@ -196,7 +196,7 @@ private struct AppearanceSwitch: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .dewToolTip([DewToolTip(option.title)])
         .accessibilityLabel(option.title)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -230,7 +230,7 @@ private struct CanvasButton: View {
         .frame(width: 28, height: 24)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .disabled(!enabled)
     .dewToolTip([DewToolTip(symbol == "plus" ? "Add a colour" : "Remove a colour")])
     .accessibilityLabel(symbol == "plus" ? "Add a colour" : "Remove a colour")
@@ -253,7 +253,7 @@ private struct PageArrow: View {
         .frame(width: 20, height: 30)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .disabled(!enabled)
     .accessibilityIdentifier(id)
     .e2eFrame(id)
@@ -281,7 +281,7 @@ private struct PresetSwatch: View {
         .overlay { Circle().strokeBorder(Color.primary.opacity(selected ? 0.7 : 0), lineWidth: 1.5) }
         .contentShape(Circle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .dewToolTip([DewToolTip(preset.name)])
     .accessibilityLabel(preset.name)
     .accessibilityAddTraits(selected ? .isSelected : [])

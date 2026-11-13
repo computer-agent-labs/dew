@@ -281,10 +281,10 @@ final class SelfTestSuites: E2ESuiteProvider {
           ("7-primary", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("a"), t("s", nil, .side)], primaryTabID: "s")], E2ETreeContext()),
           ("8-pending-deletion", [pending], E2ETreeContext()),
           ("9-locked-order", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [lockedTab("a", locked: false), lockedTab("b", locked: true)])],
-           E2ETreeContext(renderedTabRows: nil, renderedWorkspaceID: nil, orderedLockedTabList: true)),
+           E2ETreeContext(renderedTabRows: nil, renderedWorkspaceID: nil, checksLockedSection: true)),
           ("10-special-last", [special, regularAfter], E2ETreeContext()),
           ("1-order", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("a"), t("b")])],
-           E2ETreeContext(renderedTabRows: ["b", "a"], renderedWorkspaceID: "w", orderedLockedTabList: false)),
+           E2ETreeContext(renderedTabRows: ["b", "a"], renderedWorkspaceID: "w", checksLockedSection: false)),
         ]
         for (rule, wss, c) in cases {
           let v = E2ETabInvariants.check(wss, context: c)

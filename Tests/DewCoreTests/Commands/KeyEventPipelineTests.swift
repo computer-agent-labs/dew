@@ -117,6 +117,58 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 0)
   }
 
+  // MARK: ⇧⌘A, the Workspaces sheet
+
+  /// ⇧⌘A opens the Workspaces sheet from the window (⌘A's own step doesn't take every ⌘ … A), and closes it again
+  /// though the sheet's search field has the keyboard (no mapping applies under a modal).
+  func testShiftCommandAOpensTheWorkspacesSheetAndClosesItAgain() {
+    let searchField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: true))
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      env.setMappingMode(mode)
+      env.modals.dismiss()
+      XCTAssertEqual(press("a", [.command, .shift], appChrome).down, .consume, "\(mode)")
+      XCTAssertEqual(env.modals.modal, .workspaceOverview, "⇧⌘A opens it (\(mode))")
+      XCTAssertEqual(press("a", [.command, .shift], searchField).down, .consume, "\(mode)")
+      XCTAssertNil(env.modals.modal, "⇧⌘A again closes it, from its search field (\(mode))")
+
+      // Held: its repeats open it once, and close it once.
+      XCTAssertEqual(press("a", [.command, .shift], appChrome).down, .consume)
+      XCTAssertEqual(pipeline.handleKeyDown(down("a", [.command, .shift], repeat: true), snapshot: searchField), .consume)
+      XCTAssertEqual(env.modals.modal, .workspaceOverview, "a repeat doesn't close it (\(mode))")
+      XCTAssertEqual(press("a", [.command, .shift], searchField).down, .consume)
+      XCTAssertEqual(pipeline.handleKeyDown(down("a", [.command, .shift], repeat: true), snapshot: appChrome), .consume)
+      XCTAssertNil(env.modals.modal, "a repeat doesn't open it again (\(mode))")
+
+      // Another sheet's field keeps the keys: only the Workspaces sheet answers them.
+      env.modals.present(.archivedWorkspaces)
+      XCTAssertEqual(press("a", [.command, .shift], searchField).down, .passThrough, "\(mode)")
+      XCTAssertEqual(env.modals.modal, .archivedWorkspaces)
+      // ⌘A in the sheet's field is the field's (select all).
+      env.modals.present(.workspaceOverview)
+      XCTAssertEqual(press("a", .command, searchField).down, .passThrough, "\(mode)")
+      XCTAssertEqual(env.modals.modal, .workspaceOverview)
+    }
+  }
+
+  /// The command on a single key (someone's remap): in the sheet's search that key types its letter.
+  func testASingleKeyGivenToTheWorkspacesSheetTypesInItsSearch() {
+    let searchField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: true))
+    env.shortcuts.update(Shortcut("y"), replacing: Shortcut("a", [.command, .shift]), for: .showAllWorkspaces)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .showAllWorkspaces), [Shortcut("y")])
+    XCTAssertEqual(press("y", [], appChrome).down, .consume)
+    XCTAssertEqual(env.modals.modal, .workspaceOverview, "the single key opens it from the window")
+    XCTAssertEqual(press("y", [], searchField).down, .passThrough, "and is typed in its search")
+    XCTAssertEqual(env.modals.modal, .workspaceOverview)
+  }
+
+  func testCommandAStillSelectsAllPagesInSelectModeAndShiftCommandAIsNotIt() {
+    context.selectedTabIDs = [context.primaryTabID!]
+    XCTAssertEqual(press("a", .command, appChrome).down, .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .selectAllPages)
+    XCTAssertEqual(press("a", [.command, .shift], appChrome).down, .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .showAllWorkspaces, "⇧⌘A is the Workspaces sheet's, in select mode too")
+  }
+
   // MARK: Extension popups, pop-outs and popup modals (report: shortcuts fired while typing in an extension popup)
 
   private func popup(editable: Bool) -> KeyboardFocusSnapshot {
@@ -715,10 +767,11 @@ final class KeyEventPipelineTests: XCTestCase {
       }
     }
     reset()
-    let previous = context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count
+    // ⌃Tab / ⌃⇧Tab open the recent pages switcher, before the page, also while typing.
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: [.control, .shift]), snapshot: typingInPage), .consume, "⌃⇧Tab")
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume, "⌃Tab")
-    XCTAssertEqual(context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count, previous + 1)
+    XCTAssertTrue(env.recentPages.isOpen)
+    env.recentPages.cancel()
   }
 
   /// Traditional, single keys off, as switching gives it ("Always the website"): Chrome's order. Reserved shortcuts
@@ -1125,7 +1178,8 @@ final class KeyEventPipelineTests: XCTestCase {
     flags(.control)
     XCTAssertTrue(env.keyboard.overrideMode)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume)
-    XCTAssertTrue(context.log.contains("goToNextTab(primary:true)"))
+    XCTAssertTrue(env.recentPages.isOpen, "⌃Tab opens the recent pages switcher")
+    env.recentPages.cancel()
   }
 
   /// Dew's own fields and modals keep their keys: no reserved shortcut over them.
@@ -1465,6 +1519,36 @@ final class KeyEventPipelineTests: XCTestCase {
     flags(.option)
     XCTAssertFalse(env.keyboard.modifiersDoubleTapped, "too slow")
     XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
+  }
+
+  /// Two quick ⌥⌫ (or ⌘⌫) in Lazy Search: the second press isn't a double-tap of the modifier, which would lock ⌥
+  /// Replace.
+  func testAModifierPressedWithAKeyIsNotATap() {
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))
+    let before = env.keyboard.modifierLockGestureCount
+    flags(.command)
+    _ = pipeline.handleKeyDown(event(.keyDown, keyCode: 51, characters: "\u{7F}", flags: .command), snapshot: field)
+    flags([])
+    flags(.command)
+    XCTAssertFalse(env.keyboard.modifiersDoubleTapped, "⌘⌫ then ⌘ again")
+    _ = pipeline.handleKeyDown(event(.keyDown, keyCode: 51, characters: "\u{7F}", flags: .command), snapshot: field)
+    flags([])
+    XCTAssertEqual(env.keyboard.modifierLockGestureCount, before, "nothing locks")
+    // ⌥ tap, a letter, ⌥ again: not a double-tap either.
+    flags(.option)
+    flags([])
+    _ = pipeline.handleKeyDown(down("a"), snapshot: field)
+    flags(.option)
+    XCTAssertFalse(env.keyboard.modifiersDoubleTapped)
+    flags([])
+    // A clean double-tap still locks, also after ↓ (its event carries fn) to reach a row.
+    _ = pipeline.handleKeyDown(arrowDown(KeyCode.downArrow), snapshot: field)
+    flags(.command)
+    flags([])
+    flags(.command)
+    XCTAssertTrue(env.keyboard.modifiersDoubleTapped)
+    XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
+    flags([])
   }
 
   func testLongPressModifierIsALockGesture() async throws {

@@ -274,6 +274,7 @@ struct SignInWelcomeButton: View {
         .opacity(configuration.isPressed ? 0.85 : 1)
         .scaleEffect(configuration.isPressed ? 0.985 : 1)
         .animation(.easeOut(duration: 0.15), value: hovering)
+        .dewButtonPointer()
     }
   }
 }
@@ -623,11 +624,14 @@ struct SignInCardButtonStyle: ButtonStyle {
 
   @ViewBuilder
   func makeBody(configuration: Configuration) -> some View {
-    switch kind {
-    case .action: action(configuration)
-    case .quiet: quiet(configuration)
-    default: card(configuration)
+    Group {
+      switch kind {
+      case .action: action(configuration)
+      case .quiet: quiet(configuration)
+      default: card(configuration)
+      }
     }
+    .dewButtonPointer()
   }
 
   private func card(_ configuration: Configuration) -> some View {
@@ -747,6 +751,7 @@ struct SignInPressStyle: ButtonStyle {
     configuration.label
       .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.5)
       .scaleEffect(configuration.isPressed ? 0.97 : 1)
+      .dewButtonPointer()
   }
 }
 
@@ -770,7 +775,7 @@ struct SignInFooter: View {
       Button { NSWorkspace.shared.open(DewURLs.privacyPolicy) } label: {
         Text("Privacy Policy").underline()
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .e2eFrame("signin.privacyPolicy")
     }
     .font(.system(size: 11))

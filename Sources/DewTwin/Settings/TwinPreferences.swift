@@ -391,9 +391,9 @@ enum TwinGeneralPreferences {
                                             set: { ctx.setBoolPreference(.preferHardwareVideoOnYouTube, $0) })),
         ]),
         TwinSettings.Group(title: "Experimental", footer: nil, rows: [
-          TwinSettings.Row(title: "Workspace row",
-                           subtitle: "Workspaces sit in a row under the title instead of a column: hover or click it, or hold ⌘.",
-                           control: pref(.enableWorkspaceRow)),
+          TwinSettings.Row(title: "Classic sidebar",
+                           subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
+                           control: pref(.classicSidebar)),
         ]),
       ]
     }

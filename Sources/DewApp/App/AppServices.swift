@@ -113,6 +113,8 @@ final class AppServices {
     Self.servicesMade += 1
     let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
     database = try AppDatabase.open(at: dbURL)
+    // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
+    LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
     let library = try SessionStore.loadLibrary(from: database)
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
@@ -156,12 +158,53 @@ final class AppServices {
     engine.setUserScripts(PageScripts.all)
   }
 
+  /// Data from before the Locked section, with it on (Classic sidebar off): its locked pages and folders go
+  /// above the hairline. The folders once (a folder holding locked and unlocked pages is split), the first time the
+  /// section is on on this Mac; a locked subpage of an unlocked page every launch. With Classic sidebar on, nothing is
+  /// touched, and the one-time update waits for the first time it's turned off (`AppServices.lockedSectionSwitched`).
+  func settleLockedSection() {
+    guard LockedSection.isEnabled else { return }
+    let migrated = session.readAppState(AppStateKey.didMigrateLockedSection) != nil
+    actions.repairLockedSections(migrating: !migrated)
+    for workspace in library.workspacesArray + library.archivedWorkspacesArray { FolderLayout.normalize(workspace) }
+    if !migrated {
+      // Saved before it's marked done: a quit in between would leave the folders as they were for good.
+      session.flushSynchronously()
+      session.writeAppState(AppStateKey.didMigrateLockedSection, "1")
+    }
+  }
+
+  /// Classic sidebar flipped: the Locked section comes in (its one-time update of older data the first time, locked pages
+  /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list is made again.
+  func lockedSectionSwitched() {
+    guard LockedSection.isEnabled != preferences.lockedSectionEnabled else { return }
+    LockedSection.isEnabled = preferences.lockedSectionEnabled
+    settleLockedSection()
+    for app in windows.open { app.dragController.tabList?.rebuildForLockedSectionSwitch() }
+  }
+
   /// First launch: seed a workspace; then start autosave, suspension and the history index (once, for every window).
   func start() {
     // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
     enginePreferences.applyAll()
     let ws = actions.ensureWorkspaceExists()
     actions.ensureSharedWithMe()
+    // Quick: always there, nothing in it locked (a Mac on an earlier build may have sent one).
+    actions.ensureQuick().settleQuick()
+    if library.promotedLegacyQuickWorkspaces > 0 {
+      let count = library.promotedLegacyQuickWorkspaces
+      library.promotedLegacyQuickWorkspaces = 0
+      // Once the first window is up to show it.
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(1))
+        self?.actions.effects?.present(toast: ActionToast(
+          title: count == 1 ? "Your quick workspace is a workspace now" : "Your \(count) quick workspaces are workspaces now",
+          subtitle: "Q opens Quick: one place for pages that don't have a home yet.", icon: "bolt.fill"))
+      }
+    }
+    LockedSection.isEnabled = preferences.lockedSectionEnabled
+    preferences.onClassicSidebarChange = { [weak self] in self?.lockedSectionSwitched() }
+    settleLockedSection()
     if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
       session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
     }

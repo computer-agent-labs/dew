@@ -1,0 +1,116 @@
+import Foundation
+
+/// Dew's settings as Lazy Search rows: every typed word must be one
+/// of the setting's (its title, section, key, the words people use for it, its values), so a row is never a guess. The
+/// row says the setting and its value now; ⏎ changes it when Help's cards may (`DewSettings.helpAccess`), else opens
+/// Settings there. Words like "turn off" or "dark" say what to change it to.
+@MainActor
+public enum LazySearchSettings {
+  public struct Row: Equatable, Sendable {
+    public var key: String
+    public var title: String
+    public var section: String
+    /// The value now, as the row shows it ("On", "Magic").
+    public var shown: String
+    /// What ⏎ sets, or nil: ⏎ opens Settings at the setting.
+    public var target: String?
+    /// "Turn off", "Switch to Dark", "Open".
+    public var verb: String
+  }
+
+  /// The words people use for a setting, besides its own.
+  static let aliases: [String: String] = [
+    "theme": "dark mode light mode color colour scheme appearance magic custom night",
+    "animations": "motion animate animation",
+    "always-show-top-bar": "toolbar top bar hide auto",
+    "url-in-title-bar": "address url title bar",
+    "reduce-hints": "hint hints",
+    "tips": "nudge nudges tip",
+    "glass-background": "glass transparent translucent window background",
+    "locked-pages-first": "locked pinned pages first",
+    "downloads-folder": "download downloads folder save",
+    "notifications": "notification notify",
+    "preview-links": "preview hover link links url",
+    "third-party-cookies": "cookie cookies tracking block",
+    "peek-applet-links": "peek applet",
+    "peek-locked-page-links": "peek locked",
+    "search-engine": "search engine google duckduckgo bing ecosia kagi",
+    "translation-language": "translate translation language",
+    "shortcut-mapping": "shortcut shortcuts keyboard mapping modern traditional",
+    "single-key-shortcuts": "single key shortcuts keys",
+    "shortcut-conflicts": "conflict conflicts shortcuts",
+    "override-modifier": "override modifier hold",
+    "unload-unused-pages": "unload sleep memory unused pages tabs",
+    "fade-unloaded-icons": "fade unloaded icons",
+    "high-refresh-rate": "refresh rate 120hz promotion smooth",
+    "hardware-video-on-youtube": "hardware video youtube",
+  ]
+
+  /// Words that say what to do, not which setting: they pick the value of a switch ("turn off" → off).
+  /// Only clear ones: "stop youtube video" mustn't offer turning off Hardware video. "Show" and "hide" turn a
+  /// "Reduce …" setting the other way: showing hints is reducing them less.
+  static let onWords: Set<String> = ["on", "enable", "show"]
+  static let offWords: Set<String> = ["off", "disable", "hide"]
+  static let actionWords: Set<String> = onWords.union(offWords).union(["turn", "switch", "set", "change", "toggle", "go", "mode", "to"])
+
+  /// The settings matching `text`, at most `limit`, best first (most of the title's own words).
+  public static func rows(for text: String, env: CommandEnvironment, limit: Int = 2) -> [Row] {
+    let typed = HelpCatalogue.words(text)
+    let words = typed.filter { !actionWords.contains($0) }
+    guard !words.isEmpty, words.joined().count >= 3 else { return [] }
+    // "on" and "off" are among Help's stop words: read them from the text as typed.
+    let raw = text.lowercased().split { !$0.isLetter }.map(String.init)
+    func says(_ wanted: Set<String>) -> Bool { raw.contains(where: wanted.contains) }
+    var found: [(row: Row, score: Int, order: Int)] = []
+    for (order, setting) in DewSettings.all.enumerated() where setting.key != "theme-colors" {
+      var values: [String] = []
+      if case .choice(let choices) = setting.kind { values = choices }
+      let keyWords = setting.key.replacingOccurrences(of: "-", with: " ")
+      let titleWords = HelpCatalogue.words("\(setting.title) \(keyWords)")
+      let alias = aliases[setting.key] ?? ""
+      let otherWords = HelpCatalogue.words("\(setting.section) \(alias) \(values.joined(separator: " "))")
+      func has(_ pool: [String], _ word: String) -> Bool {
+        pool.contains { $0 == word || (word.count >= 3 && $0.hasPrefix(word)) }
+      }
+      guard words.allSatisfy({ has(titleWords, $0) || has(otherWords, $0) }) else { continue }
+      let now = setting.get(env)
+      var target: String?
+      var verb = "Open"
+      switch setting.kind {
+      case .bool:
+        // Only when the text says which way ("turn off animations", "toggle tips"): "youtube video" shouldn't offer to
+        // turn off Hardware video on YouTube. A switch turned the wrong way is worse than Settings opening.
+        let reduces = setting.title.lowercased().hasPrefix("reduce")
+        let wantsOn = says(["on", "enable"]) || says([reduces ? "hide" : "show"])
+        let wantsOff = says(["off", "disable"]) || says([reduces ? "show" : "hide"])
+        let on = now == "true"
+        let want = wantsOff ? false : wantsOn ? true : !on
+        if want != on, wantsOn || wantsOff || raw.contains("toggle") { target = String(want); verb = want ? "Turn on" : "Turn off" }
+      case .choice(let choices):
+        if let named = choices.first(where: { choice in words.contains { $0.count >= 3 && choice.lowercased().hasPrefix($0) } }), named != now {
+          target = named
+          verb = "Switch to \(named.prefix(1).uppercased() + named.dropFirst())"
+        }
+      case .text:
+        break
+      }
+      // Changed from the bar only where Help's cards may change it, to a value a card may set; else Settings opens there.
+      if let wanted = target, DewSettings.helpCardValue(setting.key, wanted) == nil { target = nil; verb = "Open" }
+      // The person's text (Tidy's instructions, up to 500 characters) on one line, cut short as Help's cards show it.
+      var isText = false
+      if case .text = setting.kind { isText = true }
+      let shownValue = isText ? HelpSettingChange.short(now, text: true)
+        : HelpSettingChange.word(now.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+      let shown = isText && !now.isEmpty ? shownValue : shownValue.prefix(1).uppercased() + shownValue.dropFirst()
+      let score = words.filter { has(titleWords, $0) }.count
+      found.append((Row(key: setting.key, title: setting.title, section: setting.section, shown: shown, target: target, verb: verb), score, order))
+    }
+    return found.sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }.prefix(limit).map(\.row)
+  }
+
+  /// The Settings pane a section is in (as `dew settings` names them).
+  public static func category(_ section: String) -> PreferencesCategory {
+    let wanted = section.lowercased()
+    return PreferencesCategory.allCases.first { $0.name.lowercased() == wanted || $0.name.lowercased().hasPrefix(wanted) } ?? .general
+  }
+}

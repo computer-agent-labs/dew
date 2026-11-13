@@ -297,7 +297,7 @@ public struct SettingsBackLink: View {
       .foregroundColor(.secondary)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .padding(.leading, SettingsMetrics.rowHorizontalPadding)
     .accessibilityIdentifier(id)
     .e2eFrame(id)
@@ -337,7 +337,7 @@ public struct SettingsLinkRow: View {
       .background(Color.primary.opacity(hovered ? 0.04 : 0))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .cmdHover { hovered = $0 }
     .accessibilityIdentifier("preferences.link.\(id ?? title)")
     .e2eFrame("preferences.link.\(id ?? title)")

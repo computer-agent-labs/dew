@@ -30,6 +30,15 @@ public struct ShortcutModifiers: OptionSet, Hashable, Sendable, Codable {
     return strings
   }
 
+  /// Keycap tokens as every key cap row draws them: the modifiers in the order macOS menus write them (fn ⌃ ⌥ ⇧ ⌘, as
+  /// `glyphs`), the key last ("⌥⌘←", not "⌘⌥←"). Tooltips, toasts, the command bar, the cheat sheet, Settings and
+  /// modals all go through it, so they agree. `flagStrings` keeps its own order: sync stores it and remaps
+  /// compare it.
+  public static func menuOrdered(_ tokens: [String]) -> [String] {
+    let order = ["function", "control", "option", "shift", "command"]
+    return order.filter(tokens.contains) + tokens.filter { !order.contains($0) }
+  }
+
   public init?(flagStrings: [String]) {
     var flags: ShortcutModifiers = []
     for string in flagStrings {
@@ -45,14 +54,14 @@ public struct ShortcutModifiers: OptionSet, Hashable, Sendable, Codable {
     self = flags
   }
 
-  /// Glyph form used in toasts / menus ("⇧⌘K").
+  /// Glyph form used in toasts / menus ("⇧⌘K"), in macOS's order: fn ⌃ ⌥ ⇧ ⌘.
   public var glyphs: String {
     var s = ""
+    if contains(.function) { s += "fn" }
     if contains(.control) { s += "⌃" }
     if contains(.option) { s += "⌥" }
     if contains(.shift) { s += "⇧" }
     if contains(.command) { s += "⌘" }
-    if contains(.function) { s += "fn" }
     return s
   }
 }

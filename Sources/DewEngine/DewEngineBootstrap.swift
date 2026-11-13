@@ -127,6 +127,10 @@ public enum DewEngineBootstrap {
   @MainActor public static func accountProfile(_ engine: any BrowserEngine) -> String? {
     (engine.underlying as? CEFBrowserEngine)?.core.accountProfile
   }
+  /// Tests: an import's install still closes the tabs Chrome opens (`DewEngineCore installWebStoreExtension:…`).
+  @MainActor public static func hasQuietExtensionInstalls(_ engine: any BrowserEngine) -> Bool {
+    (engine.underlying as? CEFBrowserEngine)?.core.testHasQuietExtensionInstalls ?? false
+  }
   @MainActor public static func engineRoot(_ engine: any BrowserEngine) -> URL? {
     (engine.underlying as? CEFBrowserEngine)?.core.userDataDirectory
   }

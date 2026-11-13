@@ -44,14 +44,15 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(spec.applets.first, .asset("gmail"), "a well-known site that never loaded: its bundled icon")
     XCTAssertEqual(spec.page, .newPage, "Dew's new page in the page area")
 
-    XCTAssertEqual(spec.items.count, 7, "three locked pages, the folder, Home / X, its subpage, then New Page")
+    XCTAssertEqual(spec.items.count, 7, "three locked pages, New Page, the folder, Home / X, its subpage")
     guard case let .page(icon, title, locked, selected, child) = spec.items[0] else { return XCTFail("a page first") }
     XCTAssertEqual(icon, .asset("github"))
     XCTAssertEqual(title, "GitHub")
     XCTAssertTrue(locked)
     XCTAssertFalse(selected)
     XCTAssertFalse(child)
-    guard case let .folder(folderIcon, name, pages) = spec.items[3] else { return XCTFail("the folder fourth") }
+    XCTAssertEqual(spec.items[3], .newPage, "New Page right under the locked pages; the workspace's own new page isn't a row")
+    guard case let .folder(folderIcon, name, pages) = spec.items[4] else { return XCTFail("the folder after New Page") }
     XCTAssertEqual(folderIcon, "📁")
     XCTAssertEqual(name, "Reading")
     XCTAssertEqual(pages.count, 2)
@@ -59,20 +60,19 @@ final class SetupPreviewSpecTests: XCTestCase {
       XCTAssertEqual(title, "The Verge")
       XCTAssertTrue(selected, "the page shown is selected")
     } else { XCTFail("a page in the folder") }
-    if case let .page(_, title, _, _, child) = spec.items[5] {
+    if case let .page(_, title, _, _, child) = spec.items[6] {
       XCTAssertEqual(title, "Notifications")
       XCTAssertTrue(child, "a subpage")
     } else { XCTFail("the subpage") }
-    XCTAssertEqual(spec.items.last, .newPage, "the list ends with New Page; the workspace's own new page isn't a row")
   }
 
   func testHighlightsFollowTheList() {
     let (library, _) = arcLibrary()
     let spec = SetupPreviewSpec.library(library)
     XCTAssertEqual(spec.highlights(for: [.workspaces, .applets, .lockedPages, .folders]),
-                   [.workspaces(count: 3), .applets, .locked(rows: 3), .folder(at: 3, pages: 2)])
+                   [.workspaces(count: 3), .applets, .locked(rows: 3), .folder(at: 4, pages: 2)])
     XCTAssertEqual(spec.highlights(for: [.applets]), [.applets])
-    XCTAssertEqual(SetupPreviewSpec.example.highlights(for: [.lockedPages, .folders]), [.locked(rows: 3), .folder(at: 3, pages: 3)],
+    XCTAssertEqual(SetupPreviewSpec.example.highlights(for: [.lockedPages, .folders]), [.locked(rows: 3), .folder(at: 4, pages: 3)],
                    "the example profile's locked pages and its trip folder")
   }
 

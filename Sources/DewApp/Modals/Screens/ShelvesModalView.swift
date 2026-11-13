@@ -79,7 +79,7 @@ struct ShelvesModalView: View {
   }
 
   /// Open: the shelf's pages as a folder in this workspace (`BrowserActions.openShelf`), its first page shown. Past
-  /// `shelfOpenConfirmLimit` pages it asks first, and Cancel closes the ask.
+  /// `shelfOpenConfirmLimit` pages it asks first, and Cancel comes back here.
   @MainActor
   static func open(_ shelfID: String, env: CommandEnvironment) {
     guard let library = (env.context as? AppState)?.library, let shelf = library.shelfItem(shelfID) else { return }
@@ -92,7 +92,7 @@ struct ShelvesModalView: View {
         text: "They open here, in a folder “\(name)”. The shelf stays as it is.",
         buttons: [
           ModalButton(title: "Open \(count) pages", style: .mainAction) { openNow(shelfID, env: env) },
-          ModalButton(title: "Cancel", style: .cancelAction) { env.modals.dismiss() },
+          ModalButton(title: "Cancel", style: .cancelAction) { env.modals.present(.shelves) },
         ]), large: false))
       return
     }

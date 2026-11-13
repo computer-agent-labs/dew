@@ -17,6 +17,10 @@ struct LazySearchOptionsBuilder {
       case .history: return historySections()
       case .newDocs: return newDocsSections()
       case .command, .commandCategory: return paletteSections(filter)
+      case .agents: return agentsSections()
+      case .askDew: return askDewSections()
+      case .agent(let id, _): return agentScopeSections(id)
+      case .app(let id, let name): return appScopeSections(id, name: name)
       }
     }
     return defaultSections()
@@ -27,90 +31,180 @@ struct LazySearchOptionsBuilder {
   private func defaultSections() -> [LazySearchSection] {
     let lowercased = text.lowercased()
     let isBlank = lowercased.isEmpty
-    let walkthroughPages = snapshot.walkthroughOnPagesStep
     var sections: [LazySearchSection] = []
 
     if let omnibox = omniboxSection() { sections.append(omnibox) }
 
+    if let site = model.siteSearch { return sections + [siteSearchSection(site)] }
+    if isBlank { return sections + emptyBarSections() }
+    return sections + typedSections()
+  }
 
-    if !text.isEmpty {
-      if let goTo = goToText() { sections.append(goToSection(goTo)) }
-      sections.append(searchSection())
+  // MARK: Typed: one scale for every kind (`LazySearchScoring`)
+
+  private struct Scored {
+    var score: Int
+    var kind: Kind
+    var option: LazySearchOption
+    enum Kind: String { case goTo, applet, page, command, workspace, folder, agent, mode }
+  }
+
+  private func typedSections() -> [LazySearchSection] {
+    let walkthroughPages = snapshot.walkthroughOnPagesStep
+    var scored: [Scored] = []
+
+    if let goTo = goToText() {
+      let isAddress = URL.isWebsite(text) || URL.isLocalPath(text)
+      let rank = snapshot.domains.firstIndex(of: goTo)
+      let score = LazySearchScoring.goToScore(typedIsAddress: isAddress, domainRank: rank)
+      scored.append(Scored(score: max(score, 1), kind: .goTo, option: goToOption(goTo)))
     }
-
-    // ⌥⌘N's bar: the applets whose name or site matches, above the pages (picked, the applet itself pops out, not a copy).
-    let applets = matchingApplets()
-    if !applets.isEmpty { sections.append(section("Applets", applets.map(appletOption))) }
-
-    let topHits = self.topHits(isBlank: isBlank)
-    if !topHits.hits.isEmpty, !walkthroughPages {
-      sections.append(section(topHits.title, topHits.hits.map { topHitOption($0, section: topHits.title) }))
+    let pages = walkthroughPages ? [] : scoredPages()
+    do {
+      scored += scoredCommands().map { Scored(score: $0.score, kind: .command, option: commandOption($0.command, section: "Commands")) }
     }
-
-    if let read = readSection(shown: Set(topHits.hits.map(\.url))), !walkthroughPages { sections.append(read) }
-
-    // Commands: up to 3, enabled first then by priority.
-    let terms = lowercased.split(separator: " ", omittingEmptySubsequences: true)
-    var commands = snapshot.commands.filter { $0.tokens.matches(terms) }
-    if !isBlank, !commands.isEmpty {
-      commands = LazySearchRanking.stableSorted(commands) { a, b in
-        (a.row.disabled ? 0 : 1, a.row.priority?.rawValue ?? 0) > (b.row.disabled ? 0 : 1, b.row.priority?.rawValue ?? 0)
+    if !walkthroughPages {
+      for workspace in snapshot.visibleWorkspaces {
+        let score = LazySearchScoring.workspaceScore(title: workspace.title, query: text)
+        if score > 0 { scored.append(Scored(score: score, kind: .workspace, option: workspaceOption(workspace, section: "Workspaces"))) }
       }
-      sections.append(section("Commands", commands.prefix(3).map { commandOption($0, section: "Commands") }))
+    }
+    // ⌥⌘N's bar: the current workspace's applets by name or site (picked, the applet itself pops out, not a copy).
+    for applet in matchingApplets() {
+      let named = applet.rowTitle.lowercased().hasPrefix(text.lowercased().trimmingCharacters(in: .whitespaces))
+      scored.append(Scored(score: named ? 905 : 760, kind: .applet, option: appletOption(applet)))
+    }
+    if !walkthroughPages {
+      for folder in matchingFolders() {
+        // A folder named shows in its group, this workspace's first, never above Search: opening a folder is rarely what
+        // a typed word is for, and several share a word ("Design", "Design reading").
+        let score = min(LazySearchScoring.workspaceScore(title: folder.name, query: text), LazySearchScoring.leadThreshold - 20)
+        scored.append(Scored(score: max(score, 420), kind: .folder, option: folderOption(folder, section: "Folders")))
+      }
+    }
+    for agent in snapshot.agents where agent.isAsking || agent.isWorking {
+      let score = LazySearchScoring.agentScore(name: agent.name, query: text)
+      if score > 0 { scored.append(Scored(score: score, kind: .agent, option: agentOption(agent, section: "Agents"))) }
+    }
+    // An open page the typing points at leads (switching to it first), unless what's typed names something you named or
+    // a command by its name: "gam" is the Gaming workspace before gamespot.com's open page.
+    // A command counts when it's about what's typed: its name starts with it, or is it plus one word ("settings" → Dew
+    // Settings; "linear" isn't New Linear issue, and the open Linear page leads).
+    let typedWords = max(1, text.split(whereSeparator: SearchTokens.isSeparator).count)
+    let named = scored.filter { item in
+      switch item.kind {
+      case .workspace, .agent, .applet: return item.score >= 900
+      case .command: return item.score >= 877 && item.option.title.split(whereSeparator: SearchTokens.isSeparator).count <= typedWords + 1
+      default: return false
+      }
+    }.map(\.score).max()
+    // A site you visit a lot, completing in grey (Go to, top 40), isn't overtaken by an open page of another site whose
+    // title only starts alike ("ama" → amazon.com, not an open "Amazing…" page). An open page of that site, or one
+    // named by its own site, still is.
+    let familiarSite = scored.first { $0.kind == .goTo && $0.score >= 920 }?.option.url?.host().flatMap { AppletCatalog.normalizedHost($0) }
+    scored += pages.map { page in
+      let otherSite = familiarSite.map { site in AppletCatalog.normalizedHost(page.hit.url.host()) != site && !page.bySite } ?? false
+      var score = page.switchTo && named == nil && !otherSite ? max(page.score, LazySearchScoring.switchToOpenPage) : page.score
+      // …and stays under it, however exactly its title says the word ("Research notes" under the Research workspace).
+      if let named { score = min(score, named - 1) }
+      return Scored(score: score, kind: .page, option: topHitOption(page.hit, section: "Pages"))
+    }
+    let modeRows = modeOptions()
+    scored += modeRows.filter(\.leads)
+      .map { Scored(score: LazySearchScoring.modeKeyword, kind: .mode, option: $0.option) }
+    scored = LazySearchRanking.stableSorted(scored) { $0.score > $1.score }
+
+    // The lead: up to two rows that clearly beat the rest, of different kinds, above Search.
+    var leads: [Scored] = []
+    for candidate in scored where candidate.score >= LazySearchScoring.leadThreshold && leads.count < LazySearchScoring.maxLeads {
+      if leads.contains(where: { $0.kind == candidate.kind }) { continue }
+      leads.append(candidate)
+    }
+    let leadIDs = Set(leads.map(\.option.id))
+    let rest = scored.filter { !leadIDs.contains($0.option.id) }
+
+    var sections: [LazySearchSection] = []
+    if !leads.isEmpty { sections.append(section("", leads.map { relabel($0.option, section: "Best") })) }
+    // Nobody searches a full address ("https://…", as ⌘L shows the page's): no Search row then.
+    let fullAddress = text.contains("://") && URL.isWebsite(text)
+    if !fullAddress {
+      var rows = searchSection().options
+      // A question or an instruction ("what does this page say about refunds", "summarize the reviews") is also offered
+      // to Dew Agent, right under Search: it reads this page and answers in the chat panel.
+      if let ask = askOption() { rows.insert(ask, at: 1) }
+      // A mode named by what's typed ("youtube", "agen", "yt"), with ⇥ on its right: how Site Search, Agents and Ask
+      // Dew Agent are found without knowing their keyword. A typed keyword of 3 letters or more leads instead (above).
+      rows += modeRows.filter { !leadIDs.contains($0.option.id) }.map(\.option)
+      sections.append(section("", rows))
     }
 
-    if lowercased.isEmpty || "search all dew commands".contains(lowercased) || commands.count > 3 {
-      sections.append(section("", [showAllCommandsOption()]))
+    do {
+      // Named groups, ordered by their best row.
+      let groups: [(Scored.Kind, String, Int)] = [
+        (.applet, "Applets", 3), (.goTo, "Pages", 1), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 3),
+        (.workspace, "Workspaces", 2), (.folder, "Folders", 3),
+      ]
+      var byTitle: [String: (best: Int, rows: [LazySearchOption])] = [:]
+      var order: [String] = []
+      // Two pages of a site at most: "youtube" listed a wall of identical "(208) YouTube" rows.
+      var perSite: [String: Int] = [:]
+      let pageRows = rest.filter { item in
+        guard item.kind == .page, let host = item.option.url?.host()?.lowercased() else { return true }
+        perSite[host, default: 0] += 1
+        return perSite[host]! <= 2
+      }
+      for (kind, title, cap) in groups {
+        let rows = pageRows.filter { $0.kind == kind }.prefix(cap)
+        guard let best = rows.first?.score else { continue }
+        if byTitle[title] == nil { order.append(title); byTitle[title] = (best, []) }
+        byTitle[title]!.best = max(byTitle[title]!.best, best)
+        byTitle[title]!.rows += rows.map { relabel($0.option, section: title) }
+      }
+      for title in order.sorted(by: { byTitle[$0]!.best > byTitle[$1]!.best }) {
+        sections.append(section(title, byTitle[title]!.rows))
+      }
     }
 
-    // An answer worked out on the Mac is exact: first, but never above a Go-to row or a page that's open
-    // (`promotedIndex`).
+    // Main's rows (merged 2026-11-13): pages you read (Hindsight), settings with Dew's Help, what the text is for,
+    // answers worked out on the Mac, your reports. A row moved up goes first, but never above a lead that's a Go-to row
+    // or an open page (main's `promotedIndex`, in this list's terms).
+    if !walkthroughPages, let read = readSection(shown: Set(sections.flatMap(\.options).compactMap(\.url))) {
+      // Under the pages the text named (else under Search).
+      let under = sections.lastIndex { $0.title == "Pages" } ?? sections.lastIndex { $0.title.isEmpty }
+      sections.insert(read, at: under.map { $0 + 1 } ?? sections.count)
+    }
+    let settings = model.settingRows
+    if !settings.isEmpty {
+      let index = sections.firstIndex { $0.title == "Commands" } ?? sections.count
+      sections.insert(section("Settings", settings.map(settingOption)), at: index)
+      if model.canAskDew {
+        let after = (sections.firstIndex { $0.title == "Commands" } ?? index) + 1
+        sections.insert(section("Help", [LazySearchOption(
+          id: "Help|ask", action: .askHelp, title: "Ask Dew's Help about “\(text.trimmingCharacters(in: .whitespaces))”",
+          icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)]), at: min(after, sections.count))
+      }
+    }
     if let answer = model.localAnswer {
       sections.insert(section("Answer", [LazySearchOption(
         id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: "– \(answer.question)",
-        icon: .symbol("equal"))]), at: Self.promotedIndex(sections))
+        icon: .symbol("equal"))]), at: Self.promotedIndex(sections.filter { $0.title != "Dew Agent" }))
     }
-
-    if lowercased.isEmpty, !walkthroughPages, let media = activeMediaSection() { sections.append(media) }
-
-
-    let workspaces = matchingWorkspaces()
-    if !workspaces.isEmpty, !walkthroughPages {
-      sections.append(section("Workspaces", workspaces.map { workspaceOption($0, section: "Workspaces") }))
-    }
-
-    let folders = matchingFolders()
-    if !folders.isEmpty, !walkthroughPages {
-      sections.append(section("Folders", folders.map { folderOption($0, section: "Folders") }))
-    }
-
-    if isBlank, !walkthroughPages {
-      let others = snapshot.visibleWorkspaces.filter { $0.id != snapshot.currentWorkspaceID && $0.lastAccessed != nil }
-      if !others.isEmpty {
-        let recent = others.sorted { $0.lastAccessed! > $1.lastAccessed! }.prefix(3)
-        sections.append(section("Recent Workspaces", recent.map { workspace in
-          var option = workspaceOption(workspace, section: "Recent Workspaces")
-          option.subtitle = "– \(workspace.lastAccessed.map { RelativeTime.full($0, now: model.env.now()) } ?? "recent")"
-          return option
-        }))
-      }
-      let visibleIDs = Set(snapshot.visibleWorkspaces.map(\.id))
-      let recentTabs = (snapshot.tabs.filter { $0.workspaceID.map(visibleIDs.contains) ?? false } + snapshot.recentlyClosedTabs)
-        .filter { $0.id != snapshot.primaryTabID && $0.id != snapshot.secondaryTabID && $0.lastAccessed != nil }
-      if !recentTabs.isEmpty {
-        let recent = recentTabs.sorted { $0.lastAccessed! > $1.lastAccessed! }.prefix(3)
-        sections.append(section("Recent Pages", recent.map { recentPageOption($0) }))
-      }
-    }
+    let reports = matchingReports(LazySearchRanking.topHitTerms(text))
+    if !reports.isEmpty { sections.append(section("Your reports", reports)) }
     return sections
   }
 
-  /// Where the answer goes: first, but after a Go-to row and after Top Hits
-  /// that list a page that's open. It never goes above the address typed or a page the person has open.
+  /// Where a row moved up goes: first, but after a Go-to row and after Top
+  /// Hits that list a page that's open. An answer, Dew Agent, a setting or a command never goes above the
+  /// address typed or a page the person has open.
   static func promotedIndex(_ sections: [LazySearchSection]) -> Int {
     var index = 0
     for (i, section) in sections.enumerated() {
-      if section.title == "Go to" || (section.title == "Top Hits" && section.options.contains(where: isOpenPage)) {
+      // In the calm list, only its lead (the first, untitled section): a Pages group further down doesn't hold a promotion
+      // down.
+      let listsPages = section.title == "Top Hits" || (i == 0 && section.title.isEmpty)
+      let leadsGoTo = i == 0 && section.title.isEmpty && section.options.contains { if case .goTo = $0.action { return true }; return false }
+      if section.title == "Go to" || leadsGoTo || (listsPages && section.options.contains(where: isOpenPage)) {
         index = i + 1
       }
     }
@@ -126,6 +220,471 @@ struct LazySearchOptionsBuilder {
     }
   }
 
+  /// The words that ask for reports by title ("report sync", "dew sync"): without one, an everyday word like "sync" lists
+  /// no reports. Dropped before titles are matched.
+  static let reportWords: Set<Substring> = ["report", "reports", "bug", "bugs", "dew"]
+
+  /// A typed code's name as the server reads it (`normalizeCode`): "DEW", "DEW-" or "DEW "
+  /// dropped only in front (D, E and W are code characters too: DEW-DEWX), I and L read as 1, O as 0. "7K2M".
+  static func codeName(_ text: String, dropsDew: Bool = true) -> String {
+    var body = Substring(text.uppercased())
+    if dropsDew, body.hasPrefix("DEW") {
+      body = body.dropFirst(3)
+      if let next = body.first, next == "-" || next.isWhitespace { body = body.dropFirst() }
+    }
+    return String(body).replacingOccurrences(of: "I", with: "1").replacingOccurrences(of: "L", with: "1")
+      .replacingOccurrences(of: "O", with: "0")
+  }
+
+  /// The person's reports, three at most: the one whose code is typed ("DEW-7K2M", "dew 7k2m", "7K2M", "DEW-7K2O" for
+  /// 7K20; "DEW-12" from before codes) first, then, newest first, when the text says "report", "bug" or "dew", those
+  /// whose title has every other typed word ("report sync"). "dew" or "report" alone lists none.
+  /// "DEW-7K2M Sync stops after the Mac sleeps – Fixed in 0.0.41".
+  func matchingReports(_ terms: [Substring]) -> [LazySearchOption] {
+    let trimmed = text.trimmingCharacters(in: .whitespaces)
+    guard trimmed.count >= 2, !terms.isEmpty else { return [] }
+    let words = terms.filter { !Self.reportWords.contains($0) }
+    let asksReports = words.count < terms.count
+    // A typed code: the whole text, or with "report", "bug" or "dew" around it ("report DEW-7K2M", "7K2M bug"), each
+    // word of what's left too. Read as the server reads one (`normalizeCode`).
+    var typed = [Self.codeName(trimmed)]
+    if asksReports {
+      let rest = trimmed.split(whereSeparator: \.isWhitespace)
+        .filter { !Self.reportWords.contains(Substring($0.lowercased())) }
+      typed.append(Self.codeName(rest.joined(separator: " ")))
+      typed += words.map { Self.codeName(String($0), dropsDew: false) }
+    }
+    let codes = Set(typed.filter { $0.count >= 2 })
+    let byCode = codes.isEmpty ? [] : snapshot.reports.filter { codes.contains($0.codeName) }
+    // The newest three title matches, kept in one pass: "report s" matches nearly every report, and sorting them all
+    // was most of a keystroke's cost with 500 (LazySearchReportsTimingTests).
+    var byTitle: [LazySearchSnapshot.ReportSummary] = []
+    if asksReports, !words.isEmpty {
+      let found = Set(byCode.map(\.code))
+      for report in snapshot.reports where !found.contains(report.code) && report.tokens.matches(words) {
+        let at = byTitle.firstIndex { $0.createdAt < report.createdAt } ?? byTitle.count
+        guard at < 3 else { continue }
+        byTitle.insert(report, at: at)
+        if byTitle.count > 3 { byTitle.removeLast() }
+      }
+    }
+    return (byCode + byTitle).prefix(3).map { report in
+      LazySearchOption(id: "Your reports|\(report.code)", action: .report(report.code), title: "\(report.code) \(report.title)",
+                       subtitle: "– \(report.status)", icon: .symbol(report.isIdea ? "lightbulb" : "exclamationmark.bubble"))
+    }
+  }
+
+  /// The same row under another section name (ids are "section|payload"; a row moved to the lead or the calm list
+  /// keeps one id per place).
+  // (Every direction names its groups: a "Page" or "Command" on each row's right reads noisier than 12 pt group names.)
+  private func relabel(_ option: LazySearchOption, section: String) -> LazySearchOption {
+    var option = option
+    if let bar = option.id.firstIndex(of: "|") { option.id = section + option.id[bar...] }
+    return option
+  }
+
+  /// Pages that match, best first, one row per destination: open pages, saved pages and history together, so a much
+  /// better page from history isn't hidden behind three open ones.
+  private func scoredPages() -> [(hit: LazySearchSnapshot.TopHit, score: Int, switchTo: Bool, bySite: Bool)] {
+    let terms = LazySearchRanking.topHitTerms(text)
+    guard !terms.isEmpty else { return [] }
+    let compact = terms.joined()
+    let compactUTF8 = Array(compact.utf8)
+    let termsUTF8 = terms.map { Array($0.utf8) }
+    var found: [(key: String, score: Int, precise: Bool)] = []
+    // Open pages the typing names by their site or their title's start: the page to switch to.
+    var strongOpen = Set<String>()
+    var bySite = Set<String>()
+    for candidate in snapshot.tabCandidates {
+      let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8)
+      // As a search box's autofill does, from the first letters, so an early match is at the top already: its site from
+      // 2 letters, its title's words from 3 (each typed word starting one).
+      // A workspace, agent or command named alike still comes first (`typedSections`).
+      let pointsAt = (match == .site && compact.count >= 2) || (match >= .words && compact.count >= 3)
+      if candidate.isOpenTab, pointsAt || LazySearchScoring.isPrecise(candidate, terms: terms) { strongOpen.insert(candidate.key) }
+      if match == .site { bySite.insert(candidate.key) }
+      if match != .none {
+        found.append((candidate.key, LazySearchScoring.pageScore(candidate, match: match), LazySearchScoring.isPrecise(candidate, terms: terms)))
+      }
+    }
+    // History is sorted by use: the first matches are the likeliest. Stop after 40 so a keystroke stays cheap, and look
+    // inside words only in the 3,000 most used pages (scanning every page's words for a substring cost a keystroke
+    // about 60 ms on 21,000 pages).
+    var fromHistory = 0
+    for (index, candidate) in snapshot.historyCandidates.enumerated() {
+      let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
+                                              allowInside: index < 3000)
+      guard match != .none else { continue }
+      let score = LazySearchScoring.pageScore(candidate, match: match)
+      found.append((candidate.key, score, LazySearchScoring.isPrecise(candidate, terms: terms)))
+      fromHistory += 1
+      if fromHistory >= 40 { break }
+    }
+    // A specific query that names one page exactly: that page leads. Several such pages: each gains a little.
+    let preciseCount = found.filter(\.precise).count
+    // Named, not just mentioned: two words, or one word only one or two pages have ("brightwater"). A common word
+    // ("settings", "history") is in many titles; there a command named so should win.
+    let named = terms.count >= 2 || found.count <= 2
+    found = found.map { ($0.key, $0.score + ($0.precise ? (preciseCount == 1 && named ? 120 : 40) : 0), $0.precise) }
+    // An open page named exactly ("alexi laiho", "asmongold actually") leads too: switching to it beats searching for it
+    // (none of 11 open pages in other workspaces came first).
+    if named {
+      found = found.map { item in
+        guard item.precise, item.key.hasPrefix("t") else { return item }
+        return (item.key, item.score + 90, item.precise)
+      }
+    }
+    let sorted = LazySearchRanking.stableSorted(found) { $0.score > $1.score }
+    var seen = Set<String>()
+    var titles = Set<String>()
+    var out: [(hit: LazySearchSnapshot.TopHit, score: Int, switchTo: Bool, bySite: Bool)] = []
+    // Typing what names an open page: switching to it comes first, a new page or a search second.
+    // So such a page leads above Go to (920) and Search.
+    // The best of them leads (its match, then how much it's used): one row, whatever else matches.
+    let switchLeads = compact.count >= 2
+    for (key, score, _) in sorted {
+      guard let hit = snapshot.topHit(forKey: key) else { continue }
+      // (Not the page in front: there's nothing to switch to.)
+      let switchable = hit.tab.map { $0.id != snapshot.primaryTabID && $0.id != snapshot.secondaryTabID } ?? false
+      // (Marked here; `typedSections` lifts it to `switchToOpenPage` unless something you named matches by name.)
+      let switchTo = switchLeads && strongOpen.contains(key) && switchable
+      var score = score
+      // The page in front never leads, however much it's used: Enter would leave you where you are.
+      if let tab = hit.tab, !switchable, tab.id == snapshot.primaryTabID || tab.id == snapshot.secondaryTabID {
+        score = min(score, LazySearchScoring.leadThreshold - 1)
+      }
+      if hit.tab == nil, model.removedPageURLs.contains(hit.url) { continue }
+      let destination = hit.tab.map { "tab:\($0.id.uuidString)" } ?? hit.url.absoluteString
+      guard seen.insert(destination).inserted else { continue }
+      // A closed page with the title of one already listed is the same page under another address.
+      if hit.tab == nil, titles.contains(hit.title.lowercased()) { continue }
+      if hit.tab == nil { titles.insert(hit.title.lowercased()) }
+      // Two open pages of one workspace with one title read as the same row twice: the first stays.
+      if let tab = hit.tab, !titles.insert("\(tab.workspaceID?.uuidString ?? "")|\(hit.title.lowercased())").inserted { continue }
+      out.append((hit: hit, score: score, switchTo: switchTo, bySite: bySite.contains(key)))
+      if out.count >= 16 { break }
+    }
+    // A closed page with the title of an open one listed is that page under another address: the open one stays.
+    func normalized(_ title: String) -> String { title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+    let openTitles = Set(out.filter { $0.hit.tab != nil }.map { normalized($0.hit.title) })
+    return Array(out.filter { $0.hit.tab != nil || !openTitles.contains(normalized($0.hit.title)) }.prefix(12))
+  }
+
+  private func scoredCommands() -> [(command: LazySearchSnapshot.CommandRowSnapshot, score: Int)] {
+    let query = LazySearchScoring.Query(text)
+    return snapshot.commands.compactMap { command in
+      // A command that can't run here isn't offered while typing (a dimmed "Pin page as applet" reads as broken); ⌘K's
+      // full list still shows it.
+      guard !command.row.disabled else { return nil }
+      let score = LazySearchScoring.commandScore(
+        titleTokens: command.titleTokens, keywordTokens: command.tokens, query: query,
+        disabled: command.row.disabled, priority: command.row.priority?.rawValue ?? 0)
+      return score > 0 ? (command: command, score: score) : nil
+    }
+  }
+
+  // MARK: Empty bar
+
+  /// The bar opened empty: the page you were last on first (Enter takes you back, like Ctrl-Tab), then recent pages,
+  /// agents asking or at work, what's playing, and recent workspaces, each shown once. Tab or ⌘K lists every command.
+  private func emptyBarSections() -> [LazySearchSection] {
+    guard !snapshot.walkthroughOnPagesStep else { return [] }
+    var sections: [LazySearchSection] = []
+    let visibleIDs = Set(snapshot.visibleWorkspaces.map(\.id))
+    let recentTabs = (snapshot.tabs.filter { $0.workspaceID.map(visibleIDs.contains) ?? false } + snapshot.recentlyClosedTabs)
+      .filter { $0.id != snapshot.primaryTabID && $0.id != snapshot.secondaryTabID && $0.lastAccessed != nil && !$0.isNewPage }
+      .sorted { $0.lastAccessed! > $1.lastAccessed! }
+    var shownTabs = Set<UUID>()
+    // Paste and Go: something was just copied. The row says so without reading it (macOS asks before an app reads the
+    // clipboard); picked, a link opens and text is searched. Not in private browsing (what's copied would be sent).
+    if snapshot.freshCopy, !model.isPrivate {
+      sections.append(section("", [LazySearchOption(
+        id: "Paste|go", action: .pasteAndGo, title: "Paste and go", subtitle: "– open the link or search the text you copied",
+        icon: .symbol("doc.on.clipboard"))]))
+    }
+    // Agents first, only while one asks something or is at work: one asking is stuck until you look. One group, not
+    // "Agents" and "Agents at work", which read as the same group twice.
+    let active = snapshot.agents.filter { $0.isAsking || $0.isWorking }
+    let agents = !active.isEmpty
+    if agents {
+      sections.append(section("Agents", active.prefix(3).map { agentOption($0, section: "Agents") }))
+    }
+    // With agents listed the bar stays short, so it doesn't run past the card: two recent pages, no workspaces
+    // (typing a name still finds them).
+    let recent = Array(recentTabs.prefix(agents ? 2 : 3))
+    shownTabs.formUnion(recent.map(\.id))
+    if !recent.isEmpty { sections.append(section("Recent pages", recent.map { recentPageOption($0, section: "Recent pages") })) }
+    // The page in front playing isn't listed: Enter would take you where you are.
+    let inFront = Set([snapshot.primaryTabID, snapshot.secondaryTabID].compactMap { $0 })
+    if var media = activeMediaSection(excluding: shownTabs.union(inFront), withMute: false) {
+      // The group's name says it's playing: the title alone, since "– currently playing" and a speaker would make it
+      // the longest row.
+      media.options = media.options.map { var option = $0; option.subtitle = nil; option.subtitleIcon = nil; return option }
+      sections.append(media)
+    }
+    if !agents {
+      let others = snapshot.visibleWorkspaces.filter { $0.id != snapshot.currentWorkspaceID }
+      let byRecent = others.filter { $0.lastAccessed != nil }.sorted { $0.lastAccessed! > $1.lastAccessed! }
+      let workspaces = (byRecent + others.filter { $0.lastAccessed == nil }).prefix(3)
+      if !workspaces.isEmpty {
+        sections.append(section("Workspaces", workspaces.map { workspace in
+          var option = workspaceOption(workspace, section: "Workspaces")
+          if let accessed = workspace.lastAccessed { option.subtitle = "– \(RelativeTime.full(accessed, now: model.env.now()))" }
+          return option
+        }))
+      }
+    }
+    sections.append(section("", emptyBarCommands()))
+    return sections
+  }
+
+  /// The two commands always on the empty bar: every command (Tab opens it too), and customer
+  /// support.
+  private func emptyBarCommands() -> [LazySearchOption] {
+    var all = LazySearchOption(id: "Start|commands", action: .enterMode(.filter(.command)), title: "Commands",
+                               subtitle: "every Dew command", icon: .symbol("square.2.stack.3d"), style: .command)
+    all.verb = "Open"
+    var rows = [all]
+    if let report = snapshot.commands.first(where: { $0.id == .openFeedbackForm }) {
+      var support = commandOption(report, section: "Start")
+      support.title = "Customer support"
+      support.subtitle = "ask the Dew team, or tell us what went wrong"
+      support.keycaps = nil
+      rows.append(support)
+    }
+    return rows
+  }
+
+  // MARK: Site Search
+
+  private func siteSearchSection(_ site: SiteSearch) -> LazySearchSection {
+    let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
+    let icon: IconSpec = model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") } ?? .symbol("magnifyingglass")
+    return section("", [LazySearchOption(
+      id: "Site|\(site.keyword)", action: .search(query: query), title: query.isEmpty ? "Search \(site.name)" : query,
+      subtitle: "– on \(site.name)", icon: icon, disabled: query.isEmpty)])
+  }
+
+  // MARK: Ask Dew
+
+  /// "<question> – Ask Dew about this page", under Search, when what's typed reads as a question or an instruction for
+  /// the page. Not in private browsing or with Ask Dew off (Settings › AI), nor on a New Page (nothing to read).
+  private func askOption() -> LazySearchOption? {
+    let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    // (`canAskDew`: not for a private page, not in private browsing, Dew Agent on, nothing in the way.)
+    guard model.canAskDew, LazySearchScoring.readsAsQuestion(query) else { return nil }
+    let onPage = snapshot.primaryTabID.flatMap { id in snapshot.tabs.first { $0.id == id } }.map { !$0.isNewPage } ?? false
+    return LazySearchOption(
+      id: "Search|ask", action: .ask(query: query), title: query, subtitle: onPage ? "– Ask Dew about this page" : "– Ask Dew",
+      icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)
+  }
+
+  // MARK: Modes
+
+  /// Modes named by what's typed: a Site Search ("yt", "youtube" → Search YouTube), Agents, Ask Dew, Commands ("/").
+  /// Two at most. `leads`: the typed text is the mode's keyword, 3 letters or more ("wiki", "agents", "ask"), or "/".
+  private func modeOptions() -> [(option: LazySearchOption, leads: Bool)] {
+    let typed = text.lowercased().trimmingCharacters(in: .whitespaces)
+    guard !typed.isEmpty, model.omniboxExtension == nil else { return [] }
+    var out: [(option: LazySearchOption, leads: Bool)] = []
+    // Dew's modes by name from 4 letters ("agen" finds Agents), a site or app from 3: "air" matches Airtable.
+    // Their keywords ("ask", "agents") open them outright.
+    func add(_ id: String, _ title: String, _ subtitle: String, _ icon: IconSpec, tint: IconTint? = nil, mode: LazySearchMode,
+             keywords: [String], names: [String], namedFrom: Int = 3) {
+      let exact = !typed.contains(" ") && keywords.contains(typed)
+      let named = typed.count >= namedFrom && names.contains { $0.hasPrefix(typed) }
+      guard exact || named else { return }
+      // (Command-style rows put the "– " before their subtitle themselves.)
+      var option = LazySearchOption(id: "Mode|\(id)", action: .enterMode(mode), title: title, subtitle: subtitle, icon: icon,
+                                    iconTint: tint, style: .command)
+      option.verb = "Open"
+      out.append((option, exact && (typed.count >= 3 || typed == "/")))
+    }
+    if typed == "/" {
+      add("commands", "Commands", "every Dew command", .symbol("square.2.stack.3d"), mode: .filter(.command), keywords: ["/"], names: [])
+    }
+    if !model.isPrivate {
+      add("agents", "Agents", "what your agents are doing", .symbol("cursorarrow.rays"), mode: .filter(.agents),
+          keywords: ["agents", "agent"], names: ["agents"], namedFrom: 4)
+      if snapshot.askDewOn {
+        let legacyAgentID = "dewAgent"
+        add("ask", "Ask Dew", "about this page", .custom("dew.sparkle.filled"), tint: .dewAgent, mode: .filter(.askDew),
+            keywords: ["ask", legacyAgentID], names: ["ask dew", legacyAgentID], namedFrom: 4)
+      }
+      let custom = model.env.settings.settings.siteSearchShortcuts
+      var sites = SiteSearch.builtIn.filter { custom[$0.keyword] == nil }
+      sites += custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) }
+      // Sites you've searched on, by name or keyword ("bookface" → Search Bookface).
+      // One row per name: a second site calling itself "Bookface" (investors.ycombinator.com) isn't listed again.
+      var names = Set(sites.map { $0.name.lowercased() })
+      sites += model.learnedSiteSearches.filter { learned in
+        !sites.contains { $0.keyword == learned.keyword } && names.insert(learned.name.lowercased()).inserted
+      }
+      // Web apps you've been to (the applet catalog's), by name: their places, search and actions ("Slack ⇥").
+      for app in AppletCatalog.all where typed.count >= 3 && (app.name.lowercased().hasPrefix(typed) || app.keywords.contains(typed)) {
+        guard model.visitedAppIDs.contains(app.id) else { continue }
+        let scope = AppScopes.scope(for: app.id)
+        let what = scope.kinds == ["Page"] ? "pages you've been to" : scope.kinds.map(Self.plural).joined(separator: ", ")
+        add("app:\(app.id)", app.name, what, .favicon(page: app.url, fallback: "app"), mode: .filter(.app(id: app.id, name: app.name)),
+            keywords: [], names: [app.name.lowercased()])
+      }
+      for site in sites {
+        let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
+        // (A web app's own row covers its name: only its keyword here.)
+        let appRow = AppScopes.app(for: page).map { model.visitedAppIDs.contains($0.id) } ?? false
+        add("site:\(site.keyword)", "Search \(site.name)", "Site Search · \(site.keyword)",
+            page.map { .favicon(page: $0, fallback: "magnifyingglass") } ?? .symbol("magnifyingglass"), mode: .site(site),
+            keywords: [site.keyword], names: appRow ? [] : [site.name.lowercased()])
+      }
+    }
+    return Array(out.sorted { $0.leads && !$1.leads }.prefix(2))
+  }
+
+  // MARK: Agents mode
+
+  /// Every agent seen lately (asking, at work, idle, stopped), each with what it's doing; Enter shows its page, ⌘⏎
+  /// stops it (its commands are refused until resumed) or resumes it. None yet: how to connect one.
+  private func agentsSections() -> [LazySearchSection] {
+    let query = text.lowercased().trimmingCharacters(in: .whitespaces)
+    let agents = snapshot.agents.filter { query.isEmpty || $0.name.lowercased().contains(query) || $0.status.lowercased().contains(query) }
+    guard !agents.isEmpty else {
+      return [section("", [LazySearchOption(
+        id: "Agents|none", action: .settings(.agentAccess), title: query.isEmpty ? "No agent has used Dew lately" : "No agent named so",
+        subtitle: "– connect Claude Code, Codex and others in Settings", icon: .symbol("cursorarrow.rays"))])]
+    }
+    return [section("", agents.map { agent in
+      var option = agentOption(agent, section: "Agents")
+      option.secondaryAction = agent.isStopped ? .resumeAgent : .stopAgent
+      return option
+    })]
+  }
+
+  // MARK: One web app
+
+  /// One app's scope ("Slack ›"): the places you've been in it, grouped by kind (each row says its kind), its own search
+  /// for what's typed, and its actions. Picked, a place opens in the app's own page (`openInApp`).
+  private func appScopeSections(_ appID: String, name: String) -> [LazySearchSection] {
+    let scope = AppScopes.scope(for: appID)
+    let places = model.appPlaces(appID)
+    let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let terms = query.lowercased().split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
+    func row(_ place: AppPlace) -> LazySearchOption {
+      var subtitle = place.detail.map { "– \($0)" }
+      if place.isOpen { subtitle = (subtitle.map { $0 + " · " } ?? "– ") + "open" }
+      return LazySearchOption(
+        id: "\(place.kind)|place:\(place.url.absoluteString)", action: .openInApp(url: place.url, appID: appID), title: place.name,
+        subtitle: subtitle, icon: model.isPrivate ? .symbol("globe") : .favicon(page: place.url, fallback: "globe"), url: place.url)
+    }
+    // Matching: every typed word starts a word of the place's name or where it is.
+    let matched = terms.isEmpty ? places : places.filter { SearchTokens("\($0.name) \($0.detail ?? "")".lowercased()).matches(terms) }
+    var sections: [LazySearchSection] = []
+    var kinds = scope.kinds
+    for kind in matched.map(\.kind) where !kinds.contains(kind) { kinds.append(kind) }
+    if terms.isEmpty {
+      // Each kind's most used, a few of each, so a workspace with many channels still shows its DMs.
+      for kind in kinds {
+        let rows = matched.filter { $0.kind == kind }.prefix(kind == kinds.first && kinds.count > 1 ? 4 : 5).map(row)
+        if !rows.isEmpty { sections.append(section(kind, rows)) }
+      }
+    } else {
+      // Best match first, whatever its kind: grouped by kind in the order of each kind's best.
+      let ordered = Array(matched.prefix(12))
+      var order: [String] = []
+      for place in ordered where !order.contains(place.kind) { order.append(place.kind) }
+      for kind in order { sections.append(section(kind, ordered.filter { $0.kind == kind }.map(row))) }
+    }
+    var more: [LazySearchOption] = []
+    if !query.isEmpty, let template = scope.search, let url = SearchNavigation.url(for: query, engine: .custom(template), forceSearch: true) {
+      more.append(LazySearchOption(id: "Search|app:\(appID)", action: .openInApp(url: url, appID: appID), title: query,
+                                   subtitle: AppScopes.app(id: appID)?.category == .ai ? "– ask \(name)" : "– search \(name)",
+                                   icon: .symbol(AppScopes.app(id: appID)?.category == .ai ? "bubble.left" : "magnifyingglass"), url: url))
+    }
+    for action in scope.actions where terms.isEmpty || SearchTokens(action.title.lowercased()).matches(terms) {
+      more.append(LazySearchOption(id: "Action|\(action.url.absoluteString)", action: .openInApp(url: action.url, appID: appID),
+                                   title: action.title, icon: .symbol(action.symbol), url: action.url))
+    }
+    if !more.isEmpty { sections.append(section("Action", more)) }
+    if sections.isEmpty {
+      sections.append(section("", [LazySearchOption(
+        id: "App|none", action: query.isEmpty ? .goTo(AppScopes.app(id: appID)?.url.absoluteString ?? "") : .search(query: query),
+        title: query.isEmpty ? "Open \(name)" : query, subtitle: query.isEmpty ? "– no places of it in your history yet" : "– on \(snapshot.searchEngine.name)",
+        icon: .symbol(query.isEmpty ? "arrow.up.right.square" : "magnifyingglass"))]))
+    }
+    return sections
+  }
+
+  /// A kind's plural, lowercased, for an app's row ("channels, DMs", "categories").
+  static func plural(_ kind: String) -> String {
+    if kind == kind.uppercased() { return kind + "s" }
+    let lower = kind.lowercased()
+    if lower.hasSuffix("y"), let before = lower.dropLast().last, !"aeiou".contains(before) { return lower.dropLast() + "ies" }
+    if lower.hasSuffix("s") || lower.hasSuffix("x") || lower.hasSuffix("ch") || lower.hasSuffix("sh") { return lower + "es" }
+    return lower + "s"
+  }
+
+  // MARK: One agent
+
+  /// One agent's scope (Tab on its row): asking, what's typed is the reply (Enter) or why it can't be done; its page; Stop
+  /// or Resume.
+  private func agentScopeSections(_ id: String) -> [LazySearchSection] {
+    guard let agent = snapshot.agents.first(where: { $0.id == id }) else {
+      return [section("", [LazySearchOption(id: "Agent|gone", action: .enterMode(.filter(.agents)), title: "This agent has gone quiet",
+                                            subtitle: "– see every agent", icon: .symbol("cursorarrow.rays"))])]
+    }
+    let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let logo: IconSpec = LazySearchAgent.logoAsset(forName: agent.name).map { .asset($0) } ?? .symbol("cursorarrow.rays")
+    var rows: [LazySearchOption] = []
+    if agent.isAsking {
+      let question = agent.status.hasPrefix("asks: ") ? String(agent.status.dropFirst(6)) : agent.status
+      rows.append(LazySearchOption(
+        id: "Agent|done", action: .answerAgent(id: id, done: true, reply: typed.isEmpty || !agent.allowsReply ? nil : typed),
+        title: typed.isEmpty || !agent.allowsReply ? "Done" : typed, subtitle: "– answers “\(question)”", icon: logo))
+      rows.append(LazySearchOption(
+        id: "Agent|cant", action: .answerAgent(id: id, done: false, reply: typed.isEmpty ? nil : typed),
+        title: "Can't", subtitle: typed.isEmpty ? "– tell \(agent.name) it can't be done" : "– with “\(typed)”", icon: .symbol("hand.raised")))
+    }
+    if let tab = agent.tabID {
+      rows.append(LazySearchOption(id: "Agent|page", action: .tab(id: tab, pendingDeletion: false), title: "Show its page",
+                                   subtitle: snapshot.tabByID[tab].map { "– \($0.rowTitle)" }, icon: .symbol("macwindow")))
+    }
+    rows.append(LazySearchOption(id: "Agent|stop", action: .stopAgent(id: id, stop: !agent.isStopped),
+                                 title: agent.isStopped ? "Resume \(agent.name)" : "Stop \(agent.name)",
+                                 subtitle: agent.isStopped ? "– let it use Dew again" : "– refuse its commands until you resume it",
+                                 icon: .symbol(agent.isStopped ? "play.circle" : "stop.circle")))
+    return [section("", rows)]
+  }
+
+  // MARK: Ask Dew mode
+
+  /// Ask Dew mode: what's typed goes to Dew Agent about the page in front (Enter). Empty: what Dew Agent can do with the page.
+  private func askDewSections() -> [LazySearchSection] {
+    let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty else {
+      var rows = snapshot.commands.filter { [.summarizeMainPage].contains($0.id) && !$0.row.disabled }.map { commandOption($0, section: "Dew Agent") }
+      rows.append(LazySearchOption(id: "Dew Agent|reword", action: .optionFilter(.ai), title: "Reword or translate this page",
+                                   icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent, style: .command))
+      return [section("With this page", rows)]
+    }
+    let onPage = snapshot.primaryTabID.flatMap { snapshot.tabByID[$0] }.map { !$0.isNewPage } ?? false
+    let rows = [LazySearchOption(id: "Dew Agent|ask", action: .ask(query: query), title: query,
+                                 subtitle: onPage ? "– about this page" : "– Ask Dew", icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)]
+    return [section("", rows)]
+  }
+
+  // MARK: Agents
+
+  /// An agent driving Dew (`dew` from Claude Code, Codex…): its question or what it's on; Enter shows its page.
+  private func agentOption(_ agent: LazySearchAgent, section: String) -> LazySearchOption {
+    // No page to show (idle, stopped): Enter opens what it may do (Settings › AI › Agent access).
+    let action: LazySearchAction = agent.tabID.map { .tab(id: $0, pendingDeletion: false) } ?? .settings(.agentAccess)
+    var option = LazySearchOption(
+      id: "\(section)|agent:\(agent.id)", action: action, title: agent.name, subtitle: "– \(agent.status)",
+      icon: LazySearchAgent.logoAsset(forName: agent.name).map { .asset($0) } ?? .symbol(agent.isAsking ? "questionmark.bubble" : "cursorarrow.rays"))
+    option.verb = agent.isAsking ? "Answer" : agent.tabID != nil ? "Show" : "Access"
+    return option
+  }
+
   private func section(_ title: String, _ options: [LazySearchOption]) -> LazySearchSection {
     LazySearchSection(title: title, options: options)
   }
@@ -137,12 +696,12 @@ struct LazySearchOptionsBuilder {
     return nil
   }
 
-  private func goToSection(_ urlString: String) -> LazySearchSection {
+  private func goToOption(_ urlString: String) -> LazySearchOption {
     let websiteURL = urlString.components(separatedBy: "://").count == 1 ? "https://\(urlString)" : urlString
     let url = URL(string: websiteURL)
     // In private browsing the typed site isn't sent to Google's favicon service.
     let icon: IconSpec = model.isPrivate ? .symbol("globe") : url.map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe")
-    return section("Go to", [LazySearchOption(id: "Go to|\(urlString)", action: .goTo(urlString), title: urlString, icon: icon, url: url)])
+    return LazySearchOption(id: "Go to|\(urlString)", action: .goTo(urlString), title: urlString, icon: icon, url: url)
   }
 
   private func searchSection() -> LazySearchSection {
@@ -210,7 +769,8 @@ struct LazySearchOptionsBuilder {
       let ranked = Self.rankCandidates(tabs: tabs, saved: saved, history: history, searchTerms: terms)
       hits = ranked.compactMap { snapshot.topHit(forKey: $0.key) }
     }
-    hits = Self.oneRowPerDestination(hits)
+    // A page removed with ⌘⌫ or its ✕ leaves at once, here too.
+    hits = Self.oneRowPerDestination(hits).filter { $0.tab != nil || !model.removedPageURLs.contains($0.url) }
 
     if isBlank, let workspaceHits = workspaceTopHits().map(Self.oneRowPerDestination), workspaceHits.count > 1 {
       hits = Array(workspaceHits.prefix(3))
@@ -272,8 +832,8 @@ struct LazySearchOptionsBuilder {
         if workspace.id == snapshot.currentWorkspaceID {
           subtitle = "– already open here"
         } else {
+          // The workspace's name only: its emoji after the text would be one more icon style in the row.
           subtitle = "– already open in \(workspace.title)"
-          subtitleIcon = workspace.iconSpec
         }
       }
       if tab.isPlayingAudio { subtitleIcon = .symbol(tab.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill") }
@@ -345,26 +905,26 @@ struct LazySearchOptionsBuilder {
       icon: Self.pageIcon(favicon: applet.faviconURL, page: applet.url, isPrivate: applet.isPrivate), url: applet.url)
   }
 
-  private func activeMediaSection() -> LazySearchSection? {
+  private func activeMediaSection(excluding shown: Set<UUID> = [], withMute: Bool = true) -> LazySearchSection? {
     let visibleIDs = Set(snapshot.visibleWorkspaces.map(\.id))
-    let playing = snapshot.tabs.filter { $0.isPlayingAudio && ($0.workspaceID.map(visibleIDs.contains) ?? false) }
+    let playing = snapshot.tabs.filter { $0.isPlayingAudio && ($0.workspaceID.map(visibleIDs.contains) ?? false) && !shown.contains($0.id) }
     guard !playing.isEmpty,
           let mute = snapshot.commands.first(where: { $0.row.title == "Mute all pages currently playing audio" }) else { return nil }
     var options = playing.map { tab in
       LazySearchOption(
-        id: "Active Media|tab:\(tab.id.uuidString)", action: .tab(id: tab.id, pendingDeletion: tab.isPendingDeletion), secondaryAction: .duplicate,
+        id: "Playing|tab:\(tab.id.uuidString)", action: .tab(id: tab.id, pendingDeletion: tab.isPendingDeletion), secondaryAction: .duplicate,
         title: tab.rowTitle, subtitle: tab.isAudioMuted ? "– muted" : "– currently playing",
         subtitleIcon: .symbol(tab.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"),
         icon: Self.pageIcon(favicon: tab.faviconURL, page: tab.url, isPrivate: tab.isPrivate), url: tab.url)
     }
-    if playing.contains(where: { !$0.isAudioMuted }) { options.append(commandOption(mute, section: "Active Media")) }
-    return section("Active Media", options)
+    if withMute, playing.contains(where: { !$0.isAudioMuted }) { options.append(commandOption(mute, section: "Playing")) }
+    return section("Playing", options)
   }
 
-  private func recentPageOption(_ tab: TabSummary) -> LazySearchOption {
+  private func recentPageOption(_ tab: TabSummary, section: String = "Recent Pages") -> LazySearchOption {
     let now = model.env.now()
     let subtitle: String
-    var subtitleIcon: IconSpec?
+    let subtitleIcon: IconSpec? = nil
     let pending = tab.isPendingDeletion || snapshot.pendingTabIDs.contains(tab.id)
     if let timeDeleted = tab.timeDeleted {
       subtitle = "– done \(RelativeTime.full(timeDeleted, now: now)) "
@@ -373,12 +933,11 @@ struct LazySearchOptionsBuilder {
       if !pending {
         let workspace = tab.workspaceID.flatMap { snapshot.workspaceByID[$0] }
         workspacePart = "in \(workspace?.title ?? "")"
-        subtitleIcon = workspace?.iconSpec
       }
       subtitle = "– \(tab.lastAccessed.map { RelativeTime.full($0, now: now) } ?? "recently") \(workspacePart)"
     }
     return LazySearchOption(
-      id: "Recent Pages|tab:\(tab.id.uuidString)", action: .tab(id: tab.id, pendingDeletion: pending), secondaryAction: .duplicate,
+      id: "\(section)|tab:\(tab.id.uuidString)", action: .tab(id: tab.id, pendingDeletion: pending), secondaryAction: .duplicate,
       title: tab.rowTitle, subtitle: subtitle, subtitleIcon: subtitleIcon,
       icon: Self.pageIcon(favicon: tab.faviconURL, page: tab.url, isPrivate: tab.isPrivate),
       url: tab.url)
@@ -386,11 +945,32 @@ struct LazySearchOptionsBuilder {
 
   private func commandOption(_ command: LazySearchSnapshot.CommandRowSnapshot, section: String) -> LazySearchOption {
     let row = command.row
+    // "Lock page – <the page's whole title>": the page is the one in front, its title a long grey line that says
+    // nothing. The command alone.
+    let pageTitles = [snapshot.primaryTabID, snapshot.secondaryTabID].compactMap { $0.flatMap { snapshot.tabByID[$0] }?.title }
+    // (Some commands shorten the title, "… workflows / X": the start is what's compared.)
+    let repeatsPage = row.subtitle.map { subtitle in
+      let start = subtitle.trimmingCharacters(in: CharacterSet(charactersIn: "–- ")).prefix(24)
+      return start.count >= 8 && pageTitles.contains { $0.hasPrefix(start) }
+    } ?? false
+    // Dew Agent's own commands carry its sparkle, as the Ask Dew row does: the sparkle means Dew Agent does it.
+    // (Ask Dew, Reword and Summarize all carry it, in Dew Agent's purple.)
+    let dewAgent = Self.dewAgentCommands.contains(command.id) || row.icon == .custom("dew.sparkle.filled")
     return LazySearchOption(
-      id: "\(section)|cmd:\(command.id.rawValue)", action: .command(command.id), title: row.title, subtitle: row.subtitle,
-      subtitleIcon: row.subtitleIcon, icon: row.icon, disabled: row.disabled, keycaps: command.keycaps.isEmpty ? nil : command.keycaps,
+      id: "\(section)|cmd:\(command.id.rawValue)", action: .command(command.id), title: row.title,
+      subtitle: repeatsPage ? nil : row.subtitle, subtitleIcon: repeatsPage ? nil : row.subtitleIcon,
+      icon: dewAgent ? .custom("dew.sparkle.filled") : row.icon, iconTint: dewAgent ? .dewAgent : nil, disabled: row.disabled, keycaps: command.keycaps.isEmpty ? nil : command.keycaps,
       style: .command, newFeature: row.newFeature, shiftOption: row.shiftOption, category: row.category, priority: row.priority,
       rightText: row.rightText)
+  }
+
+  /// A setting and its value now; its verb says what ⏎ does. When the text isn't what the person typed (another agent's,
+  /// or what the bar opened with), the row only opens Settings there: a setting is the person's to change.
+  private func settingOption(_ row: LazySearchSettings.Row) -> LazySearchOption {
+    let mayChange = !model.textNotTypedByPerson
+    return LazySearchOption(id: "Settings|\(row.key)", action: .setting(key: row.key, value: mayChange ? row.target : nil,
+                                                                     verb: mayChange ? row.verb : "Open"), title: row.title,
+                     subtitle: "– \(row.shown)", icon: .symbol(row.key == "theme" ? "circle.lefthalf.filled" : "slider.horizontal.3"))
   }
 
   /// Old `CommandLine.showMoreCommand`.
@@ -398,6 +978,7 @@ struct LazySearchOptionsBuilder {
     LazySearchOption(id: "|showAllCommands", action: .optionFilter(.command), title: "Search all Dew Commands", icon: .symbol("ellipsis"),
                      keycaps: snapshot.commandLineKeycaps.isEmpty ? nil : snapshot.commandLineKeycaps, style: .command)
   }
+  static let dewAgentCommands: Set<CommandID> = [.summarizeMainPage, .summarizeSidePage]
 
   // MARK: - Filters
 
@@ -406,7 +987,7 @@ struct LazySearchOptionsBuilder {
 
   private func paletteSections(_ filter: LazySearchFilter) -> [LazySearchSection] {
     let lowercased = text.lowercased()
-    let terms = lowercased.split(separator: " ", omittingEmptySubsequences: true)
+    let terms = lowercased.split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
     var matched = lowercased.isEmpty ? snapshot.commands : snapshot.commands.filter { $0.tokens.matches(terms) }
     if case .commandCategory(let category) = filter { matched = matched.filter { $0.row.category == category } }
     if openInSide { matched = matched.filter(\.row.shiftOption) }
@@ -415,7 +996,7 @@ struct LazySearchOptionsBuilder {
     if filter == .command, lowercased.isEmpty, !openInSide {
       // The cheat sheet and feedback commands: the Command Line (the top bar's ⌘) opens on them.
       let pinned = Self.pinnedPaletteCommands.compactMap { id in snapshot.commands.first { $0.id == id } }
-      if !pinned.isEmpty { sections.append(section("", pinned.map { commandOption($0, section: "") })) }
+      if !pinned.isEmpty { sections.append(section("Suggested", pinned.map { commandOption($0, section: "Suggested") })) }
     }
     if filter == .command {
       let newFeatures = snapshot.commands.filter { $0.row.newFeature && (lowercased.isEmpty || $0.titleTokens.matches(terms)) }
@@ -479,11 +1060,11 @@ struct LazySearchOptionsBuilder {
     if model.keepsPageText {
       // Hindsight: pages whose words match, under the ones found by title or address (once each).
       let shown = Set(groups.flatMap { $0.1.map { visits[$0.payload].url } })
-      let rows = model.keptHits.filter { !shown.contains($0.url) }.map { hit in
+      let rows = model.keptHits.filter { !shown.contains($0.url) && !model.removedPageURLs.contains($0.url) }.map { hit in
         let site = Self.historySite(hit.url)
         return LazySearchOption(id: LazySearchModel.keptRowIDPrefix + hit.url.absoluteString, action: .historyVisit(url: hit.url), title: hit.title.isEmpty ? site : hit.title,
                                 subtitle: hit.snippet.isEmpty ? site : hit.snippet, icon: Self.pageIcon(favicon: nil, page: hit.url),
-                                url: hit.url, style: .history, rightText: RelativeTime.full(hit.capturedAt))
+                                url: hit.url, style: .history, rightText: RelativeTime.full(hit.capturedAt), fromHindsight: true)
       }
       if !rows.isEmpty { sections.append(section(LazySearchModel.keptSectionTitle, rows)) }
     } else if groups.isEmpty, model.hasHindsight {
@@ -499,12 +1080,16 @@ struct LazySearchOptionsBuilder {
   /// Pages with every word come first, then pages with some.
   private func readSection(shown: Set<URL>) -> LazySearchSection? {
     guard model.filterValue == nil, model.keepsPageText, model.keptSearchLimit != nil else { return nil }
-    let rows = model.keptHits.filter { !shown.contains($0.url) }.prefix(LazySearchModel.readLimit).map { hit in
+    // A page removed with ⌘⌫ or its ✕ leaves here too: Hindsight still has its words, and the row stayed (⌘⌫ took the key
+    // and nothing left).
+    let rows = model.keptHits.filter { !shown.contains($0.url) && !model.removedPageURLs.contains($0.url) }
+      .prefix(LazySearchModel.readLimit).map { hit in
       let site = Self.historySite(hit.url)
       return LazySearchOption(
         id: "\(LazySearchModel.readSectionTitle)|\(hit.url.absoluteString)", action: .historyVisit(url: hit.url),
         title: hit.title.isEmpty ? site : hit.title, subtitle: site, icon: Self.pageIcon(favicon: nil, page: hit.url, isPrivate: model.isPrivate),
-        url: hit.url, style: .passage, rightText: RelativeTime.full(hit.capturedAt, now: model.env.now()), passage: hit.snippet)
+        url: hit.url, style: .passage, rightText: RelativeTime.full(hit.capturedAt, now: model.env.now()), passage: hit.snippet,
+        fromHindsight: true)
     }
     return rows.isEmpty ? nil : section(LazySearchModel.readSectionTitle, Array(rows))
   }

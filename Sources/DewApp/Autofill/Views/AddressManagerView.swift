@@ -35,7 +35,7 @@ struct AutofillManagerTabs: View {
                 .smoothCornerRadius(7)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.dewPlain)
             .accessibilityIdentifier("autofill.section.\(tab.rawValue)")
             .e2eFrame("autofill.section.\(tab.rawValue)")
           }
@@ -117,7 +117,7 @@ struct AddressManagerView: View {
                 } label: {
                   AddressRow(address: address, isSelected: selection == address.id && !creating)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.dewPlain)
                 .e2eFrame("autofill.address.row.\(index)")
               }
             } header: {

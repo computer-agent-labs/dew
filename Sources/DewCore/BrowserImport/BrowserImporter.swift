@@ -76,6 +76,32 @@ public struct BrowserImporter: Sendable {
     return payload
   }
 
+  // MARK: Safari profiles
+
+  /// The Safari profile whose windows to read (`profileID` nil: the default). Nil when Safari has no other profile:
+  /// every window, as before profiles. Throws when `profileID` isn't in `SafariTabs.db`.
+  func safariSessionProfile(profileID: String?) throws -> SafariImportReader.SafariProfile? {
+    let profiles = try SafariImportReader.profiles(tabsDatabase: locator.safariTabsDatabase)
+    guard profileID != nil || profiles.count > 1 else { return nil }
+    guard let profile = profiles.first(where: { profileID == nil ? $0.isDefault : $0.id == profileID }) else {
+      throw BrowserImportError.notFound("Safari profile \(profileID ?? SafariImportReader.SafariProfile.defaultID)")
+    }
+    return profile
+  }
+
+  /// A Safari profile's bookmarks. Safari's profiles share one `Bookmarks.plist`: another profile brings its own
+  /// Favorites folder (as its bar), the default everything but the other profiles' Favorites folders.
+  func safariBookmarks(profileID: String?) throws -> ImportedBookmarks {
+    let library = locator.dataDirectory(for: .safari)
+    let profiles = (try? SafariImportReader.profiles(tabsDatabase: locator.safariTabsDatabase)) ?? []
+    guard let profileID else {
+      let others = Set(profiles.filter { !$0.isDefault }.compactMap(\.favoritesFolderID))
+      return try SafariImportReader.bookmarks(libraryDirectory: library, excludingFolders: others)
+    }
+    guard let folder = profiles.first(where: { $0.id == profileID })?.favoritesFolderID else { return ImportedBookmarks(bar: [], other: []) }
+    return try SafariImportReader.bookmarks(libraryDirectory: library, favoritesFolder: folder)
+  }
+
   /// The "Safe Storage" key, fetched once per read.
   final class KeyCache {
     let browser: ImportBrowser
@@ -107,13 +133,13 @@ public struct BrowserImporter: Sendable {
                     keys: () throws -> ChromiumCookieDecryptor, now: Date) throws {
     switch browser.family {
     case .safari:
-      let library = locator.dataDirectory(for: .safari)
+      let profileID = locator.safariProfileID(profile)
       switch type {
-      case .history: payload.history = try SafariImportReader.history(libraryDirectory: library)
-      case .bookmarks: payload.bookmarks = try SafariImportReader.bookmarks(libraryDirectory: library)
-      case .cookies: payload.cookies = try SafariImportReader.cookies(files: locator.safariCookieFiles, now: now)
+      case .history: payload.history = try SafariImportReader.history(libraryDirectory: profile?.directory ?? locator.dataDirectory(for: .safari))
+      case .bookmarks: payload.bookmarks = try safariBookmarks(profileID: profileID)
+      case .cookies: payload.cookies = try SafariImportReader.cookies(files: locator.safariCookieFiles(profileID: profileID), now: now)
       case .session:
-        let windows = try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase)
+        let windows = try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase, profile: try safariSessionProfile(profileID: profileID))
         payload.session = Self.windowWorkspaces(browser: browser, chromeWindows: windows.map(\.tabs), titles: windows.map(\.title))
       case .passwords, .extensions: throw BrowserImportError.unsupported
       }
@@ -211,7 +237,8 @@ public struct BrowserImporter: Sendable {
         let side = tab.split.map { !splitsSeen.insert($0).inserted } ?? false
         let folder = browser == .opera && !tab.groupIsNamed ? nil : tab.group
         return ImportedSessionTab(url: url, title: tab.title.isEmpty ? nil : tab.title, locked: tab.pinned,
-                                  folders: folder.map { [$0] } ?? [], displayInSideView: side)
+                                  folders: folder.map { [$0] } ?? [], displayInSideView: side,
+                                  folderIsUnnamed: folder != nil && !tab.groupIsNamed)
       }
       guard !tabs.isEmpty else { continue }
       let number = result.count + 1
@@ -272,8 +299,11 @@ public struct BrowserImporter: Sendable {
     case (.orion, .bookmarks): return exists("favourites.plist")
     case (.orion, .session): return exists("browser_state.plist")
     case (.safari, .history): return exists("History.db")
-    case (.safari, .bookmarks): return exists("Bookmarks.plist")
-    case (.safari, .cookies): return locator.safariCookieFiles.contains { fm.fileExists(atPath: $0.path) }
+    case (.safari, .bookmarks):
+      // Another profile's bookmarks are its Favorites folder in the default's file.
+      guard locator.safariProfileID(profile) != nil else { return exists("Bookmarks.plist") }
+      return ((try? safariBookmarks(profileID: locator.safariProfileID(profile)))?.importableCount ?? 0) > 0
+    case (.safari, .cookies): return locator.safariCookieFiles(profileID: locator.safariProfileID(profile)).contains { fm.fileExists(atPath: $0.path) }
     case (.safari, .session): return fm.fileExists(atPath: locator.safariTabsDatabase.path)
     default: return false
     }
@@ -312,12 +342,14 @@ public struct BrowserImporter: Sendable {
     case (.firefox, .bookmarks): return try FirefoxImportReader.bookmarks(profile: directory).importableCount
     case (.firefox, .cookies): return Set(try FirefoxImportReader.cookies(profile: directory).map(\.domain)).count
     case (.safari, .history):
-      return try ImportFileAccess.withDatabaseCopy(of: locator.dataDirectory(for: .safari).appendingPathComponent("History.db")) { db in
+      return try ImportFileAccess.withDatabaseCopy(of: directory.appendingPathComponent("History.db")) { db in
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM history_items") ?? 0
       }
-    case (.safari, .bookmarks): return try SafariImportReader.bookmarks(libraryDirectory: locator.dataDirectory(for: .safari)).importableCount
-    case (.safari, .cookies): return Set(try SafariImportReader.cookies(files: locator.safariCookieFiles).map(\.domain)).count
-    case (.safari, .session): return try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase).reduce(0) { $0 + $1.tabs.count }
+    case (.safari, .bookmarks): return try safariBookmarks(profileID: locator.safariProfileID(profile)).importableCount
+    case (.safari, .cookies): return Set(try SafariImportReader.cookies(files: locator.safariCookieFiles(profileID: locator.safariProfileID(profile))).map(\.domain)).count
+    case (.safari, .session):
+      let filter = try safariSessionProfile(profileID: locator.safariProfileID(profile))
+      return try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase, profile: filter).reduce(0) { $0 + $1.tabs.count }
     case (.orion, .history): return try OrionImportReader.historyCount(profile: directory)
     case (.orion, .bookmarks): return try OrionImportReader.bookmarks(profile: directory).importableCount
     case (.orion, .session): return try OrionImportReader.session(profile: directory).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }

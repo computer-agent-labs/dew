@@ -91,7 +91,7 @@ public struct PreferencesModalView: View {
       .padding(.bottom, 5)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .background(theme.accent.opacity(isSelected ? 0.1 : (hovered == category ? 0.05 : 0)))
     .smoothCornerRadius(8)
     .cmdHover { hovered = $0 ? category : nil }
@@ -114,7 +114,8 @@ public struct PreferencesModalView: View {
 
   @ViewBuilder private var content: some View {
     switch selected {
-    case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail, appIcons: appIcons)
+    case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail, appIcons: appIcons) { selected = $0 }
+    case .siteSearch: SiteSearchPreferencesView(env: env) { selected = .general }
     // A build without AI has no AI tab: Advanced.
     case .dewAgent: AdvancedPreferencesView(env: env)
     case .pagesAndLinks: PagesAndLinksPreferencesView(env: env, sites: sites) { selected = $0 }
@@ -376,16 +377,19 @@ struct PagesAndLinksPreferencesView: View {
         SettingsToggle("Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                        isOn: pref(.peekLockedPageLinks))
       }
-      SettingsGroup("Pages") {
-        SettingsToggle("Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.", id: "Auto-order locked pages",
-                       isOn: Binding(get: { _ = revision; return ctx.boolPreference(.orderedLockedTabList) }, set: { on in
-                         if on {
-                           env.modals.present(.sensitiveOperation(AlertCatalogue.lockedAtTheTop(context: ctx)))
-                         } else {
-                           ctx.setBoolPreference(.orderedLockedTabList, false)
-                           revision += 1
-                         }
-                       }))
+      // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
+      if ctx.boolPreference(.classicSidebar) {
+        SettingsGroup("Pages") {
+          SettingsToggle("Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.", id: "Auto-order locked pages",
+                         isOn: Binding(get: { _ = revision; return ctx.boolPreference(.orderedLockedTabList) }, set: { on in
+                           if on {
+                             env.modals.present(.sensitiveOperation(AlertCatalogue.lockedAtTheTop(context: ctx)))
+                           } else {
+                             ctx.setBoolPreference(.orderedLockedTabList, false)
+                             revision += 1
+                           }
+                         }))
+        }
       }
     }
     .onAppear { status = ctx.defaultBrowserStatus }

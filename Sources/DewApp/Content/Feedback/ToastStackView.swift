@@ -67,7 +67,7 @@ private struct ToastCardView: View {
               .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(Color.secondary.opacity(0.9))
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .accessibilityLabel("Dismiss")
           .accessibilityIdentifier("toast.dismiss.\(toast.id)")
           .e2eFrame("toast.dismiss.\(toast.id)")
@@ -177,7 +177,7 @@ private struct ToastActionPill: View {
       // A plain button takes clicks only on what it draws: the gap between the title and the key caps went through.
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .accessibilityIdentifier(secondary ? "toast.secondaryAction" : "toast.action")
     .e2eFrame(secondary ? "toast.secondaryAction" : "toast.action")
   }

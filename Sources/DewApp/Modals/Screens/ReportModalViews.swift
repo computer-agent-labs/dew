@@ -21,6 +21,8 @@ struct ReportSheetView: View {
   @State private var includeCrash = false
   @State private var bundle = ReportBundle()
   @State private var sending = false
+  /// Send was pressed while Dew's log was still being read: it goes once the log is in (`ReportBundle.waitForLog`).
+  @State private var waitingForLog = false
   @State private var error: String?
   @FocusState private var editorFocused: Bool
   private let details = ReportDetails.current()
@@ -104,7 +106,7 @@ struct ReportSheetView: View {
         if isProblem {
           // Every ticked file, as it would go, in a folder of its own.
           Button("See everything") { ReportSheetView.showEverything(bundle.attachments(crash: crash, includeCrash: includeCrash)) }
-            .buttonStyle(.link)
+            .buttonStyle(.link).dewButtonPointer()
             .disabled(selection.count == 0)
             .accessibilityIdentifier("report.seeEverything")
         }
@@ -125,7 +127,7 @@ struct ReportSheetView: View {
           .e2eFrame("report.includeCrash")
           // What's sent, not the original: a copy with the redactions, shown in Finder.
           Button("Show") { ReportSheetView.showRedacted(crash) }
-            .buttonStyle(.link)
+            .buttonStyle(.link).dewButtonPointer()
             .accessibilityIdentifier("report.showCrash")
         }
         Text(crash.tooLarge ? "It's too large to send." : "Your name and folders are taken out before it's sent.")
@@ -176,9 +178,13 @@ struct ReportSheetView: View {
         check($bundle.includeLog, "Dew's log (addresses and your name taken out)", size: log.utf8.count, id: "report.includeLog")
       }
     } else {
+      // Still being read: its tick is there already, so it can be left out without waiting (Send's wait ends too).
       HStack(spacing: 8) {
-        ProgressView().controlSize(.small).frame(width: 14)
-        Text("Reading Dew's log…").foregroundStyle(.secondary)
+        check($bundle.includeLog, "Dew's log (addresses and your name taken out)", id: "report.includeLogReading")
+        if bundle.includeLog {
+          ProgressView().controlSize(.small)
+          Text("Reading…").foregroundStyle(.secondary)
+        }
       }
     }
     if !bundle.dumps.isEmpty {
@@ -219,11 +225,12 @@ struct ReportSheetView: View {
     }
     HStack(spacing: 8) {
       if signedIn {
-        ModalActionButtonView(button: ModalButton(title: sending ? "Sending…" : "Send", keyboardShortcuts: ["command", "return"],
+        ModalActionButtonView(button: ModalButton(title: waitingForLog ? "Reading Dew's log…" : sending ? "Sending…" : "Send", keyboardShortcuts: ["command", "return"],
                                                   style: .mainAction) { send() }, skinny: false)
           .disabled(!canSend)
           .accessibilityIdentifier("report.send")
           .e2eFrame("report.send")
+          .e2eFrame(waitingForLog ? "report.sendWaitsForLog" : "report.sendReady")
       } else {
         ModalActionButtonView(button: ModalButton(title: "Sign in to send", style: .mainAction, shortcutEnabled: false) {
           env?.modals.present(.signIn)
@@ -293,23 +300,33 @@ struct ReportSheetView: View {
   /// Where Dew's crash reports are looked for (E2E points it at a made-up folder).
   static var crashDirectories: [URL] = CrashReports.directories
 
+  /// Send always carries the log when it's ticked: still being read, the button says "Reading Dew's log…" and the
+  /// report goes once it's in, or after `ReportBundle.logWait` with a line saying it wasn't ready.
   private func send() {
     guard canSend, let backend else { return }
-    let submission = DewReportSubmission(
-      kind: request.kind, text: trimmed, app: details.app, mac: details.mac,
-      attachments: isProblem ? bundle.attachments(crash: crash, includeCrash: includeCrash) : [])
     sending = true
     error = nil
     let env = self.env
     let fromNote = request.fromCrashNote
     let modalID = env?.modals.modalID
+    let bundle = self.bundle
     Task {
+      if isProblem, bundle.includeLog, bundle.log == nil {
+        waitingForLog = true
+        await bundle.waitForLog()
+        waitingForLog = false
+        // Closed (or another modal opened) while waiting: nothing goes.
+        guard env?.modals.modalID == modalID else { sending = false; return }
+      }
+      let submission = DewReportSubmission(
+        kind: request.kind, text: trimmed, app: details.app, mac: details.mac,
+        attachments: isProblem ? bundle.attachments(crash: crash, includeCrash: includeCrash) : [])
       do {
         let report = try await backend.reports.send(submission)
         if fromNote { (env?.context as? AppState)?.crashNoteReported() }
         // Sent: the sheet closes, unless the person has gone on to another modal meanwhile.
         if env?.modals.modalID == modalID { env?.modals.dismiss() }
-        backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.reference)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
+        backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.code)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
       } catch {
         sending = false
         self.error = DewAPIError.from(error).errorDescription
@@ -333,9 +350,9 @@ private struct ReportSentRow: View {
 
 /// `.reports`: what the person has sent, newest change first; a report opens its thread in place.
 struct ReportsModalView: View {
-  let number: Int?
+  let code: String?
   @Environment(\.commandEnvironment) private var env
-  @State private var open: Int?
+  @State private var open: String?
   @State private var loading = true
 
   private var store: ReportsStore? { env?.backend?.reports }
@@ -343,13 +360,13 @@ struct ReportsModalView: View {
   var body: some View {
     Group {
       if let open {
-        ReportThreadView(number: open) { self.open = nil }
+        ReportThreadView(code: open) { self.open = nil }
       } else {
         list
       }
     }
     .onAppear {
-      open = number
+      open = code
       Task {
         await store?.refresh()
         loading = false
@@ -368,7 +385,7 @@ struct ReportsModalView: View {
           CappedScroll(maxHeight: 330) {
             VStack(spacing: 2) {
               ForEach(reports) { report in
-                ReportRow(report: report) { open = report.number }
+                ReportRow(report: report) { open = report.code }
               }
             }
           }
@@ -404,7 +421,7 @@ private struct ReportRow: View {
         Circle().fill(report.unread ? Color.accentColor : .clear).frame(width: 7, height: 7).padding(.top, 6)
         VStack(alignment: .leading, spacing: 2) {
           Text(report.title).lineLimit(1).font(.body.weight(report.unread ? .semibold : .regular))
-          Text("\(report.reference) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))")
+          Text("\(report.code) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))")
             .font(.callout).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer(minLength: 0)
@@ -415,16 +432,16 @@ private struct ReportRow: View {
       .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .onHover { hovering = $0 }
-    .accessibilityIdentifier("reports.row.\(report.number)")
-    .e2eFrame("reports.row.\(report.number)")
+    .accessibilityIdentifier("reports.row.\(report.code)")
+    .e2eFrame("reports.row.\(report.code)")
   }
 }
 
 /// One report: its status in the person's words, what they wrote, the thread, and a field to answer.
 private struct ReportThreadView: View {
-  let number: Int
+  let code: String
   let back: () -> Void
   @Environment(\.commandEnvironment) private var env
   @State private var thread: DewAPIClient.ReportThread?
@@ -433,11 +450,11 @@ private struct ReportThreadView: View {
   @State private var error: String?
 
   private var store: ReportsStore? { env?.backend?.reports }
-  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.number == number } }
+  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.code == code } }
   private var trimmed: String { reply.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
-    ModalDialogView(title: report?.title ?? "DEW-\(number)",
+    ModalDialogView(title: report?.title ?? code,
                     icon: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
                     style: .wide, contentHasButtons: true) {
       VStack(alignment: .leading, spacing: 14) {
@@ -477,7 +494,7 @@ private struct ReportThreadView: View {
   private func status(_ report: DewReport) -> some View {
     let build = AppVersion.build()
     return VStack(alignment: .leading, spacing: 2) {
-      Text("\(report.reference) · \(report.statusTitle(currentBuild: build))").font(.body.weight(.semibold))
+      Text("\(report.code) · \(report.statusTitle(currentBuild: build))").font(.body.weight(.semibold))
         .accessibilityIdentifier("report.thread.status")
       Text(report.statusDetail(currentBuild: build)).font(.callout).foregroundStyle(.secondary)
     }
@@ -488,7 +505,7 @@ private struct ReportThreadView: View {
       HStack(spacing: 8) {
         Image(systemName: "paperclip").foregroundStyle(.secondary)
         Text("Crash report sent (\(ByteCountFormatter.string(fromByteCount: Int64(crash.bytes), countStyle: .file)))")
-        Button("Delete it") { deleteAttachments() }.buttonStyle(.link)
+        Button("Delete it") { deleteAttachments() }.buttonStyle(.link).dewButtonPointer()
           .accessibilityIdentifier("report.thread.deleteAttachments")
       }
       .font(.callout)
@@ -513,7 +530,7 @@ private struct ReportThreadView: View {
 
   private func load() async {
     guard let store else { return }
-    do { thread = try await store.thread(number) } catch { self.error = DewAPIError.from(error).errorDescription }
+    do { thread = try await store.thread(code) } catch { self.error = DewAPIError.from(error).errorDescription }
   }
 
   private func send() {
@@ -524,7 +541,7 @@ private struct ReportThreadView: View {
     let text = trimmed
     Task {
       do {
-        thread = try await store.reply(number, text: text)
+        thread = try await store.reply(code, text: text)
         reply = ""
       } catch {
         self.error = DewAPIError.from(error).errorDescription
@@ -537,7 +554,7 @@ private struct ReportThreadView: View {
     guard let store else { return }
     Task {
       do {
-        let updated = try await store.deleteAttachments(number)
+        let updated = try await store.deleteAttachments(code)
         thread?.ticket = updated
       } catch {
         self.error = DewAPIError.from(error).errorDescription

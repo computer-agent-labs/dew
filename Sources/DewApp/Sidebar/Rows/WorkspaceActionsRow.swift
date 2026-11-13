@@ -1,32 +1,150 @@
 import DewCore
 import SwiftUI
 
-/// The row under the workspace's title (Arc's setup): a hairline, then Tidy's broom and Clear side by
-/// side at its right end, Clear's hover pill ending on the page pills' edge. It took the top bar's tornado (Clean up) and
-/// the title row's Tidy. The line gives way first on a narrow sidebar: the pair keeps its size, and under 24 pt the line
-/// goes. While Tidy works the line is an oscilloscope's trace (`TidyWaveLine`) and the broom sweeps (`TidyBroomButton`).
+/// The workspace's hairline (Arc's setup): Tidy's broom and Clear side by side at its right end,
+/// Clear's hover pill ending on the page pills' edge. It took the top bar's tornado (Clean up) and the title row's Tidy.
+/// The line gives way first on a narrow sidebar: the pair keeps its size, and under 24 pt the line goes. While Tidy works
+/// the line is an oscilloscope's trace (`TidyWaveLine`) and the broom sweeps (`TidyBroomButton`).
+///
+/// A row of the page list since 2026-11-11 (`SidebarRow.Kind.actions`; it was a view above the list): the Locked
+/// section is above it, the New Page button and the rest under it, and Tidy and Clear act only on what's under it
+/// (`LockedSection`). With pages above it, it starts with a lock: the place says they're locked, their rows carry no
+/// lock. While a page is dragged it says "Drop above to lock" under the drop area (`LockDropAreaView`), and takes the
+/// page too: the Locked section's end (`SidebarDropTarget.lockedSection`).
 struct WorkspaceActionsRow: View {
   let workspace: Workspace
-  /// The row's height; the title above keeps 2 pt from it.
+  /// The list's first row, right under the workspace's title (no Locked section above it).
+  var atTop = true
+  @Environment(AppState.self) private var app
+
+  /// The hairline's own height; the title above keeps 2 pt from it.
   static let height: CGFloat = 22
+  /// Under it to the first row's pill, with that row's own 2 pt: Clear's hover pill as far from the New Page button's
+  /// as the title's is from the row (`TabColumnView.actionsToFirstPage`).
+  static let roomBelow: CGFloat = TabColumnView.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+  /// The row in the list: as the first row it starts right under the title's 2 pt; under the Locked section it keeps
+  /// the same room above as below, so the last locked page is as far from the line as the New Page button.
+  static func rowHeight(atTop: Bool) -> CGFloat { (atTop ? 0 : roomBelow) + height + roomBelow }
 
   var body: some View {
-    HStack(spacing: 0) {
-      TidyWaveLine(workspace: workspace)
-        .padding(.leading, 7)
-        .padding(.trailing, 8)
-      HStack(spacing: 4) {
-        TidyBroomButton(workspace: workspace)
-        ClearWorkspaceButton(workspace: workspace)
+    let drag = app.sidebar.tabDrag
+    Group {
+      // (Not for what's above the line already: the list has no "Drop here to lock" for it.)
+      // (Not in Quick: nothing is locked there.)
+      if let drag, app.preferences.lockedSectionEnabled, !workspace.isQuick,
+         !SidebarRowsBuilder.startsAboveHairline(drag) {
+        LockDropHint(isTargeted: drag.hoveredTarget == .lockedSection)
+      } else {
+        let above = app.preferences.lockedSectionEnabled && LockedSection.isShown(in: workspace)
+        HStack(spacing: 0) {
+          if above { LockLineMark().padding(.leading, 7) }
+          TidyWaveLine(workspace: workspace)
+            .padding(.leading, above ? 6 : 7)
+            .padding(.trailing, 8)
+          HStack(spacing: 4) {
+            TidyBroomButton(workspace: workspace)
+            ClearWorkspaceButton(workspace: workspace)
+          }
+          .fixedSize()
+          .layoutPriority(1)
+        }
+        .padding(.leading, Metrics.tabContentInset - 7)
+        .padding(.trailing, Metrics.tabContentInset - 10)
       }
-      .fixedSize()
-      .layoutPriority(1)
     }
-    .padding(.leading, Metrics.tabContentInset - 7)
-    .padding(.trailing, Metrics.tabContentInset - 10)
     .frame(height: Self.height)
     .dewToolTipLane()
+    // (The hairline's own 22 pt, without the row's room above and below.)
     .e2eFrame("sidebar.workspaceActions")
+    .padding(.top, atTop ? 0 : Self.roomBelow)
+    .padding(.bottom, Self.roomBelow)
+    .accessibilityElement(children: .contain)
+    // (Unnamed with Classic sidebar on, as before the Locked section.)
+    .accessibilityLabel(app.preferences.lockedSectionEnabled ? "Locked pages are above this line" : "")
+  }
+}
+
+/// The lock a line starts with while pages are above it: they're locked. As big and as dark as the broom and Clear on
+/// the line, in a favicon's box so it lines up with the pages' icons; pointed at, it says what it means.
+struct LockLineMark: View {
+  static let tip = "Pages above this line are locked. Clear leaves them."
+  var ink = Color.primary.opacity(0.65)
+  /// Main's line, which the workspace row's panel can cover (the Side section's never is).
+  var coverable = true
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    Image(systemName: "lock.fill").font(.system(size: 11, weight: .medium)).foregroundColor(ink)
+      .frame(width: Metrics.faviconSize, height: WorkspaceActionsRow.height)
+      .contentShape(Rectangle())
+      // (Not under the workspace row's panel, as Tidy and Clear.)
+      .dewToolTip(coverable && app.workspaceRow.coversActionsRow ? [] : [DewToolTip(Self.tip)], side: .trailing)
+      .accessibilityHidden(true)
+      .e2eFrame(coverable ? "sidebar.lockLineMark" : "sidebar.sideLockLineMark")
+  }
+}
+
+/// The Side section's line: under its locked pages, above its New Side Page button, starting with the lock as Main's.
+/// While a page is dragged it's where to drop it to lock it there: lit in the Side section's colour while it's the
+/// target (`SidebarDropTarget.sideLockedSection`).
+struct SideLockLine: View {
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  /// As Main's hairline under its Locked section.
+  static var rowHeight: CGFloat { WorkspaceActionsRow.rowHeight(atTop: false) }
+
+  var body: some View {
+    let drag = app.sidebar.tabDrag
+    let targeted = drag?.hoveredTarget == .sideLockedSection
+    HStack(spacing: 6) {
+      LockLineMark(ink: targeted ? palette.accentAlt : Color.primary.opacity(0.65), coverable: false)
+      Rectangle().fill(targeted ? palette.accentAlt.opacity(0.6) : Color.primary.opacity(0.14)).frame(height: targeted ? 1.5 : 0.5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      if drag != nil {
+        Text("Drop to lock").font(.system(size: 12, weight: .medium)).lineLimit(1)
+          .foregroundColor(targeted ? palette.accentAlt : Color.primary.opacity(0.5))
+          .fixedSize()
+      }
+    }
+    .padding(.leading, Metrics.tabContentInset)
+    .padding(.trailing, Metrics.tabContentInset - 3)
+    .frame(height: WorkspaceActionsRow.height)
+    .dewToolTipLane()
+    .background(palette.accentAlt.opacity(targeted ? 0.12 : 0))
+    .smoothCornerRadius(7)
+    .animationWrapper(.easeInOut(duration: 0.12), value: targeted)
+    .e2eFrame("sidebar.sideLockLine")
+    .padding(.vertical, WorkspaceActionsRow.roomBelow)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Locked side pages are above this line")
+  }
+}
+
+/// The hairline's row while a page is dragged: "Drop above to lock" at the line's end, under the drop area
+/// (`LockDropAreaView`), in the accent while the page is on either (it lands at the Locked section's end, locked).
+private struct LockDropHint: View {
+  let isTargeted: Bool
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let ink = isTargeted ? palette.accent : Color.primary.opacity(0.5)
+    HStack(spacing: 8) {
+      Rectangle().fill(isTargeted ? palette.accent.opacity(0.6) : Color.primary.opacity(0.14)).frame(height: isTargeted ? 1.5 : 0.5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      HStack(spacing: 4) {
+        Image(systemName: "lock.fill").font(.system(size: 11, weight: .medium))
+        Text("Drop above to lock").font(.system(size: 12, weight: .medium)).lineLimit(1)
+      }
+      .foregroundColor(ink)
+      .fixedSize()
+    }
+    .padding(.leading, Metrics.tabContentInset)
+    .padding(.trailing, Metrics.tabContentInset - 3)
+    .frame(height: WorkspaceActionsRow.height)
+    .animationWrapper(.easeInOut(duration: 0.12), value: isTargeted)
+    .accessibilityHidden(true)
+    .e2eFrame("sidebar.lockDrop")
   }
 }
 
@@ -158,7 +276,7 @@ struct TidyBroomButton: View {
         .smoothCornerRadius(7)
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .disabled(!enabled)
       .allowsHitTesting(!busy)
       .opacity(enabled ? 1 : 0.45)
@@ -204,8 +322,9 @@ struct TidyBroomButton: View {
 }
 
 /// Clean up as Arc's word, "Clear" (2026-11-07): quiet at rest; hovered it turns raspberry and strikes through
-/// the pages it would close (`SidebarState.hoveringCleanUp`); clicked, it asks before closing the unlocked pages
-/// (`confirmClearWorkspace`). Dimmed while there are none.
+/// the pages it would close (`SidebarState.hoveringCleanUp`); clicked, it asks before closing them
+/// (`confirmClearWorkspace`): the unlocked pages under the hairline, the split screen's too (`LockedSection.clearTargets`).
+/// Dimmed while there are none.
 struct ClearWorkspaceButton: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -213,7 +332,7 @@ struct ClearWorkspaceButton: View {
   @State private var hovering = false
 
   var body: some View {
-    let enabled = workspace.tabs.contains { !$0.locked }
+    let enabled = workspace.tabs.contains(where: LockedSection.isClearTarget)
     Button { app.actions.confirmClearWorkspace(workspace) } label: {
       Text("Clear")
         .font(.system(size: 12, weight: .medium))
@@ -224,10 +343,10 @@ struct ClearWorkspaceButton: View {
         .smoothCornerRadius(7)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.45)
-    .dewToolTip(underRow ? [] : [DewToolTip("Close the unlocked pages in this workspace")], side: .trailing)
+    .dewToolTip(underRow ? [] : [DewToolTip("Close the unlocked pages under this line")], side: .trailing)
     .onHover { inside in setHovering(inside && enabled && !app.sidebar.isDragging && !underRow) }
     .onChange(of: underRow) { _, covered in if covered { setHovering(false) } }
     .animationWrapper(.easeInOut(duration: 0.15), value: hovering)
@@ -238,7 +357,8 @@ struct ClearWorkspaceButton: View {
     .onChange(of: app.sidebar.isDragging) { _, dragging in if dragging { setHovering(false) } }
     .onDisappear { setHovering(false) }
     .accessibilityLabel("Clear")
-    .accessibilityHint("Closes this workspace's unlocked pages.")
+    .accessibilityHint(app.preferences.lockedSectionEnabled ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
+                                                            : "Closes this workspace's unlocked pages.")
     .accessibilityIdentifier("sidebar.cleanUp")
     .e2eFrame("sidebar.cleanUp")
   }

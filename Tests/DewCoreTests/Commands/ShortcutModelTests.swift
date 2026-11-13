@@ -20,6 +20,16 @@ final class ShortcutModelTests: XCTestCase {
     XCTAssertEqual(ShortcutModifiers.function.rawValue, NSEvent.ModifierFlags.function.rawValue)
   }
 
+  func testKeyCapsDrawModifiersInMenuOrder() {
+    XCTAssertEqual(ShortcutModifiers.menuOrdered(["command", "option", "arrow.left"]), ["option", "command", "arrow.left"])
+    XCTAssertEqual(ShortcutModifiers.menuOrdered(["shift", "command", "k"]), ["shift", "command", "k"])
+    XCTAssertEqual(ShortcutModifiers.menuOrdered(["shift", "command", "control", "option", "function", "x"]),
+                   ["function", "control", "option", "shift", "command", "x"])
+    XCTAssertEqual(ShortcutModifiers.menuOrdered(["shift", "space"]), ["shift", "space"])
+    XCTAssertEqual(ShortcutModifiers.menuOrdered(["z"]), ["z"])
+    XCTAssertEqual(ShortcutModifiers.menuOrdered([]), [])
+  }
+
   func testStringsTokensUseOldOrder() {
     XCTAssertEqual(Shortcut("t", [.command, .shift]).strings, ["shift", "command", "t"])
     XCTAssertEqual(Shortcut(.space, .option).strings, ["option", "space"])
@@ -57,6 +67,7 @@ final class ShortcutModelTests: XCTestCase {
   func testGlyphDescription() {
     XCTAssertEqual(Shortcut("t", [.command, .shift]).glyphDescription, "⇧⌘T")
     XCTAssertEqual(Shortcut(.space, .option).glyphDescription, "⌥Space")
+    XCTAssertEqual(Shortcut("x", [.function, .command, .option]).glyphDescription, "fn⌥⌘X", "fn first, as macOS has it")
   }
 }
 

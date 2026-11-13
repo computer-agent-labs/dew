@@ -336,7 +336,7 @@ final class TwinReportSheet: NSView {
         if fromNote { (env.context as? AppState)?.crashNoteReported() }
         // Sent: the sheet closes, unless the person has gone on to another modal meanwhile.
         if env.modals.modalID == modalID { env.modals.dismiss() }
-        backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.reference)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
+        backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.code)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
       } catch {
         self?.sending = false
         self?.error = DewAPIError.from(error).errorDescription
@@ -1059,17 +1059,17 @@ final class TwinReportHealthChart: NSView, TwinDialogContent {
 final class TwinReports: NSView {
   private let env: CommandEnvironment
   private let app: AppState
-  private var open: Int?
+  private var open: String?
   private var loading = true
   private var shown: NSView?
   private var observation: TwinObservation?
 
   private var store: ReportsStore? { env.backend?.reports }
 
-  init(env: CommandEnvironment, app: AppState, number: Int?) {
+  init(env: CommandEnvironment, app: AppState, code: String?) {
     self.env = env
     self.app = app
-    open = number
+    open = code
     super.init(frame: .zero)
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
@@ -1092,8 +1092,8 @@ final class TwinReports: NSView {
 
   private func show() {
     shown?.removeFromSuperview()
-    let view: NSView = open.map { number in
-      TwinReportThread(env: env, app: app, number: number) { [weak self] in
+    let view: NSView = open.map { code in
+      TwinReportThread(env: env, app: app, code: code) { [weak self] in
         self?.open = nil
         self?.show()
       }
@@ -1118,7 +1118,7 @@ final class TwinReports: NSView {
       scroll.stack.spacing = 2
       scroll.stack.rows = reports.map { report in
         Row(report: report) { [weak self] in
-          self?.open = report.number
+          self?.open = report.code
           self?.show()
         }
       }
@@ -1227,7 +1227,7 @@ final class TwinReports: NSView {
       title.stringValue = report.title
       title.font = .systemFont(ofSize: 13, weight: report.unread ? .semibold : .regular)
       title.lineBreakMode = .byTruncatingTail
-      detail.stringValue = "\(report.reference) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))"
+      detail.stringValue = "\(report.code) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))"
       detail.font = .systemFont(ofSize: 12)
       detail.textColor = .secondaryLabelColor
       detail.lineBreakMode = .byTruncatingTail
@@ -1236,8 +1236,8 @@ final class TwinReports: NSView {
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel(report.title)
-      setAccessibilityIdentifier("reports.row.\(report.number)")
-      E2EViewFramesTwin.tag(self, "reports.row.\(report.number)")
+      setAccessibilityIdentifier("reports.row.\(report.code)")
+      E2EViewFramesTwin.tag(self, "reports.row.\(report.code)")
     }
 
     @available(*, unavailable)
@@ -1292,7 +1292,7 @@ final class TwinReports: NSView {
 final class TwinReportThread: NSView {
   private let env: CommandEnvironment
   private let app: AppState
-  private let number: Int
+  private let code: String
   private let back: () -> Void
   private var thread: DewAPIClient.ReportThread?
   private var sending = false
@@ -1301,12 +1301,12 @@ final class TwinReportThread: NSView {
   private let content = Content()
 
   private var store: ReportsStore? { env.backend?.reports }
-  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.number == number } }
+  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.code == code } }
 
-  init(env: CommandEnvironment, app: AppState, number: Int, back: @escaping () -> Void) {
+  init(env: CommandEnvironment, app: AppState, code: String, back: @escaping () -> Void) {
     self.env = env
     self.app = app
-    self.number = number
+    self.code = code
     self.back = back
     super.init(frame: .zero)
     content.owner = self
@@ -1331,7 +1331,7 @@ final class TwinReportThread: NSView {
     let editing = content.field.currentEditor()
     let selection = editing?.selectedRange
     dialog?.removeFromSuperview()
-    dialog = TwinWideDialog(app: app, title: report?.title ?? "DEW-\(number)",
+    dialog = TwinWideDialog(app: app, title: report?.title ?? code,
                             iconSpec: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
                             content: content, identifier: "report.thread")
     addSubview(dialog)
@@ -1349,7 +1349,7 @@ final class TwinReportThread: NSView {
 
   private func load() async {
     guard let store else { return }
-    do { thread = try await store.thread(number) } catch { self.error = DewAPIError.from(error).errorDescription }
+    do { thread = try await store.thread(code) } catch { self.error = DewAPIError.from(error).errorDescription }
     rebuild()
   }
 
@@ -1363,7 +1363,7 @@ final class TwinReportThread: NSView {
     Task { [weak self] in
       guard let self else { return }
       do {
-        self.thread = try await store.reply(self.number, text: trimmed)
+        self.thread = try await store.reply(self.code, text: trimmed)
         self.content.field.stringValue = ""
       } catch {
         self.error = DewAPIError.from(error).errorDescription
@@ -1378,7 +1378,7 @@ final class TwinReportThread: NSView {
     Task { [weak self] in
       guard let self else { return }
       do {
-        let updated = try await store.deleteAttachments(self.number)
+        let updated = try await store.deleteAttachments(self.code)
         self.thread?.ticket = updated
       } catch {
         self.error = DewAPIError.from(error).errorDescription
@@ -1463,7 +1463,7 @@ final class TwinReportThread: NSView {
       let app = owner.app
       if let report {
         let build = AppVersion.build()
-        let status = TwinWrappingLabel("\(report.reference) · \(report.statusTitle(currentBuild: build))", font: .systemFont(ofSize: 13, weight: .semibold))
+        let status = TwinWrappingLabel("\(report.code) · \(report.statusTitle(currentBuild: build))", font: .systemFont(ofSize: 13, weight: .semibold))
         status.setAccessibilityIdentifier("report.thread.status")
         let statusDetail = TwinWrappingLabel(report.statusDetail(currentBuild: build), font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
         let head = Pair(top: status, bottom: statusDetail, spacing: 2)

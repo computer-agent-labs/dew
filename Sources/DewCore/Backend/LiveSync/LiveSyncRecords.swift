@@ -280,6 +280,7 @@ public enum LiveSyncRecords {
       "collapsed": .bool(f.isCollapsed),
       "before": LiveValue(f.anchor.before),
       "after": LiveValue(f.anchor.after),
+      "locked": .bool(f.isLocked),
     ]
   }
 
@@ -395,7 +396,8 @@ public enum LiveSyncRecords {
   }
 
   static func dewAgentRecord(_ a: DewAgentSettings) -> LiveFields {
-    var out: LiveFields = ["model": .string(a.modelID), AIControls.enabledKey: .bool(a.ai.enabled)]
+    var out: LiveFields = ["model": .string(a.modelID), AIControls.enabledKey: .bool(a.ai.enabled),
+                           "tidyInstructions": .string(a.tidyInstructions)]
     // Settings › AI, each feature under its key ("magicRename" and "magicPreviews" as before).
     for feature in AIFeature.synced { out[feature.key] = .bool(a.ai.isSwitchedOn(feature)) }
     return out

@@ -154,14 +154,14 @@ final class SideSectionPlacementTests: XCTestCase {
   /// under it). Main keeps its two rows rather than shrinking to a sliver, or to nothing once the mark is above the
   /// list.
   func testTheMarkWithinMainsFirstTwoRowsKeepsThem() {
-    XCTAssertEqual(top(main: 2000, side: side(10), listTop: 199, listHeight: 158, window: 400), 81,
-                   "two applet rows: on the mark, 81 pt into the list")
+    XCTAssertEqual(top(main: 2000, side: side(10), listTop: 199, listHeight: 158, window: 400), 78,
+                   "two applet rows: the mark 81 pt in, but a 158 pt list leaves Main 78 above the New Side Page button and a row")
     XCTAssertEqual(top(main: 2000, side: side(10), listTop: 230, listHeight: 300, window: 400), 80,
                    "the mark 50 pt into the list: Main keeps 80")
     XCTAssertEqual(top(main: 2000, side: side(1), listTop: 230, listHeight: 300, window: 400), 300 - 114,
                    "one side page: on the bottom edge, Main keeps the rest")
-    XCTAssertEqual(top(main: 2000, side: side(10), listTop: 247, listHeight: 110, window: 400), 36,
-                   "three applet rows: the mark 33 pt in, but a 110 pt list only leaves Main 36 above the Side header and a row")
+    XCTAssertEqual(top(main: 2000, side: side(10), listTop: 247, listHeight: 110, window: 400), 30,
+                   "three applet rows: the mark 33 pt in, but a 110 pt list only leaves Main 30 above the New Side Page button and a row")
   }
 
   func testAShortWindowKeepsRoomForBothSections() {
@@ -169,11 +169,11 @@ final class SideSectionPlacementTests: XCTestCase {
     XCTAssertEqual(top(main: 2000, side: side(10), listTop: 300, listHeight: 300, window: 400), SideSectionPlacement.minimumMainHeight)
     // ... unless Main is shorter than that.
     XCTAssertEqual(top(main: 40, side: side(10), listTop: 300, listHeight: 300, window: 400), 40)
-    // A list too short for both: the Side header and a row stay in it.
+    // A list too short for both: the Side section's button and a row stay in it.
     XCTAssertEqual(top(main: 2000, side: side(10), listTop: 300, listHeight: 120, window: 400),
                    120 - SideSectionPlacement.minimumSideHeight)
     XCTAssertEqual(top(main: 2000, side: side(1), listTop: 300, listHeight: 120, window: 400),
-                   120 - SideSectionPlacement.minimumSideHeight, "one page: its header and the page")
+                   120 - SideSectionPlacement.minimumSideHeight, "one page: its New Side Page button and the page")
     XCTAssertEqual(top(main: 2000, side: side(10), listTop: 300, listHeight: 50, window: 400), 0)
   }
 
@@ -188,25 +188,26 @@ final class SideSectionPlacementTests: XCTestCase {
 
   // MARK: The Side section's rows
 
-  func testTheSideSectionStartsAtItsHeader() {
+  func testTheSideSectionStartsAtItsLabel() {
     tab("a"); tab("s", side: true)
     let built = SidebarRowsBuilder.rows(for: ws, drag: nil)
-    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: built), 3, "Main header, a, New Page, then the Side header")
+    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: built), 4, "Main's label, the hairline, New Main Page, a, then the Side label")
   }
 
-  func testWithoutADragTheSideSectionEndsWithItsNewPageRow() {
+  func testWithoutADragTheSideSectionIsItsLabelItsNewPageRowAndItsPages() {
     tab("a"); tab("s", side: true)
-    XCTAssertEqual(rows(), ["header.main", "tab", "create.main", "header.side", "tab", "create.side"])
+    XCTAssertEqual(rows(), ["header.main", "actions", "create.main", "tab", "header.side", "create.side", "tab"])
   }
 
   func testWhileDraggingASideSectionWithPagesHasNoDropAreaAsMain() {
     let a = tab("a"); tab("b"); tab("s1", side: true); tab("s2", side: true)
     XCTAssertEqual(rows(drag: TabDragSession(draggingTab: a)),
-                   ["header.main", "tab", "tab", "create.main", "header.side", "tab", "tab", "create.side"])
+                   ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
   }
 
-  func testWhileDraggingAnEmptySideSectionIsItsHeaderAndDropArea() {
+  func testWhileDraggingAnEmptySideSectionIsItsDropArea() {
     let a = tab("a"); tab("b")
-    XCTAssertEqual(rows(drag: TabDragSession(draggingTab: a)), ["header.main", "tab", "tab", "create.main", "header.side", "empty.side"])
+    XCTAssertEqual(rows(drag: TabDragSession(draggingTab: a)),
+                   ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "empty.side"])
   }
 }

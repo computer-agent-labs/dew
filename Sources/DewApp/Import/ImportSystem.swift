@@ -6,7 +6,7 @@ import DewCore
 /// the browser grid, the "Import from {Browser}" step with its profile / data-type options, the macOS permissions it
 /// needs (Safari's folders, authorized in an open panel, else Full Disk Access; the "access data from …" prompt macOS 27
 /// shows for Chrome, Brave, Edge and Firefox; the Keychain prompt for Chromium cookies and passwords), progress, the
-/// result and the offer to add the same extensions from the Chrome Web Store.
+/// result, and the same Web Store extensions installed by themselves (`installExtensions`).
 ///
 /// `ImportFlow` is the state a UI shows (the modal, onboarding's page, the new setup); `ImportSystem` runs it:
 /// `refreshBrowsers` → `select` → (`allowAccess`) → `startImport` → `retryDeclined` / `finishWithoutDeclined` /
@@ -52,6 +52,15 @@ final class ImportSystem {
   @ObservationIgnored var cancelFolderPanel: @MainActor () -> Void = { ImportFolderPanel.cancel() }
   /// E2E: a fixture home's Chrome / Brave / Edge / Firefox folder counts as kept by macOS, like the real one.
   @ObservationIgnored var treatsFixtureHomeAsProtected = false
+  /// The store behind an import's extension installs; nil: the engine's (`EngineWebStoreInstaller`). E2E: scripted.
+  @ObservationIgnored var webStore: (any WebStoreInstalling)?
+  /// The open account's data folder ("" where the Mac's data isn't divided): an import's unfinished extension installs
+  /// resume only for it (`resumeExtensionInstalls`).
+  @ObservationIgnored var accountKey = ""
+  /// The setup is on screen (`AppState.onboarding`): a resumed install run's prompt and toast wait for it to be done.
+  @ObservationIgnored var setupIsShowing: () -> Bool = { false }
+  /// The installs a launch picked up (`resumeExtensionInstalls`), kept until they're done.
+  @ObservationIgnored var resumedInstaller: ImportExtensionInstaller?
 
   // MARK: App hooks
 
@@ -222,6 +231,8 @@ final class ImportSystem {
     flow.browser = browser
     flow.profiles = []
     flow.profile = nil
+    flow.excludedProfiles = []
+    flow.profileScans = [:]
     flow.scan = nil
     flow.problem = nil
     flow.summary = nil
@@ -240,11 +251,25 @@ final class ImportSystem {
     if flow.singleImport { startImport(flow) }
   }
 
-  /// Another profile of the selected browser.
+  /// Where `profile` lands, for its row: Personal's name (the default profile), the Dew profile of its name when there
+  /// is one already, else nil ("Its own profile").
+  func destination(of profile: ImportProfile, in flow: ImportFlow) -> String? {
+    guard let browser = flow.browser else { return nil }
+    if flow.goesToPersonal(profile) { return library.personalProfile.name }
+    return BrowserImportApplier.existingDewProfile(source: profile.name, browser: browser, in: library)?.name
+  }
+
+  /// Only `profile` of the selected browser (the others unticked).
   func selectProfile(_ profile: ImportProfile, in flow: ImportFlow) {
-    guard flow.profile != profile else { return }
-    flow.profile = profile
-    scan(flow)
+    flow.excludedProfiles = Set(flow.profiles.map(\.id)).subtracting([profile.id])
+    flow.recount()
+  }
+
+  /// Ticks or unticks one of the browser's profiles (all are ticked when it's picked): the kinds' counts become the
+  /// ticked profiles' sum.
+  func toggleProfile(_ profile: ImportProfile, in flow: ImportFlow) {
+    if flow.excludedProfiles.contains(profile.id) { flow.excludedProfiles.remove(profile.id) } else { flow.excludedProfiles.insert(profile.id) }
+    flow.recount()
   }
 
   func chooseOtherBrowser(_ flow: ImportFlow) {
@@ -271,17 +296,21 @@ final class ImportSystem {
     importLegacySigmaOS?()
   }
 
-  /// Counts the selected profile's data in the background (profiles, kinds, Arc / Zen spaces).
+  /// Counts every profile's data in the background (profiles, kinds, Arc / Zen spaces): the last used first, then the
+  /// others, so the counts can follow the ticks without reading again.
   private func scan(_ flow: ImportFlow) {
     guard let browser = flow.browser else { return }
-    let profile = flow.profile
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
     flow.scanning = true
     Task { @MainActor [weak flow] in
-      let scan = await Task.detached(priority: .userInitiated) { importer.scan(browser: browser, profile: profile) }.value
-      guard let flow, flow.browser == browser, flow.profile == profile || profile == nil else { return }
+      let scans = await Task.detached(priority: .userInitiated) { () -> [BrowserImportScan] in
+        let first = importer.scan(browser: browser)
+        guard first.profiles.count > 1 else { return [first] }
+        return [first] + first.profiles.filter { $0 != first.profile }.map { importer.scan(browser: browser, profile: $0) }
+      }.value
+      guard let flow, flow.browser == browser, let scan = scans.first else { return }
       flow.scanning = false
-      flow.apply(scan)
+      flow.apply(scans)
       // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted).
       if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) { self.blocked(flow, browser: browser) }
     }
@@ -603,6 +632,8 @@ final class ImportSystem {
   /// silently: `flow.problem` says what wasn't imported and why, and offers to retry or go on without it.
   func startImport(_ flow: ImportFlow, types: Set<ImportDataType>? = nil) {
     guard let browser = flow.browser, flow.stage != .importing else { return }
+    // Every profile unticked: nothing is read (not the first profile by default).
+    guard !(flow.showsProfiles && flow.includedProfiles.isEmpty) else { return }
     // Kinds counted empty are left out (nothing to read, no prompt for them).
     let types = (types ?? flow.selectedTypes).filter { flow.kind(of: $0)?.count != 0 }
     guard !types.isEmpty else {
@@ -622,20 +653,38 @@ final class ImportSystem {
     flow.problem = nil
     flow.cancelFlag = ImportCancelFlag()
     flow.progress = ImportProgress(total: types.count)
-    let profile = flow.profile
+    // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
+    // browser's default profile goes into Personal (unticked: nothing does); each other into a Dew profile of its name.
+    let profiles: [ImportProfile?] = flow.includedProfiles.isEmpty ? [flow.profile] : flow.includedProfiles
+    let several = profiles.count > 1
+    let targets = profiles.map { profile in
+      BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name, profileTag: several ? profile?.name : nil)
+    }
+    flow.progress = ImportProgress(total: types.count * profiles.count)
     let cancel = flow.cancelFlag!
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
     let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
     Task { @MainActor [weak self] in
-      let payload = await Task.detached(priority: .userInitiated) {
-        importer.read(browser: browser, profile: profile, types: types, isCancelled: { cancel.isCancelled }) { event in
-          DispatchQueue.main.async { MainActor.assumeIsolated { flow.handle(event) } }
+      let payloads = await Task.detached(priority: .userInitiated) { () -> [BrowserImportPayload] in
+        var payloads: [BrowserImportPayload] = []
+        var kinds = types
+        for profile in profiles {
+          let payload = importer.read(browser: browser, profile: profile, types: kinds, isCancelled: { cancel.isCancelled }) { event in
+            DispatchQueue.main.async { MainActor.assumeIsolated { flow.handle(event) } }
+          }
+          payloads.append(payload)
+          // A "no" to the Keychain holds for every profile: it isn't asked again for the next one.
+          if payload.failures.values.contains(.keychainDenied) {
+            kinds.subtract([.cookies, .passwords])
+            if kinds.isEmpty { break }
+          }
         }
+        return payloads
       }.value
       await Task.yield()
       guard let self else { return }
       flow.keychainAllowed = self.keys.hasPassword(for: browser) || flow.keychainAllowed
-      await self.finish(payload, flow: flow, modalID: modalID)
+      await self.finish(Array(zip(targets, payloads)), flow: flow, modalID: modalID)
     }
   }
 
@@ -691,35 +740,42 @@ final class ImportSystem {
     startImport(flow, types: rest)
   }
 
-  private func finish(_ payload: BrowserImportPayload, flow: ImportFlow, modalID: UUID?) async {
+  /// Applies each profile's payload into its target (`startImport`), in order, then sums what came in.
+  private func finish(_ reads: [(target: BrowserImportTarget, payload: BrowserImportPayload)], flow: ImportFlow, modalID: UUID?) async {
+    guard let browser = reads.first?.payload.browser else { return }
     flow.progress?.phase = .saving
-    var summary = BrowserImportSummary(browser: payload.browser)
-    summary.failures = payload.failures
-    if !payload.succeeded.isEmpty {
-      do {
-        let engine = self.engine
-        summary = try await BrowserImportApplier(library: library, database: database).apply(payload, cookieSink: { cookies in
-          await engine?.setCookies(cookies, profile: .shared) ?? 0
-        }, passwordSink: savePasswords)
-        if summary.workspaces > 0 { replaceEmptyStarterWorkspace() }
-        onImportApplied(summary)
-        if !payload.history.isEmpty || payload.bookmarks != nil { commands.prewarmLazySearch() }
-      } catch {
-        summary.failures = Dictionary(uniqueKeysWithValues: payload.succeeded.map { ($0, BrowserImportError.unreadable(String(describing: error))) })
-          .merging(payload.failures) { new, _ in new }
-        summary.succeeded = []
+    var parts: [BrowserImportSummary] = []
+    for (target, payload) in reads {
+      var one = BrowserImportSummary(browser: payload.browser)
+      one.failures = payload.failures
+      if !payload.succeeded.isEmpty {
+        do {
+          let engine = self.engine
+          one = try await BrowserImportApplier(library: library, database: database).apply(payload, into: target, cookieSink: { cookies, profile in
+            await engine?.setCookies(cookies, profile: profile) ?? 0
+          }, passwordSink: savePasswords)
+          if one.workspaces > 0 { replaceEmptyStarterWorkspace() }
+          if !payload.history.isEmpty || payload.bookmarks != nil { commands.prewarmLazySearch() }
+        } catch {
+          one.failures = Dictionary(uniqueKeysWithValues: payload.succeeded.map { ($0, BrowserImportError.unreadable(String(describing: error))) })
+            .merging(payload.failures) { new, _ in new }
+          one.succeeded = []
+        }
       }
+      parts.append(one)
     }
+    let summary = BrowserImportSummary.combined(parts) ?? BrowserImportSummary(browser: browser)
+    if !summary.succeeded.isEmpty { onImportApplied(summary) }
     flow.summary = flow.summary.map { $0.merged(with: summary) } ?? summary
     flow.progress = nil
     let modalClosed = modalID != nil && env.modals.modalID != modalID
 
-    if let problem = ImportProblem(payload: payload, summary: summary) {
+    if let problem = ImportProblem(summary: summary) {
       flow.stage = .confirm
       flow.problem = problem
       if problem.kind == .browserDataDenied, !modalClosed {
         // macOS turned the read down (the switch was turned off since): the same path as before a first import.
-        rememberBrowserDataAllowed(payload.browser, false)
+        rememberBrowserDataAllowed(browser, false)
         flow.access = .denied
         let kinds = Set(problem.kinds)
         allowAccess(flow) { [weak self, weak flow] in
@@ -728,30 +784,38 @@ final class ImportSystem {
         }
         return
       }
-      if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded { blocked(flow, browser: payload.browser) }
+      if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded { blocked(flow, browser: browser) }
       if modalClosed || (!flow.inline && !isShowing(flow)) { showToast(for: flow.summary!, problem: problem) }
       return
     }
     complete(flow, summary: flow.summary!, presentOffer: !modalClosed)
   }
 
-  /// The import is over: offer the extensions, or close and say what came in.
+  /// The import is over: its extensions start installing (the modal lists them as they come in; the setup's row counts
+  /// them), or it closes and says what came in.
   private func complete(_ flow: ImportFlow, summary: BrowserImportSummary, presentOffer: Bool = true) {
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     let offered = summary.extensions.filter { !installed.contains($0.id) }
-    if !offered.isEmpty, presentOffer {
+    if !offered.isEmpty {
       flow.extensions = offered
+      installExtensions(flow)
+    }
+    if !offered.isEmpty, presentOffer, !flow.inline {
       flow.stage = .extensions
-      if !flow.inline, !isShowing(flow) {
-        carriedFlow = flow
-        env.modals.present(.syncBrowserView(importTypes: flow.presetTypes?.map(\.migrationType)), keyboardShortcut: false)
-      }
+      show(flow)
       return
     }
     flow.stage = .finished
     close(flow)
     // The setup's page says what came in itself.
     if !flow.inline { showToast(for: summary, problem: ImportProblem(summary: summary)) }
+  }
+
+  /// Puts the flow's modal up again (its view not built yet: carried into the presentation), unless it's showing.
+  func show(_ flow: ImportFlow) {
+    guard !flow.inline, !isShowing(flow) else { return }
+    carriedFlow = flow
+    env.modals.present(.syncBrowserView(importTypes: flow.presetTypes?.map(\.migrationType)), keyboardShortcut: false)
   }
 
   /// The flow is still on screen (its modal, or the page hosting it): a permission step that ends after the user closed
@@ -794,6 +858,8 @@ final class ImportSystem {
                                    subtitle: [reason, "Nothing was imported."].compactMap { $0 }.joined(separator: " "),
                                    icon: "xmark.circle.fill", importance: .critical, sentiment: .negative))
   }
+
+  func isShowingFlow(_ flow: ImportFlow) -> Bool { isShowing(flow) }
 
   private func isShowing(_ flow: ImportFlow) -> Bool {
     guard case .syncBrowserView = env.modals.modal else { return false }
@@ -845,48 +911,15 @@ final class ImportSystem {
 
   static func webStoreURL(_ id: String) -> URL { URL(string: "https://chromewebstore.google.com/detail/\(id)")! }
 
-  func isInstalled(_ id: String) -> Bool { commands.extensions?.model.info(id) != nil }
-
-  /// Opens the extension's Web Store page ("Add to Chrome" there shows Dew's install prompt), once: a page already
-  /// open for it is shown instead of a second one. Imported extensions install disabled (old behaviour); a password
-  /// manager / ad blocker replaces a built-in default, like the old import (that opens its page too, once).
-  func requestInstall(_ extensionID: String, in flow: ImportFlow, switchToTab: Bool = true) {
-    guard flow.requestedExtensionIDs.insert(extensionID).inserted else { return }
-    guard let extensions = commands.extensions else {
-      openWebStorePage(extensionID, switchToTab: switchToTab)
-      return
-    }
-    if extensions.pendingDefaultIDs.contains(extensionID) || extensions.currentPasswordManager == extensionID
-      || extensions.currentAdBlocker == extensionID {
-      // Already picked as the default password manager / ad blocker (onboarding's Preferences): its page, once.
-      openWebStorePage(extensionID, switchToTab: switchToTab)
-    } else if ExtensionDefaults.isPasswordManager(extensionID), extensions.currentPasswordManager == ExtensionDefaults.builtIn {
-      extensions.setDefaultPasswordManager(extensionID)
-    } else if ExtensionDefaults.isAdBlocker(extensionID), extensions.currentAdBlocker == ExtensionDefaults.builtIn {
-      extensions.setDefaultAdBlocker(extensionID)
-    } else {
-      extensions.model.expectInstall(extensionID, scope: .disabled)
-      openWebStorePage(extensionID, switchToTab: switchToTab)
-    }
-  }
-
-  private func openWebStorePage(_ extensionID: String, switchToTab: Bool) {
-    context.openWebStorePage(extensionID, switchToTab: switchToTab)
-  }
-
-  func requestAllInstalls(_ flow: ImportFlow) {
-    let pending = flow.extensions.filter { !isInstalled($0.id) && !flow.requestedExtensionIDs.contains($0.id) }
-    for (index, item) in pending.enumerated() { requestInstall(item.id, in: flow, switchToTab: index == 0) }
-    finishExtensions(flow, opened: pending.count)
-  }
-
-  func finishExtensions(_ flow: ImportFlow, opened: Int? = nil) {
+  /// "Done" on the extensions list: the import closes and says what came in; the extensions still adding go on behind
+  /// (a toast says how it went).
+  func finishExtensions(_ flow: ImportFlow) {
     let summary = flow.summary
     flow.stage = .finished
     close(flow)
-    let count = opened ?? flow.requestedExtensionIDs.count
-    let extensionsNote = count > 0 ? "Opened \(count) Chrome Web Store page\(count == 1 ? "" : "s") — click “Add to Chrome” on each." : nil
-    let subtitle = [summary.flatMap(resultSubtitle), extensionsNote].compactMap { $0 }.joined(separator: "\n")
+    let adding = flow.installer.map { !$0.isFinished } ?? false
+    let note = adding ? "Your extensions are still being added." : nil
+    let subtitle = [summary.flatMap(resultSubtitle), note].compactMap { $0 }.joined(separator: "\n")
     showResultToast(ToastRequest(id: "browserImport.done", title: "Imported from \(summary?.browser.displayName ?? "your browser")",
                                    subtitle: subtitle.isEmpty ? nil : subtitle,
                                    icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
@@ -979,8 +1012,14 @@ final class ImportFlow {
   var browsers: [ImportBrowserOption] = []
 
   var browser: ImportBrowser?
+  /// The browser's profiles, the last used first, each ticked unless in `excludedProfiles` (every
+  /// profile comes over by default; with one there's nothing to tick).
   var profiles: [ImportProfile] = []
+  /// The first ticked profile (it goes into Personal).
   var profile: ImportProfile?
+  var excludedProfiles: Set<String> = []
+  /// Each profile's counts (`ImportSystem.scan`), by `ImportProfile.id`.
+  var profileScans: [String: BrowserImportScan] = [:]
   /// The selected browser's kinds, in the options order, with counts once scanned.
   var kinds: [ImportKindOption] = []
   var selectedTypes: Set<ImportDataType> = []
@@ -1000,7 +1039,8 @@ final class ImportFlow {
   var promptLog: [ImportPermission] = []
   var showOptions = false
   var extensions: [ImportedExtension] = []
-  var requestedExtensionIDs: Set<String> = []
+  /// Their installs, once the import is over (`ImportSystem.installExtensions`).
+  var installer: ImportExtensionInstaller?
   @ObservationIgnored var cancelFlag: ImportCancelFlag?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).
@@ -1034,11 +1074,42 @@ final class ImportFlow {
   var errorMessage: String? { problem?.message }
   var needsFullDiskAccess: Bool { access == .needsFullDiskAccess || access == .waitingForFullDiskAccess }
 
-  func apply(_ scan: BrowserImportScan) {
-    self.scan = scan
-    profiles = scan.profiles
-    if profile == nil { profile = scan.profile }
-    for index in kinds.indices { kinds[index].count = scan.counts[kinds[index].type] ?? 0 }
+  /// Two or more profiles: the pages tick them.
+  var showsProfiles: Bool { profiles.count > 1 }
+  /// The browser's default profile goes into Personal (or its only one, or none listed).
+  func goesToPersonal(_ profile: ImportProfile?) -> Bool { profile == nil || profile!.isDefault || profiles.count <= 1 }
+  /// No kind, or (profiles shown) no profile, is ticked: there's nothing to bring over.
+  var nothingSelected: Bool { selectedTypes.isEmpty || (showsProfiles && includedProfiles.isEmpty) }
+  /// The ticked profiles, in order.
+  var includedProfiles: [ImportProfile] { profiles.filter { !excludedProfiles.contains($0.id) } }
+  func isIncluded(_ profile: ImportProfile) -> Bool { !excludedProfiles.contains(profile.id) }
+
+  /// Every profile's scan (the last used first).
+  func apply(_ scans: [BrowserImportScan]) {
+    guard let first = scans.first else { return }
+    profiles = first.profiles
+    profileScans = [:]
+    for scan in scans { if let profile = scan.profile { profileScans[profile.id] = scan } }
+    if profileScans.isEmpty { scan = first }
+    recount()
+    if profileScans.isEmpty { for index in kinds.indices { kinds[index].count = first.counts[kinds[index].type] ?? 0 } }
+  }
+
+  /// The kinds' counts and the scan the pages show: the ticked profiles' sum.
+  func recount() {
+    profile = includedProfiles.first
+    let scans = includedProfiles.compactMap { profileScans[$0.id] }
+    guard !profileScans.isEmpty else { return }
+    var combined = BrowserImportScan(browser: browser ?? .chrome, profiles: profiles)
+    combined.profile = profile
+    combined.blocked = profileScans.values.contains(where: \.blocked)
+    for scan in scans { combined.counts.merge(scan.counts, uniquingKeysWith: +) }
+    let sidebars = scans.compactMap(\.spaces)
+    if !sidebars.isEmpty {
+      combined.spaces = ImportedSidebar(workspaces: sidebars.flatMap(\.workspaces), applets: sidebars.flatMap(\.applets))
+    }
+    scan = combined
+    for index in kinds.indices { kinds[index].count = combined.counts[kinds[index].type] ?? 0 }
   }
 
   func handle(_ event: BrowserImportEvent) {
@@ -1236,6 +1307,7 @@ extension BrowserImportSummary {
     result.cookies += other.cookies
     result.passwords += other.passwords
     result.extensions += other.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+    result.unnamedFolders += other.unnamedFolders
     result.succeeded.formUnion(other.succeeded)
     for type in other.succeeded { result.failures[type] = nil }
     for (type, error) in other.failures where !result.succeeded.contains(type) { result.failures[type] = error }

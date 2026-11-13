@@ -44,7 +44,10 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2eTreeContext() -> E2ETreeContext {
     var c = E2ETreeContext()
-    c.orderedLockedTabList = app?.preferences.orderedLockedTabList ?? false
+    // The Locked section's order only with it on (Classic sidebar off); main's "Keep locked pages on top" otherwise.
+    let section = app?.preferences.lockedSectionEnabled ?? false
+    c.checksLockedSection = section
+    c.orderedLockedTabList = !section && (app?.preferences.orderedLockedTabList ?? false)
     if let list = app?.dragController.tabList, list.table != nil, app?.sidebar.tabDrag == nil {
       c.renderedTabRows = list.rows.compactMap { $0.tab?.id.uuidString }
       c.renderedWorkspaceID = library?.currentWorkspace?.id.uuidString
@@ -96,7 +99,7 @@ final class E2EShellAdapter: E2EShellDriving {
   func e2eCreateTab(url: URL, workspaceID: String?, parentID: String?, select: Bool) async -> String {
     guard let app else { return "" }
     let parent = parentID.flatMap(tab)
-    let t = app.actions.createTab(in: workspace(workspaceID), url: url, switchToTab: select, parent: parent, createLastTab: parent == nil)
+    let t = app.actions.createTab(in: workspace(workspaceID), url: url, switchToTab: select, parent: parent, placement: parent == nil ? .end : .nextToOpener)
     await settle(0.02)
     return t?.id.uuidString ?? ""
   }
@@ -106,7 +109,7 @@ final class E2EShellAdapter: E2EShellDriving {
     var made: [BrowserTab] = []
     for (i, url) in urls.enumerated() {
       let parent = i < parents.count ? parents[i].map { made[$0] } : nil
-      if let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, createLastTab: parent == nil) { made.append(t) }
+      if let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, placement: parent == nil ? .end : .nextToOpener) { made.append(t) }
     }
     return made.map(\.id.uuidString)   // no settling: callers wait for what they need (perf measures the actions alone)
   }
@@ -267,6 +270,8 @@ final class E2EShellAdapter: E2EShellDriving {
     case .newWorkspaceButton: return "newWorkspaceButton"
     case .emptyArea: return "emptyArea"
     case .createPage: return "createPage"
+    case .lockedSection: return "lockedSection"
+    case .sideLockedSection: return "sideLockedSection"
     case .applets: return "applets"
     case .folder: return "folder"
     }

@@ -98,9 +98,7 @@ public enum ArcSidebarParser {
 
   /// `candidate` when it's one emoji or an SF Symbol name.
   static func validIcon(_ candidate: String) -> String? {
-    if candidate.count == 1, candidate.unicodeScalars.contains(where: { $0.properties.isEmoji && ($0.properties.isEmojiPresentation || $0.value > 0x238C) }) {
-      return candidate
-    }
+    if candidate.isSingleEmoji { return candidate }
     return NSImage(systemSymbolName: candidate, accessibilityDescription: nil) != nil ? candidate : nil
   }
 

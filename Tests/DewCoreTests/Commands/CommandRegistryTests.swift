@@ -309,7 +309,7 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.clearWorkspace)
     guard case .sensitiveOperation(let op) = env.modals.modal else { return XCTFail() }
     XCTAssertEqual(op.title, "sweep sweep")
-    XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages will be spared.")
+    XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages and everything above the line will be spared.")
     XCTAssertEqual(op.buttons.map(\.title), ["Clean up", "Cancel"])
     op.buttons[0].action()
     XCTAssertTrue(context.log.contains("clearWorkspace(\(context.currentWorkspaceID!))"))
@@ -344,7 +344,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(rows.first?.row.title, "New workspace")
     XCTAssertEqual(rows.first?.shortcutStrings, ["w"])
     XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && !$0.row.shiftOption })
-    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && $0.row.shiftOption && $0.row.subtitle == "in Split Screen" })
+    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && $0.row.shiftOption && $0.row.subtitle == "in a Side Page" })
   }
 
   func testClassicTrapShowsAboutShortcuts() {

@@ -722,6 +722,10 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   BOOL _forcedWidgetClose;
   double _widgetsSeenSinceMs;
   double _suppressPostInstallTabsUntilMs;
+  // An import's installs (extension id -> until, ms): its own pages from queueing to 10 s after it's in; websites and
+  // blank pages only from the store's answer to 10 s after it's in.
+  NSMutableDictionary<NSString*, NSNumber*>* _quietInstallPagesUntilMs;
+  NSMutableDictionary<NSString*, NSNumber*>* _quietInstallSitesUntilMs;
   NSMutableSet<NSString*>* _initializedIsolatedProfiles;
   NSMutableSet<NSString*>* _initializedContextKeys;                            // DewProfileContextKey
   NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* _whenContextReady;
@@ -1781,7 +1785,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
     });
     return;
   }
-  if (syncQuiet || dew::NowMs() < _suppressPostInstallTabsUntilMs) {
+  // An import installing extensions: what they open on their own (welcome, help pages) is closed unseen, below.
+  BOOL importQuiet = kind == DewProfileKindShared && [self hasQuietExtensionInstalls];
+  if (syncQuiet || importQuiet || dew::NowMs() < _suppressPostInstallTabsUntilMs) {
     // After a Web Store install Chrome opens a New Tab page in a tabbed window just to anchor its "extension added"
     // bubble (our windows have no toolbar). Dew shows its own confirmation: drop that tab silently.
     __weak DewEngineCore* weakSelf = self;
@@ -1802,13 +1808,51 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
         [browser close:YES];
         return;
       }
-      if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
-          [url hasPrefix:@"chrome-search://"]) {
-        dew::Log("closing Chrome's post-install tab (%s)", logged.c_str());
-        [browser close:YES];
-        return;
+      void (^deliverOrDrop)(void) = ^{
+        DewEngineCore* s2 = weakSelf;
+        if (!s2 || browser.isClosed) {
+          return;
+        }
+        if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
+            [url hasPrefix:@"chrome-search://"]) {
+          dew::Log("closing Chrome's post-install tab (%s)", logged.c_str());
+          [browser close:YES];
+          return;
+        }
+        [s2 deliverUnparentedBrowser:browser];
+      };
+      if (importQuiet) {
+        BOOL mayWait = NO;
+        if (NSString* owner = [s quietInstallOwningTabURL:url mayWait:&mayWait]) {
+          dew::Log("closing a tab Chrome opened (%s) as an import installs %s", logged.c_str(), owner.UTF8String);
+          [browser close:YES];
+          return;
+        }
+        if (mayWait) {
+          // A website while an install waits on the store's answer: the extension's onInstalled can open it a moment
+          // before that answer reaches here. Asked again once it may have.
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            DewEngineCore* s2 = weakSelf;
+            if (!s2 || browser.isClosed) {
+              return;
+            }
+            NSString* later = browser.url.absoluteString ?: url;
+            CefRefPtr<CefBrowser> laterCB = browser.cefBrowser;
+            if (laterCB && laterCB->GetMainFrame()) {
+              later = dew::ToNS(laterCB->GetMainFrame()->GetURL()) ?: later;
+            }
+            if (NSString* owner = [s2 quietInstallOwningTabURL:later mayWait:nil]) {
+              dew::Log("closing a tab Chrome opened (%s) as an import installs %s",
+                      dew::LogAddress(NO, dew::ToStd(later)).c_str(), owner.UTF8String);
+              [browser close:YES];
+              return;
+            }
+            deliverOrDrop();
+          });
+          return;
+        }
       }
-      [s deliverUnparentedBrowser:browser];
+      deliverOrDrop();
     });
     return;
   }
@@ -1844,6 +1888,93 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 
 - (void)suppressPostInstallTabsFor:(NSTimeInterval)seconds {
   _suppressPostInstallTabsUntilMs = dew::NowMs() + seconds * 1000;
+}
+
+// An import's extension installs (`installWebStoreExtension:…`): the tabs and windows Chrome opens for one on its own
+// (its welcome or help page, from its onInstalled) are closed before they reach the app. Only tabs Chrome itself creates
+// come here (`adoptUnparentedBrowser:`): never a page the person opens in Dew, nor a page's pop-up. Its own pages
+// (chrome-extension://<id>/…) close from its queueing to 10 s after it's in; a website or blank page, which Chrome
+// doesn't say the opener of, only from the store's answer that it's installing to 10 s after it's in, so a page the
+// person opens through another extension during a long import (its prompt waiting, say) isn't closed.
+static const double kQuietInstallAfterMs = 10000;
+static const double kQuietInstallQueuedMs = 15 * 60 * 1000;  // a cap: the account closing clears it sooner
+
+- (void)beginQuietTabsForExtensionInstall:(NSString*)identifier {
+  if (!_quietInstallPagesUntilMs) {
+    _quietInstallPagesUntilMs = [NSMutableDictionary dictionary];
+    _quietInstallSitesUntilMs = [NSMutableDictionary dictionary];
+  }
+  _quietInstallPagesUntilMs[identifier] = @(dew::NowMs() + kQuietInstallQueuedMs);
+  [_quietInstallSitesUntilMs removeObjectForKey:identifier];
+}
+
+- (void)storeAnsweredQuietInstall:(NSString*)identifier mayInstall:(BOOL)mayInstall {
+  if (mayInstall && _quietInstallPagesUntilMs[identifier]) {
+    _quietInstallSitesUntilMs[identifier] = @(dew::NowMs() + kQuietInstallAfterMs);
+  }
+}
+
+- (void)endQuietTabsForExtensionInstall:(NSString*)identifier installed:(BOOL)installed {
+  if (!_quietInstallPagesUntilMs[identifier]) {
+    return;  // the account closed meanwhile
+  }
+  const double until = dew::NowMs() + kQuietInstallAfterMs;
+  _quietInstallPagesUntilMs[identifier] = @(until);
+  if (installed) {
+    _quietInstallSitesUntilMs[identifier] = @(until);
+  } else {
+    [_quietInstallSitesUntilMs removeObjectForKey:identifier];
+  }
+}
+
+- (BOOL)testHasQuietExtensionInstalls {
+  return [self hasQuietExtensionInstalls];
+}
+
+- (void)forgetQuietInstallTabs {
+  [_quietInstallPagesUntilMs removeAllObjects];
+  [_quietInstallSitesUntilMs removeAllObjects];
+}
+
+static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until, double now) {
+  // 2 s past the window: a tab's URL is read 400 ms after adoption (and again 1.5 s later while it waits).
+  for (NSString* identifier in until.allKeys) {
+    if (until[identifier].doubleValue + 2000 < now) {
+      [until removeObjectForKey:identifier];
+    }
+  }
+}
+
+- (BOOL)hasQuietExtensionInstalls {
+  const double now = dew::NowMs();
+  PruneQuietInstalls(_quietInstallPagesUntilMs, now);
+  PruneQuietInstalls(_quietInstallSitesUntilMs, now);
+  return _quietInstallPagesUntilMs.count > 0;
+}
+
+// The installing extension a tab Chrome opened belongs to: its own page, or a website or blank page while an install's
+// window for those is open (Chrome doesn't say which extension asked). Another extension's page is left alone. A
+// website while an install still waits on the store's answer: `mayWait` (ask again shortly).
+- (nullable NSString*)quietInstallOwningTabURL:(NSString*)url mayWait:(nullable BOOL*)mayWait {
+  [self hasQuietExtensionInstalls];
+  if (_quietInstallPagesUntilMs.count == 0) {
+    return nil;
+  }
+  NSURL* parsed = [NSURL URLWithString:url];
+  NSString* scheme = parsed.scheme.lowercaseString ?: @"";
+  if ([scheme isEqualToString:@"chrome-extension"]) {
+    return _quietInstallPagesUntilMs[parsed.host ?: @""] ? parsed.host : nil;
+  }
+  if (url.length == 0 || [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] ||
+      [url isEqualToString:@"about:blank"]) {
+    if (NSString* owner = _quietInstallSitesUntilMs.allKeys.firstObject) {
+      return owner;
+    }
+    if (mayWait) {
+      *mayWait = YES;
+    }
+  }
+  return nil;
 }
 
 // MARK: User scripts

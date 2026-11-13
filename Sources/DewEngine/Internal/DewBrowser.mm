@@ -17,6 +17,7 @@
 #import "DewClient.h"
 #import "DewPersonInput.h"
 #import "DewScrollInput.h"
+#include "DewTopSampleBackoff.h"
 #include <libproc.h>
 #include <signal.h>
 
@@ -1059,6 +1060,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _topDirty;             // the renderer: something at the page's top changed; its new signature is on the way
   NSTimeInterval _topDirtyAt;
   NSTimeInterval _lastDirtyAt, _topChurnSince;  // changes at the top arriving without a pause since then
+  double _topChurnInterval;                      // seconds between captures while the top churns (the backoff)
+  NSUInteger _topSampleBackoffs;                 // times the backoff lengthened that wait (diagnostics)
   NSUInteger _churnEndCheck;
   // Bumped by anything that makes a capture under way stale: scrolling, reaching or leaving the top, the top changing,
   // a resize or zoom. Checked at a capture's completion and again after the grace.
@@ -2339,6 +2342,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   _lastWidthChangeTime = DewUptime();
   ++_activityGeneration;
   _topSampleGeometryRetries = 0;
+  _topChurnInterval = 1.0;  // the edge shown was measured at the old width: no backoff before the new one
   if (!_topEdgeSampled) {
     return;  // the document's own samples are still to come
   }
@@ -3410,6 +3414,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _pageScrollSettled = YES;
   _topSignature = nil;
   _acceptedSignature = nil;
+  _topChurnInterval = 1.0;
   _documentURL = documentURL;
   _topEdgePageURL = nil;
   _topSampleGeometryRetries = 0;
@@ -4006,6 +4011,7 @@ static NSColor* ParseCSSColor(NSString* s) {
       const NSTimeInterval now = DewUptime();
       if (now - _lastDirtyAt > 1.0) {
         _topChurnSince = now;
+        _topChurnInterval = 1.0;  // a new run of changes starts at a capture a second
       }
       _lastDirtyAt = now;
       if ([self topChurning]) {
@@ -4346,7 +4352,9 @@ static NSColor* ParseCSSColor(NSString* s) {
     return;
   }
   const NSTimeInterval now = DewUptime();
-  NSTimeInterval readyAt = MAX(_topSampleNotBefore, _lastTopSampleTime + 1.0);  // one full-surface capture a second
+  // One full-surface capture a second; less often amid churn that changes nothing (DewTopSampleBackoff.h).
+  const double interval = [self topChurning] ? MAX(1.0, _topChurnInterval) : 1.0;
+  NSTimeInterval readyAt = MAX(_topSampleNotBefore, _lastTopSampleTime + interval);
   readyAt = MAX(readyAt, _lastWidthChangeTime + kTopSampleWidthSettle);
   const DewScrollInputState input = [self scrollInput];
   if (input.lastInput > 0) {
@@ -4560,6 +4568,9 @@ static NSColor* ParseCSSColor(NSString* s) {
                 backing:(CGFloat)backing
            surfaceWidth:(size_t)surfaceWidth {
   BOOL changed = NO;
+  // What the backoff counts as a change: as `changed`, but a nil colour (a nonuniform strip) again is no change.
+  BOOL shownChanged = !(c == _pageTopColor || [c isEqual:_pageTopColor]);
+  BOOL accepted = NO;  // the band's measurement taken from this capture (not discarded for its geometry)
   if (![c isEqual:_pageTopColor]) {  // Magic's sample: as before, from any capture (at the page's top)
     _pageTopColor = c;
     changed = YES;
@@ -4576,6 +4587,7 @@ static NSColor* ParseCSSColor(NSString* s) {
       [self scheduleTopColorSample:kTopSampleWidthSettle];
     }
   } else {
+    accepted = YES;
     _topSampleGeometryRetries = 0;
     _topEdgeWidth = pageWidth;
     _topEdgeZoom = zoom;
@@ -4589,7 +4601,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     const BOOL provisional = [topKey isEqualToString:@"~"] && loadingAtStart;
     if (provisional != _topEdgeProvisional) {
       _topEdgeProvisional = provisional;
-      changed = YES;
+      changed = shownChanged = YES;
     }
     if (provisional && !_isLoading) {
       [self requestTopSample:0.25];  // loading ended while it was taken: replaced by one taken now
@@ -4605,17 +4617,22 @@ static NSColor* ParseCSSColor(NSString* s) {
     // Announced with the next change only: a capture confirming what's shown changes nothing for the app.
     if (!_topEdgeSampled) {
       _topEdgeSampled = YES;
-      changed = YES;
+      changed = shownChanged = YES;
     }
     if (edge != _topEdge && ![edge isEqual:_topEdge]) {
       _topEdge = edge;
-      changed = YES;
+      changed = shownChanged = YES;
     }
     if (pageURL != _topEdgePageURL && ![pageURL isEqual:_topEdgePageURL]) {
       _topEdgePageURL = pageURL;
-      changed = YES;
+      changed = shownChanged = YES;
     }
   }
+  const double interval = dew::NextTopChurnInterval(_topChurnInterval, accepted, shownChanged, [self topChurning]);
+  if (interval > MAX(1.0, _topChurnInterval) && ++_topSampleBackoffs == 1) {
+    Log("top sample: browser %ld backs off amid a busy top", (long)self.cefIdentifier);  // once a browser
+  }
+  _topChurnInterval = interval;
   if (changed) {
     [self notify:DewStateFieldColors];
   }
@@ -5729,7 +5746,7 @@ static NSString* DewAXString(id node, NSString* attribute);
       [s2->_engine installWebStoreExtensionInSharedProfile:identifier
                                                   manifest:manifest
                                                       name:name
-                                                completion:^(BOOL installed) {
+                                                completion:^(BOOL installed, NSString*) {
                                                   DewBrowser* s3 = weakSelf;
                                                   if (!s3 || s3->_closed) {
                                                     return;
@@ -6245,6 +6262,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"acceptedTopKey"] = _acceptedTopKey ?: @"";
   d[@"pageScrollSettled"] = @(_pageScrollSettled);
   d[@"topSampleReuses"] = @(_topSampleReuses);
+  d[@"topSampleBackoffs"] = @(_topSampleBackoffs);
+  d[@"topChurnInterval"] = @(_topChurnInterval);
   d[@"topSampleInputDeferrals"] = @(_topSampleInputDeferrals);
   d[@"topSampleProtectedHolds"] = @(_topSampleProtectedHolds);
   d[@"hasProtectedVideo"] = @(_hasProtectedVideo);

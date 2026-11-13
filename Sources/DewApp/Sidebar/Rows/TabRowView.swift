@@ -68,6 +68,15 @@ struct TabRowView: View {
   private var hovered: Bool { tab.liveState.sidebarHover != .none && !app.sidebar.isDragging }
   /// The left third of the pill: the select-box zone (the favicon turns into the grip).
   private var hoveringLeftHalf: Bool { hovered && tab.liveState.sidebarHover == .grip }
+  /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
+  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
+  /// locked pages) only with the pointer, at once: the place says they're locked, and every row there looks the same.
+  private var showsLock: Bool {
+    if isLongHovered && hovered { return true }
+    guard tab.locked else { return false }
+    return hovered || !LockedSection.contains(tab)
+  }
+
   /// ✓ shows on a hovered row, unlocked and not being renamed.
   private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
   /// The pointer is on the ✓: the title strikes through, its sub-pages' too ("mark as done" preview).
@@ -146,7 +155,6 @@ struct TabRowView: View {
         .onChange(of: mouseDown) { _, down in press(down) }
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
-        .dewPointerStyle(isActiveRow ? nil : .link)
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
@@ -165,6 +173,8 @@ struct TabRowView: View {
     }
     .frame(height: Metrics.tabRowPitch)
     .dewToolTipLane()
+    // Its title, lock and mini-window button keep a tooltip only while the list has the row under the pointer.
+    .dewToolTipRowHovered(hovered)
     // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
     // when it has none, so the title shows as the placeholder.
     .onChange(of: isRenaming) { _, renaming in
@@ -186,6 +196,7 @@ struct TabRowView: View {
     // pages for scroll / drag performance): drop the previous page's rename text, hover and press, and its ✓ preview.
     .onChange(of: tab.id) { old, _ in
       app.sidebar.hover.dropDonePreview(ofTabID: old)
+      if app.sidebar.pageButtonHoverID == old { app.sidebar.pageButtonHoverID = nil }
       endHover()
       pressRelease?.cancel()
       pressed = false
@@ -239,8 +250,11 @@ struct TabRowView: View {
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
-                            || (app.sidebar.hoveringCleanUp && !tab.locked),
-                          revealsTitle: !showRenameNudge)
+                            || (app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)),
+                          // The page's card shows its whole title (`PageHoverCardController`): no tooltip as well. A page on
+                          // screen has no card, so it keeps its tooltip.
+                          revealsTitle: !showRenameNudge
+                            && !(app.preferences.pagePreviews && !app.runtime.visibleTabIDs.contains(tab.id)))
             }
             if showRenameNudge {
               Text("double-click to rename")
@@ -334,6 +348,7 @@ struct TabRowView: View {
         .transition(.simplePivotY(reversed: true, policy: animationPolicy))
     } else if showCaretIcon {
       CollapseCaret(tab: tab)
+        .pageRowButtonHover(tab, app: app)
     } else {
       TabRowIcon(tab: tab, isHighlighted: isHighlighted, showBackToLockedURL: showGoBackToLockedURL,
                  isRenaming: isRenaming, hoveringLeftHalf: hoveringLeftHalf, renameWithDew: renameWithDew)
@@ -365,7 +380,7 @@ struct TabRowView: View {
           .accessibilityIdentifier("tabRow.options")
           .e2eFrame("tabRow.options.\(tab.id.uuidString)")
         }
-        if (isLongHovered && hovered) || tab.locked {
+        if showsLock {
           // Quieter on rows that aren't active, but there: at 0.2 an unselected locked row's lock all but vanished.
           let opacity: Double = isActiveRow || hovered ? 1 : 0.5
           LockToggle(tab: tab)
@@ -409,7 +424,8 @@ struct TabRowView: View {
                                 action: commitRename)
       }
     }
-    .animationWrapper(.interactiveSpring(), value: isLongHovered || tab.locked)
+    .animationWrapper(.interactiveSpring(), value: showsLock)
+    .pageRowButtonHover(tab, app: app)
   }
 
   // MARK: Actions
@@ -653,6 +669,8 @@ struct BackToLockedURLButton: View {
                               shortcut: tab.displayInSideView ? app.keycaps(.goBackToSideLockedUrl) : app.keycaps(.goBackToMainLockedUrl))],
                   side: .trailing)
       .accessibilityLabel("Go back to locked page")
+      // In the icon slot or after it: either way the page's card makes way for its tooltip.
+      .pageRowButtonHover(tab, app: app)
   }
 }
 
@@ -682,7 +700,7 @@ struct LockToggle: View {
       .tabActionStyle(.icon, hovering: $hovered)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .dewToolTip([DewToolTip(tab.locked ? "Unlock page" : "Lock page")], side: .trailing)
     .accessibilityLabel(tab.locked ? "Unlock page" : "Lock page")
     .accessibilityIdentifier("tabRow.lock")
@@ -709,5 +727,5 @@ struct MiniWindowButton: View {
 
 /// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`).
 private struct PillButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { configuration.label }
+  func makeBody(configuration: Configuration) -> some View { configuration.label.dewButtonPointer() }
 }

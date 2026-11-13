@@ -18,9 +18,11 @@ enum SetupSnapshots {
       let locator = importer.locator, keys = importer.keyProvider
       importer.locator = BrowserImportLocator(homeDirectory: home)
       importer.keyProvider = E2EScriptedKeychain(answers: Array(repeating: FixtureChromeHome.safeStoragePassword, count: 8))
+      importer.webStore = E2EScriptedWebStore() // its extension "installs" with nothing fetched
       restore = {
         importer.locator = locator
         importer.keyProvider = keys
+        importer.webStore = nil
         try? FileManager.default.removeItem(at: home)
       }
     }

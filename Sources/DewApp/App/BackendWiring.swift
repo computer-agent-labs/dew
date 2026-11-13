@@ -101,7 +101,7 @@ extension AppDelegate {
     backend.openURL = { [weak app] url in
       guard let app else { return }
       let inbox = app.actions.ensureSharedWithMe()
-      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, createLastTab: true) { app.actions.goToTab(tab) }
+      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, placement: .sectionTop) { app.actions.goToTab(tab) }
     }
     backend.presentSignIn = { [weak env] in env?.modals.present(.signIn) }
     backend.toast = { [weak app] title, subtitle, icon, negative in

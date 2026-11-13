@@ -333,6 +333,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.refreshDisplayedTabs()
   }
 
+  var isSplitScreenOpen: Bool { app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView }
+
   func showSideHome() {
     if app.rightPanel.sideViewType == .sideWebView { app.rightPanel.sideViewType = .home }
   }
@@ -409,7 +411,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       // Another "#…" of the open page: it scrolls there.
       if url.fragment != nil, alreadyOpen.url != url { app.runtime.navigate(alreadyOpen, to: url) }
     } else {
-      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }
+      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
       tab = made
       // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
       tab.liveState.openingFromExternalLink = true
@@ -459,11 +461,19 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   private func move(_ tab: BrowserTab, toRuleWorkspace workspace: Workspace) -> (moved: Bool, reloaded: Bool) {
     guard workspace !== tab.workspace else { return (false, false) }
     app.actions.moveTab(tab, to: workspace, canUndo: false)
-    guard let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) else {
-      return (true, false)
+    return (true, reopenInWorkspaceProfile([tab]))
+  }
+
+  /// Pages moved to another workspace: each one whose browser is in another cookie jar than its workspace's now
+  /// (`TabRuntime.reload` builds it again in the workspace's profile) opens again there.
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool {
+    var reopened = false
+    for tab in tabs {
+      guard let browser = app.runtime.browser(for: tab), !browser.profile.isSameJar(as: app.runtime.expectedProfile(for: tab)) else { continue }
+      app.runtime.reload(tab)
+      reopened = true
     }
-    app.runtime.reload(tab)
-    return (true, true)
+    return reopened
   }
 
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window on `screen` (the bar's), Dew brought forward with it.
@@ -499,7 +509,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     tab.liveState.openingFromExternalLink = false
     if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
       guard let url = tab.url,
-            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, createLastTab: workspace.isSharedWithMe) else { return }
+            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, placement: .sectionTop) else { return }
       closeMiniWindow(tab)
       app.actions.goToTab(copy)
       app.services.windows?.showActiveWindow()

@@ -42,6 +42,12 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   public var bundleIdentifier: String?
   /// The code-signing team of the agent's process, when it's signed (informational: names can be copied, signatures less so).
   public var signedBy: String?
+  /// One of several runs inside the same process, each stopped on its own: a Dew Agent chat. Its Stop, marker and row in the
+  /// menu bar are its own (`DewCaller.processKey`); grants stay the agent's (`key`). Nil for an agent's own process.
+  public var run: String?
+  /// What the person sees of that run beside the agent's name, in the menu bar and on the marker ("Dew Agent · Shopping"):
+  /// the chat's workspace. Not part of who it is: grants and Stop never read it.
+  public var runTitle: String?
 
   public enum SessionKind: String, Sendable, Codable {
     /// The agent's own process: the session lasts until it quits.
@@ -54,9 +60,9 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   }
 
   public init(name: String, key: String, kind: Kind, session: AgentSession, sessionKind: SessionKind = .own,
-              bundleIdentifier: String? = nil, signedBy: String? = nil) {
+              bundleIdentifier: String? = nil, signedBy: String? = nil, run: String? = nil) {
     self.name = name; self.key = key; self.kind = kind; self.session = session; self.sessionKind = sessionKind
-    self.bundleIdentifier = bundleIdentifier; self.signedBy = signedBy
+    self.bundleIdentifier = bundleIdentifier; self.signedBy = signedBy; self.run = run
   }
 }
 
@@ -141,6 +147,8 @@ public struct KnownAgent: Sendable {
     KnownAgent(key: "qwen-code", name: "Qwen Code", executables: ["qwen"], markers: ["@qwen-code/qwen-code"]),
     KnownAgent(key: "cline", name: "Cline", executables: ["cline"]),
     KnownAgent(key: "droid", name: "Factory Droid", executables: ["droid"]),
+    KnownAgent(key: "openclaw", name: "OpenClaw", executables: ["openclaw"], markers: ["openclaw"]),
+    KnownAgent(key: "hermes-agent", name: "Hermes Agent", executables: ["hermes"], markers: ["hermes-agent"]),
     KnownAgent(key: "claude", name: "Claude", bundleIdentifiers: ["com.anthropic.claudefordesktop"], runsOthers: true),
     KnownAgent(key: "chatgpt", name: "ChatGPT", bundleIdentifiers: ["com.openai.chat"], runsOthers: true),
     KnownAgent(key: "windsurf", name: "Windsurf", bundleIdentifiers: ["com.exafunction.windsurf"], runsOthers: true),

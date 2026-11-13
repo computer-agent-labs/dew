@@ -23,13 +23,15 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.colorScheme, .magic)
     XCTAssertTrue(prefs.enableAnimations)
     XCTAssertFalse(prefs.reduceHints)
+    XCTAssertTrue(prefs.pagePreviews, "page previews are on by default")
     XCTAssertFalse(prefs.orderedLockedTabList)
     XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
     XCTAssertTrue(prefs.enableAutomaticPageSuspension)
     XCTAssertFalse(prefs.showURLInTitleBar)
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
-    XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row is an experiment, off by default")
+    XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
+    XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
     XCTAssertTrue(prefs.prefer60FPS, "`prefer60FPS = true` by default: High refresh rate off")
     XCTAssertEqual(prefs.notificationSetting, .all)
@@ -47,9 +49,10 @@ final class PreferencesParityTests: XCTestCase {
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
       .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
-      .enableWorkspaceRow: K.enableWorkspaceRow,
+      .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
+      .pagePreviews: K.pagePreviews,
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
@@ -59,7 +62,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     // camelCase, one key each, none of the system's, and none the name a moved value comes from.
     XCTAssertEqual(Set(keys.values).count, keys.count)
-    let moved = Set(Preferences.legacyKeys.map(\.legacy) + ["prefer60FPS"])
+    let moved = Set(Preferences.legacyKeys.map(\.legacy) + ["prefer60FPS", K.legacyWorkspaceRow])
     for key in keys.values {
       XCTAssertTrue(key.first?.isLowercase == true && key.allSatisfy { $0.isLetter || $0.isNumber }, key)
       XCTAssertFalse(["NS", "Apple", "SU", "com."].contains(where: key.hasPrefix), key)
@@ -95,6 +98,26 @@ final class PreferencesParityTests: XCTestCase {
     for old in ["prefer60FPS", "preferredColorScheme", "downloadsFolderURL"] { XCTAssertNil(defaults.object(forKey: old), old) }
     defaults.set("light", forKey: "preferredColorScheme")
     XCTAssertEqual(Preferences(defaults: defaults).colorScheme, .dark, "a value already under the new name wins")
+  }
+
+  /// The "Workspace row" switch became Classic sidebar: a Mac that had the row on comes in with the
+  /// safe space off (the row still shows), one that had it off with Classic sidebar on; the old key goes.
+  func testWorkspaceRowSwitchBecomesClassicSidebar() {
+    defaults.set(true, forKey: "enableWorkspaceRow")
+    let rowOn = Preferences(defaults: defaults)
+    XCTAssertFalse(rowOn.classicSidebar)
+    XCTAssertTrue(rowOn.enableWorkspaceRow)
+    XCTAssertNil(defaults.object(forKey: "enableWorkspaceRow"))
+
+    defaults.removeObject(forKey: Preferences.Keys.classicSidebar)
+    defaults.set(false, forKey: "enableWorkspaceRow")
+    XCTAssertTrue(Preferences(defaults: defaults).classicSidebar)
+
+    // A value already under the new key wins over a leftover old one.
+    defaults.set(false, forKey: Preferences.Keys.classicSidebar)
+    defaults.set(false, forKey: "enableWorkspaceRow")
+    XCTAssertFalse(Preferences(defaults: defaults).classicSidebar)
+    XCTAssertNil(defaults.object(forKey: "enableWorkspaceRow"))
   }
 
   func testRetiredLiquidGlassSettingsAreRemoved() {

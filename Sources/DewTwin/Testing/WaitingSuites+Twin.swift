@@ -33,6 +33,7 @@ extension UISuites {
   func addMiniWindowPolishTests(_ s: E2ESuite) {}
   func addMiniWindowWorkspaceListTests(_ s: E2ESuite) {}
   func addNowPlayingTests(_ s: E2ESuite) {}
+  func addLazySearchKeysTests(_ s: E2ESuite) {}
   func addPeekTests(_ s: E2ESuite) {}
   func addReportsTests(_ s: E2ESuite) {}
   func addSendToAgentTests(_ s: E2ESuite) {}

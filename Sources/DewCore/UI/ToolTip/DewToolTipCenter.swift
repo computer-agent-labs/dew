@@ -33,9 +33,13 @@ public final class DewToolTipCenter {
     }
   }
 
+  /// Posted by `dismissAll`: what isn't a tooltip session but goes the same way listens (a page's preview card).
+  public static let didDismissAll = Notification.Name("DewToolTipCenter.didDismissAll")
+
   /// Takes every waiting or shown tooltip away, until the pointer leaves its control and comes back.
   public func dismissAll() {
     dismiss { _ in true }
+    NotificationCenter.default.post(name: Self.didDismissAll, object: self)
   }
 
   /// What the gate kept from showing has gone (a folder's peek closed): the tooltip whose delay ended meanwhile shows.
@@ -59,6 +63,29 @@ public final class DewToolTipCenter {
     active.remove(session)
     updateMonitor()
   }
+
+  /// One bubble at a time (else the Update card's tooltip and the last page's title tooltip can show together, the
+  /// title's hover having missed its exit): `session`'s is about to show while another is up. The one whose control
+  /// the pointer is on stays; the other goes (`session`'s doesn't show: false). With the pointer on neither, or in
+  /// hidden-desktop test runs (which never move the real pointer), the newer one wins.
+  func mayPresent(_ session: DewToolTipSession) -> Bool {
+    let others = active.allObjects.filter { $0 !== session && $0.presented }
+    guard !others.isEmpty else { return true }
+    if !Self.hiddenDesktopTest, session.pointerIsOver?() != true, others.contains(where: { $0.pointerIsOver?() == true }) {
+      return false
+    }
+    for other in others {
+      // Its window goes now; its state after this view update (it is another view's).
+      other.closeNow?()
+      Task { @MainActor [weak self, weak other] in
+        guard let self, let other else { return }
+        self.dismiss(other)
+      }
+    }
+    return true
+  }
+
+  private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
 
   /// A hint other than `session`'s is up: `session`'s shows at once.
   func anotherShown(than session: DewToolTipSession) -> Bool {
@@ -123,7 +150,8 @@ public final class DewToolTipCenter {
 
   private func handle(scroll: Bool) {
     guard scroll else {
-      dismissAll()
+      // Not `dismissAll`: a page's card watches clicks and keys itself, and keeps that row's card away after one.
+      dismiss { _ in true }
       return
     }
     timing.reset()

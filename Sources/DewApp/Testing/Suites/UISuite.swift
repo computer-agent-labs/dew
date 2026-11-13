@@ -247,11 +247,14 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.press(.escape, in: w)
         let ended = await ctx.poll(timeout: 1.5) { d.e2eDragProjection() == nil }
         let releaseAt = ctx.elapsedMs
-        // Back over the source row before releasing: the drop lands in the original slot.
-        await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), duration: 0.2)
+        // Back over the source row's place before releasing: the drop lands in the original slot. Its upper half: page 2
+        // is there by now, and at its exact middle the slot stays under it (the midline rule, `updateVertical`).
+        await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY + 8), duration: 0.2)
         await g.hover(0.1)
+        ctx.log("the slot before the release: \(d.e2eDragProjection().map { "\($0.anchorTabID.map { ctx.name(d, $0) } ?? "none"), above \($0.above)" } ?? "none"); target \((d as? E2EShellAdapter)?.dragHoveredTarget() ?? "none")")
         await g.release()
         await E2EInput.settle(0.2)
+        ctx.log("after the release: \(ctx.describe(d, ws))")
         if let escMonitor { NSEvent.removeMonitor(escMonitor) }
         ctx.log("Esc keyDown reached local monitors at \(escSeenAt.map { String(format: "%.0f ms", $0) } ?? "never"); mouse released at \(String(format: "%.0f ms", releaseAt))")
         // Esc does not cancel a drag — AppKit's mouse tracking loop holds key events until mouse-up.
@@ -972,6 +975,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Lazy Search's answers on the Mac: first, Return copies (UILazySearchAnswerTests.swift)
       addLazySearchAnswerTests(s)
 
+      // MARK: Lazy Search's ⌘⌫ with real keys: the line on an open page's row, no ⌘ lock (UILazySearchKeysTests.swift)
+      addLazySearchKeysTests(s)
+
       // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
       addPermissionGuideTests(s)
 
@@ -1019,6 +1025,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Workspace profiles: toggles move the shown page (UIWorkspaceProfileTests.swift)
       addWorkspaceProfileTests(s)
+      // MARK: The Workspaces sheet: every workspace's pages; go to one, drag one to another workspace (UIWorkspaceOverviewTests.swift)
+      addWorkspaceOverviewTests(s)
       // MARK: Extensions reach every profile's workspaces (UIExtensionProfileTests.swift)
       addExtensionProfileTests(s)
       // MARK: Installing: the Web Store prompt left unanswered, unpacked folders (UIExtensionInstallTests.swift)
@@ -1031,6 +1039,8 @@ final class UISuites: E2ESuiteProvider {
       addNowPlayingTests(s)
       // MARK: Tooltips draw their own bubble and tip (UIToolTipTests.swift)
       addToolTipTests(s)
+      // MARK: A page's preview card beside the sidebar (UIPageHoverCardTests.swift)
+      addPageHoverCardTests(s)
       // MARK: Applets (pinned pages above every shared-profile workspace's pages)
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
@@ -1834,5 +1844,21 @@ final class StressSuites: E2ESuiteProvider {
         ctx.metric("stress.close_all_50", Double(e2eNowNs() - t0) / 1e6)
       }
     }]
+  }
+}
+
+extension E2EContext {
+  /// The Locked section on for this test, as it was after. The sidebar suites test the Locked section's list; with Classic
+  /// sidebar on it's main's from before it.
+  /// Only the section: the switch would bring the workspace row in too (no workspace column), which these suites don't
+  /// test (`Preferences.lockedSectionForTests`). The rows are made again before the test goes on.
+  @MainActor func lockedSectionOn() async {
+    guard let app = (NSApp.delegate as? AppDelegate)?.appState, !app.preferences.lockedSectionEnabled else { return }
+    app.preferences.lockedSectionForTests = true
+    onCleanup {
+      app.preferences.lockedSectionForTests = nil
+      await E2EInput.settle(0.3)
+    }
+    await E2EInput.settle(0.3)
   }
 }
