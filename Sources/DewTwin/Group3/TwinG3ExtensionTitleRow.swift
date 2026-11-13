@@ -17,8 +17,17 @@ final class TwinExtensionTitleCluster: NSView {
   var inlineLimit: Int? { didSet { if inlineLimit != oldValue { sync() } } }
   var rowWidth: CGFloat = 0 { didSet { if rowWidth != oldValue { sync() } } }
   var rowHovered = false { didSet { if rowHovered != oldValue { sync() } } }
-  /// Whether the sidebar is on screen (the ghost's popover waits for it).
-  var sidebarShown: () -> Bool = { true }
+  /// Whether the sidebar is on screen (the ghost's popover waits for it). Set by the title row (on every layout), maybe
+  /// after the ghost was made: the ghost then watches what this one reads, once. Later settings are the same check, and
+  /// rebuilding the watch each time could drop a change it hasn't handled yet; a ghost made later reads it when it joins.
+  var sidebarShown: () -> Bool = { true } {
+    didSet {
+      guard !watchesRowSidebar else { return }
+      watchesRowSidebar = true
+      ghost?.rewatchSidebar()
+    }
+  }
+  private var watchesRowSidebar = false
   private let moreMenu: TwinExtensionOverflowButton
   private var icons: [String: TwinExtensionIconButton] = [:]
   private var order: [NSView] = []
@@ -559,6 +568,12 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
 
   private func watchSidebar() {
     sidebarWatch = TwinObservation(read: { [weak self] in _ = self?.sidebarShown() }, changed: { [weak self] _ in self?.sidebarChanged() })
+  }
+
+  /// The row's check changed under it: watch what it reads now (a show already wanted or scheduled goes on as it was).
+  func rewatchSidebar() {
+    guard window != nil else { return }
+    watchSidebar()
   }
 
   /// `.popover(isPresented: presented && sidebarShown)` and `.task(id: sidebarShown)`.
