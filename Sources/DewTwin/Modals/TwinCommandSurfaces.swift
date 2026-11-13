@@ -110,7 +110,16 @@ enum TwinCommandSurfaces {
     let grey = NSColor(white: ColorMath.isDark(appearance) ? 0.4 : 0.6, alpha: 1)
     // Over the whole window Core Image's own luminosity reproduces today's `.blendMode(.luminosity)` (the shell prompts'
     // identical tone matched it exactly); the swapped name washed the window light where today's dims it (in Settings).
-    return [fill(grey, 0.3, blend: "luminosityBlendMode", appearance: appearance, rawBlend: true)] + darker(appearance: appearance)
+    // `-TwinBackdropBlend a|b|c|d` (a measuring switch while the dark Settings dim is matched; a is today's choice):
+    // which Core Animation names stand for SwiftUI's luminosity on the grey and the black 8 %.
+    // a: grey luminosity, black colour · b: both luminosity · c: both colour · d: grey colour, black luminosity.
+    let variant = UserDefaults.standard.string(forKey: "TwinBackdropBlend") ?? "a"
+    let greyName = variant == "c" || variant == "d" ? "colorBlendMode" : "luminosityBlendMode"
+    let blackName = variant == "b" || variant == "d" ? "luminosityBlendMode" : "colorBlendMode"
+    let burn = NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1)
+    return [fill(grey, 0.3, blend: greyName, appearance: appearance, rawBlend: true),
+            fill(.black, 0.08, blend: blackName, appearance: appearance, rawBlend: true),
+            fill(burn, 0.45, blend: "colorBurnBlendMode", appearance: appearance)]
   }
 }
 
