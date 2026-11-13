@@ -430,22 +430,26 @@ enum TwinPrompts {
       return TwinPromptCard(app: app, title: request.title, icon: request.icon, iconFlipped: request.flipsIcon,
                             text: request.message.isEmpty ? nil : request.message, buttons: buttons, identifier: "modal.confirmation")
     case .jsDialog(let request, let tabTitle):
-      var field: NSTextField?
+      // prompt()'s field (`contentSpaciousTextField(inModal: true)`: plain, 10 × 8 pt in on the panel colour raised a step
+      // at 70 %, r7), seeded with the page's default; it takes the keys, not the page under the card.
+      var field: TwinG3Field?
+      var content: NSView?
       if request.kind == .prompt {
-        let f = NSTextField(string: request.defaultPrompt)
-        f.font = .systemFont(ofSize: 13)
+        let f = TwinG3Field(app: app, placeholder: "")
+        f.value = request.defaultPrompt
         field = f
-        TwinStub.notBuilt("prompt() field's spacious look")
-        DispatchQueue.main.async { f.window?.makeFirstResponder(f) }
+        content = TwinG3Stack([f], spacing: 0)
+        DispatchQueue.main.async { f.focus() }
       }
       let respond = { (accept: Bool) in
-        request.respond(accept: accept, text: request.kind == .prompt ? field?.stringValue : nil)
+        request.respond(accept: accept, text: request.kind == .prompt ? field?.value : nil)
         dismiss()
       }
+      field?.onSubmit = { respond(true) }
       var buttons = [TwinPromptCard.Button(title: "Got it!", role: .mainAction) { respond(true) }]
       if request.kind != .alert { buttons.append(TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }) }
       return TwinPromptCard(app: app, title: PromptCopy.alertTitle(tabTitle: tabTitle, origin: request.origin), icon: PromptCopy.fallbackAlertIcon,
-                            text: request.message, buttons: buttons, content: field, identifier: "modal.jsDialog")
+                            text: request.message, buttons: buttons, content: content, identifier: "modal.jsDialog")
     case .permission(let request, _):
       let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: true, note: nil)
       let buttons = [
