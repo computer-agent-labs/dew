@@ -418,6 +418,7 @@ final class TwinBasicButton: NSView {
     layer?.opacity = 0.7
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

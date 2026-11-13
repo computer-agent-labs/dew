@@ -722,6 +722,7 @@ final class TwinSitePreferencesView: NSView {
     reset.color = NSColor.secondaryLabelColor.opacity(0.3)
     reset.hoveredColor = (editor.canReset ? NSColor.mildDanger : NSColor.secondaryLabelColor).opacity(0.2)
     reset.alphaValue = editor.canReset ? 1 : 0.5
+    reset.isEnabled = editor.canReset
     title.textColor = .labelColor
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, max(0, reset.frame.minX - 6 - x + 4)), height: ts.height)

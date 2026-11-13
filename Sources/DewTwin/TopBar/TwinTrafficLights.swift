@@ -122,6 +122,8 @@ final class TwinTrafficLights: NSView {
       } else {
         setAccessibilityRole(.button)
         setAccessibilityLabel(label ?? "")
+        // Close and minimize are Dew's own buttons: the pointing hand (zoom is the native one).
+        TwinPointer.button(self)
       }
       setAccessibilityIdentifier(identifier)
       E2EViewFramesTwin.tag(self, identifier)

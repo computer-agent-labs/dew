@@ -320,6 +320,7 @@ final class TwinLinkButton: NSButton {
     target = self
     self.action = #selector(fire)
     if let identifier { setAccessibilityIdentifier(identifier) }
+    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
   }
 
   @available(*, unavailable)
@@ -328,11 +329,9 @@ final class TwinLinkButton: NSButton {
   @objc private func fire() { run() }
 
   override var isEnabled: Bool {
-    didSet { alphaValue = isEnabled ? 1 : 0.5 }
-  }
-
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
+    didSet {
+      alphaValue = isEnabled ? 1 : 0.5
+      if isEnabled != oldValue { TwinPointer.refresh(self) }
+    }
   }
 }

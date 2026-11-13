@@ -134,6 +134,7 @@ final class TwinContentNavigationButton: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

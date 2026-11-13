@@ -277,6 +277,8 @@ final class TwinPromptCard: NSView {
     /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centred.
     private let caps = NSView()
     private var shownCaps: (keys: [String], hovering: Bool, color: NSColor)?
+    /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
+    var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
 
@@ -305,6 +307,7 @@ final class TwinPromptCard: NSView {
       E2EViewFramesTwin.tag(self, id)
       caps.wantsLayer = true
       addSubview(caps)
+      TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
     }
 
     @available(*, unavailable)

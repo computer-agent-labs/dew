@@ -143,6 +143,7 @@ final class TwinCrashNoteCard: NSView {
       setAccessibilityLabel(title)
       setAccessibilityIdentifier(id)
       E2EViewFramesTwin.tag(self, id)
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -195,6 +196,7 @@ final class TwinCrashNoteCard: NSView {
       setAccessibilityLabel("Close")
       setAccessibilityIdentifier("sidebar.crashNote.close")
       E2EViewFramesTwin.tag(self, "sidebar.crashNote.close")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

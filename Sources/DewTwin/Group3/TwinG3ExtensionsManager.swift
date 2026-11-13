@@ -265,7 +265,7 @@ final class TwinExtensionsManager: NSView {
   final class InfoNudge: NSView {
     var gotIt: (() -> Void)?
     /// Off while it fades out (SwiftUI's leaving view takes no clicks).
-    var acceptsClicks = true
+    var acceptsClicks = true { didSet { if acceptsClicks != oldValue { TwinPointer.refresh(buttonPlate) } } }
     private let app: AppState
     private let bulb = TwinStillLayer()
     private let heading = twinG3Label("Extensions in Dew", font: TwinG3Fonts.rounded(17, .bold), alignment: .center, lines: 1)
@@ -304,6 +304,7 @@ final class TwinExtensionsManager: NSView {
       button.alignment = .center
       buttonPlate.addSubview(button)
       addSubview(buttonPlate)
+      TwinPointer.button(buttonPlate) { [weak self] in self?.acceptsClicks ?? false }
       E2EViewFramesTwin.tag(buttonPlate, "extensions.info.gotIt")
       E2EViewFramesTwin.tag(self, "extensions.info")
     }

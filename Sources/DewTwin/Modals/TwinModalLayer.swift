@@ -343,6 +343,7 @@ final class TwinModalStub: NSView {
     button.target = action
     button.action = #selector(ActionTarget.run)
     objc_setAssociatedObject(button, "twin.action", action, .OBJC_ASSOCIATION_RETAIN)
+    TwinPointer.button(button)
     for view in [self.title, text, button] as [NSView] { addSubview(view) }
   }
 

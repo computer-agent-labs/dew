@@ -108,7 +108,7 @@ final class TwinTabRow: NSView {
     self.isSubTab = isSubTab
     favicon = TwinFavicon(app: app)
     super.init(frame: .zero)
-    pointer = TwinPointer(on: self, wants: { [unowned self] in !self.tab.isActiveInTabList(appletOpen: self.appletOpen) })
+    pointer = TwinPointer(on: self)
     wantsLayer = true
     layerUsesCoreImageFilters = true
     fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]

@@ -236,6 +236,7 @@ final class TwinBackLink: NSView {
     setAccessibilityLabel(title)
     setAccessibilityIdentifier(id)
     E2EViewFramesTwin.tag(self, id)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -365,6 +366,7 @@ final class TwinSelectableRow: NSView, TwinListRow {
     setAccessibilityLabel(title)
     setAccessibilityIdentifier("preferences.row.\(id ?? title)")
     E2EViewFramesTwin.tag(self, "preferences.row.\(id ?? title)")
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -493,6 +495,7 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
     layer?.addSublayer(chevron)
     setAccessibilityRole(.popUpButton)
     setAccessibilityElement(true)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -622,6 +625,7 @@ final class TwinMenuCellList: NSView {
       setAccessibilityLabel(cell.title)
       setAccessibilityIdentifier("preferences.menuCell.\(cell.id ?? cell.title)")
       E2EViewFramesTwin.tag(self, "preferences.menuCell.\(cell.id ?? cell.title)")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -738,6 +742,8 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
   /// The versions button's box for its tooltip (`.dewToolTip("Versions")`); clicks go to the row.
   private let versionsHost = TwinClickThroughView()
   private var versionsTip: TwinToolTip?
+  /// The name's button inside its padding (7 × 14 pt), up to 8 pt before the versions or the switch: the pointing hand.
+  private var nameRect = CGRect.zero
   private let toggleSwitch = NSSwitch()
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -783,6 +789,11 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
     toggleSwitch.setAccessibilityIdentifier("preferences.toggle.\(id)")
     E2EViewFramesTwin.tag(toggleSwitch, "preferences.toggle.\(id)")
     addSubview(toggleSwitch)
+    // The name's button and the versions': the pointing hand; the switch keeps the arrow.
+    TwinPointer.region(self) { [weak self] point in
+      guard let self else { return false }
+      return self.nameRect.contains(point) || (!self.tweak.versions.isEmpty && self.versionsRect.contains(point))
+    }
     setAccessibilityIdentifier("preferences.row.\(id)")
     E2EViewFramesTwin.tag(self, "preferences.row.\(id)")
   }
@@ -827,6 +838,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
       versionsHost.frame = r
       end = r.minX - 8
     }
+    nameRect = CGRect(x: 14, y: 7, width: max(0, end - 14), height: max(0, bounds.height - 14))
     check.isHidden = !selected
     if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: app.palette.accent, appearance: appearance, scale: scale) {
       check.contents = c.image

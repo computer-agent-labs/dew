@@ -58,6 +58,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     defaultButton.action = #selector(pickDefault)
     defaultButton.isHidden = !hasDefault
     addSubview(defaultButton)
+    // `.dewPlain`: the pointing hand.
+    TwinPointer.button(defaultButton) { [weak self] in self?.defaultButton.isEnabled ?? false }
     searchBox.cornerRadius = 5
     searchBox.cornerCurve = .continuous
     layer?.addSublayer(searchBox)
@@ -187,6 +189,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(title)
+      TwinPointer.button(self)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -221,6 +224,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     init(app: AppState) {
       self.app = app
       super.init(frame: .zero)
+      // Over the cells only (they're drawn, not views).
+      TwinPointer.region(self) { [weak self] point in self?.cells.contains { $0.rect.contains(point) } ?? false }
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -245,6 +250,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       }
       contentHeight = y + 2
       hovered = nil
+      TwinPointer.refresh(self)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -380,6 +386,7 @@ final class TwinIconCustomDrop: NSView {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel("Drop an image here or click to upload from files")
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

@@ -248,6 +248,7 @@ final class TwinAddressRow: NSView {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel(text)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

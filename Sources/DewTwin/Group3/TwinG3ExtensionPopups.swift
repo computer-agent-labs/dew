@@ -230,6 +230,7 @@ final class TwinG3GlyphButton: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     restyle(animated: false)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -793,6 +794,7 @@ final class TwinG3TextButton: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

@@ -131,6 +131,7 @@ final class TwinAutofillTab: NSView {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel(title)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -430,7 +431,7 @@ final class TwinPasswordsLock: NSView {
   private let symbolSize: CGFloat
   private var button: TwinPromptCard.ActionButton?
   var unlock: (() -> Void)?
-  var authenticating = false { didSet { button?.alphaValue = authenticating ? 0.5 : 1 } }
+  var authenticating = false { didSet { button?.alphaValue = authenticating ? 0.5 : 1; button?.isEnabled = !authenticating } }
 
   /// The cards' lock says "Cards are locked" with a card (26 pt).
   init(app: AppState, symbol: String = "key.fill", symbolSize: CGFloat = 30, title: String = "Passwords are locked",
@@ -1103,7 +1104,10 @@ final class TwinPasswordGenerator: NSView {
       }
       bx -= size.width + 5
     }
-    if apply { save.alphaValue = generated == nil ? 0.5 : 1 }
+    if apply {
+      save.alphaValue = generated == nil ? 0.5 : 1
+      save.isEnabled = generated != nil
+    }
     y += bh + 15
     return y
   }

@@ -56,7 +56,6 @@ final class TwinWorkspaceOverview: NSView {
   private let title = TwinLabel(labelWithString: "Workspaces")
   private let archivedButton = ArchivedButton()
   private var archivedTip: TwinToolTip?
-  private var archivedPointer: TwinPointer?
   private let searchBox = Base()
   private let fieldBox = TwinStillShapeLayer()
   private let glassGlyph = TwinStillLayer()
@@ -106,7 +105,6 @@ final class TwinWorkspaceOverview: NSView {
     // The archived workspaces.
     archivedButton.app = app
     archivedButton.action = { [weak env] in env?.modals.present(.archivedWorkspaces) }
-    archivedPointer = TwinPointer(on: archivedButton)
     archivedTip = TwinToolTip(on: archivedButton, app: app, layer: .modal) { [DewToolTip("Show archived workspaces")] }
     addSubview(archivedButton)
     E2EViewFramesTwin.tag(archivedButton, "workspaceOverview.archived")

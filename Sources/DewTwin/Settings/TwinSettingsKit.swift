@@ -397,6 +397,7 @@ final class TwinSettingsRowView: NSView {
       setAccessibilityLabel(row.title)
       setAccessibilityIdentifier("preferences.link.\(id ?? row.title)")
       E2EViewFramesTwin.tag(self, "preferences.link.\(id ?? row.title)")
+      TwinPointer.button(self) { [weak self] in self.map { !$0.row.unavailable } ?? false }
     }
     if let control { addSubview(control) }
     if let make = row.custom {
@@ -409,6 +410,7 @@ final class TwinSettingsRowView: NSView {
     if row.unavailable {
       alphaValue = 0.45
       Self.disable(self)
+      (control as? TwinStandardButton)?.isEnabled = false
     }
   }
 

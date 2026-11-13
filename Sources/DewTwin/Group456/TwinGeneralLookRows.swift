@@ -338,6 +338,7 @@ final class TwinSettingsChoiceTile: NSView {
     picture.setAccessibilityElement(false)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

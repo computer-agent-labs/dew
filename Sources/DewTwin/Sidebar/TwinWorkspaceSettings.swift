@@ -344,7 +344,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   /// semibold, secondary), 7 × 3 pt in.
   final class ProfileButton: NSView {
     var action: (() -> Void)?
-    var isEnabledButton = true { didSet { alphaValue = isEnabledButton ? 1 : 0.5 } }
+    var isEnabledButton = true { didSet { alphaValue = isEnabledButton ? 1 : 0.5; if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
     private let badge = TwinStillLayer()
     private let initial = TwinLabel(labelWithString: "")
     private let name = TwinLabel(labelWithString: "")
@@ -365,6 +365,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       layer?.addSublayer(chevron)
       setAccessibilityRole(.popUpButton)
       setAccessibilityElement(true)
+      TwinPointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
     }
 
     @available(*, unavailable)

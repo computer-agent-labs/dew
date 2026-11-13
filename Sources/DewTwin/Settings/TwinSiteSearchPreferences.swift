@@ -273,7 +273,6 @@ final class TwinSiteSearchPreferences: NSView {
 
     /// "Add": disabled, a click does nothing to it (no pressed fill), as a disabled SwiftUI button.
     final class AddButton: TwinStandardButton {
-      var isEnabled = true
       override func mouseDown(with event: NSEvent) { if isEnabled { super.mouseDown(with: event) } }
       override func mouseDragged(with event: NSEvent) { if isEnabled { super.mouseDragged(with: event) } }
       override func mouseUp(with event: NSEvent) { if isEnabled { super.mouseUp(with: event) } }

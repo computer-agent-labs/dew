@@ -867,7 +867,7 @@ private final class TwinSignInModalLink: NSView, TwinSignInModalPiece {
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
-  var isEnabledLink = true { didSet { updateAlpha() } }
+  var isEnabledLink = true { didSet { updateAlpha(); if isEnabledLink != oldValue { TwinPointer.refresh(self) } } }
 
   init(title: String, font: NSFont, color: NSColor, underline: Bool = false, basic: Bool = false, action: @escaping () -> Void) {
     self.action = action
@@ -881,6 +881,7 @@ private final class TwinSignInModalLink: NSView, TwinSignInModalPiece {
     setAccessibilityElement(true)
     setAccessibilityLabel(title)
     updateAlpha()
+    TwinPointer.button(self) { [weak self] in self?.isEnabledLink ?? false }
   }
 
   @available(*, unavailable)
@@ -956,6 +957,7 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
       guard isEnabledButton != oldValue else { return }
       if !isEnabledButton && pressed { setPressed(false) }
       needsLayout = true
+      TwinPointer.refresh(self)
     }
   }
 
@@ -977,6 +979,7 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel(title)
+    TwinPointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
   }
 
   @available(*, unavailable)

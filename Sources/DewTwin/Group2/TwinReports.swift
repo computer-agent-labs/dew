@@ -236,6 +236,7 @@ final class TwinReportSheet: NSView {
     send.isHidden = !signedIn
     signIn.isHidden = signedIn
     send.alphaValue = canSend ? 1 : 0.5
+    send.isEnabled = canSend
     editor.limitNote(length: length)
     body.needsLayout = true
     dialog.needsLayout = true
@@ -1238,6 +1239,7 @@ final class TwinReports: NSView {
       setAccessibilityLabel(report.title)
       setAccessibilityIdentifier("reports.row.\(report.code)")
       E2EViewFramesTwin.tag(self, "reports.row.\(report.code)")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -1437,7 +1439,9 @@ final class TwinReportThread: NSView {
     /// Send at full strength only with something to send within the limit (`.disabled(...)` today).
     func updateSend() {
       let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      sendButton?.alphaValue = sending || trimmed.isEmpty || DewReportLimits.length(trimmed) > DewReportLimits.reply ? 0.5 : 1
+      let off = sending || trimmed.isEmpty || DewReportLimits.length(trimmed) > DewReportLimits.reply
+      sendButton?.alphaValue = off ? 0.5 : 1
+      sendButton?.isEnabled = !off
     }
 
     func controlTextDidChange(_ obj: Notification) {

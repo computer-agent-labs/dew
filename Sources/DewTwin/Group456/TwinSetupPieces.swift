@@ -338,9 +338,9 @@ class TwinSetupButton: TwinSetupBox {
 
   let press: Press
   var action: () -> Void
-  var isEnabledButton = true { didSet { applyPress() } }
+  var isEnabledButton = true { didSet { applyPress(); if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
   /// `allowsHitTesting`: false lets clicks through (a row while the import runs, the main action with its progress).
-  var allowsHits = true
+  var allowsHits = true { didSet { if allowsHits != oldValue { TwinPointer.refresh(self) } } }
   private(set) var isPressed = false
 
   init(press: Press, action: @escaping () -> Void) {
@@ -349,6 +349,8 @@ class TwinSetupButton: TwinSetupBox {
     super.init(frame: .zero)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    // Every Dew button style's pointer: the pointing hand, the arrow while it's off or lets clicks through.
+    TwinPointer.button(self) { [weak self] in self.map { $0.isEnabledButton && $0.allowsHits } ?? false }
   }
 
   @available(*, unavailable)

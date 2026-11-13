@@ -272,6 +272,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel("Done")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

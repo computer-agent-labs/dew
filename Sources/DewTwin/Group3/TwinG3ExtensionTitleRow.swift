@@ -172,6 +172,7 @@ final class TwinExtensionIconButton: NSView {
     addSubview(icon)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    TwinPointer.button(self)
     tip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
       guard let self, let info = self.info else { return [] }
       let action = self.interactive ? self.system.actionAppearance(info.id, in: self.workspaceID) : nil
@@ -749,6 +750,7 @@ final class TwinExtensionNavButton: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

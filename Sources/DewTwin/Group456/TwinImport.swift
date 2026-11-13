@@ -415,6 +415,7 @@ final class TwinPrefGridTile: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
     if selected { setAccessibilitySelected(true) }
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -948,6 +949,7 @@ final class TwinImportStartButton: TwinStandardButton {
     // `.simple(color)`: the colour at 30 %, 20 % hovered; disabled, at half opacity with no hover.
     color = tint.opacity(0.3)
     hoveredColor = isEnabledButton ? tint.opacity(0.2) : tint.opacity(0.3)
+    isEnabled = isEnabledButton
     TwinImportMotion.setAlpha(self, isEnabledButton ? 1 : StandardButtonStyleOpacity.disabled, motion: enabledMotion)
   }
 
@@ -1035,6 +1037,7 @@ final class TwinImportOptionsButton: NSView {
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
   }
 
   @available(*, unavailable)
@@ -1047,6 +1050,7 @@ final class TwinImportOptionsButton: NSView {
     guard enabled != isEnabled else { return }
     isEnabled = enabled
     TwinLayerMotion.set(glyph, "opacity", to: target, animation: motion)
+    TwinPointer.refresh(self)
   }
 
   private var target: CGFloat { (hovering || open ? 0.6 : 1) * (isEnabled ? 1 : StandardButtonStyleOpacity.disabled) }
@@ -1307,6 +1311,7 @@ final class TwinSimpleButton: TwinStandardButton, TwinGuidePiece {
   private func applyEnabled() {
     color = tint.opacity(0.3)
     hoveredColor = isEnabledButton ? tint.opacity(0.2) : tint.opacity(0.3)
+    isEnabled = isEnabledButton
     alphaValue = isEnabledButton ? 1 : StandardButtonStyleOpacity.disabled
   }
 

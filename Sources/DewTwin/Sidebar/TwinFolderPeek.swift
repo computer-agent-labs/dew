@@ -558,6 +558,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

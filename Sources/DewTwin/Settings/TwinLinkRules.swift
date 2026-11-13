@@ -304,6 +304,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       removeHit.setAccessibilityIdentifier("preferences.linkRules.remove.\(rule.text)")
       E2EViewFramesTwin.tag(removeHit, "preferences.linkRules.remove.\(rule.text)")
       tip = TwinToolTip(on: removeHit, app: app) { [DewToolTip("Remove this rule")] }
+      TwinPointer.button(removeHit)
       line.layer?.addSublayer(arrow)
       line.layer?.addSublayer(remove)
       for view in [match, field, workspace, removeHit] as [NSView] { line.addSubview(view) }

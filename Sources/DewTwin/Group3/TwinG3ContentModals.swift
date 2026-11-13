@@ -416,6 +416,7 @@ final class TwinAgentScopeChooser: NSView {
       setAccessibilityLabel(title)
       setAccessibilityIdentifier("agentPermission.scope.\(id)")
       E2EViewFramesTwin.tag(self, "agentPermission.scope.\(id)")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -612,6 +613,8 @@ final class TwinDeviceChooserModal: TwinG3Modal {
       again.contentTintColor = .linkColor
       again.setAccessibilityIdentifier("modal.deviceChooser.rescan")
       TwinG3Action.attach(again) { [weak self] in self?.rescan?() }
+      // `.link` with `dewButtonPointer`: the pointing hand.
+      TwinPointer.button(again) { [weak self] in self?.again.isEnabled ?? false }
       addSubview(again)
     }
 
@@ -717,6 +720,7 @@ final class TwinDeviceChooserModal: TwinG3Modal {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityIdentifier("modal.deviceChooser.option.\(index)")
+        TwinPointer.button(self)
       }
 
       @available(*, unavailable)

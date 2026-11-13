@@ -380,7 +380,11 @@ final class TwinSignInWelcomeButton: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel("Get started")
     isHidden = true
+    TwinPointer.button(self) { [weak self] in self?.takesClicks ?? false }
   }
+
+  /// It takes clicks (as `hitTest`): the pointing hand then.
+  private var takesClicks: Bool { !isHidden && !reveal.isComplete && reveal.frame.holding }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -400,6 +404,7 @@ final class TwinSignInWelcomeButton: NSView {
 
   /// The welcome's moment: in or out of sight, and how far in.
   private func update(_ reveal: TwinSignInCardReveal) {
+    let took = takesClicks
     self.reveal = reveal
     let shown = reveal.isComplete ? 0 : reveal.frame.welcome
     let visible = shown > 0.001
@@ -407,6 +412,7 @@ final class TwinSignInWelcomeButton: NSView {
       isHidden = !visible
       if visible { probe.frame = bounds; addSubview(probe) } else { probe.removeFromSuperview() }
     }
+    if takesClicks != took { TwinPointer.refresh(self) }
     guard visible, let layer else { return }
     alphaValue = CGFloat(shown)
     CATransaction.begin()

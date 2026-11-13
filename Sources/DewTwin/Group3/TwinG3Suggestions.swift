@@ -352,6 +352,7 @@ final class TwinSuggestionList: NSView {
       addSubview(subtitle)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

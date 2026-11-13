@@ -834,6 +834,8 @@ final class TwinMiniWindowTip: NSView {
     close.target = self
     close.action = #selector(tapClose)
     close.setAccessibilityIdentifier("miniWindow.tip.dismiss")
+    // `.dewPlain`: the pointing hand.
+    TwinPointer.button(close) { [weak self] in self?.close.isEnabled ?? false }
     for view in [titleLabel, keysLabel, close] as [NSView] { addSubview(view) }
     setAccessibilityIdentifier("miniWindow.tip")
     E2EViewFramesTwin.tag(self, "miniWindow.tip.\(tab.id.uuidString)")

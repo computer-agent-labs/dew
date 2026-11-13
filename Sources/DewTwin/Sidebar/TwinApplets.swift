@@ -196,6 +196,7 @@ final class TwinApplets: NSView {
       setAccessibilityElement(true)
       setAccessibilityLabel(tab.titleForTabRow)
       toolTip2 = TwinToolTip(on: self, app: app, text: { [weak tab] in tab?.titleForTabRow ?? "" })
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -259,11 +260,6 @@ final class TwinApplets: NSView {
       app.actions.goToApplet(tab)
     }
 
-    override func resetCursorRects() {
-      super.resetCursorRects()
-      if !(app.activeApplet === tab && workspace === app.currentWorkspace) { addCursorRect(bounds, cursor: .pointingHand) }
-    }
-
     override func menu(for event: NSEvent) -> NSMenu? {
       var items: [DewMenuItem] = []
       if app.actions.editsApplets(in: workspace) {
@@ -297,6 +293,7 @@ final class TwinApplets: NSView {
       layer?.addSublayer(outline)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -338,11 +335,6 @@ final class TwinApplets: NSView {
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
-    }
-
-    override func resetCursorRects() {
-      super.resetCursorRects()
-      addCursorRect(bounds, cursor: .pointingHand)
     }
   }
 

@@ -440,6 +440,7 @@ final class TwinAutoSyncGrid: NSView {
       setAccessibilityElement(true)
       setAccessibilityLabel(title)
       if selected { setAccessibilityValue("selected") }
+      TwinPointer.button(self) { [weak self] in self?.action != nil }
     }
 
     @available(*, unavailable)

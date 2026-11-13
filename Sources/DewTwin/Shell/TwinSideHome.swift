@@ -6,7 +6,10 @@ import DewCore
 /// shrinks to 97 % and springs back (0.2 s, damping 0.3).
 @MainActor
 class TwinStandardButton: NSView {
-  var action: (() -> Void)?
+  var action: (() -> Void)? { didSet { if (action == nil) != (oldValue == nil) { TwinPointer.refresh(self) } } }
+  /// Whether it shows as one that takes clicks, for its pointer only (the pointing hand, the arrow while it's disabled);
+  /// without an action it's disabled too.
+  var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
   var color: NSColor = .clear { didSet { needsLayout = true } }
   /// The hover fill instead of `color` a step lighter (`StandardButtonStyle.hoveredColor`); pressed, it a step lighter.
   var hoveredColor: NSColor? { didSet { needsLayout = true } }
@@ -31,6 +34,7 @@ class TwinStandardButton: NSView {
     addSubview(content)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
+    TwinPointer.button(self) { [weak self] in self.map { $0.isEnabled && $0.action != nil } ?? false }
   }
 
   @available(*, unavailable)
@@ -291,6 +295,8 @@ final class TwinDownloadsSide: NSView {
     scroll.autohidesScrollers = true
     scroll.documentView = list
     for view in [back, title, clear, scroll] as [NSView] { addSubview(view) }
+    // `.dewPlain`: the pointing hand.
+    for button in [back, clear] { TwinPointer.button(button) { [weak button] in button?.isEnabled ?? false } }
     list.addSubview(empty)
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
@@ -386,6 +392,7 @@ final class TwinDownloadsSide: NSView {
       for button in [openButton, undo, keep, cancel] {
         button.isBordered = false
         button.target = self
+        TwinPointer.button(button) { [weak button] in button?.isEnabled ?? false }
         addSubview(button)
       }
       openButton.action = #selector(openOrShow)

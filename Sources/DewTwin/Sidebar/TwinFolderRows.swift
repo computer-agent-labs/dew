@@ -655,11 +655,10 @@ extension TwinFolderRow: NSTextFieldDelegate {
 /// until hovered; hovered, on primary 8 % (r6), easing over 0.1 s.
 @MainActor
 final class TwinTabActionButton: NSView {
-  /// The pointing hand (`TwinPointer`).
-  private var pointer: TwinPointer?
   var action: (() -> Void)?
   var onHover: ((Bool) -> Void)?
-  var isEnabled = true
+  /// Off: the arrow instead of the pointing hand (`TwinPointer.button`).
+  var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
   /// Shown hovered whatever the pointer does (a list it opened is up).
   var forcedHover = false { didSet { if forcedHover != oldValue { setHover(hovering) } } }
   /// A mini-window header button's press (`MiniWindowActionButtonStyle`): the glyph shrinks to this while held and
@@ -686,7 +685,7 @@ final class TwinTabActionButton: NSView {
     self.rotation = rotation
     self.managesTransform = managesTransform
     super.init(frame: .zero)
-    pointer = TwinPointer(on: self)
+    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
     wantsLayer = true
     layer?.cornerRadius = Metrics.tabActionCornerRadius
     layer?.cornerCurve = .continuous
@@ -789,6 +788,7 @@ final class TwinRenameButton: NSView {
     addSubview(label)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

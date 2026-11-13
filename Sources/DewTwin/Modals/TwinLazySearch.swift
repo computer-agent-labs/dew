@@ -1141,11 +1141,10 @@ final class TwinLazySearch: NSView {
       setAccessibilityLabel("Close")
       setAccessibilityIdentifier("lazySearch.close")
       E2EViewFramesTwin.tag(self, "lazySearch.close")
-      pointer = TwinPointer(on: self)
+      TwinPointer.button(self)
     }
 
     /// The pointing hand (`.dewPlain`).
-    private var pointer: TwinPointer?
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -1369,6 +1368,8 @@ extension TwinLazySearch {
     private let chevron = TwinStillLayer()
     private var slidOut = false
     private var tracking: NSTrackingArea?
+    /// The pick box is up and not slid out with the row.
+    private var boxShows: Bool { !box.isHidden && !slidOut }
 
     init(owner: TwinLazySearch) {
       self.owner = owner
@@ -1387,6 +1388,12 @@ extension TwinLazySearch {
       }
       time.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
       action.font = .systemFont(ofSize: 13, weight: .medium)
+      // The box (`.tabActionStyle(.icon)`, 25 pt): the pointing hand while it shows.
+      TwinPointer.region(self) { [weak self] point in
+        guard let self, self.boxShows else { return false }
+        let p = self.box.position, side = Metrics.leftIconWidth
+        return self.content.convert(CGRect(x: p.x - side / 2, y: p.y - side / 2, width: side, height: side), to: self).contains(point)
+      }
     }
 
     @available(*, unavailable)
@@ -1398,6 +1405,7 @@ extension TwinLazySearch {
               palette: Palette?, cache: CommandImageCache, appearance: NSAppearance, scale: CGFloat, slideMotion: Animation?) {
       self.option = option
       self.index = index
+      let boxShowed = boxShows
       let width = bounds.width, height = bounds.height
       content.frame = bounds
       let isPicked = model.isHistoryPicked(option)
@@ -1498,6 +1506,7 @@ extension TwinLazySearch {
         TwinLayerMotion.replace(content.layer!, "transform.translation.x", to: shift, animation: slideMotion)
         TwinLayerMotion.replace(content.layer!, "opacity", to: out ? 0.3 : 1, animation: slideMotion)
       }
+      if boxShows != boxShowed { TwinPointer.refresh(self) }
       setAccessibilityElement(true)
       setAccessibilityRole(.row)
       setAccessibilitySelected(isPicked)
@@ -1541,7 +1550,6 @@ extension TwinLazySearch {
     private var tint: NSColor?
     private var hovering = false
     private var tracking: NSTrackingArea?
-    private var pointer: TwinPointer?
 
     init(title: String, style: Style) {
       self.title = title
@@ -1553,9 +1561,8 @@ extension TwinLazySearch {
       label.stringValue = title
       label.font = .systemFont(ofSize: 13, weight: style == .pick ? .medium : .regular)
       addSubview(label)
-      pointer = TwinPointer(on: self)
       setAccessibilityRole(.button)
-      setAccessibilityElement(true)
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

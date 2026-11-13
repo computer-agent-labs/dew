@@ -188,14 +188,14 @@ final class TwinWorkspaceActions: NSView {
     var onHover: ((Bool) -> Void)?
     /// Whether the pointer may light it now.
     var canHover: (() -> Bool)?
-    var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; if !isEnabled { setHover(false) } } }
+    var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; if !isEnabled { setHover(false) }; if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     private let chip = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Clear")
     private var hovering = false
     private var tracking: NSTrackingArea?
     /// The broom at work: its sweep, not the still glyph, and no hover.
-    var sweeping = false { didSet { if sweeping != oldValue { if sweeping { setHover(false) }; needsLayout = true } } }
+    var sweeping = false { didSet { if sweeping != oldValue { if sweeping { setHover(false) }; needsLayout = true; TwinPointer.refresh(self) } } }
     private let sweep = TwinTidyBroom()
 
     init(kind: Kind) {
@@ -216,6 +216,7 @@ final class TwinWorkspaceActions: NSView {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(kind == .clear ? "Clear" : "Tidy")
+      TwinPointer.button(self) { [weak self] in self.map { $0.isEnabled && !$0.sweeping } ?? false }
     }
 
     @available(*, unavailable)

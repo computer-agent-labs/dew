@@ -200,6 +200,7 @@ final class TwinPreferences: NSView {
       setAccessibilityLabel(category.name)
       setAccessibilityIdentifier("preferences.category.\(category.name)")
       E2EViewFramesTwin.tag(self, "preferences.category.\(category.name)")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -260,6 +261,7 @@ final class TwinPreferences: NSView {
       setAccessibilityLabel("Close")
       setAccessibilityIdentifier("preferences.close")
       E2EViewFramesTwin.tag(self, "preferences.close")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

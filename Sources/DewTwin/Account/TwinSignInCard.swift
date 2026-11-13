@@ -250,7 +250,10 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       account.resetSignIn()
     }
     back.tagE2E("signin.back")
-    for link in [resend, back] { link.alphaValue = account.isSubmittingCode ? 0.5 : 1 }
+    for link in [resend, back] {
+      link.alphaValue = account.isSubmittingCode ? 0.5 : 1
+      link.isEnabled = !account.isSubmittingCode
+    }
     rows.append(.init(TwinSignInLinks(links: [resend, back]), 16))
     DispatchQueue.main.async { [weak self] in self?.focus(self?.code) }
     return TwinSignInColumn(rows: rows)
@@ -676,7 +679,7 @@ final class TwinSignInButton: NSView, TwinListRow {
   private let symbol: String?
   private let action: () -> Void
   private let edge = TwinStillShapeLayer()
-  var isEnabledButton = true { didSet { needsLayout = true } }
+  var isEnabledButton = true { didSet { needsLayout = true; if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
   private var pressed = false
 
   init(kind: Kind, title: String, image: NSImage? = nil, symbol: String? = nil, action: @escaping () -> Void) {
@@ -700,6 +703,7 @@ final class TwinSignInButton: NSView, TwinListRow {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel(title)
+    TwinPointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
   }
 
   @available(*, unavailable)
@@ -855,6 +859,7 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
     arrowBox.setAccessibilityIdentifier(buttonID)
     E2EViewFramesTwin.tag(arrowBox, buttonID)
     addSubview(arrowBox)
+    TwinPointer.button(arrowBox) { [weak self] in self.map { !$0.disabled } ?? false }
   }
 
   @available(*, unavailable)
@@ -938,6 +943,8 @@ final class TwinSignInOrDivider: NSView, TwinListRow {
 final class TwinSignInLink: NSView, TwinListRow {
   private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
+  /// Off (`.disabled`): the arrow instead of the pointing hand, and clicks do nothing; how it looks then is its owner's.
+  var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
 
   init(title: String, action: @escaping () -> Void) {
     self.action = action
@@ -949,6 +956,7 @@ final class TwinSignInLink: NSView, TwinListRow {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel(title)
+    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
   }
 
   @available(*, unavailable)
@@ -976,6 +984,7 @@ final class TwinSignInLink: NSView, TwinListRow {
 
   override func mouseDown(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {
+    guard isEnabled else { return }
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
   }
 }
@@ -1030,6 +1039,7 @@ final class TwinSignInFooter: NSView {
     link.setAccessibilityIdentifier("signin.privacyPolicy")
     E2EViewFramesTwin.tag(link, "signin.privacyPolicy")
     addSubview(link)
+    TwinPointer.button(link)
   }
 
   @available(*, unavailable)

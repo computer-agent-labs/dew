@@ -761,6 +761,7 @@ final class TwinThemePickerView: NSView {
       setAccessibilityIdentifier("themePicker.preset.\(preset.name)")
       E2EViewFramesTwin.tag(self, "themePicker.preset.\(preset.name)")
       tip = TwinToolTip(on: self, app: app) { [DewToolTip(preset.name)] }
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -1131,7 +1132,7 @@ final class TwinThemePickerView: NSView {
   /// acts on a click released inside it, not while disabled.
   final class IconButton: NSView {
     var action: (() -> Void)?
-    var isEnabled = true
+    var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     var color: NSColor = .labelColor
     var chip: NSColor?
     var chipRadius: CGFloat = 0
@@ -1154,6 +1155,7 @@ final class TwinThemePickerView: NSView {
       }
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
+      TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
     }
 
     @available(*, unavailable)

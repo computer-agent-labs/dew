@@ -377,6 +377,7 @@ final class TwinUpdateReadyCard: NSView {
       setAccessibilityElement(true)
       setAccessibilityLabel("Restart now")
       setAccessibilityIdentifier("sidebar.updateReady.restart")
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

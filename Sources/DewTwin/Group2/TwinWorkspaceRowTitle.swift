@@ -332,7 +332,7 @@ final class TwinWorkspaceRowTitle: NSView {
   final class MoreButton: NSView {
     weak var app: AppState?
     var action: (() -> Void)?
-    var isEnabledButton = false
+    var isEnabledButton = false { didSet { if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
     var editing = false { didSet { if editing != oldValue { tooltip?.dismiss() } } }
     private let dots = TwinStillLayer()
     private var tracking: NSTrackingArea?
@@ -349,6 +349,7 @@ final class TwinWorkspaceRowTitle: NSView {
       setAccessibilityLabel("Workspace settings")
       setAccessibilityIdentifier("workspaceTitle.settings")
       E2EViewFramesTwin.tag(self, "workspaceRow.settings")
+      TwinPointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
     }
 
     @available(*, unavailable)

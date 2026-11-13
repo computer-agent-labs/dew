@@ -598,6 +598,7 @@ final class TwinGuideLink: NSView, TwinGuidePiece {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -709,6 +710,7 @@ final class TwinGuideActionButton: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
+    TwinPointer.button(self)
   }
 
   private var shownKeys: [String] { (hovering || role == .mainAction || role == .cancelAction) ? keys : [] }
@@ -827,6 +829,7 @@ final class TwinGuideBackButton: NSView {
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

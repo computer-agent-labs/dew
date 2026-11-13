@@ -236,7 +236,7 @@ final class TwinToasts: NSView {
   /// the sides, the frame colour with a 0.5 pt primary 30 % line; 2 % bigger hovered.
   final class ClearAllButton: NSView {
     var action: (() -> Void)?
-    var isEnabled = false
+    var isEnabled = false { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     private let label = TwinLabel(labelWithString: "Clear all")
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -249,6 +249,7 @@ final class TwinToasts: NSView {
       setAccessibilityIdentifier("toastStack.clearAll")
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
+      TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
     }
 
     @available(*, unavailable)
@@ -586,6 +587,7 @@ final class TwinToasts: NSView {
       layer?.addSublayer(glyph)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

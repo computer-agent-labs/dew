@@ -8,7 +8,7 @@ import DewCore
 @MainActor
 final class TwinTopBarButton: NSView {
   var action: (() -> Void)?
-  var isEnabled = true { didSet { updateLook(animated: false) } }
+  var isEnabled = true { didSet { updateLook(animated: false); if isEnabled != oldValue { TwinPointer.refresh(self) } } }
   /// The band's ink (nil: off the band, the secondary ink).
   var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: true) } } }
   var symbol: String { didSet { if symbol != oldValue { updateImage(animated: true) } } }
@@ -57,6 +57,7 @@ final class TwinTopBarButton: NSView {
     setAccessibilityElement(true)
     updateImage()
     E2EViewFramesTwin.tag(self, identifier)
+    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
   }
 
   @available(*, unavailable)
