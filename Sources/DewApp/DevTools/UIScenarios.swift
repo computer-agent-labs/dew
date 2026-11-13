@@ -223,7 +223,7 @@ enum UIScenarios {
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
-      extghostback, extghostfloat, extghostinstall, extghostswitch,
+      extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -572,6 +572,15 @@ enum UIScenarios {
         app.openCommandBar?(CommandBarRequest(mode: .search))
         try? await Task.sleep(for: .milliseconds(400))
         for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+      case .commandlocked, .commandlockedside:
+        // Lazy Search with "wiki" typed and a field chip locked (⌥ Replace, or ⇧ Side Page): its key down and tinted, as
+        // a double tap of the modifier leaves it. The same in both builds.
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+        try? await Task.sleep(for: .milliseconds(400))
+        for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+        try? await Task.sleep(for: .milliseconds(300))
+        app.commandSystem?.currentLazySearchModel?.toggleLock(self == .commandlocked ? .here : .side)
+        try? await Task.sleep(for: .milliseconds(500))
       case .commandpalette:
         // ⌘K posted through NSApp: the pipeline consumes it (the menu's ⌘K must not toggle it closed again).
         UIScenarios.postKey("k", modifiers: .command, window: window)
@@ -1674,7 +1683,7 @@ enum UIScenarios {
         app.dragController.finish()
       case .popup, .confirm:
         while app.modals.current != nil { app.modals.dismiss() }
-      case .commandbar, .commandtyped, .commandpalette, .editurl:
+      case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
         app.commandSystem?.env.modals.dismiss()
       case .keycapsprefs, .keycapsprefsdark, .keycapscheatsheet, .keycapscheatsheetdark, .keycapscommands, .keycapscommandsdark:
         app.commandSystem?.env.modals.dismiss()
