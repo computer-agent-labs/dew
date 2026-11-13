@@ -37,6 +37,10 @@ final class TwinFavicon: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override var intrinsicContentSize: NSSize { NSSize(width: size, height: size) }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true  // the plate is for the surface's lightness
+  }
 
   private func observe() {
     observation?.cancel()
