@@ -14,7 +14,8 @@ import DewCore
 /// A right-click: Copy link, Edit link, "Settings for <site>…" (the site's settings in a popover under the pill, 350 pt
 /// wide) and Preferences (Always show top bar, Show website address).
 ///
-/// Not built yet: the incognito tag, picture in picture and passwords buttons, the URL title, tooltips (`TwinStub`).
+/// A private page's pill has the "Incognito" tag after its left controls; a page with video, Picture in Picture; a site
+/// with saved or new passwords, the key. Every control says what it does in a tooltip.
 @MainActor
 final class TwinTitlePill: NSView {
   private let app: AppState
@@ -36,6 +37,14 @@ final class TwinTitlePill: NSView {
   private let summary: (any TitleSummaryButton)?
   /// "Translate", before copy link: on a page in another language, while its popover shows or Dew Agent rewords the page.
   private let translator = TwinPillIconButton(symbol: "character.bubble.fill")
+  /// Picture in Picture, on a page with video (`.pip`); in the accent while it's out.
+  private let pip = TwinPillIconButton(symbol: "pip.enter")
+  /// The key (`.passwords`): the site's saved passwords, or Save password.
+  private let passwords = TwinPillIconButton(symbol: "key.fill")
+  /// `IncognitoTag`, on a private page.
+  private let incognitoTag = TwinIncognitoTag()
+  /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently focused").
+  private let focusHost = TwinClickThroughView()
   private lazy var translatorPopover = AppExtras.topBar?.translatorPopover(app: app)
   /// The page the translator's popover is attached for (nil: detached).
   private weak var translatorTab: BrowserTab?
@@ -82,7 +91,9 @@ final class TwinTitlePill: NSView {
       guard let app else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
-    for view in ([titleGroup, back, forward, reload, copyLink, summary, translator] as [NSView?]).compactMap { $0 } { addSubview(view) }
+    for view in ([titleGroup, back, forward, reload, copyLink, summary, translator, pip, passwords, incognitoTag, focusHost] as [NSView?]).compactMap { $0 } { addSubview(view) }
+    pip.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.browser(for: tab)?.togglePictureInPicture() } }
+    passwords.action = { [weak self] in if let self, let tab = self.tab { self.app.passwords?.keyButtonAction(tabID: tab.id) } }
     focusIndicator.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(focusIndicator)
     back.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goBack(tab) } }
@@ -100,6 +111,8 @@ final class TwinTitlePill: NSView {
     E2EViewFramesTwin.tag(copyLink, "\(prefix).button.link")
     E2EViewFramesTwin.tag(translator, "\(prefix).button.character.bubble.fill")
     E2EViewFramesTwin.tag(translator, "topbar.translator")
+    E2EViewFramesTwin.tag(pip, "\(prefix).button.pip.enter")
+    E2EViewFramesTwin.tag(passwords, "\(prefix).button.key.fill")
     E2EViewFramesTwin.tag(self, side ? "topbar.side.titleBar" : "topbar.titleBar")
     setAccessibilityIdentifier("topbar.titleBar")
   }
@@ -135,6 +148,26 @@ final class TwinTitlePill: NSView {
         return [DewToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? app.keycaps(.goForwardInSideView) : app.keycaps(.goForward))]
       },
       TwinToolTip(on: translator, app: app) { [DewToolTip("Translate")] },
+      TwinToolTip(on: reload, app: app) { [weak self] in
+        guard let self, let tab = self.tab else { return [] }
+        return [DewToolTip(tab.liveState.displaysLoading ? "Stop loading" : "Reload page", shortcut: self.app.keycaps(.reloadPage))]
+      },
+      TwinToolTip(on: pip, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip("Toggle Picture-in-Picture", shortcut: side ? app.keycaps(.togglePipInSidePage) : app.keycaps(.togglePipInMainPage))]
+      },
+      TwinToolTip(on: passwords, app: app) { [weak self] in
+        guard let self, let tab = self.tab else { return [] }
+        return [DewToolTip(self.app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords")]
+      },
+      TwinToolTip(on: copyLink, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip(side ? "Copy link in side" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage))]
+      },
+      TwinToolTip(on: focusHost, app: app) { [weak self] in
+        guard let self, let tab = self.tab else { return [] }
+        return [DewToolTip(tab.liveState.isEditableFocused && self.app.showsTypingIndicator ? "Currently typing" : "Currently focused")]
+      },
     ]
     needsLayout = true
   }
@@ -159,6 +192,9 @@ final class TwinTitlePill: NSView {
     _ = tab.liveState.pageReport == nil
     _ = tab.isNewPage
     _ = app.backend?.ai.isOn(.summaries)
+    _ = tab.liveState.hasVideo
+    _ = tab.liveState.isInPictureInPicture
+    _ = app.passwords?.showsKeyButton(tabID: tab.id)
     _ = tab.liveState.pageLanguage
     _ = tab.liveState.isDewAgentRewording
     _ = app.layout.showingTranslatorPopover
@@ -234,22 +270,36 @@ final class TwinTitlePill: NSView {
         focusIndicator.contentsScale = scale
         focusIndicator.frame = CGRect(x: left + (Self.iconWidth - image.size.width) / 2, y: (height - image.size.height) / 2,
                                       width: image.size.width, height: image.size.height)
+        focusHost.frame = CGRect(x: left, y: 0, width: Self.iconWidth, height: height)
       }
       focusIndicator.isHidden = false
       left += Self.iconWidth
     } else {
       focusIndicator.isHidden = true
     }
+    focusHost.isHidden = focusSymbol == nil
     summary?.isHidden = !showsSummary
     if showsSummary, let summary {
       summary.ink = ink
       put(summary, CGRect(x: left, y: (height - 30) / 2, width: Self.iconWidth, height: 30))
       left += Self.iconWidth
     }
+    // `IncognitoTag`: 2 pt after the controls before it, 21 pt tall.
+    let showsIncognito = app.runtime.isPrivate(tab)
+    incognitoTag.isHidden = !showsIncognito
+    if showsIncognito {
+      put(incognitoTag, CGRect(x: left + TwinIncognitoTag.leading, y: (height - 21) / 2, width: TwinIncognitoTag.width, height: 21))
+      left += TwinIncognitoTag.leading + TwinIncognitoTag.width
+    }
     // Right: reload while the pointer is on the pill, then the translator, then copy link; 5 pt at the end.
     let showsTranslator = !miniWindow && AppExtras.topBar?.showsTranslator(on: tab, app: app) == true
     var right = bounds.width - 5
-    for (button, shown) in [(copyLink, true), (translator, showsTranslator), (reload, hoveringPill)] {
+    // From the right: copy link, the translator, the key, Picture in Picture, reload (`rightButtons`' order, reversed).
+    pip.symbol = tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter"
+    pip.highlighted = tab.liveState.isInPictureInPicture
+    let showsPasswords = app.passwords?.showsKeyButton(tabID: tab.id) == true
+    for (button, shown) in [(copyLink, true), (translator, showsTranslator), (passwords, showsPasswords), (pip, tab.liveState.hasVideo),
+                            (reload, hoveringPill)] {
       button.isHidden = !shown
       button.ink = ink
       button.accent = side ? app.palette.accentAlt : app.palette.accent
@@ -321,6 +371,7 @@ final class TwinTitlePill: NSView {
       let pillMinX = convert(CGPoint.zero, to: nil).x
       // `leftControlsWidth`: one icon's width, the focus indicator's, and back / forward.
       let controls = CGFloat(1 + (focusSymbol != nil ? 1 : 0) + (showsSummary ? 1 : 0)) * Self.iconWidth + CGFloat([canBack, canForward].filter { $0 }.count) * 28
+        + (showsIncognito ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
       let leading = pillMinX + controls + 5, titleMinX = pillMinX + x
       AgentPresence.shared.setTitleGap(titleMinX > leading ? leading...titleMinX : nil, for: tab.id)
     }
@@ -368,6 +419,7 @@ final class TwinTitlePill: NSView {
     let overTitle = bounds.contains(point) && !back.frame.contains(point) && !forward.frame.contains(point)
       && !copyLink.frame.contains(point) && !(reload.isHidden ? false : reload.frame.contains(point))
       && !(summary.map { $0.isHidden ? false : $0.frame.contains(point) } ?? false) && !(translator.isHidden ? false : translator.frame.contains(point))
+      && !(pip.isHidden ? false : pip.frame.contains(point)) && !(passwords.isHidden ? false : passwords.frame.contains(point))
     guard !hoveringPill || overTitle != hoveringTitle else { return }
     hoveringPill = true
     hoveringTitle = overTitle
@@ -773,5 +825,55 @@ final class TwinBreadcrumb: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: .pointingHand)
+  }
+}
+
+/// The top bar's "Incognito" tag (`IncognitoTag`): the incognito symbol (12.5 pt, 13 pt wide) and "Incognito" (11.5 pt
+/// semibold) 5 pt apart, 7 pt in, 21 pt tall, in `#d9d1ff` on fig at 16 % (r5).
+@MainActor
+final class TwinIncognitoTag: NSView {
+  static let leading: CGFloat = 2
+  static let symbolWidth: CGFloat = 13
+  static let fontSize: CGFloat = 11.5
+  static let width: CGFloat = {
+    let word = ("Incognito" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width
+    return 7 + symbolWidth + 5 + ceil(word) + 7
+  }()
+  private let symbol = TwinStillLayer()
+  private let label = TwinLabel(labelWithString: "Incognito")
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.cornerRadius = 5
+    layer?.cornerCurve = .continuous
+    layer?.addSublayer(symbol)
+    label.font = .systemFont(ofSize: Self.fontSize, weight: .semibold)
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityLabel("Incognito")
+    setAccessibilityIdentifier("topbar.incognitoTag")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    layer?.backgroundColor = InkGlass.tag.cgColor(in: appearance)
+    label.textColor = InkGlass.tagText
+    if let image = TwinSymbols.image(DewSymbol.incognito.rawValue, pointSize: 12.5, color: InkGlass.tagText, appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      symbol.contents = image.image
+      symbol.contentsScale = image.scale
+      symbol.frame = CGRect(x: 7 + (Self.symbolWidth - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                            width: image.size.width, height: image.size.height)
+    }
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: 7 + Self.symbolWidth + 5 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
   }
 }
