@@ -68,6 +68,10 @@ public final class BrowserLibrary {
   /// `shelfItems` by folder, in order (`BrowserLibrary+Shelves.swift`): built when first asked for, then kept up to date
   /// item by item (`storeShelfItem`).
   @ObservationIgnored var shelfIndexCache: [String: [ShelfItem]]?
+  /// Bumped by every change to Shelves: what's derived from them (`shelvedPagesInOrder`, Lazy Search's ★ candidates)
+  /// is rebuilt only when it moved.
+  @ObservationIgnored public internal(set) var shelvesVersion = 0
+  @ObservationIgnored var shelvedPagesCache: (version: Int, pages: [ShelvedPage])?
   /// "Turn off all tweaks": none runs, whatever its own switch. Kept with the library's settings, so it reaches every Mac
   /// (a tweak that breaks a page there breaks it on the others too).
   public var tweaksOff = false {

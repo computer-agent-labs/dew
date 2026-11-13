@@ -174,11 +174,7 @@ public extension CommandID {
   static let savePage: CommandID = "savePage"
   static let saveSidePage: CommandID = "saveSidePage"
   static let showShelves: CommandID = "showShelves"
-  static let toggleTagsManager: CommandID = "toggleTagsManager"
-  static let chooseEditTag: CommandID = "chooseEditTag"
-  static let createTodoMain: CommandID = "createTodoMain"
-  static let createTodoSide: CommandID = "createTodoSide"
-  static let toggleTodos: CommandID = "toggleTodos"
+  static let searchShelves: CommandID = "searchShelves"
 
   // MARK: Advanced
   static let showInspectorMain: CommandID = "showInspectorMain"

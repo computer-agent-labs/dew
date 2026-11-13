@@ -15,6 +15,9 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
   case newDocs
   case commandCategory(CommandCategory)
   case omnibox(extensionID: String, name: String)
+  /// ★: pages on Shelves, all of them or those of one shelf or folder (`scopeID`, its path for
+  /// the chip: "Recipes › Baking").
+  case bookmarks(scopeID: String?, path: String?)
   /// Only used by the Website Data manager's profile picker.
   case dataStore(workspaceID: UUID?, name: String)
 
@@ -35,6 +38,7 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     case .app(let id, _): return "app:\(id)"
     case .commandCategory(let category): return category.rawValue
     case .omnibox(_, let name): return name
+    case .bookmarks: return "bookmarks"
     case .dataStore: return "dataStore"
     }
   }
@@ -50,6 +54,7 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     case .agent(_, let name), .app(_, let name): return name
     case .commandCategory(let category): return category.rawValue
     case .omnibox(_, let name): return name
+    case .bookmarks(_, let path): return path ?? "Bookmarks"
     case .dataStore(_, let name): return name
     }
   }
@@ -70,6 +75,8 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     case .ai, .askDew: return .custom("dew.sparkle.filled")
     case .agents: return .symbol("cursorarrow.rays")
     case .dataStore: return .symbol("doc.on.doc")
+    // ★ Bookmarks: the mode chip shows it before the place's name (one star).
+    case .bookmarks: return .symbol("star.fill")
     default: return nil
     }
   }
@@ -83,6 +90,7 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     case .app(_, let name): return "Go to a place in \(name)…"
     case .history: return "Search history"
     case .command, .commandCategory: return "Search commands…"
+    case .bookmarks: return "Search bookmarks…"  // the chip says which shelf or folder
     default: return ""
     }
   }

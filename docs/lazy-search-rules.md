@@ -26,11 +26,14 @@ purple for Ask Dew), with its icon. ⌫ on an empty field or a click on the chip
 | Ask Dew | `ask`, `dewAgent` | its row | Enter asks about the page in front |
 | One agent | ⇥ on its row | — | asking: what's typed is the reply (Enter: Done), or Can't; its page; Stop / Resume |
 | One web app | its name + ⇥ ("slack"), or ⇥ on a page of it | its row ("Slack ⇥") | the places you've been in it, its search, its actions |
+| Bookmarks | `*`, `bookmarks`, `shelves` | its row, a shelf's or folder's name ("reci" → Recipes ⇥), Search bookmarks in ⌘K | the shelves or folders in it (⏎ or ⇥ steps in, ⌫ back out), then their pages under their place |
 
 Nobody has to know a keyword: typing a mode's name ("youtube", "agen", "ask dew") lists its row under Search. A
 site's or an app's name counts from 3 letters, Dew's own modes from 4: "air" finds Airtable, and "agen" finds Agents. A
-keyword typed in full (3 letters or more: "wiki", "agents", "ask") puts the row first, so Enter or Tab opens it. Not in
-private browsing (except Commands).
+keyword typed in full (3 letters or more: "wiki", "agents", "ask"; and `*`) puts the row first, so Enter or Tab opens
+it. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder never takes Search
+YouTube's place. Not in private browsing, except Commands and Bookmarks: both stay on this Mac (bookmarks are never sent
+anywhere), so nothing typed there leaves it.
 
 **One tab key.** Tab acts on one row, and only that row shows the tab key: the highlighted row when Tab goes somewhere
 from it (a mode row, a page of a web app, any website's page, an agent), else the first row that does. On the empty bar
@@ -65,7 +68,8 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A mode's keyword typed in full (`wiki`, `agents`, `ask`, `/`) | 930 |
 | A folder named | under 860: its group, never above Search |
 | A command whose name starts with what's typed (3+ letters) | 900; a whole word of it 880; a word start 700; keywords 470 |
-| A page | match (site name 700, title start 660, all words 620, inside a word 380) + use (up to 150) + open 60 + here 15 + tagged 15 + renamed 15 |
+| A page | match (site name 700, title start 660, all words 620, inside a word 380) + use (up to 150) + open 60 + here 15 + saved 15 (on Shelves) + renamed 15 |
+| A saved page (on Shelves, not open) | as a page, saved (+15); at most 40 matches a keystroke, inside words only in the first 3,000; one row per page (an open one is its tab), with its place as a bubble |
 | A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
 
 - Up to **two rows of different kinds that score 860 or more lead the list, above Search**. Otherwise Search is first.
@@ -108,7 +112,7 @@ page of a web app enters its scope.
 | ⇥ | The row with the tab key → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it; else next row |
 | ⌫ on an empty field | Step back out of a mode |
 | "/ " | Lists only commands, what follows filters them |
-| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | Removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with ⌘ Duplicate; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |
+| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | In Bookmarks: takes the page off Shelves (Undo in the toast), not out of history. Elsewhere: removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with ⌘ Duplicate; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |
 | ⇧⇥ | The previous row (also while a grey completion shows) |
 | Double-tap or hold ⌘ / ⌥ / ⇧ | Locks its chip; a modifier pressed with a key (⌥⌫ twice quickly, a word each) is a shortcut, not a tap |
 | The ✕ on an open page's row | Closes that page (⌘Z brings it back) |

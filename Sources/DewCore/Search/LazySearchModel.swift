@@ -96,6 +96,8 @@ public final class LazySearchModel {
   }
   /// Pages removed from the results with ⌘⌫ while the bar is open (History removed them too; Undo brings them back).
   public private(set) var removedPageURLs: Set<URL> = []
+  /// Saved pages taken off Shelves from ★ while the bar is open: they leave the list at once (the snapshot is older).
+  public private(set) var removedShelfItemIDs: Set<String> = []
   public private(set) var sections: [LazySearchSection] = []
   public private(set) var flatOptions: [LazySearchOption] = []
   @ObservationIgnored private var flatSectionTitles: [String] = []
@@ -894,6 +896,8 @@ public final class LazySearchModel {
   @discardableResult
   public func removeHighlightedHistory() -> Bool {
     if filterValue == nil { return removeHighlightedPage() }
+    // ★ Bookmarks: off Shelves (a place's row isn't removed: the field deletes the line).
+    if case .bookmarks = filterValue { return removeHighlightedPage() }
     guard filterValue == .history else { return false }
     if isPickingHistory {
       removeHistory(Array(historyPicks))
@@ -1322,6 +1326,7 @@ extension LazySearchModel {
     case .filter(.agents): return "Your agents"
     case .filter(.askDew): return "Ask Dew"
     case .filter(.history): return "History"
+    case .filter(.bookmarks(_, let path)): return path.map { "Open \($0)" } ?? "Bookmarks"
     case .filter: return "Open"
     }
   }
@@ -1394,6 +1399,8 @@ extension LazySearchModel {
   public func mode(forKeyword typed: String) -> LazySearchMode? {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
+    // ★ Bookmarks: on this Mac only, so in private browsing too (as Commands).
+    if ["*", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
     guard !isPrivate else { return nil }
     if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
@@ -1426,6 +1433,13 @@ extension LazySearchModel {
   /// ⌫ on an empty field steps back out: Site Search, then a filter.
   public func stepBack() {
     if siteSearch != nil { return clearSiteSearch() }
+    // ★ inside a shelf or folder: up one level ("Recipes › Baking" → "Recipes" → Bookmarks), then out.
+    if case .bookmarks(let scopeID?, _) = filterValue {
+      let parent = snapshot.shelfPlaceParent(of: scopeID)
+      filter = .bookmarks(scopeID: parent?.id, path: parent?.path)
+      highlightedIndex = 0
+      return
+    }
     if filterValue != nil, filterValue != .history || !isPickingHistory { filter = nil }
   }
 
@@ -1456,6 +1470,7 @@ extension LazySearchModel {
   }
 
   @discardableResult public func removePage(_ option: LazySearchOption) -> Bool {
+    if option.shelfItemID != nil { return removeBookmark(option) }
     guard option.isRemovablePage else { return false }
     let url: URL
     switch option.action {
@@ -1468,6 +1483,18 @@ extension LazySearchModel {
       self?.removedPageURLs.remove(url)
       self?.recompute()
     }
+    recompute()
+    return true
+  }
+}
+
+extension LazySearchModel {
+  /// ★ Bookmarks: a saved page's ✕ (and ⌘⌫) takes it off Shelves. It leaves the list at once; the toast's Undo (or ⌘Z)
+  /// puts it back where it was.
+  @discardableResult public func removeBookmark(_ option: LazySearchOption) -> Bool {
+    guard let id = option.shelfItemID else { return false }
+    removedShelfItemIDs.insert(id)
+    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", subtitle: option.title)
     recompute()
     return true
   }

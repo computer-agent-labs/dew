@@ -15,6 +15,7 @@ struct LazySearchOptionsBuilder {
       case .omnibox, .dataStore: return []
       case .ai: return rewordSections()
       case .history: return historySections()
+      case .bookmarks(let scopeID, _): return bookmarkSections(scopeID: scopeID)
       case .newDocs: return newDocsSections()
       case .command, .commandCategory: return paletteSections(filter)
       case .agents: return agentsSections()
@@ -307,15 +308,31 @@ struct LazySearchOptionsBuilder {
         found.append((candidate.key, LazySearchScoring.pageScore(candidate, match: match), LazySearchScoring.isPrecise(candidate, terms: terms)))
       }
     }
+    // Saved pages (★) that aren't open: one candidate per address, lifted a little (`isSaved`).
+    // A saved page that's open is offered as its tab above; one also in history is one row (the same destination).
+    // At most 40 matches a keystroke, inside words only in the first 3,000, as history.
+    var fromShelves = 0
+    for (index, candidate) in snapshot.shelf.candidates.enumerated() where snapshot.openTabByKey[snapshot.shelf.candidateKeys[index]] == nil {
+      let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
+                                              allowInside: index < 3000)
+      guard match != .none else { continue }
+      found.append((candidate.key, LazySearchScoring.pageScore(candidate, match: match), LazySearchScoring.isPrecise(candidate, terms: terms)))
+      fromShelves += 1
+      if fromShelves >= 40 { break }
+    }
     // History is sorted by use: the first matches are the likeliest. Stop after 40 so a keystroke stays cheap, and look
     // inside words only in the 3,000 most used pages (scanning every page's words for a substring cost a keystroke
     // about 60 ms on 21,000 pages).
     var fromHistory = 0
+    let saved = snapshot.shelf.pathByKey
     for (index, candidate) in snapshot.historyCandidates.enumerated() {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
                                               allowInside: index < 3000)
       guard match != .none else { continue }
-      let score = LazySearchScoring.pageScore(candidate, match: match)
+      var score = LazySearchScoring.pageScore(candidate, match: match)
+      // A visited page on Shelves takes the saved lift here too: its history row outscores its Shelves row (which has
+      // no visits) and is the one kept, so without it the page would lose the saved lift.
+      if !saved.isEmpty, let url = candidate.url, saved[ShelfItem.addressKey(url)] != nil { score += 15 }
       found.append((candidate.key, score, LazySearchScoring.isPrecise(candidate, terms: terms)))
       fromHistory += 1
       if fromHistory >= 40 { break }
@@ -499,10 +516,16 @@ struct LazySearchOptionsBuilder {
       var option = LazySearchOption(id: "Mode|\(id)", action: .enterMode(mode), title: title, subtitle: subtitle, icon: icon,
                                     iconTint: tint, style: .command)
       option.verb = "Open"
-      out.append((option, mayLead && exact && (typed.count >= 3 || typed == "/")))
+      out.append((option, mayLead && exact && (typed.count >= 3 || typed == "/" || typed == "*")))
     }
     if typed == "/" {
       add("commands", "Commands", "every Dew command", .symbol("square.2.stack.3d"), mode: .filter(.command), keywords: ["/"], names: [])
+    }
+    // ★ Bookmarks: "*" (as "/" for Commands), "bookmarks", "shelves"; and a shelf or folder by its
+    // own name, from 3 letters ("reci" → Recipes ⇥). On this Mac only, so in private browsing too.
+    if !snapshot.shelvedPages.isEmpty {
+      add("bookmarks", "Bookmarks", "your shelves", .symbol("star.fill"), mode: .filter(.bookmarks(scopeID: nil, path: nil)),
+          keywords: ["*", "bookmarks", "shelves"], names: ["bookmarks", "shelves"], namedFrom: 4)
     }
     if !model.isPrivate {
       add("agents", "Agents", "what your agents are doing", .symbol("cursorarrow.rays"), mode: .filter(.agents),
@@ -542,6 +565,17 @@ struct LazySearchOptionsBuilder {
             keywords: [site.keyword], names: appRow ? [] : [site.name.lowercased()], namedFrom: namedFrom,
             // A keyword of the shipped list is often a word ("nature", "target"): typed, Return still searches it.
             mayLead: site.category == nil)
+      }
+    }
+    // A shelf or folder named, last and one at most: a "YouTube" folder never pushes Search YouTube or
+    // the GitHub app out of the two places. Its exact name first, else the first that starts so.
+    if typed.count >= 3, !snapshot.shelvedPages.isEmpty {
+      let named = snapshot.shelfPlaces.filter { $0.name.lowercased().hasPrefix(typed) && (snapshot.shelfPageCounts[$0.id] ?? 0) > 0 }
+      if let place = named.first(where: { $0.name.lowercased() == typed }) ?? named.first {
+        let count = snapshot.shelfPageCounts[place.id] ?? 0
+        add("place:\(place.id)", place.path, "\(place.isShelf ? "shelf" : "folder") · \(count) \("page".pluralize(count: count))",
+            Self.placeIcon(place.icon), mode: .filter(.bookmarks(scopeID: place.id, path: place.path)), keywords: [],
+            names: [place.name.lowercased()])
       }
     }
     return Array(out.sorted { $0.leads && !$1.leads }.prefix(2))
@@ -759,72 +793,7 @@ struct LazySearchOptionsBuilder {
     return section(ext.name, options)
   }
 
-  // MARK: Top hits
-
-  private func topHits(isBlank: Bool) -> (title: String, hits: [LazySearchSnapshot.TopHit]) {
-    let historyText = text.lowercased().trimmingCharacters(in: .whitespaces)
-
-    var hits: [LazySearchSnapshot.TopHit]
-    if historyText.isEmpty {
-      hits = snapshot.history.prefix(3).map { LazySearchSnapshot.TopHit(entry: $0, tab: nil, title: $0.displayTitle, url: $0.url) }
-    } else {
-      let terms = LazySearchRanking.topHitTerms(text)
-      let tabs = snapshot.tabCandidates
-      let saved: [LazySearchRanking.SearchCandidate] = []
-      let history = snapshot.historyCandidates
-      let ranked = Self.rankCandidates(tabs: tabs, saved: saved, history: history, searchTerms: terms)
-      hits = ranked.compactMap { snapshot.topHit(forKey: $0.key) }
-    }
-    // A page removed with ⌘⌫ or its ✕ leaves at once, here too.
-    hits = Self.oneRowPerDestination(hits).filter { $0.tab != nil || !model.removedPageURLs.contains($0.url) }
-
-    if isBlank, let workspaceHits = workspaceTopHits().map(Self.oneRowPerDestination), workspaceHits.count > 1 {
-      hits = Array(workspaceHits.prefix(3))
-    }
-    return ("Top Hits", Array(hits.prefix(3)))
-  }
-
-  /// One row per destination, best first: several history items (URL variants, redirects) can resolve to the same open
-  /// tab, whose row is keyed by that tab, so the tab was listed up to three times sharing one selection highlight.
-  /// One row per tab is kept deliberately.
-  static func oneRowPerDestination(_ hits: [LazySearchSnapshot.TopHit]) -> [LazySearchSnapshot.TopHit] {
-    var seen = Set<String>()
-    return hits.filter { seen.insert($0.tab.map { "tab:\($0.id.uuidString)" } ?? $0.url.absoluteString).inserted }
-  }
-
-  /// Top-hit ranking: open pages first (saved, custom title, score, current workspace), 3 or more and it's done; then
-  /// saved pages by score, 3 or more and it's done; then history in order, skipping titles already listed, until 3.
-  static func rankCandidates(tabs: [LazySearchRanking.SearchCandidate], saved: [LazySearchRanking.SearchCandidate],
-                             history: [LazySearchRanking.SearchCandidate], searchTerms: [Substring]) -> [LazySearchRanking.SearchCandidate] {
-    func matches(_ candidate: LazySearchRanking.SearchCandidate) -> Bool {
-      guard !searchTerms.isEmpty else { return true }
-      return candidate.titleTokens.matches(searchTerms) || candidate.hostTokens.matches(searchTerms)
-    }
-    func score(_ c: LazySearchRanking.SearchCandidate) -> (Int, Int, Double, Int) {
-      (c.isSaved ? 1 : 0, c.hasOverriddenTitle ? 1 : 0, c.visitCountScore, c.isInCurrentWorkspace ? 1 : 0)
-    }
-    let tabResults = LazySearchRanking.stableSorted(tabs.filter(matches)) { score($0) > score($1) }
-    if tabResults.count >= 3 { return tabResults }
-    var results = tabResults + LazySearchRanking.stableSorted(saved.filter(matches)) { $0.visitCountScore > $1.visitCountScore }
-    if results.count >= 3 { return results }
-    var titles = Set(results.map(\.title))
-    for candidate in history {
-      guard matches(candidate), !titles.contains(candidate.title) else { continue }
-      results.append(candidate)
-      titles.insert(candidate.title)
-      if results.count >= 3 { return results }
-    }
-    return results
-  }
-
-  /// Current workspace's top hits (its visits grouped per item, by summed score) with the item's latest tab.
-  private func workspaceTopHits() -> [LazySearchSnapshot.TopHit]? {
-    guard snapshot.currentWorkspace != nil else { return nil }
-    return snapshot.currentWorkspaceTopHits.map { entry in
-      let tab = snapshot.linkedTab(of: entry)
-      return LazySearchSnapshot.TopHit(entry: entry, tab: tab, title: LazySearchSnapshot.title(tab: tab, entry: entry), url: entry.url)
-    }
-  }
+  // MARK: Pages
 
   private func topHitOption(_ hit: LazySearchSnapshot.TopHit, section: String) -> LazySearchOption {
     var subtitle = ""
@@ -849,7 +818,91 @@ struct LazySearchOptionsBuilder {
       action: .historyItem(url: hit.url, openTabID: tab?.id, pendingDeletion: pending),
       secondaryAction: tab != nil ? .duplicate : nil, title: hit.title, subtitle: subtitle, subtitleIcon: subtitleIcon,
       icon: Self.pageIcon(favicon: tab?.faviconURL ?? hit.entry?.faviconURL, page: hit.url, isPrivate: tab?.isPrivate == true),
-      url: hit.url)
+      url: hit.url, shelfPath: snapshot.shelfPath(for: hit.url))
+  }
+
+  // MARK: Bookmarks (★)
+
+  nonisolated static func placeIcon(_ name: String) -> IconSpec { DewSymbol(rawValue: name).map { .custom($0.rawValue) } ?? .symbol(name) }
+
+  /// A shelf or folder as a row: Enter or Tab steps into it (the mode's chip then names it, "Recipes › Baking").
+  private func placeOption(_ place: ShelfPlace, section: String, showsPath: Bool) -> LazySearchOption {
+    let count = snapshot.shelfPageCounts[place.id] ?? 0
+    var option = LazySearchOption(
+      id: "\(section)|place:\(place.id)", action: .enterMode(.filter(.bookmarks(scopeID: place.id, path: place.path))),
+      title: showsPath ? place.path : place.name, subtitle: "– \(count) \("page".pluralize(count: count))", icon: Self.placeIcon(place.icon))
+    option.verb = "Open"
+    return option
+  }
+
+  /// ★ Bookmarks, everywhere or inside one shelf or folder (`scopeID`): its shelves or folders first (Enter or Tab steps
+  /// into one, ⌫ on an empty field steps back out), then its pages in the cards' order under their path. Typed words
+  /// narrow both: a place by its own name (any depth under the scope, with its path), a page by its title or site. A
+  /// page's ✕ takes it off Shelves (Undo in the toast). At most `bookmarkLimit` page rows.
+  private func bookmarkSections(scopeID: String?) -> [LazySearchSection] {
+    let terms = LazySearchRanking.topHitTerms(text)
+    var sections: [LazySearchSection] = []
+    // Places: the scope's own children while nothing is typed; any place under it named by what's typed.
+    let under = snapshot.shelfPlaces(under: scopeID)
+    let places = terms.isEmpty
+      ? under.filter { $0.parentID == scopeID || (scopeID == nil && $0.isShelf) }
+      : under.filter { SearchTokens($0.name.lowercased()).matches(terms) }
+    let shown = places.filter { (snapshot.shelfPageCounts[$0.id] ?? 0) > 0 || $0.isShelf && $0.id != ShelfItem.unsortedID }
+    // Each row says its kind on its right, as an app's places do ("Channel"): "Shelf", "Folder".
+    let listed = Array(shown.prefix(terms.isEmpty ? 40 : 6))
+    for (kind, isShelf) in [("Shelf", true), ("Folder", false)] {
+      let rows = listed.filter { $0.isShelf == isShelf }.map { placeOption($0, section: kind, showsPath: !terms.isEmpty) }
+      if !rows.isEmpty { sections.append(section(kind, rows)) }
+    }
+    // Pages, one section per path (a section's id is its title: places sharing a path share one). A
+    // path that reads like a place section ("Shelf", "Folder": a shelf named so) gets an invisible mark, so the two never
+    // share an id.
+    var sectionIndex: [String: Int] = [:]
+    var rows = 0
+    for (index, shelved) in snapshot.shelvedPages.enumerated() {
+      guard rows < Self.bookmarkLimit else { break }
+      if let scopeID, !shelved.placeIDs.contains(scopeID) { continue }
+      if !terms.isEmpty {
+        let tokens = snapshot.shelvedPageTokens[index]
+        guard tokens.title.matches(terms) || tokens.host.matches(terms) else { continue }
+      }
+      if model.removedShelfItemIDs.contains(shelved.page.id) { continue }
+      let title = ["Shelf", "Folder"].contains(shelved.pathText) ? shelved.pathText + "\u{200B}" : shelved.pathText
+      let option = shelvedPageOption(index, section: title)
+      if let at = sectionIndex[title] { sections[at].options.append(option) } else {
+        sectionIndex[title] = sections.count
+        sections.append(section(title, [option]))
+      }
+      rows += 1
+    }
+    if sections.isEmpty {
+      sections.append(section("", [LazySearchOption(
+        id: "Bookmarks|none", action: terms.isEmpty ? .command(.showShelves) : .search(query: text), title: terms.isEmpty ? "Nothing saved here yet" : text,
+        subtitle: terms.isEmpty ? "– press ⌘S on a page to keep it" : "– on \(snapshot.searchEngine.name)",
+        icon: .symbol(terms.isEmpty ? "star" : "magnifyingglass"))]))
+    }
+    return sections
+  }
+
+  static let bookmarkLimit = 100
+
+  private func shelvedPageOption(_ index: Int, section: String) -> LazySearchOption {
+    let shelved = snapshot.shelvedPages[index]
+    let url = shelved.page.url!
+    let tabID = snapshot.openTabByKey[ShelfItem.addressKey(url)]
+    let tab = tabID.flatMap { snapshot.tabByID[$0] }
+    var subtitle: String?
+    if let tab, let workspace = tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }) {
+      subtitle = workspace.id == snapshot.currentWorkspaceID ? "– already open here" : "– already open in \(workspace.title)"
+    } else if shelved.isUnsorted {
+      subtitle = "– kept \(RelativeTime.full(shelved.page.addedAt, now: model.env.now()))"
+    }
+    var option = LazySearchOption(
+      id: "\(section)|shelf:\(shelved.page.id)", action: .historyItem(url: url, openTabID: tabID, pendingDeletion: false),
+      secondaryAction: tabID != nil ? .duplicate : nil, title: shelved.page.displayTitle, subtitle: subtitle,
+      icon: Self.pageIcon(favicon: tab?.faviconURL, page: url, isPrivate: tab?.isPrivate == true), url: url)
+    option.shelfItemID = shelved.page.id
+    return option
   }
 
   // MARK: Rows
