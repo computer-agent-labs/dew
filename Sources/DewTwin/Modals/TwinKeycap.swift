@@ -4,10 +4,13 @@ import DewCore
 /// A key cap (DewCore/UI/Icons/KeycapView.swift, drawn in Core Graphics), line for line: at least as wide as a clear
 /// `square.fill` at `size`, a 3 pt continuous rounded rect 1 pt in from the top and bottom, filled (or a 1.5 pt
 /// outline), and the key 1 pt in: a single character (or a number) upper-cased at 75 % of the size, rounded medium,
-/// kerned −0.75; `/` as a minus turned 120°; a symbol at 70 %, bold; a word (`shift`, `space`, `tab`…) at 70 %, rounded
-/// medium, 5 pt each side and 2 pt up; 2 pt either side of the cap. Colours as today's: primary on the accent,
+/// kerned −0.75; `/` as a minus turned 120°; a symbol at 70 %, bold (⇧ for shift); a word (`space`, `tab`, `esc`…) at 70 %,
+/// rounded medium, 5 pt each side and 2 pt up; 2 pt either side of the cap. Colours as today's: primary on the accent,
 /// secondary on accentAlt (a step lighter highlighted), plain on secondary (70 % filled); popped out, on the frame
 /// colour with its soft shadow.
+///
+/// `.text` keys in a row are one line of text instead (`KeycapText`, `textLine`): "⇧⌘K" as a macOS menu sets it. Rows
+/// write the modifiers in macOS's order (`ShortcutModifiers.menuOrdered`: ⌥⌘←), as every row of today's does.
 ///
 /// Not built yet: the action-button style (`TwinStub`).
 @MainActor
@@ -50,7 +53,8 @@ enum TwinKeycap {
   private enum Kind { case singleCharacter, slash, symbol, special }
 
   private static func kind(_ s: String) -> Kind {
-    if [";", "[", "]", ",", "space", "tab", "esc", "shift"].contains(s) { return .special }
+    // (Shift is its symbol, ⇧, as every key cap of today's draws it: not the word.)
+    if [";", "[", "]", ",", "space", "tab", "esc"].contains(s) { return .special }
     if s == "/" { return .slash }
     if s.count == 1 || s.allSatisfy(\.isNumber) { return .singleCharacter }
     return .symbol
@@ -209,6 +213,142 @@ enum TwinKeycap {
     return drawn
   }
 
+  // MARK: Keys as text
+
+  /// KeycapView's `TextGlyph`: a character or word, or an SF Symbol for a key with no character (a click).
+  enum TextGlyph: Equatable { case text(String), symbol(String) }
+
+  /// KeycapView's `menuCharacters`: the character a macOS menu writes for a key whose cap draws an SF Symbol.
+  static let menuCharacters: [String: String] = [
+    "command": "⌘", "option": "⌥", "control": "⌃", "shift": "⇧", "globe": "fn",
+    "arrow.left": "←", "arrow.right": "→", "arrow.up": "↑", "arrow.down": "↓", "delete.left": "⌫", "return": "↩",
+    "plus": "+", "minus": "-", "questionmark": "?", "exclamationmark": "!", "dollarsign": "$", "at": "@",
+    "chevron.right": ">", "chevron.left": "<",
+  ]
+
+  /// KeycapView's `menuWords`: keys written as a word, set off from their neighbours by a thin space.
+  static let menuWords: [String: String] = ["space": "space", "tab": "tab", "esc": "esc", "escape": "esc"]
+
+  /// KeycapView's `spokenNames`: what VoiceOver says for a key ("option E", not "⌥ E").
+  static let spokenNames: [String: String] = [
+    "command": "command", "option": "option", "control": "control", "shift": "shift", "globe": "function",
+    "arrow.left": "left arrow", "arrow.right": "right arrow", "arrow.up": "up arrow", "arrow.down": "down arrow",
+    "delete.left": "delete", "return": "return", "esc": "escape", "escape": "escape", "space": "space", "tab": "tab",
+    "cursorarrow.rays": "click",
+  ]
+
+  /// KeycapView's `textGlyphs`: a shortcut's keys as one line of `.text` keys reads them, as a macOS menu sets "⌥⌘N": the
+  /// modifiers in macOS's order, modifiers and arrows as their characters in the letter's own font, the key as its
+  /// upper-case letter, a few named keys as words with a thin space between them and the other keys.
+  static func textGlyphs(_ tokens: [String]) -> [TextGlyph] {
+    let symbols = ShortcutModifiers.menuOrdered(tokens).map(symbol)
+    return symbols.enumerated().map { index, symbol in
+      if let word = menuWords[symbol] {
+        // One thin space between a word and its neighbour: after the word when a key follows, before it otherwise.
+        let next = symbols.indices.contains(index + 1) ? symbols[index + 1] : nil
+        if let next, menuWords[next] == nil { return .text(word + "\u{2009}") }
+        return .text((index == 0 ? "" : "\u{2009}") + word)
+      }
+      if let character = menuCharacters[symbol] { return .text(character) }
+      switch kind(symbol) {
+      case .singleCharacter, .special: return .text(symbol.uppercased())
+      case .slash: return .text("/")
+      case .symbol: return .symbol(symbol)
+      }
+    }
+  }
+
+  /// KeycapView's `spokenKeys`: the keys as VoiceOver says them, in the order they're drawn ("option command left arrow").
+  static func spokenKeys(_ tokens: [String]) -> String {
+    ShortcutModifiers.menuOrdered(tokens).map { token in
+      let name = symbol(token)
+      if let spoken = spokenNames[name] { return spoken }
+      if let character = menuCharacters[name] { return character }
+      return token.count == 1 ? token.uppercased() : token
+    }.joined(separator: " ")
+  }
+
+  private struct LineKey: Hashable {
+    var tokens: [String], size: CGFloat, scale: CGFloat, color: String
+  }
+
+  private static var lineCache: [LineKey: Drawn] = [:]
+
+  /// `KeycapText` (`KeycapView.textKeys`): the keys as one run of text in one font, rounded semibold at 72 % of the size,
+  /// no kerning added (the spacing a menu's "⌘Z" has), a key with no character as its SF Symbol in the run; primary
+  /// highlighted, else secondary; at its own size (`fixedSize`). As one `Drawn` (no 2 pt sides), so a row places it as a cap.
+  static func textLine(_ tokens: [String], size: CGFloat = 24, highlighted: Bool = false, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    guard !tokens.isEmpty else { return nil }
+    let color = highlighted ? NSColor.labelColor : NSColor.secondaryLabelColor
+    // Resolved in the appearance (the cache key, and the ink: a dynamic colour drawn into a bitmap reads the current one).
+    let cgColor = color.cgColor(in: appearance)
+    let resolved = NSColor(cgColor: cgColor) ?? color
+    let key = LineKey(tokens: tokens, size: size, scale: scale, color: "\(cgColor.components ?? [])|\(appearance.name.rawValue)")
+    if let cached = lineCache[key] { return cached }
+    let fontSize = size * 0.72
+    let base = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+    let font = NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: fontSize) ?? base
+    let line = NSMutableAttributedString()
+    var run = ""
+    func flush() {
+      guard !run.isEmpty else { return }
+      line.append(NSAttributedString(string: run, attributes: [.font: font, .foregroundColor: resolved]))
+      run = ""
+    }
+    for glyph in textGlyphs(tokens) {
+      switch glyph {
+      case .text(let text): run += text
+      case .symbol(let name):
+        flush()
+        // `Text(Image(systemName:))` in the run: the symbol at the text's size and weight, on its baseline.
+        if let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+          .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: fontSize, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [resolved]))) {
+          let attachment = NSTextAttachment()
+          attachment.image = image
+          // On the text's baseline by the symbol's own (its alignment rect: the image's size carries padding), as
+          // `Text(Image(systemName:))` sets it.
+          let align = image.alignmentRect
+          attachment.bounds = CGRect(x: 0, y: -align.minY, width: image.size.width, height: image.size.height)
+          line.append(NSAttributedString(attachment: attachment))
+        }
+      }
+    }
+    flush()
+    let measured = line.size()
+    // Its size on the pixel grid, as SwiftUI rounds a frame (half points at 2×), not whole points.
+    let layout = CGSize(width: ceil(measured.width * scale) / scale, height: ceil(measured.height * scale) / scale)
+    // A point more on every side: glyphs' ink (⌘, the arrows, a symbol) can reach past the line's box, and SwiftUI
+    // doesn't clip it.
+    let margin: CGFloat = 1
+    let canvas = CGSize(width: layout.width + 2 * margin, height: layout.height + 2 * margin)
+    guard layout.width > 0, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((canvas.width * scale).rounded(.up)),
+                                                       pixelsHigh: Int((canvas.height * scale).rounded(.up)), bitsPerSample: 8,
+                                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                       bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+    rep.size = canvas
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    appearance.performAsCurrentDrawingAppearance { line.draw(at: CGPoint(x: margin, y: margin)) }
+    NSGraphicsContext.restoreGraphicsState()
+    guard let image = rep.cgImage else { return nil }
+    let drawn = Drawn(image: image, layout: layout, margin: margin)
+    lineCache[key] = drawn
+    return drawn
+  }
+
+  /// `KeycapRow` / `ContentKeyCapRow`: the keys in macOS's order, a cap each, or with `.text` one line (`textLine`).
+  static func row(_ tokens: [String], highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style,
+                  filled: Bool = true, palette: Palette?, appearance: NSAppearance, scale: CGFloat) -> [Drawn] {
+    if style == .text {
+      return textLine(tokens, size: size, highlighted: highlighted, appearance: appearance, scale: scale).map { [$0] } ?? []
+    }
+    return ShortcutModifiers.menuOrdered(tokens).compactMap {
+      image($0, highlighted: highlighted, poppedOut: poppedOut, size: size, style: style, filled: filled, palette: palette,
+            appearance: appearance, scale: scale)
+    }
+  }
+
   /// A row of caps as layers in `parent`, from `origin` (their layout boxes' top left), centred on `midY`: today's
   /// `HStack(spacing: 0)` of `KeycapView`s. Returns the row's width.
   @discardableResult
@@ -221,7 +361,9 @@ enum TwinKeycap {
       layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer.contents = cap.image
       layer.contentsScale = scale
-      layer.frame = CGRect(x: cx - cap.margin, y: midY - cap.layout.height / 2 - cap.margin,
+      // Its origin on the pixel grid, as SwiftUI snaps a frame (a centred half-point height put it on a quarter point: blurred).
+      let ox = (cx * scale).rounded() / scale, oy = ((midY - cap.layout.height / 2) * scale).rounded() / scale
+      layer.frame = CGRect(x: ox - cap.margin, y: oy - cap.margin,
                            width: cap.layout.width + 2 * cap.margin, height: cap.layout.height + 2 * cap.margin)
       parent.addSublayer(layer)
       layers.append(layer)

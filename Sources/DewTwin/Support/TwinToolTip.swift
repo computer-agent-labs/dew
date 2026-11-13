@@ -376,7 +376,7 @@ final class TwinToolTipBubble: NSView {
       var textSize = label.intrinsicContentSize
       if wraps { textSize.width = DewToolTipMetrics.maxTextWidth + 4 }
       let icon = tip.icon.flatMap { TwinSymbols.image($0, pointSize: fontSize, color: .labelColor, appearance: appearance, scale: scale) }
-      let caps = tip.shortcut.compactMap {
+      let caps = ShortcutModifiers.menuOrdered(tip.shortcut).compactMap {
         TwinKeycap.image($0, size: 20, style: tip.shortcut.contains("shift") || tip.shortcut.contains("arrow.right") ? .secondary : .primary,
                          palette: palette, appearance: appearance, scale: scale)
       }

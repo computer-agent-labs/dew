@@ -545,9 +545,9 @@ final class TwinToasts: NSView {
           keysLabel.frame = CGRect(x: cx - 2, y: y + (20 - s.height) / 2, width: s.width, height: s.height)
           cx += s.width - 4 + 6
         }
-        let drawn = toast.keys.compactMap {
-          TwinKeycap.image($0, size: 20, style: .secondary, palette: app.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-        }
+        // `ContentKeyCapRow`: in macOS's order (⌥⌘←).
+        let drawn = TwinKeycap.row(toast.keys, size: 20, style: .secondary, palette: app.palette, appearance: effectiveAppearance,
+                                   scale: window?.backingScaleFactor ?? 2)
         // The caps 3 pt apart (the toast's `HStack(spacing: 3)` of KeyCapViews).
         if let host = content.layer {
           _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
@@ -595,20 +595,23 @@ final class TwinToasts: NSView {
 
     private var glyphSize = CGSize.zero
     private var hasTitle = false
+    private var titleText: String?
     /// The action's shortcut (`ContentKeyCapRow(keys:, size: 18, style: .text)`) in place of the arrow: "Undo ⌘Z".
     private var keyDrawn: [TwinKeycap.Drawn] = []
     private var keyLayers: [CALayer] = []
     private var keysWidth: CGFloat { keyDrawn.reduce(0) { $0 + $1.layout.width } }
 
     func showKeys(_ keys: [String], palette: Palette, appearance: NSAppearance) {
-      keyDrawn = keys.compactMap {
-        TwinKeycap.image($0, size: 18, style: .text, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
-      }
+      // `ContentKeyCapRow(style: .text)`: one tight line of text, "⌘Z" (`KeycapText`).
+      keyDrawn = TwinKeycap.row(keys, size: 18, style: .text, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+      // VoiceOver reads the keys after the title, as the button's `KeycapText` label joins it ("Undo, command Z").
+      if !keys.isEmpty { setAccessibilityLabel(([titleText] + [TwinKeycap.spokenKeys(keys)]).compactMap { $0 }.joined(separator: ", ")) }
       needsLayout = true
     }
 
     func style(symbol: String?, title: String?, color: NSColor, appearance: NSAppearance) {
       hasTitle = title != nil
+      titleText = title
       label.isHidden = title == nil
       if let title {
         let base = NSFont.systemFont(ofSize: 12, weight: .semibold)
@@ -635,7 +638,8 @@ final class TwinToasts: NSView {
       let s = hasTitle ? label.intrinsicContentSize : .zero
       let trailing = !keyDrawn.isEmpty ? keysWidth : glyphSize.width
       let w = (hasTitle ? s.width - 4 : 0) + (trailing > 0 ? (hasTitle ? 4 : 0) + trailing : 0)
-      return NSSize(width: w, height: max(s.height, glyphSize.height, keyDrawn.isEmpty ? 0 : 18))
+      // (The keys' line at its own height, `KeycapText`'s `fixedSize`.)
+      return NSSize(width: w, height: max(s.height, glyphSize.height, keyDrawn.map(\.layout.height).max() ?? 0))
     }
 
     override func layout() {

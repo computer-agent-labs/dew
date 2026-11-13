@@ -657,6 +657,9 @@ final class TwinShortcutRemapRow: NSView {
       edge.fillColor = nil
       edge.lineWidth = 1
       layer?.addSublayer(edge)
+      // Its keys read as `KeycapText` says them ("shift command K"), not as anonymous pictures.
+      setAccessibilityElement(true)
+      setAccessibilityRole(.staticText)
     }
 
     @available(*, unavailable)
@@ -666,10 +669,10 @@ final class TwinShortcutRemapRow: NSView {
 
     private func drawn() -> [TwinKeycap.Drawn] {
       guard let shortcut, let store = row?.env?.shortcuts else { return [] }
+      // Disabled: plain caps; else one tight line, "⇧⌘K" as a menu sets it (`KeycapText`), not a square cap per key.
       let style: TwinKeycap.Style = store.isDisabled(shortcut) ? .plain : .text
-      return store.keycaps(for: shortcut).compactMap {
-        TwinKeycap.image($0, size: 16, style: style, palette: row?.page?.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-      }
+      return TwinKeycap.row(store.keycaps(for: shortcut), size: 16, style: style, palette: row?.page?.palette, appearance: effectiveAppearance,
+                            scale: window?.backingScaleFactor ?? 2)
     }
 
     override var fittingSize: NSSize {
@@ -690,14 +693,21 @@ final class TwinShortcutRemapRow: NSView {
       edge.strokeColor = (row.isConflicting(shortcut) ? NSColor.alert.opacity(0.7) : .clear).cgColor(in: appearance)
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
+      let spoken = shortcut.flatMap { s in row.env?.shortcuts.keycaps(for: s) }.map(TwinKeycap.spokenKeys) ?? ""
+      // (An empty slot isn't a stop for VoiceOver.)
+      setAccessibilityElement(!spoken.isEmpty)
+      setAccessibilityLabel(spoken)
       let d = drawn()
       let w = d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2
       var x = (bounds.width - w) / 2
+      let scale = window?.backingScaleFactor ?? 2
       for cap in d {
         let l = TwinStillLayer()
         l.contents = cap.image
-        l.contentsScale = window?.backingScaleFactor ?? 2
-        l.frame = CGRect(x: x - cap.margin, y: (bounds.height - cap.layout.height) / 2 - cap.margin,
+        l.contentsScale = scale
+        // On the pixel grid, as SwiftUI snaps the centred keys.
+        let ox = (x * scale).rounded() / scale, oy = ((bounds.height - cap.layout.height) / 2 * scale).rounded() / scale
+        l.frame = CGRect(x: ox - cap.margin, y: oy - cap.margin,
                          width: cap.layout.width + 2 * cap.margin, height: cap.layout.height + 2 * cap.margin)
         layer?.addSublayer(l)
         caps.append(l)
@@ -804,7 +814,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     private func drawn() -> [TwinKeycap.Drawn] {
       let flags = env.keyboard.currentModifiers.subtracting(env.overrideFlag).flagStrings
       let style: TwinKeycap.Style = flags.contains("shift") ? .secondary : .primary
-      return flags.compactMap {
+      return ShortcutModifiers.menuOrdered(flags).compactMap {
         TwinKeycap.image($0, size: 18, style: style, palette: app.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
       }
     }

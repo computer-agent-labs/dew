@@ -1365,7 +1365,7 @@ final class TwinActionKeyCaps: NSView {
   /// Their width for `keys`, without drawing them.
   func measure(_ keys: [String], appearance: NSAppearance, scale: CGFloat) -> CGFloat {
     var x: CGFloat = 0
-    for key in keys { x += 4 + Self.piece(key, color: .labelColor, appearance: appearance, scale: scale).width }
+    for key in ShortcutModifiers.menuOrdered(keys) { x += 4 + Self.piece(key, color: .labelColor, appearance: appearance, scale: scale).width }
     return x
   }
 
@@ -1378,7 +1378,8 @@ final class TwinActionKeyCaps: NSView {
       subviews.forEach { $0.removeFromSuperview() }
       layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
       var x: CGFloat = 0
-      for key in keys {
+      // `ModalActionButton`'s keys: in macOS's order (⌥⌘←).
+      for key in ShortcutModifiers.menuOrdered(keys) {
         x += 2
         let piece = Self.piece(key, color: color, appearance: appearance, scale: scale)
         switch piece.content {
@@ -1414,7 +1415,8 @@ final class TwinActionKeyCaps: NSView {
   /// One key: an SF Symbol for ↩ and the like, else its letters.
   private static func piece(_ key: String, color: NSColor, appearance: NSAppearance, scale: CGFloat) -> (content: Content, width: CGFloat) {
     let symbol = TwinKeycap.symbol(key)
-    let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc", "shift"]
+    // (Shift as its symbol, ⇧.)
+    let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc"]
     if !special.contains(symbol), symbol != "/", !(symbol.count == 1 || symbol.allSatisfy(\.isNumber)),
        let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: appearance, scale: scale) {
       return (.image(image), image.size.width)

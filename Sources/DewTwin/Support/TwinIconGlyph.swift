@@ -114,7 +114,10 @@ enum TwinIconGlyph {
   private static func shortcuts(_ keys: [String], changedTo: [String]?, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let keySize = style.size * (2 / 3)
     func caps(_ tokens: [String]) -> [TwinKeycap.Drawn] {
-      tokens.compactMap { TwinKeycap.image($0, size: keySize, style: .primary, palette: style.palette, appearance: appearance, scale: scale) }
+      // In macOS's order (⌥⌘←).
+      ShortcutModifiers.menuOrdered(tokens).compactMap {
+        TwinKeycap.image($0, size: keySize, style: .primary, palette: style.palette, appearance: appearance, scale: scale)
+      }
     }
     let before = caps(keys), after = changedTo.map(caps) ?? []
     var label: NSAttributedString?

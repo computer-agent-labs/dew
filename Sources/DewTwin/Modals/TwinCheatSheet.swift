@@ -176,7 +176,8 @@ final class TwinCheatSheet: NSView {
           addSubview(label)
           labels.append(label)
           // The key caps in their column at the trailing edge, popped out (`KeycapView(poppedOut: true, size: 20)`).
-          var drawn: [TwinKeycap.Drawn] = keys.compactMap { key in
+          // In macOS's order (⌥⌘←).
+          var drawn: [TwinKeycap.Drawn] = ShortcutModifiers.menuOrdered(keys).compactMap { key in
             TwinKeycap.image(key, poppedOut: true, size: 20, style: key == "shift" ? .secondary : .plain, filled: true,
                              palette: palette, appearance: appearance, scale: scale)
           }

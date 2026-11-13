@@ -702,7 +702,8 @@ final class TwinExtensionsManager: NSView {
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
       if !keys.isEmpty, let host = layer {
-        let drawn = keys.compactMap { TwinKeycap.image($0, size: 16, style: .primary, palette: app.palette, appearance: appearance, scale: scale) }
+        // In macOS's order (⌥⌘←).
+        let drawn = TwinKeycap.row(keys, size: 16, style: .primary, palette: app.palette, appearance: appearance, scale: scale)
         _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: x, midY: rowTop + rowHeight / 2, scale: scale)
       }
     }

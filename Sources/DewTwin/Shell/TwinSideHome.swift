@@ -228,12 +228,20 @@ final class TwinSplitHome: NSView {
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
       var end = bounds.width - 10
-      if let keys = keys(), let host = content.layer {
-        let drawn = keys.compactMap { TwinKeycap.image($0, size: 18, style: .text, palette: app.palette, appearance: appearance, scale: scale) }
+      // VoiceOver: the title, then its keys as `KeycapText` says them ("New Side Page, shift space").
+      // (nil: no keys at all; [] an unbound command, today's empty `KeycapText` that still takes the 5 pt.)
+      let shownKeys = keys()
+      let spoken = shownKeys.map(TwinKeycap.spokenKeys) ?? ""
+      setAccessibilityLabel(spoken.isEmpty ? title.stringValue : "\(title.stringValue), \(spoken)")
+      if let shownKeys, let host = content.layer {
+        // `ContentKeyCapRow(style: .text)`: one tight line of text, "⌘Z" (`KeycapText`).
+        let drawn = TwinKeycap.row(shownKeys, size: 18, style: .text, palette: app.palette, appearance: appearance, scale: scale)
         let w = drawn.reduce(0) { $0 + $1.layout.width }
         end -= w
         TwinKeycap.place(drawn, in: &caps, parent: host, x: end, midY: bounds.midY, scale: scale)
         for cap in caps { cap.opacity = 0.5 }
+        // The HStack's 5 pt between the title and the keys.
+        end -= 5
       }
       let ts = title.intrinsicContentSize
       title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: max(0, min(ts.width, end - x + 4)), height: ts.height)

@@ -546,7 +546,8 @@ final class TwinModalSearchList: NSView {
       caps = []
       if let labels = option.shortcutLabels, let host = layer {
         let style: TwinKeycap.Style = labels.contains("shift") || labels.contains("arrow.right") ? .secondary : .primary
-        let drawn = labels.compactMap { TwinKeycap.image($0, style: style, palette: app.palette, appearance: appearance, scale: scale) }
+        // In macOS's order (⌥⌘←).
+        let drawn = TwinKeycap.row(labels, style: style, palette: app.palette, appearance: appearance, scale: scale)
         let w = drawn.reduce(0) { $0 + $1.layout.width }
         end -= w
         _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: end, midY: bounds.height / 2, scale: scale)

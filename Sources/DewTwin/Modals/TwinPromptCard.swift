@@ -235,7 +235,8 @@ final class TwinPromptCard: NSView {
       // `KeycapView`'s look: plain for ⌘;, secondary with ⇧ or →, else primary.
       let style: TwinKeycap.Style = titleKeys == ["command", ";"] ? .plain
         : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
-      let drawn = titleKeys.compactMap { TwinKeycap.image($0, style: style, palette: app.palette, appearance: appearance, scale: scale) }
+      // (`ContentKeyCapRow` / `ModalDialogView`'s row: macOS's order, ⌥⌘←.)
+      let drawn = TwinKeycap.row(titleKeys, style: style, palette: app.palette, appearance: appearance, scale: scale)
       let w = drawn.reduce(0) { $0 + $1.layout.width }
       _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
       for cap in titleCaps { cap.zPosition = 10 }
@@ -357,10 +358,11 @@ final class TwinPromptCard: NSView {
           let base = NSFont.systemFont(ofSize: 13, weight: weight)
           return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 13) } ?? base
         }
-        for key in keys {
+        // In macOS's order (⌥⌘←); shift as its symbol, ⇧.
+        for key in ShortcutModifiers.menuOrdered(keys) {
           let symbol = TwinKeycap.symbol(key)
           x += 2
-          let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc", "shift"]
+          let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc"]
           if !special.contains(symbol), symbol != "/", !(symbol.count == 1 || symbol.allSatisfy(\.isNumber)),
              let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: effectiveAppearance, scale: scale) {
             let l = TwinStillLayer()
