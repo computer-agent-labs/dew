@@ -11,8 +11,9 @@ import DewCore
 ///
 /// Resting on a closed one shows its peek.
 ///
-/// Not built yet: the name's reveal tooltip, the icon picker, the drop-in bounce and glow, the count's roll
-/// (`TwinStub`).
+/// A name cut short shows whole in a tooltip on its right (`dewToolTipReveal`), not while it's closed over pages.
+///
+/// Not built yet: the icon picker, the drop-in bounce and glow, the count's roll (`TwinStub`).
 @MainActor
 final class TwinDividerRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -28,6 +29,7 @@ final class TwinDividerRow: NSView {
   private let dashes = TwinStillShapeLayer()
   private let icon = TwinFolderIcon()
   private let title = TwinLabel(labelWithString: "")
+  private var nameTip: TwinToolTip?
   private let count = TwinLabel(labelWithString: "")
   private let more = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
   private let caret = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
@@ -50,6 +52,12 @@ final class TwinDividerRow: NSView {
     super.init(frame: .zero)
     pointer = TwinPointer(on: self)
     wantsLayer = true
+    nameTip = TwinToolTip(on: title, app: app, side: .trailing, kind: .reveal) { [weak self] in
+      guard let self, !self.divider.name.isEmpty, !self.title.isHidden else { return [] }
+      // `.dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)`.
+      if self.divider.isCollapsed && !FolderLayout.pages(under: self.divider).isEmpty { return [] }
+      return self.title.intrinsicContentSize.width > self.title.frame.width + 0.5 ? [DewToolTip(self.divider.name)] : []
+    }
     addSubview(slice)
     for l in [fill, dropOutline, dashes] {
       l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(),
@@ -251,7 +259,6 @@ final class TwinDividerRow: NSView {
         count.frame = CGRect(x: x - 2, y: content.midY - cs.height / 2, width: min(cs.width, max(0, textX + textRoom - x + 4)), height: cs.height)
       }
       textEnd = textX + shownName + countWidth
-      if divider.name.isEmpty == false, ts.width - 4 > shownName { TwinStub.notBuilt("divider name's reveal tooltip") }
     } else {
       title.isHidden = true
       count.isHidden = true
