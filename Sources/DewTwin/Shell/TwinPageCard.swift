@@ -65,6 +65,14 @@ final class TwinPageCard: NSView {
   private var edgesObservation: TwinObservation?
   private var cornerRadius: CGFloat = 0
   private var contentInClip = CGRect.zero
+  /// While the card shrinks on a motion: the page's frame and container size from before it, which the page keeps
+  /// (BrowserContainerView's hold: today's page stays at its larger size, clipped as the card closes in, and fits once
+  /// at the end). The twin set the container's frame to its end at once, so the page took its smaller size on the first
+  /// frame and a strip of card fill showed along its trailing and bottom edges for the slide.
+  private var shrinkHold: (frame: CGRect, size: CGSize, generation: Int)?
+  private var shrinkHoldGeneration = 0
+  /// The page's frame as last shown without a hold (where a shrink starts from).
+  private var lastShownFrame = CGRect.zero
   private var contentRadius: CGFloat = 0
   private var updateGeneration = 0
   /// How far the card is cut back behind a Peek.
@@ -119,6 +127,21 @@ final class TwinPageCard: NSView {
                         animation: motion)
     // Its insides move with it, on the same curve: SwiftUI animates every frame inside the card together.
     let inside = CGRect(origin: .zero, size: CGSize(width: max(0, clip.width), height: max(0, clip.height)))
+    let before = (frame: shrinkHold?.frame ?? lastShownFrame, size: shrinkHold?.size ?? container.frame.size)
+    if let motion = AnimationPolicy.app(motion), before.size.width > 0, before.size.height > 0,
+       inside.width < before.size.width - 0.5 || inside.height < before.size.height - 0.5 {
+      shrinkHoldGeneration &+= 1
+      let generation = shrinkHoldGeneration
+      shrinkHold = (before.frame, before.size, generation)
+      DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
+        guard let self, self.shrinkHold?.generation == generation else { return }
+        self.shrinkHold = nil
+        self.updatePage(animated: false)
+      }
+    } else if motion == nil || inside.width > before.size.width + 0.5 || inside.height > before.size.height + 0.5 {
+      // A direct change, or the card growing again (a growing card fits at once, as today's): no hold.
+      shrinkHold = nil
+    }
     TwinLayerMotion.set(container, frame: inside, animation: motion)
     // Behind a Peek its edges close in by a gutter on the Peek's spring (PaneCard's `peekInset`): the page's view and the
     // band by their own masks (shared, `BrowserContainerView.cutBack`, `ToolbarBandFillView.cutBack`), the fill and the
@@ -436,7 +459,12 @@ final class TwinPageCard: NSView {
     let runtime = app.runtime
     if let browser = runtime.browser(for: tab) {
       if browser.view.superview !== container { SwitchCost.count("pane.attach") }
-      SwitchCost.measure("pane.show") { container.show(browser.view, frame: contentInClip, containerSize: bounds.size, animated: animated) }
+      if let hold = shrinkHold {
+        SwitchCost.measure("pane.show") { container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }
+      } else {
+        lastShownFrame = contentInClip
+        SwitchCost.measure("pane.show") { container.show(browser.view, frame: contentInClip, containerSize: bounds.size, animated: animated) }
+      }
     } else {
       // Creating a browser mutates observable state: never inside an update.
       container.show(nil, frame: contentInClip)
