@@ -67,6 +67,7 @@ struct ShortcutsRemappingView: View {
                     ShortcutRemapRow(env: env, command: command, conflicting: conflictingSet,
                                      active: Binding(get: { activeCommand == command.id }, set: { activeCommand = $0 ? command.id : nil }))
                       .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+                      .uiAnchor("preferences.shortcuts.row.\(command.id.rawValue)")
                   }
                 }
                 .settingsCard()
@@ -90,6 +91,7 @@ struct ShortcutsRemappingView: View {
               }
               HStack(spacing: 5) {
                 PrefSearchField(placeholder: "Search shortcuts", text: $searchText)
+                  .uiAnchor("preferences.shortcuts.search")
                 if !store.isDefaultMapping {
                   Spacer(minLength: 0)
                   Button("Reset to default") { confirmReset = true }

@@ -266,6 +266,7 @@ struct LazySearchView: View {
             .allowsHitTesting(false)
         }
         .clipped()
+        .uiAnchor("commandBar.field")
 
         if model.isPickingHistory {
           HistoryPickBar(count: model.historyPicks.count, tint: theme.accent, remove: { model.removeHistoryPicks() },

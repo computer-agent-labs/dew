@@ -35,13 +35,16 @@ extension UIAnchors {
     Entry("topbar.splitScreen", "Side page, in the top bar: opens a second page beside this one."),
     Entry("topbar.sidebarToggle", "Shows or hides the sidebar."),
     Entry("topbar.translator", "Translate, in the top bar while the page is in another language."),
+    Entry("commandBar.field", "Lazy Search's text field, while Lazy Search is open: type a site, a page's name or a command."),
     // Sidebar
     Entry("sidebar", "The sidebar: the workspace's pages, folders and applets."),
     Entry("sidebar.workspaceTitle", "The workspace's name at the top of the sidebar."),
+    Entry("sidebar.newWorkspace", "New workspace, under the workspaces on the sidebar's edge."),
     Entry("sidebar.allWorkspaces", "All workspaces: every workspace on one screen, to switch, search or arrange them."),
     Entry("sidebar.workspaceActions", "The row with Tidy and Clear, under the locked pages."),
     Entry("sidebar.tidy", "Tidy: puts the workspace's related pages together, and a big group in a folder. It can be undone."),
     Entry("sidebar.cleanUp", "Clear: closes the workspace's unlocked pages. Locked pages stay."),
+    Entry("tabRow.row.<page>", "A page's row in the sidebar. Its lock, Done and ⋯ show while the pointer rests on it."),
     Entry("tabRow.lock.<page>", "A page's lock, in its sidebar row: a locked page stays, keeps its address, and comes back to it."),
     Entry("tabRow.done.<page>", "Mark as done, in a page's sidebar row: closes the page."),
     Entry("tabRow.options.<page>", "Page options (⋯), in a page's sidebar row."),
@@ -54,6 +57,7 @@ extension UIAnchors {
     Entry("workspaceTitle.more", "Workspace settings (⋯), beside the workspace's name on hover."),
     Entry("workspaceSettings.name", "The workspace's name, in its settings."),
     Entry("workspaceSettings.icon", "The workspace's icon, in its settings."),
+    Entry("workspaceSettings.profile", "The workspace's profile, in its settings: workspaces on another profile have their own logins and cookies."),
     Entry("workspaceOverview.search", "The search field in All workspaces."),
     Entry("workspaceOverview.card.<workspace>", "A workspace's card in All workspaces."),
     // On a page
@@ -61,6 +65,8 @@ extension UIAnchors {
     // Settings
     Entry("preferences.category.<section>", "A section in the Settings window's list (General, Websites, Shortcuts, AI…)."),
     Entry("preferences.close", "Closes the Settings window."),
+    Entry("preferences.shortcuts.search", "Search shortcuts, in Settings › Shortcuts: finds a command to change its keys."),
+    Entry("preferences.shortcuts.row.<command>", "A command's row in Settings › Shortcuts: click its keys to record new ones."),
   ]
 
   /// Each of `DewSettings.all` that has a control: where it's changed, as `settings.<key>`.
@@ -102,6 +108,6 @@ extension UIAnchors {
     "tabRow.grip.", "themePicker", "toast.", "workspaceOverview.archived", "workspaceOverview.dragPreview",
     "workspaceOverview.header.", "workspaceOverview.noMatch", "workspaceOverview.page.", "workspaceOverview.snoozed.",
     "workspaceOverview.strip", "workspaceSettings.addExtension", "workspaceSettings.extension",
-    "workspaceSettings.iconCell.", "workspaceSettings.iconPicker", "workspaceSettings.profile",
+    "workspaceSettings.iconCell.", "workspaceSettings.iconPicker",
   ]
 }

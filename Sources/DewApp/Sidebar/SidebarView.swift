@@ -466,6 +466,7 @@ struct NewWorkspaceButton: View {
     .accessibilityLabel(hasWorkspaces ? "New workspace" : "Create your first workspace")
     .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                 side: .trailing)
+    .uiAnchor("sidebar.newWorkspace")
     .padding(3)
     .background(GeometryReader { g in
       Color.clear

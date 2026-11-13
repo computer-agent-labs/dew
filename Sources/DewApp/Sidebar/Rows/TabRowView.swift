@@ -161,6 +161,7 @@ struct TabRowView: View {
           app.actions.removeTab(tab)
         })
         .accessibilityIdentifier("tabRow.\(tab.id.uuidString)")
+        .uiAnchor("tabRow.row.\(tab.id.uuidString)")
       }
       if isDragPlaceholder {
         // Where the page lands: dashed like a section's drop area, lit, in its section's colour (2026-10-08); its
