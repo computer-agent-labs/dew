@@ -1097,6 +1097,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
 
+      // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
+      addYourButtonsTests(s)
+
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)
       // ⌘F in a mini-window and in a Peek (UIFindBarElsewhereTests.swift)

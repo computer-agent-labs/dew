@@ -65,6 +65,7 @@ public extension CommandID {
   static let unlockMainPage: CommandID = "unlockMainPage"
   static let lockSidePage: CommandID = "lockSidePage"
   static let unlockSidePage: CommandID = "unlockSidePage"
+  static let editButtons: CommandID = "editButtons"
   static let renameMainPage: CommandID = "renameMainPage"
   static let renameSidePage: CommandID = "renameSidePage"
   static let duplicateMainPage: CommandID = "duplicateMainPage"

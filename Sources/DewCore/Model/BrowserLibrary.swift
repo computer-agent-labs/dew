@@ -103,6 +103,9 @@ public final class BrowserLibrary {
     tweaksRevision &+= 1
     for call in tweaksDidChange { call() }
   }
+  /// Called with a tweak's id as it's deleted, here or by sync (`removeTweak`): its command's buttons go with it
+  /// ("Your buttons", `ButtonLayout.removeCommand`).
+  @ObservationIgnored public var tweakRemoved: [@MainActor (UUID) -> Void] = []
 
   /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace

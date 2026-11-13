@@ -283,19 +283,26 @@ public final class LayoutState {
     didSet { recalculateCurrentShowTopBar() }
   }
 
+  /// The bars' buttons are being customized ("Customize Buttons…"): forces the top bar visible, so a floating one
+  /// (focus mode, "Always show the top bar" off) doesn't hide mid-edit.
+  public var customizingButtons: Bool = false {
+    didSet { recalculateCurrentShowTopBar() }
+  }
+
   /// Top bar overlays the page and is hidden until hovered: `focusMode || autoHideTopBar`.
   public var topBarFloating: Bool {
     focusModeActive || autoHideTopBar
   }
 
-  /// Whether the top bar is visible: `!topBarFloating || showTopBar || showingTranslatorPopover`.
+  /// Whether the top bar is visible: `!topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar ||
+  /// customizingButtons`.
   /// Recomputed whenever an input changes. (Never written directly to force-hide the bar; set `showTopBar = false`
   /// instead.)
   public private(set) var currentShowTopBar: Bool
 
   /// Re-derives `currentShowTopBar`. Only writes (and so only notifies observers) when the value changes.
   public func recalculateCurrentShowTopBar() {
-    let newValue = !topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar
+    let newValue = !topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar || customizingButtons
     if currentShowTopBar != newValue {
       currentShowTopBar = newValue
     }

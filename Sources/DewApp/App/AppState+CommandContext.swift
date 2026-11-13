@@ -248,6 +248,11 @@ extension AppState: CommandContext {
   func addApplet(_ choice: AppletChoice) { actions.addApplet(choice) }
   var appletPickerHistory: [HistoryEntry] { historyIndex.entries }
 
+  func customizeButtons() {
+    commandSystem?.env.modals.dismiss()
+    withAppAnimation(.fastSnap) { buttonEditing.isEditing = true }
+  }
+
   func renameTab(_ tabID: UUID, title: String) {
     guard let tab = findTab(tabID) else { return }
     actions.renameTab(tab, as: title)

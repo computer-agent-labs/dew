@@ -207,6 +207,8 @@ public protocol CommandContext: AnyObject {
   func addApplet(_ choice: AppletChoice)
   /// History, best first, for the picker's "Your most visited".
   var appletPickerHistory: [HistoryEntry] { get }
+  /// "Customize Buttons…": the top bar and the title bar turn editable in place ("Your buttons").
+  func customizeButtons()
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
   /// Goes up with every undoable action registered and every undo (`UndoStack.changeCount`). A batch passes `stackUndo`
@@ -502,6 +504,7 @@ public extension CommandContext {
   func unpinApplet(_ tabID: UUID) {}
   func addApplet(_ choice: AppletChoice) {}
   var appletPickerHistory: [HistoryEntry] { [] }
+  func customizeButtons() {}
 }
 
 public extension CommandContext {

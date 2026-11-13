@@ -145,6 +145,8 @@ final class AppServices {
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
     preferences = Preferences(defaults: defaults)
+    // "Your buttons": a deleted command tweak's buttons go with it (here or by sync); one that's only off stays, hidden.
+    library.tweakRemoved.append { [preferences] id in preferences.buttonLayout.removeCommand(UserCommands.id(id)) }
     tips = Tips(defaults: defaults, isOn: { [preferences] in preferences.enableNudges },
                 newHere: !OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed)
     AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)

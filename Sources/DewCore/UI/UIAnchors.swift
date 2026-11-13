@@ -119,6 +119,22 @@ public enum UIAnchors {
     return nil
   }
 
+  /// Every live view tagged `id` in `window`, on screen or not (a copy kept mounted off screen counts), in `window`
+  /// coordinates: for a test that one control is drawn once.
+  public static func frames(_ id: String, in window: NSWindow) -> [NSRect] {
+    (views[id] ?? []).compactMap { entry in
+      guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { return nil }
+      let rect = view.convert(view.bounds, to: nil)
+      return rect.width > 0 && rect.height > 0 ? rect : nil
+    }
+  }
+
+  /// The live view tagged `id` in `window` (its tag's own view): the same object for as long as that view is kept, a
+  /// new one when it's torn down and built again (a test that something isn't rebuilt).
+  public static func taggedView(_ id: String, in window: NSWindow) -> NSView? {
+    (views[id] ?? []).reversed().compactMap(\.view).first { $0.window === window }
+  }
+
   /// Ids currently tagged in `window` with the given prefix (diagnostics).
   public static func ids(prefix: String, in window: NSWindow) -> [String] {
     views.keys.filter { $0.hasPrefix(prefix) && frame($0, in: window) != nil }.sorted()

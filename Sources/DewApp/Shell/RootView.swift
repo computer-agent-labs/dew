@@ -143,6 +143,7 @@ struct RootView: View {
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
+    .onChange(of: app.buttonEditing.isEditing) { _, _ in app.updateMouseShield() }
     .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
     .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
   }
@@ -213,6 +214,21 @@ struct RootView: View {
       SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
     }
 
+    // "Customize Buttons…" (`ButtonEditing`): the pages, dimmed, don't take clicks, and the panel hangs from the top
+    // bar, centred on the main card.
+    if app.buttonEditing.isEditing {
+      ButtonEditingShield().placed(in: geo.mainHole)
+      if let sideHole = geo.sideHole { ButtonEditingShield().placed(in: sideHole) }
+      // Centred on the main card, kept inside the window (a narrow one with the sidebar shown has the card off centre).
+      let panelWidth = min(ButtonEditorPanel.width, size.width - 16)
+      let panelMid = min(max(geo.mainCard.midX, panelWidth / 2 + 8), size.width - panelWidth / 2 - 8)
+      ButtonEditorPanel(width: panelWidth)
+        .padding(.top, geo.topBar.maxY)
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .offset(x: panelMid - size.width / 2)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
     // Overlays
     SidebarDragOverlay(geometry: geo)
     if !geo.input.sidebarVisible {
@@ -220,6 +236,9 @@ struct RootView: View {
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
     }
+    // A bar's button being dragged while customizing, over everything.
+    ButtonDragPreview()
+      .frame(width: size.width, height: size.height)
   }
 
   /// The cards casting the levitation shadow: the main card, and the side card unless it's the drop target.

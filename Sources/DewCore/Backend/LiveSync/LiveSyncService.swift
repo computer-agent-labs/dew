@@ -160,6 +160,9 @@ public final class LiveSyncService: LiveSyncTap {
       if loaded.fresh { try? await self.history?.markAllUnsynced() }
       guard self.isActive, self.accountID == id else { return }
       self.ledger = LiveSyncLedger(accountID: id, state: loaded.state, replaceAll: loaded.fresh)
+      // Before anything is compared: what an older build kept of the server's row without applying it. Only from a state
+      // that really loaded (a fresh one has no copy, and its join applies the server's rows anyway).
+      if !loaded.fresh, let p = self.sources.preferences { LiveSyncRecords.takeButtonsAnOlderBuildKept(loaded.state, into: p) }
       self.session?.liveTap = self
       self.observeSettings()
       // What changed while live sync was off (after a join that stopped half-way: once it's done).

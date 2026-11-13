@@ -421,9 +421,35 @@ public enum LiveSyncRecords {
       "notifications": .string(p.notificationSetting.rawValue),
       "translationLanguage": .string(p.preferredLanguage),
       "notTranslated": .array(p.languagesWithTranslationDisabled.map(LiveValue.string)),
+      "buttons": buttonsValue(p.buttonLayout),
     ]
     for key in syncedSwitches { out[key.rawValue] = .bool(p.bool(key)) }
     return out
+  }
+
+  /// "Your buttons" as the record has them: `ButtonLayout.storage`, tokens and all.
+  static func buttonsValue(_ layout: ButtonLayout) -> LiveValue {
+    .object(layout.storage.mapValues { .array($0.map(LiveValue.string)) })
+  }
+
+  /// A record's buttons; nil for none or not a layout (left as they are).
+  static func buttonLayout(_ value: LiveValue?) -> ButtonLayout? {
+    guard case .object(let fields)? = value else { return nil }
+    return ButtonLayout(storage: fields.compactMapValues { $0.array?.compactMap(\.string) })
+  }
+
+  /// The first time live sync runs in a build that knows "Your buttons": a build before it took the `preferences` row in
+  /// and kept it as its copy of the server's, `buttons` and all, without applying `buttons`. Compared now, this Mac's
+  /// default layout would look like its own change, newer than the other Mac's, and wipe it. So the copy's layout is
+  /// taken first, unless this Mac has buttons of its own or a change of them waiting to go up. Once per account's
+  /// settings: after that, a layout reset here while live sync was off is this Mac's change, as for any setting.
+  static func takeButtonsAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences) {
+    guard !p.liveSyncKnowsButtons else { return }
+    p.liveSyncKnowsButtons = true
+    let k = LiveRecordKey(settings, preferencesID).string
+    guard p.buttonLayout.isStandard, !state.unapplied.contains(k), state.pending[k]?.fields["buttons"] == nil,
+          let base = state.base[k], !base.isDeleted, let layout = buttonLayout(base.fields["buttons"]) else { return }
+    p.buttonLayout = layout
   }
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.

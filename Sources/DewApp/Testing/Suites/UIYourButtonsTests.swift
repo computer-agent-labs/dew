@@ -1,0 +1,800 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+/// "Your buttons": the top bar's and the title bar's buttons follow `Preferences.buttonLayout`,
+/// edited in the bars themselves (Safari-style, `ButtonEditing`). Today's buttons by default; "Customize Buttons…" (the
+/// command bar, Settings › General) puts both bars in edit mode with a panel under the top bar: a built-in dragged into
+/// the other bar, a command added by search, one taken away with its −, Done; ⌘-drag outside it takes a button off; Esc
+/// ends it; Reset brings Dew's buttons back. A narrow window with every place full keeps the title readable and folds the
+/// rest into a "…". Spaces from the panel group buttons.
+extension UISuites {
+  func addYourButtonsTests(_ s: E2ESuite) {
+    s.test("your buttons: customize in the bars (drag between them, add by search, −, drag off, Esc, Settings, Reset), a narrow window",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      let frame = w.frame
+      defer {
+        app.buttonEditing.done()
+        env.modals.dismiss()
+        app.preferences.buttonLayout = saved
+        w.setFrame(frame, display: true)
+      }
+      app.preferences.buttonLayout = .standard
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      @MainActor func center(_ id: String, _ what: String) async throws -> NSPoint {
+        let f = try await ctx.visibleControl(id, in: w, what)
+        return NSPoint(x: f.midX, y: f.midY)
+      }
+      @MainActor func click(_ id: String, _ what: String) async throws {
+        await E2EInput.click(at: try await center(id, what), in: w)
+      }
+      let layout = { app.preferences.buttonLayout }
+
+      let ids = try await ctx.workspace(d, "Buttons", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let tabID = try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")
+      let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
+      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+
+      // Default: today's buttons.
+      try await ctx.waitUntil("today's top-bar buttons", timeout: 3) {
+        shown("topbar.focusMode") && shown("topbar.dewAgent") && shown("topbar.splitScreen") && shown("topbar.button.link")
+      }
+      ctx.capture(w, "buttons-default")
+
+      // "Customize Buttons…" from the command bar: a − on every button, the panel under the top bar. Nothing in the bars
+      // moves; downloads (none yet) and reload (the pointer isn't on the title bar) are listed under Shown when needed.
+      await ctx.sleep(0.3)
+      let rest = YourButtonsLayout.controls(in: w)
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing", timeout: 3) {
+        app.buttonEditing.isEditing && shown("buttonEditor.panel") && shown("buttonEditor.remove.topBar.focusMode")
+          && shown("buttonEditor.remove.titleBar.copyLink")
+      }
+      await ctx.sleep(0.4)
+      YourButtonsLayout.expectSame(rest, in: w, ctx, "the bars")
+      ctx.expect(shown("buttonEditor.hidden.downloads") && shown("buttonEditor.hidden.reload"), "downloads and reload under Shown when needed",
+                 "\(E2EViewFrames.ids(prefix: "buttonEditor.hidden.", in: w))")
+      ctx.expect(!shown("topbar.downloads") && !shown("buttonEditor.remove.topBar.downloads"), "downloads isn't in the top bar")
+      do {
+        let savedScheme = app.preferences.colorScheme
+        defer { app.preferences.colorScheme = savedScheme; app.updatePalette() }
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.5)
+          ctx.capture(w, "buttons-customize-\(scheme.rawValue)")
+        }
+      }
+      await ctx.sleep(0.3)
+
+      // A built-in dragged from the top bar into the title bar, before copy link.
+      let focusAt = try await center("topbar.focusMode", "focus mode")
+      let link = try await ctx.visibleControl("topbar.button.link", in: w, "copy link")
+      let gesture = await E2EDragGesture.begin(at: focusAt, in: w)
+      await gesture.move(to: NSPoint(x: link.minX + 3, y: link.midY), duration: 0.4)
+      await gesture.hover(0.25)
+      ctx.expect(shown("buttonEditor.dragging"), "the button follows the pointer")
+      ctx.capture(w, "buttons-customize-dragging")
+      await gesture.release()
+      try await ctx.waitUntil("focus mode is in the title bar, before copy link", timeout: 3) {
+        let title = layout().titleBar
+        guard let f = title.firstIndex(of: .builtIn(.focusMode)), let l = title.firstIndex(of: .builtIn(.copyLink)) else { return false }
+        return f < l && !layout().topBar.contains(.builtIn(.focusMode))
+      }
+      try await ctx.waitUntil("drawn in the title bar", timeout: 3) { shown("topbar.button.focusMode") && !shown("topbar.focusMode") }
+
+      // Commands added by search (the command bar's filter): ⏎ adds the top result (customizing goes on), and a result
+      // dragged from the panel lands where it's dropped.
+      let lock = CommandID.lockMainPage, rename = CommandID.renameMainPage
+      let pageView = try ctx.unwrap(app.runtime.browser(for: tab)?.view, "page view")
+      ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: pageView) != true, "customizing took the keyboard from the page")
+      try await click("buttonEditor.search", "the panel's search")
+      try await ctx.waitUntil("the search takes typing", timeout: 3) { w.firstResponder is NSTextView }
+      let field = try ctx.unwrap(w.firstResponder as? NSTextView, "the search field")
+      field.insertText("lock page", replacementRange: field.selectedRange())
+      // Matched, not just suggested (with nothing typed a few are offered, Lock page among them): New page has gone.
+      try await ctx.waitUntil("Lock page is offered", timeout: 3) {
+        shown("buttonEditor.result.\(lock.rawValue)") && !shown("buttonEditor.result.\(CommandID.newPage.rawValue)")
+      }
+      ctx.capture(w, "buttons-customize-panel")
+      E2EInput.pressNow(.returnKey, in: w)
+      try await ctx.waitUntil("⏎ added Lock page at the top bar's end", timeout: 3) { layout().topBar.last == .command(lock) }
+      ctx.expect(app.buttonEditing.isEditing, "⏎ in the search didn't end customizing")
+      field.selectAll(nil)
+      field.insertText("rename page", replacementRange: field.selectedRange())
+      try await ctx.waitUntil("Rename page is offered", timeout: 3) { shown("buttonEditor.result.\(rename.rawValue)") }
+      // Laid out first: a background run's window lays out late (Lock page, just added, reached the bar mid-drag).
+      w.contentView?.layoutSubtreeIfNeeded()
+      w.displayIfNeeded()
+      await ctx.sleep(0.5)
+      let result = try await ctx.visibleControl("buttonEditor.result.\(rename.rawValue)", in: w, "Rename page's result")
+      let linkNow = try await ctx.visibleControl("topbar.button.link", in: w, "copy link")
+      await E2EInput.drag(from: NSPoint(x: result.midX, y: result.midY), to: NSPoint(x: linkNow.minX + 3, y: linkNow.midY), in: w)
+      try await ctx.waitUntil("Rename page dragged into the title bar, before copy link", timeout: 3) {
+        let title = layout().titleBar
+        guard let r = title.firstIndex(of: .command(rename)), let l = title.firstIndex(of: .builtIn(.copyLink)) else { return false }
+        return r < l && !layout().topBar.contains(.command(rename))
+      }
+
+      // The − takes split screen away, with Undo (the toast's, and ⌘Z) putting it back where it was; the panel offers it back.
+      let topBefore = layout().topBar
+      try await click("buttonEditor.remove.topBar.splitScreen", "split screen's −")
+      try await ctx.waitUntil("split screen taken away, offered back", timeout: 3) {
+        !layout().contains(.splitScreen) && shown("buttonEditor.removed.splitScreen")
+      }
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title.hasPrefix("Removed ") && $0.action?.title == "Undo" },
+                 "a toast says it was removed, with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
+      do {
+        let savedScheme = app.preferences.colorScheme
+        defer { app.preferences.colorScheme = savedScheme; app.updatePalette() }
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.4)
+          ctx.capture(w, "buttons-removed-undo-\(scheme.rawValue)")
+        }
+      }
+      await E2EInput.press("z", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘Z put split screen back where it was", timeout: 3) { layout().topBar == topBefore }
+      ctx.expect(app.buttonEditing.isEditing, "⌘Z didn't end customizing")
+      try await click("buttonEditor.remove.topBar.splitScreen", "split screen's −")
+      try await ctx.waitUntil("split screen taken away again", timeout: 3) {
+        !layout().contains(.splitScreen) && shown("buttonEditor.removed.splitScreen")
+      }
+
+      // Downloads (none, so hidden: its chip under Shown when needed) dragged from its chip into the title bar, before copy
+      // link: it moves there, still hidden, and shows there once a download starts. Its chip's − takes it away.
+      let chip = try await ctx.visibleControl("buttonEditor.hidden.downloads", in: w, "Downloads' chip")
+      let linkThen = try await ctx.visibleControl("topbar.button.link", in: w, "copy link")
+      await E2EInput.drag(from: NSPoint(x: chip.midX + 20, y: chip.midY), to: NSPoint(x: linkThen.minX + 3, y: linkThen.midY), in: w)
+      try await ctx.waitUntil("Downloads moved into the title bar, before copy link", timeout: 3) {
+        let title = layout().titleBar
+        guard let dl = title.firstIndex(of: .builtIn(.downloads)), let l = title.firstIndex(of: .builtIn(.copyLink)) else { return false }
+        return dl < l && !layout().topBar.contains(.builtIn(.downloads))
+      }
+      ctx.expect(shown("buttonEditor.hidden.downloads") && !shown("topbar.button.downloads"), "still hidden there, its chip listed")
+      let download = app.downloads.start(AccountDataSuites.RunningDownload())
+      do {
+        defer {
+          download.state = .cancelled
+          app.downloads.clearInactive()
+        }
+        try await ctx.waitUntil("a download: Downloads shows where it was put, its chip gone", timeout: 3) {
+          guard let dl = E2EViewFrames.frame("topbar.button.downloads", in: w), let l = E2EViewFrames.frame("topbar.button.link", in: w) else { return false }
+          return dl.maxX <= l.minX + 1 && !shown("buttonEditor.hidden.downloads")
+        }
+      }
+      try await ctx.waitUntil("no downloads: hidden again, its chip back", timeout: 3) {
+        shown("buttonEditor.hidden.downloads") && !shown("topbar.button.downloads")
+      }
+      try await click("buttonEditor.hidden.remove.downloads", "Downloads' chip's −")
+      try await ctx.waitUntil("Downloads taken away, offered back", timeout: 3) {
+        !layout().contains(.downloads) && shown("buttonEditor.removed.downloads") && !shown("buttonEditor.hidden.downloads")
+      }
+
+      // Done: the bars work again, and nothing about the commands changed.
+      try await click("buttonEditor.done", "Done")
+      try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing && !shown("buttonEditor.panel") }
+      // Only a key window gives the page the keyboard (a background run's window never is).
+      if w.isKeyWindow {
+        try await ctx.waitUntil("the page has the keyboard again", timeout: 3) {
+          (w.firstResponder as? NSView)?.isDescendant(of: pageView) == true
+        }
+      } else {
+        ctx.log("the window isn't key (background run): the page's keyboard isn't checked")
+      }
+      ctx.expect(env.shortcuts.displayShortcut(for: .toggleRightPanel) != nil, "split screen keeps its shortcut")
+      try await click("topbar.own.\(lock.rawValue)", "the lock page button")
+      try await ctx.waitUntil("the button ran Lock page", timeout: 3) { tab.locked }
+      env.run(.unlockMainPage)
+      try await ctx.waitUntil("unlocked", timeout: 3) { !tab.locked }
+      ctx.capture(w, "buttons-custom")
+
+      // Customizing again: Rename page dragged off the bar onto the (dimmed) page is taken away, and didn't run.
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing again", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.panel") }
+      await ctx.sleep(0.5)
+      let renameAt = try await center("topbar.button.own.\(rename.rawValue)", "the rename page button")
+      let page = pageView.convert(pageView.bounds, to: nil)
+      await E2EInput.drag(from: renameAt, to: NSPoint(x: page.midX, y: page.minY + 60), in: w)
+      try await ctx.waitUntil("dragged off: taken away", timeout: 3) { !layout().titleBar.contains(.command(rename)) }
+      ctx.expect(env.modals.modal == nil, "the drag didn't run it")
+
+      // Esc ends customizing (and never resets); Settings' entry starts it.
+      E2EInput.pressNow(.escape, in: w)
+      try await ctx.waitUntil("Esc ended it", timeout: 3) { !app.buttonEditing.isEditing }
+      ctx.expect(!layout().isStandard, "Esc kept the changes")
+      env.modals.present(.accountPreferences(.general))
+      let edit = try await ctx.visibleControl("preferences.button.editButtons", in: w, "Customize…", scrollingIn: "preferences.general.list")
+      await E2EInput.click(at: NSPoint(x: edit.midX, y: edit.midY), in: w)
+      try await ctx.waitUntil("Settings closed, customizing", timeout: 3) { env.modals.modal == nil && app.buttonEditing.isEditing }
+      await ctx.sleep(0.5)  // the panel slides in from above the window
+      try await click("buttonEditor.reset", "Reset to default")
+      try await ctx.waitUntil("Dew's buttons again", timeout: 3) { layout().isStandard }
+      try await click("buttonEditor.done", "Done")
+      try await ctx.waitUntil("today's buttons are back", timeout: 3) {
+        !app.buttonEditing.isEditing && shown("topbar.focusMode") && shown("topbar.splitScreen") && shown("topbar.button.link")
+      }
+
+      // A narrow window with four of the person's own in each place (`ButtonFit`): the title keeps its least width, the
+      // buttons with no room fold into a "…" at the end of their place, and its list runs them.
+      let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+      app.preferences.buttonLayout = .standard
+      for id in own {
+        app.preferences.buttonLayout.add(id, to: .topBar)
+        app.preferences.buttonLayout.add(id, to: .titleBar)
+      }
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
+      await ctx.sleep(0.6)
+      try await ctx.waitUntil("a \"…\" shows", timeout: 3) { shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") }
+      let contentWidth = try ctx.unwrap(w.contentView?.bounds.width, "content width")
+      let titleArea = try ctx.unwrap(E2EViewFrames.frame("topbar.titleArea", in: w), "the title's room")
+      ctx.metric("buttons.narrow_title_room", Double(titleArea.width), unit: "pt")
+      ctx.expect(titleArea.width >= ButtonFit.titleMinimum - 1, "the title keeps its least width",
+                 "\(titleArea.width) pt, at least \(ButtonFit.titleMinimum)")
+      let topShown = own.filter { shown("topbar.own.\($0.rawValue)") }, titleShown = own.filter { shown("topbar.button.own.\($0.rawValue)") }
+      ctx.log("760 pt: top bar shows \(topShown.map(\.rawValue)), title bar \(titleShown.map(\.rawValue))")
+      for id in ["topbar.overflow.topBar", "topbar.overflow.titleBar", "topbar.focusMode", "topbar.dewAgent"] + own.map({ "topbar.own.\($0.rawValue)" }) {
+        guard let f = E2EViewFrames.frame(id, in: w) else { continue }
+        ctx.expect(f.maxX <= contentWidth + 0.5, "\(id) is inside the window", "\(f.maxX) of \(contentWidth)")
+      }
+      ctx.capture(w, "buttons-narrow")
+      // The "…" lists what folded, last-placed first to fold: a row runs its command.
+      let place = shown("topbar.overflow.topBar") ? "topBar" : "titleBar"
+      let folded = own.filter { !(place == "topBar" ? topShown : titleShown).contains($0) }
+      // The last-placed: it opens a modal (Lock page's toasts would stack over the sheet's buttons later on).
+      let pick = try ctx.unwrap(folded.last, "a folded button of the person's")
+      ctx.expect(pick == own.last, "the last-placed folded")
+      ctx.capture(w, "buttons-overflow")
+      // In the window's light or dark, not the page band's: Dew's theme the opposite of the Mac's first, then the same.
+      let savedScheme = app.preferences.colorScheme
+      defer { app.preferences.colorScheme = savedScheme; app.updatePalette() }
+      let systemDark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+      for scheme in systemDark ? [ColorSchemeSetting.light, .dark] : [.dark, .light] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        await ctx.sleep(0.4)
+        try await click("topbar.overflow.\(place)", "the \"…\"")
+        // The list is a popover: its own window.
+        let (list, row) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(pick.rawValue)", timeout: 3)
+        ctx.expect(E2EViewFrames.frame("buttonOverflow.editButtons", in: list) != nil, "Customize Buttons… at the bottom")
+        let dark = list.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        ctx.log("\(scheme.rawValue): window \(w.effectiveAppearance.name.rawValue), list \(list.effectiveAppearance.name.rawValue) (set: \(list.appearance?.name.rawValue ?? "none")), palette \(app.palette.resolvedColorScheme), content \(E2EViewFrames.frame("buttonOverflow.dark", in: list) != nil ? "dark" : "light")")
+        ctx.expect(dark == (scheme == .dark), "\(scheme.rawValue) theme on a \(systemDark ? "dark" : "light") Mac: the list is \(scheme.rawValue)",
+                   dark ? "dark" : "light")
+        ctx.capture(list, "buttons-overflow-list-\(scheme.rawValue)")
+        // Sent, not posted: a posted mouse-down to the popover's window arrives elsewhere in a foreground run (its location
+        // came in as (141, -172) on a test Mac).
+        await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: list, via: .send)
+        // Move page asks where to: its modal is the sign it ran (this round's: the last one was closed).
+        try await ctx.waitUntil("its command ran", timeout: 3) { env.lastExecutedCommandID == pick && env.modals.modal != nil }
+        env.modals.dismiss()
+      }
+
+      // The narrow window with the sidebar docked and shown: the row, the bars and their "…", at rest and customizing (the
+      // editor's panel stays in the window).
+      do {
+        let floating = app.layout.leftPanelFloatingEnabled, shownBefore = app.layout.showLeftPanel, sidebarWidth = app.layout.leftPanelWidth
+        defer {
+          app.buttonEditing.done()
+          app.layout.leftPanelFloatingEnabled = floating
+          app.layout.showLeftPanel = shownBefore
+          app.layout.leftPanelWidth = sidebarWidth
+        }
+        app.layout.leftPanelFloatingEnabled = false
+        app.layout.showLeftPanel = true
+        app.layout.leftPanelWidth = 240
+        try await ctx.waitUntil("the sidebar docked and shown", timeout: 3) { app.layout.sidebarVisible && app.layout.leftPanelWidth > 0 }
+        await ctx.sleep(0.6)
+        for id in ["topbar.overflow.topBar", "topbar.overflow.titleBar", "topbar.focusMode"] {
+          guard let f = E2EViewFrames.frame(id, in: w) else { continue }
+          ctx.expect(f.maxX <= contentWidth + 0.5, "with the sidebar: \(id) is inside the window", "\(f.maxX) of \(contentWidth)")
+        }
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.4)
+          ctx.capture(w, "buttons-narrow-sidebar-\(scheme.rawValue)")
+        }
+        env.run(.editButtons)
+        try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.panel") }
+        await ctx.sleep(0.4)
+        let panel = try ctx.unwrap(E2EViewFrames.frame("buttonEditor.panel", in: w), "the editor's panel")
+        ctx.expect(panel.minX >= -0.5 && panel.maxX <= contentWidth + 0.5, "the editor's panel is inside the window", "\(panel)")
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.4)
+          ctx.capture(w, "buttons-narrow-sidebar-customize-\(scheme.rawValue)")
+        }
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+      }
+
+      // An empty top bar (every built-in taken away, none added): the title bar's own still fold before
+      // the title goes under its least width. At the window's least width (700 pt) four of them fit beside it, so the
+      // main row is narrowed with split screen, its side panel widened step by step.
+      app.preferences.buttonLayout = .standard
+      for b in [ButtonLayout.BuiltIn.focusMode, .dewAgent, .downloads, .splitScreen] { app.preferences.buttonLayout.remove(.builtIn(b), from: .topBar) }
+      for id in own { app.preferences.buttonLayout.add(id, to: .titleBar) }
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 700, height: frame.height), display: true)
+      if !app.rightPanel.showing { app.toggleSplitScreen() }
+      try await ctx.waitUntil("split screen", timeout: 3) { app.rightPanel.showing }
+      defer { if app.rightPanel.showing { app.toggleSplitScreen() } }
+      await ctx.sleep(0.6)
+      ctx.expect(!shown("topbar.overflow.topBar") && !shown("topbar.focusMode"), "nothing in the top bar")
+      var sawTitleFold = false
+      for sideWidth in stride(from: CGFloat(260), through: app.rightPanel.maxWidth, by: 20) {
+        app.rightPanel.width = sideWidth
+        await ctx.sleep(0.4)
+        guard let room = E2EViewFrames.frame("topbar.titleArea", in: w)?.width else { continue }
+        let ownOut = own.filter { shown("topbar.button.own.\($0.rawValue)") }
+        if shown("topbar.overflow.titleBar") && !sawTitleFold {
+          sawTitleFold = true
+          ctx.metric("buttons.empty_top_title_room", Double(room), unit: "pt")
+          ctx.capture(w, "buttons-empty-top-bar")
+        }
+        if room < ButtonFit.titleMinimum - 1 {
+          ctx.expect(ownOut.isEmpty, "side \(Int(sideWidth)) pt: the title (\(Int(room)) pt) is under its least only once its buttons folded",
+                     "still out: \(ownOut.map(\.rawValue))")
+        }
+      }
+      ctx.expect(sawTitleFold, "the title bar's own folded into its \"…\" with an empty top bar")
+      if app.rightPanel.showing { app.toggleSplitScreen() }
+
+      try await ctx.waitUntil("split screen closed", timeout: 3) { !app.rightPanel.showing && app.rightPanel.width == 0 }
+    }
+
+    // One of the person's own commands (a3) as a button. Offered with nothing typed; when it can't run
+    // here (off, for another workspace) it's hidden, named from the library in its chip and doesn't take a place; deleted,
+    // its button goes.
+    s.test("your buttons: your own command as a button: offered with nothing typed, named and not counted when it can't run here, gone when deleted",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let library = app.library
+      let saved = app.preferences.buttonLayout, savedScheme = app.preferences.colorScheme
+      let before = Set(library.tweaks.map(\.id))
+      defer {
+        app.buttonEditing.done()
+        app.preferences.buttonLayout = saved
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) }
+      }
+      app.preferences.buttonLayout = .standard
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      @MainActor func click(_ id: String, _ what: String) async throws {
+        let f = try await ctx.visibleControl(id, in: w, what)
+        await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+      }
+      let layout = { app.preferences.buttonLayout }
+      let ids = try await ctx.workspace(d, "Own button", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      let here = try ctx.unwrap(app.currentWorkspace, "the workspace in front")
+      let elsewhere = try ctx.unwrap(library.workspaces.first { $0.id != here.id }, "another workspace")
+      let tweak = try library.addTweak(TweakRecipe(name: "Zoom back", emoji: "🔍", kind: .command, steps: [
+        .object(["run": .string(CommandID.zoomReset.rawValue)]),
+      ])).get()
+      let id = UserCommands.id(tweak.id)
+      try await ctx.waitUntil("its command", timeout: 3) { env.row(id) != nil }
+
+      // Nothing typed: the person's own command and a few of Dew's are offered; a click puts it at the top bar's end.
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.panel") }
+      try await ctx.waitUntil("offered with nothing typed", timeout: 3) {
+        shown("buttonEditor.result.\(id.rawValue)") && shown("buttonEditor.result.\(CommandID.duplicateMainPage.rawValue)")
+      }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "buttons-customize-suggestions")
+      try await click("buttonEditor.result.\(id.rawValue)", "Zoom back")
+      try await ctx.waitUntil("Zoom back at the top bar's end", timeout: 3) { layout().topBar.last == .command(id) && shown("topbar.own.\(id.rawValue)") }
+      ctx.expect(!shown("buttonEditor.result.\(id.rawValue)"), "no longer offered: it's on a bar")
+
+      // Turned off: hidden, named in its chip, and it doesn't take one of the four places.
+      library.setTweak(tweak.id, on: false)
+      try await ctx.waitUntil("hidden, its chip shown", timeout: 3) {
+        !shown("topbar.own.\(id.rawValue)") && shown("buttonEditor.hidden.command:\(id.rawValue)")
+      }
+      let chip = HiddenButton.all(app).first { $0.item == .command(id) }
+      ctx.expectEqual(chip?.note, "while it's on", "its chip says when it shows")
+      ctx.expectEqual(BarButtons.title(.command(id), app: app), "Zoom back", "named from the library, not its id")
+      for own in [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage] { app.buttonEditing.add(own, app: app) }
+      // One button per command: offered again, it's refused (it's in the top bar).
+      app.buttonEditing.add(.lockMainPage, to: .titleBar, app: app)
+      ctx.expect(!layout().titleBar.contains(.command(.lockMainPage)), "Lock page isn't added to a second place")
+      try await ctx.waitUntil("three more", timeout: 3) { layout().topBar.filter(\.isOwn).count == 4 }
+      ctx.expect(layout().canAdd(to: .topBar, counting: BarButtons.counting(app)), "the off one takes no place: room for a fourth")
+      captureBoth: do {
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.4)
+          ctx.capture(w, "buttons-customize-own-command-off-\(scheme.rawValue)")
+        }
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+      }
+
+      // For another workspace: its chip says which.
+      library.setTweak(tweak.id, on: true)
+      var scoped = tweak.recipe
+      scoped.scope = TweakWhere(workspaceID: elsewhere.id)
+      _ = library.changeTweak(tweak.id, to: scoped)
+      try await ctx.waitUntil("hidden here", timeout: 3) { env.row(id) == nil && shown("buttonEditor.hidden.command:\(id.rawValue)") }
+      ctx.expectEqual(HiddenButton.all(app).first { $0.item == .command(id) }?.note, "only in \(elsewhere.title ?? "")",
+                      "its chip names the workspace")
+
+      // Deleted: its button goes with it.
+      library.removeTweak(id: tweak.id)
+      try await ctx.waitUntil("its button gone", timeout: 3) { !layout().topBar.contains(.command(id)) && !shown("buttonEditor.hidden.command:\(id.rawValue)") }
+      ctx.expect(layout().topBar.filter(\.isOwn).count == 3, "the others stay")
+    }
+
+    // A download starting adds Downloads to the cluster, which keeps its buttons (keyed by how many
+    // showed, the cluster was torn down and rebuilt: the focus button's layer, Dew Agent, the side page's button). And at the
+    // window's least width with a wide sidebar, the right-hand buttons stay in the window (the page's row is cut instead).
+    s.test("your buttons: a download starting keeps the top bar's buttons, and at the least width the buttons stay in the window",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let saved = app.preferences.buttonLayout
+      let frame = w.frame
+      let floating = app.layout.leftPanelFloatingEnabled, shownBefore = app.layout.showLeftPanel, sidebarWidth = app.layout.leftPanelWidth
+      defer {
+        app.preferences.buttonLayout = saved
+        w.setFrame(frame, display: true)
+        app.layout.leftPanelFloatingEnabled = floating
+        app.layout.showLeftPanel = shownBefore
+        app.layout.leftPanelWidth = sidebarWidth
+      }
+      app.preferences.buttonLayout = .standard
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      let ids = try await ctx.workspace(d, "Download start", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
+      try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+      try await ctx.waitUntil("today's buttons, no downloads", timeout: 3) {
+        shown("topbar.focusMode") && shown("topbar.dewAgent") && shown("topbar.splitScreen") && !shown("topbar.downloads")
+      }
+      await ctx.sleep(0.4)
+      let kept = ["topbar.focusMode", "topbar.dewAgent", "topbar.splitScreen"]
+      let before = Dictionary(uniqueKeysWithValues: kept.compactMap { id in E2EViewFrames.taggedView(id, in: w).map { (id, ObjectIdentifier($0)) } })
+      ctx.expectEqual(before.count, kept.count, "each button's view found")
+      let download = app.downloads.start(AccountDataSuites.RunningDownload())
+      try await ctx.waitUntil("Downloads in the cluster", timeout: 3) { shown("topbar.downloads") }
+      await ctx.sleep(0.4)
+      for id in kept {
+        let now = E2EViewFrames.taggedView(id, in: w).map(ObjectIdentifier.init)
+        ctx.expect(now != nil && now == before[id], "\(id) is the same view as a download starts", "rebuilt: \(now == nil ? "gone" : "a new view")")
+      }
+      ctx.capture(w, "buttons-download-started")
+      download.state = .cancelled
+      app.downloads.clearInactive()
+      try await ctx.waitUntil("Downloads gone", timeout: 3) { !shown("topbar.downloads") }
+      await ctx.sleep(0.4)
+      for id in kept {
+        ctx.expect(E2EViewFrames.taggedView(id, in: w).map(ObjectIdentifier.init) == before[id], "\(id) is the same view as the download goes")
+      }
+
+      // The tightest rows a person gets, with a page with a video (Picture in Picture shows) and four of their own in each
+      // bar: a 350 pt docked sidebar at the least width it stays docked (1000 pt: narrower, the window's small-window
+      // mode floats it), and a 350 pt floating sidebar shown in the window's least width (700 pt). The right-hand
+      // buttons and their "…" stay in the window at every width.
+      for id: CommandID in [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] { app.preferences.buttonLayout.add(id, to: .topBar) }
+      for id: CommandID in [.duplicateMainPage, .findText, .newFolder, .zoomReset] { app.preferences.buttonLayout.add(id, to: .titleBar) }
+      tab.liveState.hasVideo = true
+      defer { tab.liveState.hasVideo = false }
+      for (docked, from) in [(true, CGFloat(1000)), (false, CGFloat(700))] {
+        for width in stride(from: from, through: from + 60, by: 10) {
+          w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+          await ctx.sleep(0.2)
+          app.layout.leftPanelFloatingEnabled = !docked
+          app.layout.showLeftPanel = true
+          app.layout.leftPanelWidth = 350
+          await ctx.sleep(0.4)
+          let sidebar = docked ? "docked" : "floating"
+          ctx.expect(app.layout.showLeftPanel && app.layout.leftPanelFloatingEnabled == !docked && app.layout.leftPanelWidth == 350,
+                     "at \(Int(width)) pt the 350 pt sidebar is shown \(sidebar)")
+          let content = try ctx.unwrap(w.contentView?.bounds.width, "content width")
+          // Unclipped (`frames`): a control pushed past the window's edge shows as such.
+          let cluster = ["topbar.overflow.topBar", "topbar.focusMode", "topbar.dewAgent", "topbar.splitScreen"]
+            + [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage].map { "topbar.own.\($0.rawValue)" }
+          let right = cluster.flatMap { E2EViewFrames.frames($0, in: w) }.map(\.maxX).max() ?? 0
+          ctx.expect(right <= content + 0.5, "at \(Int(width)) pt, \(sidebar), the right-hand buttons are in the window", "\(right) of \(content)")
+          ctx.expect(shown("topbar.overflow.topBar") || shown("topbar.splitScreen"), "at \(Int(width)) pt, \(sidebar), the right-hand buttons show")
+          if width == from { ctx.capture(w, "buttons-least-width-\(sidebar)-sidebar") }
+        }
+      }
+    }
+
+    // Esc and ⏎ are the customizing window's only, never another window's or a modal's.
+    s.test("your buttons: while one window customizes, ⏎ in another window's command bar runs that window's command",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(first.commandSystem?.env, "command environment")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let b = try await ctx.workspace(d, "Keys B", tree: [("b", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+      let tabB = try ctx.unwrap(first.library.tab(withID: try ctx.unwrap(UUID(uuidString: b["b"]), "tab id")), "page b")
+      first.customizeButtons()
+      try await ctx.waitUntil("the first window customizes", timeout: 3) { first.buttonEditing.isEditing }
+      let second = windows.openWindow(showing: workspaceB, frame: NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640))
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup {
+        env.modals.dismiss()
+        if !second.isClosed { w2.close() }
+        first.buttonEditing.done()
+        if tabB.locked { tabB.locked = false }
+      }
+      try await ctx.waitUntil("the second window is the active one", timeout: 4) { windows.active === second }
+      second.goToTab(tabB.id)
+      try await ctx.waitUntil("the second window shows page b", timeout: 4) { second.focusedTab?.id == tabB.id }
+      env.modals.present(.lazySearch(LazySearchRequest(filter: .command)))
+      try await ctx.waitUntil("its command bar takes typing", timeout: 3) { w2.firstResponder is NSTextView }
+      let field = try ctx.unwrap(w2.firstResponder as? NSTextView, "the command bar's field")
+      field.insertText("lock page", replacementRange: field.selectedRange())
+      await ctx.sleep(0.5)
+      // The first window's key watch lets the second window's ⏎ through, not to the first window. Handed a real event
+      // for the second window: in background runs a pressed key reaches the key window only.
+      let enter = try ctx.unwrap(WindowInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w2), "a ⏎ in the second window")
+      ctx.expect(first.buttonEditing.handle(enter) === enter, "the first window's customizing passes the second window's ⏎ on")
+      // What the command bar's ⏎ does: its highlighted row (the top one) runs.
+      let model = try ctx.unwrap(first.commandSystem?.currentLazySearchModel, "the command bar's model")
+      try await ctx.waitUntil("Lock page is the top row", timeout: 3) { model.flatOptions.first?.title == "Lock page" }
+      model.choose(at: 0)
+      try await ctx.waitUntil("⏎ ran Lock page in the second window", timeout: 4) { env.lastExecutedCommandID == .lockMainPage }
+      env.run(.unlockMainPage)
+      ctx.expect(first.buttonEditing.isEditing, "the first window still customizes")
+      // The customizing window's own ⏎: the command bar's while it shows, else it ends customizing.
+      let own = try ctx.unwrap(WindowInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w), "a ⏎ in the first window")
+      env.modals.present(.lazySearch(LazySearchRequest(filter: .command)))
+      ctx.expect(first.buttonEditing.handle(own) === own, "over the command bar, ⏎ is the command bar's")
+      env.modals.dismiss()
+      ctx.expect(first.buttonEditing.handle(own) == nil && !first.buttonEditing.isEditing, "with nothing over it, ⏎ ends customizing")
+    }
+
+    // The floating top bar (focus mode) is wiped by the card's edge as it comes and goes, never faded (faded, the
+    // page ran over fading icons). The row and its buttons are one `TopBarRowLayout`, the view the
+    // bar adds and removes, so the wipe is on it. Slowed to 2.5 s; frames captured for an eye, and Dew Agent's
+    // button, wholly above the cut 80% of the way in, drawn at its full ink.
+    s.test("your buttons: in focus mode the floating top bar's row is wiped in and out by the card's edge, not faded",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      defer {
+        app.layout.showTopBar = false
+        app.preferences.buttonLayout = saved
+        if app.focus.focusMode { env.run(.focusMode) }
+      }
+      app.preferences.buttonLayout = .standard
+      let ids = try await ctx.workspace(d, "Focus wipe", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      if !app.focus.focusMode { env.run(.focusMode) }
+      try await ctx.waitUntil("focus mode, the top bar hidden", timeout: 4) { app.focus.focusMode && !app.layout.currentShowTopBar }
+      // The pointer well away from the top, so the edge reveal doesn't show or hide the bar itself.
+      let content = try ctx.unwrap(w.contentView?.bounds, "content")
+      await E2EInput.hover(to: NSPoint(x: content.midX, y: content.midY), in: w)
+      await ctx.sleep(0.5)
+      // The darkest pixel in Dew Agent's button's frame: its icon's ink, the same at rest and under a wipe; a fade
+      // lightens it.
+      @MainActor func ink(_ image: CGImage?, _ rect: NSRect) -> Int? {
+        guard let image else { return nil }
+        let scale = CGFloat(image.width) / w.frame.width
+        var darkest: Int?
+        for x in stride(from: rect.minX + 2, to: rect.maxX - 2, by: 1) {
+          for y in stride(from: rect.minY + 2, to: rect.maxY - 2, by: 1) {
+            guard let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: w.frame.height - y), scale: scale) else { continue }
+            let v = (p.r + p.g + p.b) / 3
+            darkest = min(darkest ?? v, v)
+          }
+        }
+        return darkest
+      }
+      let slow = Animation.linear(duration: 2.5)
+      withAnimation(slow) { app.layout.showTopBar = true }
+      var frames: [(Double, CGImage?)] = []
+      var elapsed = 0.0
+      for at in [0.5, 1.25, 2.0] {
+        await ctx.sleep(at - elapsed); elapsed = at
+        frames.append((at, ctx.capture(w, "focus-wipe-in-\(Int(at * 100))")))
+      }
+      await ctx.sleep(1.2)
+      let button = try ctx.unwrap(E2EViewFrames.frame("topbar.dewAgent", in: w), "Dew Agent's button")
+      let rest = ink(ctx.capture(w, "focus-wipe-shown"), button)
+      let atEighty = ink(frames.last?.1, button)
+      ctx.log("Dew Agent's button ink: at rest \(rest.map(String.init) ?? "–"), 80% in \(atEighty.map(String.init) ?? "–")")
+      if let rest, let atEighty {
+        ctx.expect(abs(rest - atEighty) <= 16, "80% into the reveal the button is drawn at its full ink (wiped, not faded)",
+                   "\(atEighty) against \(rest) at rest")
+      }
+      withAnimation(slow) { app.layout.showTopBar = false }
+      elapsed = 0
+      for at in [0.5, 1.25, 2.0] {
+        await ctx.sleep(at - elapsed); elapsed = at
+        let image = ctx.capture(w, "focus-wipe-out-\(Int(at * 100))")
+        // 20% of the way out the button is still wholly above the cut.
+        if at == 0.5, let rest, let early = ink(image, button) {
+          ctx.expect(abs(rest - early) <= 16, "20% into the hiding the button is drawn at its full ink", "\(early) against \(rest) at rest")
+        }
+      }
+      await ctx.sleep(1.0)
+      ctx.expect(!app.layout.currentShowTopBar, "the bar hid")
+    }
+
+    // A floating top bar (focus mode) stays shown while customizing, and a drop lands.
+    s.test("your buttons: in focus mode, customizing from the command bar shows the bars, they stay, and a drop lands",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      defer {
+        app.buttonEditing.done()
+        app.preferences.buttonLayout = saved
+        if app.focus.focusMode { env.run(.focusMode) }
+      }
+      app.preferences.buttonLayout = .standard
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      let ids = try await ctx.workspace(d, "Focus buttons", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      if !app.focus.focusMode { env.run(.focusMode) }
+      try await ctx.waitUntil("focus mode, the top bar hidden", timeout: 4) { app.focus.focusMode && !app.layout.currentShowTopBar }
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing shows the bars", timeout: 3) {
+        app.buttonEditing.isEditing && app.layout.currentShowTopBar && shown("topbar.dewAgent") && shown("buttonEditor.panel")
+      }
+      // The pointer goes down to the panel, away from the top: the bar stays.
+      let panel = try ctx.unwrap(E2EViewFrames.frame("buttonEditor.panel", in: w), "the panel")
+      await E2EInput.hover(to: NSPoint(x: panel.midX, y: panel.minY + 10), in: w)
+      await ctx.sleep(0.8)
+      ctx.expect(app.layout.currentShowTopBar && shown("topbar.dewAgent"), "the top bar stays while customizing")
+      ctx.capture(w, "buttons-customize-focus-mode")
+      // A drop lands: Dew Agent into the title bar.
+      let dewAgent = try ctx.unwrap(E2EViewFrames.frame("topbar.dewAgent", in: w), "Dew Agent")
+      let link = try ctx.unwrap(E2EViewFrames.frame("topbar.button.link", in: w), "copy link")
+      await E2EInput.drag(from: NSPoint(x: dewAgent.midX, y: dewAgent.midY), to: NSPoint(x: link.minX + 3, y: link.midY), in: w)
+      try await ctx.waitUntil("Dew Agent is in the title bar", timeout: 3) { app.preferences.buttonLayout.place(of: .dewAgent) == .titleBar }
+    }
+
+    // At no width may what folds flip back and forth (a risk over an 8 pt band, with a download's group).
+    s.test("your buttons: stepping a narrow window's width 1 pt at a time, what folds holds still at every width",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let saved = app.preferences.buttonLayout
+      let frame = w.frame
+      let download = app.downloads.start(AccountDataSuites.RunningDownload())
+      defer {
+        app.preferences.buttonLayout = saved
+        w.setFrame(frame, display: true)
+        download.state = .cancelled
+        app.downloads.clearInactive()
+      }
+      let ids = try await ctx.workspace(d, "Sweep", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      // Loaded first: a page that finishes loading mid-sweep brings its summary button into the pill, a real change.
+      let sweepTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
+      try await ctx.waitUntil("the page loaded", timeout: 10) { sweepTab.liveState.loadState == .loaded(nil) }
+      await ctx.sleep(0.5)
+      let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+      app.preferences.buttonLayout = .standard
+      for id in own {
+        app.preferences.buttonLayout.add(id, to: .topBar)
+        app.preferences.buttonLayout.add(id, to: .titleBar)
+      }
+      @MainActor func folds() -> String {
+        let top = ["topbar.focusMode", "topbar.dewAgent", "topbar.downloads", "topbar.splitScreen"] + own.map { "topbar.own.\($0.rawValue)" }
+          + ["topbar.overflow.topBar", "topbar.button.link"] + own.map { "topbar.button.own.\($0.rawValue)" } + ["topbar.overflow.titleBar"]
+        return top.map { E2EViewFrames.frame($0, in: w) != nil ? "1" : "0" }.joined()
+      }
+      /// What folds at `width`, once settled.
+      @MainActor func settled(at width: CGFloat) async -> String {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        var first = folds(), still = 0
+        for _ in 0..<20 where still < 3 {
+          await ctx.sleep(0.1)
+          let now = folds()
+          still = now == first ? still + 1 : 0
+          first = now
+        }
+        return first
+      }
+      // Where a fold happens, found in 10 pt steps from the window's least width (where it is depends on the bar's
+      // controls): the sweep goes 1 pt at a time across it.
+      var boundary: CGFloat?
+      var last = await settled(at: 700)
+      for width in stride(from: CGFloat(710), through: 1000, by: 10) {
+        let now = await settled(at: width)
+        if now != last { boundary = width; break }
+        last = now
+      }
+      let around = try ctx.unwrap(boundary, "a fold between 700 and 1000 pt")
+      var states = Set<String>()
+      for width in stride(from: around - 20, through: around + 10, by: 1) {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        // Settled first (in a background run a resize can take a few frames to reach the bar): then it must hold.
+        var first = folds(), still = 0
+        for _ in 0..<20 where still < 3 {
+          await ctx.sleep(0.1)
+          let now = folds()
+          still = now == first ? still + 1 : 0
+          first = now
+        }
+        if still < 3 { try ctx.fail("at \(Int(width)) pt what folds never settled") }
+        states.insert(first)
+        for _ in 0..<5 {
+          await ctx.sleep(0.1)
+          let now = folds()
+          if now != first { try ctx.fail("at \(Int(width)) pt what folds changed by itself: \(first) → \(now)") }
+        }
+      }
+      ctx.log("fold states across \(Int(around - 20))–\(Int(around + 10)) pt: \(states.sorted())")
+      ctx.expect(states.count >= 2, "the sweep crossed at least one fold", "\(states.count) state(s)")
+    }
+
+    // The top bar's popovers take the window's light or dark, not the page band's.
+    s.test("your buttons: the site settings popover is in the window's light or dark over a dark or a light page",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let savedScheme = app.preferences.colorScheme
+      defer { app.preferences.colorScheme = savedScheme; app.updatePalette() }
+      for (page, scheme) in [("/theme/night.html", ColorSchemeSetting.light), ("/theme/none.html", .dark)] {
+        let ids = try await ctx.workspace(d, "Popover \(scheme.rawValue)", tree: [("t", [])], urls: [try ctx.fixture(page)])
+        let tabID = try ctx.unwrap(UUID(uuidString: ids["t"]), "tab id")
+        try await ctx.clickRow(d, w, ids["t"])
+        let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
+        try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        await ctx.sleep(0.6)
+        NotificationCenter.default.post(name: TitleBarPill.showSiteSettings, object: tabID)
+        let (popover, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "topbar.sitePreferences", timeout: 3)
+        await ctx.sleep(0.3)
+        let dark = popover.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        ctx.log("\(page) in \(scheme.rawValue): band \(PaneToolbarTint.main(app, palette: app.palette).colorScheme.map { "\($0)" } ?? "none"), popover \(popover.effectiveAppearance.name.rawValue)")
+        ctx.expect(dark == (scheme == .dark), "\(page) in the \(scheme.rawValue) theme: the popover is \(scheme.rawValue)", dark ? "dark" : "light")
+        ctx.capture(w, "site-settings-window-\(scheme.rawValue)")
+        ctx.capture(popover, "site-settings-popover-\(scheme.rawValue)")
+        // A window capture draws this see-through popover flat grey whatever its appearance: the check above is the proof.
+        popover.close()
+        await ctx.sleep(0.3)
+      }
+    }
+  }
+}
+
+/// Customizing keeps the real layout: nothing shows, hides, moves or folds as it starts.
+@MainActor enum YourButtonsLayout {
+  /// Every control of the three places as drawn now (the strip's, the pills', the sidebar's row), every copy: `frames` of
+  /// every `topbar.` id.
+  static func controls(in w: NSWindow) -> [String: [CGRect]] {
+    Dictionary(uniqueKeysWithValues: E2EViewFrames.ids(prefix: "topbar.", in: w).map { ($0, E2EViewFrames.frames($0, in: w)) })
+  }
+
+  /// Every control drawn at rest is drawn while customizing, as many times, each copy's centre within 0.5 pt and as wide
+  /// as at rest or, a button's glyph drawn smaller (`ButtonEditing.glyphScale`), that much narrower; and none shows that
+  /// didn't.
+  static func expectSame(_ rest: [String: [CGRect]], in w: NSWindow, _ ctx: E2EContext, _ what: String) {
+    let now = controls(in: w)
+    for id in Set(rest.keys).union(now.keys).sorted() {
+      let before = (rest[id] ?? []).sorted { ($0.midX, $0.midY) < ($1.midX, $1.midY) }
+      let after = (now[id] ?? []).sorted { ($0.midX, $0.midY) < ($1.midX, $1.midY) }
+      let same = before.count == after.count && zip(before, after).allSatisfy { b, a in
+        abs(a.midX - b.midX) <= 0.5 && abs(a.midY - b.midY) <= 0.5
+          && [1, ButtonEditing.glyphScale].contains { abs(a.width - b.width * $0) <= 0.5 }
+      }
+      ctx.expect(same, "\(what): \(id) as at rest while customizing", "\(before) → \(after)")
+    }
+  }
+}
