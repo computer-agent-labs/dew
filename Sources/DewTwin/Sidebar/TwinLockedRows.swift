@@ -1,0 +1,362 @@
+import AppKit
+import DewCore
+
+// The Locked section's rows in the list (shown with Classic sidebar off): its Tidy and Clear line
+// (Rows/WorkspaceActionsRow.swift's `WorkspaceActionsRow`, `LockLineMark`, `LockDropHint`), the Side section's line
+// (`SideLockLine`) and "Drop here to lock" (Rows/TabListRowsViews.swift's `LockDropAreaView`), in AppKit.
+
+/// The colour changes of a line's drag states: SwiftUI's `.animationWrapper(.easeInOut(duration: 0.12), value: targeted)`.
+@MainActor
+private func twinLockMotion() -> Animation? { AnimationPolicy.app(.easeInOut(duration: 0.12)) }
+
+/// A crossfade of drawn content over the same curve (the ink of a glyph or a label, which Core Animation can't interpolate
+/// as a colour).
+@MainActor
+private func twinLockFade(_ layers: [CALayer?]) {
+  guard twinLockMotion() != nil else { return }
+  for layer in layers.compactMap({ $0 }) {
+    let fade = CATransition()
+    fade.duration = 0.12
+    fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer.add(fade, forKey: "twin.lockFade")
+  }
+}
+
+/// The lock a line starts with while pages are above it (`LockLineMark`): lock.fill, 11 pt medium, primary at 65 %, centred
+/// in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are locked. Clear leaves them." at its
+/// trailing side (not while Main's line is under the workspace row's panel).
+@MainActor
+final class TwinLockLineMark: NSView {
+  static let tip = "Pages above this line are locked. Clear leaves them."
+  private let glyph = TwinStillLayer()
+  private let coverable: Bool
+  private var lockTip: TwinToolTip?
+  /// The lock's colour (the Side line's turns its section's colour while it's the drag's target).
+  var ink: NSColor = NSColor.labelColor.opacity(0.65) { didSet { if ink != oldValue { needsLayout = true } } }
+
+  /// `coverable`: Main's line, which the workspace row's panel can cover (the Side section's never is).
+  init(app: AppState, coverable: Bool) {
+    self.coverable = coverable
+    super.init(frame: .zero)
+    wantsLayer = true
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glyph)
+    setAccessibilityElement(false)
+    E2EViewFramesTwin.tag(self, coverable ? "sidebar.lockLineMark" : "sidebar.sideLockLineMark")
+    lockTip = TwinToolTip(on: self, app: app, side: .trailing) { [weak app] in
+      guard let app else { return [] }
+      return coverable && app.workspaceRow.coversActionsRow ? [] : [DewToolTip(Self.tip)]
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    guard let image = TwinSymbols.image("lock.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
+                                        scale: window?.backingScaleFactor ?? 2) else { return }
+    glyph.contents = image.image
+    glyph.contentsScale = image.scale
+    glyph.bounds = CGRect(origin: .zero, size: image.size)
+    glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+}
+
+/// A line that fills the room before a trailing piece, centred on the row's 22 pt: 0.5 pt at primary 14 %, or 1.5 pt in a
+/// colour at 60 % while it's the drag's target (`Rectangle().frame(height:)` in an `HStack`), its change on the 0.12 s ease.
+@MainActor
+private final class TwinLockLine {
+  let layer = TwinStillLayer()
+  private var shownTargeted: Bool?
+
+  func place(from minX: CGFloat, to maxX: CGFloat, row: (minY: CGFloat, height: CGFloat), targeted: Bool, color: NSColor,
+             appearance: NSAppearance) {
+    let thickness: CGFloat = targeted ? 1.5 : 0.5
+    let frame = CGRect(x: minX, y: row.minY + (row.height - thickness) / 2, width: max(0, maxX - minX), height: thickness)
+    let motion = shownTargeted == nil || shownTargeted == targeted ? nil : twinLockMotion()
+    shownTargeted = targeted
+    TwinLayerMotion.set(layer, frame: frame, animation: motion)
+    let ink = (targeted ? color.opacity(0.6) : NSColor.labelColor.opacity(0.14)).cgColor(in: appearance)
+    TwinLayerMotion.replace(layer, "backgroundColor", to: ink, animation: motion)
+  }
+}
+
+/// The Tidy and Clear line's row while a page is dragged from under it (`LockDropHint`): the line, then 8 pt on, lock.fill
+/// (11 pt medium) and "Drop above to lock" (12 pt medium) 4 pt apart, primary at 50 %, all in the accent while the page is
+/// on it or on the drop area above (`.lockedSection`); tabContentInset in, tabContentInset − 3 from the end.
+@MainActor
+final class TwinLockDropHint: NSView {
+  private let line = TwinLockLine()
+  private let glyph = TwinStillLayer()
+  private let label = TwinLabel(labelWithString: "Drop above to lock")
+  private var targeted = false
+  private var accent: NSColor = .controlAccentColor
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.addSublayer(line.layer)
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glyph)
+    label.font = .systemFont(ofSize: 12, weight: .medium)
+    label.lineBreakMode = .byClipping
+    addSubview(label)
+    setAccessibilityElement(false)
+    E2EViewFramesTwin.tag(self, "sidebar.lockDrop")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(targeted: Bool, accent: NSColor) {
+    if targeted != self.targeted, !isHidden { twinLockFade([label.layer, glyph]) }
+    self.targeted = targeted
+    self.accent = accent
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let ink = targeted ? accent : NSColor.labelColor.opacity(0.5)
+    let end = bounds.width - (Metrics.tabContentInset - 3)
+    let size = label.intrinsicContentSize
+    // A label's natural width carries 2 pt either side of its text.
+    let textWidth = ceil(size.width) - 4
+    label.textColor = ink
+    label.frame = CGRect(x: end - textWidth - 2, y: ((bounds.height - size.height) / 2).rounded(), width: ceil(size.width), height: size.height)
+    var groupStart = end - textWidth
+    if let image = TwinSymbols.image("lock.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      glyph.contents = image.image
+      glyph.contentsScale = image.scale
+      glyph.bounds = CGRect(origin: .zero, size: image.size)
+      let x = groupStart - 4 - image.size.width
+      glyph.position = CGPoint(x: x + image.size.width / 2, y: bounds.midY)
+      groupStart = x
+    }
+    line.place(from: Metrics.tabContentInset, to: groupStart - 8, row: (0, bounds.height), targeted: targeted, color: accent,
+               appearance: appearance)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
+
+/// The Tidy and Clear line as a row of the list (the Locked section's end): the line's 22 pt, with `roomBelow` under it,
+/// and as much above it unless it's the list's first row (`TabListRowMetrics.actionsRowHeight(atTop:)`).
+@MainActor
+final class TwinActionsListRow: NSView {
+  let actions: TwinWorkspaceActions
+  private var atTop: Bool
+
+  init(app: AppState, workspace: Workspace?, atTop: Bool) {
+    actions = TwinWorkspaceActions(app: app)
+    actions.workspace = workspace
+    self.atTop = atTop
+    super.init(frame: .zero)
+    addSubview(actions)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func show(workspace: Workspace?, atTop: Bool) {
+    if actions.workspace !== workspace { actions.workspace = workspace }
+    guard atTop != self.atTop else { return }
+    self.atTop = atTop
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let top = atTop ? 0 : TabListRowMetrics.actionsRoomBelow
+    actions.frame = CGRect(x: 0, y: top, width: bounds.width, height: TabListRowMetrics.actionsHeight)
+  }
+}
+
+/// The Side section's line under its locked pages (`SideLockLine`): the lock (as Main's, never under the panel), the line
+/// 6 pt on, and "Drop to lock" (12 pt medium, primary at 50 %) 6 pt after it while a page is dragged; tabContentInset in,
+/// tabContentInset − 3 from the end, 22 pt with `roomBelow` above and below. While the drag's target
+/// (`.sideLockedSection`) it's in the Side section's colour on a 12 % plate, 7 pt corners.
+@MainActor
+final class TwinSideLockLine: NSView {
+  private let app: AppState
+  private let plate = TwinStillLayer()
+  private let mark: TwinLockLineMark
+  private let line = TwinLockLine()
+  private let label = TwinLabel(labelWithString: "Drop to lock")
+  /// The line's own 22 pt, where its e2e frame is.
+  private let frameHost = TwinPassThroughView()
+  private var observation: TwinObservation?
+  private var shownTargeted: Bool?
+
+  init(app: AppState) {
+    self.app = app
+    mark = TwinLockLineMark(app: app, coverable: false)
+    super.init(frame: .zero)
+    wantsLayer = true
+    plate.cornerRadius = 7
+    plate.cornerCurve = .continuous
+    layer?.addSublayer(plate)
+    layer?.addSublayer(line.layer)
+    addSubview(mark)
+    label.font = .systemFont(ofSize: 12, weight: .medium)
+    label.lineBreakMode = .byClipping
+    addSubview(label)
+    addSubview(frameHost)
+    E2EViewFramesTwin.tag(frameHost, "sidebar.sideLockLine")
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Locked side pages are above this line")
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.app.sidebar.tabDrag?.hoveredTarget
+      _ = self.app.palette.accentAlt
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// The line's own 22 pt (the plate and its e2e frame), without the room above and below.
+  private var lineRect: CGRect {
+    CGRect(x: 0, y: TabListRowMetrics.actionsRoomBelow, width: bounds.width, height: TabListRowMetrics.actionsHeight)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let drag = app.sidebar.tabDrag
+    let targeted = drag?.hoveredTarget == .sideLockedSection
+    let color = app.palette.accentAlt
+    if let shownTargeted, shownTargeted != targeted { twinLockFade([label.layer, mark.layer]) }
+    let motion = shownTargeted == nil || shownTargeted == targeted ? nil : twinLockMotion()
+    shownTargeted = targeted
+    let rect = lineRect
+    frameHost.frame = rect
+    plate.frame = rect
+    TwinLayerMotion.replace(plate, "backgroundColor", to: color.opacity(targeted ? 0.12 : 0).cgColor(in: appearance), animation: motion)
+    let start = Metrics.tabContentInset
+    let end = rect.width - (Metrics.tabContentInset - 3)
+    mark.ink = targeted ? color : NSColor.labelColor.opacity(0.65)
+    mark.frame = CGRect(x: start, y: rect.minY, width: Metrics.faviconSize, height: rect.height)
+    var lineEnd = end
+    label.isHidden = drag == nil
+    if drag != nil {
+      let size = label.intrinsicContentSize
+      let textWidth = ceil(size.width) - 4
+      label.textColor = targeted ? color : NSColor.labelColor.opacity(0.5)
+      label.frame = CGRect(x: end - textWidth - 2, y: rect.minY + ((rect.height - size.height) / 2).rounded(), width: ceil(size.width),
+                           height: size.height)
+      lineEnd = end - textWidth - 6
+    }
+    let lineStart = mark.frame.maxX + 6
+    line.place(from: lineStart, to: lineEnd, row: (rect.minY, rect.height), targeted: targeted, color: color, appearance: appearance)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
+
+/// "Drop here to lock" (`LockDropAreaView`): lock.fill (11 pt semibold) and the text (13 pt medium) 6 pt apart, centred, in
+/// the accent a mild step lighter, in the dashed outline lit while a page is over it (`.lockedSection`); 5 pt above and
+/// below it in its row (`TabListRowMetrics.lockDropAreaHeight`).
+@MainActor
+final class TwinLockDropArea: NSView {
+  private let app: AppState
+  private let outline = TwinDropOutline()
+  private let glyph = TwinStillLayer()
+  private let label = TwinLabel(labelWithString: "Drop here to lock")
+  /// The outline's rect, where its e2e frame is.
+  private let frameHost = TwinPassThroughView()
+  private var observation: TwinObservation?
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(frameHost)
+    E2EViewFramesTwin.tag(frameHost, "sidebar.lockDropArea")
+    layer?.addSublayer(outline.layer)
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glyph)
+    label.font = .systemFont(ofSize: 13, weight: .medium)
+    label.lineBreakMode = .byTruncatingTail
+    addSubview(label)
+    setAccessibilityElement(false)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.app.sidebar.tabDrag?.hoveredTarget
+      _ = self.app.palette.accent
+    }, changed: { [weak self] _ in self?.needsLayout = true })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let color = app.palette.accent
+    let lit = app.sidebar.tabDrag?.hoveredTarget == .lockedSection
+    let inset = TabListRowMetrics.emptyDropAreaVerticalInset
+    let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
+    frameHost.frame = area
+    outline.update(area, in: bounds, color: color, lit: lit, appearance: appearance)
+    let ink = color.highlighted(.mild)
+    label.textColor = ink
+    let size = label.intrinsicContentSize
+    var glyphWidth: CGFloat = 0
+    let image = TwinSymbols.image("lock.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
+                                  scale: window?.backingScaleFactor ?? 2)
+    if let image { glyphWidth = image.size.width + 6 }
+    // The text's own width (a label's natural width carries 2 pt either side), as wide as the area lets it be.
+    let textWidth = min(ceil(size.width) - 4, max(0, area.width - glyphWidth))
+    let groupStart = (area.midX - (glyphWidth + textWidth) / 2).rounded()
+    if let image {
+      glyph.contents = image.image
+      glyph.contentsScale = image.scale
+      glyph.bounds = CGRect(origin: .zero, size: image.size)
+      glyph.position = CGPoint(x: groupStart + image.size.width / 2, y: area.midY)
+    }
+    label.frame = CGRect(x: groupStart + glyphWidth - 2, y: area.minY + ((area.height - size.height) / 2).rounded(), width: textWidth + 4,
+                         height: size.height)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
+
+/// A view that only marks a rect (an e2e frame's): it takes no pointer events.
+@MainActor
+private final class TwinPassThroughView: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

@@ -17,7 +17,11 @@ struct RowContent {
     case emptyDropArea(TabListSection)
     case folderDropArea(PageFolder, card: SidebarRow.CardEdges)
     /// A section's anchored unit stuck or pinned on its part's edge (`makeAnchoredCopy`).
-    case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool)
+    case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, workspace: Workspace?)
+    /// The Locked section's end: its Tidy and Clear line (`WorkspaceActionsRow` in the list).
+    case actions(Workspace, atTop: Bool)
+    case sideLockLine
+    case lockDropArea
     case notBuilt(String)
   }
 
@@ -85,14 +89,25 @@ struct RowContent {
         return area
       }
       return TwinFolderDropArea(app: app, folder: folder, card: card)
-    case let .anchored(section, titleAtTop, unit, line, lineAtTop):
+    case let .anchored(section, titleAtTop, unit, line, lineAtTop, workspace):
       let copy = (current as? TwinAnchoredCopy) ?? TwinAnchoredCopy(app: app)
-      copy.show(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop)
+      copy.show(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop, workspace: workspace)
       return copy
+    case let .actions(workspace, atTop):
+      if let row = current as? TwinActionsListRow {
+        row.show(workspace: workspace, atTop: atTop)
+        return row
+      }
+      return TwinActionsListRow(app: app, workspace: workspace, atTop: atTop)
+    case .sideLockLine:
+      return (current as? TwinSideLockLine) ?? TwinSideLockLine(app: app)
+    case .lockDropArea:
+      return (current as? TwinLockDropArea) ?? TwinLockDropArea(app: app)
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
       return current.flatMap { $0 is TwinTabRow || $0 is TwinCardedTabRow || $0 is TwinFolderRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow
-        || $0 is TwinDividerRow || $0 is TwinCardedFolderRow || $0 is TwinEmptyDropArea || $0 is TwinFolderDropArea ? nil : $0 } ?? NSView()
+        || $0 is TwinDividerRow || $0 is TwinCardedFolderRow || $0 is TwinEmptyDropArea || $0 is TwinFolderDropArea
+        || $0 is TwinActionsListRow || $0 is TwinSideLockLine || $0 is TwinLockDropArea ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -156,7 +171,7 @@ extension TabListController {
   }
 
   func makeAnchoredCopy(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool) -> RowContent {
-    RowContent(app: app, kind: .anchored(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop))
+    RowContent(app: app, kind: .anchored(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop, workspace: workspace))
   }
 
   func makeSectionLabelRow(_ section: TabListSection, atTop: Bool) -> RowContent {
@@ -168,9 +183,12 @@ extension TabListController {
     case .tab(let tab, let section):
       return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
-    case .actions: return RowContent(app: app, kind: .notBuilt("the Locked section's Tidy and Clear line in the list"))
-    case .sideLockLine: return RowContent(app: app, kind: .notBuilt("the Side section's line over its locked pages"))
-    case .lockDropArea: return RowContent(app: app, kind: .notBuilt("Drop here to lock"))
+    case .actions:
+      // (Today's shows nothing without the list's workspace.)
+      guard let workspace else { return RowContent(app: app, kind: .notBuilt("the Tidy and Clear line without a workspace")) }
+      return RowContent(app: app, kind: .actions(workspace, atTop: atTop))
+    case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
+    case .lockDropArea: return RowContent(app: app, kind: .lockDropArea)
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
@@ -186,7 +204,8 @@ extension TabListController {
 final class TwinAnchoredCopy: NSView {
   private let app: AppState
   private var title: TwinSectionLabel?
-  private var lineStub: NSView?
+  /// Main's Tidy and Clear line, or Side's line over its locked pages.
+  private var lineView: NSView?
   private var create: TwinCreatePageRow?
   private var titleAtTop: Bool?
   private var unit = true
@@ -205,7 +224,10 @@ final class TwinAnchoredCopy: NSView {
 
   override var isFlipped: Bool { true }
 
-  func show(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool) {
+  /// (`.accessibilityHidden(true)`: VoiceOver reads the rows themselves, not their copy.)
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  func show(_ section: TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, workspace: Workspace?) {
     self.section = section
     self.titleAtTop = titleAtTop
     self.unit = unit
@@ -221,17 +243,24 @@ final class TwinAnchoredCopy: NSView {
       title?.removeFromSuperview()
       title = nil
     }
-    let hasLine = unit && line && (section == .main || section == .side)
-    if hasLine {
-      if lineStub == nil {
-        TwinStub.notBuilt(section == .main ? "the Locked section's Tidy and Clear line in the list" : "the Side section's line over its locked pages")
-        let view = NSView()
-        addSubview(view)
-        lineStub = view
+    // (Today's: Main's line only with the list's workspace.)
+    if unit, line, section == .main, let workspace {
+      if let row = lineView as? TwinActionsListRow { row.show(workspace: workspace, atTop: lineAtTop) } else {
+        lineView?.removeFromSuperview()
+        let row = TwinActionsListRow(app: app, workspace: workspace, atTop: lineAtTop)
+        addSubview(row)
+        lineView = row
+      }
+    } else if unit, line, section == .side {
+      if !(lineView is TwinSideLockLine) {
+        lineView?.removeFromSuperview()
+        let row = TwinSideLockLine(app: app)
+        addSubview(row)
+        lineView = row
       }
     } else {
-      lineStub?.removeFromSuperview()
-      lineStub = nil
+      lineView?.removeFromSuperview()
+      lineView = nil
     }
     if unit {
       if let create { create.show(section) } else {
@@ -254,9 +283,9 @@ final class TwinAnchoredCopy: NSView {
       title.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
       y += h
     }
-    if let lineStub {
+    if let lineView {
       let h = section == .side ? TabListRowMetrics.sideLockLineHeight : TabListRowMetrics.actionsRowHeight(atTop: lineAtTop)
-      lineStub.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+      lineView.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
       y += h
     }
     create?.frame = CGRect(x: 0, y: y, width: bounds.width, height: Metrics.tabRowPitch)

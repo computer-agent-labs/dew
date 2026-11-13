@@ -19,9 +19,22 @@ final class TwinWorkspaceActions: NSView {
   private let clear = ChipButton(kind: .clear)
   private var observation: TwinObservation?
   private var toolTips: [TwinToolTip] = []
+  /// The workspace whose line it is (a list's own, a swipe's neighbour); nil: the current one.
+  var workspace: Workspace? {
+    didSet {
+      guard workspace !== oldValue else { return }
+      observe()
+      needsLayout = true
+    }
+  }
+  /// The lock the line starts with while pages are above it (`LockLineMark`), and the drag's hint in its place
+  /// (`LockDropHint`).
+  private let lockMark: TwinLockLineMark
+  private let dropHint = TwinLockDropHint()
 
   init(app: AppState) {
     self.app = app
+    lockMark = TwinLockLineMark(app: app, coverable: true)
     super.init(frame: .zero)
     wantsLayer = true
     hairline.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
@@ -29,13 +42,15 @@ final class TwinWorkspaceActions: NSView {
     layer?.addSublayer(wave.layer)
     addSubview(broom)
     addSubview(clear)
-    broom.action = { [weak app] in
-      guard let app, let ws = app.currentWorkspace else { return }
-      app.tidyWorkspace(ws.id)
+    addSubview(lockMark)
+    addSubview(dropHint)
+    broom.action = { [weak self] in
+      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
+      self.app.tidyWorkspace(ws.id)
     }
-    clear.action = { [weak app] in
-      guard let app, let ws = app.currentWorkspace else { return }
-      app.actions.confirmClearWorkspace(ws)
+    clear.action = { [weak self] in
+      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
+      self.app.actions.confirmClearWorkspace(ws)
     }
     clear.onHover = { [weak app] on in
       guard let app, app.sidebar.hoveringCleanUp != on else { return }
@@ -45,20 +60,31 @@ final class TwinWorkspaceActions: NSView {
     clear.setAccessibilityIdentifier("sidebar.cleanUp")
     E2EViewFramesTwin.tag(self, "sidebar.workspaceActions")
     toolTips = [
-      TwinToolTip(on: broom, app: app, side: .trailing) { [weak app] in
-        guard let app, !app.workspaceRow.coversActionsRow else { return [] }
-        let busy = app.currentWorkspace.map { AppExtras.sidebar?.isTidying($0, app: app) == true } ?? false
+      TwinToolTip(on: broom, app: app, side: .trailing) { [weak self] in
+        guard let self, !self.app.workspaceRow.coversActionsRow else { return [] }
+        let busy = (self.workspace ?? self.app.currentWorkspace).map { AppExtras.sidebar?.isTidying($0, app: self.app) == true } ?? false
         return [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")]
       },
       TwinToolTip(on: clear, app: app, side: .trailing) { [weak app] in
         guard let app, !app.workspaceRow.coversActionsRow else { return [] }
-        return [DewToolTip("Close the unlocked pages in this workspace")]
+        return [DewToolTip("Close the unlocked pages under this line")]
       },
     ]
+    observe()
+  }
+
+  /// Watches what the line shows, for its workspace now.
+  private func observe() {
+    observation?.cancel()
     observation = TwinObservation(read: { [weak self] in
-      guard let self, let ws = self.app.currentWorkspace else { return }
+      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
       _ = ws.tabs.map(\.locked)
+      _ = ws.tabs.map(LockedSection.isClearTarget)
+      _ = LockedSection.isShown(in: ws)
       _ = AppExtras.sidebar?.isTidying(ws, app: self.app)
+      _ = self.app.preferences.lockedSectionEnabled
+      _ = self.app.sidebar.tabDrag?.hoveredTarget
+      _ = self.app.palette.accent
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
@@ -69,11 +95,34 @@ final class TwinWorkspaceActions: NSView {
 
   override func layout() {
     super.layout()
-    guard let ws = app.currentWorkspace else { return }
+    guard let ws = workspace ?? app.currentWorkspace else { return }
     let height = bounds.height
     let leading = Metrics.tabContentInset - 7
     let trailing = bounds.width - (Metrics.tabContentInset - 10)
-    clear.isEnabled = ws.tabs.contains { !$0.locked }
+    let lockedSection = app.preferences.lockedSectionEnabled
+    // (Unnamed with Classic sidebar on, as before the Locked section.)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel(app.preferences.lockedSectionEnabled ? "Locked pages are above this line" : "")
+    // A page dragged from under the line: "Drop above to lock" in the line's place (not for one above it already).
+    if let drag = app.sidebar.tabDrag, lockedSection, !SidebarRowsBuilder.startsAboveHairline(drag) {
+      dropHint.isHidden = false
+      dropHint.frame = bounds
+      dropHint.show(targeted: drag.hoveredTarget == .lockedSection, accent: app.palette.accent)
+      // No exit comes when a drag starts under the pointer: the preview would strike through the next pages.
+      clear.endHover()
+      broom.endHover()
+      for view in [broom, clear, lockMark] as [NSView] { view.isHidden = true }
+      wave.layer.isHidden = true
+      hairline.isHidden = true
+      return
+    }
+    dropHint.isHidden = true
+    clear.isHidden = false
+    // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
+    clear.isEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
+    clear.setAccessibilityHelp(app.preferences.lockedSectionEnabled ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
+                                                                    : "Closes this workspace's unlocked pages.")
     let clearWidth = clear.intrinsicContentSize.width
     clear.frame = CGRect(x: trailing - clearWidth, y: 0, width: clearWidth, height: height)
     var buttonsStart = clear.frame.minX
@@ -87,7 +136,14 @@ final class TwinWorkspaceActions: NSView {
       broom.frame = CGRect(x: clear.frame.minX - 4 - 26, y: 0, width: 26, height: height)
       buttonsStart = broom.frame.minX
     }
-    let lineStart = leading + 7
+    // With pages above it the line starts with the lock, in a favicon's box, 7 pt in; the line 6 pt after it.
+    let above = lockedSection && LockedSection.isShown(in: ws)
+    lockMark.isHidden = !above
+    var lineStart = leading + 7
+    if above {
+      lockMark.frame = CGRect(x: leading + 7, y: 0, width: Metrics.faviconSize, height: height)
+      lineStart = lockMark.frame.maxX + 6
+    }
     let lineEnd = buttonsStart - 8
     let lineFrame = CGRect(x: lineStart, y: 0, width: max(0, lineEnd - lineStart), height: height)
     let tooNarrow = lineEnd - lineStart < 24
@@ -193,6 +249,9 @@ final class TwinWorkspaceActions: NSView {
       NSGraphicsContext.restoreGraphicsState()
       return rep.cgImage
     }
+
+    /// The hover ends without an exit (the button hidden under a still pointer).
+    func endHover() { setHover(false) }
 
     private func setHover(_ on: Bool) {
       guard on != hovering else { return }
