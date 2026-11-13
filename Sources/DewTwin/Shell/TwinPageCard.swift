@@ -6,9 +6,10 @@ import DewCore
 /// `BrowserContainerView`. Ownership of the page view is BrowserHostView's: a page in its fullscreen window or a
 /// mini-window belongs to that window's host; otherwise to its pane.
 ///
-/// Built so far: the page, the card's faint fill under it and its outline over it, the typing ring (PaneCard's
-/// `PeekCardEdges`, the same Core Animation view), the toolbar band (`ToolbarBandFillView`, shared), a new page's backdrop
-/// (`TwinNewPage`). Not yet: the incognito new page, the error and popped-out cards, and what's drawn over the page (`TwinStub`).
+/// The page, the card's faint fill under it and its outline over it, the typing ring (PaneCard's `PeekCardEdges`, the same
+/// Core Animation view), the toolbar band (`ToolbarBandFillView`, shared), a new page's backdrop (`TwinNewPage`) or the
+/// incognito one, the error and popped-out cards, and what's drawn over the page (the comeback picture, slow and stuck
+/// pages' cards, the find bar, Dew Agent's overlays, the agents' pointer and marks).
 @MainActor
 final class TwinPageCard: NSView {
   enum Pane { case main, side }

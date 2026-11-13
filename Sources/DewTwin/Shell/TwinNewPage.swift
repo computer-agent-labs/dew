@@ -5,9 +5,7 @@ import DewCore
 /// Core Animation): today's gradient (`NewPageLook`), 33 samples along its ray so it mixes in sRGB like CSS, linear along
 /// its angle or radial in its ellipse, the last colour carrying on past the end. While it shows, the palette takes its
 /// colours from it (`showsWallpaper`, `apply(wallpaper:)`); it's looked at again every minute, so one left on screen past
-/// midnight moves on to the next day's.
-///
-/// Not built yet: the incognito new page (`TwinStub`).
+/// midnight moves on to the next day's. An incognito new page is `TwinIncognitoNewPage`'s.
 @MainActor
 final class TwinNewPage: NSView {
   private let app: AppState
