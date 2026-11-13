@@ -9,7 +9,8 @@ import DewCore
 /// ⌘F's bar slides in over the page's top from under the header; the page's questions (and "Open subpage?") show over a
 /// 10 % scrim on the page, fading over 0.2 s.
 ///
-/// A stuck or crashed page frosts over with its card. Not built yet: "Still waiting for…", the page's pop-ups and a Peek over the page,
+/// A stuck or crashed page frosts over with its card; the page's pop-ups show over it at its size, and a Peek of its links
+/// over the card (the page cut back and blurred). Not built yet: "Still waiting for…",
 /// the command modals (`TwinStub`). The toasts show over the card while it's key.
 @MainActor
 final class TwinMiniWindowRoot: NSView {
@@ -161,17 +162,96 @@ final class TwinMiniWindowRoot: NSView {
         questionLayer.addSubview(view)
         question = view
       } else if let modal {
-        if modal.isPopup {
-          TwinStub.notBuilt("mini-window pop-ups and Peek")
+        if case .popup(let handle, _) = modal, app.runtime.isPeek(handle) {
+          // The Peek isn't in the question layer: its card, blur and buttons go over the card (`showPeek`).
+        } else if modal.isPopup {
+          // A page's pop-up over the page, at the page card's size, with its action bar (`PresentedModalView`).
+          let view = TwinPopupStack(app: app, presenter: controller.modals)
+          view.inMiniWindow = true
+          questionLayer.addSubview(view)
+          question = view
         } else {
           let view = TwinPrompts.view(for: modal, presenter: controller.modals, app: app)
           questionLayer.addSubview(view)
           question = view
         }
       }
-      TwinLayerMotion.set(questionLayer.layer!, "opacity", to: key == nil ? 0 : 1, animation: motion)
+      let peeking = peekHandle != nil
+      TwinLayerMotion.set(questionLayer.layer!, "opacity", to: key == nil || peeking ? 0 : 1, animation: motion)
     }
-    questionLayer.takesClicks = key != nil
+    questionLayer.takesClicks = key != nil && peekHandle == nil
+    showPeek()
+  }
+
+  // MARK: A Peek over the page (`peek`: a link of its shown here, as in the main window)
+
+  private var peekView: TwinPeek?
+  private var peekBlur: TwinPeekBlur?
+  private let peekCatcher = PeekCatcher()
+
+  /// The Peek showing over this page, unless a prompt is up or the page is full screen.
+  private var peekHandle: (handle: any BrowserHandle, sourceID: UUID)? {
+    guard !tab.liveState.isFullscreen, controller.prompt.request == nil,
+          case .popup(let handle, let sourceID)? = controller.modals.current, app.runtime.isPeek(handle) else { return nil }
+    return (handle, sourceID)
+  }
+
+  private func showPeek() {
+    guard let peek = peekHandle else {
+      peekView?.removeFromSuperview()
+      peekView = nil
+      peekBlur?.removeFromSuperview()
+      peekBlur = nil
+      peekCatcher.removeFromSuperview()
+      host.cutBack = 0
+      return
+    }
+    if peekView?.handle.id != peek.handle.id {
+      peekView?.removeFromSuperview()
+      let view = TwinPeek(app: app, handle: peek.handle, sourceTabID: peek.sourceID, presenter: controller.modals)
+      view.inMiniWindow = true
+      if peekBlur == nil {
+        let blur = TwinPeekBlur(cornerRadius: cardRadius)
+        addSubview(blur, positioned: .above, relativeTo: questionLayer)
+        peekBlur = blur
+      }
+      if peekCatcher.superview == nil {
+        addSubview(peekCatcher, positioned: .below, relativeTo: peekBlur)
+        peekCatcher.tap = { [weak self] in
+          guard let self, let modal = self.controller.modals.current else { return }
+          TwinShellModalLayer.backdropTapped(modal, in: self.controller.modals, app: self.app)
+        }
+      }
+      addSubview(view, positioned: .above, relativeTo: peekBlur)
+      peekView = view
+    }
+    needsLayout = true
+  }
+
+  /// The page card's corner (the window's rule).
+  private var cardRadius: CGFloat { ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius) }
+
+  /// Where the page card is (8 pt in, under the header).
+  private var cardFrame: CGRect {
+    CGRect(x: 8, y: TwinMiniWindowHeader.height, width: max(0, bounds.width - 16), height: max(0, bounds.height - TwinMiniWindowHeader.height - 8))
+  }
+
+  private func layoutPeek() {
+    guard let peekView else { return }
+    let card = cardFrame
+    // Behind it the page closes in a gutter (`BrowserContainerView.cutBack`) and blurs.
+    host.cutBack = ShellGeometry.margin
+    peekCatcher.frame = card
+    peekBlur?.place(ShellGeometry.peekShrunk(card))
+    peekView.frame = bounds
+    peekView.place(ShellGeometry.peek(over: card, buttons: 2), cornerRadius: cardRadius)
+  }
+
+  /// A click beside the Peek (on the page) closes it, as in the main window.
+  final class PeekCatcher: NSView {
+    var tap: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { tap?() }
   }
 
   override func layout() {
@@ -210,11 +290,15 @@ final class TwinMiniWindowRoot: NSView {
     toasts.place(size: card.size, origin: card.origin)
     questionLayer.frame = page
     questionLayer.cornerRadius = max(0, radius - inset)
-    if let question {
+    if let popups = question as? TwinPopupStack, case .popup(let handle, let sourceID)? = controller.modals.current {
+      popups.frame = questionLayer.bounds
+      popups.show(front: handle, sourceTabID: sourceID)
+    } else if let question {
       let size = question.fittingSize
       question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
                               height: size.height)
     }
+    layoutPeek()
     // The first link from another app: under the header's right end, pointing at its ways out.
     let state = controller.state
     let showsTip = state.showsTip && !fullscreen && !pageQuestionShowing && !state.showWorkspaceList

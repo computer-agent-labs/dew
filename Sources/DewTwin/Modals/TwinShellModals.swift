@@ -395,8 +395,11 @@ final class TwinPeek: NSView {
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: open)
     let overflow = TwinPeekButtons.overflow
     buttons.frame = frames.buttons.insetBy(dx: -overflow, dy: -overflow)
-    buttons.show(handle: handle, inMiniWindow: false)
+    buttons.show(handle: handle, inMiniWindow: inMiniWindow)
   }
+
+  /// In a mini-window (`PeekModalContainer(inMiniWindow: true)`): its two buttons.
+  var inMiniWindow = false
 
   /// PeekBrowserView's `openLikeAnEye`: a mask on the page's layer grows from the slit to the full card.
   private static func openLikeAnEye(_ layer: CALayer, size: CGSize, cornerRadius: CGFloat) {
@@ -646,6 +649,9 @@ final class TwinPopupStack: NSView {
   static let margin: CGFloat = 16
   static let minimum = CGSize(width: 200, height: 120)
   static let behindOffset: CGFloat = 24
+  /// Over a mini-window's page (`PresentedModalView(popupSize:popupLimit:)` there): the page card is the area, the
+  /// standard card fits it with its action bar (548 at most, 16 pt in), and it's centred on it (no top bar).
+  var inMiniWindow = false
 
   init(app: AppState, presenter: ModalPresenter) {
     self.app = app
@@ -668,10 +674,13 @@ final class TwinPopupStack: NSView {
 
   /// `popupLimit(in:)` and `popupCardSize(requested:standard:limit:)`.
   private func cardSize(for handle: any BrowserHandle, in window: CGSize) -> CGSize {
-    let area = CGSize(width: window.width, height: window.height - Metrics.topBarHeight)
+    let area = inMiniWindow ? window : CGSize(width: window.width, height: window.height - Metrics.topBarHeight)
     let limit = CGSize(width: max(Self.minimum.width, area.width - 2 * Self.margin),
                        height: max(Self.minimum.height, area.height - 2 * Self.margin - ActionBar.height - 8))
-    guard let requested = app.runtime.popupContentSize(of: handle), requested.width > 0, requested.height > 0 else { return Metrics.popupModalSize }
+    let standard = inMiniWindow
+      ? CGSize(width: min(Metrics.popupModalSize.width, window.width - 32), height: min(Metrics.popupModalSize.height, window.height - 32 - 38))
+      : Metrics.popupModalSize
+    guard let requested = app.runtime.popupContentSize(of: handle), requested.width > 0, requested.height > 0 else { return standard }
     return CGSize(width: min(max(requested.width, Self.minimum.width), limit.width).rounded(),
                   height: min(max(requested.height, Self.minimum.height), limit.height).rounded())
   }
@@ -690,7 +699,7 @@ final class TwinPopupStack: NSView {
     // `ZStack(alignment: .top)`: as tall as the tallest card's container (the behind card's offset doesn't count).
     let tallest = handles.map { cardSize(for: $0.0, in: bounds.size).height }.max() ?? frontSize.height
     let blockHeight = ActionBar.height + 8 + tallest
-    let top = (bounds.height - blockHeight) / 2 + Metrics.topBarHeight / 2
+    let top = (bounds.height - blockHeight) / 2 + (inMiniWindow ? 0 : Metrics.topBarHeight / 2)
     for (handle, behind) in handles {
       let card = cards[handle.id] ?? {
         let card = Card(app: app, presenter: presenter, handle: handle)
