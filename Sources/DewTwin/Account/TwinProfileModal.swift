@@ -1,0 +1,141 @@
+import AppKit
+import DewCore
+
+/// `.profileView` ("Account information", Account/AccountModals.swift's `ProfileModalView`, in AppKit): the dialog card with
+/// the name (or the email) as its title, "Signed up on …", the Email row (copyable, how you last signed in), and "Account
+/// settings". Signed out it's today's sign-in modal (not built yet: nil, the stub).
+@MainActor
+enum TwinProfileModal {
+  static func view(env: CommandEnvironment, app: AppState) -> NSView? {
+    guard let backend = env.backend, let profile = backend.account.profile, backend.account.isSignedIn else { return nil }
+    let row = TwinAccountInfoRow(app: app, title: "Email", text: profile.email,
+                                 subText: profile.signInMethod.map { "last signed in with " + $0.displayName })
+    return TwinPromptCard(app: app, title: profile.name.isEmpty ? profile.email : profile.name,
+                          iconSpec: .symbol("person.crop.square.filled.and.at.rectangle.fill"),
+                          text: profile.createdAt.map { "Signed up on \($0.formatted(date: .long, time: .omitted))" },
+                          buttons: [TwinPromptCard.Button(title: "Account settings", role: .mainAction) { [env] in
+                            env.modals.present(.accountPreferences(.account))
+                          }], content: TwinG3Stack([row], spacing: 10), identifier: "modal.profile")
+  }
+}
+
+/// `AccountInfoRow(copyable: true)` at full size: its title (subheadline, rounded, grey at 60 %, 5 pt in) with the sub text
+/// at the end (subheadline italic, grey at 40 %), 2 pt over the value: rounded body at 80 % and a clipboard at the end
+/// (20 %, 40 % hovered), 5 pt in, on grey at 5 % (10 % hovered), r5; a click copies it (✓ for 1.5 s), "Copy" in a tooltip.
+@MainActor
+final class TwinAccountInfoRow: NSView {
+  private let title = TwinLabel(labelWithString: "")
+  private let sub = TwinLabel(labelWithString: "")
+  private let value = TwinLabel(labelWithString: "")
+  private let fill = TwinStillLayer()
+  private let icon = TwinStillLayer()
+  private var hovering = false
+  private var copied = false
+  private var tracking: NSTrackingArea?
+  private var tip: TwinToolTip?
+
+  init(app: AppState, title: String, text: String, subText: String?) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    func rounded(_ size: CGFloat, italic: Bool = false) -> NSFont {
+      var d = NSFont.systemFont(ofSize: size).fontDescriptor
+      d = d.withDesign(.rounded) ?? d
+      if italic { d = d.withSymbolicTraits(.italic) }
+      return NSFont(descriptor: d, size: size) ?? .systemFont(ofSize: size)
+    }
+    let subheadline = NSFont.preferredFont(forTextStyle: .subheadline).pointSize
+    self.title.stringValue = title
+    self.title.font = rounded(subheadline)
+    sub.stringValue = subText ?? ""
+    sub.isHidden = subText == nil
+    sub.font = NSFont(descriptor: NSFont.systemFont(ofSize: subheadline).fontDescriptor.withSymbolicTraits(.italic), size: subheadline)
+    value.stringValue = text
+    value.font = rounded(13)
+    value.lineBreakMode = .byTruncatingTail
+    fill.cornerRadius = 5
+    fill.cornerCurve = .continuous
+    layer?.addSublayer(fill)
+    layer?.addSublayer(icon)
+    for view in [self.title, sub, value] { addSubview(view) }
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Copy \(text)")
+    tip = TwinToolTip(on: self, app: app) { [DewToolTip("Copy")] }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var headerHeight: CGFloat { max(ceil(title.intrinsicContentSize.height), sub.isHidden ? 0 : ceil(sub.intrinsicContentSize.height)) }
+  private var fieldHeight: CGFloat { max(ceil(value.intrinsicContentSize.height), 16) + 10 }
+
+  override var fittingSize: NSSize { NSSize(width: 260, height: headerHeight + 2 + fieldHeight) }
+
+  private var copyField: CGRect { CGRect(x: 0, y: headerHeight + 2, width: bounds.width, height: fieldHeight) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let ts = title.intrinsicContentSize
+    title.textColor = NSColor.secondaryLabelColor.opacity(0.6)
+    title.frame = CGRect(x: 5 - 2, y: headerHeight - ceil(ts.height), width: ts.width, height: ceil(ts.height))
+    if !sub.isHidden {
+      sub.textColor = NSColor.secondaryLabelColor.opacity(0.4)
+      let ss = sub.intrinsicContentSize
+      sub.frame = CGRect(x: bounds.width - ss.width + 2, y: headerHeight - ceil(ss.height), width: ss.width, height: ceil(ss.height))
+    }
+    let field = copyField
+    let motion = AnimationPolicy.app(.fastSnap)
+    fill.frame = field
+    TwinLayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0.05).cgColor(in: appearance), animation: motion)
+    var end = field.maxX - 5
+    if let g = TwinSymbols.image(copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard", pointSize: 13, weight: .medium,
+                                 color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+      icon.contents = g.image
+      icon.contentsScale = g.scale
+      icon.frame = CGRect(x: end - g.size.width, y: field.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+      TwinLayerMotion.set(icon, "opacity", to: hovering ? 0.4 : 0.2, animation: motion)
+      end = icon.frame.minX - 5
+    }
+    value.textColor = NSColor.labelColor.opacity(0.8)
+    let vs = value.intrinsicContentSize
+    value.frame = CGRect(x: field.minX + 5 - 2, y: field.midY - vs.height / 2, width: min(vs.width, end - field.minX - 5 + 4), height: vs.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  private func setHover(_ event: NSEvent) {
+    let on = copyField.contains(convert(event.locationInWindow, from: nil))
+    guard on != hovering else { return }
+    hovering = on
+    needsLayout = true
+  }
+
+  override func mouseEntered(with event: NSEvent) { setHover(event) }
+  override func mouseMoved(with event: NSEvent) { setHover(event) }
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    guard copyField.contains(convert(event.locationInWindow, from: nil)) else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(value.stringValue, forType: .string)
+    copied = true
+    needsLayout = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      self?.copied = false
+      self?.needsLayout = true
+    }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(copyField, cursor: .pointingHand)
+  }
+}

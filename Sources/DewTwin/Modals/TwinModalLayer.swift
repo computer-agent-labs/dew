@@ -379,6 +379,8 @@ enum TwinCommandDialogs {
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
                             buttons: buttons(content.buttons), identifier: "modal.dialog")
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
+    case .profileView:
+      return TwinProfileModal.view(env: env, app: app)
     case .autoSyncPreferences:
       return TwinAutoSyncModal(app: app, env: env)
     case .preferencesList:
