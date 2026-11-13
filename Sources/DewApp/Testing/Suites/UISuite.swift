@@ -975,6 +975,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Lazy Search's answers on the Mac: first, Return copies (UILazySearchAnswerTests.swift)
       addLazySearchAnswerTests(s)
 
+      // MARK: Lazy Search's ⌘⌫ with real keys: the line on an open page's row, no ⌘ lock (UILazySearchKeysTests.swift)
+      addLazySearchKeysTests(s)
+
       // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
       addPermissionGuideTests(s)
 

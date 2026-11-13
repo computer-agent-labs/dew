@@ -77,6 +77,30 @@ final class LazySearchHindsightTests: XCTestCase {
     XCTAssertEqual(hindsight.searches.last, "bread")
   }
 
+  /// ⌘⌫ in History on a row Hindsight found, or on a page it also kept: the row leaves and stays gone (it slid out and
+  /// came back, from what Hindsight found), and Undo brings both back.
+  func testRemovedRowsDontComeBackFromWhatHindsightKept() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://bread.example/basics", "Bread basics", "…the crumb opens…"),
+                      hit("https://notes.example/hydration", "Hydration notes", "…75% hydration dough…")]
+    context.hindsight = hindsight
+    let model = model()
+    model.historyLeaveDelay = 0
+    model.searchText = "bread"
+    await settle(model) { model.sections.contains { $0.title == LazySearchModel.keptSectionTitle } }
+    func urls() -> [String] { model.flatOptions.compactMap { $0.url?.absoluteString } }
+    // A page History lists by its visit, that Hindsight kept too: once the visit leaves, it isn't listed again.
+    model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Bread basics" })
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertEqual(urls(), ["https://notes.example/hydration"], "not back under In page text")
+    // A row only Hindsight found.
+    model.highlightedIndex = 0
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertEqual(urls(), [], "it left and stays gone")
+    context.undoRemoveHistory()
+    XCTAssertEqual(urls(), ["https://notes.example/hydration"], "Undo brings it back")
+  }
+
   func testHindsightRowsAreMarked() async {
     let hindsight = FakeHindsight(on: true)
     hindsight.hits = [hit("https://www.notes.example/hydration", "Hydration notes", "…75% hydration dough…")]
@@ -133,6 +157,25 @@ final class LazySearchHindsightTests: XCTestCase {
       XCTAssertTrue(read.allSatisfy { !shown.contains($0.url!) }, "a page listed above isn't repeated")
     }
     XCTAssertEqual(hindsight.searches.last, "github")
+  }
+
+  /// ⌘⌫ on a "From pages you read" row: the row leaves (Hindsight still had its words, so it stayed and ⌘⌫ seemed to do
+  /// nothing), and Undo brings it back.
+  func testCommandDeleteRemovesAPageYouReadFromTheBar() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://notes.example/hydration", "Hydration notes", "…hydration…")]
+    context.hindsight = hindsight
+    context.visits.append(HistoryVisitEntry(url: URL(string: "https://notes.example/hydration")!, title: "Hydration notes", visitDate: Date()))
+    let model = barModel()
+    model.searchText = "github"
+    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    let index = try! XCTUnwrap(model.flatOptions.firstIndex { $0.style == .passage })
+    model.highlightedIndex = index
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertFalse(model.flatOptions.contains { $0.url?.absoluteString == "https://notes.example/hydration" }, "it left the list")
+    context.undoRemoveHistory()
+    XCTAssertTrue(model.flatOptions.contains { $0.style == .passage && $0.url?.absoluteString == "https://notes.example/hydration" },
+                  "Undo brings it back")
   }
 
   func testRowsArrivingAboveTheHighlightDontMoveIt() async {

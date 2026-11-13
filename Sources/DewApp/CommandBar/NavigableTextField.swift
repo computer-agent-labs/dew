@@ -316,12 +316,11 @@ struct NavigableTextField: NSViewRepresentable {
         options.choose(options.highlightedIndex.wrappedValue)
       case #selector(NSResponder.insertBacktab(_:)):
         if parent.onTab?(true) == true { return true }
-        if parent.replaceSearchText == nil {
-          var index = options.highlightedIndex.wrappedValue
-          if index == 0 { index = count }
-          if index > 0 { index -= 1 }
-          options.highlightedIndex.wrappedValue = index
-        }
+        // The previous row, also while a grey completion shows (only ⇥ accepts it): ⇧⇥ did nothing at all then.
+        var index = options.highlightedIndex.wrappedValue
+        if index == 0 { index = count }
+        if index > 0 { index -= 1 }
+        options.highlightedIndex.wrappedValue = index
       case #selector(NSResponder.insertTab(_:)):
         if parent.onTab?(false) == true { return true }
         if let replace = parent.replaceSearchText {
@@ -335,9 +334,16 @@ struct NavigableTextField: NSViewRepresentable {
         }
       case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)),
            #selector(NSResponder.deleteWordBackward(_:)):
-        // ⌘⌫, and Arc's ⌘⌥⌫ (which arrives as either selector), remove the highlighted page from history.
+        // ⌘⌫, and Arc's ⌘⌥⌫ (which arrives as either selector), remove the highlighted page from history. Not while
+        // text is selected (all of it, as the bar opens on a page's address): ⌘⌫ then deletes it, as in any field. The
+        // grey completion's selected remainder doesn't count.
+        let selected = textView.selectedRange()
+        let completionRemainder = currentSuggestion.map { suggestion -> Bool in
+          let typed = Self.length(currentPrefix), whole = Self.length(suggestion)
+          return field?.stringValue == suggestion && whole > typed && selected == NSRange(location: typed, length: whole - typed)
+        } ?? false
         if selector != #selector(NSResponder.deleteBackward(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
-           parent.onCommandDelete?() == true {
+           selected.length == 0 || completionRemainder, parent.onCommandDelete?() == true {
           return true
         }
         if currentSuggestion != nil { currentSuggestion = nil }

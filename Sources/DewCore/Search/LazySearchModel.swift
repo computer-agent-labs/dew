@@ -989,6 +989,9 @@ public final class LazySearchModel {
     defer { lastHistoryEditMs = Date().timeIntervalSince(started) * 1000 }
     let keep = flatOptions[safe: highlightPastClosingRows]?.id
     dropVisits(removed)
+    // Out of what Hindsight kept too: its "In page text" rows are built from what it found, not from the visits, so a
+    // removed row slid out and came back (and a visit's page showed up there once its visit left).
+    removedPageURLs.formUnion(removed)
     leavingHistoryURLs.subtract(removed)
     slidOutHistoryURLs.subtract(removed)
     gapClosedHistoryURLs.subtract(removed)
@@ -1005,6 +1008,7 @@ public final class LazySearchModel {
     let started = Date()
     defer { lastHistoryEditMs = Date().timeIntervalSince(started) * 1000 }
     leavingHistoryURLs.subtract(rows)
+    removedPageURLs.subtract(rows.union(dropped.map(\.url)))
     let listed = Set((visits ?? []).map(\.url))
     let back = Set(dropped.map(\.url)).subtracting(listed)
     addVisits(dropped.filter { back.contains($0.url) })
@@ -1388,8 +1392,10 @@ extension LazySearchModel {
     recompute()
   }
 
-  /// ⌘⌫ outside History: removes the highlighted page from history (an open page stays open; its past visits go). It
-  /// leaves the results at once; History's toast offers Undo.
+  /// ⌘⌫ outside History: removes the highlighted page from history. It leaves the results at once; History's toast
+  /// offers Undo. Only a row that then leaves takes the key: an open page's row (the one with ⌘ Duplicate) stays listed,
+  /// so ⌘⌫ there would do nothing you could see and keep the typed line from being deleted in one go. The field deletes
+  /// the line instead.
   func removeHighlightedPage() -> Bool {
     guard let option = selectedOption else { return false }
     return removePage(option)
@@ -1405,6 +1411,7 @@ extension LazySearchModel {
   }
 
   @discardableResult public func removePage(_ option: LazySearchOption) -> Bool {
+    guard option.isRemovablePage else { return false }
     let url: URL
     switch option.action {
     case .historyItem(let address, _, _): url = address
