@@ -48,10 +48,11 @@ final class UIAnchorCatalogueTests: XCTestCase {
 
   /// A guide can only point at what's there: an entry whose control was renamed or removed fails here.
   func testEveryEntryIsStillTagged() {
+    let featureAnchors = Set(AIFeature.synced.map { "settings.\($0.settingKey)" })
     for entry in UIAnchors.catalogue {
       let tagged = Self.tags.contains { tag in
         entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
-      }
+      } || (featureAnchors.contains(entry.id) && Self.tags.contains(Tag(fixed: "settings.", varies: true)))
       XCTAssertTrue(tagged, "\(entry.id) is in the catalogue but nothing in Sources/ is tagged with it")
     }
   }
@@ -59,7 +60,8 @@ final class UIAnchorCatalogueTests: XCTestCase {
   /// A new anchor is either described for guides or marked test-only, never left unknown.
   func testEveryTagIsDescribedOrTestOnly() {
     let catalogued = UIAnchors.catalogue
-    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) {
+    // `settings.…` anchors are checked against the settings themselves (below).
+    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) where !tag.fixed.hasPrefix("settings.") {
       let described = catalogued.contains { entry in
         entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
       }
@@ -72,8 +74,11 @@ final class UIAnchorCatalogueTests: XCTestCase {
   /// Every setting `dew settings` and Dew Agent change can be pointed at where the person changes it.
   func testEverySettingHasItsAnchorOrSaysWhereItsChanged() {
     let keys = Set(DewSettings.all.map(\.key))
+    // The AI features' switches are one row each, tagged `settings.\(feature.settingKey)` in DewAgentPreferencesView.
+    let featureKeys = Set(AIFeature.synced.map(\.settingKey))
+    let featuresTagged = Self.tags.contains(Tag(fixed: "settings.", varies: true))
     for key in keys.sorted() {
-      let tagged = Self.tags.contains(Tag(fixed: "settings.\(key)", varies: false))
+      let tagged = Self.tags.contains(Tag(fixed: "settings.\(key)", varies: false)) || (featureKeys.contains(key) && featuresTagged)
       if let elsewhere = UIAnchors.settingsWithoutAnchor[key] {
         XCTAssertFalse(tagged, "\(key) has settings.\(key) now: take it out of settingsWithoutAnchor")
         XCTAssertFalse(elsewhere.isEmpty)
@@ -85,7 +90,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
       XCTAssertTrue(keys.contains(key), "settingsWithoutAnchor names \(key), which isn't a setting")
     }
     // No anchor names a setting that doesn't exist.
-    for tag in Self.tags where tag.fixed.hasPrefix("settings.") {
+    for tag in Self.tags where tag.fixed.hasPrefix("settings.") && !tag.varies {
       XCTAssertTrue(keys.contains(String(tag.fixed.dropFirst("settings.".count))), "\(tag.shown) names no setting")
     }
   }
@@ -109,5 +114,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertEqual(UIAnchors.describe("settings.animations"), "Allow animations, in Settings › General.")
     XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Cheat sheet expert mode, in the Shortcuts cheat sheet.")
     XCTAssertNil(UIAnchors.describe("settings.glass-background"), "a setting without a control has no anchor")
+    XCTAssertNotNil(UIAnchors.describe("settings.ai"))
+    for feature in AIFeature.synced { XCTAssertNotNil(UIAnchors.describe("settings.\(feature.settingKey)"), feature.settingKey) }
   }
 }
