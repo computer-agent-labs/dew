@@ -76,6 +76,10 @@ extension UISuites {
       _ = await backend.currencyRates.refreshIfDue(force: true)
       try await E2EAnswerCredit.check(ctx, w, app: app, system: system, text: "20 usd in eur", name: "usd-eur",
                                       credit: "Rates from the European Central Bank, ", link: nil)
+      // HMRC's month: its credit links OGL v3.0, as the licence asks.
+      try await E2EAnswerCredit.check(ctx, w, app: app, system: system, text: "1000 twd in usd", name: "twd-usd",
+                                      credit: "Rates from HMRC's monthly exchange rates",
+                                      link: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/")
       app.colorScheme = previousScheme
     }
 
@@ -165,10 +169,10 @@ extension UISuites {
       try await E2EDew.mock(ctx, "POST", "/__mock/rates", body: ["date": today])
       _ = await backend.currencyRates.refreshIfDue(force: true)
 
-      // Beyond the ECB's: a pegged currency, a central bank's and HMRC's month, each naming its source in the tooltip.
+      // Beyond the ECB's: a pegged currency, a central bank's and HMRC's month, each naming its source in the ⓘ's credit.
       for (text, name, cites) in [("100 usd in aed", "peg", "Central Bank of the UAE's peg of 3.6725 AED to the US dollar"),
                                   ("10000 kzt in usd", "central-bank", "the National Bank of Kazakhstan, "),
-                                  ("1000 twd in usd", "monthly", "Contains public sector information licensed under the Open Government Licence v3.0")] {
+                                  ("1000 twd in usd", "monthly", "Contains public sector information licensed under the [Open Government Licence v3.0](")] {
         system.env.modals.dismiss()
         try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
         for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }

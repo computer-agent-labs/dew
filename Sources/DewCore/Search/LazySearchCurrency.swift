@@ -204,8 +204,24 @@ extension LazySearchLocalAnswer {
     // spoken text ends the note with one.
     let notices = cited.compactMap { $0.source.notice }.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
     let note = (["Rates from " + named.joined(separator: ", and ")] + notices).joined(separator: ". ")
-    return LazySearchLocalAnswer(kind: .currency, value: shown, question: question, copyText: copy,
-                                 spoken: "\(shown), \(question). \(note).", note: note)
+    // The ⓘ's credit: the same words, and the licence's link where it asks for one ("where possible", OGL v3.0's terms:
+    // HMRC's). The ECB's, Kazakhstan's and the pegs' ask for their names only. The server's words stay plain words; the
+    // link is the app's own, on the licence's name, to a web address.
+    var links: [LazySearchLocalAnswer.CreditLink] = []
+    let linked = cited.compactMap { side -> String? in
+      guard let notice = side.source.notice else { return nil }
+      let text = notice.hasSuffix(".") ? String(notice.dropLast()) : notice
+      guard let url = side.source.licenseURL.flatMap(URL.init(string:)) else { return text }
+      let licence = "Open Government Licence v3.0"
+      links.append(LazySearchLocalAnswer.CreditLink(words: text.contains(licence) ? licence : "licence", url: url))
+      return text.contains(licence) ? text : "\(text) (licence)"
+    }
+    var answer = LazySearchLocalAnswer(kind: .currency, value: shown, question: question, copyText: copy,
+                                       spoken: "\(shown), \(question). \(note).", note: note)
+    let credit = (["Rates from " + named.joined(separator: ", and ")] + linked).joined(separator: ". ")
+    if credit != note { answer.creditWords = credit }
+    answer.creditLinks = links
+    return answer
   }
 
   /// Older rates answer nothing: 30 days for a day's rates, 40 for a month's (HMRC's), whose day is its 1st.
