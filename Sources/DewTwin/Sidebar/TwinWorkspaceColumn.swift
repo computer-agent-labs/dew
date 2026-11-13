@@ -17,20 +17,30 @@ import DewCore
 ///
 /// The corner badges (the hat and glasses), the unread glow and dot, a workspace open in another window sunk.
 ///
-/// Not built yet: scrolling, tooltips (`TwinStub`).
+/// The regular tiles and the "+" scroll in the column above the special ones (no scroller), its frames clipped to the
+/// visible part for drops; a tile's name (and its ⌘ number's keys) in a tooltip on its right.
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
   private var tiles: [UUID: Tile] = [:]
   private let plus = NewWorkspaceTile()
   private var plusTip: TwinToolTip?
+  /// `ScrollView(.vertical, showsIndicators: false)` round the regular tiles and the "+".
+  private let scroll = NSScrollView()
+  private let column = TwinSettingsPage.Flipped()
   private var observation: TwinObservation?
 
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    addSubview(plus)
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = false
+    scroll.hasHorizontalScroller = false
+    scroll.horizontalScrollElasticity = .none
+    scroll.documentView = column
+    addSubview(scroll)
+    column.addSubview(plus)
     plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
     plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
       guard let self else { return [] }
@@ -72,9 +82,11 @@ final class TwinWorkspaceColumn: NSView {
       let tile = tiles[ws.id] ?? {
         let tile = Tile(app: app, workspace: ws)
         tiles[ws.id] = tile
-        addSubview(tile)
         return tile
       }()
+      // A regular tile scrolls with the column; a special one is pinned under it.
+      let container: NSView = ws.isSpecial ? self : column
+      if tile.superview !== container { container.addSubview(tile) }
       seen.insert(ws.id)
       // A new tile comes in at its place, fading in (ForEach's insertion under the column's 0.1 s), not grown from its zero
       // frame.
@@ -107,6 +119,11 @@ final class TwinWorkspaceColumn: NSView {
       plus.pulsing = regular.isEmpty && app.layout.sidebarVisible
       plus.needsLayout = true
     }
+    // The scrolling part: from the top to the special tiles (7 pt over the bottom), as tall as its tiles or the room.
+    let contentHeight = plus.isHidden ? y : y + 3 + 1 + Metrics.workspaceTileSize + 3 + 1
+    let room = max(0, bounds.height - 7 - CGFloat(special.count) * Metrics.workspaceTilePitch)
+    scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: room)
+    column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, room))
     var bottom = bounds.height - 7
     for ws in special.reversed() {
       bottom -= Metrics.workspaceTilePitch
@@ -132,7 +149,7 @@ final class TwinWorkspaceColumn: NSView {
     var frames = app.sidebar.dropFrames
     for (id, tile) in tiles { frames.workspaces[id] = global(tile, tile.bounds) }
     frames.scrollingWorkspaceIDs = Set(regular.map(\.id))
-    frames.workspaceListViewport = global(self, bounds)
+    frames.workspaceListViewport = global(scroll, scroll.bounds)
     frames.newWorkspaceButton = plus.isHidden ? nil : global(plus, plus.bounds)
     frames.newWorkspaceButtonPinned = false
     app.sidebar.dropFrames = frames
@@ -164,11 +181,18 @@ final class TwinWorkspaceColumn: NSView {
     private let dot = TwinStillLayer()
     private var wasLit: Bool?
 
+    private var tip: TwinToolTip?
+
     init(app: AppState, workspace: Workspace) {
       self.app = app
       self.workspace = workspace
       super.init(frame: .zero)
       wantsLayer = true
+      // `.dewToolTip([tooltip], side: .trailing)`.
+      tip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip(self.workspace.displayTitle, shortcut: self.number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
+      }
       fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
       layer?.insertSublayer(glass, above: fill)
