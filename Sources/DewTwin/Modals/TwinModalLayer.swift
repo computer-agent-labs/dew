@@ -166,8 +166,11 @@ final class TwinModalLayer: NSView {
       + ((content as? TwinG3Modal)?.extraTop(windowHeight: bounds.height) ?? 0)
     // In a box of a set height (auto-sync's 548), a wide dialog sits in its middle (`.frame(width:height:)` centres it).
     let boxed = wide ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0
-    let frame = TwinGroup2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
-      ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: top + boxed, width: width, height: height)
+    // The Workspaces sheet takes its size from the window (`WorkspaceOverviewLayout`).
+    let frame = content is TwinWorkspaceOverview
+      ? TwinWorkspaceOverview.frame(in: bounds, topBarHeight: topBarHeight, top: top)
+      : TwinGroup2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
+        ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: top + boxed, width: width, height: height)
     // The import panel's height eases with its stage (SyncBrowserModalView's `animationWrapper(.easeInOut(duration: 0.2),
     // value: stage)`); the window resizing or a new modal places it at once.
     let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
@@ -180,7 +183,8 @@ final class TwinModalLayer: NSView {
       panelShadow.frame = bounds
       // The import panel's corners are r18 (its glass's rim 1 pt in).
       let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1
-        : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1 : wide ? 17 : 13
+        : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1
+        : content is TwinWorkspaceOverview ? TwinWorkspaceOverview.cornerRadius - 1 : wide ? 17 : 13
       panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: stageMotion)
     } else {
       panelShadow.isHidden = true
@@ -426,6 +430,8 @@ enum TwinCommandDialogs {
       return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
     case .askForName:
       return askForName(env: env, app: app)
+    case .workspaceOverview:
+      return TwinWorkspaceOverview(app: app, env: env)
     case .signIn:
       return TwinSignInModal(app: app, env: env)
     case .profileView:

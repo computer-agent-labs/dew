@@ -1,0 +1,1747 @@
+import AppKit
+import DewCore
+
+/// "Workspaces" (Modals/Screens/WorkspaceOverviewModalView.swift's `WorkspaceOverviewModalView` and
+/// WorkspaceOverviewCardView.swift's cards, in AppKit; the state is today's `WorkspaceOverviewState`): a sheet the window's
+/// size less 24 pt all round (under the top bar), at most 1180 × 760 (`WorkspaceOverviewLayout`), on the panel glass (r18,
+/// rim 1 pt in) with the panel outline. One 38 pt line 18 pt from its top, 28 pt in: the grid glyph (15 pt bold, accent)
+/// 7 pt before "Workspaces" (19 pt bold); the search in the middle (at most 380 wide, 178 clear of either side; 38 pt,
+/// r10, primary 3.5 % / 5 % dark with a 0.5 pt edge at 6 %, the magnifier 14 pt medium 12 pt in, 9 pt before the 15 pt
+/// field); "Archived n" at the right (13 pt medium, the tray, the count in secondary; primary 6 % / 8 % dark, hovered
+/// 10 % / 14 %, r10, 10 × 8 pt in) while any are archived. 8 pt under it, a horizontal strip of 280 pt cards, 14 apart,
+/// 28 pt in, 6 pt from its top and 24 from its bottom; "No pages match “…”" in its middle when a search finds nothing.
+///
+/// A card (r = the cards' radius by the window's): its name (15 pt semibold, kerned 0.1, primary 90 %, 100 % hovered; a
+/// quick one's italic and the line at 70 %; the hat first on an incognito one; its icon 5 pt after) over how many pages
+/// (caption medium, secondary 80 %) and its chips (Quick, the profile, In another window: 16 pt capsules, 8 pt glyph,
+/// 10.5 pt medium), 15 pt in, 12 above and 10 below; then its pages 8 pt in, 2 apart, 10 under the last: 32 pt page rows
+/// (the favicon 15 pt r3.2, 8 pt, the title 13 pt, medium on the page its workspace shows; a subpage 16 pt further in,
+/// a page in a folder 14; the mini-window's mark and the lock at the end), folder rows (30 pt + 4), dividers and the
+/// Side label (24 pt + 4, 12 pt semibold), or a placeholder. The window's own
+/// workspace's card is raised: its whole fill (a white 5.5 % lift in the dark), the rows' emboss and a 7 pt shadow 3 pt
+/// down; the others at 60 % / 55 % dark with a 0.5 pt secondary 14 % edge. Highlight: the accent at 25 %; the shown
+/// page: primary 7 % / 10 %; hover: 4 % / 6 % (r10).
+///
+/// While a page is dragged: the cards that may take it show the dashed drop outline and "Drop pages here" (12 pt medium,
+/// 36 pt, 10 pt in), lit (accent 12 %) under the page; the ones that can't step back to 45 %; all on easeOut 0.15. The
+/// dragged row is at 35 %, and a 32 pt card of it (r10, the theme's background, a 0.5 pt edge, an 8 pt shadow 3 pt down)
+/// follows the pointer 10 pt to its right. The strip scrolls to a highlighted card (easeOut 0.15), a card at a time
+/// under a page held at its edge (easeInOut 0.22); a card's list to its highlighted page (easeOut 0.12); it opens on this
+/// window's card, centred.
+///
+/// Keys (the field's, `TwinNavigableField`): ↑ / ↓ walk the pages, ← / → the cards while nothing is typed, ⇥ / ⇧⇥
+/// always, ↩ opens, ⎋ clears the search then closes, ⌘Z with nothing typed is the app's undo.
+///
+/// Placed by the modal layer from the window (`frame(in:topBarHeight:top:)`), not from its fitting size.
+@MainActor
+final class TwinWorkspaceOverview: NSView {
+  static let cornerRadius: CGFloat = 18
+  static let horizontalInset: CGFloat = 28
+  /// 18 above the header's 38 pt line, 8 under it.
+  static let headerHeight: CGFloat = 18 + 38 + 8
+
+  /// Where the modal layer puts the sheet: `WorkspaceOverviewLayout`'s size in the layer's `bounds` (the window less the top
+  /// bar), centred, its top at `top` (`ModalLayout.topOffset`'s margin plus the top bar).
+  static func frame(in bounds: CGRect, topBarHeight: CGFloat, top: CGFloat) -> CGRect {
+    let size = WorkspaceOverviewLayout.size(in: bounds.size, topBarHeight: topBarHeight)
+    return CGRect(x: (bounds.width - size.width) / 2, y: top, width: size.width, height: size.height)
+  }
+
+  let state: WorkspaceOverviewState
+  private let app: AppState
+  private let env: CommandEnvironment
+  private let glass: TwinPanelGlass
+  private let outline = TwinStillShapeLayer()
+  private let titleIcon = TwinStillLayer()
+  private let title = TwinLabel(labelWithString: "Workspaces")
+  private let archivedButton = ArchivedButton()
+  private var archivedTip: TwinToolTip?
+  private var archivedPointer: TwinPointer?
+  private let searchBox = Base()
+  private let fieldBox = TwinStillShapeLayer()
+  private let glassGlyph = TwinStillLayer()
+  private var navigable: TwinNavigableField!
+  private var fieldKeys: FieldKeys?
+  private let strip = NSScrollView()
+  private let stripContent = Base()
+  private var stripScroller: Scroller!
+  private var cardViews: [UUID: CardView] = [:]
+  private var shownCards: [CardView] = []
+  private let noMatch = TwinLabel(labelWithString: "")
+  private let preview: DragPreview
+  private var observation: TwinObservation?
+  private var dragObservation: TwinObservation?
+  private var scrollObservation: TwinObservation?
+  /// What the sheet's observation read last (`readSheet`).
+  private var snapshot: (workspaces: [Workspace], found: [UUID: WorkspaceOverview.Card]?, archived: Int)?
+  private var lastQuery = ""
+  private var lastHighlightCard: UUID?
+  private var lastScrollStep: WorkspaceOverviewState.ScrollStep?
+  /// Opens on this window's card, centred, once the strip has its size.
+  private var pendingCenter = true
+
+  init(app: AppState, env: CommandEnvironment) {
+    self.app = app
+    self.env = env
+    state = WorkspaceOverviewState(app: app, modals: env.modals)
+    glass = TwinPanelGlass(app: app)
+    preview = DragPreview(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    glass.cornerRadius = Self.cornerRadius
+    glass.rimInset = 1
+    addSubview(glass)
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(outline)
+    titleIcon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    titleIcon.zPosition = 10
+    layer?.addSublayer(titleIcon)
+    title.font = .boldSystemFont(ofSize: 19)
+    title.textColor = .labelColor
+    title.isSelectable = false
+    addSubview(title)
+    // The archived workspaces.
+    archivedButton.app = app
+    archivedButton.action = { [weak env] in env?.modals.present(.archivedWorkspaces) }
+    archivedPointer = TwinPointer(on: archivedButton)
+    archivedTip = TwinToolTip(on: archivedButton, app: app, layer: .modal) { [DewToolTip("Show archived workspaces")] }
+    addSubview(archivedButton)
+    E2EViewFramesTwin.tag(archivedButton, "workspaceOverview.archived")
+    // The search.
+    searchBox.wantsLayer = true
+    fieldBox.lineWidth = 0.5
+    fieldBox.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    searchBox.layer?.addSublayer(fieldBox)
+    glassGlyph.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    searchBox.layer?.addSublayer(glassGlyph)
+    navigable = TwinNavigableField(config())
+    // ← / → for the cards while nothing is typed (today's `Options.horizontalMove`), the rest the field's own.
+    let keys = FieldKeys(inner: navigable) { [weak self] right in self?.state.moveCard(right: right) ?? false }
+    navigable.field.delegate = keys
+    fieldKeys = keys
+    navigable.field.undoWhenEmpty = { [state] in state.undo() }
+    searchBox.addSubview(navigable.field)
+    addSubview(searchBox)
+    E2EViewFramesTwin.tag(searchBox, "workspaceOverview.search")
+    // The strip.
+    strip.drawsBackground = false
+    strip.hasHorizontalScroller = false
+    strip.hasVerticalScroller = false
+    strip.automaticallyAdjustsContentInsets = false
+    strip.horizontalScrollElasticity = .automatic
+    strip.verticalScrollElasticity = .none
+    strip.documentView = stripContent
+    addSubview(strip)
+    stripScroller = Scroller(strip)
+    E2EViewFramesTwin.tag(strip, "workspaceOverview.strip")
+    noMatch.font = .systemFont(ofSize: 13)
+    noMatch.textColor = .secondaryLabelColor
+    noMatch.isSelectable = false
+    noMatch.isHidden = true
+    addSubview(noMatch)
+    E2EViewFramesTwin.tag(noMatch, "workspaceOverview.noMatch")
+    preview.isHidden = true
+    addSubview(preview)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Workspaces")
+    observation = TwinObservation(read: { [weak self] in self?.readSheet() }, changed: { [weak self] _ in self?.applySheet() })
+    dragObservation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.state.dragging
+      _ = self.state.dropTarget
+      _ = self.state.dragLocation
+    }, changed: { [weak self] _ in self?.layoutPreview() })
+    scrollObservation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.state.highlightCard
+      _ = self.state.scrollStep
+    }, changed: { [weak self] _ in self?.followScroll() })
+    applySheet()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  /// The layer sizes the sheet from the window (`frame(in:topBarHeight:top:)`); this is only a stand-in, the window's
+  /// room less no top bar.
+  override var fittingSize: NSSize { WorkspaceOverviewLayout.size(in: superview?.bounds.size ?? .zero, topBarHeight: 0) }
+  override func mouseDown(with event: NSEvent) {}
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil {
+      // `.onAppear`: Esc clears the search before it closes the sheet; the UI scenarios find the sheet.
+      env.modals.escapeOverride = { [state] in state.escape() }
+      WorkspaceOverviewState.shown = state
+    } else {
+      // `.onDisappear`.
+      state.cancelDrag()
+      stripScroller.stop()
+      for card in cardViews.values { card.stopScrolling() }
+    }
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(newOrigin)
+    updateFrames()
+  }
+
+  // MARK: The field
+
+  private func config() -> TwinNavigableField.Config {
+    let state = self.state
+    return TwinNavigableField.Config(
+      placeholder: "Search pages", text: { state.query }, setText: { value in if state.query != value { state.query = value } },
+      fontSize: 15, insertionColor: app.palette.accent,
+      // The pages aren't counted here (that would list every workspace at every update): the keys ask the state.
+      numberOfOptions: Int.max / 2, wrapAround: false,
+      highlightedIndex: { state.highlightIndex }, setHighlightedIndex: { state.fieldSetHighlight($0) }, allowComplete: false,
+      choose: { _ in state.openHighlight() },
+      verticalMove: { _, down in state.moveHighlight(down: down) },
+      cancel: { [weak env] in if !state.escape() { env?.modals.dismiss() } })
+  }
+
+  // MARK: The cards
+
+  /// What the sheet shows, read under observation: the workspaces, a search's cards (one pass over every workspace; without
+  /// one each card lists its own workspace), how many are archived.
+  private func readSheet() {
+    let library = app.library
+    let workspaces = WorkspaceOverview.workspaces(in: library)
+    let searching = !WorkspaceOverview.Query(state.query).isEmpty
+    let found: [UUID: WorkspaceOverview.Card]? = searching
+      ? Dictionary(WorkspaceOverview.cards(in: library, current: state.current, query: state.query).map { ($0.id, $0) },
+                   uniquingKeysWith: { a, _ in a })
+      : nil
+    snapshot = (workspaces, found, library.archivedWorkspaces.count)
+    _ = app.palette.accent
+    _ = app.palette.background
+  }
+
+  private func applySheet() {
+    guard let snapshot else { return }
+    var next: [CardView] = []
+    var live = Set<UUID>()
+    for workspace in snapshot.workspaces {
+      live.insert(workspace.id)
+      let view: CardView
+      if let existing = cardViews[workspace.id], existing.workspace === workspace {
+        view = existing
+      } else {
+        cardViews[workspace.id]?.removeFromSuperview()
+        view = CardView(app: app, state: state, workspace: workspace)
+        view.beganDrag = { [weak self] in self?.updateFrames() }
+        cardViews[workspace.id] = view
+        state.setCardView(view, for: workspace.id)
+      }
+      view.setSearch(searching: snapshot.found != nil, found: snapshot.found?[workspace.id])
+      // A search that finds nothing in a workspace leaves no card (nor its frame for a drop) in the strip.
+      if snapshot.found == nil || snapshot.found?[workspace.id] != nil { next.append(view) }
+    }
+    for (id, view) in cardViews where !live.contains(id) {
+      view.removeFromSuperview()
+      cardViews[id] = nil
+    }
+    for view in cardViews.values where !next.contains(where: { $0 === view }) { view.removeFromSuperview() }
+    for view in next where view.superview !== stripContent { stripContent.addSubview(view) }
+    shownCards = next
+    if let found = snapshot.found, found.isEmpty {
+      noMatch.stringValue = "No pages match “\(state.query.trimmingCharacters(in: .whitespacesAndNewlines))”"
+      noMatch.isHidden = false
+    } else {
+      noMatch.isHidden = true
+    }
+    archivedButton.count = snapshot.archived
+    archivedButton.isHidden = snapshot.archived == 0
+    archivedButton.setAccessibilityLabel("Archived workspaces, \(snapshot.archived)")
+    navigable.update(config())
+    // `.onChange(of: state.query)`.
+    if state.query != lastQuery {
+      lastQuery = state.query
+      state.queryChanged()
+    }
+    needsLayout = true
+  }
+
+  // MARK: Scrolling the strip
+
+  private enum Anchor { case center, leading, trailing }
+
+  /// `ScrollViewReader.scrollTo`: the card to the anchor (nil: the least move that shows it whole), within the strip's
+  /// ends; on `duration`'s curve, or at once.
+  private func scrollStrip(to id: UUID, anchor: Anchor?, duration: Double?, curve: Scroller.Curve) {
+    layoutSubtreeIfNeeded()
+    guard let card = cardViews[id], card.superview === stripContent else { return }
+    let frame = card.frame
+    let visible = strip.contentView.bounds
+    var x = visible.minX
+    switch anchor {
+    case .center: x = frame.midX - visible.width / 2
+    case .leading: x = frame.minX
+    case .trailing: x = frame.maxX - visible.width
+    case nil:
+      if frame.minX < visible.minX || frame.width > visible.width { x = frame.minX } else if frame.maxX > visible.maxX { x = frame.maxX - visible.width }
+    }
+    x = min(max(0, x), max(0, stripContent.frame.width - visible.width))
+    guard abs(x - visible.minX) > 0.25 else { return }
+    stripScroller.scroll(to: CGPoint(x: x, y: 0), duration: duration, curve: curve)
+  }
+
+  /// The highlight's card (easeOut 0.15), a held page's next card (easeInOut 0.22, to that side): raw `withAnimation`s, not
+  /// gated by Enable animations.
+  private func followScroll() {
+    if state.highlightCard != lastHighlightCard {
+      lastHighlightCard = state.highlightCard
+      if let card = lastHighlightCard { scrollStrip(to: card, anchor: nil, duration: 0.15, curve: Scroller.easeOut) }
+    }
+    if state.scrollStep != lastScrollStep {
+      lastScrollStep = state.scrollStep
+      if let step = lastScrollStep {
+        scrollStrip(to: step.card, anchor: step.towardEnd ? .trailing : .leading, duration: 0.22, curve: Scroller.easeInOut)
+      }
+    }
+  }
+
+  // MARK: Layout
+
+  /// The sheet's and the strip's frames in the modal layer (top-left points), where the drag's pointer is read too.
+  private func updateFrames() {
+    guard let host = app.commandSystem?.modalHostingView, let window, host.window === window else { return }
+    state.sheetFrame = convert(bounds, to: host)
+    state.stripFrame = strip.convert(strip.bounds, to: host)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let palette = app.palette
+    let dark = ColorMath.isDark(appearance)
+    glass.frame = bounds
+    if !LiquidGlass.isAvailable {
+      layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      layer?.cornerRadius = Self.cornerRadius
+      layer?.cornerCurve = .continuous
+    }
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    // The header line: 18 pt down, 38 tall, 28 pt in.
+    let inset = Self.horizontalInset
+    let midY: CGFloat = 18 + 38 / 2
+    let ts = title.intrinsicContentSize
+    var titleX = inset
+    if let image = TwinSymbols.image("square.grid.2x2.fill", pointSize: 15, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
+      titleIcon.contents = image.image
+      titleIcon.contentsScale = image.scale
+      titleIcon.frame = CGRect(x: inset, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+      titleX = inset + image.size.width + 7
+    }
+    title.frame = CGRect(x: titleX - 2, y: midY - ts.height / 2, width: ts.width, height: ts.height)
+    let bs = archivedButton.fittingSize
+    archivedButton.frame = CGRect(x: bounds.width - inset - bs.width, y: midY - bs.height / 2, width: bs.width, height: bs.height)
+    // The search: at most 380 wide, 178 pt clear of the line's sides, centred.
+    let fieldWidth = max(0, min(380, bounds.width - 2 * inset - 2 * 178))
+    searchBox.frame = CGRect(x: (bounds.width - fieldWidth) / 2, y: 18, width: fieldWidth, height: 38)
+    let box = searchBox.bounds
+    fieldBox.frame = box
+    fieldBox.path = TwinShapes.continuous(box.insetBy(dx: 0.25, dy: 0.25), radius: 10)
+    fieldBox.fillColor = NSColor.labelColor.opacity(dark ? 0.05 : 0.035).cgColor(in: appearance)
+    fieldBox.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+    var fx: CGFloat = 12
+    if let image = TwinSymbols.image("magnifyingglass", pointSize: 14, weight: .medium, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      glassGlyph.contents = image.image
+      glassGlyph.contentsScale = image.scale
+      glassGlyph.frame = CGRect(x: 12, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+      fx = glassGlyph.frame.maxX + 9
+    }
+    let field = navigable.field
+    let fh = field.intrinsicContentSize.height
+    // By its alignment rect, as SwiftUI places a TextField (the applet picker's field).
+    field.frame = field.frame(forAlignmentRect: CGRect(x: fx, y: box.midY - fh / 2, width: max(0, box.maxX - 12 - fx), height: fh))
+    // The strip: the rest, its cards 28 pt in, 14 apart, 6 pt from its top and 24 from its bottom.
+    let stripRect = CGRect(x: 0, y: Self.headerHeight, width: bounds.width, height: max(0, bounds.height - Self.headerHeight))
+    strip.frame = stripRect
+    strip.tile()
+    let n = CGFloat(shownCards.count)
+    let cardWidth = WorkspaceOverviewLayout.cardWidth, spacing = WorkspaceOverviewLayout.cardSpacing
+    let contentWidth = 2 * inset + n * cardWidth + max(0, n - 1) * spacing
+    stripContent.frame = CGRect(x: 0, y: 0, width: max(contentWidth, stripRect.width), height: stripRect.height)
+    for (i, card) in shownCards.enumerated() {
+      card.frame = CGRect(x: inset + CGFloat(i) * (cardWidth + spacing), y: 6, width: cardWidth, height: max(0, stripRect.height - 6 - 24))
+    }
+    // A strip narrower than it was (a search) keeps within its ends.
+    let maxX = max(0, stripContent.frame.width - strip.contentView.bounds.width)
+    if strip.contentView.bounds.minX > maxX {
+      strip.contentView.scroll(to: CGPoint(x: maxX, y: 0))
+      strip.reflectScrolledClipView(strip.contentView)
+    }
+    if !noMatch.isHidden {
+      let ns = noMatch.intrinsicContentSize
+      noMatch.frame = CGRect(x: stripRect.midX - ns.width / 2, y: stripRect.midY - ns.height / 2, width: ns.width, height: ns.height)
+    }
+    updateFrames()
+    layoutPreview()
+    if pendingCenter, stripRect.width > 0, !shownCards.isEmpty {
+      pendingCenter = false
+      // `.onAppear { DispatchQueue.main.async { proxy.scrollTo(current, anchor: .center) } }`.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let current = self.state.current?.id else { return }
+        self.scrollStrip(to: current, anchor: .center, duration: nil, curve: Scroller.easeOut)
+      }
+    }
+  }
+
+  /// The floating page, its leading edge 10 pt right of the pointer and its middle on the pointer's height.
+  private func layoutPreview() {
+    let dragging = state.dragging
+    preview.show(dragging, targeted: state.dropTarget != nil)
+    preview.isHidden = dragging == nil
+    guard dragging != nil else { return }
+    let size = preview.size
+    let location = state.dragLocation
+    preview.frame = CGRect(x: location.x - state.sheetFrame.minX + 10, y: location.y - state.sheetFrame.minY - 16, width: size.width,
+                           height: size.height)
+  }
+
+  // MARK: Kit
+
+  /// A top-down view that relays out on an appearance change.
+  class Base: NSView {
+    override var isFlipped: Bool { true }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+  }
+
+  /// A view that takes no clicks (its tooltips' tracking areas still work).
+  class PassThrough: Base {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  /// SwiftUI's `.easeOut` / `.easeInOut` Bézier at `u` (0…1).
+  static func ease(_ u: Double, _ c: Scroller.Curve) -> Double {
+    guard u > 0 else { return 0 }
+    guard u < 1 else { return 1 }
+    func bezier(_ t: Double, _ a: Double, _ b: Double) -> Double { 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t }
+    var lo = 0.0, hi = 1.0
+    for _ in 0..<40 {
+      let t = (lo + hi) / 2
+      if bezier(t, c.x1, c.x2) < u { lo = t } else { hi = t }
+    }
+    return bezier((lo + hi) / 2, c.y1, c.y2)
+  }
+
+  /// `image` drawn `size` big in `color` (a template's coverage), for a layer.
+  static func tinted(_ image: NSImage, size: CGSize, color: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGImage? {
+    guard size.width > 0, size.height > 0,
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((size.width * scale).rounded(.up)), pixelsHigh: Int((size.height * scale).rounded(.up)),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+    rep.size = size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    appearance.performAsCurrentDrawingAppearance {
+      TwinTint.draw(image, in: NSRect(origin: .zero, size: size), color: color)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.cgImage
+  }
+
+  /// Dew's own symbol (`DewImage.symbol`) `height` tall at its aspect, as the sidebar's title draws the hat.
+  static func dewSymbol(_ symbol: DewSymbol, height: CGFloat, color: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+    guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
+    let aspect = image.size.width / max(1, image.size.height)
+    let size = CGSize(width: height * aspect, height: height)
+    return tinted(image, size: size, color: color, appearance: appearance, scale: scale).map { (image: $0, size: size) }
+  }
+
+  /// A label's frame for its text at `x` (the label's 2 pt inset either side), `width` at most for the text, its middle at
+  /// `midY`.
+  static func place(_ label: NSTextField, x: CGFloat, midY: CGFloat, maxWidth: CGFloat = .greatestFiniteMagnitude) {
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: x - 2, y: midY - s.height / 2, width: max(0, min(s.width, maxWidth + 4)), height: s.height)
+  }
+
+  /// A symbol layer's contents and frame, its middle at (`x` + its width / 2, `midY`); its width (0 for none).
+  @discardableResult
+  static func place(_ layer: CALayer, symbol: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, x: CGFloat, midY: CGFloat,
+                    appearance: NSAppearance, scale: CGFloat) -> CGFloat {
+    guard let image = TwinSymbols.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: appearance, scale: scale) else {
+      layer.contents = nil
+      return 0
+    }
+    layer.contents = image.image
+    layer.contentsScale = image.scale
+    layer.frame = CGRect(x: x, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+    return image.size.width
+  }
+
+  /// A still layer with no implicit motion of its contents or frame.
+  static func still() -> TwinStillLayer {
+    let layer = TwinStillLayer()
+    layer.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "opacity": NSNull()]
+    return layer
+  }
+
+  /// A scroll view's own scroll toward a point over a curve, frame by frame on the display link (a clip view's origin
+  /// can't run on the render server: AppKit lays the visible rows out from it); stops when something else scrolls it.
+  @MainActor
+  final class Scroller: NSObject {
+    typealias Curve = (x1: Double, y1: Double, x2: Double, y2: Double)
+    static let easeOut: Curve = (0, 0, 0.58, 1)
+    static let easeInOut: Curve = (0.42, 0, 0.58, 1)
+
+    private weak var scrollView: NSScrollView?
+    private var run: (from: CGPoint, to: CGPoint, start: CFTimeInterval, duration: Double, curve: Curve)?
+    private var link: CADisplayLink?
+    private var lastSet = CGPoint.zero
+
+    init(_ scroll: NSScrollView) {
+      self.scrollView = scroll
+      super.init()
+    }
+
+    func scroll(to point: CGPoint, duration: Double?, curve: Curve) {
+      guard let scroll = scrollView else { return }
+      let clip = scroll.contentView
+      stop()
+      guard let duration, duration > 0, scroll.window != nil, clip.bounds.origin != point else {
+        set(point)
+        return
+      }
+      run = (clip.bounds.origin, point, CACurrentMediaTime(), duration, curve)
+      lastSet = clip.bounds.origin
+      ShellPerfCounters.motion(duration)
+      let link = scroll.displayLink(target: self, selector: #selector(tick(_:)))
+      link.add(to: .main, forMode: .common)
+      self.link = link
+    }
+
+    private func set(_ point: CGPoint) {
+      guard let scroll = scrollView else { return }
+      scroll.contentView.scroll(to: point)
+      scroll.reflectScrolledClipView(scroll.contentView)
+      lastSet = scroll.contentView.bounds.origin
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+      guard let run, let scroll = scrollView, scroll.window != nil else { return stop() }
+      let at = scroll.contentView.bounds.origin
+      guard abs(at.x - lastSet.x) < 1, abs(at.y - lastSet.y) < 1 else { return stop() }
+      let u = min(1, max(0, (link.targetTimestamp - run.start) / run.duration))
+      let k = CGFloat(TwinWorkspaceOverview.ease(u, run.curve))
+      set(CGPoint(x: run.from.x + (run.to.x - run.from.x) * k, y: run.from.y + (run.to.y - run.from.y) * k))
+      if u >= 1 { stop() }
+    }
+
+    func stop() {
+      link?.invalidate()
+      link = nil
+      run = nil
+    }
+  }
+
+  /// The search field's delegate: ← / → to `horizontal` first (true: it took the key), everything else to the field's own
+  /// (`TwinNavigableField`, today's coordinator) — today's `NavigableTextField.Options.horizontalMove`.
+  @MainActor
+  final class FieldKeys: NSObject, NSTextFieldDelegate {
+    private let inner: TwinNavigableField
+    private let horizontal: (Bool) -> Bool
+
+    init(inner: TwinNavigableField, horizontal: @escaping (Bool) -> Bool) {
+      self.inner = inner
+      self.horizontal = horizontal
+      super.init()
+    }
+
+    func controlTextDidChange(_ obj: Notification) { inner.controlTextDidChange(obj) }
+    func controlTextDidEndEditing(_ obj: Notification) { inner.controlTextDidEndEditing(obj) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      if selector == #selector(NSResponder.moveLeft(_:)) || selector == #selector(NSResponder.moveRight(_:)),
+         horizontal(selector == #selector(NSResponder.moveRight(_:))) {
+        NSCursor.setHiddenUntilMouseMoves(true)
+        return true
+      }
+      return inner.control(control, textView: textView, doCommandBy: selector)
+    }
+  }
+
+  // MARK: Archived
+
+  /// "Archived n" (`.standard(color: primary 6 % / 8 %, hoveredColor: 10 % / 14 %, radius: 10)`): the tray, "Archived",
+  /// the count in secondary, 6 pt apart, 13 pt medium, 10 × 8 pt in.
+  final class ArchivedButton: TwinStandardButton {
+    weak var app: AppState?
+    var count = 0 { didSet { if count != oldValue { countLabel.stringValue = "\(count)"; needsLayout = true } } }
+    private let glyph = TwinWorkspaceOverview.still()
+    private let label = TwinLabel(labelWithString: "Archived")
+    private let countLabel = TwinLabel(labelWithString: "0")
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      radius = 10
+      content.layer?.addSublayer(glyph)
+      label.font = .systemFont(ofSize: 13, weight: .medium)
+      label.textColor = .labelColor
+      countLabel.font = .systemFont(ofSize: 13, weight: .medium)
+      countLabel.textColor = .secondaryLabelColor
+      for l in [label, countLabel] { l.isSelectable = false; content.addSubview(l) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    private var glyphSize: CGSize {
+      TwinSymbols.image("tray.full", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
+                        scale: window?.backingScaleFactor ?? 2)?.size ?? CGSize(width: 16, height: 13)
+    }
+
+    override var fittingSize: NSSize {
+      let a = label.intrinsicContentSize, c = countLabel.intrinsicContentSize
+      let height = max(glyphSize.height, a.height, c.height)
+      return NSSize(width: 10 + glyphSize.width + 6 + (a.width - 4) + 6 + (c.width - 4) + 10, height: 8 + ceil(height) + 8)
+    }
+
+    override func layout() {
+      let dark = ColorMath.isDark(effectiveAppearance)
+      color = NSColor.labelColor.opacity(dark ? 0.08 : 0.06)
+      hoveredColor = NSColor.labelColor.opacity(dark ? 0.14 : 0.1)
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let midY = bounds.height / 2
+      let w = TwinWorkspaceOverview.place(glyph, symbol: "tray.full", pointSize: 13, weight: .medium, color: .labelColor, x: 10, midY: midY,
+                                          appearance: appearance, scale: scale)
+      let x = 10 + w + 6
+      TwinWorkspaceOverview.place(label, x: x, midY: midY)
+      TwinWorkspaceOverview.place(countLabel, x: x + label.intrinsicContentSize.width - 4 + 6, midY: midY)
+    }
+  }
+
+  // MARK: The floating page
+
+  /// The page being dragged (`WorkspaceOverviewDragPreview`): the move arrows (secondary; over a card that takes it, the
+  /// accent's arrow in a circle), 12 pt semibold, 8 pt, its title (13 pt, one line), "+n" subpages (11 pt semibold on an
+  /// accent capsule, 16 pt), 10 pt in, 32 pt, at most 220 wide; the theme's background r10, a 0.5 pt edge (primary 10 % /
+  /// 16 % dark), a shadow (black 16 % / 40 %, 8 pt, 3 pt down). Takes no clicks.
+  final class DragPreview: Base {
+    private let app: AppState
+    private let shape = TwinStillShapeLayer()
+    private let glyph = TwinWorkspaceOverview.still()
+    private let title = TwinLabel(labelWithString: "")
+    private let badge = TwinStillShapeLayer()
+    private let badgeLabel = TwinLabel(labelWithString: "")
+    private var dragging: WorkspaceOverviewState.Dragging?
+    private var targeted = false
+
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
+      wantsLayer = true
+      for l in [shape, badge] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      shape.lineWidth = 0.5
+      layer?.addSublayer(shape)
+      layer?.addSublayer(glyph)
+      layer?.addSublayer(badge)
+      title.font = .systemFont(ofSize: 13)
+      title.textColor = .labelColor
+      title.lineBreakMode = .byTruncatingTail
+      badgeLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+      for l in [title, badgeLabel] { l.isSelectable = false; addSubview(l) }
+      E2EViewFramesTwin.tag(self, "workspaceOverview.dragPreview")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ dragging: WorkspaceOverviewState.Dragging?, targeted: Bool) {
+      guard dragging != self.dragging || targeted != self.targeted else { return }
+      self.dragging = dragging
+      self.targeted = targeted
+      title.stringValue = dragging?.title ?? ""
+      let subpages = dragging?.subpages ?? 0
+      badgeLabel.stringValue = "+\(subpages)"
+      badgeLabel.isHidden = subpages == 0
+      badge.isHidden = subpages == 0
+      badgeLabel.setAccessibilityLabel("and \(subpages) \("subpage".pluralize(count: subpages))")
+      needsLayout = true
+    }
+
+    private var symbolName: String { targeted ? "arrow.right.circle.fill" : "arrow.up.and.down.and.arrow.left.and.right" }
+    private var glyphWidth: CGFloat {
+      TwinSymbols.image(symbolName, pointSize: 12, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                        scale: window?.backingScaleFactor ?? 2)?.size.width ?? 12
+    }
+    private var badgeWidth: CGFloat { badge.isHidden ? 0 : 5 + (badgeLabel.intrinsicContentSize.width - 4) + 5 }
+
+    /// `.frame(maxWidth: 220, alignment: .leading).fixedSize()`: its ideal width, at most 220.
+    var size: CGSize {
+      let ideal = 10 + glyphWidth + 8 + (title.intrinsicContentSize.width - 4) + (badge.isHidden ? 0 : 8 + badgeWidth) + 10
+      return CGSize(width: min(220, ceil(ideal)), height: 32)
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let dark = ColorMath.isDark(appearance)
+      let accent = app.palette.accent
+      let path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
+      shape.frame = bounds
+      shape.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: Metrics.tabRowCornerRadius - 0.25)
+      shape.fillColor = app.palette.background.cgColor(in: appearance)
+      shape.strokeColor = NSColor.labelColor.opacity(dark ? 0.16 : 0.1).cgColor(in: appearance)
+      layer?.shadowPath = path
+      layer?.shadowColor = NSColor.black.cgColor
+      layer?.shadowOpacity = dark ? 0.4 : 0.16
+      layer?.shadowRadius = 8
+      layer?.shadowOffset = CGSize(width: 0, height: -3)
+      let midY = bounds.height / 2
+      let gw = TwinWorkspaceOverview.place(glyph, symbol: symbolName, pointSize: 12, weight: .semibold,
+                                           color: targeted ? accent : .secondaryLabelColor, x: 10, midY: midY, appearance: appearance, scale: scale)
+      let x = 10 + gw + 8
+      let right = bounds.width - 10 - (badge.isHidden ? 0 : 8 + badgeWidth)
+      TwinWorkspaceOverview.place(title, x: x, midY: midY, maxWidth: max(0, right - x))
+      if !badge.isHidden {
+        let bx = title.frame.maxX - 2 + 8
+        let rect = CGRect(x: bx, y: midY - 8, width: badgeWidth, height: 16)
+        badge.frame = bounds
+        badge.path = TwinShapes.continuous(rect, radius: 8)
+        badge.fillColor = accent.cgColor(in: appearance)
+        badgeLabel.textColor = NSColor.white.readable(on: accent, minimum: Contrast.icon)
+        TwinWorkspaceOverview.place(badgeLabel, x: bx + 5, midY: midY)
+      }
+    }
+  }
+}
+
+// MARK: - A card
+
+extension TwinWorkspaceOverview {
+  /// A workspace's card (`WorkspaceOverviewCardView`): its header over its pages, the strip's raised one for this window's
+  /// workspace; the drop look while a page is dragged. Its pages are made as they scroll into its list (today's
+  /// `LazyVStack`).
+  final class CardView: Base {
+    let workspace: Workspace
+    private let app: AppState
+    private let state: WorkspaceOverviewState
+    /// Called as a row starts a drag (the sheet's frames, read fresh).
+    var beganDrag: (() -> Void)?
+    private let clip = Base()
+    private let lift = TwinStillLayer()
+    private let emboss = TwinEmboss()
+    private let header: Header
+    private let list = ListScroll()
+    private let listContent = Base()
+    private var listScroller: Scroller!
+    private let placeholder = Placeholder()
+    private let overlay = PassThrough()
+    private let stroke = TwinStillShapeLayer()
+    private let dropOutline = TwinDropOutline()
+    private let footer = PassThrough()
+    private let footerPill = TwinStillShapeLayer()
+    private let footerLit = TwinStillShapeLayer()
+    private let footerLabel = TwinLabel(labelWithString: "Drop pages here")
+    private var observation: TwinObservation?
+    private var highlightObservation: TwinObservation?
+    private var searching = false
+    private var found: WorkspaceOverview.Card?
+    /// What its observation read last.
+    private var lastRead: (model: WorkspaceOverview.Card?, verdict: WorkspaceOverview.DropVerdict?, isTarget: Bool, elsewhere: Bool, profile: String?)?
+    private(set) var model: WorkspaceOverview.Card?
+    private var verdict: WorkspaceOverview.DropVerdict?
+    private var isTarget = false
+    /// The next layout runs the drop look's change on easeOut 0.15 (`.animationWrapper(_, value: verdict)`).
+    private var verdictMotion = false
+    private var rows: [WorkspaceOverview.Row] = []
+    private var rowFrames: [CGRect] = []
+    private var rowViews: [String: RowBase] = [:]
+
+    init(app: AppState, state: WorkspaceOverviewState, workspace: Workspace) {
+      self.app = app
+      self.state = state
+      self.workspace = workspace
+      header = Header(app: app, state: state, workspace: workspace)
+      super.init(frame: .zero)
+      wantsLayer = true
+      emboss.shadow.zPosition = -1
+      layer?.addSublayer(emboss.shadow)
+      clip.wantsLayer = true
+      clip.layer?.masksToBounds = true
+      clip.layer?.cornerCurve = .continuous
+      lift.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+      clip.layer?.addSublayer(lift)
+      addSubview(clip)
+      emboss.light.zPosition = 10
+      layer?.addSublayer(emboss.light)
+      clip.addSubview(header)
+      list.drawsBackground = false
+      list.hasVerticalScroller = false
+      list.hasHorizontalScroller = false
+      list.automaticallyAdjustsContentInsets = false
+      list.verticalScrollElasticity = .automatic
+      list.horizontalScrollElasticity = .none
+      list.documentView = listContent
+      list.onScroll = { [weak self] in self?.materialize() }
+      clip.addSubview(list)
+      listScroller = Scroller(list)
+      placeholder.isHidden = true
+      clip.addSubview(placeholder)
+      // Over the pages: the edge or the drop outline, and "Drop pages here".
+      overlay.wantsLayer = true
+      stroke.fillColor = nil
+      stroke.lineWidth = 0.5
+      stroke.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      overlay.layer?.addSublayer(stroke)
+      dropOutline.layer.opacity = 0
+      overlay.layer?.addSublayer(dropOutline.layer)
+      footer.wantsLayer = true
+      footer.layer?.opacity = 0
+      footer.alphaValue = 0
+      for l in [footerPill, footerLit] {
+        l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        footer.layer?.addSublayer(l)
+      }
+      footerLabel.font = .systemFont(ofSize: 12, weight: .medium)
+      footerLabel.isSelectable = false
+      footer.addSubview(footerLabel)
+      overlay.addSubview(footer)
+      clip.addSubview(overlay)
+      setAccessibilityElement(true)
+      setAccessibilityRole(.group)
+      E2EViewFramesTwin.tag(self, "workspaceOverview.card.\(workspace.id.uuidString)")
+      highlightObservation = TwinObservation(read: { [weak self] in _ = self?.state.highlight },
+                                             changed: { [weak self] _ in self?.revealHighlight() })
+      observe()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// A search's card for it (nil: today's own card), from the sheet.
+    func setSearch(searching: Bool, found: WorkspaceOverview.Card?) {
+      self.searching = searching
+      self.found = found
+      // What's read changes with the search: observed afresh.
+      observe()
+    }
+
+    func stopScrolling() { listScroller.stop() }
+
+    private func observe() {
+      observation?.cancel()
+      observation = TwinObservation(read: { [weak self] in self?.readCard() }, changed: { [weak self] _ in self?.apply() })
+      apply()
+    }
+
+    /// The card (its own, or the search's), the drop verdict, and what the header shows, under observation.
+    private func readCard() {
+      let ws = workspace
+      let model = searching ? found
+        : WorkspaceOverview.card(for: ws, current: state.current)
+      let library = app.library
+      let profile: String? = !ws.isPrivate && ws.profileID != nil && library.profiles.count > 1 ? library.profile(of: ws).name : nil
+      lastRead = (model, state.verdict(for: ws), state.dropTarget == ws.id, app.isShownInAnotherWindow(ws), profile)
+      _ = ws.primaryTab
+      _ = ws.secondaryTab
+      _ = ws.displayTitle
+      _ = ws.workspaceIcon
+      _ = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
+      _ = app.layout.windowCornerRadius
+      _ = app.palette.accent
+      _ = app.palette.background
+    }
+
+    private func apply() {
+      guard let read = lastRead else { return }
+      if read.verdict != verdict { verdictMotion = true }
+      verdict = read.verdict
+      isTarget = read.isTarget
+      guard let model = read.model else { return }
+      self.model = model
+      header.show(model, elsewhere: read.elsewhere, profile: read.profile)
+      rows = model.hidesPages ? [] : model.rows
+      if model.hidesPages {
+        placeholder.show(title: "\(model.pageCount) incognito \("page".pluralize(count: model.pageCount))", text: "Open this workspace to see its pages",
+                         symbol: .incognito)
+      } else if model.rows.isEmpty {
+        placeholder.show(title: "No pages yet", text: nil, symbol: nil)
+      }
+      placeholder.isHidden = !(model.hidesPages || model.rows.isEmpty)
+      list.isHidden = !placeholder.isHidden
+      var parts = [workspace.displayTitle, "\(model.pageCount) \("page".pluralize(count: model.pageCount))"]
+      if model.isCurrent { parts.append("current workspace") }
+      if workspace.isPrivate { parts.append("incognito") }
+      if read.elsewhere { parts.append("in another window") }
+      setAccessibilityLabel(parts.joined(separator: ", "))
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let dark = ColorMath.isDark(appearance)
+      let palette = app.palette
+      let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+      let raised = model?.isCurrent ?? false
+      let allowed = verdict == .allowed
+      // A page is being dragged that this card can't take (and isn't from here): it steps back.
+      let refuses = verdict != nil && verdict != .allowed && verdict != .sameWorkspace
+      let motion: Animation? = verdictMotion ? .easeOut(duration: 0.15) : nil
+      verdictMotion = false
+      // The fill: whole for the raised card (a shade up in the dark), the others a step back.
+      clip.frame = bounds
+      clip.layer?.cornerRadius = radius
+      clip.layer?.backgroundColor = palette.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance)
+      lift.frame = clip.bounds
+      lift.isHidden = !(raised && dark)
+      lift.backgroundColor = NSColor.white.withAlphaComponent(0.055).cgColor
+      // The lift under it, and the rows' emboss around it.
+      layer?.shadowPath = TwinShapes.continuous(bounds, radius: radius)
+      layer?.shadowColor = NSColor.black.cgColor
+      layer?.shadowOpacity = raised ? (dark ? 0.35 : 0.1) : 0
+      layer?.shadowRadius = 7
+      layer?.shadowOffset = CGSize(width: 0, height: -3)
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised)
+      if raised {
+        TwinLayerMotion.set(emboss.shadow, "opacity", to: allowed ? 0 : 1, animation: motion)
+        TwinLayerMotion.set(emboss.light, "opacity", to: allowed ? 0 : 1, animation: motion)
+      }
+      // The header over the pages (or the placeholder).
+      let hh = header.height
+      header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: hh)
+      let rest = CGRect(x: 0, y: hh, width: bounds.width, height: max(0, bounds.height - hh))
+      list.frame = rest
+      list.tile()
+      placeholder.frame = rest
+      layoutRows()
+      // The edge (not on the raised card), or where a dragged page may go; "Drop pages here" at the bottom.
+      overlay.frame = clip.bounds
+      stroke.frame = overlay.bounds
+      stroke.path = TwinShapes.continuous(overlay.bounds.insetBy(dx: 0.25, dy: 0.25), radius: max(0, radius - 0.25))
+      stroke.strokeColor = NSColor.secondaryLabelColor.opacity(0.14).cgColor(in: appearance)
+      TwinLayerMotion.set(stroke, "opacity", to: !allowed && !raised ? 1 : 0, animation: motion)
+      dropOutline.update(overlay.bounds, in: overlay.bounds, color: palette.accent, lit: isTarget, cornerRadius: radius, appearance: appearance)
+      TwinLayerMotion.set(dropOutline.layer, "opacity", to: allowed ? 1 : 0, animation: motion)
+      footer.frame = CGRect(x: 10, y: bounds.height - 10 - 36, width: max(0, bounds.width - 20), height: 36)
+      let pill = TwinShapes.continuous(footer.bounds, radius: Metrics.tabRowCornerRadius)
+      footerPill.frame = footer.bounds
+      footerPill.path = pill
+      footerPill.fillColor = palette.background.cgColor(in: appearance)
+      footerLit.frame = footer.bounds
+      footerLit.path = pill
+      footerLit.fillColor = palette.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
+      footerLabel.textColor = palette.accent.highlighted(.mild)
+      let fs = footerLabel.intrinsicContentSize
+      footerLabel.frame = CGRect(x: (footer.bounds.width - fs.width) / 2, y: (36 - fs.height) / 2, width: fs.width, height: fs.height)
+      if let l = footer.layer { TwinLayerMotion.set(l, "opacity", to: allowed ? 1 : 0, animation: motion) }
+      footer.alphaValue = allowed ? 1 : 0
+      if let l = layer { TwinLayerMotion.set(l, "opacity", to: refuses ? 0.45 : 1, animation: motion) }
+      alphaValue = refuses ? 0.45 : 1
+    }
+
+    // MARK: Its pages
+
+    private static func height(of row: WorkspaceOverview.Row) -> CGFloat {
+      switch row.kind {
+      case .page: return 32
+      case .folder: return 4 + 30
+      case .divider, .label: return 4 + 24
+      }
+    }
+
+    /// The rows' places (8 pt in, 2 apart, 10 pt under the last), and the rows in sight made.
+    private func layoutRows() {
+      let width = list.bounds.width
+      var y: CGFloat = 0
+      rowFrames = rows.map { (row) -> CGRect in
+        let h = Self.height(of: row)
+        defer { y += h + 2 }
+        return CGRect(x: 8, y: y, width: max(0, width - 16), height: h)
+      }
+      let total = (rows.isEmpty ? 0 : y - 2) + 10
+      let clipHeight = list.contentView.bounds.height
+      listContent.frame = CGRect(x: 0, y: 0, width: width, height: max(total, clipHeight))
+      let maxY = max(0, listContent.frame.height - clipHeight)
+      if list.contentView.bounds.minY > maxY {
+        list.contentView.scroll(to: CGPoint(x: 0, y: maxY))
+        list.reflectScrolledClipView(list.contentView)
+      }
+      materialize()
+    }
+
+    /// Makes the rows in sight (and 64 pt around), lets the others go.
+    private func materialize() {
+      guard !list.isHidden else {
+        for view in rowViews.values { view.removeFromSuperview() }
+        rowViews = [:]
+        return
+      }
+      let visible = list.contentView.bounds.insetBy(dx: 0, dy: -64)
+      var keep = Set<String>()
+      for (i, row) in rows.enumerated() where i < rowFrames.count {
+        let frame = rowFrames[i]
+        guard frame.maxY >= visible.minY, frame.minY <= visible.maxY else { continue }
+        keep.insert(row.id)
+        let view = rowViews[row.id] ?? makeRow(row)
+        rowViews[row.id] = view
+        if view.superview !== listContent { listContent.addSubview(view) }
+        view.show(row, workspace: workspace)
+        if view.frame != frame { view.frame = frame }
+      }
+      for (id, view) in Array(rowViews) where !keep.contains(id) {
+        view.removeFromSuperview()
+        rowViews[id] = nil
+      }
+    }
+
+    private func makeRow(_ row: WorkspaceOverview.Row) -> RowBase {
+      switch row.kind {
+      case .page(let tab):
+        let view = PageRow(app: app, state: state, tab: tab)
+        view.beganDrag = { [weak self] in self?.beganDrag?() }
+        return view
+      case .folder: return FolderRow(app: app)
+      case .divider, .label: return LabelRow(app: app)
+      }
+    }
+
+    /// `.onChange(of: state.highlight)`: its list brings the highlighted page into sight (easeOut 0.12), when it's this card's.
+    private func revealHighlight() {
+      // Against the rows as they are now (a search may have changed them this turn).
+      layoutSubtreeIfNeeded()
+      guard let id = state.highlight, state.highlightCard == workspace.id, !list.isHidden,
+            let i = rows.firstIndex(where: { $0.id == id.uuidString }), i < rowFrames.count else { return }
+      let frame = rowFrames[i]
+      let visible = list.contentView.bounds
+      var y = visible.minY
+      if frame.minY < visible.minY { y = frame.minY } else if frame.maxY > visible.maxY { y = frame.maxY - visible.height }
+      y = min(max(0, y), max(0, listContent.frame.height - visible.height))
+      guard abs(y - visible.minY) > 0.25 else { return }
+      listScroller.scroll(to: CGPoint(x: 0, y: y), duration: 0.12, curve: Scroller.easeOut)
+    }
+  }
+
+  /// A card's list: tells the card when it scrolls (its rows are made as they come in), and hands a sideways swipe to
+  /// the strip around it.
+  final class ListScroll: NSScrollView {
+    var onScroll: (() -> Void)?
+    private var sideways = false
+    private var decided = false
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+      super.reflectScrolledClipView(clipView)
+      onScroll?()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+      // A gesture's axis is its first move's; a mouse wheel's, each tick's.
+      if event.phase == .began || event.phase == .mayBegin { decided = false }
+      let legacy = event.phase.isEmpty && event.momentumPhase.isEmpty
+      if legacy || (!decided && (event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0)) {
+        sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        decided = !legacy
+      }
+      if sideways, let outer = enclosingScrollView { outer.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
+  }
+
+  // MARK: The header
+
+  /// A card's name as a button (`WorkspaceOverviewLabelButtonStyle`: 75 % while held, the pointing hand): the sidebar's
+  /// workspace title (the hat, the name, its icon 5 pt after) over how many pages and the chips, 3 pt apart, 15 pt in,
+  /// 12 above and 10 below. Its name at 100 % while hovered. A click opens the workspace.
+  final class Header: Base {
+    private let app: AppState
+    private let state: WorkspaceOverviewState
+    private let workspace: Workspace
+    private let hat = TwinWorkspaceOverview.still()
+    private let name = TwinLabel(labelWithString: "")
+    private let icon = TwinWorkspaceOverview.still()
+    private let count = TwinLabel(labelWithString: "")
+    private var chips: [Chip] = []
+    private var chipKeys: [String] = []
+    private var model: WorkspaceOverview.Card?
+    private var hovering = false
+    private var pressed = false
+    private var tracking: NSTrackingArea?
+    private var pointer: TwinPointer?
+
+    init(app: AppState, state: WorkspaceOverviewState, workspace: Workspace) {
+      self.app = app
+      self.state = state
+      self.workspace = workspace
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.addSublayer(hat)
+      layer?.addSublayer(icon)
+      name.lineBreakMode = .byTruncatingTail
+      name.maximumNumberOfLines = 1
+      count.font = .systemFont(ofSize: 10, weight: .medium)
+      count.textColor = NSColor.secondaryLabelColor.opacity(0.8)
+      for l in [name, count] { l.isSelectable = false; l.wantsLayer = true; addSubview(l) }
+      pointer = TwinPointer(on: self)
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      E2EViewFramesTwin.tag(self, "workspaceOverview.header.\(workspace.id.uuidString)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// 12 + the name's line (18) + 3 + the count's line (16 with chips) + 10.
+    var height: CGFloat {
+      let countLine = chips.isEmpty ? ceil(count.intrinsicContentSize.height) : 16
+      return 12 + Metrics.workspaceTitleIconSize + 3 + countLine + 10
+    }
+
+    func show(_ model: WorkspaceOverview.Card, elsewhere: Bool, profile: String?) {
+      self.model = model
+      count.stringValue = "\(model.pageCount) \("page".pluralize(count: model.pageCount))"
+      var specs: [(title: String, symbol: String, tip: String?)] = []
+      if let profile { specs.append((profile, "person.crop.circle", nil)) }
+      if elsewhere { specs.append(("In another window", "macwindow.on.rectangle", "Opens in its window")) }
+      let keys = specs.map { "\($0.symbol)|\($0.title)" }
+      if keys != chipKeys {
+        chipKeys = keys
+        for chip in chips { chip.removeFromSuperview() }
+        chips = specs.map { Chip(app: app, title: $0.title, symbol: $0.symbol, tip: $0.tip) }
+        for chip in chips { addSubview(chip) }
+      }
+      setAccessibilityLabel("Open \(workspace.displayTitle)")
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let ws = workspace
+      let quick = false
+      let lineAlpha: CGFloat = quick ? 0.7 : 1
+      let box = Metrics.workspaceTitleIconSize
+      let midY = 12 + box / 2
+      var x: CGFloat = 15
+      // The hat and glasses first on an incognito workspace (14 pt, primary at 80 %), 5 pt before the name.
+      hat.isHidden = !ws.isPrivate
+      if ws.isPrivate, let drawn = TwinWorkspaceOverview.dewSymbol(.incognito, height: 14, color: NSColor.labelColor.opacity(0.8),
+                                                                    appearance: appearance, scale: scale) {
+        hat.contents = drawn.image
+        hat.contentsScale = scale
+        hat.frame = CGRect(x: x, y: midY - drawn.size.height / 2, width: drawn.size.width, height: drawn.size.height)
+        hat.opacity = Float(lineAlpha)
+        x += drawn.size.width + 5
+      }
+      // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % hovered; a quick one's italic).
+      let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+      name.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
+        .font: quick ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+        .kern: 0.1,
+        .foregroundColor: NSColor.labelColor.opacity(hovering ? 1 : 0.9),
+      ])
+      name.alphaValue = lineAlpha
+      // Its icon right after it, nothing behind (`SidebarIconView`: 14 pt, 18 pt box, images r4, glyphs up to 24 wide).
+      let showsIcon = !(ws.isPrivate && ws.icon == Workspace.incognitoIcon)
+      let drawn = showsIcon ? TwinWorkspaceIcon.draw(ws.workspaceIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                                     maxGlyphWidth: box + 6, appearance: appearance, scale: scale) : nil
+      icon.isHidden = drawn == nil
+      icon.contents = drawn?.image
+      icon.contentsScale = scale
+      icon.opacity = Float(lineAlpha)
+      let iconRoom: CGFloat = drawn == nil ? 0 : 5 + box
+      // HStack(spacing: 5) up to its Spacer.
+      let maxText = max(0, bounds.width - 15 - x - iconRoom - 5)
+      TwinWorkspaceOverview.place(name, x: x, midY: midY, maxWidth: maxText)
+      if let drawn {
+        icon.frame = drawn.frame.offsetBy(dx: name.frame.maxX - 2 + 5, dy: midY - box / 2)
+      }
+      // How many pages, and the chips after it (5 pt apart).
+      let countTop = 12 + box + 3
+      let countLine = chips.isEmpty ? ceil(count.intrinsicContentSize.height) : 16
+      let countMid = countTop + countLine / 2
+      TwinWorkspaceOverview.place(count, x: 15, midY: countMid)
+      var cx = 15 + count.intrinsicContentSize.width - 4 + 5
+      for chip in chips {
+        let w = chip.width
+        chip.frame = CGRect(x: cx, y: countMid - 8, width: w, height: 16)
+        cx += w + 5
+      }
+      layer?.opacity = pressed ? 0.75 : 1
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
+    override func mouseDragged(with event: NSEvent) {
+      let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+      if inside != pressed { pressed = inside; needsLayout = true }
+    }
+    override func mouseUp(with event: NSEvent) {
+      let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+      pressed = false
+      needsLayout = true
+      if inside { state.open(workspace) }
+    }
+  }
+
+  /// A chip under a card's name: an 8 pt semibold glyph, 3 pt, 10.5 pt medium, secondary, 5 pt in, 16 pt, on a capsule of
+  /// primary 6 % / 9 % dark. Takes no clicks (they're the header's).
+  final class Chip: Base {
+    private let app: AppState
+    private let symbol: String
+    private let capsule = TwinStillShapeLayer()
+    private let glyph = TwinWorkspaceOverview.still()
+    private let label: TwinLabel
+    private var tip: TwinToolTip?
+
+    init(app: AppState, title: String, symbol: String, tip: String?) {
+      self.app = app
+      self.symbol = symbol
+      label = TwinLabel(labelWithString: title)
+      super.init(frame: .zero)
+      wantsLayer = true
+      capsule.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(capsule)
+      layer?.addSublayer(glyph)
+      label.font = .systemFont(ofSize: 10.5, weight: .medium)
+      label.textColor = .secondaryLabelColor
+      label.isSelectable = false
+      addSubview(label)
+      if let tip { self.tip = TwinToolTip(on: self, app: app, layer: .modal) { [DewToolTip(tip)] } }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private var glyphWidth: CGFloat {
+      TwinSymbols.image(symbol, pointSize: 8, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                        scale: window?.backingScaleFactor ?? 2)?.size.width ?? 8
+    }
+
+    var width: CGFloat { ceil(5 + glyphWidth + 3 + (label.intrinsicContentSize.width - 4) + 5) }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let dark = ColorMath.isDark(appearance)
+      capsule.frame = bounds
+      capsule.path = TwinShapes.continuous(bounds, radius: bounds.height / 2)
+      capsule.fillColor = NSColor.labelColor.opacity(dark ? 0.09 : 0.06).cgColor(in: appearance)
+      let midY = bounds.height / 2
+      let w = TwinWorkspaceOverview.place(glyph, symbol: symbol, pointSize: 8, weight: .semibold, color: .secondaryLabelColor, x: 5, midY: midY,
+                                          appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+      TwinWorkspaceOverview.place(label, x: 5 + w + 3, midY: midY, maxWidth: max(0, bounds.width - 5 - w - 3 - 5))
+    }
+  }
+
+  /// A card with nothing to list (`placeholder`): Dew's symbol (22 pt, secondary, 2 pt over the rest), its title (13 pt
+  /// medium, primary 70 %), a line (caption, secondary, centred), 5 pt apart, 16 pt in, in the middle of the list's room.
+  final class Placeholder: PassThrough {
+    private let glyph = TwinWorkspaceOverview.still()
+    private let title = TwinLabel(labelWithString: "")
+    private let text = TwinWrapLabel(wrappingLabelWithString: "")
+    private var symbol: DewSymbol?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.addSublayer(glyph)
+      title.font = .systemFont(ofSize: 13, weight: .medium)
+      title.textColor = NSColor.labelColor.opacity(0.7)
+      title.alignment = .center
+      text.font = .systemFont(ofSize: 10)
+      text.textColor = .secondaryLabelColor
+      text.alignment = .center
+      for l in [title, text] as [NSTextField] { l.isSelectable = false; addSubview(l) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(title: String, text: String?, symbol: DewSymbol?) {
+      self.title.stringValue = title
+      self.text.stringValue = text ?? ""
+      self.text.isHidden = text == nil
+      self.symbol = symbol
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let width = max(0, bounds.width - 32)
+      var parts: [CGFloat] = []
+      let drawn = symbol.flatMap { TwinWorkspaceOverview.dewSymbol($0, height: 22, color: .secondaryLabelColor, appearance: appearance, scale: scale) }
+      glyph.isHidden = drawn == nil
+      if let drawn { parts.append(drawn.size.height + 2) }
+      let ts = title.intrinsicContentSize
+      parts.append(ts.height)
+      var textHeight: CGFloat = 0
+      if !text.isHidden {
+        textHeight = ceil(text.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width + 4, height: .greatestFiniteMagnitude)).height ?? 0)
+        parts.append(textHeight)
+      }
+      let block = parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * 5
+      var y = (bounds.height - block) / 2
+      if let drawn {
+        glyph.contents = drawn.image
+        glyph.contentsScale = scale
+        glyph.frame = CGRect(x: (bounds.width - drawn.size.width) / 2, y: y, width: drawn.size.width, height: drawn.size.height)
+        y += drawn.size.height + 2 + 5
+      }
+      let tw = min(ts.width, width + 4)
+      title.frame = CGRect(x: (bounds.width - tw) / 2, y: y, width: tw, height: ts.height)
+      y += ts.height + 5
+      if !text.isHidden { text.frame = CGRect(x: 16 - 2, y: y, width: width + 4, height: textHeight) }
+    }
+  }
+}
+
+// MARK: - Rows
+
+extension TwinWorkspaceOverview {
+  /// A line in a card's list.
+  class RowBase: Base {
+    func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {}
+  }
+
+  /// A page's row (`WorkspaceOverviewPageRow`): its icon and title (16 pt further in for a subpage, 14 in a folder), the
+  /// mini-window's mark (11 pt, "In a mini-window") and the lock (10 pt) at the end, 8 pt apart, 8 pt in, 32 pt; the
+  /// highlight, the shown page's fill or the hover (r10). A click opens it (75 % while held); a 4 pt move starts its drag
+  /// (`WorkspaceOverviewState.beginDrag`, which follows the pointer from there); its menu opens or moves it. Its whole
+  /// title in a tooltip below while the row cuts it short or shows another name.
+  final class PageRow: RowBase {
+    private let app: AppState
+    private let state: WorkspaceOverviewState
+    let tab: BrowserTab
+    var beganDrag: (() -> Void)?
+    private var row: WorkspaceOverview.Row?
+    private weak var workspace: Workspace?
+    private var isShown = false
+    private let fill = TwinStillShapeLayer()
+    private let favicon = TwinWorkspaceOverview.still()
+    private let emoji = TwinLabel(labelWithString: "")
+    private let title = TwinLabel(labelWithString: "")
+    private let pip = TwinWorkspaceOverview.still()
+    private let pipHost = PassThrough()
+    private let lock = TwinWorkspaceOverview.still()
+    private var titleTip: TwinToolTip?
+    private var pipTip: TwinToolTip?
+    private var observation: TwinObservation?
+    private var tracking: NSTrackingArea?
+    private var pointer: TwinPointer?
+    private var hovering = false
+    private var pressed = false
+    private var downAt: NSPoint?
+    private var didDrag = false
+
+    init(app: AppState, state: WorkspaceOverviewState, tab: BrowserTab) {
+      self.app = app
+      self.state = state
+      self.tab = tab
+      super.init(frame: .zero)
+      wantsLayer = true
+      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(fill)
+      favicon.cornerCurve = .continuous
+      layer?.addSublayer(favicon)
+      layer?.addSublayer(pip)
+      layer?.addSublayer(lock)
+      emoji.font = .systemFont(ofSize: 13)
+      title.lineBreakMode = .byTruncatingTail
+      title.maximumNumberOfLines = 1
+      for l in [emoji, title] { l.isSelectable = false; addSubview(l) }
+      addSubview(pipHost)
+      pointer = TwinPointer(on: self)
+      titleTip = TwinToolTip(on: title, app: app, side: .below, kind: .reveal, layer: .modal) { [weak self] in
+        guard let self else { return [] }
+        let text = self.tab.title ?? self.tab.urlString
+        let shown = WorkspaceOverview.title(of: self.tab)
+        let cut = self.title.intrinsicContentSize.width > self.title.frame.width + 0.5
+        return (cut || shown != text) && !text.isEmpty ? [DewToolTip(text)] : []
+      }
+      titleTip?.lines = 3
+      pipTip = TwinToolTip(on: pipHost, app: app, layer: .modal) { [DewToolTip("In a mini-window")] }
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      E2EViewFramesTwin.tag(self, "workspaceOverview.page.\(tab.id.uuidString)")
+      observation = TwinObservation(read: { [weak self] in
+        guard let self else { return }
+        let tab = self.tab
+        _ = self.state.highlight
+        _ = self.state.dragging
+        _ = WorkspaceOverview.title(of: tab)
+        _ = tab.title
+        _ = tab.url
+        _ = tab.liveState.pageReport?.emoji
+        _ = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                          isPrivate: tab.isPrivatePage)
+        _ = tab.locked
+        _ = tab.liveState.miniWindowID
+        _ = self.app.palette.accent
+      }, changed: { [weak self] _ in
+        self?.updateAccessibility()
+        self?.needsLayout = true
+      })
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {
+      let shown = tab === workspace.primaryTab || tab === workspace.secondaryTab
+      let changed = self.row?.isSubpage != row.isSubpage || self.row?.folderID != row.folderID || self.row?.isContext != row.isContext
+        || shown != isShown
+      self.row = row
+      self.workspace = workspace
+      isShown = shown
+      if changed { needsLayout = true }
+      updateAccessibility()
+    }
+
+    private func updateAccessibility() {
+      var parts = [WorkspaceOverview.title(of: tab)]
+      if let host = tab.url?.host(), !host.isEmpty { parts.append(host) }
+      if tab.locked { parts.append("locked") }
+      if row?.isSubpage == true { parts.append("subpage") }
+      setAccessibilityLabel(parts.joined(separator: ", "))
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let dark = ColorMath.isDark(appearance)
+      let accent = app.palette.accent
+      let highlighted = state.highlight == tab.id
+      let dragged = state.dragging?.tabID == tab.id
+      fill.frame = bounds
+      fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
+      let fillColor: NSColor = highlighted ? accent.opacity(0.25)
+        : isShown ? NSColor.labelColor.opacity(dark ? 0.1 : 0.07)
+        : hovering && state.dragging == nil ? NSColor.labelColor.opacity(dark ? 0.06 : 0.04)
+        : .clear
+      fill.fillColor = fillColor.cgColor(in: appearance)
+      layer?.opacity = Float((pressed ? 0.75 : 1) * (dragged ? 0.35 : 1))
+      let midY = bounds.height / 2
+      let size = Metrics.faviconSize
+      let x0: CGFloat = 8 + (row?.isSubpage == true ? 16 : 0) + (row?.folderID != nil ? 14 : 0)
+      layoutFavicon(CGRect(x: x0, y: midY - size / 2, width: size, height: size), appearance: appearance, scale: scale)
+      // From the end: the lock, the mini-window's mark, 8 pt apart (and 8 before the Spacer).
+      var right = bounds.width - 8
+      lock.isHidden = !tab.locked
+      if tab.locked {
+        let w = TwinWorkspaceOverview.place(lock, symbol: "lock.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
+                                            appearance: appearance, scale: scale)
+        lock.frame.origin.x = right - w
+        right -= w + 8
+      }
+      let poppedOut = tab.liveState.miniWindowID != nil
+      pip.isHidden = !poppedOut
+      pipHost.isHidden = !poppedOut
+      if poppedOut {
+        let w = TwinWorkspaceOverview.place(pip, symbol: "pip", pointSize: 11, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
+                                            appearance: appearance, scale: scale)
+        pip.frame.origin.x = right - w
+        pipHost.frame = pip.frame
+        right -= w + 8
+      }
+      // The title.
+      title.attributedStringValue = NSAttributedString(string: WorkspaceOverview.title(of: tab), attributes: [
+        .font: NSFont.systemFont(ofSize: 13, weight: isShown ? .medium : .regular),
+        .foregroundColor: row?.isContext == true ? NSColor.secondaryLabelColor : NSColor.labelColor.opacity(highlighted || isShown ? 1 : 0.82),
+      ])
+      let tx = x0 + size + 8
+      TwinWorkspaceOverview.place(title, x: tx, midY: midY, maxWidth: max(0, right - 8 - tx))
+    }
+
+    /// `WorkspaceOverviewFavicon`: a Dew Agent report's emoji (13 pt), else the cached favicon (r3.2; an incognito page's from
+    /// this Mac only), else while it's looked for `app.fill` at 10 % (`FaviconPlaceholder`), else the picked app icon's Dew
+    /// mark (`DewMarkImage`, as the sidebar's rows).
+    private func layoutFavicon(_ box: CGRect, appearance: NSAppearance, scale: CGFloat) {
+      favicon.cornerRadius = 0
+      favicon.opacity = 1
+      favicon.masksToBounds = false
+      if let mark = tab.liveState.pageReport?.emoji {
+        emoji.isHidden = false
+        favicon.isHidden = true
+        emoji.stringValue = mark
+        let s = emoji.intrinsicContentSize
+        emoji.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
+        return
+      }
+      emoji.isHidden = true
+      favicon.isHidden = false
+      if let image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                                   isPrivate: tab.isPrivatePage) {
+        favicon.contents = image.layerContents(forContentsScale: scale)
+        favicon.contentsScale = scale
+        favicon.contentsGravity = .resize
+        favicon.minificationFilter = .trilinear
+        favicon.frame = box
+        favicon.cornerRadius = 3.2
+        favicon.masksToBounds = true
+      } else if BrowserTab.isInternal(tab.url), let logo = DewImage.nsImage(named: DewSymbol.dewLogoFill.rawValue) {
+        let side = box.width - 1
+        let aspect = logo.size.width / max(1, logo.size.height)
+        let fit = aspect >= 1 ? CGSize(width: side, height: side / aspect) : CGSize(width: side * aspect, height: side)
+        favicon.contents = TwinWorkspaceOverview.tinted(logo, size: fit, color: app.palette.accent, appearance: appearance, scale: scale)
+        favicon.contentsScale = scale
+        favicon.contentsGravity = .resize
+        favicon.frame = CGRect(x: box.midX - fit.width / 2, y: box.midY - fit.height / 2, width: fit.width, height: fit.height)
+      } else if let globe = TwinSymbols.image("globe", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        let side = box.width * 0.8
+        favicon.contents = globe.image
+        favicon.contentsScale = globe.scale
+        favicon.contentsGravity = .resize
+        favicon.frame = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+      } else {
+        favicon.contents = nil
+      }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+
+    private func setPressed(_ on: Bool) {
+      guard on != pressed else { return }
+      pressed = on
+      needsLayout = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+      downAt = event.locationInWindow
+      didDrag = false
+      setPressed(true)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+      guard let downAt, !didDrag else { return }
+      let p = event.locationInWindow
+      // `DragGesture(minimumDistance: 4, coordinateSpace: .global)`, only while the page can move: it only starts the drag.
+      if hypot(p.x - downAt.x, p.y - downAt.y) >= 4, WorkspaceOverview.canMove(tab) {
+        didDrag = true
+        setPressed(false)
+        beganDrag?()
+        if let host = app.commandSystem?.modalHostingView, host.window === window {
+          state.beginDrag(tab, at: host.convert(p, from: nil))
+        }
+        return
+      }
+      setPressed(bounds.contains(convert(p, from: nil)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+      let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+      let click = downAt != nil && !didDrag && inside
+      downAt = nil
+      didDrag = false
+      setPressed(false)
+      if click { state.open(tab.id) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+      let state = self.state
+      let tab = self.tab
+      var items: [DewMenuItem] = [DewMenuItem.button("Open") { state.open(tab.id) }]
+      if WorkspaceOverview.canMove(tab) {
+        // Its own kind's workspaces (a page moves among its kind), its own left out.
+        let incognito = workspace?.isPrivate ?? tab.isPrivatePage
+        let targets = WorkspaceOverview.moveTargets(in: state.app.library, incognito: incognito).filter { $0 !== tab.workspace }
+        let moves: [DewMenuItem] = targets.map { target in
+          DewMenuItem.button(target.titleWithIcon()) { state.move(tab.id, to: target.id) }
+        }
+        items.append(DewMenuItem.menu("Move to", enabled: !targets.isEmpty, moves))
+      }
+      return TwinMenus.menu(items)
+    }
+  }
+
+  /// A folder's name (30 pt, 4 pt over it): its icon (an emoji 12 pt, else its symbol 12 pt medium in the accent, in the
+  /// 15 pt favicon box), 8 pt, its name (13 pt medium), 8 pt, how many pages (caption, secondary); primary at 80 %, 8 pt in.
+  final class FolderRow: RowBase {
+    private let app: AppState
+    private let glyph = TwinWorkspaceOverview.still()
+    private let emoji = TwinLabel(labelWithString: "")
+    private let name = TwinLabel(labelWithString: "")
+    private let count = TwinLabel(labelWithString: "")
+    private var folder: PageFolder?
+
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.addSublayer(glyph)
+      emoji.font = .systemFont(ofSize: 12)
+      name.font = .systemFont(ofSize: 13, weight: .medium)
+      name.textColor = NSColor.labelColor.opacity(0.8)
+      name.lineBreakMode = .byTruncatingTail
+      count.font = .systemFont(ofSize: 10)
+      count.textColor = .secondaryLabelColor
+      for l in [emoji, name, count] { l.isSelectable = false; addSubview(l) }
+      setAccessibilityElement(true)
+      setAccessibilityRole(.staticText)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {
+      guard case .folder(let folder, let pages) = row.kind else { return }
+      self.folder = folder
+      name.stringValue = folder.displayName
+      count.stringValue = "\(pages)"
+      setAccessibilityLabel("Folder \(folder.displayName), \(pages) \("page".pluralize(count: pages))")
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      guard let folder else { return }
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let midY: CGFloat = 4 + 30 / 2
+      let size = Metrics.faviconSize
+      let box = CGRect(x: 8, y: midY - size / 2, width: size, height: size)
+      if let icon = folder.icon, icon.isSingleEmoji {
+        glyph.isHidden = true
+        emoji.isHidden = false
+        emoji.stringValue = icon
+        let s = emoji.intrinsicContentSize
+        emoji.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
+      } else {
+        emoji.isHidden = true
+        glyph.isHidden = false
+        let w = TwinWorkspaceOverview.place(glyph, symbol: folder.icon ?? "folder.fill", pointSize: 12, weight: .medium, color: app.palette.accent,
+                                            x: 0, midY: midY, appearance: appearance, scale: scale)
+        glyph.frame.origin.x = box.midX - w / 2
+      }
+      let cw = count.intrinsicContentSize.width - 4
+      let x = box.maxX + 8
+      TwinWorkspaceOverview.place(name, x: x, midY: midY, maxWidth: max(0, bounds.width - 8 - x - 8 - cw - 8))
+      TwinWorkspaceOverview.place(count, x: name.frame.maxX - 2 + 8, midY: midY)
+    }
+  }
+
+  /// A divider's name ("Divider" for none; the accent at 90 %, 14 pt further in) or "Side" over its section (the split
+  /// screen's symbol in the side accent): 12 pt semibold, its symbol 10 pt medium
+  /// 5 pt after, 8 pt in, 24 pt, 4 pt over it.
+  final class LabelRow: RowBase {
+    private let app: AppState
+    private let label = TwinLabel(labelWithString: "")
+    private let glyph = TwinWorkspaceOverview.still()
+    private var symbol: String?
+    private var leading: CGFloat = 8
+    private var kind: Kind = .divider
+
+    private enum Kind { case divider, side }
+
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.addSublayer(glyph)
+      label.font = .systemFont(ofSize: 12, weight: .semibold)
+      label.lineBreakMode = .byTruncatingTail
+      label.isSelectable = false
+      addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {
+      switch row.kind {
+      case .divider(let divider):
+        kind = .divider
+        label.stringValue = divider.name.isEmpty ? "Divider" : divider.name
+        symbol = nil
+        leading = 8 + 14
+      case .label:
+        kind = .side
+        label.stringValue = "Side"
+        symbol = "rectangle.righthalf.inset.fill"
+        leading = 8
+      default:
+        return
+      }
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let palette = app.palette
+      let color: NSColor = switch kind {
+      case .divider: palette.accent.opacity(0.9)
+      case .side: palette.accentAlt
+      }
+      label.textColor = color
+      let midY: CGFloat = 4 + 24 / 2
+      let image = symbol.flatMap {
+        TwinSymbols.image($0, pointSize: 10, weight: .medium, color: color, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+      }
+      glyph.isHidden = image == nil
+      let room = image.map { 5 + $0.size.width } ?? 0
+      TwinWorkspaceOverview.place(label, x: leading, midY: midY, maxWidth: max(0, bounds.width - 8 - leading - room - 5))
+      if let image {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        // On the text's baseline (`HStack(alignment: .firstTextBaseline)`): its middle on the capitals' middle.
+        let font = label.font ?? .systemFont(ofSize: 12, weight: .semibold)
+        let baseline = midY - label.intrinsicContentSize.height / 2 + font.ascender
+        glyph.frame = CGRect(x: label.frame.maxX - 2 + 5, y: baseline - font.capHeight / 2 - image.size.height / 2, width: image.size.width,
+                             height: image.size.height)
+      }
+    }
+  }
+}
