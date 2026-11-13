@@ -110,8 +110,7 @@ final class TwinSyncBrowserModalView: NSView {
 /// was declined or stopped, says so with a way to retry or go on without it. The confirm stage is at most 385 pt wide,
 /// centred; a change of stage cross-fades (ease in-out, 0.2 s).
 ///
-/// Not built yet: the progress bar in the accent (`.tint`; AppKit's bar takes the system accent), the panel easing to a
-/// new stage's size (the modal layer sets it at once) (`TwinStub`).
+/// Not built yet: the progress bar in the accent (`.tint`; AppKit's bar takes the system accent) (`TwinStub`).
 @MainActor
 final class TwinMigrateBrowserView: NSView, TwinListRow {
   enum Shown: Equatable { case chooser, confirm, extensions }
@@ -162,13 +161,16 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     _ = flow.scan
     _ = flow.kinds
     _ = flow.selectedTypes
+    _ = flow.excludedProfiles // Import waits for a ticked profile (`nothingSelected`)
     _ = flow.showOptions
     _ = flow.mayNeedRelaunch
     _ = flow.keychainAllowed
     _ = flow.extensions
     _ = flow.profiles
     _ = flow.profile
-    for item in flow.extensions { _ = importer.isInstalled(item.id) }
+    // The extensions' list follows their installs.
+    _ = flow.installer?.shown
+    _ = flow.installer?.isFinished
     _ = app.palette.accent
     _ = app.palette.background
   }
@@ -196,7 +198,7 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
       switch want {
       case .chooser: view = TwinImportChooser(app: app, importer: importer, flow: flow, onSkip: onSkip)
       case .confirm: view = TwinImportConfirm(app: app, importer: importer, flow: flow, onSkip: onSkip)
-      case .extensions: view = TwinImportExtensionsOfferView(app: app, importer: importer, flow: flow)
+      case .extensions: view = TwinImportExtensionsListView(app: app, importer: importer, flow: flow)
       }
       addSubview(view)
       stage = view
@@ -553,7 +555,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
                title: importing ? "Importing from \(browser.displayName)…" : "Import from \(browser.displayName)",
                subtitle: hasData ? subtitle(browser) : "No \(browser.displayName) data found on this Mac",
                color: importer.twinAccent(for: browser) ?? app.palette.accent, motion: motion)
-    start.setEnabled(!(busy || !hasData || flow.selectedTypes.isEmpty), motion: motion)
+    start.setEnabled(!(busy || !hasData || flow.nothingSelected), motion: motion)
     options.setEnabled(!busy, motion: motion)
     options.open = flow.showOptions
     // The part in the middle, built again when what it says changes (each `if` branch is its own view: on the change's
@@ -1328,12 +1330,11 @@ final class TwinSimpleButton: TwinStandardButton, TwinGuidePiece {
 
 // MARK: - The options popover
 
-/// The options popover (SyncBrowserViews.swift's `ImportOptionsView`, in AppKit; old: profile picker "Import from:" and
-/// a switch per kind of data), 320 pt wide, 16 pt in, 14 pt apart, on the theme's background (`popoverFill`, 60 pt past
-/// its edges). Each kind shows how much there is ("None" greyed out) and what macOS asks for it. Esc closes it.
-/// The switches are in the accent (`PrefToggleRow`'s `.tint(theme.accent)`, `TwinAccent`).
-///
-/// Not built yet: the picker in the accent (`.accentColor`) (`TwinStub`).
+/// The options popover (SyncBrowserViews.swift's `ImportOptionsView`, in AppKit): with more than one profile, a Profiles
+/// section (a switch per profile, all on, and where each ticked one's pages go) and a divider; then a switch per kind of
+/// data; 320 pt wide, 16 pt in, 14 pt apart, on the theme's background (`popoverFill`, 60 pt past its edges). Each kind
+/// shows how much there is ("None" greyed out) and what macOS asks for it. Esc closes it. The switches are in the accent
+/// (`PrefToggleRow`'s `.tint(theme.accent)`, `TwinAccent`).
 @MainActor
 final class TwinImportOptionsView: NSView {
   private let app: AppState
@@ -1354,11 +1355,11 @@ final class TwinImportOptionsView: NSView {
     layer?.masksToBounds = false
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(fill)
-    TwinStub.notBuilt("import options' picker in the accent")
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.flow.profiles
       _ = self.flow.profile
+      _ = self.flow.excludedProfiles // the Profiles section's switches and notes
       _ = self.flow.kinds
       _ = self.flow.selectedTypes
       _ = self.flow.keychainAllowed
@@ -1392,21 +1393,22 @@ final class TwinImportOptionsView: NSView {
   private func rebuild() {
     // The rows are built again when what they say changes; a switch turned only changes its state, so the switch the user
     // clicked keeps sliding (today's `Toggle` is the same switch from frame to frame).
-    let key = "\(flow.profiles.map(\.id))|\(String(describing: flow.profile?.id))|\(flow.kinds)|\(flow.keychainAllowed)"
+    let key = "\(flow.profiles.map(\.id))|\(flow.showsProfiles)|\(flow.kinds)|\(flow.keychainAllowed)"
     if key == builtKey {
       for case let row as TwinPrefToggleRow in rows {
         if let type = row.type { row.isOn = flow.selectedTypes.contains(type) }
         row.accent = app.palette.accent
       }
+      for case let group as TwinImportProfilesGroup in rows { group.refresh() }
     } else {
       builtKey = key
       for row in rows { row.removeFromSuperview() }
       rows = []
-      if flow.profiles.count > 1 {
-        rows.append(TwinImportProfileRow(profiles: flow.profiles, selected: flow.profile) { [weak self] profile in
-          guard let self else { return }
-          self.importer.selectProfile(profile, in: self.flow)
-        })
+      if flow.showsProfiles {
+        // Every profile comes over by default; untick one to leave it. The first ticked goes into Personal, the others into
+        // Dew profiles of their names. Then a divider.
+        rows.append(TwinImportProfilesGroup(app: app, importer: importer, flow: flow))
+        rows.append(TwinImportDivider())
       }
       for kind in flow.kinds {
         let type = kind.type
@@ -1428,12 +1430,14 @@ final class TwinImportOptionsView: NSView {
   }
 
   private func rowHeight(_ row: NSView, width: CGFloat) -> CGFloat {
-    (row as? TwinPrefToggleRow)?.height(width: width) ?? (row as? TwinImportProfileRow)?.height ?? 0
+    (row as? TwinPrefToggleRow)?.height(width: width) ?? (row as? TwinImportProfilesGroup)?.height(width: width)
+      ?? (row as? TwinImportDivider).map { _ in TwinImportDivider.thickness } ?? 0
   }
 
   /// A row's height in SwiftUI's sizing pass (`TwinPrefToggleRow.sizingHeight`): what the popover's size comes from.
   private func sizingHeight(_ row: NSView, width: CGFloat) -> CGFloat {
-    (row as? TwinPrefToggleRow)?.sizingHeight(width: width) ?? (row as? TwinImportProfileRow)?.height ?? 0
+    (row as? TwinPrefToggleRow)?.sizingHeight(width: width) ?? (row as? TwinImportProfilesGroup)?.sizingHeight(width: width)
+      ?? (row as? TwinImportDivider).map { _ in TwinImportDivider.thickness } ?? 0
   }
 
   /// The rows, 14 pt apart, each `height` tall.
@@ -1475,32 +1479,36 @@ final class TwinImportOptionsView: NSView {
   }
 }
 
-/// "Import from:" (secondary) and the profiles' menu, 10 pt apart.
+/// The options' Profiles section (`ImportOptionsView`, when the browser has more than one): "Profiles" (11 pt semibold,
+/// secondary), then a row per profile 8 pt apart (`PrefToggleRow`: its name, where its pages go while it's ticked, its
+/// switch), all ticked at first.
 @MainActor
-final class TwinImportProfileRow: NSView {
-  private let label = TwinLabel(labelWithString: "Import from:")
-  private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-  private let profiles: [ImportProfile]
-  private let pick: (ImportProfile) -> Void
-  private var target: TwinImportAction?
+final class TwinImportProfilesGroup: NSView {
+  private let app: AppState
+  private let importer: ImportSystem
+  private let flow: ImportFlow
+  private let header = TwinLabel(labelWithString: "Profiles")
+  private var rows: [TwinPrefToggleRow] = []
 
-  init(profiles: [ImportProfile], selected: ImportProfile?, pick: @escaping (ImportProfile) -> Void) {
-    self.profiles = profiles
-    self.pick = pick
+  init(app: AppState, importer: ImportSystem, flow: ImportFlow) {
+    self.app = app
+    self.importer = importer
+    self.flow = flow
     super.init(frame: .zero)
-    label.font = .systemFont(ofSize: 13)
-    label.textColor = .secondaryLabelColor
-    addSubview(label)
-    popup.addItems(withTitles: profiles.map(\.name))
-    if let selected, let index = profiles.firstIndex(of: selected) { popup.selectItem(at: index) } else { popup.select(nil) }
-    let target = TwinImportAction { [weak self] in
-      guard let self, self.popup.indexOfSelectedItem >= 0, self.popup.indexOfSelectedItem < self.profiles.count else { return }
-      self.pick(self.profiles[self.popup.indexOfSelectedItem])
+    header.font = .systemFont(ofSize: 11, weight: .semibold)
+    header.textColor = .secondaryLabelColor
+    addSubview(header)
+    for profile in flow.profiles {
+      let row = TwinPrefToggleRow(title: profile.name, subtitle: nil, disabled: false, note: note(profile),
+                                  isOn: flow.isIncluded(profile)) { [weak importer, weak flow] _ in
+        guard let importer, let flow else { return }
+        importer.toggleProfile(profile, in: flow)
+      }
+      row.profile = profile
+      row.accent = app.palette.accent
+      addSubview(row)
+      rows.append(row)
     }
-    popup.target = target
-    popup.action = #selector(TwinImportAction.run)
-    self.target = target
-    addSubview(popup)
   }
 
   @available(*, unavailable)
@@ -1508,15 +1516,64 @@ final class TwinImportProfileRow: NSView {
 
   override var isFlipped: Bool { true }
 
-  var height: CGFloat { max(ceil(label.intrinsicContentSize.height), ceil(popup.intrinsicContentSize.height)) }
+  /// Where a ticked profile's pages go (`importer.destination(of:in:)`, else "Its own profile"); none when unticked.
+  private func note(_ profile: ImportProfile) -> String? {
+    flow.isIncluded(profile) ? importer.destination(of: profile, in: flow) ?? "Its own profile" : nil
+  }
+
+  /// The switches and notes as the flow has them now, in place.
+  func refresh() {
+    for row in rows {
+      guard let profile = row.profile else { continue }
+      row.isOn = flow.isIncluded(profile)
+      row.setNote(note(profile))
+      row.accent = app.palette.accent
+    }
+    needsLayout = true
+  }
+
+  private var headerHeight: CGFloat { ceil(header.intrinsicContentSize.height) }
+
+  func height(width: CGFloat) -> CGFloat {
+    rows.reduce(headerHeight) { $0 + 8 + $1.height(width: width) }
+  }
+
+  func sizingHeight(width: CGFloat) -> CGFloat {
+    rows.reduce(headerHeight) { $0 + 8 + $1.sizingHeight(width: width) }
+  }
 
   override func layout() {
     super.layout()
-    let ls = label.intrinsicContentSize
-    label.frame = CGRect(x: -2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
-    let ps = popup.intrinsicContentSize
-    let x = ls.width - 4 + 10
-    popup.frame = CGRect(x: x, y: (bounds.height - ps.height) / 2, width: max(0, bounds.width - x), height: ps.height)
+    let hs = header.intrinsicContentSize
+    header.frame = CGRect(x: -2, y: 0, width: hs.width, height: hs.height)
+    var y = headerHeight
+    for row in rows {
+      y += 8
+      let h = row.height(width: bounds.width)
+      row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+      y += h
+    }
+  }
+}
+
+/// SwiftUI's `Divider()` in the options' stack: a 1 pt line in the separator colour, the stack's width.
+@MainActor
+final class TwinImportDivider: NSView {
+  static let thickness: CGFloat = 1
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+  }
+
+  convenience init() { self.init(frame: .zero) }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var wantsUpdateLayer: Bool { true }
+  override func updateLayer() {
+    layer?.backgroundColor = NSColor.separatorColor.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -1530,12 +1587,25 @@ final class TwinPrefToggleRow: NSView {
   private let note = TwinLabel(labelWithString: "")
   private let subtitle = NSTextField(wrappingLabelWithString: "")
   private let toggle = NSSwitch()
-  private let hasNote: Bool
+  private var hasNote: Bool
   private let hasSubtitle: Bool
   private let disabled: Bool
   private var target: TwinImportAction?
   /// The kind it turns on (the import's options).
   var type: ImportDataType?
+  /// The grey words after the title (`note`), or none; in place, so a turned switch keeps sliding.
+  func setNote(_ text: String?) {
+    let next = text != nil
+    guard next != hasNote || note.stringValue != (text ?? "") else { return }
+    hasNote = next
+    note.stringValue = text ?? ""
+    note.isHidden = !next
+    needsLayout = true
+  }
+
+  /// The profile it ticks (the options' Profiles section), if any.
+  var profile: ImportProfile?
+
   /// The switch's colour when on (`.tint(disabled ? .secondary : theme.accent)`).
   var accent: NSColor = .accentMain {
     didSet { TwinAccent.apply(disabled ? .secondaryLabelColor : accent, to: toggle) }
@@ -1563,6 +1633,7 @@ final class TwinPrefToggleRow: NSView {
     self.note.textColor = TwinSettings.secondaryText
     self.note.isHidden = !hasNote
     addSubview(self.note)
+    // (A profile's row says where its pages go while it's ticked; `setNote(_:)` changes it in place.)
     self.subtitle.stringValue = subtitle ?? ""
     self.subtitle.font = TwinSettings.subtitleFont
     self.subtitle.textColor = TwinSettings.secondaryText
@@ -1664,43 +1735,52 @@ final class TwinImportAction: NSObject {
   @objc func run() { perform() }
 }
 
-// MARK: - The extensions' offer
+// MARK: - The extensions' list
 
-/// After an import with Web Store extensions: add the same ones (SyncBrowserViews.swift's `ImportExtensionsOfferView`, in
-/// AppKit; their store pages open, "Add to Chrome" shows Dew's install prompt). The dialog's page (✅, "Import
-/// successful!", what to do, 220 pt wide), 18 pt, the extensions (a row each: its icon, 18 pt in 24, in a 28 pt box, its
-/// name, 14 pt medium, one line, "Installed" or Add / Opened; 10 × 6 pt in, on the theme's background a step on, r8, 6 pt
-/// apart; scrolling past 264 pt), 18 pt, then "Add all" (the main action, ⏎) and "Maybe later" (cancel, ⎋) at the two
-/// ends; 10 pt in at the sides, 5 under.
-///
-/// The ⏎ and ⎋ key hints on its buttons, as today's `ModalActionButtonView` (`TwinActionKeyCaps`).
+/// After an import with Web Store extensions (SyncBrowserViews.swift's `ImportExtensionsListView`, in AppKit): they install
+/// by themselves (`ImportSystem.installExtensions`), and this lists them as they come in. The dialog's page (🧩, "Your
+/// extensions", "Adding your <browser> extensions. They're on in every workspace" while some are still adding, else "Your
+/// <browser> extensions are on in every workspace", ", except those you had turned off" when one was off), 18 pt, the
+/// extensions (a row each, 38 pt tall: its icon, 18 pt in 24, in a 28 pt box, its name, 14 pt medium, one line, and where
+/// it's at: "Waiting", a small spinner while adding or waiting on Dew's prompt, ✓ "Added" / "Added, off", nothing once
+/// its prompt was answered no, "Not added", or "Open in Web Store"; 10 pt in, on the theme's background a step on, r8, 6
+/// pt apart; five whole, then it scrolls), 18 pt, then "Done" (the main action, ⏎) at the trailing end; 10 pt in at the
+/// sides, 5 under. "Done" closes it; the ones still adding go on behind.
 @MainActor
-final class TwinImportExtensionsOfferView: TwinImportStage {
+final class TwinImportExtensionsListView: TwinImportStage {
   private let app: AppState
   private let importer: ImportSystem
   private let flow: ImportFlow
-  private let page: TwinImportDialogPage
+  private var page: TwinImportDialogPage
+  private var pageKey = ""
   private let scroll = NSScrollView()
   private let list = TwinGuideFlipped()
   private var rows: [TwinImportExtensionRow] = []
   private var builtKey = ""
-  private let addAll: TwinGuideActionButton
-  private let later: TwinGuideActionButton
+  private let done: TwinGuideActionButton
   private var monitor: Any?
 
   private var browserName: String { flow.browser?.displayName ?? "your browser" }
+
+  /// `flow.installer?.shown`, or every extension waiting before the installer starts.
+  private var items: [ImportExtensionInstaller.Item] {
+    flow.installer?.shown ?? flow.extensions.map { ImportExtensionInstaller.Item(ext: $0, state: .waiting) }
+  }
+
+  private var adding: Bool { flow.installer.map { !$0.isFinished && $0.handledCount < $0.total } ?? true }
+
+  private func pageText(_ items: [ImportExtensionInstaller.Item]) -> String {
+    let anyOff = items.contains { !$0.ext.isEnabled }
+    return "\(adding ? "Adding your \(browserName) extensions. They're" : "Your \(browserName) extensions are") on in every workspace"
+      + "\(anyOff ? ", except those you had turned off" : "")."
+  }
 
   init(app: AppState, importer: ImportSystem, flow: ImportFlow) {
     self.app = app
     self.importer = importer
     self.flow = flow
-    page = TwinImportDialogPage(app: app, icon: .symbol("✅"), title: "Import successful!",
-                                text: "Add your \(flow.browser?.displayName ?? "your browser") extensions from the Chrome Web Store. They'll be disabled by default: activate them later in the workspaces you need them in.")
-    addAll = TwinGuideActionButton(title: "Add all", role: .mainAction, symbol: "puzzlepiece.extension.fill", keys: ["return"], palette: app.palette) { [weak importer, weak flow] in
-      guard let importer, let flow else { return }
-      importer.requestAllInstalls(flow)
-    }
-    later = TwinGuideActionButton(title: "Maybe later", role: .cancelAction, keys: ["esc"], palette: app.palette) { [weak importer, weak flow] in
+    page = TwinImportDialogPage(app: app, icon: .symbol("🧩"), title: "Your extensions", text: "")
+    done = TwinGuideActionButton(title: "Done", role: .mainAction, keys: ["return"], palette: app.palette) { [weak importer, weak flow] in
       guard let importer, let flow else { return }
       importer.finishExtensions(flow)
     }
@@ -1712,8 +1792,8 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
     scroll.autohidesScrollers = true
     scroll.documentView = list
     addSubview(scroll)
-    addSubview(addAll)
-    addSubview(later)
+    E2EViewFramesTwin.tag(scroll, "import.extensions.list")
+    addSubview(done)
     update()
   }
 
@@ -1725,31 +1805,37 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
     monitor = nil
   }
 
-  /// ⏎ adds them all, ⎋ is Maybe later (`ModalActionButtonView.keyboardShortcut`), while it's in a window.
+  /// ⏎ is Done (`ModalActionButtonView.keyboardShortcut`), while it's in a window.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     dismantle()
     guard window != nil else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.window === self.window, self.superview != nil else { return event }
-      if event.matches(keyCapTokens: ["return"]) { self.addAll.perform(); return nil }
-      if event.matches(keyCapTokens: ["esc"]) { self.later.perform(); return nil }
+      if event.matches(keyCapTokens: ["return"]) { self.done.perform(); return nil }
       return event
     }
   }
 
   override func update(_ motion: Animation? = nil) {
-    let key = flow.extensions.map { "\($0.id)|\(importer.isInstalled($0.id))|\(false)" }.joined(separator: ";")
+    let items = self.items
+    // The page's text follows the run (adding, then added).
+    let text = pageText(items)
+    if text != pageKey {
+      pageKey = text
+      let next = TwinImportDialogPage(app: app, icon: .symbol("🧩"), title: "Your extensions", text: text)
+      addSubview(next, positioned: .above, relativeTo: page)
+      page.removeFromSuperview()
+      page = next
+    }
+    let key = items.map { "\($0.id)|\($0.state)|\($0.landsOn)" }.joined(separator: ";")
       + app.palette.accent.rgba(for: effectiveAppearance).hex
-    guard key != builtKey else { return }
+    guard key != builtKey else { needsLayout = true; return }
     builtKey = key
     for row in rows { row.removeFromSuperview() }
-    rows = flow.extensions.map { item in
-      let installed = importer.isInstalled(item.id)
-      let requested = false
-      return TwinImportExtensionRow(app: app, item: item, installed: installed, requested: requested, cache: importer.commands.imageCache) { [weak self] in
-        guard let self else { return }
-        self.importer.requestInstall(item.id, in: self.flow, switchToTab: false)
+    rows = items.map { item in
+      TwinImportExtensionRow(app: app, item: item, cache: importer.commands.imageCache) { [weak importer] in
+        importer?.context.openWebStorePage(item.id, switchToTab: true)
       }
     }
     for row in rows { list.addSubview(row) }
@@ -1760,13 +1846,11 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
     rows.isEmpty ? 0 : CGFloat(rows.count) * TwinImportExtensionRow.height + CGFloat(rows.count - 1) * 6
   }
 
-  /// `.frame(maxHeight: min(count × 44, 264))` on the scroll view (which takes all of it).
-  private var scrollHeight: CGFloat { min(CGFloat(flow.extensions.count) * 44, 264) }
-
-  private var buttonsHeight: CGFloat { max(addAll.naturalSize.height, later.naturalSize.height) }
+  /// `.frame(maxHeight: max(0, min(count × 44 − 6, 262)))`: rows of 38 and 6 between, five whole, then it scrolls.
+  private var scrollHeight: CGFloat { max(0, min(CGFloat(items.count) * 44 - 6, 262)) }
 
   override func height(width: CGFloat) -> CGFloat {
-    page.height + 18 + scrollHeight + 18 + buttonsHeight + 5
+    page.height + 18 + scrollHeight + 18 + done.naturalSize.height + 5
   }
 
   override func layout() {
@@ -1784,55 +1868,72 @@ final class TwinImportExtensionsOfferView: TwinImportStage {
       ry += TwinImportExtensionRow.height + 6
     }
     y += scrollHeight + 18
-    let a = addAll.naturalSize, l = later.naturalSize
-    let bh = buttonsHeight
-    addAll.frame = CGRect(x: 10, y: y + (bh - a.height) / 2, width: a.width, height: a.height)
-    later.frame = CGRect(x: 10 + inner - l.width, y: y + (bh - l.height) / 2, width: l.width, height: l.height)
+    let d = done.naturalSize
+    // `Spacer` then Done: at the trailing end.
+    done.frame = CGRect(x: 10 + inner - d.width, y: y, width: d.width, height: d.height)
   }
 }
 
-/// An extension's row in the offer.
+/// An extension's row in the list: 38 pt tall, its icon and name, and where its install is at (`status`).
 @MainActor
 final class TwinImportExtensionRow: NSView {
-  /// 28 pt (the icon's box), 6 above and below.
-  static let height: CGFloat = 28 + 12
+  static let height: CGFloat = 38
   private let app: AppState
-  private let item: ImportedExtension
+  private let item: ImportExtensionInstaller.Item
   private let cache: CommandImageCache?
   private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
-  private let installedGlyph = TwinStillLayer()
-  private let installedLabel = TwinLabel(labelWithString: "Installed")
-  private let add: TwinSimpleButton?
-  private let installed: Bool
+  private let statusGlyph = TwinStillLayer()
+  private let statusLabel = TwinLabel(labelWithString: "")
+  private var spinner: NSProgressIndicator?
+  private var webStore: TwinSimpleButton?
 
-  init(app: AppState, item: ImportedExtension, installed: Bool, requested: Bool, cache: CommandImageCache?, add action: @escaping () -> Void) {
+  init(app: AppState, item: ImportExtensionInstaller.Item, cache: CommandImageCache?, openWebStore: @escaping () -> Void) {
     self.app = app
     self.item = item
     self.cache = cache
-    self.installed = installed
-    add = installed ? nil : TwinSimpleButton(title: requested ? "Opened" : "Add", color: app.palette.accent, slim: true, action: action)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 8
     layer?.cornerCurve = .continuous
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
-    name.stringValue = item.name
+    name.stringValue = item.ext.name
     name.font = .systemFont(ofSize: 14, weight: .medium)
     name.lineBreakMode = .byTruncatingTail
     name.maximumNumberOfLines = 1
     addSubview(name)
-    if let add {
-      add.isEnabledButton = !requested
-      addSubview(add)
-    } else {
-      installedGlyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-      layer?.addSublayer(installedGlyph)
-      installedLabel.font = .systemFont(ofSize: 13)
-      installedLabel.textColor = .secondaryLabelColor
-      addSubview(installedLabel)
+    statusLabel.font = .systemFont(ofSize: 13)
+    statusLabel.textColor = .secondaryLabelColor
+    statusGlyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    switch item.state {
+    case .waiting:
+      statusLabel.stringValue = "Waiting"
+      addSubview(statusLabel)
+    case .adding, .needsApproval:
+      // `ProgressView().controlSize(.small)`: one asking for more is pending until Dew's prompt for it is answered.
+      let spin = NSProgressIndicator()
+      spin.style = .spinning
+      spin.controlSize = .small
+      spin.isIndeterminate = true
+      spin.startAnimation(nil)
+      addSubview(spin)
+      spinner = spin
+    case .added:
+      statusLabel.stringValue = item.landsOn ? "Added" : "Added, off"
+      addSubview(statusLabel)
+      layer?.addSublayer(statusGlyph)
+    case .declined, .notOnStore:
+      break // its prompt answered no: nothing to say (one not on the store has no row)
+    case .stopped:
+      statusLabel.stringValue = "Not added"
+      addSubview(statusLabel)
+    case .storePage:
+      let button = TwinSimpleButton(title: "Open in Web Store", color: app.palette.accent, slim: true, action: openWebStore)
+      addSubview(button)
+      webStore = button
     }
+    E2EViewFramesTwin.tag(self, "import.extensions.\(item.id)")
   }
 
   @available(*, unavailable)
@@ -1840,12 +1941,17 @@ final class TwinImportExtensionRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func removeFromSuperview() {
+    spinner?.stopAnimation(nil)
+    super.removeFromSuperview()
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
-    let spec: IconSpec = item.iconFile.map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill")
+    let spec: IconSpec = item.ext.iconFile.map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill")
     let box = CGRect(x: 10, y: (bounds.height - 28) / 2, width: 28, height: 28)
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 18, size: 24, height: 24), cache: cache, offline: false,
                                       appearance: appearance, scale: scale) {
@@ -1854,20 +1960,25 @@ final class TwinImportExtensionRow: NSView {
       icon.frame = drawn.frame.offsetBy(dx: box.midX - 12, dy: box.midY - 12)
     }
     var right = bounds.width - 10
-    if let add {
-      let s = add.naturalSize
-      add.frame = CGRect(x: right - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-      right = add.frame.minX - 10
-    } else {
-      // `Label("Installed", systemImage: "checkmark")`.
-      let ls = installedLabel.intrinsicContentSize
-      installedLabel.frame = CGRect(x: right - ls.width + 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
-      right = installedLabel.frame.minX + 2
-      if let g = TwinSymbols.image("checkmark", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        installedGlyph.contents = g.image
-        installedGlyph.contentsScale = g.scale
-        installedGlyph.frame = CGRect(x: right - 5 - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
-        right = installedGlyph.frame.minX
+    if let webStore {
+      let s = webStore.naturalSize
+      webStore.frame = CGRect(x: right - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      right = webStore.frame.minX - 10
+    } else if let spinner {
+      let s = spinner.fittingSize
+      spinner.frame = CGRect(x: right - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      right = spinner.frame.minX - 10
+    } else if statusLabel.superview != nil {
+      let ls = statusLabel.intrinsicContentSize
+      statusLabel.frame = CGRect(x: right - ls.width + 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+      right = statusLabel.frame.minX + 2
+      // `Label(…, systemImage: "checkmark")`: the check 5 pt before the words.
+      if statusGlyph.superlayer != nil,
+         let g = TwinSymbols.image("checkmark", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        statusGlyph.contents = g.image
+        statusGlyph.contentsScale = g.scale
+        statusGlyph.frame = CGRect(x: right - 5 - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+        right = statusGlyph.frame.minX
       }
       right -= 10
     }
