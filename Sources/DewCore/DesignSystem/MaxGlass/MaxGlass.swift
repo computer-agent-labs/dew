@@ -88,7 +88,10 @@ public enum MaxGlass {
   /// picture, to find what makes its ⌘T/⌘K close a frame or two later:
   /// - `seethrough`: the desktop picture drawn, the window left see-through (not opaque);
   /// - `nopicture`: the window opaque, its desktop layer empty (the plain window colour under the clear glass);
-  /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers).
+  /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers);
+  /// - `clearbg`: the window opaque, but with no window background colour for AppKit to paint under the content;
+  /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
+  ///   the real-glass arm), so the shell's view tree is the same as there.
   /// Never set in normal use; the arm line names them.
   public static let tests: Set<String> = Set((value("--dew-glass-test=") ?? "").split(separator: ",").map(String.init))
 

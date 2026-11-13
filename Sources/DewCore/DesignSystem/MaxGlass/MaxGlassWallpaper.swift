@@ -308,7 +308,7 @@ public final class MaxGlassWallpaperView: NSView {
       backed = nowBacked
       let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
       window.isOpaque = opaque
-      window.backgroundColor = opaque ? .windowBackgroundColor : .clear
+      window.backgroundColor = opaque && !MaxGlass.tests.contains("clearbg") ? .windowBackgroundColor : .clear
       let tell = onBacked
       DispatchQueue.main.async { tell?(nowBacked) }   // a SwiftUI state write, after this update
     }
@@ -382,7 +382,7 @@ struct MaxGlassModifier<S: Shape>: ViewModifier {
     if MaxGlassBackdrop.shared.backdrop == .apple {
       // Apple's own, as in the release (⌃⌥⌘G).
       if #available(macOS 26, *) { content.glassEffect(.regular, in: shape) } else { content }
-    } else if overDesktop && wallpaperWindow {
+    } else if overDesktop && wallpaperWindow && !MaxGlass.tests.contains("liveframe") {
       content
     } else {
       content.background { MaxGlassBackground(shape: shape) }
