@@ -27,7 +27,7 @@ public enum AppletCatalog {
   }
 
   public enum Category: String, CaseIterable, Hashable, Sendable {
-    case chat, mail, docs, projects, design, developer, ai, social, media, money, reading
+    case chat, mail, docs, projects, design, create, developer, ai, social, media, money, reading
 
     public var title: String {
       switch self {
@@ -36,6 +36,7 @@ public enum AppletCatalog {
       case .docs: return "Docs & files"
       case .projects: return "Projects & CRM"
       case .design: return "Design"
+      case .create: return "Create"
       case .developer: return "Developer"
       case .ai: return "AI"
       case .social: return "Social"
@@ -97,6 +98,8 @@ public enum AppletCatalog {
     App("Evernote", "https://www.evernote.com/client/web", .docs, keywords: ["notes"]),
     App("Craft", "https://docs.craft.do", .docs, keywords: ["docs", "notes"]),
     App("Microsoft 365", "https://www.office.com", .docs, hosts: ["m365.cloud.microsoft"], keywords: ["word", "excel", "powerpoint", "office"]),
+    App("Gamma", "https://gamma.app", .docs, keywords: ["slides", "decks", "presentations", "ai"]),
+    App("QuillBot", "https://quillbot.com/paraphrasing-tool", .docs, keywords: ["paraphrase", "rewrite", "grammar"]),
 
     // Projects & CRM
     App("Linear", "https://linear.app", .projects, keywords: ["issues", "tickets", "tasks"]),
@@ -122,6 +125,21 @@ public enum AppletCatalog {
     App("Excalidraw", "https://excalidraw.com", .design, keywords: ["whiteboard", "sketch", "drawing"]),
     App("Spline", "https://app.spline.design", .design, keywords: ["3d", "design"]),
     App("Dribbble", "https://dribbble.com", .design, keywords: ["inspiration", "design"]),
+    App("Paper", "https://app.paper.design", .design, hosts: ["paper.design"], keywords: ["design", "canvas", "code"]),
+    App("Ploy", "https://ploy.ai", .design, keywords: ["landing pages", "website", "ai"]),
+    App("Relume", "https://www.relume.ai/app", .design, hosts: ["relume.io"], keywords: ["sitemap", "wireframes", "website"]),
+
+    // Create: images, video, music and voice
+    App("Midjourney", "https://www.midjourney.com/imagine", .create, keywords: ["images", "art", "ai"]),
+    App("Suno", "https://suno.com/create", .create, keywords: ["music", "songs", "ai"]),
+    App("ElevenLabs", "https://elevenlabs.io/app", .create, keywords: ["voice", "speech", "tts", "ai"]),
+    App("CapCut", "https://www.capcut.com/my-edit", .create, keywords: ["video", "editor"]),
+    App("Higgsfield", "https://higgsfield.ai", .create, keywords: ["video", "images", "ai"]),
+    App("Kling", "https://kling.ai/app", .create, hosts: ["klingai.com", "app.klingai.com"], keywords: ["video", "ai"]),
+    App("Magnific", "https://www.magnific.com", .create, hosts: ["magnific.ai"], keywords: ["upscale", "images", "ai"]),
+    App("Picsart", "https://picsart.com/create", .create, keywords: ["photo editor", "images"]),
+    App("Photoroom", "https://www.photoroom.com", .create, hosts: ["app.photoroom.com"], keywords: ["product photos", "background"]),
+    App("remove.bg", "https://www.remove.bg/upload", .create, keywords: ["background", "cutout", "remove bg"]),
 
     // Developer
     App("GitHub", "https://github.com", .developer, keywords: ["git", "code", "pull requests"]),
@@ -135,6 +153,11 @@ public enum AppletCatalog {
     App("Replit", "https://replit.com", .developer, keywords: ["code", "ide"]),
     App("Stack Overflow", "https://stackoverflow.com", .developer, keywords: ["questions", "code"]),
     App("AWS Console", "https://console.aws.amazon.com", .developer, keywords: ["amazon web services", "cloud"]),
+    App("Cursor", "https://cursor.com/agents", .developer, keywords: ["code", "agents", "ide"]),
+    App("Hugging Face", "https://huggingface.co", .developer, hosts: ["hf.co"], keywords: ["models", "datasets", "spaces"]),
+    App("OpenRouter", "https://openrouter.ai", .developer, keywords: ["models", "api", "llm"]),
+    App("Google AI Studio", "https://aistudio.google.com", .developer, keywords: ["gemini api", "prompts", "google"]),
+    App("Base44", "https://app.base44.com", .developer, hosts: ["base44.com"], keywords: ["app builder", "ai"]),
 
     // AI
     App("ChatGPT", "https://chatgpt.com", .ai, hosts: ["chat.openai.com"], keywords: ["openai", "gpt", "chat", "ai"]),
@@ -146,6 +169,20 @@ public enum AppletCatalog {
     App("Le Chat", "https://chat.mistral.ai", .ai, keywords: ["mistral", "chat", "ai"]),
     App("v0", "https://v0.app", .ai, hosts: ["v0.dev"], keywords: ["vercel", "ui", "code", "ai"]),
     App("Lovable", "https://lovable.dev", .ai, keywords: ["app builder", "code", "ai"]),
+    App("DeepSeek", "https://chat.deepseek.com", .ai, keywords: ["chat", "ai"]),
+    App("Meta AI", "https://www.meta.ai", .ai, keywords: ["llama", "chat", "ai"]),
+    App("Kimi", "https://www.kimi.com", .ai, keywords: ["moonshot", "chat", "ai"]),
+    App("Qwen", "https://chat.qwen.ai", .ai, keywords: ["alibaba", "chat", "ai"]),
+    App("Z.ai", "https://chat.z.ai", .ai, keywords: ["glm", "chat", "ai"]),
+    App("Character.ai", "https://character.ai", .ai, keywords: ["characters", "chat", "ai"]),
+    App("Duck.ai", "https://duck.ai", .ai, keywords: ["duckduckgo", "private", "chat", "ai"]),
+    App("Venice", "https://venice.ai/chat", .ai, keywords: ["private", "chat", "ai"]),
+    App("NotebookLM", "https://notebook.google.com", .ai, hosts: ["notebooklm.google.com"], keywords: ["notebooks", "sources", "google", "ai"]),
+    App("Manus", "https://manus.im/app", .ai, keywords: ["agent", "tasks", "ai"]),
+    App("Genspark", "https://www.genspark.ai", .ai, keywords: ["agent", "search", "ai"]),
+    App("LMArena", "https://arena.ai", .ai, hosts: ["lmarena.ai"], keywords: ["arena", "compare models", "leaderboard", "ai"]),
+    App("OpenEvidence", "https://www.openevidence.com", .ai, keywords: ["medical", "doctors", "ai"]),
+    App("TurboScribe", "https://turboscribe.ai/dashboard", .ai, keywords: ["transcribe", "transcripts", "ai"]),
 
     // Social
     App("X", "https://x.com", .social, hosts: ["twitter.com"], keywords: ["twitter", "tweets"]),
@@ -159,6 +196,7 @@ public enum AppletCatalog {
     App("TikTok", "https://www.tiktok.com", .social, keywords: ["videos"]),
     App("Hacker News", "https://news.ycombinator.com", .social, keywords: ["hn", "y combinator", "news"]),
     App("Product Hunt", "https://www.producthunt.com", .social, keywords: ["launches", "products"]),
+    App("Bookface", "https://bookface.ycombinator.com", .social, keywords: ["yc", "y combinator", "founders"]),
 
     // Music & video
     App("YouTube", "https://www.youtube.com", .media, hosts: ["m.youtube.com"], keywords: ["videos"]),

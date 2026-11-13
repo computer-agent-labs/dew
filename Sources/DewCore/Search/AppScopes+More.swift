@@ -9,34 +9,34 @@ extension AppScopes {
     youTube, spotify, appleMusic, youTubeMusic, netflix, soundCloud, twitch, primeVideo, disneyPlus, loom,
     stripe, mercury, ramp, payPal, shopify, quickBooks, coinbase, amazon,
     medium, substack, feedly, readwiseReader, googleNews,
-  ]
+  ] + newScopes
 
   // MARK: Reading an address and a title
 
-  private typealias Found = (kind: String, name: String, detail: String?, url: URL)
+  typealias Found = (kind: String, name: String, detail: String?, url: URL)
 
   /// A place, or nil when it has no name or no address.
-  private static func found(_ kind: String, _ name: String, _ detail: String?, _ url: URL?) -> Found? {
+  static func found(_ kind: String, _ name: String, _ detail: String?, _ url: URL?) -> Found? {
     guard let url, !name.isEmpty else { return nil }
     return (kind, name, detail, url)
   }
 
   /// The address's host, lowercased, without "www.".
-  private static func site(_ url: URL) -> String { AppletCatalog.normalizedHost(url.host()) ?? "" }
+  static func site(_ url: URL) -> String { AppletCatalog.normalizedHost(url.host()) ?? "" }
 
   /// The path's parts, decoded ("/r/swift/" → ["r", "swift"]).
-  private static func segments(_ url: URL) -> [String] {
+  static func segments(_ url: URL) -> [String] {
     let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
     return path.split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
   }
 
-  private static func queryValue(_ url: URL, _ name: String) -> String? {
+  static func queryValue(_ url: URL, _ name: String) -> String? {
     let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
     return value?.isEmpty == false ? value : nil
   }
 
   /// An address on `host` from path parts (encoded again) and query items: a place's own address, without its views.
-  private static func address(_ host: String, _ path: [String], query: [(String, String)] = [], fragment: String? = nil) -> URL? {
+  static func address(_ host: String, _ path: [String], query: [(String, String)] = [], fragment: String? = nil) -> URL? {
     guard !host.isEmpty else { return nil }
     var parts = URLComponents()
     parts.scheme = "https"
@@ -51,7 +51,7 @@ extension AppScopes {
   private static let unseenMarks = CharacterSet(charactersIn: "\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{FEFF}")
 
   /// A title on one line, without unseen marks or a count of unread things in front.
-  private static func plain(_ title: String) -> String {
+  static func plain(_ title: String) -> String {
     var scalars = String.UnicodeScalarView()
     for scalar in title.unicodeScalars where !unseenMarks.contains(scalar) {
       scalars.append(scalar == "\n" || scalar == "\t" || scalar == "\r" ? " " : scalar)
@@ -60,7 +60,7 @@ extension AppScopes {
   }
 
   /// A title without the app's names around it; nil when nothing else is left ("ChatGPT", "(2) Facebook").
-  private static func named(_ title: String, _ appNames: String...) -> String? {
+  static func named(_ title: String, _ appNames: String...) -> String? {
     var t = plain(title)
     for name in appNames { t = cleanTitle(t, appName: name) }
     let lower = t.lowercased()
@@ -68,18 +68,18 @@ extension AppScopes {
   }
 
   /// The text before `mark` (all of it without one).
-  private static func before(_ text: String, _ mark: String) -> String {
+  static func before(_ text: String, _ mark: String) -> String {
     guard let range = text.range(of: mark) else { return text }
     return String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
   }
 
   /// The text after `mark`, nil without one.
-  private static func after(_ text: String, _ mark: String) -> String? {
+  static func after(_ text: String, _ mark: String) -> String? {
     guard let range = text.range(of: mark) else { return nil }
     return String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces)
   }
 
-  private static func dropping(_ text: String, prefix: String = "", suffix: String = "") -> String {
+  static func dropping(_ text: String, prefix: String = "", suffix: String = "") -> String {
     var t = text
     if !prefix.isEmpty, t.lowercased().hasPrefix(prefix.lowercased()) { t = String(t.dropFirst(prefix.count)) }
     if !suffix.isEmpty, t.lowercased().hasSuffix(suffix.lowercased()) { t = String(t.dropLast(suffix.count)) }
@@ -87,36 +87,36 @@ extension AppScopes {
   }
 
   /// An address's name as words: "official-news" → "Official news".
-  private static func words(_ slug: String) -> String {
+  static func words(_ slug: String) -> String {
     let t = slug.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
     return t.prefix(1).uppercased() + t.dropFirst()
   }
 
   /// The words of a name that ends in an id ("dew-launch-plan-b3Xy" → "Dew launch plan"); nil when the id is all of it.
-  private static func wordsBeforeID(_ slug: String) -> String? {
+  static func wordsBeforeID(_ slug: String) -> String? {
     let tokens = slug.split(separator: "-")
     return tokens.count >= 2 ? words(tokens.dropLast().joined(separator: " ")) : nil
   }
 
   /// One line of at most `limit` characters (a post's text as a name).
-  private static func short(_ text: String, _ limit: Int = 90) -> String {
+  static func short(_ text: String, _ limit: Int = 90) -> String {
     let t = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     return t.count > limit ? t.prefix(limit).trimmingCharacters(in: .whitespaces) + "…" : t
   }
 
   /// A username: plain letters, digits and `extra`, at most `max` long.
-  private static func isHandle(_ text: String, max: Int, extra: String = "_") -> Bool {
+  static func isHandle(_ text: String, max: Int, extra: String = "_") -> Bool {
     !text.isEmpty && text.count <= max && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || extra.contains($0)) }
   }
 
   /// "Name (@handle) …" → "Name"; nil when the title isn't one.
-  private static func nameBeforeHandle(_ title: String) -> String? {
+  static func nameBeforeHandle(_ title: String) -> String? {
     let name = before(plain(title), " (@")
     return name.isEmpty || name == plain(title) ? nil : name
   }
 
   /// `Name on X: "the words"` → the words and who wrote them; nil when the title isn't one.
-  private static func quoted(_ title: String, on app: String) -> (text: String, by: String)? {
+  static func quoted(_ title: String, on app: String) -> (text: String, by: String)? {
     let t = plain(title)
     guard let range = t.range(of: " on \(app): ") else { return nil }
     let quotes: Set<Character> = ["\"", "“", "”"]
@@ -128,7 +128,7 @@ extension AppScopes {
   }
 
   /// An app whose places are its own sections, named by the first part of the address ("/bill-pay/…" → "Bill pay").
-  private static func sections(_ appID: String, host: String, skip: Set<String>, names: [String: String] = [:]) -> AppScope {
+  static func sections(_ appID: String, host: String, skip: Set<String>, names: [String: String] = [:]) -> AppScope {
     AppScope(appID, kinds: ["Section"]) { url, _ in
       guard site(url) == host, let first = segments(url).first?.lowercased(), !skip.contains(first),
             first.allSatisfy({ $0.isLetter || $0 == "-" || $0 == "_" }) else { return nil }
