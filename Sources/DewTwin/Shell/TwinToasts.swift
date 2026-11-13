@@ -13,9 +13,8 @@ import DewCore
 /// glass with the page rows' emboss, or the frame colour with a 0.5 pt hairline.
 ///
 /// On a solid frame the stack casts `ToastStack`'s three shadows after its clip (black 5 % r20, 6 % r10, 18 % r2, each
-/// over the last, as SwiftUI stacks `.shadow`s), so the clip doesn't cut them; glass cards cast their own.
-///
-/// Not built yet: the glass peek mask of older cards, Clear all's glass (`TwinStub`).
+/// over the last, as SwiftUI stacks `.shadow`s), so the clip doesn't cut them; glass cards cast their own. On glass an
+/// older card at rest shows only its strip above the next one (`ToastPeekMask`), and Clear all is glass too.
 @MainActor
 final class TwinToasts: NSView {
   private let app: AppState
