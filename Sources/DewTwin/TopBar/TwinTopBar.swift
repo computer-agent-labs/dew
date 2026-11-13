@@ -350,8 +350,8 @@ final class TwinTopBar: NSView {
     let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     let showsDewAgent = dewAgentActive || rewording || app.backend?.ai.isOn(.chat) != false
-    // Dew's sparkle (`DewImage.symbol(.dewAgent)`); filled in Dew Agent's colour while the chat shows or a reword runs (the
-    // reword's pulse isn't built).
+    // Dew's sparkle (`DewImage.symbol(.dewAgent)`); filled in Dew Agent's colour while the chat shows or a reword runs (then
+    // it pulses).
     dewAgent.changeMotion = layoutMotion
     dewAgent.symbol = (dewAgentActive || rewording ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
     dewAgent.tint = dewAgentActive || rewording ? TwinInk.accent(BrandColor.fig.nsColor, on: rightInk, appearance: effectiveAppearance) : nil
@@ -370,7 +370,7 @@ final class TwinTopBar: NSView {
       if button === splitScreen { right -= 8 }
     }
     focusMode.changeMotion = nil
-    if showsDewAgent { TwinStub.notBuilt("Dew Agent top bar glyph") }
+    dewAgent.pulsing = rewording
     // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons.
     // Split screen: the main page's (its side row is not built yet).
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay

@@ -12,6 +12,32 @@ final class TwinTopBarButton: NSView {
   /// The band's ink (nil: off the band, the secondary ink).
   var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: true) } } }
   var symbol: String { didSet { if symbol != oldValue { updateImage(animated: true) } } }
+  /// `pulsing(_, intensity: .strong)` (Dew Agent while a page is reworded): an undamped spring (response 1 s, damping 0)
+  /// toward 1.1× and −4°, so the glyph swings between 1 and 1.2× and 0 and −8° once a second, for as long as it's on.
+  var pulsing = false { didSet { if pulsing != oldValue { updatePulse() } } }
+
+  private func updatePulse() {
+    glyph.removeAnimation(forKey: "twin.pulse")
+    guard pulsing, AnimationPolicy.app.enabled else { return }
+    let steps = 48
+    var values: [NSValue] = []
+    for i in 0...steps {
+      // x(t) = target − (target − start)·cos(ωt), ω = 2π / 1 s.
+      let k = (1 - cos(2 * Double.pi * Double(i) / Double(steps))) // 0 → 2 → 0
+      let scale = 1 + 0.1 * k
+      let angle = -4 * k * Double.pi / 180
+      var t = CATransform3DMakeRotation(CGFloat(angle), 0, 0, 1)
+      t = CATransform3DScale(t, CGFloat(scale), CGFloat(scale), 1)
+      values.append(NSValue(caTransform3D: t))
+    }
+    let pulse = CAKeyframeAnimation(keyPath: "transform")
+    pulse.values = values
+    pulse.duration = 1
+    pulse.repeatCount = .infinity
+    pulse.calculationMode = .linear
+    glyph.add(pulse, forKey: "twin.pulse")
+  }
+
   /// A colour of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
   var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }
   /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
