@@ -100,6 +100,15 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: defaults).colorScheme, .dark, "a value already under the new name wins")
   }
 
+  /// Dew Agent's model kept its older name too: it moves with the preferences, before the backend reads it.
+  func testDewAgentSettingsUnderOlderNamesMove() {
+    defaults.set("smart", forKey: "chatBotModel")
+    _ = Preferences(defaults: defaults)
+    let dewAgent = DewAgentSettings(defaults: defaults)
+    XCTAssertEqual(dewAgent.modelID, "smart", "an older tier name moves as it is, never rewritten to the default")
+    XCTAssertNil(defaults.object(forKey: "chatBotModel"))
+  }
+
   /// The "Workspace row" switch became Classic sidebar: a Mac that had the row on comes in with the
   /// safe space off (the row still shows), one that had it off with Classic sidebar on; the old key goes.
   func testWorkspaceRowSwitchBecomesClassicSidebar() {

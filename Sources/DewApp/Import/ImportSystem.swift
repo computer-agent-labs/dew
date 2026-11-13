@@ -803,11 +803,14 @@ final class ImportSystem {
   private func complete(_ flow: ImportFlow, summary: BrowserImportSummary, presentOffer: Bool = true) {
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     let offered = summary.extensions.filter { !installed.contains($0.id) }
-    if !offered.isEmpty {
-      flow.extensions = offered
-      installExtensions(flow)
-    }
-    if !offered.isEmpty, presentOffer, !flow.inline {
+    // Ones from folders wait for the person on `dew://unpacked-extensions` (recorded for it); the store's install by
+    // themselves.
+    flow.extensions = offered.filter { !$0.isFromFolder }
+    if !flow.extensions.isEmpty { installExtensions(flow) }
+    let folders = summary.extensions.filter(\.isFromFolder)
+    commands.extensions?.recordUnpacked(folders, browser: summary.browser.displayName)
+    flow.folderCount = commands.extensions == nil ? 0 : offered.filter(\.isFromFolder).count
+    if !flow.extensions.isEmpty, presentOffer, !flow.inline {
       flow.stage = .extensions
       show(flow)
       return
@@ -816,6 +819,8 @@ final class ImportSystem {
     close(flow)
     // The setup's page says what came in itself.
     if !flow.inline { showToast(for: summary, problem: ImportProblem(summary: summary)) }
+    // Only ones from folders: the page that lists them, straight away (the setup opens it once it's done).
+    if flow.folderCount > 0, presentOffer, !flow.inline { commands.extensions?.openUnpackedExtensionsPage() }
   }
 
   /// Puts the flow's modal up again (its view not built yet: carried into the presentation), unless it's showing.
@@ -1048,6 +1053,9 @@ final class ImportFlow {
   var extensions: [ImportedExtension] = []
   /// Their installs, once the import is over (`ImportSystem.installExtensions`).
   var installer: ImportExtensionInstaller?
+  /// How many of its extensions came from folders and aren't in Dew: the list's "Review" row opens their page
+  /// (`dew://unpacked-extensions`).
+  var folderCount = 0
   @ObservationIgnored var cancelFlag: ImportCancelFlag?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).

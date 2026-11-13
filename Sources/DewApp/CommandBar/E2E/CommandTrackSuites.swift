@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import CryptoKit
 import DewCore
 import DewEngine
 import GRDB
@@ -518,7 +519,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(panels.shown == nil, "the default panel went with it")
         }
 
-        try await ctx.step("its icon and name on the side card's band; the split screen button closes it, the right panel back as it was (closed)") {
+        try await ctx.step("its icon and name on the side card's band; the side page button closes it, the right panel back as it was (closed)") {
           extensions.togglePopup(ext.id)
           let panel = try await shownPanel("the default panel on page b")
           let events = try await call(panel.handle, "window.__events()")
@@ -843,6 +844,128 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await d.e2eSelectWorkspace(id: favorites.id)
           await ctx.sleep(0.6)
           ctx.capture(w, "import-favorites-workspace")
+        }
+      }
+
+      // The other browser's extensions from folders (its "Load unpacked"): the import lists one row for them, which opens
+      // `dew://unpacked-extensions`; Add loads the same folder (same id, on in every workspace), a folder gone
+      // since says why, Remove takes it out; the Extensions manager has a row back to the page.
+      s.test("import: extensions from folders wait on their own page; Add loads the same folder, Remove takes it out", timeout: 150,
+             requires: [.shellDriver, .commandDriver, .realEngine]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let extensions = try ctx.unwrap(system.extensions, "ExtensionsSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let model = extensions.model
+        let home = try FixtureChromeHome.make()
+        let profile = home.appendingPathComponent("Library/Application Support/Google/Chrome/Default")
+        let tool = try FixtureChromeHome.addUnpacked(home: home, profile: profile, name: "Fixture Dev Tool", icon: .systemIndigo)
+        let gone = try FixtureChromeHome.addUnpacked(home: home, profile: profile, name: "Fixture Moved Tool", icon: .systemOrange)
+        let originalLocator = importer.locator
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        let store = E2EScriptedWebStore()
+        importer.webStore = store
+        let recordBefore = extensions.unpackedRecord
+        ctx.onCleanup {
+          importer.locator = originalLocator
+          importer.webStore = nil
+          model.cancelExpectedInstall(FixtureChromeHome.extensionID)
+          model.cancelExpectedInstall(tool.id)
+          if model.info(tool.id) != nil { try? await model.uninstall(tool.id) }
+          if E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView", let flow = importer.currentFlow { importer.finishExtensions(flow) }
+          if app.rightPanel.showing, app.rightPanel.sideViewType == .extensions { system.env.context.toggleSideView(.extensions) }
+          for tab in system.env.context.tabs where DewPage.page(tab.url) == .unpackedExtensions {
+            system.env.context.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+          }
+          extensions.unpackedRecord = recordBefore
+          extensions.unpackedStore.save(recordBefore)
+          extensions.unpackedOffer = nil
+          try? FileManager.default.removeItem(at: home)
+        }
+        try await ctx.waitUntil("Dew has the engine's list", timeout: 15) { extensions.controller.isInstalledListCurrent }
+        ctx.expect(model.info(tool.id) == nil, "the folder's extension isn't in Dew before")
+
+        try await ctx.step("Import from Chrome: the store's adds itself, the folders' get one row") {
+          importer.presentImport(browser: .chrome)
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          try await ctx.waitUntil("profile counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+          ctx.expectEqual(flow.kind(of: .extensions)?.count, 1, "the store's counted (folders aren't opened for the list)")
+          flow.selectedTypes = [.extensions]
+          importer.startImport(flow)
+          try await ctx.waitUntil("its extensions listed", timeout: 20) { flow.stage == .extensions }
+          ctx.expectEqual(flow.extensions.map(\.name), ["Fixture Helper"], "the store's install by themselves")
+          ctx.expectEqual(flow.folderCount, 2, "two from folders, for their page")
+          ctx.expectEqual(Set(extensions.unpackedRecord.entries.map(\.id)), [tool.id, gone.id], "recorded under the ids Chrome gave their folders")
+          ctx.expect(extensions.unpackedRecord.entries.allSatisfy { $0.icon != nil }, "their icons copied")
+          let installer = try ctx.unwrap(flow.installer, "the store's installing")
+          try await ctx.waitUntil("the store's added", timeout: 10) { installer.isFinished }
+          _ = try await ctx.visibleControl("import.extensions.folders", in: w, "2 extensions from folders · Review")
+          await ctx.sleep(0.4)
+          ctx.expect(model.info(tool.id) == nil, "nothing loaded from a folder")
+          ctx.capture(w, "import-extensions-review-row")
+          let row = try await ctx.visibleControl("import.extensions.folders", in: w, "the Review row")
+          await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+          try await ctx.waitUntil("the page in front", timeout: 5) { app.currentWorkspace?.primaryTab?.dewPage == .unpackedExtensions }
+          ctx.expect(E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView", "the import closed")
+        }
+        let offer = extensions.unpackedOfferForPage()
+
+        try await ctx.step("the page: both listed with what they reach, nothing added; one opened shows Chrome's lines") {
+          _ = try await ctx.visibleControl("unpacked.row.\(gone.id)", in: w, "both rows", timeout: 5)
+          ctx.expectEqual(offer.items.map(\.ext.name), ["Fixture Dev Tool", "Fixture Moved Tool"], "by name")
+          ctx.expect(offer.items.allSatisfy { $0.state == .offered }, "not added")
+          ctx.expectEqual(ExtensionPermissionMessages.summary(offer.items[0].lines), "All example.com sites", "its one line")
+          ctx.expect(app.currentWorkspace?.primaryTab?.liveState.hasBrowser == false, "never loaded in the engine")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "unpacked-page")
+          let expand = try await ctx.visibleControl("unpacked.expand.\(tool.id)", in: w, "Fixture Dev Tool's details")
+          await E2EInput.click(at: NSPoint(x: expand.midX, y: expand.midY), in: w)
+          _ = try await ctx.visibleControl("unpacked.details.\(tool.id)", in: w, "Chrome's lines and its folder")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "unpacked-page-expanded")
+          await E2EInput.click(at: NSPoint(x: expand.midX, y: expand.midY), in: w)
+        }
+
+        try await ctx.step("Add loads the folder: same id, on in every workspace, quietly") {
+          let add = try await ctx.visibleControl("unpacked.add.\(tool.id)", in: w, "Fixture Dev Tool's Add")
+          await E2EInput.click(at: NSPoint(x: add.midX, y: add.midY), in: w)
+          try await ctx.waitUntil("added", timeout: 30) { offer.items.first?.state == .added }
+          ctx.expect(model.info(tool.id) != nil, "in Dew under its id")
+          ctx.expect(model.isActive(tool.id, in: app.currentWorkspace?.id), "on here")
+          ctx.expectEqual(model.scope(of: tool.id, in: nil), .global, "on in every workspace")
+          ctx.expect(model.newlyInstalledID != tool.id, "no \"New extension!\" for it")
+          ctx.expect(extensions.unpackedRecord.entries.first { $0.id == tool.id }?.addedByDew == true, "remembered as Dew's to remove")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "unpacked-page-added")
+        }
+
+        try await ctx.step("a folder gone since the import: its row says so, nothing added") {
+          try FileManager.default.removeItem(at: gone.folder)
+          let add = try await ctx.visibleControl("unpacked.add.\(gone.id)", in: w, "Fixture Moved Tool's Add")
+          await E2EInput.click(at: NSPoint(x: add.midX, y: add.midY), in: w)
+          try await ctx.waitUntil("its reason", timeout: 10) { offer.items.last?.state == .failed("Its folder isn't there any more") }
+          ctx.expect(model.info(gone.id) == nil, "not in Dew")
+          _ = try await ctx.visibleControl("unpacked.failed.\(gone.id)", in: w, "the reason in its row")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "unpacked-page-failed")
+        }
+
+        try await ctx.step("the Extensions manager: a row back to the page, with how many to add") {
+          if !(app.rightPanel.showing && app.rightPanel.sideViewType == .extensions) { system.env.context.toggleSideView(.extensions) }
+          _ = try await ctx.visibleControl("extensions.unpacked", in: w, "From folders on your Mac · 1", timeout: 5)
+          ctx.expectEqual(extensions.unpackedToAdd, 1, "one left to add")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "extensions-manager-unpacked")
+          system.env.context.toggleSideView(.extensions)
+        }
+
+        try await ctx.step("Remove on an added one takes it out of Dew") {
+          await offer.toggle(tool.id)
+          try await ctx.waitUntil("not added", timeout: 30) { offer.items.first?.state == .offered }
+          ctx.expect(model.info(tool.id) == nil, "gone from Dew")
+          ctx.expect(extensions.unpackedRecord.entries.first { $0.id == tool.id }?.addedByDew == false, "no longer Dew's")
         }
       }
 
@@ -1753,6 +1876,57 @@ enum FixtureChromeHome {
     try JSONSerialization.data(withJSONObject: ["name": "Fixture Helper", "version": "1.0"]).write(to: ext.appendingPathComponent("manifest.json"))
     if withSecrets { try addSecrets(profile: profile) }
     return home
+  }
+
+  /// An extension the browser loads from a folder ("Load unpacked"): the folder under `home` (`Developer/<name>`, a
+  /// manifest asking for storage and every example.com site), and Chrome's entry for it in the profile's `Preferences`
+  /// (location 4, its path, the id Chrome gives that path). Returns its id and folder.
+  @discardableResult
+  static func addUnpacked(home: URL, profile: URL, name: String, enabled: Bool = true, icon: NSColor? = nil) throws -> (id: String, folder: URL) {
+    let fm = FileManager.default
+    let folder = home.appendingPathComponent("Developer/\(name.replacingOccurrences(of: " ", with: "-").lowercased())", isDirectory: true)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    var manifest: [String: Any] = ["manifest_version": 3, "name": name, "version": "0.1", "permissions": ["storage"],
+                                   "host_permissions": ["https://*.example.com/*"]]
+    if let icon {
+      // A rounded square of `icon` with the name's first letter, as its 128-pixel icon.
+      let image = NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
+        icon.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 28, yRadius: 28).fill()
+        let letter = NSAttributedString(string: String(name.prefix(1)), attributes: [
+          .font: NSFont.systemFont(ofSize: 72, weight: .bold), .foregroundColor: NSColor.white])
+        let size = letter.size()
+        letter.draw(at: NSPoint(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2))
+        return true
+      }
+      if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+        try png.write(to: folder.appendingPathComponent("icon128.png"))
+        manifest["icons"] = ["128": "icon128.png"]
+      }
+    }
+    try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+    // Chrome keeps the path with symlinks resolved (/private/var/…), and its id comes from that.
+    guard let resolved = realpath(folder.path, nil) else { throw CocoaError(.fileNoSuchFile) }
+    let real = String(cString: resolved)
+    free(resolved)
+    let id = unpackedExtensionID(forPath: real)
+    let preferences = profile.appendingPathComponent("Preferences")
+    var json = (try? JSONSerialization.jsonObject(with: Data(contentsOf: preferences))) as? [String: Any] ?? [:]
+    var extensions = json["extensions"] as? [String: Any] ?? [:]
+    var settings = extensions["settings"] as? [String: Any] ?? [:]
+    settings[id] = ["location": 4, "path": real, "creation_flags": 38, "from_webstore": false,
+                    "disable_reasons": enabled ? [] : [1]] as [String: Any]
+    extensions["settings"] = settings
+    json["extensions"] = extensions
+    try JSONSerialization.data(withJSONObject: json).write(to: preferences)
+    return (id, URL(fileURLWithPath: real, isDirectory: true))
+  }
+
+  /// The id Chrome gives a folder loaded without a `key` in its manifest: SHA-256 of its resolved path, the first 16 bytes
+  /// as hex with 0–f written a–p (as measured on a real profile).
+  static func unpackedExtensionID(forPath path: String) -> String {
+    SHA256.hash(data: Data(path.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+      .map { String(UnicodeScalar(UInt8(97) + UInt8($0.hexDigitValue ?? 0))) }.joined()
   }
 
   /// A cookie store (v24, domain-hashed values) and a login, encrypted with `safeStoragePassword`.

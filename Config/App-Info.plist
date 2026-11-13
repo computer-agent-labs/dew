@@ -16,6 +16,9 @@
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSPrincipalClass</key><string>DewApplication</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+	<!-- AppleScript (Sources/DewApp/Resources/Dew.sdef). -->
+	<key>NSAppleScriptEnabled</key><true/>
+	<key>OSAScriptingDefinition</key><string>Dew.sdef</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSCameraUsageDescription</key><string>Websites you visit in Dew can ask to use your camera.</string>
 	<key>NSMicrophoneUsageDescription</key><string>Websites you visit in Dew can ask to use your microphone.</string>

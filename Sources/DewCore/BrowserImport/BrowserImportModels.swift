@@ -357,7 +357,7 @@ public struct ImportedSidebar: Sendable, Equatable {
   }
 }
 
-/// A Web Store extension found in a Chromium profile.
+/// An extension found in a Chromium profile: from the Chrome Web Store, or loaded from a folder (`folder`).
 public struct ImportedExtension: Sendable, Equatable, Identifiable {
   public var id: String
   public var name: String
@@ -367,13 +367,20 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
   public var manifest: String?
   /// On in the browser it comes from; one turned off there comes over off.
   public var isEnabled: Bool
-  public init(id: String, name: String, iconFile: URL? = nil, manifest: String? = nil, isEnabled: Bool = true) {
+  /// Loaded from a folder on the Mac in the other browser ("Load unpacked", developer mode), not from a store: Dew loads
+  /// the same folder only when the person adds it (`dew://unpacked-extensions`). Nil for a Web Store extension.
+  public var folder: URL?
+  public init(id: String, name: String, iconFile: URL? = nil, manifest: String? = nil, isEnabled: Bool = true, folder: URL? = nil) {
     self.id = id
     self.name = name
     self.iconFile = iconFile
     self.manifest = manifest
     self.isEnabled = isEnabled
+    self.folder = folder
   }
+
+  /// From a folder, not the Chrome Web Store.
+  public var isFromFolder: Bool { folder != nil }
 }
 
 /// A saved login (Chromium's `Login Data`), decrypted.
@@ -473,6 +480,9 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var unnamedFolders: [UUID] = []
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]
+  /// Where each workspace it made came from, by the workspace's id ("Chrome window 1", "Arc: Design";
+  /// `ImportSourcesStore`, for setup).
+  public var sources: [UUID: String] = [:]
 
   public init(browser: ImportBrowser) { self.browser = browser }
 
@@ -533,7 +543,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
       count(bookmarks, "bookmark", "bookmarks"),
       count(cookies, "cookie", "cookies"),
       count(passwords, "password", "passwords"),
-      count(extensions.count, "extension", "extensions"),
+      // The store's: ones from folders wait on their page (`dew://unpacked-extensions`), not added.
+      count(extensions.filter { !$0.isFromFolder }.count, "extension", "extensions"),
     ].compactMap { $0 }.joined(separator: " · ")
   }
 }

@@ -431,7 +431,7 @@ struct PaneToolbarTint: Equatable {
       self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
       return
     }
-    if let live = tab?.liveState, tab?.isNewPage == false {
+    if let live = tab?.liveState, tab?.isNativePage == false {
       if live.miniWindowID != nil || live.loadState.error != nil {
         self = .frame(palette)
         return
@@ -454,7 +454,7 @@ struct PaneToolbarTint: Equatable {
         return
       }
     }
-    if tab?.isNewPage ?? true {
+    if tab?.isNativePage ?? true {
       let look = NewPageBackgroundView.look(palette)
       self.init(color: .clear, colorScheme: look.prefersLightScheme ? .light : .dark)
       // Inked against the gradient along the band (its top edge, left to right, in a window-shaped box).
@@ -772,7 +772,15 @@ struct PaneContent: View {
 
   @ViewBuilder
   private var page: some View {
-    if let tab, !tab.isNewPage {
+    if let tab, let dewPage = tab.dewPage {
+      // Dew's own page, on New Page's gradient, drawn here (never loaded in the engine).
+      ZStack {
+        NewPageBackgroundView()
+        DewPageView(page: dewPage).padding(.top, topInset)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .peekCutBack(peekInset, cornerRadius: cornerRadius)
+    } else if let tab, !tab.isNewPage {
       if tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow {
         PoppedOutPlaceholderView(tab: tab)
           .frame(maxWidth: .infinity, maxHeight: .infinity)

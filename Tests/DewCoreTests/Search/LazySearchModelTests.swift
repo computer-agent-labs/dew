@@ -943,7 +943,9 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(titles(model).first, "Answer")
     let row = rows(model, "Answer").first
     XCTAssertEqual(row?.title, "36")
-    XCTAssertEqual(row?.subtitle, "– 15% of 240")
+    XCTAssertEqual(row?.subtitle, "15% of 240", "what it answers, small on the left")
+    XCTAssertEqual(row?.icon, .symbol("percent"))
+    XCTAssertEqual(row?.style, .answer)
     XCTAssertEqual(model.verb(for: model.selectedOption), "Copy")
     model.choose(at: 0)
     XCTAssertTrue(context.log.contains("toast:Copied 36"))

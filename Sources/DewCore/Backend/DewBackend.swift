@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Dew's server as the app uses it: the account, Dew Agent's settings, and (attached by the app) cloud
+/// Dew's server as the app uses it: the account, the Dew Agent transport and settings, and (attached by the app) cloud
 /// sync. One per profile, built by `AppDelegate`; views reach it through `CommandEnvironment.backend`.
 @MainActor
 @Observable

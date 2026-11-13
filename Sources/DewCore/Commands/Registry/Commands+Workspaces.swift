@@ -116,6 +116,24 @@ extension Commands {
         inv.env.confirmClearWorkspace(workspace)
       },
 
+      // Set Up with Dew: the whole browser laid out (workspaces, folders, applets, links from other apps), checked on a
+      // preview and applied once.
+      CommandDefinition(.setUpWithDew, row: { _ in
+        CommandRow(title: "Set Up with Dew…", subtitle: "organise your workspaces, folders and applets", icon: .symbol("sparkles.rectangle.stack"),
+                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders applets dewAgent tidy sort import",
+                   priority: .medium)
+      }) { inv in inv.context.performAIAction(.setUp, tabID: inv.context.activeTabID) },
+
+      // The last setup's Undo, for the week its record is kept: after a relaunch or a New chat, when its Put it back is gone.
+      CommandDefinition(.putBackSetup, row: { env in
+        CommandRow(title: "Put Back Last Setup", subtitle: "undo Set Up with Dew", icon: .symbol("arrow.uturn.backward"),
+                   disabled: !env.context.canPutBackSetup, category: .workspaces,
+                   keywords: "undo setup set up dewAgent restore revert workspaces", priority: .low)
+      }) { inv in
+        guard inv.context.canPutBackSetup else { return }
+        inv.context.putBackSetup()
+      },
+
       // Tidy, not near Clean up: people pressing a broom expect their pages to clear.
       CommandDefinition(.tidyWorkspace, row: { env in
         let workspace = env.context.currentWorkspace

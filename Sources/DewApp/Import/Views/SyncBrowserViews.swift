@@ -438,16 +438,21 @@ struct ImportExtensionsListView: View {
         text: "\(adding ? "Adding your \(browserName) extensions. They're" : "Your \(browserName) extensions are") on in every workspace"
           + "\(anyOff ? ", except those you had turned off" : "").")
 
-      ScrollView {
-        VStack(spacing: 6) {
-          ForEach(items) { item in
-            row(item)
+      if !items.isEmpty {
+        ScrollView {
+          VStack(spacing: 6) {
+            ForEach(items) { item in
+              row(item)
+            }
           }
+          .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 2)
+        // rows of 38 and 6 between: five whole (four above the folders' row), then it scrolls
+        .frame(maxHeight: max(0, min(CGFloat(items.count) * 44 - 6, flow.folderCount > 0 ? 218 : 262)))
+        .e2eFrame("import.extensions.list")
       }
-      .frame(maxHeight: max(0, min(CGFloat(items.count) * 44 - 6, 262))) // rows of 38 and 6 between: five whole, then it scrolls
-      .e2eFrame("import.extensions.list")
+
+      if flow.folderCount > 0 { foldersRow }
 
       HStack(spacing: 8) {
         Spacer(minLength: 0)
@@ -458,6 +463,32 @@ struct ImportExtensionsListView: View {
     }
     .padding(.horizontal, 10)
     .padding(.bottom, 5)
+  }
+
+  /// "2 extensions from folders · Review": the other browser's extensions from folders wait on their own page
+  /// (`dew://unpacked-extensions`), which Review opens (the import closes; the store's go on adding behind).
+  private var foldersRow: some View {
+    let n = flow.folderCount
+    return Button {
+      importer.finishExtensions(flow)
+      importer.commands.extensions?.openUnpackedExtensionsPage()
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: "folder.fill").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 28, height: 28)
+        Text("\(n) extension\(n == 1 ? "" : "s") from folders").font(.system(size: 14, weight: .medium))
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Text("Review").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
+        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
+      }
+      .padding(.horizontal, 10)
+      .frame(height: 38)
+      .background(theme.background.highlighted(.low))
+      .smoothCornerRadius(8)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .padding(.horizontal, 2)
+    .e2eFrame("import.extensions.folders")
   }
 
   private func row(_ item: ImportExtensionInstaller.Item) -> some View {

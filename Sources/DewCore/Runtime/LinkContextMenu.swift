@@ -14,7 +14,7 @@ extension TabRuntime {
     func title(for noun: String) -> String {
       switch self {
       case .subpage: return "Open \(noun) as Subpage"
-      case .splitScreen: return "Open \(noun) in Split Screen"
+      case .splitScreen: return "Open \(noun) as Side Page"
       case .separatePage: return "Open \(noun) in Separate Page"
       }
     }

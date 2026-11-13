@@ -253,6 +253,37 @@ extension AgentIdentity {
                          signedBy: table.signingTeam(ofProcess: outermost.pid))
   }
 
+  /// Who sent an Apple event (AppleScript's `execute` and `dew`): `resolve` from the
+  /// sender's pid, except that an `osascript` an app started for the one script isn't "this session": Raycast, Alfred and
+  /// Keyboard Maestro start one per script, so its answer would end with every run. The app's own process is the session
+  /// then, as an app sending the event itself is. A terminal's `osascript` stays its tab's (`resolve`), an agent's its own.
+  public static func resolve(appleEventSender pid: Int32, in table: some ProcessTable) -> AgentIdentity {
+    var identity = resolve(peer: pid, in: table)
+    guard identity.kind == .app, let sender = table.process(pid), (sender.path as NSString).lastPathComponent == "osascript"
+    else { return identity }
+    // Up to the app, through what it runs scripts from (Raycast's extensions run theirs from its own Node, outside
+    // Raycast.app). A shell on the way is a terminal's tab, or a shell script's one run: that stays the session.
+    var process = table.process(sender.parent)
+    var seen: Set<Int32> = [pid]
+    while let current = process, current.app == nil, current.pid > 1, seen.insert(current.pid).inserted {
+      if isShell(current) { return identity }
+      process = table.process(current.parent)
+    }
+    guard let first = process, let app = first.app else { return identity }
+    // The app's outermost process (a helper's app above it is the same app).
+    var top = first
+    while let parent = table.process(top.parent), parent.app?.path == app.path, seen.insert(parent.pid).inserted { top = parent }
+    identity.session = top.sessionValue
+    identity.sessionKind = .own
+    return identity
+  }
+
+  /// A shell, or the `login` a terminal starts each tab's shell with.
+  static func isShell(_ process: ProcessRecord) -> Bool {
+    let name = (process.path as NSString).lastPathComponent.lowercased()
+    return ["login", "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "tmux", "screen"].contains(name)
+  }
+
   /// The `dew` command line tool (by its executable, not by what it says its name is).
   static func isDewTool(_ process: ProcessRecord) -> Bool {
     (process.path as NSString).lastPathComponent.lowercased() == "dew"

@@ -228,6 +228,29 @@ public struct AppDatabase: Sendable {
         try db.execute(sql: "UPDATE folder SET locked = 1 WHERE id = ?", arguments: [String(key.dropFirst("folder/".count))])
       }
     }
+    // Dew Agent's reports (`DewAgentReportSnapshot` version 2): the ones saved before, by the earlier agents, are
+    // cleared, quietly. Their pages stay.
+    m.registerMigration("v11-dew-agent-reports-v1c") { db in
+      for table in ["tab", "applet"] {
+        try db.execute(sql: "UPDATE \(table) SET dewAgentReport = NULL WHERE dewAgentReport IS NOT NULL")
+      }
+    }
+    // Shelves (`ShelfItem`): bookmarks and their folders, one tree. Not synced yet.
+    m.registerMigration("v12-shelves") { db in
+      // (`ifNotExists`: a dev copy that ran this branch before it was renumbered has the table already.)
+      try db.create(table: "bookmark", options: [.ifNotExists]) { t in
+        t.primaryKey("id", .text)
+        t.column("parentId", .text)
+        t.column("sortKey", .double).notNull().defaults(to: 0)
+        t.column("kind", .text).notNull()
+        t.column("title", .text).notNull().defaults(to: "")
+        t.column("url", .text)
+        t.column("icon", .text)
+        t.column("addedAt", .datetime).notNull()
+        t.column("source", .text)
+      }
+      try db.create(index: "bookmark_on_parentId_sortKey", on: "bookmark", columns: ["parentId", "sortKey"], options: [.ifNotExists])
+    }
     return m
   }
 

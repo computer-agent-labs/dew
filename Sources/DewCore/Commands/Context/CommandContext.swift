@@ -93,6 +93,10 @@ public protocol CommandContext: AnyObject {
   func removeSubtab(_ tabID: UUID)
   func newFolder()
   func tidyWorkspace(_ workspaceID: UUID)
+  /// The last Set Up with Dew can still be put back (its record is kept a week on this Mac).
+  var canPutBackSetup: Bool { get }
+  /// Puts the last setup back, as its Put it back does.
+  func putBackSetup()
   func goToNextTab(primary: Bool)
   func goToPreviousTab(primary: Bool)
   func goToPreviousLastAccessedTab(from tabID: UUID)
@@ -357,6 +361,8 @@ public enum AIAction: String, Sendable {
   case summarize, reword, translate, toggleAssistant, toggleVoiceRecording
   /// Dew Agent in Help mode (Help's "Ask how to do anything", the command bar's "How do I…").
   case askHelp
+  /// Set Up with Dew: a chat that lays out the whole browser, applied once the person checks it.
+  case setUp
 }
 
 /// Who opens links from other apps.
@@ -428,6 +434,8 @@ public extension CommandContext {
   func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
     tabs(inWorkspace: workspaceID).filter { !$0.isLocked }.count
   }
+  var canPutBackSetup: Bool { false }
+  func putBackSetup() {}
 }
 
 public extension CommandContext {

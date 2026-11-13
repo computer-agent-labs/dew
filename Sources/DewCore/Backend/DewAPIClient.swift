@@ -90,6 +90,14 @@ public struct DewAPIClient: Sendable {
     _ = try await send(request("DELETE", "/v1/sync", token: token))
   }
 
+  // MARK: Dew Agent
+
+
+
+
+
+
+
   // MARK: Plumbing
 
   public func request(_ method: String, _ path: String, token: String? = nil, body: Data? = nil) -> URLRequest {

@@ -56,6 +56,11 @@ enum ImportScriptedRun {
       report["profile"] = flow.profile?.directory.lastPathComponent
       report["scan"] = scanReport(flow.scan)
       if openOnly {
+        if let extensions = importer.commands.extensions {
+          report["unpackedRecorded"] = extensions.unpackedRecord.entries.count
+          report["unpackedPageOpen"] = app.library.workspaces.contains { $0.tabs.contains { $0.dewPage == .unpackedExtensions } }
+          report["unpackedPageInFront"] = app.currentWorkspace?.primaryTab?.dewPage == .unpackedExtensions
+        }
         report["stoppedAt"] = "open"
         finish(report, directory: reportDirectory, quit: quitWhenDone)
         return
@@ -72,6 +77,11 @@ enum ImportScriptedRun {
       if let problem = flow.problem { report["problem"] = ["kind": String(describing: problem.kind), "kinds": problem.kinds.map(\.rawValue).sorted()] }
       if let summary = flow.summary { report["summary"] = summaryReport(summary) }
       report["library"] = libraryReport(app.library)
+      // Extensions from folders: how many the record has, and whether their page is open (counts only).
+      if let extensions = importer.commands.extensions {
+        report["unpackedRecorded"] = extensions.unpackedRecord.entries.count
+        report["unpackedPageOpen"] = app.library.workspaces.contains { $0.tabs.contains { $0.dewPage == .unpackedExtensions } }
+      }
       if let installer = flow.installer {
         let started = Date()
         _ = await wait(seconds: 5 * 60) { installer.isFinished || installer.handledCount == installer.total }
