@@ -46,6 +46,8 @@ final class TwinRootView: NSView {
   /// sidebar, under the modals.
   private let extensionPopups: NSView?
   private let sidebarDivider: TwinSidebarDivider
+  /// RootView's `WorkspaceSwitcherHUD`, over the sidebar's place while the sidebar is hidden.
+  private let workspaceSwitcher: TwinWorkspaceSwitcherHUD
   private var observations: [TwinObservation] = []
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
@@ -69,6 +71,7 @@ final class TwinRootView: NSView {
     splitDropTarget = TwinSplitDropTarget(app: app)
     splitHandle = TwinSplitHandle(app: app)
     sidebarDivider = TwinSidebarDivider(app: app)
+    workspaceSwitcher = TwinWorkspaceSwitcherHUD(app: app)
     toasts = TwinToasts(app: app)
     shellModals = TwinShellModalLayer(app: app)
     extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
@@ -91,6 +94,7 @@ final class TwinRootView: NSView {
     addSubview(splitHandle)
     addSubview(sidebar)
     addSubview(sidebarDivider)
+    addSubview(workspaceSwitcher)
     if let extensionPopups { addSubview(extensionPopups) }
     addSubview(themePicker)
     addSubview(shellModals)
@@ -211,6 +215,11 @@ final class TwinRootView: NSView {
     if !sidebarDivider.isHidden {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
+    workspaceSwitcher.frame = bounds
+    workspaceSwitcher.shellMotion = motion
+    workspaceSwitcher.sidebarVisible = geo.input.sidebarVisible
+    workspaceSwitcher.layoutSubtreeIfNeeded()
+    workspaceSwitcher.shellMotion = nil
     placeWelcomeCard()
     themePicker.isHidden = app.showsWelcomeCard
     themePicker.frame = bounds

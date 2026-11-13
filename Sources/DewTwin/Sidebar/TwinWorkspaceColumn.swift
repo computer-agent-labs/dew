@@ -353,6 +353,13 @@ final class TwinWorkspaceColumn: NSView {
       needsLayout = true
     }
 
+    /// Not hovered any more (its column hid under the pointer: a hidden view's area gets no exit).
+    func resetHover() {
+      guard hovering else { return }
+      hovering = false
+      needsLayout = true
+    }
+
     override func mouseExited(with event: NSEvent) {
       hovering = false
       needsLayout = true
@@ -366,7 +373,7 @@ final class TwinWorkspaceColumn: NSView {
     /// 10 pt from where it went down, the tile is picked up (not a special workspace's).
     override func mouseDragged(with event: NSEvent) {
       press.dragged(event, in: self)
-      guard let start = mouseDownPoint, !workspace.isSpecial, !app.sidebar.isDragging else { return }
+      guard isSidebarTile, let start = mouseDownPoint, !workspace.isSpecial, !app.sidebar.isDragging else { return }
       let at = convert(event.locationInWindow, from: nil)
       if hypot(at.x - start.x, at.y - start.y) >= 10 {
         mouseDownPoint = nil
@@ -387,8 +394,11 @@ final class TwinWorkspaceColumn: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-      TwinMenus.menu(TwinWorkspaceMenu.items(for: workspace, app: app))
+      isSidebarTile ? TwinMenus.menu(TwinWorkspaceMenu.items(for: workspace, app: app)) : nil
     }
+    /// The sidebar's tile (dragged to reorder, with its workspace menu); false: the workspace switcher's, which only goes
+    /// to its workspace (`WorkspaceSwitcherHUD`'s plain button).
+    var isSidebarTile = true
   }
 }
 
