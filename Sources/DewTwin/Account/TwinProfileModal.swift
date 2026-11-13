@@ -58,6 +58,7 @@ final class TwinAccountInfoRow: NSView {
     layer?.addSublayer(icon)
     for view in [self.title, sub, value] { addSubview(view) }
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel("Copy \(text)")
     tip = TwinToolTip(on: self, app: app) { [DewToolTip("Copy")] }
   }

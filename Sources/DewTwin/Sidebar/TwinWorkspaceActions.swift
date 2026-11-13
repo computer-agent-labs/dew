@@ -214,6 +214,7 @@ final class TwinWorkspaceActions: NSView {
         layer?.addSublayer(sweep.layer)
       }
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(kind == .clear ? "Clear" : "Tidy")
     }
 

@@ -189,6 +189,7 @@ final class TwinCreatePageRow: NSView {
     label.maximumNumberOfLines = 1
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     hoverTip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
       guard let self, !self.hasFreshNewPage else { return [] }
       let keys = self.app.keycaps(self.inSide ? .newPageInSide : .newPage)

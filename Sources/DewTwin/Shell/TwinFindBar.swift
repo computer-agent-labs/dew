@@ -270,6 +270,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
       label.textColor = .secondaryLabelColor
       addSubview(label)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel("Done")
     }
 

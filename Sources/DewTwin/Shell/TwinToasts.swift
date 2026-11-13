@@ -248,6 +248,7 @@ final class TwinToasts: NSView {
       addSubview(label)
       setAccessibilityIdentifier("toastStack.clearAll")
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)
@@ -584,6 +585,7 @@ final class TwinToasts: NSView {
       addSubview(label)
       layer?.addSublayer(glyph)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)

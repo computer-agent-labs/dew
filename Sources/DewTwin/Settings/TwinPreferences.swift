@@ -196,6 +196,7 @@ final class TwinPreferences: NSView {
       name.stringValue = category.name
       addSubview(name)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(category.name)
       setAccessibilityIdentifier("preferences.category.\(category.name)")
       E2EViewFramesTwin.tag(self, "preferences.category.\(category.name)")
@@ -255,6 +256,7 @@ final class TwinPreferences: NSView {
       glyph.opacity = 0
       layer?.addSublayer(glyph)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel("Close")
       setAccessibilityIdentifier("preferences.close")
       E2EViewFramesTwin.tag(self, "preferences.close")

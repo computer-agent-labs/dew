@@ -226,6 +226,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
         addSubview(label)
       }
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityIdentifier("miniWindow.openIn.workspace")
     }
 

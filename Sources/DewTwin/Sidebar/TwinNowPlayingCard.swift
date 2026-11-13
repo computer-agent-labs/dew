@@ -295,6 +295,7 @@ final class TwinNowPlayingCard: NSView {
       favicon.cornerRadius = 3.5
       addSubview(favicon)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)
@@ -350,6 +351,7 @@ final class TwinNowPlayingCard: NSView {
       clip.addSubview(title)
       for view in [caption, favicon, clip] as [NSView] { addSubview(view) }
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       E2EViewFramesTwin.tag(caption, "sidebar.nowPlaying.subtitle")
       E2EViewFramesTwin.tag(favicon, "sidebar.nowPlaying.icon")
       E2EViewFramesTwin.tag(clip, "sidebar.nowPlaying.title")

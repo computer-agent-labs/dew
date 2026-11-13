@@ -232,6 +232,7 @@ final class TwinBackLink: NSView {
     label.stringValue = title
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(title)
     setAccessibilityIdentifier(id)
     E2EViewFramesTwin.tag(self, id)
@@ -360,6 +361,7 @@ final class TwinSelectableRow: NSView, TwinListRow {
     self.subtitle.isHidden = subtitle.isEmpty
     addSubview(self.subtitle)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(title)
     setAccessibilityIdentifier("preferences.row.\(id ?? title)")
     E2EViewFramesTwin.tag(self, "preferences.row.\(id ?? title)")
@@ -490,6 +492,7 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
     chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chevron)
     setAccessibilityRole(.popUpButton)
+    setAccessibilityElement(true)
   }
 
   @available(*, unavailable)
@@ -615,6 +618,7 @@ final class TwinMenuCellList: NSView {
         addSubview(initial)
       }
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(cell.title)
       setAccessibilityIdentifier("preferences.menuCell.\(cell.id ?? cell.title)")
       E2EViewFramesTwin.tag(self, "preferences.menuCell.\(cell.id ?? cell.title)")

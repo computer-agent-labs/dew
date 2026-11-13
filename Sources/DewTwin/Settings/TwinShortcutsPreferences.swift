@@ -417,6 +417,7 @@ final class TwinBasicButton: NSView {
     layer?.addSublayer(glyph)
     layer?.opacity = 0.7
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
   }
 
   @available(*, unavailable)

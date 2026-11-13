@@ -1137,6 +1137,7 @@ final class TwinLazySearch: NSView {
       layer?.cornerCurve = .continuous
       layer?.addSublayer(glyph)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel("Close")
       setAccessibilityIdentifier("lazySearch.close")
       E2EViewFramesTwin.tag(self, "lazySearch.close")
@@ -1554,6 +1555,7 @@ extension TwinLazySearch {
       addSubview(label)
       pointer = TwinPointer(on: self)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)

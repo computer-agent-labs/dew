@@ -686,6 +686,7 @@ final class TwinTabActionButton: NSView {
     layer?.addSublayer(pressLayer)
     pressLayer.addSublayer(glyph)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
   }
 
   /// Holds the glyph: its press scale, apart from the glyph's own turn or mirror.
@@ -778,6 +779,7 @@ final class TwinRenameButton: NSView {
     label.font = .systemFont(ofSize: 13, weight: .semibold)
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
   }
 
   @available(*, unavailable)

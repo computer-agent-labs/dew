@@ -193,6 +193,7 @@ final class TwinApplets: NSView {
       addSubview(favicon)
       addSubview(badge)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(tab.titleForTabRow)
       toolTip2 = TwinToolTip(on: self, app: app, text: { [weak tab] in tab?.titleForTabRow ?? "" })
     }
@@ -295,6 +296,7 @@ final class TwinApplets: NSView {
       outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "lineDashPattern": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(outline)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)

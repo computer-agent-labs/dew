@@ -317,6 +317,7 @@ final class TwinAppletPicker: NSView {
       pin.textColor = .secondaryLabelColor
       if address { addSubview(pin) }
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(choice.name)
       E2EViewFramesTwin.tag(self, "appletPicker.\(choice.id)")
       if !address {

@@ -129,6 +129,7 @@ final class TwinAutofillTab: NSView {
     label.stringValue = title
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(title)
   }
 
@@ -530,6 +531,7 @@ final class TwinCredentialRow: NSView {
     user.lineBreakMode = .byTruncatingTail
     addSubview(user)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(credential.prettyHostWithLabel)
   }
 

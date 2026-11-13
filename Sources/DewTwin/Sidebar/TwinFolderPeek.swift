@@ -556,6 +556,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       }
       title.font = .systemFont(ofSize: 13)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")
     }
 

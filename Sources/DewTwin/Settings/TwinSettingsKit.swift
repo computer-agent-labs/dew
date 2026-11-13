@@ -393,6 +393,7 @@ final class TwinSettingsRowView: NSView {
       addSubview(value)
       layer?.addSublayer(chevron)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(row.title)
       setAccessibilityIdentifier("preferences.link.\(id ?? row.title)")
       E2EViewFramesTwin.tag(self, "preferences.link.\(id ?? row.title)")

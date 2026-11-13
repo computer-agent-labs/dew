@@ -878,6 +878,7 @@ private final class TwinSignInModalLink: NSView, TwinSignInModalPiece {
     label.attributedStringValue = NSAttributedString(string: title, attributes: attributes)
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(title)
     updateAlpha()
   }
@@ -974,6 +975,7 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
     label.stringValue = title
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(title)
   }
 
@@ -1222,20 +1224,5 @@ private final class TwinSignInModalHStack: NSView, TwinSignInModalPiece {
       item.frame = CGRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
       x += s.width + spacing
     }
-  }
-}
-
-// The `ui` suites' window helper (UIToolTipTests.swift's, which the twin leaves out for now): the page preview card's E2E
-// uses it.
-extension UISuites {
-  /// Puts the window clear of the screen's edges. A dev copy can come up filling the screen (its frame is restored
-  /// from whichever copy ran last), and with the top bar's last button in the screen's top right corner the hover
-  /// didn't reach it on the test Mac (2026-11-11), though the same hover did with the window 120 pt in.
-  @MainActor static func keepOffScreenEdges(_ w: NSWindow, _ ctx: E2EContext) async {
-    guard let visible = w.screen?.visibleFrame else { return }
-    let frame = visible.insetBy(dx: 120, dy: 90)
-    guard w.frame != frame else { return }
-    w.setFrame(frame, display: true)
-    await ctx.sleep(0.4)
   }
 }

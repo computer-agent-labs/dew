@@ -297,6 +297,7 @@ final class TwinPromptCard: NSView {
       label.stringValue = spec.title
       addSubview(label)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(spec.title)
       let id = spec.testID ?? "promptModal.button.\(spec.title)"
       setAccessibilityIdentifier(id)

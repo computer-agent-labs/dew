@@ -334,6 +334,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     dot.cornerRadius = 3
     addSubview(badge)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityIdentifier("workspaceRow.tile.\(workspace.id.uuidString)")
     E2EViewFramesTwin.tag(self, "workspaceRow.tile.\(workspace.id.uuidString)")
     let tip = TwinToolTip(on: self, app: app, side: .below) { [weak self] in
@@ -539,6 +540,7 @@ final class TwinWorkspaceRowCreateTile: TwinWorkspaceRowTileBase {
     plus.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(plus)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel("New workspace")
     setAccessibilityIdentifier("workspaceRow.create")
     E2EViewFramesTwin.tag(self, "workspaceRow.create")

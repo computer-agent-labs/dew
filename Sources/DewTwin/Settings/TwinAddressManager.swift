@@ -246,6 +246,7 @@ final class TwinAddressRow: NSView {
     summary.lineBreakMode = .byTruncatingTail
     addSubview(summary)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(text)
   }
 

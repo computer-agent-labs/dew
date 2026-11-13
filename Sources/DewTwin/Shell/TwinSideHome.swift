@@ -30,6 +30,7 @@ class TwinStandardButton: NSView {
     content.wantsLayer = true
     addSubview(content)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
   }
 
   @available(*, unavailable)

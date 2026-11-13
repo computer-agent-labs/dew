@@ -315,6 +315,7 @@ final class TwinSitePreferenceRow: NSView {
     label.stringValue = host.isEmpty ? "Default" : PagePreference.normalizedHost(host) ?? host
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(label.stringValue)
   }
 

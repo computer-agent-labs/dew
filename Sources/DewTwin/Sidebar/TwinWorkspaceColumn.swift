@@ -213,6 +213,7 @@ final class TwinWorkspaceColumn: NSView {
       layer?.addSublayer(dot)
       addSubview(badge)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(workspace.displayTitle)
       observation = TwinObservation(read: { [weak self] in
         guard let self else { return }
@@ -452,6 +453,7 @@ final class NewWorkspaceTile: NSView {
     content.addSublayer(chip)
     content.addSublayer(glyph)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityIdentifier("workspace.create")
   }
 

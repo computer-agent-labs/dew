@@ -185,6 +185,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       label.font = .systemFont(ofSize: 13, weight: .medium)
       addSubview(label)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(title)
     }
     @available(*, unavailable)
@@ -377,6 +378,7 @@ final class TwinIconCustomDrop: NSView {
     addSubview(label)
     registerForDraggedTypes([.fileURL, .png, .tiff])
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel("Drop an image here or click to upload from files")
   }
 

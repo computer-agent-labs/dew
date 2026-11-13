@@ -575,6 +575,7 @@ final class TwinPeekButtons: NSView {
       pressedIn.isHidden = true
       layer?.addSublayer(pressedIn)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)

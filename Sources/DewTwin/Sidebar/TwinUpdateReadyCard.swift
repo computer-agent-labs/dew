@@ -374,6 +374,7 @@ final class TwinUpdateReadyCard: NSView {
       arrow.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(arrow)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel("Restart now")
       setAccessibilityIdentifier("sidebar.updateReady.restart")
     }

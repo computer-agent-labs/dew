@@ -698,6 +698,7 @@ final class TwinSignInButton: NSView, TwinListRow {
     label.lineBreakMode = .byTruncatingMiddle
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(title)
   }
 
@@ -849,6 +850,7 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     arrowBox.layer?.addSublayer(glyph)
     arrowBox.setAccessibilityRole(.button)
+    arrowBox.setAccessibilityElement(true)
     arrowBox.setAccessibilityLabel("Continue")
     arrowBox.setAccessibilityIdentifier(buttonID)
     E2EViewFramesTwin.tag(arrowBox, buttonID)
@@ -945,6 +947,7 @@ final class TwinSignInLink: NSView, TwinListRow {
                                                                                  .foregroundColor: NSColor.secondaryLabelColor])
     addSubview(label)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel(title)
   }
 

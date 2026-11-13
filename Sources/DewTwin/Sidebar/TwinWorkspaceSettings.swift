@@ -364,6 +364,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       addSubview(name)
       layer?.addSublayer(chevron)
       setAccessibilityRole(.popUpButton)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)

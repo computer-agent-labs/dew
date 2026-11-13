@@ -698,6 +698,7 @@ final class TwinMiniWindowActions: NSView {
       icon.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
       content.layer?.addSublayer(icon)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
     }
 
     @available(*, unavailable)

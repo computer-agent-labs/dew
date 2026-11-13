@@ -54,6 +54,7 @@ final class TwinTopBarButton: NSView {
     }
     setAccessibilityIdentifier(identifier)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     updateImage()
     E2EViewFramesTwin.tag(self, identifier)
   }
@@ -70,6 +71,11 @@ final class TwinTopBarButton: NSView {
   }
 
   private func updateImage(animated: Bool = false) {
+    // SwiftUI's `Button { } label: { Image(systemName:) }` reads as the symbol's own name ("Left Sidebar"); Dew's own
+    // symbols have none (the label set by its caller stands).
+    if let name = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription {
+      setAccessibilityLabel(name)
+    }
     updateLook(animated: animated)
     invalidateIntrinsicContentSize()
     needsLayout = true

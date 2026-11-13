@@ -139,6 +139,7 @@ final class TwinCrashNoteCard: NSView {
       label.font = .systemFont(ofSize: 12, weight: .bold)
       addSubview(label)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(title)
       setAccessibilityIdentifier(id)
       E2EViewFramesTwin.tag(self, id)
@@ -190,6 +191,7 @@ final class TwinCrashNoteCard: NSView {
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(glyph)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel("Close")
       setAccessibilityIdentifier("sidebar.crashNote.close")
       E2EViewFramesTwin.tag(self, "sidebar.crashNote.close")

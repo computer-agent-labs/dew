@@ -270,6 +270,7 @@ final class TwinCopyField: NSView {
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
     setAccessibilityLabel("Copy \(text)")
   }
 
@@ -436,6 +437,7 @@ final class TwinAutoSyncGrid: NSView {
       self.text.stringValue = text
       addSubview(self.text)
       setAccessibilityRole(.button)
+      setAccessibilityElement(true)
       setAccessibilityLabel(title)
       if selected { setAccessibilityValue("selected") }
     }

@@ -785,6 +785,7 @@ final class TwinBreadcrumb: NSView {
     addSubview(name)
     addSubview(slash)
     setAccessibilityRole(.button)
+    setAccessibilityElement(true)
   }
 
   @available(*, unavailable)

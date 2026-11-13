@@ -367,6 +367,7 @@ final class TwinTopBar: NSView {
     // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
     focusMode.changeMotion = layoutMotion
     focusMode.symbol = app.focus.focusMode ? "target" : "circle.circle"
+    focusMode.setAccessibilityLabel(app.focus.focusMode ? "Leave focus mode" : "Enter focus mode")
     let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     let showsDewAgent = dewAgentActive || rewording || app.backend?.ai.isOn(.chat) != false
