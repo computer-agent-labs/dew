@@ -47,13 +47,15 @@ enum TwinSettings {
     var title: String?
     var footer: String?
     var rows: [Row]
+    /// Space under the group (`.padding(.bottom, …)`: Settings › AI's Agents).
+    var bottom: CGFloat = 0
   }
 
   /// What a page shows apart from its values: its groups, rows, their kinds and words. The same shape after a change
   /// keeps the rows and refreshes their values (a clicked switch slides, as today's keeps its switch); another rebuilds.
   static func shape(_ groups: [Group]) -> String {
     groups.map { g in
-      "\(g.title ?? "")#\(g.footer ?? "")#" + g.rows.map { r in
+      "\(g.title ?? "")#\(g.footer ?? "")#\(g.bottom)#" + g.rows.map { r in
         let kind: String
         switch r.control {
         case .none: kind = "none"
@@ -142,7 +144,7 @@ final class TwinSettingsPage: NSView {
     for (k, g) in groups.enumerated() {
       let gh = g.height(width: bounds.width)
       g.frame = CGRect(x: 0, y: y, width: bounds.width, height: gh)
-      y += gh + (k + 1 < groups.count ? 24 : 0)
+      y += gh + built[k].bottom + (k + 1 < groups.count ? 24 : 0)
     }
     column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, y + 24))
   }
@@ -436,7 +438,7 @@ final class TwinSettingsRowView: NSView {
   }
 
   func height(width: CGFloat) -> CGFloat {
-    if let make = row.custom { return make(width).height }
+    if let make = row.custom { return make(width - row.indent).height }
     let textWidth = max(0, width - 28 - row.indent - controlSize.width - 12)
     var h = ceil(title.intrinsicContentSize.height)
     if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height) }
@@ -447,7 +449,7 @@ final class TwinSettingsRowView: NSView {
     super.layout()
     let appearance = effectiveAppearance
     if let custom, let make = row.custom {
-      custom.frame = CGRect(x: 0, y: 0, width: bounds.width, height: make(bounds.width).height)
+      custom.frame = CGRect(x: row.indent, y: 0, width: bounds.width - row.indent, height: make(bounds.width - row.indent).height)
       return
     }
     var end = bounds.width - 14

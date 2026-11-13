@@ -465,6 +465,7 @@ enum TwinGeneralPreferences {
   }
 
 
+
   /// The setup's order (Magic first), then Custom.
   enum ThemeLooks {
     static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system, .custom]
