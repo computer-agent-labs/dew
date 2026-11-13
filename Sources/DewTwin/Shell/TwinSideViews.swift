@@ -52,8 +52,8 @@ final class TwinSideViews: NSView {
       } else if let group3 = Group3Shell.sideView(app: app) {
         view = group3
       } else {
-        view = NSView()
-        TwinStub.notBuilt("side view \(type)")
+        // `default: SplitScreenHomeView()` (tags, to-dos, a side page's slot without one, other side modals).
+        view = TwinSplitHome(app: app)
       }
       addSubview(view)
       current = (type, view)
