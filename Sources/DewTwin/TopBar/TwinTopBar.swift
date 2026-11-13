@@ -398,11 +398,14 @@ final class TwinTopBar: NSView {
       old.view.removeFromSuperview()
       extensionTitle = nil
     }
-    mainPill.isHidden = !showsMain
+    // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
+    // pill kept drawing the last page's title and buttons.
+    let mainTab = split ? app.mainPaneTab : app.focusedTab
+    mainPill.isHidden = !showsMain || mainTab == nil
     if showsMain {
       let start = (showsLeft ? leftWidth : 0) + (sidebarVisible ? Self.cardInset : 0)
       let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
-      mainPill.tab = split ? app.mainPaneTab : app.focusedTab
+      mainPill.tab = mainTab
       mainPill.ink = mainInk
       put(mainPill, CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight))
     }
