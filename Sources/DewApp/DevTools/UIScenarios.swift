@@ -185,7 +185,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
-      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes,
+      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -858,6 +858,40 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(600))
         }
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("peekframes.txt"), atomically: true, encoding: .utf8)
+      case .bigswitch:
+        // A switch into and out of a 500-page workspace, 3 times each way (`bigswitch.txt`): per switch, the time from the
+        // switch to the end of its run-loop turn (layout and commit included), the list's rows and the row views it made,
+        // the row layouts, and the window's views (what AppKit walks for the next key view). The same in both builds.
+        guard let home = app.currentWorkspace else { break }
+        let big = app.actions.createWorkspace(title: "Big", icon: "📚", goTo: false)
+        for i in 0..<500 { big.addToTabs(BrowserTab(url: URL(string: "https://example.com/page/\(i)")!, title: "Big page \(i)")) }
+        try? await Task.sleep(for: .milliseconds(500))
+        func views(_ v: NSView) -> Int { 1 + v.subviews.reduce(0) { $0 + views($1) } }
+        var log = ""
+        for round in 0..<3 {
+          for target in [big, home] {
+            SwitchCost.reset()
+            SidebarCellCounters.layouts = 0
+            SidebarCellCounters.layoutMs = 0
+            SidebarCellCounters.rootLayouts = 0
+            let t0 = CACurrentMediaTime()
+            SwitchCost.untilEndOfTurn("bigswitch.turn")
+            app.actions.goToWorkspace(target)
+            let call = (CACurrentMediaTime() - t0) * 1000
+            try? await Task.sleep(for: .milliseconds(600))
+            let turn = SwitchCost.stats["bigswitch.turn"]?.ms ?? -1
+            var made = 0
+            app.dragController.tabList?.table?.enumerateAvailableRowViews { _, _ in made += 1 }
+            let rows = app.dragController.tabList?.rows.count ?? -1
+            let parts = SwitchCost.stats.filter { $0.key != "bigswitch.turn" }.sorted { $0.value.ms > $1.value.ms }.prefix(6)
+              .map { "\($0.key) \(String(format: "%.1f", $0.value.ms))ms×\($0.value.count)" }.joined(separator: ", ")
+            log += String(format: "round %d to %@: call %.1f ms, to end of turn %.1f ms; list rows %d, row views made %d, row layouts %d (%.1f ms), root layouts %d, window views %d; parts: %@\n",
+                          round, target === big ? "Big (500)" : "Home", call, turn, rows, made, SidebarCellCounters.layouts,
+                          SidebarCellCounters.layoutMs, SidebarCellCounters.rootLayouts, window.contentView.map(views) ?? -1, parts)
+          }
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("bigswitch.txt"), atomically: true, encoding: .utf8)
+        app.actions.deleteWorkspace(big, undoable: false, userInitiated: false)
       case .slideframes:
         // The slides `shell-perf/core` presses, each captured on every frame it can, there and back
         // (`slideframes-<slide>-<way>-f<NN>.png`, times in `slideframes.txt`): the motion proof's frames,
