@@ -9,7 +9,7 @@ import DewCore
 /// ⌘F's bar slides in over the page's top from under the header; the page's questions (and "Open subpage?") show over a
 /// 10 % scrim on the page, fading over 0.2 s.
 ///
-/// Not built yet: "Still waiting for…", the stuck or crashed page's card, the page's pop-ups and a Peek over the page,
+/// A stuck or crashed page frosts over with its card. Not built yet: "Still waiting for…", the page's pop-ups and a Peek over the page,
 /// the command modals (`TwinStub`). The toasts show over the card while it's key.
 @MainActor
 final class TwinMiniWindowRoot: NSView {
@@ -685,6 +685,17 @@ final class TwinMiniWindowTip: NSView {
     layer?.shadowOpacity = 0.3
     layer?.shadowRadius = 10
     layer?.shadowOffset = CGSize(width: 0, height: -7)
+    // `withElevation(.high)`'s faint wide shadow (9 % r80 4 down), outside the tip only, so it can't tint the accent.
+    wide.actions = ["bounds": NSNull(), "position": NSNull()]
+    wideShape.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull()]
+    wideShape.shadowColor = NSColor.black.cgColor
+    wideShape.shadowOpacity = 0.09
+    wideShape.shadowRadius = 80
+    wideShape.shadowOffset = CGSize(width: 0, height: 4)
+    wide.addSublayer(wideShape)
+    wideMask.fillRule = .evenOdd
+    wide.mask = wideMask
+    layer?.insertSublayer(wide, at: 0)
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
     keysLabel.font = .systemFont(ofSize: 12)
     let shortcuts = app.commandSystem?.env.shortcuts
@@ -703,7 +714,23 @@ final class TwinMiniWindowTip: NSView {
     setAccessibilityIdentifier("miniWindow.tip")
     E2EViewFramesTwin.tag(self, "miniWindow.tip.\(tab.id.uuidString)")
     E2EViewFramesTwin.tag(close, "miniWindow.tip.dismiss")
-    TwinStub.notBuilt("mini-window tip's wide faint shadow")
+  }
+
+  private let wide = TwinStillLayer()
+  private let wideShape = TwinStillLayer()
+  private let wideMask = TwinStillShapeLayer()
+
+  private func layoutWideShadow() {
+    let reach: CGFloat = 200
+    wide.frame = bounds.insetBy(dx: -reach, dy: -reach)
+    wideShape.frame = wide.bounds
+    let shape = TwinShapes.continuous(CGRect(x: reach, y: reach, width: bounds.width, height: bounds.height), radius: 9)
+    wideShape.shadowPath = shape
+    let mask = CGMutablePath()
+    mask.addRect(wide.bounds)
+    mask.addPath(shape)
+    wideMask.frame = wide.bounds
+    wideMask.path = mask
   }
 
   @available(*, unavailable)
@@ -728,6 +755,7 @@ final class TwinMiniWindowTip: NSView {
     let appearance = effectiveAppearance
     let accent = app.palette.accent
     layer?.backgroundColor = accent.cgColor(in: appearance)
+    layoutWideShadow()
     let ink = NSColor.white.readable(on: accent)
     titleLabel.textColor = ink
     keysLabel.textColor = ink.opacity(0.9)
