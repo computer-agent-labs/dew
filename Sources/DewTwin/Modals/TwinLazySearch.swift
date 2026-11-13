@@ -623,7 +623,7 @@ final class TwinLazySearch: NSView {
         // The secondary action's pill before it ("Duplicate ⌘↩").
         if let secondary = option.secondaryAction {
           let pill = self.pill ?? {
-            let pill = SecondaryPill(model: model)
+            let pill = SecondaryPill(model: model, owner: owner)
             addSubview(pill)
             self.pill = pill
             return pill
@@ -1076,13 +1076,15 @@ final class TwinLazySearch: NSView {
   /// (50 % while it's the chosen action, its ink then primary, else secondary), r5. The pointer on it chooses it.
   final class SecondaryPill: NSView {
     private let model: LazySearchModel
+    private weak var owner: TwinLazySearch?
     private let label = TwinLabel(labelWithString: "")
     private let command = TwinStillLayer()
     private let ret = TwinStillLayer()
     private var tracking: NSTrackingArea?
 
-    init(model: LazySearchModel) {
+    init(model: LazySearchModel, owner: TwinLazySearch?) {
       self.model = model
+      self.owner = owner
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 5
@@ -1153,7 +1155,9 @@ final class TwinLazySearch: NSView {
       if window == nil { model.manualUseSecondaryAction = false }
     }
     override var isHidden: Bool {
-      didSet { if isHidden && !oldValue { model.manualUseSecondaryAction = false } }
+      didSet {
+        if isHidden && !oldValue { model.manualUseSecondaryAction = false }
+      }
     }
   }
 
