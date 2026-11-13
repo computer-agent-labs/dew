@@ -374,6 +374,8 @@ final class TwinWorkspaceColumnPreview: NSView {
       _ = ws.tabs.map(\.id)
       _ = self.app.actions.showsApplets(in: ws)
       _ = self.app.library.applets(for: ws).count
+      // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
+      if self.app.preferences.lockedSectionEnabled { _ = TwinSidebar.titleToList(of: ws) }
     }, changed: { [weak self] _ in self?.refresh() })
     refresh()
   }
@@ -386,6 +388,8 @@ final class TwinWorkspaceColumnPreview: NSView {
   override func resetCursorRects() {}
   override var acceptsFirstResponder: Bool { false }
   override func isAccessibilityElement() -> Bool { false }
+  /// `.accessibilityHidden(true)`: nothing of it (the live rows' elements and ids) in the tree.
+  override func accessibilityChildren() -> [Any]? { [] }
 
   /// The rows again (its pages changed, or its height).
   func refresh() {
@@ -410,8 +414,15 @@ final class TwinWorkspaceColumnPreview: NSView {
     rows = []
     let built = SidebarRowsBuilder.rows(for: workspace, drag: nil)
       .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
+    actions.isHidden = app.preferences.lockedSectionEnabled
     for (index, row) in built.enumerated() {
-      let view = Self.content(for: row, atTop: index == 0, app: app).view(reusing: nil)
+      // The line drawn only (`WorkspaceActionsPreview`); drop areas clear (`PreviewRow`: `Color.clear` at the row's pitch).
+      let view: NSView
+      if case .actions = row.kind {
+        view = ActionsPreviewRow(app: app, workspace: workspace, atTop: index == 0)
+      } else {
+        view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
+      }
       view.setAccessibilityElement(false)
       addSubview(view)
       rows.append(view)
@@ -422,18 +433,16 @@ final class TwinWorkspaceColumnPreview: NSView {
 
   private var rowsBuilt: [SidebarRow] = []
 
-  /// `TabListController.makeRowContent`.
-  static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent {
+  /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and a drop area (clear).
+  static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent? {
     switch row.kind {
+    case .actions, .lockDropArea, .emptyDropArea, .folderDropArea: return nil
+    case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
     case .tab(let tab, let section): return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
-    case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
-    case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
-    // The locked section's rows (main's Lock, `SidebarRows.Kind`): 06ea52fad ports them to the preview.
-    default: return RowContent(app: app, kind: .notBuilt("the locked section's rows in the swipe preview"))
     }
   }
 
@@ -442,16 +451,18 @@ final class TwinWorkspaceColumnPreview: NSView {
     let card = (row.card?.paddingTop ?? 0) + (row.card?.paddingBottom ?? 0)
     switch row.kind {
     case .header: return TabListRowMetrics.dividerHeight(atTop: atTop)
+    case .actions: return TabListRowMetrics.actionsRowHeight(atTop: atTop)
+    case .sideLockLine: return TabListRowMetrics.sideLockLineHeight
+    case .lockDropArea: return Metrics.tabRowPitch
     case .tab, .folder: return Metrics.tabRowPitch + card
     case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight + card
-    default: return Metrics.tabRowPitch
     }
   }
 
   override func layout() {
     super.layout()
-    guard workspace != nil else { return }
+    guard let workspace else { return }
     let width = bounds.width
     var y: CGFloat = 0
     // The applets, 16 pt above the title (the row on: no tile to centre on).
@@ -461,9 +472,16 @@ final class TwinWorkspaceColumnPreview: NSView {
       y += h + 16
     }
     title.frame = CGRect(x: 0, y: y, width: width, height: Metrics.tabPillHeight)
-    y += Metrics.tabPillHeight + 2
-    actions.frame = CGRect(x: 0, y: y, width: width, height: 22)
-    y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    y += Metrics.tabPillHeight
+    // With Classic sidebar on, as the column has it: 2 pt to the fixed line, in its row's height at the top (22 + 6);
+    // otherwise the list draws its own line and the title keeps `titleToList` from the list.
+    if app.preferences.lockedSectionEnabled {
+      y += TwinSidebar.titleToList(of: workspace)
+    } else {
+      y += TwinSidebar.titleToActions
+      actions.frame = CGRect(x: 0, y: y, width: width, height: TabListRowMetrics.actionsHeight)
+      y += TabListRowMetrics.actionsRowHeight(atTop: true)
+    }
     // The rows at the column's width (the list's insets put them there).
     for (index, (view, row)) in zip(rows, rowsBuilt).enumerated() {
       let h = Self.height(row, atTop: index == 0)
@@ -705,6 +723,32 @@ final class TwinWorkspaceColumnPreview: NSView {
   }
 
   /// The workspace's actions row at rest (`WorkspaceActionsRow`: the hairline, Tidy's broom, Clear), drawn only.
+  /// The list's line as a preview row (`PreviewRow`'s `.actions`): the line drawn only, in its row's height, the room
+  /// above it when it isn't the first row.
+  final class ActionsPreviewRow: NSView {
+    private let line = ActionsPreview()
+    private let atTop: Bool
+
+    init(app: AppState, workspace: Workspace, atTop: Bool) {
+      self.atTop = atTop
+      super.init(frame: .zero)
+      line.app = app
+      line.workspace = workspace
+      addSubview(line)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+      super.layout()
+      line.frame = CGRect(x: 0, y: atTop ? 0 : TabListRowMetrics.actionsRoomBelow, width: bounds.width, height: TabListRowMetrics.actionsHeight)
+    }
+  }
+
   final class ActionsPreview: NSView {
     weak var app: AppState?
     weak var workspace: Workspace? { didSet { needsLayout = true } }
@@ -738,7 +782,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
       let showsTidy = tidy != nil
       let canTidy = tidy?.canTidy ?? false
-      let canClear = workspace.tabs.contains { !$0.locked }
+      let canClear = workspace.tabs.contains(where: LockedSection.isClearTarget)
       let ink = NSColor.labelColor.opacity(0.65)
       // From the right: Clear (12 pt medium, 7 pt each side), 4 pt, the broom in a 26 pt box; the hairline before them.
       let right = bounds.width - (Metrics.tabContentInset - 10)
