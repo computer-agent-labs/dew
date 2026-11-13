@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import UniformTypeIdentifiers
 
 /// The emoji and icon picker (Rows/FolderRowViews.swift's `FolderIconPicker` and Rows/WorkspaceViews.swift's
 /// `WorkspaceIconEditor`, in AppKit): tabs (Emojis, Icons; headline medium, the accent on the accent at 10 % for the one
@@ -7,7 +8,11 @@ import DewCore
 /// seven across, each cell 35 pt (the emoji at title size, the symbol at title 2), the accent at 20 % hovered and 50 %
 /// for the picked one (r8). The workspace's picker heads its emoji groups with their names.
 ///
-/// Not built yet: the workspace's Custom tab (an image file or link), the tab highlight's slide (`TwinStub`).
+/// The workspace's Custom tab: a big drop area (the accent at 10 %, r8: photo.badge.plus.fill at 55 pt over "Drop an image
+/// here or click to upload from files", callout, the accent) that takes a dropped image or opens one from files, and 10 pt
+/// under it a rounded field for a link to a website (its icon) or an image.
+///
+/// Not built yet: the tab highlight's slide (`TwinStub`).
 @MainActor
 final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -25,6 +30,11 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private let scroll = NSScrollView()
   private let grid: Grid
   let width: CGFloat
+  /// The Custom tab's (`storeIcon(from:)`, and a pasted link: an image, or the site's icon).
+  var customImage: ((URL) -> Void)?
+  var customLink: ((URL) -> Void)?
+  private lazy var drop = TwinIconCustomDrop(app: app) { [weak self] url in self?.customImage?(url) }
+  private let link = NSTextField()
 
   init(app: AppState, sections: Bool, hasDefault: Bool, width: CGFloat, selected: @escaping () -> String?, onPick: @escaping (String?) -> Void) {
     self.app = app
@@ -75,9 +85,14 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
 
   @objc private func pickDefault() { onPick(nil) }
 
+  /// Return in the link field: an http(s) link to an image is the icon; any other page's site gives its icon.
+  @objc private func submitLink() {
+    guard let url = URL(string: link.stringValue), url.scheme?.hasPrefix("http") == true else { return }
+    customLink?(url)
+  }
+
   private func select(tab: Int) {
     self.tab = tab
-    if tab == 2 { TwinStub.notBuilt("workspace icon picker's Custom tab") }
     reload()
   }
 
@@ -121,7 +136,27 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     for view in [field, scroll] as [NSView] { view.isHidden = !showsGrid }
     searchBox.isHidden = !showsGrid
     glass.isHidden = !showsGrid
-    guard showsGrid else { return }
+    if !showsGrid {
+      // `customTab`: the drop area over the link field, 10 pt apart.
+      if drop.superview == nil {
+        addSubview(drop)
+        link.bezelStyle = .roundedBezel
+        link.isBezeled = true
+        link.font = .systemFont(ofSize: 13)
+        link.placeholderString = "Paste link to a website or image…"
+        link.target = self
+        link.action = #selector(submitLink)
+        addSubview(link)
+      }
+      drop.isHidden = false
+      link.isHidden = false
+      let lh = link.intrinsicContentSize.height
+      link.frame = CGRect(x: 12, y: bounds.height - 12 - lh, width: bounds.width - 24, height: lh)
+      drop.frame = CGRect(x: 12, y: y, width: bounds.width - 24, height: max(0, link.frame.minY - 10 - y))
+      return
+    }
+    drop.isHidden = true
+    link.isHidden = true
     let fh = field.intrinsicContentSize.height
     let box = CGRect(x: 12, y: y, width: bounds.width - 24, height: fh + 12)
     searchBox.frame = box
@@ -317,5 +352,72 @@ final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
     popover = nil
     shownID = nil
     if let app, app.sidebar.iconPickerItemID == id { app.sidebar.iconPickerItemID = nil }
+  }
+}
+
+/// The Custom tab's drop area (`customTab`'s button with `.onDrop(of: [.image, .fileURL])`): a click opens an image from
+/// files, a dropped image or image file becomes the icon.
+@MainActor
+final class TwinIconCustomDrop: NSView {
+  private let app: AppState
+  private let take: (URL) -> Void
+  private let glyph = TwinStillLayer()
+  private let label = TwinWrapLabel(wrappingLabelWithString: "Drop an image here or click to upload from files")
+
+  init(app: AppState, take: @escaping (URL) -> Void) {
+    self.app = app
+    self.take = take
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 8
+    layer?.cornerCurve = .continuous
+    layer?.addSublayer(glyph)
+    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+    label.alignment = .center
+    addSubview(label)
+    registerForDraggedTypes([.fileURL, .png, .tiff])
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Drop an image here or click to upload from files")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let accent = app.palette.accent
+    layer?.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
+    label.textColor = accent
+    let image = TwinSymbols.image("photo.badge.plus.fill", pointSize: 55, color: accent, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+    let gs = image?.size ?? .zero
+    let lh = ceil(label.sizeThatFits(NSSize(width: bounds.width + 4, height: .greatestFiniteMagnitude)).height)
+    let total = gs.height + 8 + lh
+    var y = (bounds.height - total) / 2
+    if let image {
+      glyph.contents = image.image
+      glyph.contentsScale = image.scale
+      glyph.frame = CGRect(x: (bounds.width - gs.width) / 2, y: y, width: gs.width, height: gs.height)
+    }
+    y += gs.height + 8
+    label.frame = CGRect(x: -2, y: y, width: bounds.width + 4, height: lh)
+  }
+
+  override func mouseDown(with event: NSEvent) {}
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.image]
+    if panel.runModal() == .OK, let url = panel.url { take(url) }
+  }
+
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }
+
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+    for url in urls { take(url) }
+    return true
   }
 }

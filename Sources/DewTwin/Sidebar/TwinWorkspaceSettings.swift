@@ -151,6 +151,12 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
                                   guard let self, let icon else { return }
                                   self.app.actions.editWorkspace(self.workspace, icon: icon, iconURL: .some(nil))
                                 })
+      let ws = workspace
+      view.customImage = { [weak app] url in app?.storeWorkspaceIcon(from: url, for: ws) }
+      view.customLink = { [weak app] url in
+        let isImage = ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "ico"].contains(url.pathExtension.lowercased())
+        app?.actions.editWorkspace(ws, iconURL: .some(isImage ? url : FaviconLoader.faviconURL(forSite: url)))
+      }
       addSubview(view)
       picker = view
     } else if editing != .icon, let view = picker {
