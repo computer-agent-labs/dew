@@ -1,11 +1,11 @@
 import Foundation
 
-/// Site Search for any website. Three sources, best first:
+/// Site Search for the sites that have a search of their own; the rest complete on Tab. Two sources, best first:
 /// 1. The built-in keywords and yours (Settings › General › Site Search).
 /// 2. A site's own search, learned from your history (a site is added once you've searched there): a page
 ///    address with a search parameter (`/search?query=…`, `?q=…`) is that site's search address.
-/// 3. Any other site: your search engine, limited to that site (`site:bookface.ycombinator.com …`).
-/// A web app of the catalog (Slack, Notion…) has its own scope instead, with its places and its own search.
+/// A site with neither has no Site Search: your engine limited to it (`site:…`) isn't the site's search.
+/// A web app of the catalog (Slack, YouTube, Spotify…) has its own scope instead, with its places and its own search.
 extension SiteSearch {
   /// Query names that always hold what was searched; `weakKeys` only on a search page ("/search?s=…").
   static let strongKeys: Set<String> = ["q", "query", "search_query", "search", "searchterm", "search_term", "keyword", "keywords"]
@@ -104,12 +104,6 @@ extension SiteSearch {
     }
     let port = components.port.map { ":\($0)" } ?? ""
     return "\(scheme)://\(host)\(port)\(path)?\(query.joined(separator: "&"))"
-  }
-
-  /// A site's search with your search engine: `site:host` before what's typed.
-  public static func onEngine(host: String, name: String, engine: SearchEngine) -> SiteSearch {
-    let template = engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: "site%3A\(host)%20[searchTerms]")
-    return SiteSearch(keyword: keyword(for: name), name: name, engine: .custom(template))
   }
 
   /// The site's name at the end of a page title ("Demo Day RSVP | Bookface" → "Bookface"), when there is one.

@@ -185,10 +185,16 @@ final class LazySearchModelTests: XCTestCase {
     model.stepBack()
     XCTAssertNil(model.filter, "⌫ on the empty field goes back")
 
-    // With text typed, Tab goes to the row with the tab key (2026-11-12): GitHub's places here.
+    // With text typed, Tab goes where the highlighted row goes, and only there: GitHub's row to its places.
     let typing = makeModel()
     typing.searchText = "git"
-    XCTAssertNotNil(typing.tabTargetIndex)
+    let github = try! XCTUnwrap(typing.flatOptions.firstIndex { typing.tabMode(for: $0) == .filter(.app(id: "github", name: "GitHub")) })
+    for index in typing.flatOptions.indices where typing.tabMode(for: typing.flatOptions[index]) == nil {
+      typing.highlightedIndex = index
+      XCTAssertNil(typing.tabTargetIndex, "\(typing.flatOptions[index].title): no tab key, Tab completes or moves on")
+    }
+    typing.highlightedIndex = github
+    XCTAssertEqual(typing.tabTargetIndex, github)
     XCTAssertTrue(typing.handleTab())
     XCTAssertEqual(typing.filter, .app(id: "github", name: "GitHub"))
     // Nothing to go to: Tab moves the highlight or accepts the grey text, as before.
@@ -320,9 +326,9 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.tabTargetIndex.map { model.flatOptions[$0].title }, "Commands")
   }
 
-  /// Every website has a Site Search from its row: its own search when history shows one, else your engine on that
-  /// site.
-  func testEveryWebsiteRowHasASiteSearch() {
+  /// A site searched on (in history) has a Site Search from its row; a site with no search of its own has none: your
+  /// engine limited to the site isn't its search.
+  func testOnlySitesWithTheirOwnSearchHaveASiteSearch() {
     context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/search?query=pricing&tab=posts")!,
                                         lastVisitTitle: "Search | Bookface", visitScore: 300))
     context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/posts/1")!,
@@ -334,6 +340,9 @@ final class LazySearchModelTests: XCTestCase {
     let model = makeModel()
     model.searchText = "bookface"
     XCTAssertEqual(model.flatOptions.filter { $0.title == "Search Bookface" }.count, 1, "a site searched on is offered by name, once")
+    // ("bookface" is that site's keyword: its own row takes the tab key. A page of it, found by its title:)
+    XCTAssertEqual(model.tabTarget.map { model.flatOptions[$0.index].title }, "Search Bookface")
+    model.searchText = "demo day"
     let page = try! XCTUnwrap(model.flatOptions.first { $0.url?.host() == "forum.example.com" && $0.style != .command })
     XCTAssertEqual(model.siteSearch(forPage: page)?.engine.searchURLTemplate,
                    "https://forum.example.com/search?query=[searchTerms]&tab=posts", "its own search, learned from history")
@@ -344,8 +353,11 @@ final class LazySearchModelTests: XCTestCase {
     model.stepBack()
     model.searchText = "a post"
     let other = try! XCTUnwrap(model.flatOptions.first { $0.url?.host() == "blog.example.org" })
-    XCTAssertEqual(model.siteSearch(forPage: other)?.engine.searchURLTemplate,
-                   "https://www.google.com/search?q=site%3Ablog.example.org%20[searchTerms]", "no search known: Google on that site")
+    XCTAssertNil(model.siteSearch(forPage: other), "no search of its own: no Site Search (not Google on that site)")
+    model.highlightedIndex = model.flatOptions.firstIndex(of: other)!
+    XCTAssertNil(model.tabTargetIndex, "no tab key on it")
+    XCTAssertFalse(model.handleTab(), "Tab completes or moves on instead")
+    XCTAssertNil(model.siteSearch)
     XCTAssertEqual(SiteSearch.learned(from: context.history).map(\.keyword), ["bookface", "investorsycombinator"])
     XCTAssertNil(SiteSearch.searchTemplate(in: URL(string: "https://www.google.com/search?q=x")!), "a search engine isn't a site")
     XCTAssertNil(SiteSearch.searchTemplate(in: URL(string: "https://example.com/item?s=5")!), "a weak key off a search page")
@@ -357,6 +369,85 @@ final class LazySearchModelTests: XCTestCase {
       HistoryEntry(url: URL(string: "https://docs.beta.com/search?q=b")!, lastVisitTitle: "B", visitScore: 100),
     ])
     XCTAssertEqual(docs.map(\.keyword), ["docs", "docsbeta"])
+    // The second Bookface has no row of its own: its keyword's tab key shows on the highlighted row, and says so.
+    let second = makeModel()
+    second.searchText = "investorsycombinator"
+    let target = try! XCTUnwrap(second.tabTarget)
+    XCTAssertEqual(target.index, second.highlightedIndex)
+    guard case .site(let site) = target.mode else { return XCTFail("a keyword's Site Search: \(target.mode)") }
+    XCTAssertEqual(site.keyword, "investorsycombinator")
+    XCTAssertTrue(second.handleTab())
+    XCTAssertEqual(second.siteSearch?.keyword, "investorsycombinator")
+    // Whatever is highlighted, the key shows on a row that draws it (not a passage of a page you read).
+    let probe = makeModel()
+    probe.searchText = "investorsycombinator"
+    for index in probe.flatOptions.indices {
+      let model = makeModel()
+      model.searchText = "investorsycombinator"
+      model.highlightedIndex = index
+      let row = try! XCTUnwrap(model.tabTarget.flatMap { model.flatOptions[safe: $0.index] })
+      XCTAssertTrue(row.style != .passage && row.style != .history, "highlighted \(index): the key on \(row.title)")
+    }
+  }
+
+  /// "sop" with sophie.com highlighted: Tab fills in sophie.com (the grey completion), as it always did; a row further
+  /// down with a Site Search never takes Tab, so Tab still completes everywhere.
+  func testTabCompletesAWebsiteWithNoSearchOfItsOwn() {
+    context.history.append(HistoryEntry(url: URL(string: "https://sophie.com/")!, lastVisitTitle: "Sophie", visitScore: 900, lastVisit: Date()))
+    context.history.append(HistoryEntry(url: URL(string: "https://soprano-shop.com/search?q=arias")!, lastVisitTitle: "arias | Soprano Shop",
+                                        visitScore: 200))
+    context.history.append(HistoryEntry(url: URL(string: "https://soprano-shop.com/sheet/12")!, lastVisitTitle: "Sheet music | Soprano Shop",
+                                        visitScore: 200))
+    let model = makeModel()
+    model.searchText = "sop"
+    let sophie = try! XCTUnwrap(model.flatOptions.firstIndex { $0.url?.host() == "sophie.com" })
+    let shop = try! XCTUnwrap(model.flatOptions.firstIndex { $0.url?.host() == "soprano-shop.com" && $0.style != .command })
+    XCTAssertNotNil(model.siteSearch(forPage: model.flatOptions[shop]), "the other site has a search of its own")
+    model.highlightedIndex = sophie
+    XCTAssertNil(model.tabTargetIndex, "no tab key anywhere: the highlighted row has no search, and Tab acts on it alone")
+    XCTAssertFalse(model.handleTab(), "the field takes Tab: it accepts the grey completion")
+    XCTAssertNil(model.siteSearch)
+    XCTAssertEqual(model.ghostText.completion, "hie.com/")
+    model.acceptGhostCompletion()
+    XCTAssertEqual(model.searchText, "sophie.com/")
+    // The shop's row highlighted: Tab searches that shop.
+    model.searchText = "sop"
+    model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { $0.url?.host() == "soprano-shop.com" && $0.style != .command })
+    XCTAssertEqual(model.tabTargetIndex, model.highlightedIndex)
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.siteSearch?.name, "Soprano Shop")
+  }
+
+  /// A search suggestion shown in the field (grey): Tab fills it in, it doesn't open a Site Search.
+  func testTabFillsInASearchSuggestion() {
+    context.history.append(HistoryEntry(url: URL(string: "https://bestpizza.example.com/menu")!, lastVisitTitle: "best pizza menu",
+                                        visitScore: 50, lastVisit: Date()))
+    context.history.append(HistoryEntry(url: URL(string: "https://bestpizza.example.com/search?q=margherita")!,
+                                        lastVisitTitle: "margherita | Best Pizza", visitScore: 50))
+    let model = makeModel()
+    model.searchText = "best pizz"
+    model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { isSearch($0) })
+    model.setAutocompleteSuggestion("best pizza near me")
+    XCTAssertEqual(searchRow(model)?.title, "best pizza near me")
+    XCTAssertNil(model.tabTargetIndex)
+    XCTAssertFalse(model.handleTab(), "the field takes Tab")
+    XCTAssertNil(model.siteSearch)
+    XCTAssertEqual(model.ghostText.completion, "a near me")
+    model.acceptGhostCompletion()
+    XCTAssertEqual(model.searchText, "best pizza near me")
+  }
+
+  /// A keyword typed in full opens its mode whatever row is highlighted ("yt" → Search YouTube).
+  func testAKeywordOpensItsModeFromAnyRow() {
+    let probe = makeModel()
+    probe.searchText = "yt"
+    for index in probe.flatOptions.indices {
+      let model = makeModel()
+      model.searchText = "yt"
+      model.highlightedIndex = index
+      XCTAssertTrue(model.handleTab())
+      XCTAssertEqual(model.siteSearch?.name, "YouTube", "highlighted: \(model.flatOptions[safe: index]?.title ?? "")")
+    }
   }
 
   /// The highlighted page's ✕: an open page closes; Duplicate ⌘⏎ clicked duplicates.

@@ -19,7 +19,7 @@ struct LazySearchRow: View {
   /// What kind of row it is ("Page", "Command", "Workspace"), on its right in place of a group name above
   /// (2026-11-11). Not on the highlighted row, which says what Enter does there instead.
   var label: String? = nil
-  /// What Tab does from this row, when it's the one row Tab acts on (`LazySearchModel.tabTargetIndex`): only that row
+  /// What Tab does from this row, when it's the one row Tab acts on (`LazySearchModel.tabTarget`): only that row
   /// shows the tab key.
   var tabHint: String? = nil
 

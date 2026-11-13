@@ -3,7 +3,7 @@ import DewCore
 
 /// Lazy Search's ⌘⌫ with real keys (found 2026-11-13): on an open page's row (the one offering ⌘ Duplicate) it deletes
 /// the typed line, as in any field, and leaves the page's history alone; two quick ⌥⌫ don't lock ⌥ Replace; with the
-/// text selected, ⌘⌫ deletes the text, not the highlighted page from history.
+/// text selected, ⌘⌫ deletes the text, not the highlighted page from history. And Tab with real keys.
 extension UISuites {
   func addLazySearchKeysTests(_ s: E2ESuite) {
     s.test("lazy search: ⌘⌫ deletes the line on an open page's row, two quick ⌥⌫ lock nothing, selected text goes first",
@@ -103,6 +103,57 @@ extension UISuites {
       try await ctx.waitUntil("⌘⌫: the row leaves", timeout: 3) { !model.flatOptions.contains { $0.url == visit } }
       ctx.expectEqual(model.searchText, visitTag, "the typed text stays")
       try await ctx.waitUntil("and history", timeout: 3) { (try? await app.history.item(for: visit)) == nil }
+    }
+
+    // Tab with real keys: a site with no search of its own fills in its
+    // address; a site with its own search ("yt") opens that search.
+    s.test("lazy search: Tab fills in an address with no search of its own, and yt then Tab searches YouTube",
+           timeout: 60, requires: [.shellDriver, .foreground, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let tag = "tabfill\(Int(Date().timeIntervalSince1970))"
+      // A real top-level domain, so the bar reads it as an address (".example" isn't one).
+      let visit = URL(string: "https://\(tag).com/")!
+      ctx.onCleanup {
+        system.env.modals.dismiss()
+        _ = try? await app.history.remove(urls: [visit])
+      }
+      try await app.history.recordVisit(.init(url: visit, title: "Field notes", visitTime: Date()))
+      await app.historyIndex.reload(from: app.history)
+
+      @MainActor func open(typing text: String) async throws -> LazySearchModel {
+        system.env.modals.dismiss()
+        try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+        system.env.presentLazySearch()
+        try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
+        try await ctx.waitUntil("the field has the keys", timeout: 3) { w.firstResponder is NSTextView }
+        let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+        await E2EInput.type(text, in: w)
+        try await ctx.waitUntil("typed \(text)", timeout: 3) { model.searchText == text }
+        return model
+      }
+
+      // 1. The site's address shows grey after what's typed; Tab fills it in, and no Site Search opens.
+      var model = try await open(typing: tag)
+      // (A page visited once doesn't lead as a site you visit often does: its row is picked, as ↓ would.)
+      try await ctx.waitUntil("its page's row", timeout: 5) { model.flatOptions.contains { $0.url?.host() == "\(tag).com" } }
+      model.highlightedIndex = try ctx.unwrap(model.flatOptions.firstIndex { $0.url?.host() == "\(tag).com" }, "its row")
+      try await ctx.waitUntil("its address completes in grey", timeout: 5) { !model.ghostText.completion.isEmpty }
+      ctx.expect(model.tabTarget == nil, "no tab key on a site with no search of its own")
+      ctx.capture(w, "lazy-search-tab-grey-address")
+      await E2EInput.press(.tab, in: w)
+      try? await ctx.waitUntil("Tab: the address is filled in", timeout: 3) { model.searchText.hasPrefix("\(tag).com") }
+      ctx.expect(model.searchText.hasPrefix("\(tag).com"), "Tab: the address is filled in: \(model.searchText)")
+      ctx.expect(model.siteSearch == nil, "and no Site Search opened: \(model.siteSearch?.name ?? "")")
+      ctx.capture(w, "lazy-search-tab-filled-in")
+
+      // 2. "yt", Tab: YouTube's own search, whatever is highlighted.
+      model = try await open(typing: "yt")
+      await E2EInput.press(.tab, in: w)
+      try? await ctx.waitUntil("yt, Tab: YouTube's search", timeout: 3) { model.siteSearch?.name == "YouTube" }
+      ctx.expectEqual(model.siteSearch?.name, "YouTube", "yt, Tab: YouTube's search")
+      ctx.capture(w, "lazy-search-tab-youtube")
     }
   }
 }

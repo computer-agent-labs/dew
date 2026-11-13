@@ -72,7 +72,7 @@ public final class LazySearchModel {
   @ObservationIgnored private var visitedAppsCache: Set<String>?
   @ObservationIgnored private var learnedSiteSearchesCache: [SiteSearch]?
   @ObservationIgnored private var siteIndexCache: SiteSearch.SiteIndex?
-  @ObservationIgnored private var siteSearchByHost: [String: SiteSearch] = [:]
+  @ObservationIgnored private var siteSearchByHost: [String: SiteSearch?] = [:]
 
   /// The web apps of the catalog you've been to (their hosts or a team's subdomain, as acme.slack.com), once a
   /// presentation: their rows are offered by name.
@@ -1239,14 +1239,18 @@ private extension LazySearchAction {
 
 extension LazySearchModel {
   /// Tab before the field moves the highlight. Returns true when Tab did something here instead:
-  /// - the highlighted row is a mode ("Search YouTube ⇥", "Agents ⇥", "Ask Dew ⇥") → that mode;
   /// - what's typed is a mode's keyword ("yt", "agents", "ask") → that mode;
+  /// - the highlighted row goes somewhere (`tabMode(for:)`) → there;
   /// - an empty bar → every command (⌘K's list).
-  /// Otherwise (false) the field accepts the grey completion or moves to the next row, as before.
+  /// Otherwise (false) the field completes what's typed: the grey completion (a website's address, a search suggestion),
+  /// else the next row. Tab only ever acts on the highlighted row: another row's Site Search further down never takes
+  /// it, so Tab still completes a typed address.
   /// Where Tab goes from a row, nil when nowhere: a mode row opens its mode; an agent's row, its reply scope ("Claude
-  /// Code ›"); a page of a web app (an applet, an open page, one from history, Go to), that app's places ("Slack ›",
-  /// 2026-11-11); any other website's page, Site Search on that site. On the empty bar only a mode row: Tab there lists
-  /// every command.
+  /// Code ›"); a page of a web app (an applet, an open page, one from history, Go to), that app's places and own search
+  /// ("Slack ›", "YouTube ›"); a page of a site with a search of its own (a built-in or your keyword, or one learned
+  /// from your history), Site Search there. Any other website has no search of its own: Tab completes its address,
+  /// since Site Search is for sites that have one, not the engine on every site. On the empty bar only a mode row: Tab
+  /// there lists every command.
   public func tabMode(for option: LazySearchOption) -> LazySearchMode? {
     if case .enterMode(let mode) = option.action { return mode }
     let typed = text.trimmingCharacters(in: .whitespaces)
@@ -1259,17 +1263,41 @@ extension LazySearchModel {
     return nil
   }
 
-  /// The one row Tab acts on, which alone shows the tab key ("air" showed ⇥ on Ask Dew and on Airtable): the
-  /// highlighted row when it goes somewhere, else the first row that does.
-  public var tabTargetIndex: Int? {
+  /// The one row Tab acts on, which alone shows the tab key, so ⇥ never shows on two rows at once (as "air" would on
+  /// Ask Dew and on Airtable). Never a row further down: a typed keyword's own mode row, the highlighted row when it
+  /// goes somewhere, or Commands on the empty bar; else none, and Tab completes.
+  public var tabTargetIndex: Int? { tabTarget?.index }
+
+  /// What Tab opens and the row whose tab key says so, one answer for both (`handleTab` follows it): a keyword's mode
+  /// shows on its own row, else on the highlighted one (a second site of a name has no row of its own), else on the first
+  /// row that draws a tab key (a passage or History row doesn't).
+  public var tabTarget: (index: Int, mode: LazySearchMode)? {
     // One letter with a grey completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
-    if text.count == 1, !ghostText.completion.isEmpty { return nil }
-    if let option = selectedOption, tabMode(for: option) != nil { return highlightedIndex }
-    // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
-    if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil {
-      return flatOptions.firstIndex { if case .enterMode = $0.action { return true }; return false }
+    if completesOneLetter { return nil }
+    if let mode = keywordMode {
+      func drawsTabKey(_ option: LazySearchOption) -> Bool { option.style != .passage && option.style != .history }
+      let index = flatOptions.firstIndex { $0.action == .enterMode(mode) }
+        ?? (selectedOption.map(drawsTabKey) == true ? highlightedIndex : flatOptions.firstIndex(where: drawsTabKey))
+      return index.map { ($0, mode) }
     }
-    return flatOptions.firstIndex { tabMode(for: $0) != nil }
+    if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
+    // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
+    if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
+       let index = flatOptions.firstIndex(where: { if case .enterMode = $0.action { return true }; return false }),
+       case .enterMode(let mode) = flatOptions[index].action {
+      return (index, mode)
+    }
+    return nil
+  }
+
+  /// One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.
+  private var completesOneLetter: Bool { text.count == 1 && !ghostText.completion.isEmpty }
+
+  /// The mode what's typed names outright ("yt", "agents", "/"), outside any mode: Tab opens it whatever is highlighted.
+  private var keywordMode: LazySearchMode? {
+    let typed = text.trimmingCharacters(in: .whitespaces)
+    guard !completesOneLetter, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
+    return mode(forKeyword: typed)
   }
 
   /// What Tab does from a row, for its key's tooltip.
@@ -1287,7 +1315,8 @@ extension LazySearchModel {
   }
 
   /// A website's page row's Site Search: a built-in or your keyword for that site, else the site's own search learned
-  /// from history, else your search engine on that site (`SiteSearch` + Sites).
+  /// from history; nil for a site with no search of its own (Tab completes its address there). Your
+  /// engine limited to the site (`SiteSearch.onEngine`) isn't the site's search, so it's never offered on Tab.
   public func siteSearch(forPage option: LazySearchOption) -> SiteSearch? {
     switch option.action {
     case .historyItem, .historyVisit, .tab, .goTo: break
@@ -1297,8 +1326,7 @@ extension LazySearchModel {
     if let cached = siteSearchByHost[host] { return cached }
     let site = knownSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
       ?? learnedSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
-      ?? SiteSearch.onEngine(host: host, name: siteIndex.name(for: host), engine: snapshot.searchEngine)
-    siteSearchByHost[host] = site
+    siteSearchByHost[host] = .some(site)
     return site
   }
 
@@ -1327,17 +1355,11 @@ extension LazySearchModel {
 
   public func handleTab(backward: Bool = false) -> Bool {
     guard !backward else { return false }
-    if let index = tabTargetIndex, let option = flatOptions[safe: index], let mode = tabMode(for: option) {
+    if let mode = tabTarget?.mode ?? keywordMode {
       enterMode(mode)
       return true
     }
     let typed = text.trimmingCharacters(in: .whitespaces)
-    // (One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.)
-    let completes = text.count == 1 && !ghostText.completion.isEmpty
-    if !completes, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty, let mode = mode(forKeyword: typed) {
-      enterMode(mode)
-      return true
-    }
     guard typed.isEmpty, omniboxExtension == nil, siteSearch == nil, filterValue == nil else { return false }
     filter = .command
     highlightedIndex = 0

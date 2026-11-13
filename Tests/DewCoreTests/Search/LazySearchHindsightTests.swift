@@ -255,4 +255,25 @@ final class LazySearchHindsightTests: XCTestCase {
     model.searchText = "quillfeather"
     XCTAssertTrue(model.flatOptions.isEmpty)
   }
+
+  /// A keyword whose mode has no row of its own (a second site of one name) with a page you read highlighted: Tab's
+  /// key shows on a row that draws it, not on the passage row, and Tab opens that site's search.
+  func testAKeywordsTabKeyNeverLandsOnAPassageRow() async {
+    context.history.append(HistoryEntry(url: URL(string: "https://bookface.ycombinator.com/search?query=a")!, lastVisitTitle: "Search | Bookface",
+                                        visitScore: 300))
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.ycombinator.com/search?q=a")!, lastVisitTitle: "Search | Bookface",
+                                        visitScore: 50))
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.ycombinator.com/x")!, lastVisitTitle: "X | Bookface", visitScore: 50))
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://notes.example/investors", "Investor notes", "…investors ycombinator…")]
+    context.hindsight = hindsight
+    let model = barModel()
+    model.searchText = "investorsycombinator"
+    await settle(model) { model.flatOptions.contains { $0.style == .passage } }
+    model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { $0.style == .passage })
+    let target = try! XCTUnwrap(model.tabTarget)
+    XCTAssertNotEqual(model.flatOptions[target.index].style, .passage, "the key goes on a row that draws it")
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.siteSearch?.keyword, "investorsycombinator")
+  }
 }
