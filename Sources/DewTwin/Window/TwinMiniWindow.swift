@@ -10,8 +10,9 @@ import DewCore
 /// 10 % scrim on the page, fading over 0.2 s.
 ///
 /// A stuck or crashed page frosts over with its card; the page's pop-ups show over it at its size, and a Peek of its links
-/// over the card (the page cut back and blurred); the command modals presented while it was key over the page. Not built
-/// yet: "Still waiting for…" (`TwinStub`). The toasts show over the card while it's key.
+/// over the card (the page cut back and blurred); the command modals presented while it was key over the page. A page that
+/// has committed nothing for 20 s says "Still waiting for <host>…" over it (not while it's stuck or crashed). The toasts
+/// show over the card while it's key.
 @MainActor
 final class TwinMiniWindowRoot: NSView {
   private let app: AppState
@@ -22,6 +23,8 @@ final class TwinMiniWindowRoot: NSView {
   private let host: TwinBrowserHost
   /// Stuck or crashed: only this page frosts over, with its card (`PageTroubleOverlay`, clipped to the page's corners).
   private let trouble: TwinPageTroubleOverlay
+  /// "Still waiting for <host>…" (`SlowPageOverlay`), under the trouble card; gone, with its toast, while that shows.
+  private var slowPage: TwinSlowPageOverlay?
   private let ground = TwinStillLayer()
   private let outline = TwinStillShapeLayer()
   private var tip: TwinMiniWindowTip?
@@ -294,6 +297,21 @@ final class TwinMiniWindowRoot: NSView {
     trouble.layer?.cornerRadius = max(0, radius - inset)
     trouble.layer?.cornerCurve = .continuous
     trouble.layer?.masksToBounds = true
+    if tab.liveState.trouble == nil {
+      if slowPage == nil {
+        let view = TwinSlowPageOverlay(app: app, tab: tab)
+        view.wantsLayer = true
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        addSubview(view, positioned: .below, relativeTo: trouble)
+        slowPage = view
+      }
+      slowPage?.frame = page
+      slowPage?.layer?.cornerRadius = max(0, radius - inset)
+    } else if let view = slowPage {
+      view.removeFromSuperview()
+      slowPage = nil
+    }
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
