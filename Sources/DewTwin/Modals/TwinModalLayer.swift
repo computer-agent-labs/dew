@@ -393,6 +393,14 @@ enum TwinCommandDialogs {
       // `SitePreferencesModalView` ("Website settings"); without site settings, the stub.
       guard let sites = app.commandSystem?.sitePreferences else { return nil }
       return TwinPreferencesListModal(sites: sites, env: env, app: app)
+    case .workspaceInvite:
+      return backendStub(title: "Share workspace", icon: .symbol("person.2.fill"), text: "This needs the Dew backend and isn't in this build.", env: env, app: app)
+    case .planUpdated:
+      return backendStub(title: "You're in!", icon: .symbol("🎉"), text: "This needs the Dew backend and isn't in this build.", env: env, app: app)
+    case .proFallbackModal:
+      return backendStub(title: "You found a Pro feature! 🧡", icon: .symbol("star.fill"), text: "This needs the Dew backend and isn't in this build.", env: env, app: app)
+    case .downloadingUpdateModal:
+      return backendStub(title: "An update was found!", icon: .symbol("🙌"), text: "This needs the Dew backend and isn't in this build.", env: env, app: app)
     case .openOtherApp(_, _, let appName):
       return backendStub(title: "Opening \(appName)", icon: .symbol("arrow.up.forward.app.fill"), text: "This isn't in this build.", env: env, app: app)
     case .quitting:
