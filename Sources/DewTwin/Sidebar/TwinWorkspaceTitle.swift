@@ -10,7 +10,7 @@ import DewCore
 ///
 /// Incognito: the hat and glasses lead the name.
 ///
-/// Not built yet: the extensions' pinned icons, tooltips (`TwinStub`).
+/// The ⋯ says "Workspace settings" in a tooltip while its settings aren't open.
 @MainActor
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
@@ -21,6 +21,9 @@ final class TwinWorkspaceTitle: NSView {
   private let hat = TwinStillLayer()
   private var iconSize = CGSize.zero
   private let more = TwinStillLayer()
+  /// The ⋯'s box, for its tooltip; clicks go to the title.
+  private let moreHost = TwinClickThroughView()
+  private var moreTip: TwinToolTip?
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
@@ -48,6 +51,11 @@ final class TwinWorkspaceTitle: NSView {
     more.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     more.opacity = 0
     layer?.addSublayer(more)
+    addSubview(moreHost)
+    moreTip = TwinToolTip(on: moreHost, app: app) { [weak self] in
+      guard let self, let ws = self.app.currentWorkspace, ws.liveState.editingAttribute == nil, !self.moreHost.isHidden else { return [] }
+      return [DewToolTip("Workspace settings")]
+    }
     setAccessibilityIdentifier("workspaceTitle.settings")
     E2EViewFramesTwin.tag(self, "workspaceTitle.settings")
     observation = TwinObservation(read: { [weak self] in
@@ -175,6 +183,8 @@ final class TwinWorkspaceTitle: NSView {
       more.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
     }
     TwinLayerMotion.set(more, "opacity", to: hovering || editing ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.12)))
+    moreHost.isHidden = !(hovering || editing)
+    moreHost.frame = CGRect(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
   }
 
   override func updateTrackingAreas() {

@@ -161,9 +161,8 @@ final class TwinSectionLabel: NSView {
 /// "New Page" / "New Side Page" at the end of a section (Rows/TabListRowsViews.swift's `CreatePageButtonView`, in
 /// AppKit): a pill-tall row 2 pt in from top and bottom, ＋ (15 pt medium in a 15 pt column) then the name in secondary,
 /// at 80 % until hovered; hovered, the ＋ takes the accent (accentAlt in Side) and the row its colour at 10 % (r10);
-/// 0.2 s ease between. Hidden during a drag; not there when the section already holds a fresh New Page.
-///
-/// Not built yet: its tooltip (`TwinStub`).
+/// 0.2 s ease between. Hidden during a drag; not there when the section already holds a fresh New Page. Its keys in a
+/// tooltip on its right.
 @MainActor
 final class TwinCreatePageRow: NSView {
   private let app: AppState
