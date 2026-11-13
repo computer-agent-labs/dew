@@ -20,9 +20,9 @@ final class TwinWorkspaceRowView: NSView {
   weak var controller: WorkspaceRowController?
   private weak var app: AppState?
   /// The row's material while it moves: its fill and its emboss shadow, from the one path.
-  private let material = CAShapeLayer()
+  private let material = TwinStillShapeLayer()
   /// The tiles' mask: the same path, set only once they show.
-  private let maskLayer = CAShapeLayer()
+  private let maskLayer = TwinStillShapeLayer()
   /// The row at rest: the page rows' emboss on the row's colour (8 pt bleed for its shadow), shown only when still.
   private let restBackground = RestBackground()
   /// Shadow offsets are in the layers' own geometry: down is +y when AppKit flipped it.
@@ -37,7 +37,7 @@ final class TwinWorkspaceRowView: NSView {
   private var colors = Colors()
   private var edgeScrollTimer: Timer?
   /// The hairline between the workspaces and the anchored block (Shared with me, "+").
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
   private var edgeScrollStep: CGFloat = 0
   private var colorObservation: TwinObservation?
 
@@ -294,7 +294,7 @@ final class TwinWorkspaceRowView: NSView {
 
   /// The workspaces fade out where more rows are, above or below: a mask on the tiles, not a gradient in the row's colour
   /// (the row is glass on a glass frame, and its light runs on unbroken).
-  private let fadeMask = CAGradientLayer()
+  private let fadeMask = TwinStillGradientLayer()
 
   private func updateEdgeFades() {
     let clip = scroll.contentView.bounds
@@ -508,7 +508,7 @@ final class TwinWorkspaceRowView: NSView {
   private static let closingSpeed = 1.4
   /// The material never covers the title's glyph: a hole the size of the icon's bubble (which is the same colour) where
   /// the drop is born and goes back.
-  private let materialMask = CAShapeLayer()
+  private let materialMask = TwinStillShapeLayer()
 
   /// The row at rest.
   private var restingPath: CGPath { WorkspaceDripGeometry.roundedRect(bounds, radius: Self.cornerRadius) }
@@ -749,7 +749,7 @@ final class TwinWorkspaceRowView: NSView {
   /// `WorkspaceRowRestBackground`: the row's colour (the frame's glass at its fill on a glass frame) with the page rows' own
   /// emboss, `bleed` inside its frame all round for the shadow. Never takes the pointer.
   final class RestBackground: NSView {
-    private let fill = CAShapeLayer()
+    private let fill = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
     private var glass: NSView?
     private let glassFill = NSView()

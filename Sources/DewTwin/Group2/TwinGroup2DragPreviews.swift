@@ -40,11 +40,11 @@ final class TwinWorkspaceDragPreview: NSView {
   private let app: AppState
   private let workspace: Workspace
   private let tile: CGRect
-  private let fill = CAShapeLayer()
-  private let icon = CALayer()
-  private let corner = CALayer()
-  private let cornerGlow = CALayer()
-  private let cornerHalo = CALayer()
+  private let fill = TwinStillShapeLayer()
+  private let icon = TwinStillLayer()
+  private let corner = TwinStillLayer()
+  private let cornerGlow = TwinStillLayer()
+  private let cornerHalo = TwinStillLayer()
 
   init(app: AppState, workspace: Workspace, panel: CGSize) {
     self.app = app
@@ -124,8 +124,8 @@ final class TwinWorkspaceDragPreview: NSView {
 final class TwinAppletDragPreview: NSView {
   private let app: AppState
   private let tileFrame: CGRect
-  private let chip = CAShapeLayer()
-  private let tint = CAShapeLayer()
+  private let chip = TwinStillShapeLayer()
+  private let tint = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let favicon: TwinFavicon
 

@@ -73,7 +73,7 @@ enum TwinWhatsNew {
     private let dismiss: () -> Void
     private let scroll = NSScrollView()
     private let stack = TwinCappedScroll.Stack()
-    private let fade = CAGradientLayer()
+    private let fade = TwinStillGradientLayer()
     private var moreBelow = false
     private var observation: TwinObservation?
     private var monitor: Any?
@@ -192,7 +192,7 @@ enum TwinWhatsNew {
           label.isSelectable = false
           addSubview(label)
           self.lines.append(label)
-          let check = CALayer()
+          let check = TwinStillLayer()
           check.actions = ["contents": NSNull(), "frame": NSNull()]
           layer?.addSublayer(check)
           checks.append(check)

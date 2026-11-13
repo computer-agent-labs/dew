@@ -432,6 +432,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
+    // The locked section's rows (main's Lock, `SidebarRows.Kind`): 06ea52fad ports them to the preview.
+    default: return RowContent(app: app, kind: .notBuilt("the locked section's rows in the swipe preview"))
     }
   }
 
@@ -443,6 +445,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     case .tab, .folder: return Metrics.tabRowPitch + card
     case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight + card
+    default: return Metrics.tabRowPitch
     }
   }
 
@@ -485,8 +488,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     private let app: AppState
     private var workspace: Workspace?
     private var tiles: [(chip: CAShapeLayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
-    private let dashes = CAShapeLayer()
-    private let plus = CALayer()
+    private let dashes = TwinStillShapeLayer()
+    private let plus = TwinStillLayer()
     private let addTitle = TwinLabel(labelWithString: "Add applets")
     private let addHint = TwinLabel(labelWithString: "")
 
@@ -543,7 +546,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         gone.favicon.removeFromSuperview()
       }
       while tiles.count < applets.count {
-        let chip = CAShapeLayer()
+        let chip = TwinStillShapeLayer()
         chip.actions = ["path": NSNull(), "fillColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         let emboss = TwinEmboss()
         layer?.addSublayer(emboss.shadow)
@@ -642,8 +645,8 @@ final class TwinWorkspaceColumnPreview: NSView {
   final class TitlePreview: NSView {
     weak var app: AppState?
     weak var workspace: Workspace? { didSet { needsLayout = true } }
-    private let icon = CALayer()
-    private let hat = CALayer()
+    private let icon = TwinStillLayer()
+    private let hat = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
 
     override init(frame: NSRect) {
@@ -705,8 +708,8 @@ final class TwinWorkspaceColumnPreview: NSView {
   final class ActionsPreview: NSView {
     weak var app: AppState?
     weak var workspace: Workspace? { didSet { needsLayout = true } }
-    private let hairline = CALayer()
-    private let broom = CALayer()
+    private let hairline = TwinStillLayer()
+    private let broom = TwinStillLayer()
     private let clear = TwinLabel(labelWithString: "Clear")
 
     override init(frame: NSRect) {

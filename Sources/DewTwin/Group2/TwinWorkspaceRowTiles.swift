@@ -173,8 +173,8 @@ final class TwinWorkspaceRowPress {
 class TwinWorkspaceRowTileBase: NSView {
   let app: AppState
   let controller: WorkspaceRowController
-  let chip = CAShapeLayer()
-  let ring = CAShapeLayer()
+  let chip = TwinStillShapeLayer()
+  let ring = TwinStillShapeLayer()
   let press = TwinWorkspaceRowPress()
   var tooltip: TwinToolTip?
   private var mouseDownPoint: CGPoint?
@@ -309,11 +309,11 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   /// Its place in the scrolling part's order (nil: in the block).
   var place: Int? { didSet { if place != oldValue { needsLayout = true } } }
   var number: Int? { didSet { if number != oldValue { needsLayout = true } } }
-  private let icon = CALayer()
-  private let corner = CALayer()
-  private let dot = CALayer()
+  private let icon = TwinStillLayer()
+  private let corner = TwinStillLayer()
+  private let dot = TwinStillLayer()
   private let badge = TwinNumberBadge()
-  private let content = CALayer()
+  private let content = TwinStillLayer()
   /// Open in another window: the tile pressed into the glass, over the chip and under the icon.
   private let glass = TwinPressedInGlass()
 
@@ -529,7 +529,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
 /// "+": a new workspace (a page dropped on it starts one with that page).
 @MainActor
 final class TwinWorkspaceRowCreateTile: TwinWorkspaceRowTileBase {
-  private let plus = CALayer()
+  private let plus = TwinStillLayer()
   /// Where the "+" sits before it's moved onto the window's pixels.
   private var plusFrame: CGRect?
   private var shownWeight: Bool?

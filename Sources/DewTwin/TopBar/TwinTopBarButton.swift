@@ -17,11 +17,11 @@ final class TwinTopBarButton: NSView {
   /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
   var changeMotion: Animation?
 
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
-  private let content = CALayer()
-  private let track = CALayer()
-  private let bar = CALayer()
+  private let content = TwinStillLayer()
+  private let track = TwinStillLayer()
+  private let bar = TwinStillLayer()
   /// A 25 × 2 pt capsule 2 pt under the glyph, grey at 40 %, filled to `progress` in `progressTint`; nil: none.
   var progress: Double? { didSet { if progress != oldValue { needsLayout = true } } }
   var progressTint: NSColor = .controlAccentColor { didSet { needsLayout = true } }

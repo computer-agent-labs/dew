@@ -12,14 +12,14 @@ import QuartzCore
 ///
 /// A workspace open in another window shows this on its workspace row tile (the column's tile can take it too). A layer, so it sits between a
 /// tile's chip and its icon; its host view needs `layerUsesCoreImageFilters` for the blurs.
-final class TwinPressedInGlass: CALayer {
-  private let shadowLayer = CALayer()
-  private let shadowGradient = CAGradientLayer()
-  private let shadowStroke = CAShapeLayer()
-  private let lightLayer = CALayer()
-  private let lightGradient = CAGradientLayer()
-  private let lightStroke = CAShapeLayer()
-  private let shapeMask = CAShapeLayer()
+final class TwinPressedInGlass: TwinStillLayer {
+  private let shadowLayer = TwinStillLayer()
+  private let shadowGradient = TwinStillGradientLayer()
+  private let shadowStroke = TwinStillShapeLayer()
+  private let lightLayer = TwinStillLayer()
+  private let lightGradient = TwinStillGradientLayer()
+  private let lightStroke = TwinStillShapeLayer()
+  private let shapeMask = TwinStillShapeLayer()
 
   override init() {
     super.init()

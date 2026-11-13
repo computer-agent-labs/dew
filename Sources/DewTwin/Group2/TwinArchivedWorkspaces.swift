@@ -19,17 +19,17 @@ final class TwinArchivedWorkspaces: NSView {
   private let env: CommandEnvironment
   private let app: AppState
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
-  private let trayIcon = CALayer()
+  private let outline = TwinStillShapeLayer()
+  private let trayIcon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "Archived Workspaces")
   private let subtitle = TwinLabel(labelWithString: "Nice place you got, want to revive an old workspace?")
   private let deleteAll = DeleteAllButton()
   private let scroll = NSScrollView()
   private let strip = Flipped()
   private let stripHost = Flipped()
-  private let fadeMask = CAGradientLayer()
-  private let leftShade = CAGradientLayer()
-  private let rightShade = CAGradientLayer()
+  private let fadeMask = TwinStillGradientLayer()
+  private let leftShade = TwinStillGradientLayer()
+  private let rightShade = TwinStillGradientLayer()
   private let empty = TwinLabel(labelWithString: "Looks like you have no archived workspaces!")
   private let emptyHint = TwinLabel(labelWithString: "Right-click > Archive")
   private var cards: [NSView] = []
@@ -209,7 +209,7 @@ final class TwinArchivedWorkspaces: NSView {
   /// trash fills while hovered).
   final class DeleteAllButton: TwinStandardButton {
     weak var app: AppState?
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Delete all")
 
     override init(frame: NSRect) {
@@ -262,18 +262,18 @@ final class TwinArchivedWorkspaceCard: NSView {
   private let app: AppState
   private let workspace: WorkspaceSummary
   private let when = TwinLabel(labelWithString: "")
-  private let clock = CALayer()
+  private let clock = TwinStillLayer()
   /// Top-down, as its layout is.
   private let card = Flipped()
   private let title = TwinLabel(labelWithString: "")
   private let titleStrike = TwinStrikethrough()
-  private let iconChip = CALayer()
-  private let icon = CALayer()
+  private let iconChip = TwinStillLayer()
+  private let icon = TwinStillLayer()
   private let list = NSScrollView()
   private let rows = Flipped()
   private var rowViews: [NSView] = []
-  private let fade = CAGradientLayer()
-  private let border = CAShapeLayer()
+  private let fade = TwinStillGradientLayer()
+  private let border = TwinStillShapeLayer()
   private let revive = ReviveButton()
   private let trash = TrashButton()
   private var hovering = false
@@ -486,7 +486,7 @@ final class TwinArchivedWorkspaceCard: NSView {
   /// Side).
   final class SectionLabel: NSView {
     private let label: NSTextField
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private let iconName: String?
     private let color: NSColor
     init(title: String, icon: String?, color: NSColor) {
@@ -521,8 +521,8 @@ final class TwinArchivedWorkspaceCard: NSView {
   final class PageRow: NSView {
     private let app: AppState
     private let tab: TabSummary
-    private let icon = CALayer()
-    private let lock = CALayer()
+    private let icon = TwinStillLayer()
+    private let lock = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let strike = TwinStrikethrough()
     var struck = false { didSet { if struck != oldValue { needsLayout = true } } }
@@ -600,10 +600,10 @@ final class TwinArchivedWorkspaceCard: NSView {
     private var pendingWord: DispatchWorkItem?
     /// The curve the next layout's moves run on (the word coming or going), nil otherwise.
     private var layoutMotion: Animation?
-    private let empty = CALayer()
-    private let filled = CALayer()
+    private let empty = TwinStillLayer()
+    private let filled = TwinStillLayer()
     private let word = TwinLabel(labelWithString: "Revive")
-    private let wordMask = CALayer()
+    private let wordMask = TwinStillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -669,7 +669,7 @@ final class TwinArchivedWorkspaceCard: NSView {
   final class TrashButton: TwinStandardButton {
     weak var app: AppState?
     var onHoverChange: ((Bool) -> Void)?
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -706,9 +706,9 @@ final class TwinArchivedWorkspaceCard: NSView {
 final class TwinArchivedWorkspacePlaceholder: NSView {
   static let totalHeight: CGFloat = 16 + 5 + TwinArchivedWorkspaces.cardHeight
   private let app: AppState
-  private let card = CALayer()
-  private let bars = CAShapeLayer()
-  private let border = CAShapeLayer()
+  private let card = TwinStillLayer()
+  private let bars = TwinStillShapeLayer()
+  private let border = TwinStillShapeLayer()
 
   init(app: AppState) {
     self.app = app

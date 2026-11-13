@@ -506,8 +506,8 @@ final class TwinReportSheet: NSView {
     static let least: CGFloat = 120
     private let scroll = NSScrollView()
     private let stack = TwinCappedScroll.Stack()
-    private let mask = CAGradientLayer()
-    private let thumb = CALayer()
+    private let mask = TwinStillGradientLayer()
+    private let thumb = TwinStillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -724,7 +724,7 @@ final class TwinReportSheet: NSView {
 
   /// A part that goes, one row: its symbol in a 14 pt column (secondary), 8 pt, its title (one line, cut in the middle).
   final class SentRow: NSView, TwinDialogContent {
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let label: NSTextField
     private let name: String
     private let wraps: Bool
@@ -980,8 +980,8 @@ final class TwinReportHealthChart: NSView, TwinDialogContent {
     private let points: [(Date, Double)]
     private let titleLabel: NSTextField
     private let valueLabel: NSTextField
-    private let area = CAShapeLayer()
-    private let line = CAShapeLayer()
+    private let area = TwinStillShapeLayer()
+    private let line = TwinStillShapeLayer()
     var accent: NSColor = .controlAccentColor { didSet { needsLayout = true } }
 
     init(title: String, value: String, points: [(Date, Double)]) {
@@ -1208,10 +1208,10 @@ final class TwinReports: NSView {
   final class Row: NSView, TwinDialogContent {
     private let report: DewReport
     private let action: () -> Void
-    private let dot = CALayer()
+    private let dot = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let detail = TwinLabel(labelWithString: "")
-    private let chevron = CALayer()
+    private let chevron = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -1592,7 +1592,7 @@ final class TwinReportThread: NSView {
 
   /// "📎 Crash report sent (size)" and Delete it.
   final class AttachmentRow: NSView, TwinDialogContent {
-    private let clip = CALayer()
+    private let clip = TwinStillLayer()
     private let label: NSTextField
     private let delete: TwinLinkButton
     init(text: String, delete: @escaping () -> Void) {

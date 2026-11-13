@@ -16,11 +16,11 @@ import DewCore
 @MainActor
 final class TwinWorkspaceRowTitle: NSView {
   private let app: AppState
-  private let fill = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
   private let name = TwinLabel(labelWithString: "")
-  private let icon = CALayer()
-  private let hat = CALayer()
-  private let dot = CALayer()
+  private let icon = TwinStillLayer()
+  private let hat = TwinStillLayer()
+  private let dot = TwinStillLayer()
   private let bubble = Bubble()
   private let more = MoreButton()
   /// The workspaces button's frame for the E2E suites (`workspaceRow.toggle`): drawn nothing, never hit.
@@ -334,7 +334,7 @@ final class TwinWorkspaceRowTitle: NSView {
     var action: (() -> Void)?
     var isEnabledButton = false
     var editing = false { didSet { if editing != oldValue { tooltip?.dismiss() } } }
-    private let dots = CALayer()
+    private let dots = TwinStillLayer()
     private var tracking: NSTrackingArea?
     private(set) var hovering = false
     private var tooltip: TwinToolTip?
@@ -409,7 +409,7 @@ final class TwinWorkspaceRowTitle: NSView {
   /// none with Reduce Motion) on Core Animation. Its native bounds are the drip's live anchor. Never takes the pointer.
   final class Bubble: NSView {
     private let motion = NSView()
-    private let circle = CAShapeLayer()
+    private let circle = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
     private var glass: NSView?
     private let glassFill = NSView()

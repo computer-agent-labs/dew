@@ -20,8 +20,8 @@ final class TwinWideDialog: NSView {
   static let width: CGFloat = 590
   private let app: AppState
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
-  private let icon = CALayer()
+  private let outline = TwinStillShapeLayer()
+  private let icon = TwinStillLayer()
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private var buttons: [TwinPromptCard.ActionButton] = []
