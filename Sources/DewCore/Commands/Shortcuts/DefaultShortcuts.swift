@@ -114,9 +114,9 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, mappedCommand: nil, prompt: "Done with this page?", availableInModernMapping: true),
     .init(shortcut: Shortcut("t", [.command, .shift]), command: .undoLastAction, mappedCommand: nil, prompt: "Reopen last closed page?", availableInModernMapping: false),
     .init(shortcut: Shortcut("l", .command), command: .editActivePageLink, mappedCommand: nil, prompt: "Edit URL?", availableInModernMapping: true),
-    .init(shortcut: Shortcut(.tab, .control), command: .nextPageInActive, mappedCommand: .nextPage, prompt: "Next tab?", availableInModernMapping: false),
+    .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, mappedCommand: .recentPageNext, prompt: "Recent pages?", availableInModernMapping: true),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, mappedCommand: .nextPage, prompt: "Next tab?", availableInModernMapping: false),
-    .init(shortcut: Shortcut(.tab, [.control, .shift]), command: .previousPageInActive, mappedCommand: .previousPage, prompt: "Previous tab?", availableInModernMapping: false),
+    .init(shortcut: Shortcut(.tab, [.control, .shift]), command: .recentPagePrevious, mappedCommand: .recentPagePrevious, prompt: "Recent pages?", availableInModernMapping: true),
     .init(shortcut: Shortcut("[", [.command, .shift]), command: .previousPageInActive, mappedCommand: .previousPage, prompt: "Previous tab?", availableInModernMapping: false),
     .init(shortcut: Shortcut("]", .command), command: .goForwardInActive, mappedCommand: nil, prompt: "Navigate forward?", availableInModernMapping: true),
     .init(shortcut: Shortcut("[", .command), command: .goBackInActive, mappedCommand: nil, prompt: "Navigate back?", availableInModernMapping: true),
@@ -138,6 +138,7 @@ public enum DefaultShortcuts {
       (.editSidePageLink, Shortcut(.space, [.option, .shift])),
 
       (.lazySearchCommands, Shortcut("k", .command)),
+      (.pasteLinkAsNewPage, Shortcut("v", [.command, .option])),
       (.lazySearchHistory, Shortcut("y", .command)),
       (.toggleLeftPanel, Shortcut(.leftArrow, .command)),
       (.toggleRightPanel, Shortcut(.rightArrow, .command)),
@@ -277,11 +278,11 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, priority: .reserved),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, priority: .reserved),
     .init(shortcut: Shortcut("t", [.command, .shift]), command: .undoLastAction, priority: .reserved),
-    .init(shortcut: Shortcut(.tab, .control), command: .nextPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, priority: .reserved),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, priority: .reserved),
     .init(shortcut: Shortcut(.rightArrow, [.command, .option]), command: .nextPageInActive, priority: .reserved),
     .init(shortcut: Shortcut(.pageDown, .control), command: .nextPageInActive, priority: .reserved),
-    .init(shortcut: Shortcut(.tab, [.control, .shift]), command: .previousPageInActive, priority: .reserved),
+    .init(shortcut: Shortcut(.tab, [.control, .shift]), command: .recentPagePrevious, priority: .reserved),
     .init(shortcut: Shortcut("[", [.command, .shift]), command: .previousPageInActive, priority: .reserved),
     .init(shortcut: Shortcut(.leftArrow, [.command, .option]), command: .previousPageInActive, priority: .reserved),
     .init(shortcut: Shortcut(.pageUp, .control), command: .previousPageInActive, priority: .reserved),
@@ -332,9 +333,10 @@ public enum DefaultShortcuts {
     return ordered
   }
 
-  /// Modern's shortcuts that run before the page, as Chrome's reserved ones do: ⌘T only for now (the
-  /// one that must react fastest, typing an address right after it; Modern's other keys are reviewed one by one).
-  public static let modernReserved: [(shortcut: Shortcut, command: CommandID)] = [(Shortcut("t", .command), .newPage)]
+  /// These run before the page: ⌘T for immediate typing, and the recent-page switcher in both mappings
+  /// The page must not take Tab while Control is held.
+  public static let modernReserved: [(shortcut: Shortcut, command: CommandID)] = [(Shortcut("t", .command), .newPage),
+    (Shortcut(.tab, .control), .recentPageNext), (Shortcut(.tab, [.control, .shift]), .recentPagePrevious)]
 
   /// Modern: underlying + classic aliases available in Modern, as layer-behind shortcuts (but `modernReserved`).
   public static let modern: ShortcutMapping = {

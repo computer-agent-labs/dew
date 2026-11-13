@@ -22,8 +22,8 @@ final class CreateTabUseCaseTests: XCTestCase {
     return t
   }
 
-  private func index(_ tab: BrowserTab, belowTab: BrowserTab? = nil, createLastTab: Bool = false, orderedLockedTabList: Bool = false) -> Int {
-    CreateTabUseCase.insertionIndex(for: tab, in: workspace, belowTab: belowTab, createLastTab: createLastTab, orderedLockedTabList: orderedLockedTabList)
+  private func index(_ tab: BrowserTab, belowTab: BrowserTab? = nil, placement: CreateTabUseCase.Placement = .nextToOpener) -> Int {
+    CreateTabUseCase.insertionIndex(for: tab, in: workspace, belowTab: belowTab, placement: placement)
   }
 
   func testEmptyWorkspace_noPrimaryTab_insertsAtZero() {
@@ -41,10 +41,28 @@ final class CreateTabUseCaseTests: XCTestCase {
     XCTAssertEqual(index(newUnplacedTab(), belowTab: b), 2)
   }
 
-  func testTopLevel_createLastTab_appends() {
+  func testTopLevel_end_appends() {
     _ = make("a"); _ = make("b"); let c = make("c")
     workspace.primaryTab = c
-    XCTAssertEqual(index(newUnplacedTab(), createLastTab: true), 3)
+    XCTAssertEqual(index(newUnplacedTab(), placement: .end), 3)
+  }
+
+  /// A New Page (⌘T, the button) goes first under the hairline: before every unlocked page, after the Locked section.
+  func testTopLevel_sectionTop_isTheFirstPlaceUnderTheLockedSection() {
+    let a = make("a"); _ = make("b"); let c = make("c")
+    workspace.primaryTab = c
+    XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 0, "no locked page: the list's top")
+    a.locked = true
+    XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 1, "after the locked page")
+    let a1 = make("a1"); workspace.insertIntoTabs(a1, at: 1); a1.parent = a
+    XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 2, "and its subpages")
+  }
+
+  func testTopLevel_sectionTop_inTheSplitScreenIsBeforeItsFirstPage() {
+    _ = make("a"); let s1 = make("s1"); s1.displayInSideView = true; _ = make("b")
+    let side = newUnplacedTab(); side.displayInSideView = true
+    XCTAssertEqual(index(side, placement: .sectionTop), 1)
+    XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 0, "Main's is still the list's top")
   }
 
   func testSubtab_insertsRightAfterParent() {
@@ -64,12 +82,16 @@ final class CreateTabUseCaseTests: XCTestCase {
     XCTAssertEqual(index(newUnplacedTab(parent: a)), 1)
   }
 
-  func testTopLevel_lockedOrdering_insertsAfterLastLockedRoot() {
+  /// A page opened from a locked one (Open as Page, Duplicate, the page shown) isn't locked: it goes under the hairline,
+  /// first there, not next to its opener.
+  func testTopLevel_fromALockedPage_goesUnderTheLockedSection() {
     let a = make("a"); a.locked = true
     let b = make("b"); b.locked = true
-    _ = make("c")
-    XCTAssertEqual(index(newUnplacedTab(), belowTab: a, orderedLockedTabList: true), 2)
-    XCTAssertEqual(index(newUnplacedTab(), belowTab: a, orderedLockedTabList: false), 1)
+    let c = make("c")
+    XCTAssertEqual(index(newUnplacedTab(), belowTab: a), 2)
+    workspace.primaryTab = b
+    XCTAssertEqual(index(newUnplacedTab()), 2)
+    XCTAssertEqual(index(newUnplacedTab(), belowTab: c), 3, "from an unlocked page: next to it")
   }
 
   func testAppliedIndex_landsSubtabImmediatelyAfterParent() {

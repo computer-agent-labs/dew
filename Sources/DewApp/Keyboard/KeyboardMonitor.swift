@@ -157,9 +157,15 @@ final class KeyboardMonitor {
       forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
     })
+    observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.pipeline.env.recentPages.cancel() }
+    })
     // Releasing focus resets override mode (a held fn/⌃ won't deliver its keyUp to us).
     observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.pipeline.handleFlagsChanged([], timestamp: ProcessInfo.processInfo.systemUptime) }
+      MainActor.assumeIsolated {
+        self?.pipeline.env.recentPages.cancel()
+        self?.pipeline.handleFlagsChanged([], timestamp: ProcessInfo.processInfo.systemUptime)
+      }
     })
     CommandBarFieldRegistry.fieldTookKeyboard = { [weak self] session in self?.commandBarFieldTookKeyboard(session) }
     CommandBarFieldRegistry.fieldDidEdit = { [weak self] session in self?.commandBarFieldDidEdit(session) }
@@ -171,6 +177,7 @@ final class KeyboardMonitor {
   }
 
   func uninstall() {
+    pipeline.env.recentPages.cancel()
     monitors.forEach(NSEvent.removeMonitor)
     monitors = []
     observers.forEach(NotificationCenter.default.removeObserver)
@@ -285,6 +292,7 @@ final class KeyboardMonitor {
   var listKeys: (@MainActor (NSEvent) -> Bool)?
 
   private func keyDown(_ event: NSEvent) -> NSEvent? {
+    if handleRecentPagesKey(event) { noteHandled(event); return nil }
     // Not while the command bar is up or a key waits on the page to open it: those keys are the bar's.
     if awaitingPage == nil, pipeline.env.modals.modal?.isLazySearch != true, listKeys?(event) == true {
       noteHandled(event)
@@ -300,6 +308,10 @@ final class KeyboardMonitor {
     handlingKey = event.timestamp
     let dispatch = pipeline.handleKeyDown(KeyEvent(event), snapshot: snapshot)
     handlingKey = outerKey
+    if pipeline.env.recentPages.isOpen {
+      if event.modifierFlags.contains(.control) { scheduleRecentPagesReveal() }
+      else { pipeline.env.commitRecentPage() }
+    }
     focusCommandBarIfPresented(since: modalBefore, by: event, handlerStarted: started)
     switch dispatch {
     case .passThrough:
@@ -591,6 +603,9 @@ final class KeyboardMonitor {
   }
 
   private func flagsChanged(_ event: NSEvent) {
+    if pipeline.env.recentPages.isOpen && !event.modifierFlags.contains(.control) {
+      pipeline.env.commitRecentPage()
+    }
     pipeline.handleFlagsChanged(ShortcutModifiers(rawValue: event.modifierFlags.rawValue), timestamp: event.timestamp)
   }
 

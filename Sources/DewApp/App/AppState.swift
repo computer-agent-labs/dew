@@ -612,9 +612,6 @@ final class AppState {
       for app in allWindows { app.layout.autoHideTopBar = preferences.enableAutoHideTopBar }
     case .allowThirdPartyCookies:
       enginePreferences.applyThirdPartyCookies()
-    case .orderedLockedTabList:
-      // "Organize my locked pages": every workspace is re-ordered, locked pages first.
-      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .enableAnimations:
       AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     case .preferHardwareVideoOnYouTube:
@@ -623,6 +620,10 @@ final class AppState {
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
     case .classicSidebar:
       for app in allWindows { app.workspaceRowSettingChanged() }
+      // (The Locked section follows the switch by itself: `Preferences.onClassicSidebarChange`.)
+    case .orderedLockedTabList:
+      // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
+      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks:

@@ -168,7 +168,8 @@ public enum DragStartShift {
   /// - Parameters:
   ///   - rowMidY: the middle of the picked-up page's row, from the top of Main's part, before the drag.
   ///   - partHeight: Main's part's height before the drag.
-  ///   - rowShift: how far the drag's rows moved that row down in the list (the Main header coming in above it).
+  ///   - rowShift: how far the drag's rows moved that row down in the list (Main's label and "Drop here to lock" come in
+  ///     above it).
   ///   - partShrink: how much shorter Main's part is with the drag's Side section under it (the drop area's room).
   /// Every row then shows `partShrink` higher than before the drag.
   public static func scroll(rowMidY: CGFloat, partHeight: CGFloat, rowShift: CGFloat, partShrink: CGFloat) -> CGFloat? {

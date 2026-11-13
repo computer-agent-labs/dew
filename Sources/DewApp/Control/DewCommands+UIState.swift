@@ -76,7 +76,6 @@ extension DewCommands {
     case .downloadManager: return "downloads"
     case .cheatSheet: return "shortcuts"
     case .extensions: return "extensions"
-    default: return kind.rawValue
     }
   }
 
@@ -120,7 +119,11 @@ extension DewCommands {
     case .commandCategory(let category): filter = "\(category)"
     case .omnibox(_, let name): filter = name
     case .dataStore(_, let name): filter = name
+    case .agents: filter = "agents"
+    case .askDew: filter = "Ask Dew"
+    case .agent(_, let name), .app(_, let name): filter = name
     }
+    if let site = model.siteSearch { filter = site.name }
     return DewUIState.CommandBar(text: model.text, placeholder: model.placeholder, filter: filter,
                                  // History's completion is an address it has.
                                  completion: completion.isEmpty || history ? nil : model.ghostText.typed + completion, private: model.isPrivate,

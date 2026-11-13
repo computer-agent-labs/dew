@@ -767,10 +767,11 @@ final class KeyEventPipelineTests: XCTestCase {
       }
     }
     reset()
-    let previous = context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count
+    // ⌃Tab / ⌃⇧Tab open the recent pages switcher, before the page, also while typing.
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: [.control, .shift]), snapshot: typingInPage), .consume, "⌃⇧Tab")
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume, "⌃Tab")
-    XCTAssertEqual(context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count, previous + 1)
+    XCTAssertTrue(env.recentPages.isOpen)
+    env.recentPages.cancel()
   }
 
   /// Traditional, single keys off, as switching gives it ("Always the website"): Chrome's order. Reserved shortcuts
@@ -1177,7 +1178,8 @@ final class KeyEventPipelineTests: XCTestCase {
     flags(.control)
     XCTAssertTrue(env.keyboard.overrideMode)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume)
-    XCTAssertTrue(context.log.contains("goToNextTab(primary:true)"))
+    XCTAssertTrue(env.recentPages.isOpen, "⌃Tab opens the recent pages switcher")
+    env.recentPages.cancel()
   }
 
   /// Dew's own fields and modals keep their keys: no reserved shortcut over them.

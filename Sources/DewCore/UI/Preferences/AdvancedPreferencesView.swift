@@ -34,7 +34,7 @@ struct AdvancedPreferencesView: View {
       }
       SettingsGroup("Experimental") {
         SettingsToggle("Classic sidebar",
-                       subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title.",
+                       subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
                        isOn: pref(.classicSidebar))
       }
     }

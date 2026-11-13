@@ -145,7 +145,7 @@ extension AppState: CommandContext {
     let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
-                                      parent: parent, createLastTab: options.createLast) else { return nil }
+                                      parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
     if options.switchToTab { refreshDisplayedTabs() }
     return tab.id
   }
@@ -171,7 +171,7 @@ extension AppState: CommandContext {
       // A page of an archived workspace: open a copy here rather than jumping into the archive (not across the private
       // browsing boundary, `BrowserActions.canMove`).
       if let url = tab.url, let here = currentWorkspace, actions.canMove(tab, to: here) {
-        actions.createTab(in: here, url: url, switchToTab: true, createLastTab: true)
+        actions.createTab(in: here, url: url, switchToTab: true, placement: .sectionTop)
       }
       return
     }
@@ -374,6 +374,9 @@ extension AppState: CommandContext {
   }
 
   func clearWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.clearWorkspace($0) } }
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
+    library.workspace(withID: workspaceID).map { LockedSection.clearTargets(in: $0).count } ?? 0
+  }
 
   // MARK: Actions: chrome
 
@@ -400,7 +403,6 @@ extension AppState: CommandContext {
     case .extensions: type = .extensions
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
-    default: return
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
@@ -549,6 +551,11 @@ extension AppState: CommandContext {
     commandSystem?.env.modals.dismiss()
     showsThemePicker = true
   }
+
+  /// What's New is the app delegate's (it holds the notes this build came with).
+  var hasWhatsNew: Bool { (NSApp.delegate as? AppDelegate)?.hasWhatsNew ?? false }
+
+  func showWhatsNew() { (NSApp.delegate as? AppDelegate)?.showWhatsNew(nil) }
 
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
@@ -881,7 +888,7 @@ extension AppState: CommandContext {
 
   private func summary(of tab: BrowserTab) -> TabSummary {
     let entry = historyIndex.entryID(for: tab.url)
-    return TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
+    var snapshot = TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
                       overriddenTitle: tab.overriddenTitle, url: tab.url, faviconURL: tab.faviconURL, isInSideView: tab.displayInSideView,
                       parentID: tab.parent?.id, childIDs: tab.childTabs.map(\.id), isLocked: tab.locked, lockedURL: tab.lockedURL,
                       canGoBackToLockedURL: tab.canGoBackToLockedURL, isPlayingAudio: tab.liveState.isAudible,
@@ -890,5 +897,8 @@ extension AppState: CommandContext {
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
                       isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
+    snapshot.isCapturingCamera = runtime.browser(for: tab)?.state.isCapturingCamera ?? false
+    snapshot.isCapturingMicrophone = runtime.browser(for: tab)?.state.isCapturingMicrophone ?? false
+    return snapshot
   }
 }

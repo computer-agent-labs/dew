@@ -89,6 +89,12 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public var tabsArray: [BrowserTab] { tabs }
 
+  /// The main (or side) list holds a fresh New Page: its "New Page" button is hidden then
+  /// (with Classic sidebar on, as before the Locked section).
+  public func holdsFreshNewPage(inSide: Bool) -> Bool {
+    (inSide ? secondaryTabs : primaryTabs).contains(where: \.isFreshNewPage)
+  }
+
   public func addToTabs(_ tab: BrowserTab) {
     insertIntoTabs(tab, at: tabs.count)
   }
@@ -176,6 +182,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public func insertFolder(_ folder: PageFolder) {
     guard !folders.contains(folder) else { return }
+    if isQuick, folder.isLocked { folder.isLocked = false }
     folder.sortKey = (folders.last?.sortKey ?? 0) + 1
     folders.append(folder)
     folder.workspace = self
@@ -192,10 +199,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   @ObservationIgnored private var folderNormalizeScheduled = false
 
   /// After pages moved or left (by any means: an undo, an unpinned applet, a page back from the split screen, a page
-  /// closed), each folder's pages are put together again and its anchor follows, once the current turn is over
-  /// (`FolderLayout.normalize`). The rows group them anyway.
+  /// closed), each folder's pages are put together again and its anchor follows, and the Locked section's pages come
+  /// first (`LockedSection`), once the current turn is over (`FolderLayout.normalize`). The rows group them anyway.
   func scheduleFolderNormalize() {
-    guard !folders.isEmpty, !folderNormalizeScheduled else { return }
+    // (With Classic sidebar on, as before the Locked section: only a workspace with folders.)
+    guard !folderNormalizeScheduled, LockedSection.isEnabled || !folders.isEmpty else { return }
     folderNormalizeScheduled = true
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
@@ -235,11 +243,6 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public var primaryTabs: [BrowserTab] { tabs.filter { !$0.displayInSideView } }
   public var secondaryTabs: [BrowserTab] { tabs.filter { $0.displayInSideView } }
-
-  /// The main (or side) list holds a fresh New Page: its "New Page" button is hidden then.
-  public func holdsFreshNewPage(inSide: Bool) -> Bool {
-    (inSide ? secondaryTabs : primaryTabs).contains(where: \.isFreshNewPage)
-  }
 
   public func tabList(for tab: BrowserTab) -> [BrowserTab] {
     tab.displayInSideView ? secondaryTabs : primaryTabs
@@ -375,6 +378,10 @@ extension Workspace {
     var changed = false
     for tab in tabs where tab.locked || tab.lockedURL != nil {
       Self.settleIntoQuick(tab)
+      changed = true
+    }
+    for folder in folders where folder.isLocked {
+      folder.isLocked = false
       changed = true
     }
     return changed

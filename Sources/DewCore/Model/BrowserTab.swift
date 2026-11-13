@@ -18,6 +18,11 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     didSet {
       if let url, Self.storedURL(url) != url { self.url = Self.storedURL(url) }
       if oldValue != url { touch() }
+      // A page locked while it was a New Page (one made in a locked folder, `BrowserActions.applyLock`) had no address to
+      // keep: its first one is its locked address.
+      if locked, lockedURL == nil, let url, !isNewPage, let oldValue, Self.isNewPageAddress(oldValue.absoluteString) {
+        lockedURL = url
+      }
     }
   }
   public var title: String? { didSet { if oldValue != title { touch() } } }

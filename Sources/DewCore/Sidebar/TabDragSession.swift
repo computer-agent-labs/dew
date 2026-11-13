@@ -3,21 +3,36 @@ import Observation
 
 /// Where the dragged page would land: next to `tab`, above or below it (the projection anchor), in `membership`'s folder
 /// section (`FolderLayout`): next to a page, its section; above a folder's first page, in the folder or right above it.
+/// In Main it's on one side of the hairline (`locked`, `LockedSection`): the page dropped there takes that side's lock.
 public struct DropSlot: Equatable {
   public var tab: BrowserTab
   public var above: Bool
   public var membership: FolderMembership?
+  /// Above its list's line: in the Locked section, or among the split screen's locked pages.
+  public var locked: Bool
   /// In `tab`'s section.
   @MainActor
   public init(tab: BrowserTab, above: Bool) {
     self.init(tab: tab, above: above, membership: FolderLayout.membership(of: tab))
   }
-  public init(tab: BrowserTab, above: Bool, membership: FolderMembership?) {
+  /// `locked` nil: the side of the slot's folder, else of `tab`. Given where the page next to the slot is on the other
+  /// side (the Locked section's end is above the first page under the hairline).
+  @MainActor
+  public init(tab: BrowserTab, above: Bool, membership: FolderMembership?, locked: Bool? = nil) {
     self.tab = tab
     self.above = above
     self.membership = membership
+    if let locked {
+      self.locked = locked
+    } else if let membership, FolderLayout.isMain(tab), let folder = tab.workspace?.folder(withID: membership.folderID) {
+      self.locked = LockedSection.isLocked(folder)
+    } else {
+      self.locked = LockedSection.contains(tab)
+    }
   }
-  public static func == (a: DropSlot, b: DropSlot) -> Bool { a.tab === b.tab && a.above == b.above && a.membership == b.membership }
+  public static func == (a: DropSlot, b: DropSlot) -> Bool {
+    a.tab === b.tab && a.above == b.above && a.membership == b.membership && a.locked == b.locked
+  }
 }
 
 /// Non-row drop targets.
@@ -31,6 +46,11 @@ public enum SidebarDropTarget: Hashable {
   case applets
   /// An open folder without pages ("Drop pages here", also when there's no page to place a slot by): the pages go in.
   case folder(UUID)
+  /// Main's "Drop here to lock" area and the hairline's row under it: the end of the Locked section
+  /// (`TabDragSession.enterLockedSection`).
+  case lockedSection
+  /// The Side section's line: the end of its locked pages (`TabDragSession.enterSideLockedSection`).
+  case sideLockedSection
 }
 
 /// State of an in-progress tab drag (a projection model).
@@ -85,13 +105,15 @@ public final class TabDragSession {
     self.selectedSet = Set(selected.map(ObjectIdentifier.init))
 
     // Initial slot: the first non-selected tab below (above: true), else the last one above (above: false), in the
-    // page's own folder section, so nothing jumps at pick-up.
+    // page's own folder section and on its side of the hairline, so nothing jumps at pick-up.
     if let list = tab.workspace?.tabList(for: tab), let i = list.firstIndex(of: tab) {
       let membership = FolderLayout.membership(of: tab)
-      if let below = list.dropFirst(i + 1).first(where: { !selectedSet.contains(ObjectIdentifier($0)) }) {
-        draggedPosition = DropSlot(tab: below, above: true, membership: membership)
-      } else if let above = list.prefix(i).last(where: { !selectedSet.contains(ObjectIdentifier($0)) }) {
-        draggedPosition = DropSlot(tab: above, above: false, membership: membership)
+      let locked = LockedSection.contains(tab)
+      let neighbour: (BrowserTab) -> Bool = { !self.selectedSet.contains(ObjectIdentifier($0)) && LockedSection.contains($0) == locked }
+      if let below = list.dropFirst(i + 1).first(where: neighbour) {
+        draggedPosition = DropSlot(tab: below, above: true, membership: membership, locked: locked)
+      } else if let above = list.prefix(i).last(where: neighbour) {
+        draggedPosition = DropSlot(tab: above, above: false, membership: membership, locked: locked)
       }
     }
     pickUp = draggedPosition
@@ -107,10 +129,11 @@ public final class TabDragSession {
     selectedTabs = pages
     selectedSet = Set(pages.map(ObjectIdentifier.init))
     let gap = FolderLayout.gap(in: folder, divider: nil, atEnd: true, excluding: { pages.contains($0) })
+    // On the folder's side of the hairline (the page under it may be the first one under the hairline).
     if let below = gap?.below {
-      draggedPosition = DropSlot(tab: below, above: true, membership: nil)
+      draggedPosition = DropSlot(tab: below, above: true, membership: nil, locked: LockedSection.isLocked(folder))
     } else if let last = gap?.last {
-      draggedPosition = DropSlot(tab: Self.shownRow(last), above: false, membership: nil)
+      draggedPosition = DropSlot(tab: Self.shownRow(last), above: false, membership: nil, locked: LockedSection.isLocked(folder))
     }
     pickUp = draggedPosition
   }
@@ -167,8 +190,8 @@ public final class TabDragSession {
       return self.slot(for: FolderLayout.gap(after: divider, excluding: { self.isSelected($0) })) ?? slot
     }
     guard let gap = FolderLayout.gap(at: slot, excluding: { self.isSelected($0) }) else { return slot }
-    if let below = gap.below { return DropSlot(tab: below, above: true, membership: slot.membership) }
-    if let last = gap.last { return DropSlot(tab: Self.shownRow(last), above: false, membership: slot.membership) }
+    if let below = gap.below { return DropSlot(tab: below, above: true, membership: slot.membership, locked: slot.locked) }
+    if let last = gap.last { return DropSlot(tab: Self.shownRow(last), above: false, membership: slot.membership, locked: slot.locked) }
     return slot
   }
 
@@ -180,11 +203,13 @@ public final class TabDragSession {
     // A folder or divider is never indented, nor a page into a closed folder or divider (its pages don't show).
     var subtabAllowed = !movesGroup && !inClosedSection && !(draggedPosition.map { isSelected($0.tab) } ?? false)
     if subtabAllowed, let pos = draggedPosition, let list = pos.tab.workspace?.tabList(for: pos.tab) {
-      if FolderLayout.isMain(pos.tab), !(pos.tab.workspace?.folders.isEmpty ?? true) {
-        // Under the page above, in the slot's section (a section's end below a page of the one before: not its subpage).
+      if FolderLayout.isMain(pos.tab) {
+        // Under the page above, in the slot's section and on its side of the hairline (a section's end below a page of
+        // the one before, or the first place under the hairline below the last locked page: not its subpage).
         subtabAllowed = pos.above
-          ? FolderLayout.pageAbove(pos.tab, above: true, membership: pos.membership, excluding: { self.isSelected($0) }) != nil
-          : FolderLayout.membership(of: pos.tab) == pos.membership
+          ? FolderLayout.pageAbove(pos.tab, above: true, membership: pos.membership, locked: pos.locked,
+                                   excluding: { self.isSelected($0) }) != nil
+          : FolderLayout.membership(of: pos.tab) == pos.membership && LockedSection.contains(pos.tab) == pos.locked
       } else if pos.above {
         let filtered = list.filter { !isSelected($0) }
         if filtered.firstIndex(of: pos.tab) == 0 { subtabAllowed = false }
@@ -198,9 +223,28 @@ public final class TabDragSession {
     return false
   }
 
-  /// Entering the "New Page" drop target: slot = below the last non-selected tab of that list (none when the dragged
-  /// pages are the list's only ones: the page is shown in its place there, in that list).
+  /// Entering the "New Page" drop target: the top of that list, right under the button (in Main: the first place under
+  /// the hairline, outside any folder). No slot when the dragged pages are the only ones there: the button is the
+  /// target then (`TabDropResolver.dropOnCreatePage`).
   public func enterCreatePage(section: TabListSection, in workspace: Workspace) {
+    guard LockedSection.isEnabled else { return enterClassicSidebarCreatePage(section: section, in: workspace) }
+    switch section {
+    case .main:
+      let first = FolderLayout.entries(of: workspace, excluding: { self.isSelected($0) })
+        .first { !LockedSection.holds($0) && !$0.families.isEmpty }?.families.first?.root
+      draggedPosition = first.map { DropSlot(tab: $0, above: true, membership: nil, locked: false) }
+    case .side:
+      // The first place under the split screen's line.
+      draggedPosition = workspace.secondaryTabs.first(where: { !isSelected($0) && !LockedSection.contains($0) })
+        .map { DropSlot(tab: $0, above: true, membership: nil, locked: false) }
+    }
+    if draggedIsSubTab != false { draggedIsSubTab = false }
+    hoveredTarget = .createPage(section)
+  }
+
+  /// With Classic sidebar on, as before the Locked section: the New Page button is its list's end (it's the list's last
+  /// row there).
+  private func enterClassicSidebarCreatePage(section: TabListSection, in workspace: Workspace) {
     let list: [BrowserTab]
     switch section {
     case .main: list = workspace.primaryTabs
@@ -217,6 +261,25 @@ public final class TabDragSession {
     hoveredTarget = .createPage(section)
   }
 
+  /// Entering the hairline's row: the end of the Locked section, outside any folder, the page locked there. No slot
+  /// when no other page is above the hairline: the row is the target then (`TabDropResolver.dropOnLockedSection`).
+  public func enterLockedSection(in workspace: Workspace) {
+    let last = FolderLayout.entries(of: workspace, excluding: { self.isSelected($0) })
+      .last { LockedSection.holds($0) && !$0.families.isEmpty }?.families.last?.tabs.last
+    draggedPosition = last.map { DropSlot(tab: Self.shownRow($0), above: false, membership: nil, locked: true) }
+    if draggedIsSubTab != false { draggedIsSubTab = false }
+    hoveredTarget = .lockedSection
+  }
+
+  /// Entering the Side section's line: the end of its locked pages, the page locked there. No slot when no other page
+  /// is above the line: the line is the target then (`TabDropResolver.dropOnSideLockedSection`).
+  public func enterSideLockedSection(in workspace: Workspace) {
+    let last = workspace.secondaryTabs.last { !isSelected($0) && LockedSection.contains($0) }
+    draggedPosition = last.map { DropSlot(tab: $0, above: false, membership: nil, locked: true) }
+    if draggedIsSubTab != false { draggedIsSubTab = false }
+    hoveredTarget = .sideLockedSection
+  }
+
   /// Pointer on a drop target that isn't a slot in the list (workspace tile, "+", split screen, applets, a section's
   /// empty area). One target at a time, and a release drops the page on the target shown: the list shows no slot
   /// meanwhile, the page in its place. Returns true when a haptic
@@ -230,7 +293,7 @@ public final class TabDragSession {
     if draggedPosition != nil { draggedPosition = nil }
     switch target {
     case .workspace, .newWorkspaceButton, .applets, .emptyArea, .folder: return true
-    case .splitScreen, .createPage: return false
+    case .splitScreen, .createPage, .lockedSection, .sideLockedSection: return false
     }
   }
 
@@ -251,7 +314,7 @@ public final class TabDragSession {
       if !folder.isCollapsed, FolderLayout.pages(in: folder).isEmpty { return enter(.folder(folder.id)) }
       return intoEnd(of: folder, divider: nil)
     }
-    return update(to: gap)
+    return update(to: gap, locked: LockedSection.isLocked(folder))
   }
 
   /// Over a divider's row: its upper half is right above it, loose in the folder; its lower half the top of its pages. A
@@ -265,12 +328,12 @@ public final class TabDragSession {
     let top = FolderLayout.gap(in: folder, divider: divider, atEnd: false, excluding: excluded)
     if fractionY < 0.5, var above = top {
       above.membership = FolderMembership(folderID: folder.id)
-      return update(to: above)
+      return update(to: above, locked: LockedSection.isLocked(folder))
     }
     if movesGroup { return intoEnd(of: folder, divider: divider) }
     let hasPages = FolderLayout.pages(under: divider).contains { !isSelected($0) }
     guard !divider.isCollapsed, hasPages, let top else { return intoEnd(of: folder, divider: divider) }
-    return update(to: top)
+    return update(to: top, locked: LockedSection.isLocked(folder))
   }
 
   /// The end of a folder (closed, or without other pages), or of a divider's pages: what its row and its page peeking
@@ -288,7 +351,7 @@ public final class TabDragSession {
     if gap.below == nil && gap.last == nil {
       // No other page to place it by (Main has only the dragged ones): their first page's row, in that section.
       if let first = roots.first, FolderLayout.isMain(first), first.workspace === folder.workspace {
-        return move(to: DropSlot(tab: first, above: false, membership: gap.membership))
+        return move(to: DropSlot(tab: first, above: false, membership: gap.membership, locked: LockedSection.isLocked(folder)))
       }
       // A page from elsewhere with Main empty: a closed folder has nothing to show it by, so it takes nothing.
       if folder.isCollapsed {
@@ -297,7 +360,7 @@ public final class TabDragSession {
       }
       return enter(.folder(folder.id))
     }
-    return update(to: gap)
+    return update(to: gap, locked: LockedSection.isLocked(folder))
   }
 
   /// `tab`, or its page when it's a subpage hidden under it (the list has no row for it).
@@ -323,14 +386,14 @@ public final class TabDragSession {
     return folder.isCollapsed ? folder.id : m.dividerID
   }
 
-  /// The slot for `gap` (above the page under it, or below the last page).
-  private func update(to gap: FolderLayout.Gap) -> Bool {
-    slot(for: gap).map(move(to:)) ?? false
+  /// The slot for `gap` (above the page under it, or below the last page), on the `locked` side of the hairline.
+  private func update(to gap: FolderLayout.Gap, locked: Bool? = nil) -> Bool {
+    slot(for: gap, locked: locked).map(move(to:)) ?? false
   }
 
-  private func slot(for gap: FolderLayout.Gap?) -> DropSlot? {
-    if let below = gap?.below { return DropSlot(tab: below, above: true, membership: gap?.membership) }
-    if let last = gap?.last { return DropSlot(tab: Self.shownRow(last), above: false, membership: gap?.membership) }
+  private func slot(for gap: FolderLayout.Gap?, locked: Bool? = nil) -> DropSlot? {
+    if let below = gap?.below { return DropSlot(tab: below, above: true, membership: gap?.membership, locked: locked) }
+    if let last = gap?.last { return DropSlot(tab: Self.shownRow(last), above: false, membership: gap?.membership, locked: locked) }
     return nil
   }
 
@@ -338,7 +401,9 @@ public final class TabDragSession {
   /// section).
   private func move(to slot: DropSlot) -> Bool {
     guard draggedPosition != slot else { return false }
-    let haptic = draggedPosition.map { $0.tab === slot.tab || $0.above == slot.above || $0.membership != slot.membership } ?? true
+    let haptic = draggedPosition.map {
+      $0.tab === slot.tab || $0.above == slot.above || $0.membership != slot.membership || $0.locked != slot.locked
+    } ?? true
     draggedPosition = slot
     if hoveredTarget != nil { hoveredTarget = nil }
     return haptic

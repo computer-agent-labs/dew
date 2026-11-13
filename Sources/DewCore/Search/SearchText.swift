@@ -5,7 +5,7 @@ public extension String {
   /// The receiver is tokenised on ` ./:-` (dropping `www`); every search term except
   /// the last must equal a token, the last must prefix some token. Empty terms match everything.
   func matches(searchTerms: [Substring]) -> Bool {
-    var terms = split(omittingEmptySubsequences: true) { " ./:-".contains($0) }
+    var terms = split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
     terms.removeAll { $0 == "www" }
     var searchTerms = searchTerms
     guard let lastSearchTerm = searchTerms.popLast() else { return true }
@@ -37,8 +37,13 @@ public extension String {
 /// Pre-tokenised search target: tokenisation happens once per candidate, not once per keystroke.
 public struct SearchTokens: Sendable, Hashable {
   public let tokens: [Substring]
+
+  /// Words are split on anything that isn't a letter or a digit: "(543) David" is "543" and "david", "Docs | Notion"
+  /// is "docs" and "notion" (it split on " ./:-" only, so a title starting "(543)" never matched "543").
+  @inline(__always) public static func isSeparator(_ character: Character) -> Bool { !(character.isLetter || character.isNumber) }
+
   public init(_ text: String) {
-    var tokens = text.split(omittingEmptySubsequences: true) { " ./:-".contains($0) }
+    var tokens = text.split(omittingEmptySubsequences: true, whereSeparator: Self.isSeparator)
     tokens.removeAll { $0 == "www" }
     self.tokens = tokens
   }

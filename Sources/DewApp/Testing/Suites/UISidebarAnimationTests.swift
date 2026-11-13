@@ -11,6 +11,7 @@ extension UISuites {
   func addSidebarAnimationTests(_ s: E2ESuite) {
     s.test("sidebar: a reordered row slides from its old place to its new one", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -109,8 +110,10 @@ extension UISuites {
 
     // Runs what ⌘T and Esc run (the `newPage` command, Lazy Search's `clickOut(keyboardShortcut: true)`), not the keys:
     // it checks the rows, which need no key window, so it runs in background mode too.
-    s.test("sidebar: Esc on ⌘T's New Page swaps its row back to the New Page button in place", requires: [.shellDriver, .fixtures]) { ctx in
+    // The button stays where it is, the first row under the hairline, and the page comes and goes right under it.
+    s.test("sidebar: ⌘T's New Page opens right under the New Page button, which stays in its place through Esc", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -126,17 +129,20 @@ extension UISuites {
         return (list.rows[i].id, table, row, table.rect(ofRow: row))
       }
       let before = try ctx.unwrap(buttonRow(), "New Page row")
+      ctx.expectEqual(list.rows.first?.debugID, "actions", "the hairline first")
+      ctx.expectEqual(before.row, 1, "then the New Page button")
 
       env.run(.newPage, keyboardShortcut: true)   // ⌘T
       try await ctx.waitUntil("Lazy Search open", timeout: 3) { c.e2eIsCommandBarOpen }
       let fresh = try ctx.unwrap(app.currentWorkspace?.primaryTabs.first(where: \.isFreshNewPage), "⌘T's New Page")
       try await ctx.waitUntil("New Page listed", timeout: 3) { list.rowIndex(ofTab: fresh.id) != nil }
-      let freshRect = try ctx.unwrap(list.rowIndex(ofTab: fresh.id).flatMap { list.place(ofRow: $0) }.map { $0.table.rect(ofRow: $0.row) },
-                                     "New Page row rect")
-      ctx.expect(abs(freshRect.minY - before.rect.minY) < 1, "⌘T's New Page takes the New Page button's place",
-                 "\(freshRect.minY) vs \(before.rect.minY)")
+      ctx.expectEqual(list.rowIndex(ofTab: fresh.id), before.row + 1, "⌘T's New Page is right under the New Page button")
+      ctx.expectEqual(ctx.order(d, t.ws).first, fresh.id.uuidString, "first in the list")
+      let during = try ctx.unwrap(buttonRow(), "New Page row with a fresh New Page")
+      ctx.expect(during.row == before.row && abs(during.rect.minY - before.rect.minY) < 1, "the button stays in its place",
+                 "row \(during.row), \(during.rect.minY) vs \(before.rect.minY)")
 
-      // ⌘T's own slides end first (the button's row went a row down).
+      // ⌘T's own slides end first (the pages went a row down).
       try await ctx.waitUntil("⌘T's rows at rest", timeout: 2) {
         list.tables.allSatisfy { table in
           (0..<table.numberOfRows).allSatisfy { table.rowView(atRow: $0, makeIfNecessary: false)?.layer?.animationKeys()?.isEmpty ?? true }
@@ -145,43 +151,47 @@ extension UISuites {
       env.modals.clickOut(keyboardShortcut: true)   // Esc
       try await ctx.waitUntil("New Page gone", timeout: 3, poll: 0.002) { list.rowIndex(ofTab: fresh.id) == nil }
       let after = try ctx.unwrap(buttonRow(), "New Page row after Esc")
-      ctx.expect(abs(after.rect.minY - before.rect.minY) < 1, "the New Page button is back in its own place",
+      ctx.expect(abs(after.rect.minY - before.rect.minY) < 1, "the New Page button is still in its own place",
                  "\(after.rect.minY) vs \(before.rect.minY)")
       let drawn = await Self.sampleRow(after.table, row: after.row, rect: after.rect)
       ctx.expect(drawn.offPlace.isEmpty, "the button's row is never drawn off its place", "\(drawn.offPlace.prefix(8))")
-      ctx.expect(drawn.overlapping <= 1, "no fading page row is drawn over the button", "\(drawn.overlapping) row views there")
-      ctx.expect(drawn.fadedIn, "the button fades in where the page was")
+      ctx.expectEqual(ctx.order(d, t.ws), t.order, "the pages as they were")
     }
 
-    // The other side of the swap above: a page that isn't a fresh New Page, closed at the end of Main, still fades out
-    // with the button's row sliding up into its place.
-    s.test("sidebar: closing the last page of Main still fades it out, the New Page button sliding up", requires: [.shellDriver, .fixtures]) { ctx in
+    // A page closed right under the button fades out, the pages under it sliding up into its place; the button stays.
+    s.test("sidebar: closing the first page of Main fades it out, the next page sliding up under the New Page button", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
-      _ = try await ctx.workspace(d, "Close last", tree: [("a", []), ("b", []), ("c", [])])
+      _ = try await ctx.workspace(d, "Close first", tree: [("a", []), ("b", []), ("c", [])])
       let button = try ctx.unwrap(list.rows.firstIndex { $0.id.kind == .create && $0.id.section == .main }, "New Page row")
-      let last = try ctx.unwrap(list.row(at: button - 1)?.tab, "Main's last page")
-      try ctx.require(!last.isNewPage, "the last page is a web page")
-      let above = try ctx.unwrap(list.row(at: button - 2)?.tab, "the page above")
-      await d.e2eSelectTab(id: above.id.uuidString)
+      let first = try ctx.unwrap(list.row(at: button + 1)?.tab, "Main's first page")
+      try ctx.require(!first.isNewPage, "the first page is a web page")
+      let next = try ctx.unwrap(list.row(at: button + 2)?.tab, "the page under it")
+      await d.e2eSelectTab(id: next.id.uuidString)
       try await ctx.waitUntil("rows at rest", timeout: 2) {
         list.tables.allSatisfy { table in
           (0..<table.numberOfRows).allSatisfy { table.rowView(atRow: $0, makeIfNecessary: false)?.layer?.animationKeys()?.isEmpty ?? true }
         }
       }
-      app.actions.removeTab(last)   // its row's close button
-      try await ctx.waitUntil("page gone", timeout: 3, poll: 0.002) { list.rowIndex(ofTab: last.id) == nil }
-      let i = try ctx.unwrap(list.rows.firstIndex { $0.id.kind == .create && $0.id.section == .main }, "New Page row after")
+      let (buttonTable, buttonRow) = try ctx.unwrap(list.place(ofRow: button), "the button's table")
+      let buttonRect = buttonTable.rect(ofRow: buttonRow)
+      app.actions.removeTab(first)   // its row's close button
+      try await ctx.waitUntil("page gone", timeout: 3, poll: 0.002) { list.rowIndex(ofTab: first.id) == nil }
+      let i = try ctx.unwrap(list.rowIndex(ofTab: next.id), "the next page's row after")
       let (table, row) = try ctx.unwrap(list.place(ofRow: i), "its table")
+      ctx.expectEqual(i, button + 1, "the next page is right under the button now")
       let drawn = await Self.sampleRow(table, row: row, rect: table.rect(ofRow: row))
-      ctx.expect(!drawn.offPlace.isEmpty, "the button's row slides up into the page's place", "\(drawn.offPlace.prefix(8))")
+      ctx.expect(!drawn.offPlace.isEmpty, "the next page's row slides up into the page's place", "\(drawn.offPlace.prefix(8))")
       ctx.expect(drawn.overlapping > 1, "the page's row fades out there", "\(drawn.overlapping) row views there")
+      ctx.expect(abs(buttonTable.rect(ofRow: buttonRow).minY - buttonRect.minY) < 1, "the button stays in its place")
     }
 
     s.test("drag: the split-screen drop target fades in over the main card and fades out after the drop", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(!app.rightPanel.showing, "split screen closed (hover mode)")
       let t = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", []), ("c", [])])

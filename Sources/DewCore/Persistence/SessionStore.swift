@@ -349,7 +349,8 @@ public final class SessionStore {
 
   static func record(for folder: PageFolder, in ws: Workspace) -> FolderRecord {
     FolderRecord(id: folder.id.uuidString, workspaceId: ws.id.uuidString, sortKey: folder.sortKey, name: folder.name, icon: folder.icon,
-                 collapsed: folder.isCollapsed, anchorBefore: folder.anchor.before?.uuidString, anchorAfter: folder.anchor.after?.uuidString)
+                 collapsed: folder.isCollapsed, anchorBefore: folder.anchor.before?.uuidString, anchorAfter: folder.anchor.after?.uuidString,
+                 locked: folder.isLocked)
   }
 
   static func record(for divider: PageDivider, in folder: PageFolder) -> DividerRecord {
@@ -660,7 +661,7 @@ public final class SessionStore {
     var seen = Set<UUID>()
     return records.compactMap { r in
       guard let id = UUID(uuidString: r.id), seen.insert(id).inserted else { return nil }
-      let folder = PageFolder(id: id, name: r.name, icon: r.icon, isCollapsed: r.collapsed)
+      let folder = PageFolder(id: id, name: r.name, icon: r.icon, isCollapsed: r.collapsed, isLocked: r.locked)
       folder.sortKey = r.sortKey
       folder.anchor = FolderAnchor(before: r.anchorBefore.flatMap(UUID.init(uuidString:)), after: r.anchorAfter.flatMap(UUID.init(uuidString:)))
       folder.restoreDividers((dividers[r.id] ?? []).compactMap { d in

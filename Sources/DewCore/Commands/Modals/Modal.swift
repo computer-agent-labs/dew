@@ -146,6 +146,8 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   /// AI › Agent access: what agents may read and control (`AgentAccessView`), a page of its own under the AI tab, as
   /// Websites › Data is under Websites.
   case agentAccess
+  /// General › Site Search: Lazy Search's keywords (`SiteSearchPreferencesView`), a page of its own under General.
+  case siteSearch
 
   public enum WebsiteSection: Hashable, Sendable { case settings, manageWebsiteData }
 
@@ -163,7 +165,8 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   public var name: String {
     switch self {
     case .agentAccess: return Self.agentAccessHost.name
-    case .general: return "General"
+    case .general, .siteSearch: return "General"
+    // Not in a build without AI's list (`PreferencesView.isAvailable`).
     case .dewAgent: return "AI"
     case .pagesAndLinks: return "Pages & Links"
     case .websiteSettings: return "Websites"
@@ -178,7 +181,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
 
   public var icon: IconSpec {
     switch self {
-    case .general: return .symbol("gearshape")
+    case .general, .siteSearch: return .symbol("gearshape")
     case .dewAgent, .agentAccess: return .custom("dew.sparkle.filled")
     case .pagesAndLinks: return .symbol("link")
     case .websiteSettings: return .symbol("globe")
@@ -192,12 +195,13 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   }
 
   /// Same tab regardless of the website sub-section (old quirk: Websites › Data doesn't highlight the tab is fixed here),
-  /// and Agent access is its host's (`agentAccessHost`).
+  /// Agent access is its host's (`agentAccessHost`), and Site Search is General's.
   public func isSameTab(as other: PreferencesCategory) -> Bool {
     switch (self, other) {
     case (.websiteSettings, .websiteSettings): return true
     case (.agentAccess, .agentAccess): return true
     case (.agentAccess, let tab), (let tab, .agentAccess): return tab == Self.agentAccessHost
+    case (.general, .siteSearch), (.siteSearch, .general): return true
     default: return self == other
     }
   }
@@ -290,7 +294,7 @@ public enum Modal: Equatable {
   /// (`BrowserActions.linkRuleGroups(movableTo:)`).
   case moveLinkRules(workspaceID: UUID)
   /// Organize, Tidy in Quick: Dew Agent's proposals for Quick's pages (done, a folder, a workspace, a new workspace), to tick
-  /// and apply (`TidyTabs.proposals(for:)`).
+  /// and apply.
   case organizeQuick
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)

@@ -2,7 +2,8 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Section header (`TabList/TabListDivider.swift`): label 12 pt semibold, a step under the workspace title and the page
+/// Section label: "Main" and "Side" (next to each other, and while a page is dragged; otherwise the sections are marked by
+/// their New Page buttons, `CreatePageButtonView`). `TabList/TabListDivider.swift`: label 12 pt semibold, a step under the workspace title and the page
 /// titles (sidebar polish, 2026-10-30; it was 14 pt medium, louder than the title above it), section colour when that
 /// area has focus (else primary@0.6, via white × colorMultiply), icon only when focused.
 struct TabListDividerView: View {
@@ -148,57 +149,116 @@ struct EmptyTabsDropAreaView: View {
   }
 }
 
+/// "Drop here to lock": the area right above the workspace's hairline while a page that isn't above it is dragged
+/// (the line can say where to drop, but the drop area stays). The list's own drop
+/// outline (`PageDropOutline`) in Main's colour, one line with a lock, lit while the page is on it or on the hairline
+/// under it: the page lands at the Locked section's end, locked (`SidebarDropTarget.lockedSection`).
+struct LockDropAreaView: View {
+  let isTargeted: Bool
+  @Environment(Palette.self) private var palette
+
+  /// One line of text in the outline, with the drop areas' room above and below it in the row.
+  static func height(width: CGFloat) -> CGFloat { 40 + 2 * EmptyTabsDropAreaView.verticalInset }
+
+  var body: some View {
+    let color = palette.accent
+    HStack(spacing: 6) {
+      Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold))
+      Text("Drop here to lock").font(.system(.body).weight(.medium)).lineLimit(1)
+    }
+    .foregroundColor(color.highlighted(.mild))
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(PageDropOutline(color: color, isLit: isTargeted))
+    .e2eFrame("sidebar.lockDropArea")
+    .padding(.vertical, EmptyTabsDropAreaView.verticalInset)
+    .accessibilityHidden(true)
+  }
+}
+
+/// The list's "Drop here to lock" row, lit while it's the drag's target.
+struct LockDropAreaCell: View {
+  @Environment(AppState.self) private var app
+  var body: some View {
+    LockDropAreaView(isTargeted: app.sidebar.tabDrag?.hoveredTarget == .lockedSection)
+  }
+}
+
 /// "New Page" / "New Side Page" (`CreatePageButton`, TabRow.swift): opacity 0.8 → 1 on hover, hover bg icon@0.1, r10,
-/// easeInOut 0.2; invisible during any drag (but still a drop target); hidden when the section already holds a fresh New
-/// Page. `section == nil` is the empty-workspace button; it is always there.
+/// easeInOut 0.2. The first row of its pages, right under the workspace's hairline in Main, and it's always there: a
+/// New Page opens right under it, and a fresh one already there is the one it shows. Next to a Side section Main's
+/// reads "New Main Page": the buttons are the sections' labels. While a page is dragged it stays, as the top of its
+/// list to drop on; lit when it is the target with no page there to show a slot by. `section == nil` was the empty
+/// workspace's button (not made any more).
 struct CreatePageButtonView: View {
   let section: TabListSection?
+  /// The workspace whose list it's in when that isn't the one shown (a swipe's neighbour preview): its label is that
+  /// workspace's.
+  var workspace: Workspace? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var hovering = false
 
   private var inSide: Bool { section == .side }
-  private var hasFreshNewPage: Bool { app.currentWorkspace?.holdsFreshNewPage(inSide: inSide) ?? false }
+
+  /// "New Page", or with a Side section "New Main Page" / "New Side Page".
+  static func title(for section: TabListSection?, hasSidePages: Bool) -> String {
+    if section == .side { return "New Side Page" }
+    return hasSidePages && section == .main ? "New Main Page" : "New Page"
+  }
 
   var body: some View {
-    let iconColor = hovering ? (inSide ? palette.accentAlt : palette.accent) : Color.secondary
+    let workspace = self.workspace ?? app.currentWorkspace
+    // With Classic sidebar on, as before the Locked section: "New Page" / "New Side Page", hidden while its list holds a
+    // fresh New Page, and out of sight while a page is dragged.
+    let classicSidebar = !app.preferences.lockedSectionEnabled
+    let title = Self.title(for: section, hasSidePages: !classicSidebar && workspace?.secondaryTabs.isEmpty == false)
+    if classicSidebar, workspace?.holdsFreshNewPage(inSide: inSide) == true { EmptyView() } else { button(title: title, classicSidebar: classicSidebar) }
+  }
+
+  @ViewBuilder
+  private func button(title: String, classicSidebar: Bool) -> some View {
+    let drag = app.sidebar.tabDrag
+    // The target with no slot to show (its list has no other page): the button itself is where the page goes.
+    let lit = section.map { drag?.hoveredTarget == .createPage($0) && drag?.draggedPosition == nil } ?? false
+    let iconColor = hovering || lit ? (inSide ? palette.accentAlt : palette.accent) : Color.secondary
     VStack {
-      if !hasFreshNewPage {
-        Button {
-          app.actions.newPage(inSide: inSide)
-        } label: {
-          HStack(spacing: 10) {
-            Image(systemName: "plus")
-              .font(.title3.weight(.medium))
-              .frame(width: 15)
-              .foregroundColor(iconColor)
-            Text("New \(inSide ? "Side " : "")Page")
-              .foregroundColor(.secondary)
-              // One line, like the page titles: at the narrowest sidebar "New Side Page" wrapped onto two.
-              .lineLimit(1)
-              .truncationMode(.tail)
-            Spacer()
-          }
-          .padding(.leading, Metrics.tabContentInset)
-          .frame(height: Metrics.tabPillHeight)
-          .contentShape(Rectangle())
-          // Quiet until hovered, but readable: 0.4 of secondary was pale grey on white (about 1.5:1).
-          .opacity(hovering ? 1 : 0.8)
-          .background(iconColor.opacity(hovering ? 0.1 : 0))
-          .smoothCornerRadius(10)
+      Button {
+        app.actions.newPage(inSide: inSide)
+      } label: {
+        HStack(spacing: 10) {
+          Image(systemName: "plus")
+            .font(.title3.weight(.medium))
+            .frame(width: 15)
+            .foregroundColor(iconColor)
+          Text(title)
+            .foregroundColor(.secondary)
+            // One line, like the page titles: at the narrowest sidebar "New Side Page" wrapped onto two.
+            .lineLimit(1)
+            .truncationMode(.tail)
+          Spacer()
         }
-        .buttonStyle(.dewPlain)
-        // No key, no "or just use" (New page in the side has none; ⇧⌘T reopens a page).
-        .dewToolTip(app.keycaps(inSide ? .newPageInSide : .newPage).isEmpty ? []
-                         : [DewToolTip("or just use", shortcut: app.keycaps(inSide ? .newPageInSide : .newPage))],
-                    side: .trailing)
-        .dewToolTipLane()
-        .onHover { hovering = $0 && !app.sidebar.isDragging }
-        .padding(.vertical, 2)
-        .opacity(app.sidebar.isDragging ? 0 : 1)
-        .animationWrapper(.easeInOut(duration: 0.2), value: hovering)
-        .accessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
+        .padding(.leading, Metrics.tabContentInset)
+        .frame(height: Metrics.tabPillHeight)
+        .contentShape(Rectangle())
+        // Quiet until hovered, but readable: 0.4 of secondary was pale grey on white (about 1.5:1).
+        .opacity(hovering || lit ? 1 : 0.8)
+        .background(iconColor.opacity(hovering || lit ? 0.1 : 0))
+        .smoothCornerRadius(10)
       }
+      .buttonStyle(.dewPlain)
+      // No key, no "or just use" (New page in the side has none; ⇧⌘T reopens a page).
+      .dewToolTip(app.keycaps(inSide ? .newPageInSide : .newPage).isEmpty ? []
+                       : [DewToolTip("or just use", shortcut: app.keycaps(inSide ? .newPageInSide : .newPage))],
+                  side: .trailing)
+      .dewToolTipLane()
+      .onHover { hovering = $0 && !app.sidebar.isDragging }
+      .onChange(of: app.sidebar.isDragging) { _, dragging in if dragging { hovering = false } }
+      .padding(.vertical, 2)
+      .opacity(classicSidebar && app.sidebar.isDragging ? 0 : 1)
+      .animationWrapper(.easeInOut(duration: 0.2), value: hovering)
+      .animationWrapper(.easeInOut(duration: 0.12), value: lit)
+      .accessibilityLabel(title)
+      .accessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
     }
   }
 }

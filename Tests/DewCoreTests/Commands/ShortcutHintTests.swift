@@ -40,7 +40,8 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .goForward), ["command", "]"])
     XCTAssertEqual(store.keycaps(for: .doneMainPage), ["command", "w"])
     XCTAssertEqual(store.keycaps(for: .editMainPageLink), ["command", "l"])
-    XCTAssertEqual(store.keycaps(for: .nextPage), ["control", "tab"], "the fewest modifiers of Chrome's next-tab keys")
+    // ⌃Tab is the recent pages switcher's: Chrome's other next-tab key.
+    XCTAssertEqual(store.keycaps(for: .nextPage), ["control", "pageDown"], "the fewest modifiers of Chrome's next-tab keys left")
     // On the command itself.
     XCTAssertEqual(store.keycaps(for: .createWorkspace), ["command", "n"])
     XCTAssertEqual(store.keycaps(for: .createPrivateWorkspace), ["shift", "command", "n"])

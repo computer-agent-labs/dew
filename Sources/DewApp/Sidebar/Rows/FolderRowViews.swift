@@ -654,6 +654,15 @@ struct FolderMenuContent: View {
     Button { app.actions.toggleCollapse(folder) } label: {
       Label(folder.isCollapsed ? "Open Folder" : "Close Folder", systemImage: folder.isCollapsed ? "chevron.down" : "chevron.right")
     }
+    // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
+    // (`LockedSection`).
+    // (Not with Classic sidebar on: no Locked section.)
+    // (Nor in Quick: nothing is locked there.)
+    if LockedSection.isEnabled, folder.workspace?.isQuick != true {
+      Button { app.actions.setLocked(!folder.isLocked, for: folder) } label: {
+        Label(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock")
+      }
+    }
     Button { FolderLinkActions.copy(app.actions.links(in: folder), from: folder.displayName, app: app) } label: {
       Label("Copy All Links", systemImage: "link")
     }
@@ -877,6 +886,13 @@ enum SidebarEmptySpaceMenu {
       guard let app, let workspace, let folder = app.actions.createFolder(in: workspace) else { return }
       app.sidebar.renamingFolderItemID = folder.id
     })
+    // In the Locked section, above the hairline: the pages put in it are locked (`LockedSection`).
+    if LockedSection.isEnabled {
+      menu.addItem(ClosureMenuAction.item(title: "New Locked Folder", symbol: "lock") { [weak app, weak workspace] in
+        guard let app, let workspace, let folder = app.actions.createFolder(in: workspace, locked: true) else { return }
+        app.sidebar.renamingFolderItemID = folder.id
+      })
+    }
     return menu
   }
 }

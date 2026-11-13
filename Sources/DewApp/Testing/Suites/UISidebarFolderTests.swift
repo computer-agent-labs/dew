@@ -14,6 +14,7 @@ extension UISuites {
     s.test("folders: New Folder from the empty space's menu; pages dragged in sit on its card in line with its icon; closed, the shown page peeks out; ✓ asks, then one Undo",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folders", tree: [("a", []), ("b", ["b1"]), ("c", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -23,7 +24,7 @@ extension UISuites {
       let last = try ctx.unwrap(await ctx.rowFrame(d, try ctx.unwrap(t.order.last, "the last page")), "the last row")
       let point = NSPoint(x: last.midX, y: last.minY - 70)
       let menu = try ctx.unwrap(Self.contextMenu(at: point, in: w), "a menu on the list's empty space")
-      ctx.expectEqual(menu.items.map(\.title), ["New Page", "New Folder"], "the empty space's menu")
+      ctx.expectEqual(menu.items.map(\.title), ["New Page", "New Folder", "New Locked Folder"], "the empty space's menu")
       menu.performActionForItem(at: try ctx.unwrap(menu.items.firstIndex { $0.title == "New Folder" }, "New Folder"))
       let folder = try ctx.unwrap(workspace.folders.first, "a folder")
       ctx.expectEqual(app.sidebar.renamingFolderItemID, folder.id, "its name ready to type")
@@ -44,14 +45,19 @@ extension UISuites {
       ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id.uuidString), [t["b"], t["b1"], t["c"]], "at its top, with its subpage")
       await ctx.afterDrop(d, r2, "onto the folder's row", persisted: true)
 
-      // 3b. A page dragged onto the New Page row goes to Main's end: under the folder, not in it.
+      // 3b. A page dragged onto the New Page row goes to Main's top, right under the button: above the folder, not in
+      //     it. From under the folder, so it has somewhere to go.
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let a = try page("a")
+      app.actions.moveTab(a, relativeTo: c, isAbove: false)
+      FolderLayout.normalize(workspace)
+      try await ctx.waitUntil("a under the folder", timeout: 3) { ctx.order(d, t.ws).last == t["a"] }
+      await ctx.sleep(0.3)
       let r3 = try await ctx.dragOnto(d, w, t["a"], onto: {
         list.rows.firstIndex { $0.debugID == "create.main" }.flatMap { i in list.table.map { $0.convert($0.rect(ofRow: i), to: nil) } }
       }, label: "the New Page row", lighting: "createPage")
-      let a = try page("a")
-      try await ctx.waitUntil("a at Main's end", timeout: 3) { ctx.order(d, t.ws).last == t["a"] }
-      ctx.expect(FolderLayout.folder(of: a) == nil, "under the folder, not in it")
+      try await ctx.waitUntil("a at Main's top", timeout: 3) { ctx.order(d, t.ws).first == t["a"] }
+      ctx.expect(FolderLayout.folder(of: a) == nil, "above the folder, not in it")
       await ctx.afterDrop(d, r3, "onto the New Page row")
 
       // 4. On its card, indented: each page's favicon is in line with the folder's icon.
@@ -95,6 +101,7 @@ extension UISuites {
     s.test("folders: a page opened from Lazy Search by its key while a page in a folder is shown opens below the folder, not in it",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(app.commandSystem, "command system")
       let t = try await ctx.workspace(d, "Folder opens", tree: [("a", []), ("b", []), ("c", [])])
@@ -131,6 +138,7 @@ extension UISuites {
     s.test("folders: a folder in a folder is a divider; a page dragged onto a closed divider or its peeking page goes under it; ⇧-click picks a range",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Dividers", tree: [("a", []), ("b", []), ("c", []), ("d", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -173,6 +181,7 @@ extension UISuites {
     s.test("folders: a folder dragged by its row moves with its pages; dropped between two pages of another folder it becomes a divider right there",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder drag", tree: [("a", []), ("b", []), ("c", []), ("e", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -216,6 +225,7 @@ extension UISuites {
     s.test("folders: a divider dragged by its row moves with its pages, right where it's dropped, taking none; out of its folder it becomes a folder",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Divider drag", tree: [("a", []), ("b", []), ("c", []), ("e", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -263,6 +273,7 @@ extension UISuites {
     // folder; a divider moved above another takes none of its pages.
     s.test("folders: a divider's box, and the drop outline while dragging in a folder", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Divider looks", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", []), ("g", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -317,8 +328,10 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: (w.contentView?.bounds.maxX ?? 0) - 40, y: row.midY), in: w)
       await ctx.sleep(0.3)
 
-      // A page dragged between Reading's two pages: the dashed outline where it lands.
-      try await ctx.dragOnto(d, w, o[4], onto: { d.e2eSidebarRowFrame(tabID: o[2]) }, label: "c's upper half", fromTop: 0.25,
+      // A page dragged between Reading's two pages: the dashed outline where it lands. (Onto the lower half of the first:
+      // the drag's rows move the list two rows down as it starts, which puts the second page's upper half right where
+      // the page was picked up, and there it keeps its own place, `DragController.pickUpBand`.)
+      try await ctx.dragOnto(d, w, o[4], onto: { d.e2eSidebarRowFrame(tabID: o[1]) }, label: "b's lower half", fromTop: 0.75,
                              lighting: nil, midDrag: { await ctx.sleep(0.4); ctx.capture(w, "drag-page-into-divider") })
       try await ctx.waitUntil("Spec in Reading", timeout: 3) { FolderLayout.membership(of: pages[4])?.dividerID == reading.id }
       // Later dragged right above Reading: its row dashed where it lands.
@@ -334,6 +347,7 @@ extension UISuites {
 
     s.test("folders: a page back from the split screen joins its folder where the folder is now", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Split back", tree: [("a", []), ("b", []), ("e", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -371,6 +385,7 @@ extension UISuites {
     // puts the old name back.
     s.test("folders: a click away keeps a folder's or divider's new name; Esc keeps the old one", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder rename", tree: [("a", []), ("b", []), ("c", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -415,6 +430,7 @@ extension UISuites {
     // 17 pt box it was laid out in. On screen its ink is as big as the same emoji's drawn with room around it.
     s.test("folders: an emoji folder icon is drawn whole, not cut at the top", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder emoji", tree: [("a", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -425,17 +441,24 @@ extension UISuites {
         app.actions.setIcon(emoji, for: folder)
         try await ctx.waitUntil("the folder's icon", timeout: 3) { E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w) != nil }
         await ctx.sleep(0.4)
-        let box = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
+        // Measured once the rows are still: the first page of a workspace brings the line in above New Page, then the
+        // folder's row comes in, and while its page slides down under it the page's favicon is within the 6 pt.
+        var real = CGSize.zero, whole = CGSize.zero
+        for attempt in 0..<12 {
+          if attempt > 0 { await ctx.sleep(0.15) }
+          let box = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
+          let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
+          let scale = CGFloat(image.width) / w.frame.width
+          // Top-left window points, 6 pt of room around the 17 pt box (more than the line's overflow).
+          let area = CGRect(x: box.minX - 6, y: w.frame.height - box.maxY - 6, width: box.width + 12, height: box.height + 12)
+          let background = try ctx.unwrap(E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: area.minX + 1, y: area.minY + 1), scale: scale),
+                                           "the row's background")
+          real = try ctx.unwrap(Self.inkSize(image, area: area, scale: scale, background: background), "\(emoji)'s ink on screen")
+          whole = try ctx.unwrap(Self.wholeEmojiInkSize(emoji, size: Metrics.faviconSize + 1, background: background),
+                                 "\(emoji)'s ink drawn with room")
+          if abs(real.width - whole.width) <= 1 && abs(real.height - whole.height) <= 1 { break }
+        }
         ctx.capture(w, "folder-emoji-icon-\(emoji)")
-        let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
-        let scale = CGFloat(image.width) / w.frame.width
-        // Top-left window points, 6 pt of room around the 17 pt box (more than the line's overflow).
-        let area = CGRect(x: box.minX - 6, y: w.frame.height - box.maxY - 6, width: box.width + 12, height: box.height + 12)
-        let background = try ctx.unwrap(E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: area.minX + 1, y: area.minY + 1), scale: scale),
-                                         "the row's background")
-        let real = try ctx.unwrap(Self.inkSize(image, area: area, scale: scale, background: background), "\(emoji)'s ink on screen")
-        let whole = try ctx.unwrap(Self.wholeEmojiInkSize(emoji, size: Metrics.faviconSize + 1, background: background),
-                                   "\(emoji)'s ink drawn with room")
         ctx.expect(abs(real.width - whole.width) <= 1 && abs(real.height - whole.height) <= 1, "\(emoji) on screen as big as drawn whole",
                    "on screen \(real), whole \(whole)")
       }
@@ -445,6 +468,7 @@ extension UISuites {
     s.test("folders: a page dropped on a closed folder is swallowed by its icon: the count waits for it, then the icon bounces and the row glows; with animations off it just goes in",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(FolderDropIn.plays(app), "animations on, Reduce Motion off")
       let t = try await ctx.workspace(d, "Drop-in", tree: [("a", []), ("b", []), ("c", []), ("e", [])])
@@ -510,6 +534,7 @@ extension UISuites {
     s.test("folders: resting on a closed folder peeks into it; typing picks the first match, Return shows it under the still-closed folder; Esc and leaving close it",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder peek", tree: [("a", []), ("b", []), ("c", []), ("d", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -634,6 +659,7 @@ extension UISuites {
     s.test("folders: its menu copies all its links and pastes a link into it; Lazy Search finds it by name and opens it",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(app.commandSystem, "command system")
       let t = try await ctx.workspace(d, "Folder links", tree: [("a", []), ("b", ["b1"]), ("c", [])])

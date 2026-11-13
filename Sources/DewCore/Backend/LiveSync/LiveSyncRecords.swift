@@ -280,6 +280,7 @@ public enum LiveSyncRecords {
       "collapsed": .bool(f.isCollapsed),
       "before": LiveValue(f.anchor.before),
       "after": LiveValue(f.anchor.after),
+      "locked": .bool(f.isLocked),
     ]
   }
 

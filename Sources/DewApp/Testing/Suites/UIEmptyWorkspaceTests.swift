@@ -9,6 +9,7 @@ extension UISuites {
   func addEmptyWorkspaceTests(_ s: E2ESuite) {
     s.test("empty workspace: the New Page row and the gradient show at once", requires: [.shellDriver, .captures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let content = try ctx.unwrap(w.contentView, "content view")
@@ -25,6 +26,7 @@ final class UIEmptyWorkspaceProbes: E2ESuiteProvider {
     [E2ESuite("uiprobe-empty", explicitOnly: true) { s in
       s.test("fresh profile: the empty Home workspace right after launch", timeout: 60, requires: [.shellDriver, .foreground, .captures]) { ctx in
         let (_, w) = try await ctx.shell()
+        await ctx.lockedSectionOn()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
         ctx.log("workspace \(app.currentWorkspace?.displayTitle ?? "-") tabs \(app.currentWorkspace?.tabs.count ?? -1); process up \(String(format: "%.2f", Date().timeIntervalSince(E2EProcessStart.date))) s")
@@ -47,14 +49,15 @@ enum E2EProcessStart {
 
 @MainActor
 private func expectEmptyWorkspaceShowsAtOnce(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, since t0: Date) async throws {
+  // (No hairline: Tidy and Clear have nothing to act on.)
   try await ctx.waitUntil("only the New Page row in the sidebar", timeout: 2) {
-    app.dragController.tabList?.rows.map(\.debugID) == ["create.empty"]
+    app.dragController.tabList?.rows.map(\.debugID) == ["create.main"]
   }
   await ctx.sleep(max(0, 0.4 - Date().timeIntervalSince(t0)))
   ctx.expect(app.palette.showsWallpaper, "the new-page background is showing")
   let backdrop = try ctx.unwrap(E2EViewFrames.frame("content.newPageBackground", in: w), "new-page background frame")
   let list = try ctx.unwrap(app.dragController.tabList?.table, "tab list")
-  let row = try ctx.unwrap(app.dragController.tabList?.rows.firstIndex { $0.debugID == "create.empty" }, "New Page row")
+  let row = try ctx.unwrap(app.dragController.tabList?.rows.firstIndex { $0.debugID == "create.main" }, "New Page row")
   let rowRect = list.convert(list.rect(ofRow: row).intersection(list.visibleRect), to: nil)
   // The page background: a band across the content area, right of the sidebar.
   let band = NSRect(x: rowRect.maxX + 60, y: w.frame.height * 0.45, width: max(10, w.frame.width - rowRect.maxX - 120), height: 12)

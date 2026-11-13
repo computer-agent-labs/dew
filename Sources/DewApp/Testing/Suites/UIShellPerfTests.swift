@@ -167,7 +167,7 @@ enum ShellPerf {
     // ⌘T reuses a fresh New Page or adds one at the end, and Esc closing it goes to the page before it: the fixture is
     // last, with no other fresh New Page, so every ⌘T trial comes back to it (not to one of the profile's own pages).
     for fresh in ws.tabs where fresh.isFreshNewPage { app.actions.removeTab(fresh, userInitiated: false, canUndo: false) }
-    let main = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture(page), switchToTab: true, createLastTab: true),
+    let main = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture(page), switchToTab: true, placement: .end),
                               "main page")
     _ = try await ctx.readyBrowser(d, w, main.id.uuidString)
     ctx.metric("rig.workspace_pages", Double(ws.tabs.count), unit: "count")

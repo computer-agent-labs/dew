@@ -18,7 +18,7 @@ public enum AlertCatalogue {
     ])
   }
 
-  /// "Locked at the top" (Advanced › Auto-order locked pages).
+  /// "Locked at the top" (Advanced › Auto-order locked pages; with Classic sidebar on).
   public static func lockedAtTheTop(context: any CommandContext) -> SensitiveOperation {
     SensitiveOperation(
       title: "Locked at the top",

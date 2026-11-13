@@ -11,6 +11,7 @@ extension UISuites {
     s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -100,7 +101,7 @@ extension UISuites {
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the short Side section")
 
-      // An empty Side section under a short Main: while a page is dragged its header and drop area show right under Main,
+      // An empty Side section under a short Main: while a page is dragged its drop area shows right under Main,
       // the drop area as tall as its text needs and the rest of the list empty under it.
       let sideEmpty = try await ctx.workspace(d, "SideEmpty", tree: [("m1", []), ("m2", []), ("m3", [])])
       try await ctx.waitUntil("its rows", timeout: 3) { UUID(uuidString: sideEmpty["m3"]).flatMap(list.rowIndex(ofTab:)) != nil }
@@ -158,31 +159,15 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("the drag ended", timeout: 3) { d.e2eDragProjection() == nil }
       ctx.expectEqual(ctx.tab(d, back["s"])?.area, .side, "still a side page")
-      // Then onto the empty Side section's label: the Side section held where it was leaves room under
-      // Main's rows; the label is Main's end all the same (its New Page row), and released there the page goes to Main.
-      await ctx.sleep(0.3)
-      g = try await pickUp(back["s"]) { lowerPart(back["m"]) }
-      try await ctx.waitUntil("the Side section's drop area", timeout: 2) { dropArea() != nil }
-      await g.move(to: try ctx.unwrap(dropArea().map { sideTable.convert(NSPoint(x: $0.midX, y: $0.maxY - 10), to: nil) }, "lower part of the area"),
-                   duration: 0.2)
-      await g.hover(0.15)
-      ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "the drop area is the target")
-      let label = sideTable.convert(sideTable.rect(ofRow: 0), to: nil)
-      await g.move(to: NSPoint(x: label.midX, y: label.midY), duration: 0.15)
-      await g.hover(0.15)
-      let onLabel = (d as? E2EShellAdapter)?.dragHoveredTarget()
-      ctx.log("SideBack on the empty Side label: target \(onLabel ?? "none"), slot \(d.e2eDragProjection()?.anchorTabID.map { ctx.name(d, $0) } ?? "none")")
-      ctx.expect(onLabel != nil && onLabel != "emptyArea" || d.e2eDragProjection()?.anchorTabID != nil,
-                 "on the label, Main's end is the target")
-      await g.release()
-      try await ctx.waitUntil("the drag ended", timeout: 3) { d.e2eDragProjection() == nil }
-      ctx.expectEqual(ctx.tab(d, back["s"])?.area, .main, "released on the label, a main page")
-
       // The same with Main just short of filling the list: the slot in Main grows the Side section's drop
       // area on the bottom edge, and entering it takes the slot out. The Side section stays there instead of going back
       // under Main, which would put a Main page under the pointer and the slot back, at each move.
       let pitch = Metrics.tabRowPitch
-      let fitting = Int(((container.bounds.height - TabListDividerView.height(atTop: true) - pitch - TabListDividerView.height(atTop: false) - emptyDrop.height) / pitch).rounded(.down))
+      // Main's rows while dragging: its label, "Drop here to lock", the hairline's, the New Page button, the pages; the
+      // empty Side section is its label and its drop area.
+      let aboveMainsPages = TabListDividerView.height(atTop: true) + LockDropAreaView.height(width: 0)
+        + WorkspaceActionsRow.rowHeight(atTop: false) + pitch
+      let fitting = Int(((container.bounds.height - aboveMainsPages - TabListDividerView.height(atTop: false) - emptyDrop.height) / pitch).rounded(.down))
       let threshold = try await ctx.workspace(d, "SideThreshold", tree: (0...fitting).map { ("t\($0)", []) })
       makeSidePages([threshold["t0"]])
       try await ctx.waitUntil("its row in the Side section", timeout: 3) { inSideTable(threshold["t0"]) }
@@ -216,36 +201,39 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 3) { o.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil } }
       makeSidePages([long["37"], long["38"]])
       let mainOrder = order(long.ws, .main)
+      // (Main's label comes in above its rows on the list's next pass: a click before that lands a row too high.)
+      try await ctx.waitUntil("the list shows the Side section, Main under its label", timeout: 3) {
+        list.rows.first?.debugID == "header.main" && list.sideStart < list.rows.count
+      }
+      await E2EInput.settle(0.2)
       try await ctx.clickRow(d, w, try ctx.unwrap(mainOrder.first, "first main page"))
       try await ctx.waitUntil("the Side section on the bottom edge, as tall as its two pages", timeout: 3) {
         sideFitsItsPages() && order(long.ws, .side).count == 2
       }
       ctx.log("long, 2 side pages: Side at \(sideTopInWindow() ?? -1) pt (\(sideHeight()) pt tall), Main \(mainHeight()) pt in a \(container.main.frame.height) pt part")
-      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 3 * Metrics.tabRowPitch, "its header, the two pages and New Side Page")
+      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 3 * Metrics.tabRowPitch, "its label, New Side Page and the two pages")
+      ctx.expectEqual(list.row(0, in: sideTable)?.debugID, "header.side", "its label first")
+      ctx.expectEqual(list.row(1, in: sideTable)?.debugID, "create.side", "then New Side Page")
       ctx.expect((sideTopInWindow() ?? 0) > mark + 100, "well under the mark")
-      ctx.expect(container.side.pin == nil, "every row in its place: New Side Page isn't pinned")
+      ctx.expect(container.side.pin == nil && container.side.label == nil, "every row in its place: New Side Page isn't pinned")
       ctx.expect(mainHeight() > container.main.frame.height, "Main runs past it")
-      try await ctx.waitUntil("Main's New Page row pinned above the Side section", timeout: 3) { container.pin?.section == .main }
-      let pin = try ctx.unwrap(container.pin, "pin")
-      ctx.expectEqual(pin.top, container.main.frame.height - pin.height, "on Main's bottom edge, right above the Side header")
+      // Main's New Page button is the first row under its hairline, in view at the list's top: no copy
+      // on Main's bottom edge above the Side section.
+      ctx.expect(container.pin == nil && container.main.label == nil, "Main's New Page button in its own place, at the top")
+      ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["header.main", "actions", "create.main"], "Main's label, the hairline, then New Main Page")
       ctx.expect(mainOrder.last.map { d.e2eSidebarRowFrame(tabID: $0) == nil } == true, "Main's last page is out of sight")
       ctx.expect(d.e2eSidebarRowFrame(tabID: long["37"]) != nil, "the side pages are in sight")
       ctx.capture(w, "side-long-two")
 
-      // More side pages: the Side section grows up, and stops on the mark. Main's pinned New Page row slides up with it,
-      // from where it was drawn.
-      let pinTopBefore = pin.top
+      // More side pages: the Side section grows up, and stops on the mark.
       makeSidePages([long["36"], long["35"], long["34"], long["33"], long["32"], long["31"]])
       // Eight in all: as tall as the list is from the mark down in a window up to about 1,350 pt (six don't reach it
       // in a 1,074 pt window).
       try await ctx.waitUntil("eight side pages", timeout: 3) { order(long.ws, .side).count == 8 }
       try await ctx.waitUntil("the Side section on the mark", timeout: 3) { sideTopInWindow().map { abs($0 - mark) < 1 } == true }
       ctx.log("long, 8 side pages: Side at \(sideTopInWindow() ?? -1) pt, \(sideHeight()) pt of rows in a \(container.side.frame.height) pt part")
-      let pinTopAfter = try ctx.unwrap(container.pin?.top, "Main's pinned row on the mark")
-      ctx.expect(pinTopAfter < pinTopBefore - 100, "Main's pinned row went up with the Side section", "\(pinTopBefore) → \(pinTopAfter) pt")
-      ctx.expectEqual(container.lastPinnedRowSlides[.main], pinTopBefore - pinTopAfter, "it slid from where it was drawn")
       ctx.expect(sideHeight() > container.side.frame.height, "its pages run past the bottom: it scrolls on its own")
-      try await ctx.waitUntil("New Side Page pinned at the bottom", timeout: 3) { container.side.pin?.section == .side }
+      ctx.expect(container.side.pin == nil, "New Side Page is at the Side part's top, not on its bottom edge")
 
       // Scrolling Main leaves the Side section where it is.
       let mainPoint = container.convert(NSPoint(x: container.bounds.midX, y: container.main.frame.midY), to: nil)
@@ -270,7 +258,7 @@ extension UISuites {
       ctx.expect(dropArea() == nil, "no drop area in a Side section with pages")
       ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, lastSide, "the placeholder at the last side page")
       ctx.expect(sideFitsItsPages(), "on the bottom edge, as tall as its rows")
-      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 4 * Metrics.tabRowPitch, "its header, the two pages, the placeholder and New Side Page")
+      ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 4 * Metrics.tabRowPitch, "its label, New Side Page, the two pages and the placeholder")
       await g.hover(0.3)  // the slides (0.1 s) settled
       ctx.capture(w, "side-long-drag")
       let beforeLong = d.e2eWorkspaces()
