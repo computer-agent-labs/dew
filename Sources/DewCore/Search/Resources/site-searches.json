@@ -1,0 +1,16 @@
+[
+  {"name": "Google", "keyword": "google", "template": "https://www.google.com/search?q=[searchTerms]", "category": "engine"},
+  {"name": "Bing", "keyword": "bing", "template": "https://www.bing.com/search?q=[searchTerms]", "category": "engine"},
+  {"name": "DuckDuckGo", "keyword": "duckduckgo", "template": "https://duckduckgo.com/?q=[searchTerms]", "category": "engine"},
+  {"name": "Brave Search", "keyword": "brave", "template": "https://search.brave.com/search?q=[searchTerms]", "category": "engine"},
+  {"name": "Kagi", "keyword": "kagi", "template": "https://kagi.com/search?q=[searchTerms]", "category": "engine"},
+  {"name": "Ecosia", "keyword": "ecosia", "template": "https://www.ecosia.org/search?q=[searchTerms]", "category": "engine"},
+  {"name": "Startpage", "keyword": "startpage", "template": "https://www.startpage.com/sp/search?query=[searchTerms]", "category": "engine"},
+  {"name": "Yahoo", "keyword": "yahoo", "template": "https://search.yahoo.com/search?p=[searchTerms]", "category": "engine", "hosts": ["yahoo.com"]},
+  {"name": "Yandex", "keyword": "yandex", "template": "https://yandex.com/search/?text=[searchTerms]", "category": "engine", "hosts": ["yandex.ru"]},
+  {"name": "Baidu", "keyword": "baidu", "template": "https://www.baidu.com/s?wd=[searchTerms]", "category": "engine"},
+  {"name": "Naver", "keyword": "naver", "template": "https://search.naver.com/search.naver?query=[searchTerms]", "category": "engine", "hosts": ["naver.com"]},
+  {"name": "Qwant", "keyword": "qwant", "template": "https://www.qwant.com/?q=[searchTerms]", "category": "engine"},
+  {"name": "Google Scholar", "keyword": "scholar", "template": "https://scholar.google.com/scholar?q=[searchTerms]", "category": "engine"},
+  {"name": "Google News", "keyword": "gnews", "template": "https://news.google.com/search?q=[searchTerms]", "category": "engine"}
+]

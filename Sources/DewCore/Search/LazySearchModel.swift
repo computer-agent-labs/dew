@@ -1324,7 +1324,10 @@ extension LazySearchModel {
     }
     guard let url = option.url, ["http", "https"].contains(url.scheme ?? ""), let host = url.host()?.lowercased(), host.contains(".") else { return nil }
     if let cached = siteSearchByHost[host] { return cached }
-    let site = knownSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
+    let custom = env.settings.settings.siteSearchShortcuts
+    // Yours first, then a built-in one for the site (yours in its place when you took its keyword), then one learned.
+    let site = custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) }.first { SiteSearch.host($0.engine.searchURLTemplate) == SiteSearch.host(host) }
+      ?? SiteSearch.builtIn(forHost: host).map { custom[$0.keyword] == nil ? $0 : SiteSearch.match($0.keyword, custom: custom) ?? $0 }
       ?? learnedSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
     siteSearchByHost[host] = .some(site)
     return site
@@ -1455,12 +1458,21 @@ public struct SiteSearch: Equatable, Hashable, Sendable {
   public var keyword: String
   public var name: String
   public var engine: SearchEngine
+  /// Settings' group for a built-in one ("engine", "shopping"…, `SiteSearch+Bundled`); nil for the first few and yours.
+  public var category: String? = nil
+  /// The hosts whose pages it searches (a page row's Tab, `LazySearchModel.siteSearch(forPage:)`), besides its search
+  /// address's own host. "www."-less.
+  public var hosts: [String] = []
 
-  /// Built-in keywords (Arc's Site Search defaults, and the engines Dew already knows): two letters or more, so a
-  /// one-letter Tab still accepts the grey completion ("w" → wikipedia.org). Settings' `siteSearchShortcuts` (keyword →
-  /// address with `[searchTerms]` or `%s`) adds to and overrides them. Only Tab enters Site Search: a space after "yt"
-  /// stays typing ("yt music" is a search).
-  public static let builtIn: [SiteSearch] = [
+  /// Built-in keywords: the first few (common sites, and the engines Dew already knows), then the search
+  /// engines and the popular sites with a search of their own, hand-picked (`SiteSearch+Bundled`).
+  /// Two letters or more, so a one-letter Tab still accepts the grey completion ("w" → wikipedia.org). Settings'
+  /// `siteSearchShortcuts` (keyword → address with `[searchTerms]` or `%s`) adds to and overrides them. Only Tab enters
+  /// Site Search: a space after "yt" stays typing ("yt music" is a search).
+  public static let builtIn: [SiteSearch] = first + bundled(taken: Set(first.map(\.keyword)))
+
+  /// The first built-in keywords, listed first in Settings.
+  static let first: [SiteSearch] = [
     SiteSearch(keyword: "yt", name: "YouTube", engine: .youtube),
     SiteSearch(keyword: "wiki", name: "Wikipedia", engine: .wikipedia),
     SiteSearch(keyword: "maps", name: "Google Maps", engine: .googleMaps),
