@@ -132,9 +132,31 @@ final class TwinRootView: NSView {
     TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
   }
 
+  /// With `DEW_LAUNCH_MARKS=1`, the first layout of the window says what it spent on each part (launch runs: the
+  /// twin's ~1.3 s before its first window).
+  private var timedFirstLayout = false
+
   override func layout() {
     let t0 = CACurrentMediaTime()
-    layoutShell()
+    if !timedFirstLayout, LaunchMarks.printing {
+      timedFirstLayout = true
+      layoutShell()
+      LaunchMarks.took("twin.root.layoutShell", ms: (CACurrentMediaTime() - t0) * 1000)
+      let parts: [(String, NSView?)] = [("frameBackground", frameBackground), ("mainCard", mainCard), ("sideCard", sideCard),
+                                         ("sidePanel", sidePanel), ("sideViews", sideViews), ("topBar", topBar), ("sidebar", sidebar),
+                                         ("sidebarDivider", sidebarDivider), ("workspaceSwitcher", workspaceSwitcher),
+                                         ("extensionPopups", extensionPopups), ("themePicker", themePicker), ("shellModals", shellModals),
+                                         ("toasts", toasts), ("agentGlows", agentGlows), ("agentLabels", agentLabels),
+                                         ("splitHandle", splitHandle), ("splitDropTarget", splitDropTarget)]
+      for (name, view) in parts {
+        guard let view else { continue }
+        let s = CACurrentMediaTime()
+        view.layoutSubtreeIfNeeded()
+        LaunchMarks.took("twin.root.\(name)", ms: (CACurrentMediaTime() - s) * 1000)
+      }
+    } else {
+      layoutShell()
+    }
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)

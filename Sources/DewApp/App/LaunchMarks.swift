@@ -37,6 +37,15 @@ enum LaunchMarks {
     if logs { FileHandle.standardError.write("dew launch: \(key) \(String(format: "%.1f", sinceStart)) ms\n".data(using: .utf8)!) }
   }
 
+  /// Whether marks print (`DEW_LAUNCH_MARKS=1`): a caller can time finer steps then.
+  static var printing: Bool { logs }
+
+  /// A step's own length (only while printing): `dew launch: <name> took <ms> ms`.
+  static func took(_ name: String, ms: Double) {
+    guard logs else { return }
+    FileHandle.standardError.write("dew launch: \(name) took \(String(format: "%.1f", ms)) ms\n".data(using: .utf8)!)
+  }
+
   /// The root view's first layout, and the end of that run-loop turn (its frame committed on the way to the screen).
   static func rootLaidOut() {
     lock.lock()
