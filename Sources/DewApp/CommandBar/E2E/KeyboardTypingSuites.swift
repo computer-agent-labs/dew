@@ -439,7 +439,11 @@ extension CommandTrackSuites {
       ctx.expect(app.isEditableFocused, "the ring shows for the script-focused field")
       ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for a focus change made by the page")
       ctx.capture(w, "typing-ring-script-focus")
-      // Out by script too, then in by the person's click: the spring, as before.
+      // Out by script too, then in by the person's click: the spring, as before (with animations on in Settings).
+      guard AnimationPolicy.app.enabled else {
+        ctx.log("animations are off in Settings: no spring either way; the click half isn't checked")
+        return
+      }
       _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
       try await ctx.waitUntil("the field lost the focus", timeout: 4) { !b.state.isEditableFocused }
       let clicked = PeekCardEdgesView.lookSpringsStarted
