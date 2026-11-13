@@ -200,6 +200,8 @@ final class TwinModalLayer: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
+      // `-TwinBackdropCI YES` (a measuring switch with `-TwinBackdropBlend`): the blend layers drawn through Core Image.
+      if UserDefaults.standard.bool(forKey: "TwinBackdropCI") { layerUsesCoreImageFilters = true }
       layer?.addSublayer(surface)
     }
 
