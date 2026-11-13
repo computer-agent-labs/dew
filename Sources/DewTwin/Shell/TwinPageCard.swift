@@ -73,6 +73,31 @@ final class TwinPageCard: NSView {
   private var shrinkHoldGeneration = 0
   /// The page's frame as last shown without a hold (where a shrink starts from).
   private var lastShownFrame = CGRect.zero
+  /// While the band opens or closes: each frame, the page's top at the band's shown edge.
+  private var bandLink: CADisplayLink?
+  private var bandFollow: (endTop: CGFloat, endBand: CGFloat, until: CFTimeInterval)?
+
+  private func followBand(endTop: CGFloat, endBand: CGFloat, for duration: Double) {
+    bandFollow = (endTop, endBand, CACurrentMediaTime() + duration)
+    if bandLink == nil {
+      let link = displayLink(target: self, selector: #selector(bandTick))
+      link.add(to: .main, forMode: .common)
+      bandLink = link
+    }
+  }
+
+  @objc private func bandTick() {
+    guard let follow = bandFollow else { bandLink?.invalidate(); bandLink = nil; return }
+    if CACurrentMediaTime() >= follow.until {
+      bandFollow = nil
+      bandLink?.invalidate()
+      bandLink = nil
+      container.slidePageTop(to: follow.endTop)
+      return
+    }
+    let shown = band.layer?.presentation()?.bounds.height ?? follow.endBand
+    container.slidePageTop(to: follow.endTop + (shown - follow.endBand))
+  }
   private var contentRadius: CGFloat = 0
   private var updateGeneration = 0
   /// How far the card is cut back behind a Peek.
@@ -117,6 +142,7 @@ final class TwinPageCard: NSView {
   func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, motion: Animation?) {
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     let clip = card.insetBy(dx: inset, dy: inset)
+    let oldTop = contentInClip.minY, oldBand = bandHeight
     contentInClip = CGRect(x: content.minX - clip.minX + inset, y: content.minY - clip.minY + inset,
                            width: content.width - 2 * inset, height: content.height - 2 * inset)
     contentRadius = max(0, cornerRadius - inset)
@@ -162,6 +188,12 @@ final class TwinPageCard: NSView {
     // Its fills and divider on the same curve (the divider rides the band's edge as it opens or closes).
     for (layer, frame) in self.band.insideFrames(at: CGSize(width: inside.width, height: bandPixels)) {
       TwinLayerMotion.set(layer, frame: frame, animation: motion)
+    }
+    // The page's top rides the band's edge (PaneCard's `PageTopProbe` → `slidePageTop`): entering or leaving focus mode
+    // it moves on the band's frames instead of jumping to its end on the first (a 40 pt jump).
+    let topMoves = contentInClip.minY - oldTop
+    if let motion = AnimationPolicy.app(motion), abs(topMoves) > 0.5, abs(topMoves - (bandHeight - oldBand)) < 0.5 {
+      followBand(endTop: contentInClip.minY, endBand: bandPixels, for: motion.duration)
     }
     // What's drawn over or instead of the page moves with the card on the same curve (today's are in the card's SwiftUI
     // tree); the stand-ins cut back behind a Peek take its spring. `updatePage` then finds each where it goes.
