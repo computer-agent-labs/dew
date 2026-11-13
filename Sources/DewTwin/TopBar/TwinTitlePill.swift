@@ -572,7 +572,14 @@ final class TwinBreadcrumb: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// What it was last drawn for: the top bar lays out on every shell change, and redrawing the icon and setting the
+  /// name's colour each time was a share of a toggle's commit (2 ms in a trace).
+  private var drawnFor: String?
+
   func show(_ workspace: Workspace, opacity: Double, appearance: NSAppearance, scale: CGFloat) {
+    let key = "\(workspace.id)|\(String(describing: workspace.workspaceIcon))|\(workspace.title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
+    guard key != drawnFor else { return }
+    drawnFor = key
     let shown = workspace.workspaceIcon
     // `WorkspaceIcon.isIconLike`: emoji and symbols in a 20 pt box, images 16 pt.
     if case .symbolOrEmoji = shown { iconBox = 20 } else { iconBox = 16 }

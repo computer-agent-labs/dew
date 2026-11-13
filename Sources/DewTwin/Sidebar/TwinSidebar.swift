@@ -215,9 +215,23 @@ final class TwinSidebar: NSView {
     wasShown = shown
     if shown { shownPlacement = current }
     // SidebarView's frame and the column in it move on the change's curve (locking or floating the panel on screen), with
-    // the panel's own frame: not at their end while it morphs.
-    relayout(motion)
+    // the panel's own frame: not at their end while it morphs. Only when what's inside changes (its size, the column's
+    // place in it, the placement): a slide only moves the sidebar, and laying its whole subtree out again on every shell
+    // layout was most of the toggle's one commit (a symbolicated trace: place 9 of layoutShell's 15 ms).
+    let inside = InsideKey(size: frame.size, column: columnRect, placement: placement)
+    if inside != laidInside {
+      laidInside = inside
+      relayout(motion)
+    }
   }
+
+  /// What the sidebar's insides are laid out for: a change lays them out again, a slide alone doesn't.
+  private struct InsideKey: Equatable {
+    var size: CGSize
+    var column: CGRect
+    var placement: Placement
+  }
+  private var laidInside: InsideKey?
 
   /// `TopBarLeftSegment(floating: true)` heads the panel. Locking the panel hands the header to the top bar's over the
   /// docked column, whose stoplights sit 8 pt further left: this one fades out on its way there (and in from there).
