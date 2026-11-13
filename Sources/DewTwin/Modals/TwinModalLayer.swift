@@ -212,9 +212,20 @@ final class TwinModalLayer: NSView {
         view.isHidden = false
         surface.isHidden = true
         needsLayout = true
-        TwinStub.notBuilt("blurred backdrop's peek (Lazy Search's hover-to-peek fade)")
+        // Each showing starts afresh: the frost back, the peek allowed 0.1 s in (`.task`).
+        blurred = true
+        peekTimer?.cancel()
+        peeking = false
+        peekEnabled = false
+        view.layer?.removeAllAnimations()
+        view.layer?.opacity = 1
+        let enable = DispatchWorkItem { [weak self] in self?.peekEnabled = true }
+        enableTimer?.cancel()
+        enableTimer = enable
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: enable)
         return
       }
+      blurred = false
       if blur { TwinStub.notBuilt("blurred backdrop before macOS 26") }
       frost?.isHidden = true
       surface.isHidden = false
@@ -229,6 +240,58 @@ final class TwinModalLayer: NSView {
 
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { tap?() }
+
+    // MARK: The peek (`ModalBackdrop`'s hover): the frost clears 0.1 s after the pointer rests on the backdrop itself (not
+    // on the modal over it), slowSmooth; it's back on fastSnap when the pointer leaves.
+
+    private var blurred = false
+    private var peekEnabled = false
+    private var peeking = false
+    private var peekTimer: DispatchWorkItem?
+    private var enableTimer: DispatchWorkItem?
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover(event) }
+    override func mouseMoved(with event: NSEvent) { hover(event) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+
+    /// On the backdrop only when it's what the pointer would click (the modal over it takes its own hover).
+    private func hover(_ event: NSEvent) {
+      guard let content = window?.contentView else { return }
+      let hit = content.hitTest(content.convert(event.locationInWindow, from: nil))
+      setHovering(hit.map { $0 === self || $0.isDescendant(of: self) } ?? false)
+    }
+
+    private var hovering = false
+
+    private func setHovering(_ on: Bool) {
+      guard on != hovering else { return }
+      hovering = on
+      peekTimer?.cancel()
+      peekTimer = nil
+      guard blurred, peekEnabled else { return }
+      if on {
+        let work = DispatchWorkItem { [weak self] in self?.setPeeking(true) }
+        peekTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
+      } else {
+        setPeeking(false)
+      }
+    }
+
+    private func setPeeking(_ on: Bool) {
+      guard on != peeking, let layer = frost?.layer else { return }
+      peeking = on
+      TwinLayerMotion.set(layer, "opacity", to: on ? 0 : 1, animation: AnimationPolicy.app(on ? .slowSmooth : .fastSnap))
+    }
   }
 }
 
