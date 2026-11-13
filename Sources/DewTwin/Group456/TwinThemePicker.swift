@@ -453,6 +453,17 @@ final class TwinThemePickerView: NSView {
 
     private var dark: Bool { ColorMath.isDark(effectiveAppearance) }
 
+    /// How far today's canvas draws its specks and dots above its frame: its `ZStack(alignment: .topLeading)` holds the
+    /// − and + row as a 272 pt frame with 6 pt padding under it, 278 pt, centred in the 272 pt canvas (measured in the
+    /// snapshot pairs: the dots 3 pt higher than their place, − and + 3 pt off the bottom edge, the fill whole).
+    static let lift: CGFloat = 3
+
+    /// A dot's centre as drawn (`CustomTheme.point`, lifted).
+    private func drawnCenter(_ dot: CustomTheme.Dot) -> CGPoint {
+      let p = CustomTheme.point(of: dot, in: TwinThemePickerView.canvasSize)
+      return CGPoint(x: p.x, y: p.y - Self.lift)
+    }
+
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
@@ -461,7 +472,7 @@ final class TwinThemePickerView: NSView {
       ground.frame = bounds
       ground.path = TwinShapes.continuous(CGRect(origin: .zero, size: size), radius: 16)
       ground.fillColor = NSColor.labelColor.opacity(dark ? 0.06 : 0.04).cgColor(in: appearance)
-      specks.frame = CGRect(origin: .zero, size: size)
+      specks.frame = CGRect(origin: CGPoint(x: 0, y: -Self.lift), size: size)
       if specksKey.map({ $0.dark != dark || $0.scale != scale }) ?? true {
         specksKey = (dark, scale)
         specks.contents = Self.specksImage(dark: dark, appearance: appearance, scale: scale)
@@ -469,10 +480,10 @@ final class TwinThemePickerView: NSView {
       }
       dotsView.frame = bounds
       layoutDots(animation: nil)
-      // − and +, 26 pt apart, 6 pt off the bottom edge.
+      // − and +, 26 pt apart, 6 pt off the bottom of the lifted 278 pt stack: 3 pt off the canvas's edge.
       let theme = self.theme()
       let rowWidth: CGFloat = 28 * 2 + 26
-      let x = (size.width - rowWidth) / 2, y = size.height - 6 - 24
+      let x = (size.width - rowWidth) / 2, y = size.height + Self.lift - 6 - 24
       remove.frame = CGRect(x: x, y: y, width: 28, height: 24)
       add.frame = CGRect(x: x + 28 + 26, y: y, width: 28, height: 24)
       remove.isEnabled = theme.dots.count > 1
@@ -511,7 +522,7 @@ final class TwinThemePickerView: NSView {
       for (index, dotTheme) in theme.dots.enumerated() {
         let dot = dots[index]
         let diameter: CGFloat = (index == 0 ? 33 : 20) * (dragging == index ? 1.12 : 1)
-        let center = CustomTheme.point(of: dotTheme, in: TwinThemePickerView.canvasSize)
+        let center = drawnCenter(dotTheme)
         // The spring is the dot's whose `dragging == index` just changed; the others' changes are at once.
         let motion = springing.contains(index) ? animation : nil
         dot.position = center
@@ -541,7 +552,7 @@ final class TwinThemePickerView: NSView {
     private func dot(at point: CGPoint) -> Int? {
       let theme = self.theme()
       for index in theme.dots.indices {
-        let center = CustomTheme.point(of: theme.dots[index], in: TwinThemePickerView.canvasSize)
+        let center = drawnCenter(theme.dots[index])
         let radius: CGFloat = (index == 0 ? 33 : 20) * (dragging == index ? 1.12 : 1) / 2 + 6
         if hypot(point.x - center.x, point.y - center.y) <= radius { return index }
       }
@@ -549,15 +560,25 @@ final class TwinThemePickerView: NSView {
     }
 
     private var grabbed = 0
+    /// Where today's gesture reads the pointer: a press on the canvas in the canvas's own (lifted) space, so the main dot
+    /// lands under the pointer; a dot's drag in the frame's space, so the dot rides 3 pt above it.
+    private var grabbedLift: CGFloat = 0
 
     override func mouseDown(with event: NSEvent) {
       let point = convert(event.locationInWindow, from: nil)
-      grabbed = dot(at: point) ?? 0
-      move(grabbed, to: point)
+      if let index = dot(at: point) {
+        grabbed = index
+        grabbedLift = 0
+      } else {
+        grabbed = 0
+        grabbedLift = Self.lift
+      }
+      move(grabbed, to: CGPoint(x: point.x, y: point.y + grabbedLift))
     }
 
     override func mouseDragged(with event: NSEvent) {
-      move(grabbed, to: convert(event.locationInWindow, from: nil))
+      let point = convert(event.locationInWindow, from: nil)
+      move(grabbed, to: CGPoint(x: point.x, y: point.y + grabbedLift))
     }
 
     /// `.animation(.spring(response: 0.25, dampingFraction: 0.7), value: dragging == index)`: SwiftUI's own, not gated by
