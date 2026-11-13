@@ -2,10 +2,11 @@ import AppKit
 import DewCore
 
 /// A page's favicon (TabRowView.swift's `TabFaviconView`, on a layer): the engine's favicon, else the page's favicon URL's,
-/// else Google's S2 service for the site (`FaviconLoader.rowImage`); a private page asks no server. An internal page
-/// shows the Dew logo in the accent; no icon at all, `app.fill` at 10 %. Clipped to a 3.2 pt continuous corner.
-///
-/// Not built yet: the faint plate behind a see-through black or white icon (`FaviconPlate`).
+/// else Google's S2 service for the site (`FaviconLoader.rowIcon`); a private page asks no server. While it's still looked
+/// for, `app.fill` at 10 % (`FaviconPlaceholder`); with none (one of Dew's pages, or a site without one), the Dew mark of
+/// the picked app icon (`DewMarkImage`, `TwinDewMark`) in the surface's Light or Dark look. Clipped to a 3.2 pt continuous corner. A
+/// see-through black or white icon on a surface of its own lightness sits on a faint plate 1.5 pt bigger
+/// (`FaviconPlate`: white at 80 % under a dark icon, black at 70 % under a light one).
 @MainActor
 final class TwinFavicon: NSView {
   private let app: AppState
@@ -13,6 +14,7 @@ final class TwinFavicon: NSView {
   var size: CGFloat = 15 { didSet { needsLayout = true } }
   var cornerRadius: CGFloat = 3.2 { didSet { needsLayout = true } }
   private let imageLayer = TwinStillLayer()
+  private let plate = TwinStillLayer()
   private var observation: TwinObservation?
 
   init(app: AppState) {
@@ -23,6 +25,9 @@ final class TwinFavicon: NSView {
     imageLayer.cornerCurve = .continuous
     imageLayer.masksToBounds = true
     imageLayer.contentsGravity = .resizeAspectFill
+    plate.cornerCurve = .continuous
+    plate.isHidden = true
+    layer?.addSublayer(plate)
     layer?.addSublayer(imageLayer)
   }
 
@@ -49,7 +54,14 @@ final class TwinFavicon: NSView {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+    plate.isHidden = true
     if let image = image {
+      if let ink = FaviconInk.of(image), ink.plate(onDark: ColorMath.isDark(effectiveAppearance)) != nil {
+        plate.isHidden = false
+        plate.frame = box.insetBy(dx: -1.5, dy: -1.5)
+        plate.cornerRadius = cornerRadius + 1.5
+        plate.backgroundColor = (ink.luminance < 0.18 ? NSColor.white.withAlphaComponent(0.8) : NSColor.black.withAlphaComponent(0.7)).cgColor
+      }
       imageLayer.contents = image.layerContents(forContentsScale: scale)
       imageLayer.contentsScale = scale
       imageLayer.frame = box
@@ -87,5 +99,16 @@ final class TwinFavicon: NSView {
     }
     NSGraphicsContext.restoreGraphicsState()
     return rep.cgImage
+  }
+}
+
+/// `FaviconLoader.RowIcon` and `rowIcon` (the Dew mark's API, which the AppKit app's rows call), over this era's
+/// `rowImage`, which is all its FaviconLoader has: an icon, or none (nothing marks one still looked for).
+extension FaviconLoader {
+  enum RowIcon: Equatable { case image(NSImage), loading, none }
+
+  func rowIcon(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool) -> RowIcon {
+    if let image = rowImage(engineImage: engineImage, faviconURL: faviconURL, pageURL: pageURL, isPrivate: isPrivate) { return .image(image) }
+    return RowIcon.none
   }
 }
