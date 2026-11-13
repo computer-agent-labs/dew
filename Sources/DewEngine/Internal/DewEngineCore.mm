@@ -440,7 +440,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // piece of Dew's own work on pages out, for speed and power arms. None is set in normal use; each is logged.
     for (const char* arm : {"DEW_ENGINE_NO_PAGE_SCRIPTS", "DEW_ENGINE_NO_COLOR_OBSERVER", "DEW_ENGINE_NO_EDIT_OBSERVER",
                             "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
-                            "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER"}) {
+                            "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER",
+                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE"}) {
       if (const char* v = getenv(arm)) {
         Log("engine: measurement switch %s=%s", arm, v);
       }

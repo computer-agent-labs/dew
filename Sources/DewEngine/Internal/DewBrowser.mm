@@ -49,6 +49,9 @@ static constexpr double kTopSampleReuseFor = 60;
 static constexpr double kTopSampleDynamicRefresh = 5;
 // Measurement only: DEW_ENGINE_NO_TOP_SAMPLE=1 takes no top-colour captures.
 static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
+// Measurement only: DEW_ENGINE_KEY_SEARCH_ON_HIDE=1 hides a focused page with the focus still in
+// it, as before, so AppKit picks the next key view itself (the old arm).
+static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != nullptr;
 
 static NSTimeInterval DewUptime() {
   return NSProcessInfo.processInfo.systemUptime;
@@ -1081,6 +1084,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   double _acceptedGutter;
   NSUInteger _topSampleRefresh;      // the pending verification of an accepted measurement
   NSUInteger _topSampleReuses, _topSampleInputDeferrals, _topSampleProtectedHolds, _topSampleMotionHolds;
+  NSUInteger _focusReleasedOnHide;  // hidden with the keyboard focus in it: the window took the focus first
   BOOL _topEdgeSampled;
   CGFloat _topEdgeWidth;  // host width (pt) the current measurement was captured at
   double _topEdgeZoom;     // and zoom level
@@ -2428,6 +2432,16 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   }
   _active = visible;
   [self sendShownStateToFrame:nullptr];
+  if (!visible && !kKeySearchOnHide) {
+    // Hiding the view that has the keyboard focus makes AppKit look for the next key view over the whole window, its
+    // sidebar rows included: ~20-35 ms per switch out of a 491-page workspace. Here the window
+    // takes the focus first; the page shown next gets it 50 ms later as always (AppState.focusDisplayedPage).
+    NSWindow* w = _hostView.window;
+    NSResponder* fr = w.firstResponder;
+    if (w && [fr isKindOfClass:NSView.class] && [(NSView*)fr isDescendantOf:_container] && [w makeFirstResponder:nil]) {
+      ++_focusReleasedOnHide;
+    }
+  }
   _container.hidden = !visible;
   if (!visible) {
     _wantsFocus = NO;
@@ -6365,6 +6379,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"hostViewFrame"] = NSStringFromRect(_hostView.frame);
   d[@"wcvHidden"] = @(_webContentsView.isHiddenOrHasHiddenAncestor);
   d[@"firstResponderInside"] = @(_hasFocus);
+  d[@"focusReleasedOnHide"] = @(_focusReleasedOnHide);
   d[@"current"] = @(_current);
   d[@"lastContextMenu"] = _lastContextMenu ?: @[];
   d[@"visible"] = @(_active);

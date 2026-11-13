@@ -816,6 +816,75 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("'j' switched to the next tab", timeout: 4) { d.e2eActiveTabID() == ids[1] }
       }
 
+      // A page hidden with the keyboard focus in it hands the focus to the window first (AppKit would
+      // otherwise look for the next key view over the whole window); the page shown next takes it, and keys still reach it.
+      s.test("workspace switch: the focused page hands the focus over as it hides, the shown page takes it and gets the keys",
+             requires: web.union([.commandDriver])) { ctx in
+        let (d, w) = try await ctx.shell()
+        let editable = try ctx.fixture("/focus/editable.html")
+        let b = try await ctx.workspace(d, "Focus B", tree: [("b", [])], urls: [editable])
+        let brB = try await ctx.readyBrowser(d, w, b["b"])
+        let a = try await ctx.workspace(d, "Focus A", tree: [("a", []), ("a2", [])], urls: [editable, try ctx.fixture("/tab", ["n": "61"])])
+        ctx.onCleanup {
+          await d.e2eDeleteWorkspace(id: a.ws)
+          await d.e2eDeleteWorkspace(id: b.ws)
+        }
+        try await ctx.clickRow(d, w, a["a"])
+        let brA = try await ctx.readyBrowser(d, w, a["a"])
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: brA), in: w)
+        try await ctx.waitUntil("page A's field has the focus", timeout: 4) { brA.state.isEditableFocused }
+        @MainActor func stat(_ h: any BrowserHandle, _ k: String) -> Int { (DewEngineBootstrap.diagnostics(h)[k] as? NSNumber)?.intValue ?? -1 }
+        @MainActor func inside(_ h: any BrowserHandle) -> Bool { (DewEngineBootstrap.diagnostics(h)["firstResponderInside"] as? Bool) ?? false }
+        let oldArm = ProcessInfo.processInfo.environment["DEW_ENGINE_KEY_SEARCH_ON_HIDE"] != nil
+        let released = stat(brA, "focusReleasedOnHide")
+        await d.e2eSelectWorkspace(id: b.ws)
+        try await ctx.waitUntil("page B has the keyboard focus", timeout: 4) { inside(brB) && !inside(brA) }
+        ctx.log("A hidden: focus released by the window +\(stat(brA, "focusReleasedOnHide") - released)\(oldArm ? " (old arm)" : ""); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        ctx.expectEqual(stat(brA, "focusReleasedOnHide") - released, oldArm ? 0 : 1, "page A gave the focus to the window as it hid")
+        ctx.expectEqual(w.firstResponder.map { String(describing: type(of: $0)) }, "RenderWidgetHostViewCocoa", "the page has it, not a sidebar view")
+        // Back: page A takes the focus again, its field still focused inside it, and typing lands there.
+        await d.e2eSelectWorkspace(id: a.ws)
+        try await ctx.waitUntil("page A has the keyboard focus again", timeout: 4) { inside(brA) && brA.state.isEditableFocused }
+        await E2EInput.type("jk", in: w)
+        try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
+        ctx.expectEqual(d.e2eActiveTabID(), a["a"], "typing 'j'/'k' went to the field, not to the tab shortcuts")
+      }
+      s.test("workspace switch in the background (another window key): back in the window, the page has the keys without a click",
+             requires: web.union([.commandDriver])) { ctx in
+        let (d, w) = try await ctx.shell()
+        let editable = try ctx.fixture("/focus/editable.html")
+        let b = try await ctx.workspace(d, "Back B", tree: [("b", [])], urls: [editable])
+        _ = try await ctx.readyBrowser(d, w, b["b"])
+        let a = try await ctx.workspace(d, "Back A", tree: [("a", [])], urls: [editable])
+        let other = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 320, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        other.title = "E2E other window"
+        ctx.onCleanup {
+          other.close()
+          await d.e2eDeleteWorkspace(id: a.ws)
+          await d.e2eDeleteWorkspace(id: b.ws)
+        }
+        try await ctx.clickRow(d, w, a["a"])
+        let brA = try await ctx.readyBrowser(d, w, a["a"])
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: brA), in: w)
+        try await ctx.waitUntil("page A's field has the focus", timeout: 4) { brA.state.isEditableFocused }
+        @MainActor func inside(_ h: any BrowserHandle) -> Bool { (DewEngineBootstrap.diagnostics(h)["firstResponderInside"] as? Bool) ?? false }
+        other.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the other window is key", timeout: 3) { other.isKeyWindow && !w.isKeyWindow }
+        // Away and back while the window isn't key, as a `dew workspaces` call from a terminal does.
+        await d.e2eSelectWorkspace(id: b.ws)
+        await ctx.sleep(0.3)
+        await d.e2eSelectWorkspace(id: a.ws)
+        await ctx.sleep(0.3)
+        ctx.log("in the background: first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), A inside \(inside(brA))")
+        other.orderOut(nil)
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the window is key again", timeout: 3) { w.isKeyWindow }
+        try await ctx.waitUntil("page A has the keyboard focus again, its field focused", timeout: 4) { inside(brA) && brA.state.isEditableFocused }
+        await E2EInput.type("jk", in: w)
+        try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
+      }
+
       s.test("command bar: open with Space, type a URL, Enter navigates", requires: shell.union([.commandDriver, .foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let c = E2EDrivers.commands!
