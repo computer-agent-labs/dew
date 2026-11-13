@@ -81,8 +81,8 @@ extension UISuites {
       try ctx.require(await Self.appleScript("tell active tab of front window to reload").ok, "reload")
       try ctx.require(await Self.appleScript("go back active tab of front window").ok, "go back")
       try await ctx.waitUntil("back on Nav A", timeout: 15) { mainTitle() == "Nav A" }
-      let refused = await Self.appleScript("set URL of active tab of front window to \"javascript:alert(1)\"")
-      ctx.expect(!refused.ok && refused.err.contains("execute"), "a javascript: address is refused", refused.err)
+      let refused = await Self.appleScript("make new tab with properties {URL:\"javascript:alert(1)\"}")
+      ctx.expect(!refused.ok && refused.err.contains("execute"), "a new page at a javascript: address is refused", refused.err)
       try ctx.require(await Self.appleScript("close active tab of front window").ok, "close the active tab")
       try await ctx.waitUntil("one page left", timeout: 5) { pages().count == 1 }
 
@@ -161,6 +161,115 @@ extension UISuites {
       ctx.expect(!ids.out.contains("\"settings.") && !ids.out.contains("\"logOut\"") && !ids.out.contains("\"pasteAndMatchStyle\""),
                  "commands leaves them out", Self.scriptClip(ids.out))
       ctx.expectEqual(await Self.appleScript("exists command id \"logOut\"").out, "false", "Log Out isn't one of them")
+    }
+
+    s.test("applescript: execute javascript answers in AppleScript's values, dew {…} runs dew, and both stop with Allow agents off",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ws = await d.e2eCreateWorkspace(title: "AppleScript JavaScript")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let a = try ctx.fixture("/nav/a.html").absoluteString
+      @MainActor func mainTitle() -> String? { app.primaryTabID.flatMap(app.tab)?.title }
+      try ctx.require(await Self.appleScript("tell front window to make new tab with properties {URL:\"\(a)\"}").ok, "make new tab")
+      try await ctx.waitUntil("Nav A is the main page", timeout: 15) { mainTitle() == "Nav A" }
+      let page = try ctx.unwrap(app.primaryTabID?.uuidString, "the page's id")
+      @MainActor func run(_ script: String) async -> ScriptRun {
+        await Self.appleScript("execute active tab of front window javascript \"\(script)\"")
+      }
+
+      ctx.expectEqual(await run("document.title").out, "\"Nav A\"", "text")
+      ctx.expectEqual(await run("40 + 2").out, "42", "a whole number")
+      ctx.expectEqual(await run("[1, 'two', {a: true}, null]").out, "{1, \"two\", {a:true}, missing value}", "a list, a record and null")
+      ctx.expectEqual(await run("new Promise(r => setTimeout(() => r(2.5), 50))").out, "2.5", "a promise, once it settles")
+      ctx.expectEqual(await run("undefined").out, "missing value", "undefined")
+      let thrown = await run("throw new Error('nope')")
+      ctx.expect(!thrown.ok && thrown.err.contains("nope"), "an exception is the script's error", thrown.err)
+      let compiled = await Self.appleScript("execute (first tab whose id is \"\(page)\") javascript \"location.pathname\"")
+      ctx.expectEqual(compiled.out, "\"/nav/a.html\"", "a tab by id, as Raycast's Brave script finds one")
+
+      // A javascript: address runs in the page.
+      try ctx.require(await Self.appleScript("set URL of active tab of front window to \"javascript:document.title='Changed'\"").ok,
+                      "set URL to a javascript: address")
+      try await ctx.waitUntil("the script ran in the page", timeout: 5) { mainTitle() == "Changed" }
+      ctx.expectEqual(await Self.appleScript("get URL of active tab of front window").out, "\"\(a)\"", "and the page kept its address")
+
+      // dew, through AppleScript.
+      let tabs = await Self.appleScript("dew {\"tabs\", \"--json\"}")
+      ctx.expect(tabs.ok && tabs.out.contains(page), "dew {\"tabs\", \"--json\"}", tabs.err + Self.scriptClip(tabs.out))
+      let info = await Self.appleScript("dew \"tab \(page)\"")
+      ctx.expect(info.ok && info.out.contains("/nav/a.html"), "dew \"tab <id>\", split as a shell would", info.err + info.out)
+      let bad = await Self.appleScript("dew {\"no-such-command\"}")
+      ctx.expect(!bad.ok && bad.err.contains("no command"), "dew's refusal is the script's error", bad.err)
+
+      // With Allow agents off, both are refused with Chrome's number; the rest of the dictionary still answers.
+      let on = app.preferences.allowCommandLineControl
+      ctx.onCleanup { app.setBoolPreference(.allowCommandLineControl, on) }
+      app.setBoolPreference(.allowCommandLineControl, false)
+      let off = await run("document.title")
+      ctx.expect(!off.ok && off.err.contains("Allow agents") && off.err.contains("(12)"), "execute is off with Allow agents", off.err)
+      let dewOff = await Self.appleScript("dew {\"tabs\"}")
+      ctx.expect(!dewOff.ok && dewOff.err.contains("(12)"), "so is dew", dewOff.err)
+      ctx.expect(await Self.appleScript("get URL of active tab of front window").ok, "reading pages needs no setting")
+    }
+
+    s.test("applescript: execute asks once per site, naming the app that sent it, and the answers hold",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      // The scripts here are Dew's own events (`appleScript`): the app that sent them is Dew.
+      let key = "app:" + (Bundle.main.bundleIdentifier ?? "")
+      let asked = permissions.asks, attention = permissions.drawsAttention, on = app.preferences.allowCommandLineControl
+      permissions.asks = true
+      permissions.drawsAttention = false
+      app.setBoolPreference(.allowCommandLineControl, true)
+      ctx.onCleanup {
+        permissions.asks = asked
+        permissions.drawsAttention = attention
+        app.setBoolPreference(.allowCommandLineControl, on)
+        for question in permissions.questions { permissions.dismissed(question) }
+        permissions.store.removeAll(agentKey: key)
+        env.modals.dismiss()
+      }
+      permissions.store.removeAll(agentKey: key)
+      let ws = await d.e2eCreateWorkspace(title: "AppleScript asks")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let a = try ctx.fixture("/nav/a.html")
+      let site = try ctx.unwrap(AgentSite.site(of: a), "the fixture's site")
+      try ctx.require(await Self.appleScript("tell front window to make new tab with properties {URL:\"\(a.absoluteString)\"}").ok, "make new tab")
+      try await ctx.waitUntil("Nav A is the main page", timeout: 15) { app.primaryTabID.flatMap(app.tab)?.title == "Nav A" }
+      ctx.expect(!permissions.hasOpenQuestion, "opening a page asks nothing")
+      let script = "execute active tab of front window javascript \"document.title\""
+
+      @MainActor func question() async throws -> AgentQuestion {
+        try await ctx.waitUntil("Dew asks", timeout: 10) { permissions.questions.first?.site == site }
+        return try ctx.unwrap(permissions.questions.first, "the open question")
+      }
+      // Don't allow: the script's error is -1743, and the rest of this session's are refused without asking.
+      async let denied = Self.appleScript(script)
+      let first = try await question()
+      ctx.expectEqual(first.agent.key, key, "the question names the app that sent the script")
+      ctx.expectEqual(first.agent.bundleIdentifier, Bundle.main.bundleIdentifier, "by its bundle")
+      try await ctx.waitUntil("the card is up", timeout: 5) { E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil }
+      ctx.capture(w, "applescript-execute-asks")
+      permissions.answer(first, .deny)
+      let refused = await denied
+      ctx.expect(!refused.ok && refused.err.contains("(-1743)"), "Don't allow is the script's error", refused.err)
+      let again = await Self.appleScript(script)
+      ctx.expect(!again.ok && again.err.contains("(-1743)") && !permissions.hasOpenQuestion, "and holds without asking again", again.err)
+
+      // Allow for this session: it runs, and the next one runs without asking.
+      permissions.store.removeAll(agentKey: key)
+      async let allowed = Self.appleScript(script)
+      permissions.answer(try await question(), .session)
+      ctx.expectEqual(await allowed.out, "\"Nav A\"", "allowed, it runs")
+      ctx.expectEqual(await Self.appleScript(script).out, "\"Nav A\"", "and runs again without asking")
+      ctx.expect(!permissions.hasOpenQuestion, "no question the second time")
     }
 
     s.test("applescript: make new window, in either mode, and close it", timeout: 60, requires: [.shellDriver]) { ctx in

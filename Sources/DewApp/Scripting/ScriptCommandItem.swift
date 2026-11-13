@@ -70,3 +70,49 @@ final class RunCommandScriptCommand: NSScriptCommand {
     return outcome.title
   }
 }
+
+/// `dew {"tabs", "--all"}` (or one text, split as a shell would: `dew "tabs --all"`): any `dew` command, run for the app
+/// that sent it exactly as the tool's are (`DewScripting.runAsDew`), answering with what it prints. `--json` among the
+/// words asks for JSON, as the tool's own option does.
+@objc(DewToolScriptCommand)
+final class DewToolScriptCommand: NSScriptCommand {
+  override func performDefaultImplementation() -> Any? {
+    // Typed "any", it comes as AppleScript gave it: a list or text, or still their descriptor.
+    var given = directParameter
+    if let descriptor = given as? NSAppleEventDescriptor {
+      given = descriptor.descriptorType == typeAEList
+        ? (descriptor.numberOfItems > 0 ? (1...descriptor.numberOfItems).map { descriptor.atIndex($0)?.stringValue as Any } : [])
+        : descriptor.stringValue
+    }
+    let words: (args: [String]?, refusal: String?) = {
+      if let list = given as? [Any] {
+        let args = list.compactMap { $0 as? String }
+        return args.count == list.count ? (args, nil) : (nil, "give dew its words as text: {\"tabs\", \"--all\"}")
+      }
+      guard let text = given as? String else { return (nil, "give dew a command: dew {\"tabs\", \"--all\"} or dew \"tabs --all\"") }
+      guard let steps = try? DewBatch.parse(text), steps.count == 1 else {
+        return (nil, "give dew one command (dew batch runs several)")
+      }
+      return (steps[0].args, nil)
+    }()
+    guard var args = words.args, !args.isEmpty else {
+      scriptErrorNumber = DewScripting.failed
+      scriptErrorString = words.refusal ?? "give dew a command: dew {\"tabs\", \"--all\"}"
+      return nil
+    }
+    // The tool's own options, up to a `--`: `--json` is the request's; the others (`--profile`, `--app`) are the tool's
+    // and mean nothing here.
+    let end = args.firstIndex(of: "--") ?? args.endIndex
+    let jsonAt = args[..<end].firstIndex(of: "--json")
+    if let jsonAt { args.remove(at: jsonAt) }
+    let json = jsonAt != nil
+    // Cocoa Scripting handles it on the main thread, where it stays.
+    nonisolated(unsafe) let command = self
+    MainActor.assumeIsolated {
+      DewScripting.runAsDew(args, json: json, for: command) { response in
+        response.stdout.hasSuffix("\n") ? String(response.stdout.dropLast()) : response.stdout
+      }
+    }
+    return nil
+  }
+}

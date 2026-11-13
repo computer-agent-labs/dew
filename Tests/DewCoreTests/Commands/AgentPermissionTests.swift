@@ -107,6 +107,40 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(claude.session.pid, 900)
   }
 
+  func testAnAppleEventFromAnOsascriptAnAppStartedIsTheAppsForItsWholeRun() {
+    let raycast = ProcessRecord.AppBundle(path: "/Applications/Raycast.app", identifier: "com.raycast.macos", name: "Raycast")
+    // Raycast runs each script in an osascript of its own: the session is Raycast's process, not that osascript's.
+    let launcher = FakeTable([p(900, 700, "/usr/bin/osascript", ["osascript", "-e", "…"]),
+                              p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
+    let fromLauncher = AgentIdentity.resolve(appleEventSender: 900, in: launcher)
+    XCTAssertEqual(fromLauncher.name, "Raycast")
+    XCTAssertEqual(fromLauncher.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromLauncher.session.pid, 700)
+    XCTAssertEqual(fromLauncher.sessionKind, .own)
+    // The same osascript over the socket's rule would be its own short session.
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: launcher).session.pid, 900)
+
+    // An app sending the event itself (Script Editor): its own process, as before.
+    let itself = AgentIdentity.resolve(appleEventSender: 700, in: launcher)
+    XCTAssertEqual(itself.session.pid, 700)
+
+    // A terminal's osascript: still the tab (login), not the terminal app.
+    let terminal = FakeTable(terminalChain(agent: p(500, 400, "/bin/zsh", ["zsh"])).map {
+      $0.pid == 900 ? p(900, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]) : $0
+    })
+    let fromTerminal = AgentIdentity.resolve(appleEventSender: 900, in: terminal)
+    XCTAssertEqual(fromTerminal.name, "Terminal")
+    XCTAssertEqual(fromTerminal.session.pid, 300)
+
+    // An agent's osascript: the agent, its own process.
+    let agent = FakeTable(terminalChain(agent: p(500, 400, "/Users/me/.local/bin/claude", ["claude"])).map {
+      $0.pid == 900 ? p(900, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]) : $0
+    })
+    let fromAgent = AgentIdentity.resolve(appleEventSender: 900, in: agent)
+    XCTAssertEqual(fromAgent.key, "claude-code")
+    XCTAssertEqual(fromAgent.session.pid, 500)
+  }
+
   func testDewMCPRunsForTheAgentThatStartedIt() {
     // `dew mcp` is the peer: a long-running dew a client started. The dew itself is never the caller.
     let viaDisclaimer = FakeTable([

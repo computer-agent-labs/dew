@@ -172,6 +172,9 @@
       <responds-to command="select">
         <cocoa method="handlesSelectScriptCommand:"/>
       </responds-to>
+      <responds-to command="execute">
+        <cocoa method="handlesExecuteJavascriptScriptCommand:"/>
+      </responds-to>
     </class>
 
     <command name="reload" code="CrSuRlod" description="Reload a page.">
@@ -188,6 +191,14 @@
 
     <command name="stop" code="CrSustop" description="Stop the page from loading.">
       <direct-parameter description="The tab to stop." type="specifier"/>
+    </command>
+
+    <command name="execute" code="CrSuExJa" description="Run JavaScript in a page and return its result (a promise&apos;s, once it settles). As agents are: only with Settings › AI › Allow agents on, and Dew asks you once per site whether the app running the script may read and control it.">
+      <direct-parameter description="The tab to run it in." type="specifier"/>
+      <parameter name="javascript" code="JvSc" description="The JavaScript to run." type="text">
+        <cocoa key="javascript"/>
+      </parameter>
+      <result description="Its result: text, a number, a boolean, a list, a record, or missing value." type="any"/>
     </command>
 
     <command name="select" code="CrSelect" description="Go to a page: its workspace comes forward with it.">
@@ -301,6 +312,12 @@
 
     <command name="focus" code="SpaFocus" description="Show a workspace: in the window it&apos;s told to, else in the front window.">
       <direct-parameter description="The workspace to show." type="specifier"/>
+    </command>
+
+    <command name="dew" code="DwSuDewC" description="Run a dew command, as the dew command line tool does, and return what it prints: dew {&quot;tabs&quot;, &quot;--all&quot;}, or dew &quot;tabs --all&quot;. As the tool is: only with Settings › AI › Allow agents on, and what reads or controls a page asks you once per site.">
+      <cocoa class="DewToolScriptCommand"/>
+      <direct-parameter description="The command and its words, as a list of text, or one text split as a shell would. --json asks for JSON." type="any"/>
+      <result description="What it printed." type="text"/>
     </command>
 
     <command name="run command" code="DwSuRunC" description="Run a command from Dew&apos;s command bar, by its id or its title. Not what only you can run: settings, signing in and out, pasting, Hindsight and your own commands.">

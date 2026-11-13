@@ -546,6 +546,12 @@ public final class TabRuntime {
   public func navigate(_ tab: BrowserTab, to url: URL) {
     // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
+    // A javascript: address runs in the page that's there (a bookmarklet, `dew navigate javascript:…`, AppleScript's
+    // set URL): it isn't where the page goes, and no navigation commits to correct it, so the page keeps its address.
+    if url.scheme?.lowercased() == "javascript" {
+      (browsers[tab.id] ?? ensureBrowser(for: tab))?.load(url)
+      return
+    }
     crashReloads[tab.id] = nil
     tab.url = url
     tab.liveState.lastErrorCleared()

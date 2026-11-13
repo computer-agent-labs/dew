@@ -7,8 +7,8 @@ import DewCore
 ///
 /// A script acts for the person (a launcher they run): through the same `AppState` actions as the sidebar, the command
 /// bar and `dew`, and `dew`'s own rules where it has them (`DewCommands.runnableCommand`, `url(from:)`, the page and
-/// workspace lists), without `dew`'s agent sessions, page markers or waiting for the person. Only `execute` reads or acts
-/// on a page's content, and it is asked about as `dew js` is.
+/// workspace lists), without `dew`'s agent sessions, page markers or waiting for the person. What reads or acts on a
+/// page's content (`execute`, a `javascript:` URL) and the `dew` verb run as `dew` itself for the sender (`runAsDew`).
 @MainActor
 enum DewScripting {
   static var delegate: AppDelegate? { NSApp.delegate as? AppDelegate }
@@ -54,10 +54,54 @@ enum DewScripting {
   static func url(from text: String) throws -> URL {
     guard let commands else { throw DewCommands.Failure("Dew is still starting") }
     let url = try commands.url(from: text)
-    if url.scheme?.lowercased() == "javascript" {
-      throw DewCommands.Failure("javascript: addresses can't be opened from AppleScript; use execute … javascript")
+    if isJavaScript(url) {
+      throw DewCommands.Failure("a new page can't start at a javascript: address; use execute … javascript in a page")
     }
     return url
+  }
+
+  static func isJavaScript(_ url: URL) -> Bool { url.scheme?.lowercased() == "javascript" }
+
+  /// Chrome's error number for JavaScript from Apple Events being off: here, "Allow agents" off (or Not now).
+  nonisolated static let javaScriptOff = 12
+  /// errAEEventNotPermitted: the person didn't allow it.
+  nonisolated static let notAllowed = -1743
+
+  /// Who sent the Apple event `command` came in: the app (or agent) behind its sender, worked out from the sender's pid
+  /// as the socket works out its peer's (`AgentIdentity.resolve(appleEventSender:)`).
+  static func sender(of command: NSScriptCommand) -> AgentIdentity {
+    let pid = command.appleEvent?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value ?? 0
+    return AgentIdentity.resolve(appleEventSender: pid, in: LiveProcessTable())
+  }
+
+  /// Runs `argv` as `dew` would for the sender of `command`'s event: through `DewCommands.handle`, so behind what the
+  /// socket is behind (Settings › AI › "Allow agents" and its question, the per-site card naming the caller, Stop in the
+  /// agents' menu). The command waits (suspended, so Dew keeps handling events) and gets `answer`'s result (of the type
+  /// the dictionary gives the command: a String for text, a descriptor for any), or `dew`'s
+  /// refusal as its error: Chrome's 12 when agents are off, -1743 when the person said no.
+  static func runAsDew(_ argv: [String], json: Bool, for command: NSScriptCommand,
+                       answer: @escaping @MainActor (DewResponse) -> Any?) {
+    guard let commands else { return fail("Dew is still starting", command) }
+    let caller = sender(of: command)
+    let request = DewRequest(argv: argv, cwd: NSHomeDirectory(), json: json)
+    command.suspendExecution()
+    Task { @MainActor in
+      let response = await commands.handle(request, caller: caller, stream: { _ in }, notice: { _ in })
+      if response.exitCode == 0 {
+        command.resumeExecution(withResult: answer(response))
+        return
+      }
+      let name = argv.first ?? ""
+      var message = response.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+      if message.hasPrefix("dew \(name): ") { message.removeFirst("dew \(name): ".count) }
+      let number = switch response.exitCode {
+      case 4: javaScriptOff
+      case DewCommands.notAllowedCode: notAllowed
+      default: failed
+      }
+      fail(message.isEmpty ? "dew \(name) failed (exit \(response.exitCode))" : message, number: number, command)
+      command.resumeExecution(withResult: nil)
+    }
   }
 
   /// The application's class description, which every object specifier here starts from.

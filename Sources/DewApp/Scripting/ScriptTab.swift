@@ -58,6 +58,11 @@ final class ScriptTab: NSObject {
     get { pendingURL ?? (page?.isFreshNewPage == true ? "" : page?.url?.absoluteString ?? "") }
     set {
       guard let id else { pendingURL = newValue; return }
+      // A javascript: address runs in the page: asked about as `dew navigate` asks about one (Chrome gates it with execute).
+      if let commands = DewScripting.commands, let url = try? commands.url(from: newValue), DewScripting.isJavaScript(url),
+         let command = NSScriptCommand.current() {
+        return DewScripting.runAsDew(["navigate", "--tab", id.uuidString, "--", newValue], json: false, for: command) { _ in nil }
+      }
       DewScripting.attempt {
         try DewScripting.requireBrowser()
         _ = try requirePage()
@@ -145,6 +150,24 @@ final class ScriptTab: NSObject {
       try DewScripting.requireBrowser()
       app.closeTab(id, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: true)
     }
+  }
+
+  /// `execute … javascript "…"`: runs it in the page and returns its result as AppleScript values (`AppleScriptValue`;
+  /// promises are awaited). It is `dew js --tab <page>` for the sender: behind "Allow agents" and the per-site question,
+  /// which names the app that sent it.
+  @objc func handlesExecuteJavascriptScriptCommand(_ command: NSScriptCommand) -> Any? {
+    guard let id, page != nil else {
+      DewScripting.fail("that page is closed", number: DewScripting.noSuchObject, command)
+      return nil
+    }
+    guard let script = command.evaluatedArguments?["javascript"] as? String, !script.isEmpty else {
+      DewScripting.fail("give execute the JavaScript to run (execute … javascript \"…\")", command)
+      return nil
+    }
+    DewScripting.runAsDew(["js", "--tab", id.uuidString, "--", script], json: true, for: command) { response in
+      AppleScriptValue.descriptor(fromJSON: response.stdout) ?? NSAppleEventDescriptor(string: response.stdout)
+    }
+    return nil
   }
 
   /// Goes to the page, as a click on it in the sidebar or `dew go`: its workspace comes forward with it (in the window
