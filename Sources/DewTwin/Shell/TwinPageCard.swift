@@ -104,9 +104,9 @@ final class TwinPageCard: NSView {
   private var peekInset: CGFloat = 0
   /// A swipe chain under way: the page waits under the landed page's colour (PaneContent's `PresentationCover`, the shared
   /// `PresentationCoverView`), over the page and what's drawn on it (each comes in under the cover, which never moves), under
-  /// the band. Cut to the page's rounded shape: today's isn't cut, so its square corners can show past the card's.
+  /// the band. Square, as today's (PaneContent doesn't cut it, so its corners can show past the card's rounded ones: a fault
+  /// of today's, to fix there and mirror here; one to one meanwhile).
   private let cover = PresentationCoverView()
-  private let coverShape = TwinStillShapeLayer()
   private var coverObservation: TwinObservation?
 
   init(app: AppState, pane: Pane) {
@@ -124,7 +124,6 @@ final class TwinPageCard: NSView {
     addSubview(reportLayer)
     addSubview(band)
     addSubview(cover, positioned: .below, relativeTo: band)
-    cover.layer?.mask = coverShape
     coverObservation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.presentationHold
@@ -221,14 +220,9 @@ final class TwinPageCard: NSView {
       (agentPoint, contentInClip, motion), (suggestions, contentInClip, motion), (agentPage, inside, motion),
     ]
     for case let (view?, frame, animation) in moving { TwinLayerMotion.set(view, frame: frame, animation: animation) }
-    // The cover: from the band's edge down (`.padding(.top, topInset)`), cut to the page's rounded shape.
+    // The cover: from the band's edge down (`.padding(.top, topInset)`), square as today's.
     let coverFrame = CGRect(x: 0, y: bandHeight, width: inside.width, height: max(0, inside.height - bandHeight))
     TwinLayerMotion.set(cover, frame: coverFrame, animation: motion)
-    let flipped = cover.layer?.contentsAreFlipped() ?? false
-    let page = CGRect(x: 0, y: flipped ? -bandHeight : 0, width: inside.width, height: inside.height)
-    TwinLayerMotion.set(coverShape, path: CGPath(roundedRect: page, cornerWidth: min(contentRadius, page.width / 2, page.height / 2),
-                                                 cornerHeight: min(contentRadius, page.width / 2, page.height / 2), transform: nil),
-                        animation: motion)
     updateCover()
     updateBand()
     updateEdges()
