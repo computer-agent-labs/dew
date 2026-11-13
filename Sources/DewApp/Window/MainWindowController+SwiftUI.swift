@@ -35,6 +35,7 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    LaunchMarks.rootLaidOut()
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
   }

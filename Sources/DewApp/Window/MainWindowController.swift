@@ -65,7 +65,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       app.engine.setPageWindowMovesHeld(moving, in: window)
     }
 
+    LaunchMarks.mark("root.viewStart")
     window.contentView = MainWindowController.makeRootView(app: app)
+    LaunchMarks.mark("root.viewMade")
     super.init(window: window)
     window.delegate = self
     app.window = window
@@ -100,7 +102,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The sign-in card never is: it enters full screen once signed in.
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
+    LaunchMarks.mark("window.show")
     window.makeKeyAndOrderFront(nil)
+    LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)
   }
 

@@ -53,11 +53,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
+    LaunchMarks.mark("app.willFinishLaunching")
     NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
                                                  forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    LaunchMarks.mark("app.didFinishLaunching")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     _ = DewFont.registerBundledFonts()
     do {
@@ -89,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
+      LaunchMarks.mark("services.made")
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
       firstApp = app
@@ -116,7 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
       let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      LaunchMarks.mark("window.controllerStart")
       let controller = MainWindowController(app: app)
+      LaunchMarks.mark("window.controllerMade")
       commands.install()
       services.windows.attach(controller, to: app)
       if firstLaunch, QuickSearchHotKey.isEnabled {

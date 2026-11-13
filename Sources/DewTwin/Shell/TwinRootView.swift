@@ -138,6 +138,7 @@ final class TwinRootView: NSView {
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    LaunchMarks.rootLaidOut()
   }
 
   private func layoutShell() {

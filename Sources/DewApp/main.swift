@@ -138,7 +138,9 @@ MainActor.assumeIsolated {
        setupCompleted: OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load().completed) {
     GlassIntro.compileEarly(.signIn)
   }
+  LaunchMarks.mark("engine.makeStart")
   let engine = EngineWiring.makeEngine(launchOptions)
+  LaunchMarks.mark("engine.made")
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)
   } else {
