@@ -15,7 +15,8 @@ import DewCore
 /// fastSnap (RootView's `animationWrapper(.fastSnap, value: showsThemePicker)` takes over whatever the change ran under,
 /// unless it disabled animations). Hidden, it takes no clicks and no keys.
 ///
-/// Not built yet: the panel's elevation before macOS 26 (`glassPanelShadow`'s `.high` fallback, `TwinStub`).
+/// Not built, by decision: the panel's elevation before macOS 26 (`glassPanelShadow`'s `.high` fallback, `TwinStub`),
+/// not reachable on any Mac we run (all on macOS 27).
 @MainActor
 final class TwinThemePickerPanel: NSView {
   private let app: AppState
@@ -191,7 +192,7 @@ final class TwinThemePickerPanel: NSView {
       cardShadow.show([TwinCardShadow.Card(rect: scaled, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)], animation: nil)
     } else {
       cardShadow.isHidden = true
-      TwinStub.notBuilt("theme picker elevation before macOS 26")
+      TwinStub.notBuilt("theme picker elevation before macOS 26 (not reachable on any Mac we run: all on macOS 27)")
     }
   }
 
