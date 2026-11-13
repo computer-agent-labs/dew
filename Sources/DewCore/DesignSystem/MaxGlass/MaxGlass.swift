@@ -90,6 +90,8 @@ public enum MaxGlass {
   /// - `nopicture`: the window opaque, its desktop layer empty (the plain window colour under the clear glass);
   /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers);
   /// - `opaquebg`: the system's window background colour under the content again (before 2026-11-13; the late close);
+  /// - `solidbg`: a plain opaque colour as the window's background, in place of the system's window colour;
+  /// - `opaquelayer`: the window's colour clear, the desktop layer itself opaque;
   /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
   ///   the real-glass arm), so the shell's view tree is the same as there.
   /// Never set in normal use; the arm line names them.
