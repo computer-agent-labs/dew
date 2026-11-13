@@ -37,10 +37,13 @@ public struct LiveProcessTable: ProcessTable {
   /// A process's executable and app: from the kernel's path; when that's empty or doesn't lead to an app (on the Mac
   /// host the Dew app itself has now and then come out with no app from it), from LaunchServices' record of the app,
   /// which a tool or a shell doesn't have; with neither path nor record, none, and the process can't be told
-  /// (`ProcessRecord.path`).
+  /// (`ProcessRecord.path`). A record whose bundle is no `.app` is none: macOS records a tool that sends Apple events
+  /// or uses AppKit too, with its executable as its "bundle" (`/usr/bin/osascript`, Raycast's Node at
+  /// `…/NodeJS/…/bin/node` named "Raycast Helper (Extensions)"), and taking it would name that tool, not the app that
+  /// ran it.
   static func identify(path: String, running: () -> RunningApp?) -> (path: String, app: ProcessRecord.AppBundle?) {
     if let app = app(containing: path) { return (path, app) }
-    guard let running = running() else { return (path, nil) }
+    guard let running = running(), running.bundleURL.pathExtension.lowercased() == "app" else { return (path, nil) }
     let executable = path.isEmpty ? running.executableURL?.path ?? "" : path
     let bundle = running.bundleURL.path
     let name = running.name ?? ((bundle as NSString).lastPathComponent as NSString).deletingPathExtension

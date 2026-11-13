@@ -249,6 +249,14 @@ extension UISuites {
           ctx.expect(!gaveUp.ok && gaveUp.err.contains("(-1712)"), "the script timed out", gaveUp.err)
           try await Task.sleep(for: .seconds(3))
           ctx.expectEqual(app.tab(ids[1])?.title, "Nav B", "the second page's script never ran")
+          // A New Page has no site and nothing to run in: missing value, alone or among pages, without asking.
+          try ctx.require(await Self.appleScript("tell front window to make new tab").ok, "a New Page")
+          try await ctx.waitUntil("the New Page is the main page", timeout: 10) { app.primaryTabID.flatMap(app.tab)?.isFreshNewPage == true }
+          ctx.expectEqual(await Self.appleScript("execute active tab of front window javascript \"location.href\"").out, "missing value",
+                          "execute in a New Page")
+          let withNew = await Self.appleScript("execute every tab of front window javascript \"location.pathname\"")
+          ctx.expect(withNew.ok && withNew.out.contains("\"/nav/a.html\"") && withNew.out.contains("\"/nav/b.html\"")
+                     && withNew.out.contains("missing value"), "every tab with a New Page among them", withNew.err + withNew.out)
         } else {
           ctx.expect(!run.ok && run.err.contains("execute every tab"), "refused, pointing to execute every tab", run.err)
           try await Task.sleep(for: .milliseconds(500))

@@ -29,6 +29,8 @@ final class ScriptTab: NSObject {
 
   /// Still a page (not closed, nor being closed).
   var isOpen: Bool { page != nil }
+  /// A New Page nothing has been opened in yet.
+  var isFreshNewPage: Bool { page?.isFreshNewPage == true }
 
   private var page: TabSummary? {
     guard let id, let page = DewScripting.app?.tab(id), !page.isPendingDeletion else { return nil }
@@ -164,7 +166,6 @@ final class ScriptTab: NSObject {
   /// `execute … javascript "…"` in this one page (`ExecuteScriptCommand`).
   @objc func handlesExecuteJavascriptScriptCommand(_ command: NSScriptCommand) -> Any? {
     ExecuteScriptCommand.run([self], several: false, for: command)
-    return nil
   }
 
   /// Goes to the page, as a click on it in the sidebar or `dew go`: its workspace comes forward with it (in the window
@@ -205,31 +206,50 @@ final class ExecuteScriptCommand: NSScriptCommand {
     // No page matched (`tabs whose URL contains "…"`): nothing to run, and an empty list, as Chrome answers.
     if pages?.isEmpty == true { return NSAppleEventDescriptor.list() }
     nonisolated(unsafe) let pages = pages ?? []
+    // An answer when nothing needed running (only New Pages): a descriptor, made and read on the main thread.
+    nonisolated(unsafe) var answer: Any?
     MainActor.assumeIsolated {
-      Self.run(pages.compactMap { $0 as? ScriptTab }, several: true, for: command)
+      answer = Self.run(pages.compactMap { $0 as? ScriptTab }, several: true, for: command)
     }
-    return nil
+    return answer
   }
 
+  /// Runs `script` in `tabs` for `command`'s sender. A fresh New Page has no site to ask about and nothing to run in: it
+  /// answers missing value, without asking (Chrome runs scripts in its new tab page; Raycast's tab search runs one in
+  /// every page and would list none). Returns the answer when nothing needed running, else nil (the command resumes).
   @MainActor
-  static func run(_ tabs: [ScriptTab], several: Bool, for command: NSScriptCommand) {
+  static func run(_ tabs: [ScriptTab], several: Bool, for command: NSScriptCommand) -> Any? {
     guard !tabs.isEmpty else {
-      return DewScripting.fail("tell execute the page to run it in (execute active tab of front window javascript \"…\")", command)
+      DewScripting.fail("tell execute the page to run it in (execute active tab of front window javascript \"…\")", command)
+      return nil
     }
     guard let script = command.evaluatedArguments?["javascript"] as? String, !script.isEmpty else {
-      return DewScripting.fail("give execute the JavaScript to run (execute … javascript \"…\")", command)
+      DewScripting.fail("give execute the JavaScript to run (execute … javascript \"…\")", command)
+      return nil
     }
-    var ids: [UUID] = []
+    // Each page's id, or nil for a New Page.
+    var pages: [UUID?] = []
     for tab in tabs {
-      guard let id = tab.id, tab.isOpen else { return DewScripting.fail("that page is closed", number: DewScripting.noSuchObject, command) }
-      ids.append(id)
+      guard let id = tab.id, tab.isOpen else {
+        DewScripting.fail("that page is closed", number: DewScripting.noSuchObject, command)
+        return nil
+      }
+      pages.append(tab.isFreshNewPage ? nil : id)
     }
-    DewScripting.runAsDew(ids.map { ["js", "--tab", $0.uuidString, "--", script] }, json: true, for: command) { responses in
-      let values = responses.map { AppleScriptValue.descriptor(fromJSON: $0.stdout) ?? NSAppleEventDescriptor(string: $0.stdout) }
+    let answer: @MainActor ([DewResponse]) -> Any? = { responses in
+      var ran = responses.makeIterator()
+      let values = pages.map { page -> NSAppleEventDescriptor in
+        guard page != nil, let response = ran.next() else { return AppleScriptValue.descriptor(for: NSNull()) }
+        return AppleScriptValue.descriptor(fromJSON: response.stdout) ?? NSAppleEventDescriptor(string: response.stdout)
+      }
       guard several else { return values.first }
       let list = NSAppleEventDescriptor.list()
       for (index, value) in values.enumerated() { list.insert(value, at: index + 1) }
       return list
     }
+    let steps = pages.compactMap { $0 }.map { ["js", "--tab", $0.uuidString, "--", script] }
+    if steps.isEmpty { return answer([]) }
+    DewScripting.runAsDew(steps, json: true, for: command, answer: answer)
+    return nil
   }
 }

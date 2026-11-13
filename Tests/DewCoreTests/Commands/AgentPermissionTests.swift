@@ -272,6 +272,21 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertFalse(AgentSession(pid: getpid(), started: (me?.started ?? 0) - 5).isAlive(in: table), "a reused pid isn't the same process")
   }
 
+  func testAToolTheMacRecordsAsAnAppIsntOne() {
+    // macOS records a tool that sends Apple events (osascript), or Raycast's Node, as a running app whose bundle is the
+    // executable itself: that's no app, so the walk goes on to the app that ran it.
+    let osascript = LiveProcessTable.RunningApp(bundleURL: URL(fileURLWithPath: "/usr/bin/osascript"), bundleIdentifier: nil,
+                                                name: "osascript", executableURL: URL(fileURLWithPath: "/usr/bin/osascript"))
+    XCTAssertNil(LiveProcessTable.identify(path: "/usr/bin/osascript") { osascript }.app)
+    XCTAssertNil(LiveProcessTable.identify(path: "") { osascript }.app)
+    let node = "/Users/me/Library/Application Support/com.raycast.macos/NodeJS/runtime/22.23.5/bin/node"
+    let raycastNode = LiveProcessTable.RunningApp(bundleURL: URL(fileURLWithPath: node), bundleIdentifier: nil,
+                                                  name: "Raycast Helper (Extensions)", executableURL: URL(fileURLWithPath: node))
+    let helper = LiveProcessTable.identify(path: node) { raycastNode }
+    XCTAssertNil(helper.app)
+    XCTAssertEqual(helper.path, node, "the kernel's path stays")
+  }
+
   func testAnAppWithoutAPathIsFoundByLaunchServicesAndNeverByItsArguments() {
     let claudeApp = LiveProcessTable.RunningApp(bundleURL: URL(fileURLWithPath: "/Applications/Claude.app"),
                                                 bundleIdentifier: "com.anthropic.claudefordesktop", name: "Claude",
