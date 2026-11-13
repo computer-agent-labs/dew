@@ -5,8 +5,6 @@ import DewCore
 /// The agent's pointer over a page it's acting on, and a box round the element it's about to act on
 /// (Content/Feedback/AgentCursorOverlay.swift's `AgentCursorOverlay`, in AppKit): over the page view's frame, taking no
 /// clicks; while the page has the marker, not while the person has it (paused) or a question is open on it.
-///
-/// Not built yet: the name tag's emboss (`TwinStub`).
 @MainActor
 final class TwinAgentCursorOverlay: NSView {
   private let app: AppState
@@ -22,7 +20,6 @@ final class TwinAgentCursorOverlay: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
-    TwinStub.notBuilt("agent pointer tag's emboss")
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       let presence = AgentPresence.shared
@@ -197,6 +194,8 @@ final class TwinAgentPointer: NSView {
   private let tagView = NSView()
   private let tagGlass = TwinStillLayer()
   private let tagTint = TwinStillLayer()
+  /// `AgentPointGlass`'s `.embossed(cornerRadius:)`: the soft shadow outside the tag, the light inside its edge.
+  private let emboss = TwinEmboss()
   private let dot = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private var tip: CGPoint?
@@ -236,6 +235,8 @@ final class TwinAgentPointer: NSView {
     name.font = .systemFont(ofSize: 11, weight: .semibold)
     tagView.addSubview(name)
     addSubview(tagView)
+    layer?.insertSublayer(emboss.shadow, below: tagView.layer)
+    layer?.addSublayer(emboss.light)
   }
 
   @available(*, unavailable)
@@ -275,6 +276,7 @@ final class TwinAgentPointer: NSView {
     name.frame = CGRect(x: 8 + 6 + 5 - 2, y: (20 - ns.height) / 2, width: ns.width, height: ns.height)
     let size = CGSize(width: max(TwinAgentShapes.dartSize.width, 9 + tagSize.width), height: TwinAgentShapes.dartSize.height + 1 + 2 + 20)
     tagView.frame = CGRect(x: 9, y: TwinAgentShapes.dartSize.height + 1 + 2, width: tagSize.width, height: tagSize.height)
+    emboss.update(rect: tagView.frame, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(effectiveAppearance), isOn: true)
     sway.frame = CGRect(origin: .zero, size: TwinAgentShapes.dartSize)
     glyph.position = .zero
     // Where it goes: glides there, leaning into the move.
