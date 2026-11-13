@@ -518,7 +518,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(panels.shown == nil, "the default panel went with it")
         }
 
-        try await ctx.step("its icon and name on the side card's band; the split screen button closes it, the right panel back as it was (closed)") {
+        try await ctx.step("its icon and name on the side card's band; the side page button closes it, the right panel back as it was (closed)") {
           extensions.togglePopup(ext.id)
           let panel = try await shownPanel("the default panel on page b")
           let events = try await call(panel.handle, "window.__events()")

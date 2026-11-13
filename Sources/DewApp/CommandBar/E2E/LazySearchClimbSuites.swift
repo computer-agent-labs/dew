@@ -447,7 +447,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
 
         try await ctx.step("commands") {
           let commands: [(String, String)] = [
-            ("pin", "pin"), ("split", "split"), ("settings", "settings"), ("history", "history"), ("new workspace", "new workspace"),
+            ("pin", "pin"), ("split", "side page"), ("settings", "settings"), ("history", "history"), ("new workspace", "new workspace"),
             ("mute", "mute"), ("find", "find"), ("copy link", "copy"), ("close", "close"), ("reload", "reload"),
             ("dark", "color scheme"), ("archive", "archive"), ("rename", "rename"), ("duplicate", "duplicate"),
           ]

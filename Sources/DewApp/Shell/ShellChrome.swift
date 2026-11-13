@@ -567,7 +567,7 @@ struct PeekModalContainer: View {
       button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
       if !inMiniWindow {
         button(icon: "arrow.up.left.and.arrow.down.right", title: "Keep as a page", id: "peek.keep", keys: keepKeys, action: keep)
-        button(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send to split screen", id: "peek.sendToSide",
+        button(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Open as side page", id: "peek.sendToSide",
                keys: keys(.sendPopupToSideView), action: sendToSide)
       }
       button(icon: "pip.exit", title: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",

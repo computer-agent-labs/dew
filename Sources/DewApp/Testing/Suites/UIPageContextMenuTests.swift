@@ -20,8 +20,8 @@ extension UISuites {
       let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/tabs/menu.html")
 
-      let linkItems = ["Open Link as Subpage", "Open Link in Split Screen", "Open Link in Separate Page"]
-      let imageItems = ["Open Image as Subpage", "Open Image in Split Screen", "Open Image in Separate Page"]
+      let linkItems = ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page"]
+      let imageItems = ["Open Image as Subpage", "Open Image as Side Page", "Open Image in Separate Page"]
       @MainActor func snapshot() -> E2EWorkspaceSnapshot? { d.e2eWorkspaces().first { $0.id == ws } }
       @MainActor func tabs(_ suffix: String) -> [E2ETabSnapshot] { snapshot()?.tabs.filter { $0.url?.absoluteString.hasSuffix(suffix) == true } ?? [] }
       /// Right-clicks `selector`, picks `title` in the menu and waits for `done`; the menu's titles.
@@ -56,10 +56,10 @@ extension UISuites {
 
       // 2. In the split screen: a side page, shown next to the page.
       let (_, side) = try await open(linkItems[1], on: "#link", "/tab?n=7")
-      ctx.expectEqual(side.area, .side, "Open Link in Split Screen: a side page")
-      ctx.expect(side.parentID == nil, "Open Link in Split Screen: not a subpage")
-      try await ctx.waitUntil("Open Link in Split Screen: shown in the split screen", timeout: 3) { snapshot()?.secondaryTabID == side.id }
-      ctx.expectEqual(snapshot()?.primaryTabID, page, "Open Link in Split Screen: the page stays in the main pane")
+      ctx.expectEqual(side.area, .side, "Open Link as Side Page: a side page")
+      ctx.expect(side.parentID == nil, "Open Link as Side Page: not a subpage")
+      try await ctx.waitUntil("Open Link as Side Page: shown in the split screen", timeout: 3) { snapshot()?.secondaryTabID == side.id }
+      ctx.expectEqual(snapshot()?.primaryTabID, page, "Open Link as Side Page: the page stays in the main pane")
       await ctx.sleep(0.6)
       ctx.capture(w, "page-menu-split-screen")
 

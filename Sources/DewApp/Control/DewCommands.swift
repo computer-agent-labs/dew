@@ -556,7 +556,7 @@ extension DewCommands {
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
     Command(name: "tab", usage: "tab [<page>]", summary: "One page: its title, URL, state.") { dew, args in try dew.tabInfo(args) },
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
-            summary: "Opens a new page (in the split screen with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
+            summary: "Opens a new page (as a side page with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
     Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace).") { dew, args in try await dew.go(args) },
     Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--wait] [--settled] [--timeout s]",
             summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
@@ -1074,7 +1074,7 @@ extension DewCommands {
     // Many act on the page in front (reload, close, back): not while the person has it.
     let waited = try await waitForPersonOnPageInFront()
     let before = try overlayDescriptions(app)
-    // Titles change with the state ("Open split screen" / "Close split screen"): the one that was picked.
+    // Titles change with the state ("Open side page" / "Close side page"): the one that was picked.
     let title = env.row(id)?.title ?? id.rawValue
     env.run(id)
     // A command that opens something (the command bar, Rename, Settings) shows it a beat later.
