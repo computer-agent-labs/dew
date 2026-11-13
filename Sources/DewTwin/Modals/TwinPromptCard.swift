@@ -89,10 +89,14 @@ final class TwinPromptCard: NSView {
     self.text.font = .systemFont(ofSize: 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .center
-    self.text.attributedStringValue = Self.markdown(text ?? "")
-    if let text, text.contains("](") { TwinStub.notBuilt("links in prompt text") }
+    self.text.attributedStringValue = Self.markdown(text ?? "", link: app.palette.accent)
     self.text.isHidden = (text ?? "").isEmpty
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
+    // A link in the text (`Text` with markdown: the tint, no underline) opens when clicked: the field takes clicks then.
+    if let text, text.contains("](") {
+      self.text.isSelectable = true
+      self.text.allowsEditingTextAttributes = true
+    }
     if let content { addSubview(content) }
     self.buttons = buttons.map { spec in
       let button = ActionButton(app: app, spec: spec)
@@ -131,7 +135,7 @@ final class TwinPromptCard: NSView {
   }
 
   /// `Text(LocalizedStringKey(text))`'s markdown that the prompts use: **bold** and *italic*, 13 pt secondary, centred.
-  static func markdown(_ text: String) -> NSAttributedString {
+  static func markdown(_ text: String, link: NSColor? = nil) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
@@ -139,7 +143,14 @@ final class TwinPromptCard: NSView {
     let out = NSMutableAttributedString()
     var rest = Substring(text)
     while !rest.isEmpty {
-      if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
+      if rest.hasPrefix("["), let close = rest.range(of: "]("), let end = rest[close.upperBound...].firstIndex(of: ")"),
+         let url = URL(string: String(rest[close.upperBound..<end])) {
+        // `[words](url)`: the words in the tint, a link.
+        let words = String(rest[rest.index(after: rest.startIndex)..<close.lowerBound])
+        out.append(NSAttributedString(string: words, attributes: base.merging([.link: url, .foregroundColor: link ?? NSColor.linkColor,
+                                                                               .underlineStyle: 0]) { $1 }))
+        rest = rest[rest.index(after: end)...]
+      } else if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
         out.append(NSAttributedString(string: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]),
                                       attributes: base.merging([.font: NSFont.boldSystemFont(ofSize: 13)]) { $1 }))
         rest = rest[end.upperBound...]
@@ -148,7 +159,7 @@ final class TwinPromptCard: NSView {
         out.append(NSAttributedString(string: String(rest[rest.index(after: rest.startIndex)..<end]), attributes: base.merging([.font: italic]) { $1 }))
         rest = rest[rest.index(after: end)...]
       } else {
-        let next = rest.dropFirst().firstIndex(of: "*") ?? rest.endIndex
+        let next = rest.dropFirst().firstIndex(where: { $0 == "*" || $0 == "[" }) ?? rest.endIndex
         out.append(NSAttributedString(string: String(rest[rest.startIndex..<next]), attributes: base))
         rest = rest[next...]
       }
