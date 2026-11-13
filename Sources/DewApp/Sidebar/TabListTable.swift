@@ -102,6 +102,14 @@ final class TabListNSTableView: NSTableView {
     super.setFrameSize(newSize)
   }
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
+
+  /// While set, scrolling and resizing prepare no rows (`TabListController.setWorkspace`: the list swaps its rows and
+  /// scrolls to the active page, then prepares the rows in view once).
+  var holdsContent = false
+  override func prepareContent(in rect: NSRect) {
+    guard !holdsContent else { return }
+    super.prepareContent(in: rect)
+  }
 }
 
 /// The list in two parts, top to bottom: Shared and Main, then the Side section, which starts right under Main or sits
@@ -480,10 +488,24 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     base = nil
     stopScrollAnimations()
     container?.dropCopies()
+    // The rows in view are made once, where the list ends up: at the active page. Scrolled there a turn later, the
+    // rows where the last workspace was scrolled to were made and laid out first (and, a shorter list clamping that
+    // place, the rows at its end too), then the rows around the active page again.
+    let held = tables.compactMap { $0 as? TabListNSTableView }
+    for table in held { table.holdsContent = true }
     rebuild(animated: false)
+    // Before the scroll: where it stops depends on whether the New Page row pins under the active page.
+    trackNewPageButtons()
+    if container?.window != nil {
+      for table in tables { table.tile() }
+      scrollToActive()
+    }
+    for table in held {
+      table.holdsContent = false
+      table.prepareContent(in: table.visibleRect)
+    }
     DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.scrollToActive() } }
     trackActiveTab()
-    trackNewPageButtons()
   }
 
   /// Stops a scroll still sliding to the previous workspace's active page (`scrollRowToVisible(animated:)`, 0.2 s): it
@@ -1814,6 +1836,21 @@ enum EmptyAreaCopy {
   static var rootLayoutMs = 0.0
   /// Distinct row views laid out since the last reset (perf harness only).
   static var distinct: Set<ObjectIdentifier>?
+  /// What marked row views as needing layout, by the call stack that did, since the last reset (perf harness only;
+  /// nil, as shipped, costs one check per invalidation).
+  static var invalidations: [String: Int]?
+
+  /// A call stack as frame names, from `skip` frames up.
+  nonisolated static func stack(skipping skip: Int, depth: Int) -> String {
+    Thread.callStackSymbols.dropFirst(skip).prefix(depth).map { line -> String in
+      // "3   AppKit   0x0000000187654321 -[NSView foo] + 123": the module and the name.
+      let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+      guard parts.count > 3 else { return line }
+      var name = parts[3...].joined(separator: " ")
+      if let plus = name.range(of: " + ", options: .backwards) { name = String(name[..<plus.lowerBound]) }
+      return "\(parts[1]):\(name.prefix(90))"
+    }.joined(separator: " < ")
+  }
 }
 
 private final class RowHostingView: NSHostingView<AnyView> {
@@ -1830,6 +1867,12 @@ private final class RowHostingView: NSHostingView<AnyView> {
   override func didChangeValue(forKey key: String) {
     guard !Self.isSafeAreaKey(key) else { return }
     super.didChangeValue(forKey: key)
+  }
+  override var needsLayout: Bool {
+    didSet {
+      guard needsLayout, !oldValue, SidebarCellCounters.invalidations != nil else { return }
+      SidebarCellCounters.invalidations?[SidebarCellCounters.stack(skipping: 2, depth: 16), default: 0] += 1
+    }
   }
   override func layout() {
     SidebarCellCounters.layouts += 1

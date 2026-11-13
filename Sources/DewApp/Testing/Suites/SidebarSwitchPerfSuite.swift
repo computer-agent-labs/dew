@@ -90,6 +90,8 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     var rootLayoutMs = 0.0
     var rowViews: [Int] = []
     var visibleRows: [Int] = []
+    /// Who marked rows as needing layout (call stacks, counted).
+    var invalidations: [String: Int] = [:]
   }
 
   @MainActor private static func measure(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, settle: TimeInterval,
@@ -98,6 +100,11 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     let layouts0 = SidebarCellCounters.layouts, ms0 = SidebarCellCounters.layoutMs
     let configures0 = SidebarCellCounters.configures, root0 = SidebarCellCounters.rootLayoutMs
     SidebarCellCounters.distinct = []
+    // Call stacks cost milliseconds each: only when asked (`--extra --sidebar-stacks`), and that run's times
+    // are not the list's.
+    if ProcessInfo.processInfo.environment["DEW_SIDEBAR_STACKS"] == "1" || ProcessInfo.processInfo.arguments.contains("--sidebar-stacks") {
+      SidebarCellCounters.invalidations = [:]
+    }
     let cpu0 = E2EPhaseFrameTimer.mainThreadCPUms()
     let t0 = CACurrentMediaTime()
     final class TurnEnd: @unchecked Sendable { var time: CFTimeInterval? }
@@ -119,6 +126,8 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     m.rootLayoutMs = SidebarCellCounters.rootLayoutMs - root0
     m.distinctRows = SidebarCellCounters.distinct?.count ?? 0
     SidebarCellCounters.distinct = nil
+    m.invalidations = SidebarCellCounters.invalidations ?? [:]
+    SidebarCellCounters.invalidations = nil
     if let list = app.dragController.tabList {
       m.rowViews = list.tables.map(\.subviews.count)
       m.visibleRows = list.tables.map { $0.rows(in: $0.visibleRect).length }
@@ -133,6 +142,9 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     let parts = SwitchCost.stats.sorted { $0.value.ms > $1.value.ms }.prefix(8)
       .map { "\($0.key) \(Int($0.value.ms))ms/\($0.value.count)" }.joined(separator: ", ")
     ctx.log("  switch parts: \(parts)")
+    for (stack, count) in m.invalidations.sorted(by: { $0.value > $1.value }).prefix(4) {
+      ctx.log("  invalidated \(count)x: \(stack)")
+    }
     SwitchCost.reset()
   }
 
