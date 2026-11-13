@@ -1069,8 +1069,9 @@ extension DewCommands {
     let env = try env
     try requireBrowser()
     let id = try command(text)
-    if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
+    // The person's whatever its state, so the refusal doesn't hang on whether it could run now.
     try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
+    if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
     try refuseIfAIOff(id)
     return id
   }

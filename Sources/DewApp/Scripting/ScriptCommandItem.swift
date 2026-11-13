@@ -9,10 +9,11 @@ final class ScriptCommandItem: NSObject {
 
   init(id: String) { self.id = id }
 
-  /// The command bar's commands, in its order.
+  /// The command bar's commands, in its order, without what only the person runs (`DewAgentPolicy`: settings, signing
+  /// out, the clipboard, Hindsight, the person's own commands…), which `run command` refuses.
   static func all() -> [ScriptCommandItem] {
     guard let env = DewScripting.delegate?.commandSystem?.env else { return [] }
-    return env.paletteCommands().map { ScriptCommandItem(id: $0.id.rawValue) }
+    return env.paletteCommands().filter { !DewAgentPolicy.isPersonOnly($0.id) }.map { ScriptCommandItem(id: $0.id.rawValue) }
   }
 
   nonisolated override var objectSpecifier: NSScriptObjectSpecifier? {
@@ -33,8 +34,10 @@ final class ScriptCommandItem: NSObject {
   @objc var isEnabled: Bool { env?.row(CommandID(id)).map { !$0.disabled } ?? false }
 }
 
-/// `run command "tidyWorkspace"` (an id or a title): what `dew run` runs, with `dew run`'s rules
-/// (`DewCommands.runnableCommand`: not while it can't run, nor an AI command while AI is off).
+/// `run command "tidyWorkspace"` (an id or a title): what `dew run` runs, with the rules `dew run` has through `dew mcp`
+/// (`DewCommands.runnableCommand` for the agent tool: not while it can't run, nor an AI command while AI is off, nor what
+/// only the person runs). Any app the person let control Dew in macOS's Automation settings can send it, with no
+/// setting in Dew, so it can't sign out, change settings or paste the clipboard into a page.
 @objc(DewRunCommandScriptCommand)
 final class RunCommandScriptCommand: NSScriptCommand {
   override func performDefaultImplementation() -> Any? {
@@ -48,7 +51,7 @@ final class RunCommandScriptCommand: NSScriptCommand {
         return (nil, "give run command a command's id or title (name of every command lists them)")
       }
       do {
-        let id = try commands.runnableCommand(text)
+        let id = try DewCommands.$forAgentTool.withValue(true) { try commands.runnableCommand(text) }
         // Titles change with the state ("Open split screen" / "Close split screen"): the one that ran.
         let title = env.row(id)?.title ?? id.rawValue
         env.run(id)

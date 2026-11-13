@@ -135,7 +135,8 @@ final class ScriptTab: NSObject {
   }
 
   @objc func handlesStopScriptCommand(_ command: NSScriptCommand) -> Any? {
-    act(command) { app, _ in browserTab.flatMap { app.runtime.browser(for: $0) }?.stopLoading() }
+    // As the top bar's ✕: "Stopped loading <host>" is noted, as everywhere else.
+    act(command) { app, _ in if let tab = browserTab { app.runtime.stop(tab) } }
   }
 
   /// As the page's ✕: Undo brings it back.

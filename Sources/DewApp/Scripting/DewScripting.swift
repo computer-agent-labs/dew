@@ -123,7 +123,8 @@ extension DewApplication {
 
   @objc(valueInScriptWorkspacesWithUniqueID:)
   func valueInScriptWorkspaces(withUniqueID id: Any) -> ScriptWorkspace? {
-    guard let uuid = UUID(uuidString: "\(id)"), DewScripting.app?.library.workspace(withID: uuid) != nil else { return nil }
+    // The sidebar's, as `workspaces` lists them: not one of Dew's hidden ones.
+    guard let uuid = UUID(uuidString: "\(id)"), DewScripting.app?.sidebarWorkspaces.contains(where: { $0.id == uuid }) == true else { return nil }
     return ScriptWorkspace(id: uuid, window: nil)
   }
 

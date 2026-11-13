@@ -151,6 +151,16 @@ extension UISuites {
       try await ctx.waitUntil("it ran: another workspace is in front", timeout: 5) { app.currentWorkspaceID?.uuidString != one }
       let unknown = await Self.appleScript("run command \"no command is called this\"")
       ctx.expect(!unknown.ok && unknown.err.contains("no command"), "an unknown command is refused with dew's words", unknown.err)
+      // What only the person runs, as through dew mcp: refused, and not listed.
+      let links = app.preferences.showLinksOnHover
+      let setting = await Self.appleScript("run command \"settings.toggleShowLinksOnHover\"")
+      ctx.expect(!setting.ok && setting.err.contains("only the person"), "a setting is the person's to change", setting.err)
+      ctx.expectEqual(app.preferences.showLinksOnHover, links, "and it didn't change")
+      let paste = await Self.appleScript("run command \"pasteAndMatchStyle\"")
+      ctx.expect(!paste.ok && paste.err.contains("only the person"), "pasting the clipboard into a page is the person's", paste.err)
+      ctx.expect(!ids.out.contains("\"settings.") && !ids.out.contains("\"logOut\"") && !ids.out.contains("\"pasteAndMatchStyle\""),
+                 "commands leaves them out", Self.scriptClip(ids.out))
+      ctx.expectEqual(await Self.appleScript("exists command id \"logOut\"").out, "false", "Log Out isn't one of them")
     }
 
     s.test("applescript: make new window, in either mode, and close it", timeout: 60, requires: [.shellDriver]) { ctx in

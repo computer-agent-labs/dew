@@ -303,7 +303,7 @@
       <direct-parameter description="The workspace to show." type="specifier"/>
     </command>
 
-    <command name="run command" code="DwSuRunC" description="Run a command from Dew&apos;s command bar, by its id or its title.">
+    <command name="run command" code="DwSuRunC" description="Run a command from Dew&apos;s command bar, by its id or its title. Not what only you can run: settings, signing in and out, pasting, Hindsight and your own commands.">
       <cocoa class="DewRunCommandScriptCommand"/>
       <direct-parameter description="The command&apos;s id (as name of every command lists them) or its title." type="text"/>
       <result description="The title of the command that ran." type="text"/>
