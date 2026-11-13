@@ -35,6 +35,15 @@ public enum MaxGlassOutline {
     }
   }
 
+  /// Whether `other` cuts the same way (a free path never counts as the same: it's rare and can't be compared).
+  func sameCut(as other: MaxGlassOutline) -> Bool {
+    switch (self, other) {
+    case let (.rect(a, c), .rect(b, d)): a == b && c == d
+    case (.capsule, .capsule), (.circle, .circle): true
+    default: false
+    }
+  }
+
   /// The corner radius and curve for a box of `size` (none for a free path: that one takes a mask).
   func corner(in size: CGSize) -> (CGFloat, CALayerCornerCurve) {
     switch self {
@@ -73,7 +82,13 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// With Reduce Transparency on it draws no backdrop: the fills over it go opaque-looking on their own, as with the
 /// system's glass (`MaxGlassRecipe.reducedFill`).
 final class MaxGlassView: NSView {
-  var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) { didSet { needsLayout = true } }
+  /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
+  /// when the cut really changed, so a glass that just moves costs no layer work.
+  var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
+    didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
+  }
+  private var cutChanged = true
+  private var laidOutSize: CGSize?
   var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
 
   private let root = CALayer()
@@ -125,6 +140,10 @@ final class MaxGlassView: NSView {
 
   override func layout() {
     super.layout()
+    // A move alone (the same size and cut) leaves the layers as they are.
+    guard cutChanged || laidOutSize != bounds.size else { return }
+    cutChanged = false
+    laidOutSize = bounds.size
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -155,6 +174,7 @@ final class MaxGlassView: NSView {
 
   private func applyRecipe() {
     MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, reduceTransparency: reduceTransparency)
+    cutChanged = true   // the backdrop's on/off follows Reduce Transparency, set in layout
     needsLayout = true
   }
 }
