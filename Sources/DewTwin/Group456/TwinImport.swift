@@ -1360,6 +1360,8 @@ final class TwinImportOptionsView: NSView {
       _ = self.flow.profiles
       _ = self.flow.profile
       _ = self.flow.excludedProfiles // the Profiles section's switches and notes
+      // Where each profile's pages go (Personal's name, the Dew profiles there are).
+      for profile in self.flow.profiles { _ = self.importer.destination(of: profile, in: self.flow) }
       _ = self.flow.kinds
       _ = self.flow.selectedTypes
       _ = self.flow.keychainAllowed
@@ -1391,12 +1393,17 @@ final class TwinImportOptionsView: NSView {
   }
 
   private func rebuild() {
-    // The rows are built again when what they say changes; a switch turned only changes its state, so the switch the user
-    // clicked keeps sliding (today's `Toggle` is the same switch from frame to frame).
-    let key = "\(flow.profiles.map(\.id))|\(flow.showsProfiles)|\(flow.kinds)|\(flow.keychainAllowed)"
+    // The rows are built again when what they are changes; a switch turned only changes its state, and a count its note,
+    // so the switch the user clicked keeps sliding (today's `Toggle` is the same switch from frame to frame). A profile
+    // turned recounts the kinds (`ImportFlow.recount`): their counts change in place.
+    let kinds = flow.kinds.map { "\($0.type)|\($0.title)|\($0.subtitle)|\($0.permissions)|\($0.count == 0)" }
+    let key = "\(flow.profiles.map(\.id))|\(flow.showsProfiles)|\(kinds)|\(flow.keychainAllowed)"
     if key == builtKey {
       for case let row as TwinPrefToggleRow in rows {
-        if let type = row.type { row.isOn = flow.selectedTypes.contains(type) }
+        if let type = row.type {
+          row.isOn = flow.selectedTypes.contains(type)
+          if let kind = flow.kinds.first(where: { $0.type == type }) { row.setNote(countText(kind)) }
+        }
         row.accent = app.palette.accent
       }
       for case let group as TwinImportProfilesGroup in rows { group.refresh() }
@@ -1756,7 +1763,9 @@ final class TwinImportExtensionsListView: TwinImportStage {
   private let scroll = NSScrollView()
   private let list = TwinGuideFlipped()
   private var rows: [TwinImportExtensionRow] = []
-  private var builtKey = ""
+  /// Each row's look by extension (`rowKey`): a row whose look is the same is kept (`ForEach` by id keeps its view, the
+  /// spinner going on and the button keeping its hover).
+  private var rowKeys: [String: String] = [:]
   private let done: TwinGuideActionButton
   private var monitor: Any?
 
@@ -1769,17 +1778,34 @@ final class TwinImportExtensionsListView: TwinImportStage {
 
   private var adding: Bool { flow.installer.map { !$0.isFinished && $0.handledCount < $0.total } ?? true }
 
-  private func pageText(_ items: [ImportExtensionInstaller.Item]) -> String {
+  private func pageText(_ items: [ImportExtensionInstaller.Item]) -> String { Self.pageText(flow, items) }
+
+  private static func pageText(_ flow: ImportFlow, _ items: [ImportExtensionInstaller.Item]) -> String {
+    let browserName = flow.browser?.displayName ?? "your browser"
+    let adding = flow.installer.map { !$0.isFinished && $0.handledCount < $0.total } ?? true
     let anyOff = items.contains { !$0.ext.isEnabled }
     return "\(adding ? "Adding your \(browserName) extensions. They're" : "Your \(browserName) extensions are") on in every workspace"
       + "\(anyOff ? ", except those you had turned off" : "")."
+  }
+
+  /// What a row shows: its state (adding and waiting on Dew's prompt are the one spinner), where it lands, the accent.
+  private func rowKey(_ item: ImportExtensionInstaller.Item) -> String {
+    let state: String
+    switch item.state {
+    case .adding, .needsApproval: state = "spinning"
+    default: state = "\(item.state)"
+    }
+    return "\(state)|\(item.landsOn)|" + app.palette.accent.rgba(for: effectiveAppearance).hex
   }
 
   init(app: AppState, importer: ImportSystem, flow: ImportFlow) {
     self.app = app
     self.importer = importer
     self.flow = flow
-    page = TwinImportDialogPage(app: app, icon: .symbol("🧩"), title: "Your extensions", text: "")
+    let items = flow.installer?.shown ?? flow.extensions.map { ImportExtensionInstaller.Item(ext: $0, state: .waiting) }
+    let text = Self.pageText(flow, items)
+    page = TwinImportDialogPage(app: app, icon: .symbol("🧩"), title: "Your extensions", text: text)
+    pageKey = text
     done = TwinGuideActionButton(title: "Done", role: .mainAction, keys: ["return"], palette: app.palette) { [weak importer, weak flow] in
       guard let importer, let flow else { return }
       importer.finishExtensions(flow)
@@ -1828,17 +1854,29 @@ final class TwinImportExtensionsListView: TwinImportStage {
       page.removeFromSuperview()
       page = next
     }
-    let key = items.map { "\($0.id)|\($0.state)|\($0.landsOn)" }.joined(separator: ";")
-      + app.palette.accent.rgba(for: effectiveAppearance).hex
-    guard key != builtKey else { needsLayout = true; return }
-    builtKey = key
-    for row in rows { row.removeFromSuperview() }
-    rows = items.map { item in
-      TwinImportExtensionRow(app: app, item: item, cache: importer.commands.imageCache) { [weak importer] in
-        importer?.context.openWebStorePage(item.id, switchToTab: true)
+    // Rows by id: one whose look changed is made again, the others kept; one gone (not on the store) is dropped.
+    let kept = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var next: [TwinImportExtensionRow] = []
+    var keys: [String: String] = [:]
+    for item in items {
+      let key = rowKey(item)
+      keys[item.id] = key
+      if let row = kept[item.id], rowKeys[item.id] == key {
+        next.append(row)
+      } else {
+        let row = TwinImportExtensionRow(app: app, item: item, cache: importer.commands.imageCache) { [weak importer] in
+          importer?.context.openWebStorePage(item.id, switchToTab: true)
+        }
+        list.addSubview(row)
+        next.append(row)
       }
     }
-    for row in rows { list.addSubview(row) }
+    let ids = Set(next.map { ObjectIdentifier($0) })
+    for row in rows where !ids.contains(ObjectIdentifier(row)) { row.removeFromSuperview() }
+    rows = next
+    rowKeys = keys
+    // The rows' fill is the frame's (`layout`): a palette change reaches the kept ones too.
+    for row in rows { row.needsLayout = true }
     needsLayout = true
   }
 
@@ -1880,6 +1918,7 @@ final class TwinImportExtensionRow: NSView {
   static let height: CGFloat = 38
   private let app: AppState
   private let item: ImportExtensionInstaller.Item
+  var id: String { item.id }
   private let cache: CommandImageCache?
   private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
