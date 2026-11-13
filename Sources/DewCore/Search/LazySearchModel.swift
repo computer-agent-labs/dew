@@ -1274,12 +1274,14 @@ extension LazySearchModel {
   public var tabTarget: (index: Int, mode: LazySearchMode)? {
     // One letter with a grey completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
     if completesOneLetter { return nil }
-    if let mode = keywordMode {
+    func keywordTarget(_ mode: LazySearchMode) -> (index: Int, mode: LazySearchMode)? {
       func drawsTabKey(_ option: LazySearchOption) -> Bool { option.style != .passage && option.style != .history }
       let index = flatOptions.firstIndex { $0.action == .enterMode(mode) }
         ?? (selectedOption.map(drawsTabKey) == true ? highlightedIndex : flatOptions.firstIndex(where: drawsTabKey))
       return index.map { ($0, mode) }
     }
+    let keyword = keywordMode
+    if let mode = keyword, !Self.isListedSite(mode) { return keywordTarget(mode) }
     if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
     // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
     if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
@@ -1287,7 +1289,17 @@ extension LazySearchModel {
        case .enterMode(let mode) = flatOptions[index].action {
       return (index, mode)
     }
+    // A keyword of the shipped list ("ebay", "nyt"): only when Tab has nothing to complete, so a word that's also a
+    // site's keyword never takes completing an address away.
+    if let mode = keyword, ghostText.completion.isEmpty { return keywordTarget(mode) }
     return nil
+  }
+
+  /// A Site Search of the shipped list (`SiteSearch+Bundled`) or learned from history, not one of the first few or yours:
+  /// its keyword (often a word: "docs", "nature") gives way to the highlighted row and to the grey completion.
+  static func isListedSite(_ mode: LazySearchMode) -> Bool {
+    if case .site(let site) = mode { return site.category != nil }
+    return false
   }
 
   /// One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.
@@ -1325,10 +1337,18 @@ extension LazySearchModel {
     guard let url = option.url, ["http", "https"].contains(url.scheme ?? ""), let host = url.host()?.lowercased(), host.contains(".") else { return nil }
     if let cached = siteSearchByHost[host] { return cached }
     let custom = env.settings.settings.siteSearchShortcuts
-    // Yours first, then a built-in one for the site (yours in its place when you took its keyword), then one learned.
+    // Yours first, then a built-in one for this very host, then one learned on it, then a built-in one for the site
+    // the host is part of (en.wikipedia.org). Yours takes a built-in's place only when it searches that same site:
+    // your "wiki" for wiki.acme.com never shows on Wikipedia's pages.
+    func yoursInstead(_ builtIn: SiteSearch) -> SiteSearch {
+      guard custom[builtIn.keyword] != nil, let yours = SiteSearch.match(builtIn.keyword, custom: custom),
+            SiteSearch.builtIn(forHost: SiteSearch.host(yours.engine.searchURLTemplate) ?? "") == builtIn else { return builtIn }
+      return yours
+    }
     let site = custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) }.first { SiteSearch.host($0.engine.searchURLTemplate) == SiteSearch.host(host) }
-      ?? SiteSearch.builtIn(forHost: host).map { custom[$0.keyword] == nil ? $0 : SiteSearch.match($0.keyword, custom: custom) ?? $0 }
+      ?? SiteSearch.builtIn(forHost: host, exactly: true).map(yoursInstead)
       ?? learnedSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
+      ?? SiteSearch.builtIn(forHost: host).map(yoursInstead)
     siteSearchByHost[host] = .some(site)
     return site
   }
@@ -1358,7 +1378,7 @@ extension LazySearchModel {
 
   public func handleTab(backward: Bool = false) -> Bool {
     guard !backward else { return false }
-    if let mode = tabTarget?.mode ?? keywordMode {
+    if let mode = tabTarget?.mode ?? keywordMode.flatMap({ Self.isListedSite($0) ? nil : $0 }) {
       enterMode(mode)
       return true
     }

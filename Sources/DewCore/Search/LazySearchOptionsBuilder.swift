@@ -491,7 +491,7 @@ struct LazySearchOptionsBuilder {
     // Dew's modes by name from 4 letters ("agen" finds Agents), a site or app from 3: "air" matches Airtable.
     // Their keywords ("ask", "agents") open them outright.
     func add(_ id: String, _ title: String, _ subtitle: String, _ icon: IconSpec, tint: IconTint? = nil, mode: LazySearchMode,
-             keywords: [String], names: [String], namedFrom: Int = 3) {
+             keywords: [String], names: [String], namedFrom: Int = 3, mayLead: Bool = true) {
       let exact = !typed.contains(" ") && keywords.contains(typed)
       let named = typed.count >= namedFrom && names.contains { $0.hasPrefix(typed) }
       guard exact || named else { return }
@@ -499,7 +499,7 @@ struct LazySearchOptionsBuilder {
       var option = LazySearchOption(id: "Mode|\(id)", action: .enterMode(mode), title: title, subtitle: subtitle, icon: icon,
                                     iconTint: tint, style: .command)
       option.verb = "Open"
-      out.append((option, exact && (typed.count >= 3 || typed == "/")))
+      out.append((option, mayLead && exact && (typed.count >= 3 || typed == "/")))
     }
     if typed == "/" {
       add("commands", "Commands", "every Dew command", .symbol("square.2.stack.3d"), mode: .filter(.command), keywords: ["/"], names: [])
@@ -530,12 +530,18 @@ struct LazySearchOptionsBuilder {
             keywords: [], names: [app.name.lowercased()])
       }
       for site in sites {
+        // Shipped and learned names are often words ("the", "best", "home", "book"): by name from 5 letters. Only the
+        // matching ones go further (about 275 sites a keystroke).
+        let namedFrom = site.category == nil ? 3 : 5
+        guard (!typed.contains(" ") && site.keyword == typed) || (typed.count >= namedFrom && site.name.lowercased().hasPrefix(typed)) else { continue }
         let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
         // (A web app's own row covers its name: only its keyword here.)
         let appRow = AppScopes.app(for: page).map { model.visitedAppIDs.contains($0.id) } ?? false
         add("site:\(site.keyword)", "Search \(site.name)", "Site Search · \(site.keyword)",
             page.map { .favicon(page: $0, fallback: "magnifyingglass") } ?? .symbol("magnifyingglass"), mode: .site(site),
-            keywords: [site.keyword], names: appRow ? [] : [site.name.lowercased()])
+            keywords: [site.keyword], names: appRow ? [] : [site.name.lowercased()], namedFrom: namedFrom,
+            // A keyword of the shipped list is often a word ("nature", "target"): typed, Return still searches it.
+            mayLead: site.category == nil)
       }
     }
     return Array(out.sorted { $0.leads && !$1.leads }.prefix(2))

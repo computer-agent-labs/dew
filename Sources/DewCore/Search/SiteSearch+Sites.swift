@@ -69,7 +69,7 @@ extension SiteSearch {
         }
         guard !keyword.isEmpty, !taken.contains(keyword) else { continue }
         taken.insert(keyword)
-        out.append(SiteSearch(keyword: keyword, name: name, engine: .custom(best)))
+        out.append(SiteSearch(keyword: keyword, name: name, engine: .custom(best), category: SiteSearch.learnedCategory))
       }
       return out
     }

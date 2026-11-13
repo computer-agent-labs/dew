@@ -74,6 +74,11 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertEqual(SiteSearch.builtIn(forHost: "search.yahoo.com")?.name, "Yahoo")
     XCTAssertEqual(SiteSearch.builtIn(forHost: "yahoo.com")?.name, "Yahoo", "its other host")
     XCTAssertNil(SiteSearch.builtIn(forHost: "sophie.com"))
+    // A subdomain of a search engine isn't a web search ("never Google on any site").
+    for host in ["support.google.com", "console.cloud.google.com", "developers.google.com", "mail.yahoo.com", "help.duckduckgo.com", "blog.naver.com"] {
+      XCTAssertNil(SiteSearch.builtIn(forHost: host), host)
+    }
+    XCTAssertEqual(SiteSearch.builtIn(forHost: "news.google.com")?.name, "Google News", "its own host still is")
 
     context.history.append(HistoryEntry(url: URL(string: "https://www.bing.com/search?q=dew+browser")!, lastVisitTitle: "dew browser - Search",
                                         visitScore: 900, lastVisit: Date()))
@@ -96,6 +101,37 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertEqual(model.siteSearch(forPage: row)?.engine.searchURLTemplate, "https://www.bing.com/search?q=[searchTerms]&cc=gb")
   }
 
+  /// Your keyword takes a built-in's place only on that built-in's own site: your "wiki" for another site never shows on
+  /// Wikipedia's pages.
+  func testYourKeywordForAnotherSiteStaysOffABuiltInsPages() {
+    env.settings.settings.siteSearchShortcuts = ["wiki": "https://wiki.acme.example/search?q=%s"]
+    context.history.append(HistoryEntry(url: URL(string: "https://en.wikipedia.org/wiki/Otter")!, lastVisitTitle: "Otter - Wikipedia",
+                                        visitScore: 900, lastVisit: Date()))
+    let model = makeModel()
+    model.searchText = "otter"
+    let row = try! XCTUnwrap(model.flatOptions.first { $0.url?.host() == "en.wikipedia.org" })
+    XCTAssertEqual(model.siteSearch(forPage: row)?.name, "Wikipedia")
+  }
+
+  /// A search learned from history is weak like a shipped one: its keyword is often a word ("docs").
+  func testALearnedSearchIsWeak() {
+    let learned = SiteSearch.learned(from: [HistoryEntry(url: URL(string: "https://docs.alpha.example/search?q=a")!, lastVisitTitle: "A", visitScore: 500)])
+    XCTAssertEqual(learned.first?.category, SiteSearch.learnedCategory)
+    XCTAssertTrue(LazySearchModel.isListedSite(.site(try! XCTUnwrap(learned.first))))
+    XCTAssertFalse(SiteSearchPreferencesView.builtInGroups(matching: "").contains { $0.sites.contains { $0.category == SiteSearch.learnedCategory } })
+  }
+
+  /// A shipped site's name that's a short word ("the", "best") adds no row; its keyword still does.
+  func testShortWordsAddNoShippedSiteRows() {
+    let model = makeModel()
+    model.searchText = "the"
+    XCTAssertFalse(model.flatOptions.contains { $0.title == "Search The New York Times" })
+    model.searchText = "best"
+    XCTAssertFalse(model.flatOptions.contains { $0.title.hasPrefix("Search Best Buy") })
+    model.searchText = "nyt"
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Search The New York Times" })
+  }
+
   /// Settings groups the built-in keywords and finds one by name or keyword.
   func testSettingsGroupsAndFindsThem() {
     let all = SiteSearchPreferencesView.builtInGroups(matching: "")
@@ -107,5 +143,43 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertTrue(bing.allSatisfy { $0.sites.allSatisfy { $0.name.lowercased().contains("bin") || $0.keyword.contains("bin") } })
     XCTAssertEqual(SiteSearchPreferencesView.builtInGroups(matching: "ddg").first?.sites.first?.name, "DuckDuckGo", "and by keyword")
     XCTAssertTrue(SiteSearchPreferencesView.builtInGroups(matching: "zzqx").isEmpty)
+  }
+
+  /// About 250 popular sites with their own search ship with Dew, in Settings' groups.
+  func testThePopularSitesAreThere() {
+    XCTAssertGreaterThanOrEqual(SiteSearch.builtIn.count, 250)
+    for keyword in ["ebay", "etsy", "imdb", "airbnb", "mdn", "npm", "pypi", "nyt", "steam", "booking"] {
+      XCTAssertNotNil(SiteSearch.match(keyword, custom: [:]), keyword)
+    }
+    XCTAssertEqual(SiteSearch.builtIn(forHost: "www.ebay.com")?.name, "eBay")
+    XCTAssertEqual(SiteSearch.builtIn(forHost: "developer.mozilla.org")?.name, "MDN Web Docs")
+  }
+
+  /// A shipped keyword that's also a word ("nature") doesn't lead: Return still searches what's typed.
+  func testAWordThatIsASitesKeywordStillSearches() {
+    let model = makeModel()
+    model.searchText = "nature"
+    XCTAssertNotEqual(model.flatOptions.first?.title, "Search Nature", "the site's row doesn't lead")
+    model.searchText = "ebay"
+    XCTAssertNotEqual(model.flatOptions.first?.title, "Search eBay")
+  }
+
+  /// A shipped keyword with nothing to complete: Tab searches its site. With a grey completion from a row without a
+  /// search, Tab completes it instead ("ft" isn't the Financial Times while ftp.example.org completes).
+  func testAShippedKeywordGivesWayToCompletion() {
+    let plain = makeModel()
+    plain.searchText = "ebay"
+    XCTAssertTrue(plain.ghostText.completion.isEmpty)
+    XCTAssertTrue(plain.handleTab())
+    XCTAssertEqual(plain.siteSearch?.name, "eBay")
+
+    context.history.append(HistoryEntry(url: URL(string: "https://ftp.example.org/files")!, lastVisitTitle: "Files", visitScore: 900, lastVisit: Date()))
+    let completing = makeModel()
+    completing.searchText = "ft"
+    completing.highlightedIndex = try! XCTUnwrap(completing.flatOptions.firstIndex { $0.url?.host() == "ftp.example.org" })
+    XCTAssertFalse(completing.ghostText.completion.isEmpty, "ftp.example.org completes")
+    XCTAssertNil(completing.tabTarget)
+    XCTAssertFalse(completing.handleTab(), "the field completes the address")
+    XCTAssertNil(completing.siteSearch)
   }
 }

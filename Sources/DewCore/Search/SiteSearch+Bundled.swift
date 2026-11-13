@@ -42,6 +42,9 @@ extension SiteSearch {
     }
   }
 
+  /// The category of a search learned from history (`SiteIndex.learned`): never in Settings' groups.
+  static let learnedCategory = "learned"
+
   /// "www."-less, lowercased host of an address or a host.
   static func host(_ addressOrHost: String) -> String? {
     let host = addressOrHost.contains("://") ? URL(string: addressOrHost.replacingOccurrences(of: "[searchTerms]", with: "x"))?.host() : addressOrHost
@@ -59,13 +62,21 @@ extension SiteSearch {
     return map
   }()
 
-  /// The built-in Site Search for a page on `host` (or on one of its subdomains: "en.wikipedia.org" is Wikipedia's).
-  public static func builtIn(forHost pageHost: String) -> SiteSearch? {
+  /// The built-in Site Search for a page on `host`, or on one of its subdomains ("en.wikipedia.org" is Wikipedia's) unless
+  /// `exactly`. A subdomain is never its search engine's: support.google.com or mail.yahoo.com isn't a web search.
+  public static func builtIn(forHost pageHost: String, exactly: Bool = false) -> SiteSearch? {
     guard var name = host(pageHost) else { return nil }
-    while true {
-      if let site = builtInByHost[name] { return site }
-      guard let dot = name.firstIndex(of: "."), name[name.index(after: dot)...].contains(".") else { return nil }
+    if let site = builtInByHost[name] { return site }
+    guard !exactly else { return nil }
+    while let dot = name.firstIndex(of: "."), name[name.index(after: dot)...].contains(".") {
       name = String(name[name.index(after: dot)...])
+      if let site = builtInByHost[name], site.category != "engine", !isWebSearch(site) { return site }
     }
+    return nil
+  }
+
+  /// Google, Google Images and Maps of the first few: they search the whole web from google.com.
+  static func isWebSearch(_ site: SiteSearch) -> Bool {
+    host(site.engine.searchURLTemplate) == "google.com" || site.keyword == "ddg"
   }
 }
