@@ -16,9 +16,9 @@ extension DragController {
       let tab = session.draggingTab
       panel.show(TwinTabDragPreview(app: app, session: session, title: tab.titleForTabRow, tab: tab, rowWidth: rowWidth),
                  size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
-    case .folder(let session, let title, _, _, _):
-      TwinStub.notBuilt("folder drag preview's icon")
-      panel.show(TwinTabDragPreview(app: app, session: session, title: title, tab: nil, rowWidth: rowWidth),
+    case .folder(let session, let title, let icon, let fallback, let open):
+      // `FolderDragPreviewView`: the folder's or divider's icon in its row's place (a folder's in the accent).
+      panel.show(TwinTabDragPreview(app: app, session: session, title: title, tab: nil, rowWidth: rowWidth, folderIcon: (icon, fallback, open)),
                  size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
     case .workspace(let workspace):
       let preview = TwinGroup2DragPreviews.workspace(workspace, app: app)
@@ -149,10 +149,17 @@ final class TwinTabDragPreview: NSView {
   private var observation: TwinObservation?
   private var outside: Bool?
 
-  init(app: AppState, session: TabDragSession, title: String, tab: BrowserTab?, rowWidth: CGFloat) {
+  /// A dragged folder's or divider's icon (`FolderItemIcon`) instead of a page's favicon, in the row and the mini-window.
+  private let folderIcon: (icon: String?, fallback: String, open: Bool)?
+  private let rowFolderIcon = TwinFolderIcon()
+  private let miniFolderIcon = TwinFolderIcon()
+
+  init(app: AppState, session: TabDragSession, title: String, tab: BrowserTab?, rowWidth: CGFloat,
+       folderIcon: (icon: String?, fallback: String, open: Bool)? = nil) {
     self.app = app
     self.session = session
     self.rowWidth = rowWidth
+    self.folderIcon = folderIcon
     favicon = TwinFavicon(app: app)
     miniFavicon = TwinFavicon(app: app)
     super.init(frame: .zero)
@@ -171,6 +178,12 @@ final class TwinTabDragPreview: NSView {
     row.wantsLayer = true
     mini.wantsLayer = true
     row.addSubview(favicon)
+    if folderIcon != nil {
+      favicon.isHidden = true
+      miniFavicon.isHidden = true
+      row.addSubview(rowFolderIcon)
+      mini.addSubview(miniFolderIcon)
+    }
     row.addSubview(self.title)
     mini.addSubview(miniFavicon)
     mini.addSubview(miniTitle)
@@ -211,6 +224,11 @@ final class TwinTabDragPreview: NSView {
     row.layer?.cornerCurve = .continuous
     shadow(row.layer!, appearance: appearance, opacity: 0.2)
     favicon.frame = CGRect(x: 5 + (Metrics.leftIconWidth - 15) / 2, y: (card.height - 15) / 2, width: 15, height: 15)
+    let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? palette.accent : nil
+    if let folderIcon {
+      rowFolderIcon.frame = favicon.frame
+      rowFolderIcon.show(icon: folderIcon.icon, fallback: folderIcon.fallback, tint: folderTint, open: folderIcon.open)
+    }
     let ts = title.intrinsicContentSize
     let tx = 5 + Metrics.leftIconWidth + 5 - 2
     title.frame = CGRect(x: tx, y: (card.height - ts.height) / 2, width: max(0, card.width - tx - 10), height: ts.height)
@@ -240,6 +258,10 @@ final class TwinTabDragPreview: NSView {
     let block = 30 + 10 + ms.height
     let top = 7 + 16 + (miniFrame.height - 23 - block) / 2
     miniFavicon.frame = CGRect(x: (miniFrame.width - 30) / 2, y: top, width: 30, height: 30)
+    if let folderIcon {
+      miniFolderIcon.frame = miniFavicon.frame
+      miniFolderIcon.show(icon: folderIcon.icon, fallback: folderIcon.fallback, tint: folderTint, open: folderIcon.open)
+    }
     miniTitle.frame = CGRect(x: 10 - 2, y: top + 40, width: miniFrame.width - 16, height: ms.height)
     stackMini.frame = miniFrame
     stackMini.backgroundColor = palette.background.cgColor(in: appearance)
