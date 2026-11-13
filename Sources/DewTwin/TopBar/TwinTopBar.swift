@@ -6,8 +6,8 @@ import DewCore
 /// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
 ///
 /// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
-/// title pill), the split screen's side row, the downloads button. Not yet: the left segment's arrival and departure and the
-/// focus-mode wipe (`TwinStub`).
+/// title pill), the split screen's side row, the downloads button, and how the segments come and go: the page's row and the
+/// right-hand buttons wiped from the top, the left segment in the way its change brings or takes it (`TwinTopBarSegment`).
 @MainActor
 final class TwinTopBar: NSView {
   private let app: AppState
@@ -19,7 +19,7 @@ final class TwinTopBar: NSView {
   private let splitScreen: TwinTopBarButton
   /// While there are downloads: the Downloads side view's button (`DownloadsGlyph`) and a hairline before split screen.
   private let downloads: TwinTopBarButton
-  private let downloadsDivider = CALayer()
+  private let downloadsDivider = TwinStillLayer()
   private let mainPill: TwinTitlePill
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   private let sidePill: TwinTitlePill
@@ -33,6 +33,18 @@ final class TwinTopBar: NSView {
   /// segment; the left one's hover keeps a shown sidebar open.
   private let leftChrome = TopBarChromeNSView()
   private let mainChrome = TopBarChromeNSView()
+  /// The left segment (its chrome, the stoplights, the sidebar toggle, Lazy Search) and the page's row with the right-hand
+  /// buttons, each one layer that comes and goes as a whole (TopBarView's transitions).
+  private let leftSegment = TwinTopBarSegment()
+  private let mainSegment = TwinTopBarSegment()
+  /// The left segment's ways (`TopBarLeftSegmentMotion.Box`): the one it came by, kept while it shows; the one it would
+  /// leave by, the last laid-out update's that showed it.
+  private var leftArrived: TwinTopBarSegment.Way?
+  private var leftLeaving: TwinTopBarSegment.Way = .moveLeading
+  /// The floating panel showed in the last layout (TopBarView's `panelWasShown`: a docked sidebar taking over from it hands off).
+  private var panelWasShown = false
+  /// The left segment's width as last laid out (its controls stay put while it leaves).
+  private var laidLeftWidth: CGFloat = 0
 
   /// Space between a card's edge and the controls on its band (TopBarView's).
   static let cardInset: CGFloat = 7
@@ -52,11 +64,15 @@ final class TwinTopBar: NSView {
     sidePill = TwinTitlePill(app: app, side: true)
     super.init(frame: .zero)
     wantsLayer = true
-    for view in [leftChrome, mainChrome, lights, sidebarToggle, lazySearch, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] {
-      addSubview(view)
-    }
+    addSubview(mainSegment)
+    addSubview(leftSegment)
+    for view in [leftChrome, lights, sidebarToggle, lazySearch] as [NSView] { leftSegment.addSubview(view) }
+    for view in [mainChrome, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] { mainSegment.addSubview(view) }
+    leftSegment.isHidden = true
+    mainSegment.isHidden = true
     downloadsDivider.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
-    layer?.addSublayer(downloadsDivider)
+    mainSegment.content.layer?.addSublayer(downloadsDivider)
+    for segment in [leftSegment, mainSegment] { segment.autoresizingMask = [.width, .height] }
     downloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
     leftChrome.onHover = { [weak app] inside in
       guard let app else { return }
@@ -125,12 +141,24 @@ final class TwinTopBar: NSView {
         return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: app.keycaps(.toggleRightPanel))]
       },
     ]
+    // The left segment's under the floating panel or leaving: the panel's header has its own.
+    for tip in toolTips.prefix(2) { tip.showWhen = { [weak self] in self?.leftSegment.isLive ?? false } }
+    // The page row's: while their row shows (not under its wipe).
+    for tip in toolTips.dropFirst(2) { tip.showWhen = { [weak self] in self?.mainSegment.isLive ?? false } }
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  // The bar keeps its frame while it's hidden (the page shows through it), so it takes no click of its own: its chromes
+  // (`TopBarChromeNSView`) take the bar's clicks, drags and double-clicks while their segment shows. (It keeps AppKit's
+  // default for the title bar's drag margins: the window's top margin still drags with the bar gone.)
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
 
   func place(_ geometry: ShellGeometry, motion: Animation?) {
     self.geometry = geometry
@@ -204,6 +232,24 @@ final class TwinTopBar: NSView {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
   }
 
+  /// Every view of `type` under `view`.
+  private static func descendants<T: NSView>(of view: NSView, _ type: T.Type) -> [T] {
+    view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + descendants(of: $0, type) }
+  }
+
+  /// TopBarView's `leftSegmentWay`: with a docked sidebar it slides with it (taking over from the floating panel's header,
+  /// it fades in from the card's stoplights' place); without one it's wiped with the page's row, or leaves past the
+  /// leading edge.
+  private func leftWay(_ geometry: ShellGeometry, docked: Bool) -> TwinTopBarSegment.Way {
+    let slide = -(geometry.dockedSidebarColumn.maxX + TwinSidebar.shadowReach)
+    if docked, panelWasShown {
+      return .handoff(shift: app.isFullScreen ? 0 : Self.cardStoplightsInset - Self.stoplightsInset, slide: slide)
+    }
+    if docked { return .slide(slide) }
+    return geometry.showsTopBarMainSegment
+      ? .wipe(TwinTopBarSegment.wipeRange(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge)) : .moveLeading
+  }
+
   override func layout() {
     super.layout()
     guard let geometry else { return }
@@ -212,10 +258,23 @@ final class TwinTopBar: NSView {
     let mainInk = PaneToolbarTint.main(app, palette: app.palette).ink
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
 
-    // Left segment.
-    let showsLeft = geometry.showsTopBarLeftSegment && !geometry.sidebarPanelShown
-    for view in [lights, sidebarToggle, lazySearch] as [NSView] { view.isHidden = !showsLeft }
+    leftSegment.frame = bounds
+    mainSegment.frame = bounds
+    // A segment coming back lays its controls out at their places at once (today's inserted views start at their final
+    // layout): only the segment itself moves in. While it was gone, its layout was left as it last was.
+    let motion = layoutMotion
+    defer { layoutMotion = motion }
+    let leftArriving = geometry.showsTopBarLeftSegment && !leftSegment.isShown
+    let mainArriving = geometry.showsTopBarMainSegment && !mainSegment.isShown
+
+    // Left segment. Under the floating panel, which has its own, it keeps its width (the page's row stays put) and fades
+    // out: its controls would show through the panel's glass, and be found twice. Leaving, it keeps its last layout.
+    let showsLeft = geometry.showsTopBarLeftSegment
+    let covered = geometry.sidebarPanelShown
+    layoutMotion = leftArriving ? nil : motion
     if showsLeft {
+      sidebarToggle.isHidden = false
+      lazySearch.isHidden = false
       let onFrame = sidebarVisible
       var x = onFrame || app.isFullScreen ? Self.stoplightsInset : Self.cardStoplightsInset
       lights.isHidden = app.isFullScreen
@@ -243,14 +302,46 @@ final class TwinTopBar: NSView {
 
     let leftWidth = showsLeft ? max(geometry.topBarLeftSegmentWidth ?? 0, lazySearch.isHidden ? sidebarToggle.frame.maxX + Metrics.appMargin
                                                                                           : lazySearch.frame.maxX + Metrics.appMargin) : 0
-    leftChrome.isHidden = !showsLeft
-    mainChrome.isHidden = !geometry.showsTopBarMainSegment
-    put(leftChrome, CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height))
-    put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, bounds.width - leftWidth), height: bounds.height))
+    if showsLeft {
+      put(leftChrome, CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height))
+      laidLeftWidth = leftWidth
+    }
+    // How it comes and goes: the way of the update that brings it, kept until it goes; it leaves by the last way it showed in.
+    let way = leftWay(geometry, docked: sidebarVisible)
+    if showsLeft {
+      if leftArrived == nil { leftArrived = way }
+      leftLeaving = way
+    }
+    layoutMotion = motion
+    leftSegment.show(showsLeft, way: showsLeft ? (leftArrived ?? way) : leftLeaving, width: laidLeftWidth, motion: motion)
+    if !showsLeft { leftArrived = nil }
+    // Covered by the panel fades on the change's curve only while it shows: one coming in or gone is at once covered or
+    // not (`.opacity(covered ? 0 : 1)` on a view just inserted is already there), so a handoff doesn't fade in twice.
+    // A segment leaving keeps the opacity it last showed with (today's removed view does); one gone takes it on its next
+    // arrival.
+    if showsLeft { leftSegment.setCovered(covered, motion: leftArriving ? nil : motion) }
+    panelWasShown = covered
+    // Under the panel or leaving, it stops asking for the system zoom button (`.nativeZoomButtonActive(!covered)`; a light
+    // on its way out lets go at once), its tooltips, and accessibility: the panel's own header has them.
+    for zoom in Self.descendants(of: lights, NativeZoomButtonNSView.self) { zoom.isHidden = !leftSegment.isLive }
+    // A tooltip already up goes when the segment is covered or starts leaving (its gate is only read as one opens).
+    if !leftSegment.isLive { toolTips.prefix(2).forEach { $0.dismiss() } }
+    // The same for the page row's buttons as their row is wiped away (they stay drawn under the wipe until it ends).
+    if !mainSegment.isLive { toolTips.dropFirst(2).forEach { $0.dismiss() } }
+    // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
+    leftSegment.settle()
+    mainSegment.settle()
+    // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
+    // their last layout under the wipe.
+    let wipe = TwinTopBarSegment.wipeRange(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge)
+    mainSegment.show(geometry.showsTopBarMainSegment, way: .wipe(wipe), width: bounds.width, motion: layoutMotion)
     for chrome in [leftChrome, mainChrome] { chrome.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar }
+    guard geometry.showsTopBarMainSegment else { return }
+    layoutMotion = mainArriving ? nil : motion
+    put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, bounds.width - leftWidth), height: bounds.height))
 
     // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
-    let showsMain = geometry.showsTopBarMainSegment && !ModalLayerTwin.peekShown(app)
+    let showsMain = !ModalLayerTwin.peekShown(app)
     let sideInk = PaneToolbarTint.side(app, palette: app.palette).ink
     let rightInk = geometry.sideCard != nil && !geometry.input.rightPanelOverlay ? sideInk : mainInk
     // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
@@ -292,7 +383,7 @@ final class TwinTopBar: NSView {
       if sideTab == nil, let id = app.rightPanel.extensionSidePanelID {
         if extensionTitle?.id != id {
           extensionTitle?.view.removeFromSuperview()
-          extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in addSubview(view); return (id, view) }
+          extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in mainSegment.addSubview(view); return (id, view) }
         }
         if let view = extensionTitle?.view { put(view, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)) }
       } else if let old = extensionTitle {
@@ -324,5 +415,207 @@ enum ModalLayerTwin {
   static func peekShown(_ app: AppState) -> Bool {
     guard case .popup(let handle, _)? = app.modals.current else { return false }
     return app.runtime.isPeek(handle)
+  }
+}
+
+/// One of the top bar's segments as a whole (TopBarView's left segment, or its page row with the right-hand buttons): it
+/// fills the bar, lets the pointer through where it has no control, and comes and goes as one layer, in the way its change
+/// brings or takes it (`TopBarLeftSegmentMotion`, `TopBarWipe`), on the change's own curve; at once with animations off.
+@MainActor
+final class TwinTopBarSegment: NSView {
+  /// TopBarLeftSegmentMotion.Way.
+  enum Way: Equatable {
+    /// With a docked sidebar's slide, this far.
+    case slide(CGFloat)
+    /// Clipped from the top, shown down to the range's start when gone and its end when there (`TopBarWipe`).
+    case wipe(ClosedRange<CGFloat>)
+    /// Out past the leading edge, by its width.
+    case moveLeading
+    /// Taking over from the floating panel's header: fades in from `shift`; leaves with the docked sidebar's slide.
+    case handoff(shift: CGFloat, slide: CGFloat)
+  }
+
+  /// `TopBarWipe.range`: gone, where the band's edge rests without the bar (the card's margin and its 1 pt outline; 0 in
+  /// full screen); there, the whole bar (and the outline, but edge to edge).
+  static func wipeRange(fullScreen: Bool, edgeToEdge: Bool) -> ClosedRange<CGFloat> {
+    (fullScreen ? 0 : ShellGeometry.margin + 1)...(Metrics.topBarHeight + (edgeToEdge ? 0 : 1))
+  }
+
+  /// What moves: the segment's controls (the segment itself only fades, under the floating panel).
+  let content = Passthrough()
+  /// The wipe's clip: everything above `below` points from the top, reaching well past the other edges.
+  private let cut = TwinStillLayer()
+  /// The last wipe's whole bar (where a cut opens to when the segment comes back another way).
+  private var wipeWhole: CGFloat = Metrics.topBarHeight + 1
+  private(set) var isShown = false
+  /// Shown and not under the floating panel: its controls take the pointer, their tooltips and accessibility.
+  var isLive: Bool { isShown && !covered }
+  /// Each change of `isShown`: a departure ends (hides) only if nothing came after it.
+  private var generation = 0
+  private var covered = false
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    content.wantsLayer = true
+    content.autoresizingMask = [.width, .height]
+    super.addSubview(content)
+    cut.backgroundColor = NSColor.black.cgColor
+    cut.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  /// Controls go into the moving content.
+  override func addSubview(_ view: NSView) { content.addSubview(view) }
+
+  override func layout() {
+    super.layout()
+    content.frame = bounds
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // Leaving (wiped, moved or faded away) or under the floating panel: nothing in it takes the pointer, wherever its
+    // controls still are in AppKit's frames.
+    guard !isHidden, !covered, isShown else { return nil }
+    let hit = super.hitTest(point)
+    return hit === self || hit === content ? nil : hit
+  }
+
+  override func accessibilityChildren() -> [Any]? { isLive ? super.accessibilityChildren() : [] }
+
+  /// Shown, with a cut that no longer moves (an arrival's end left it to a wipe still running): the cut goes.
+  func settle() {
+    guard isShown, let layer = content.layer, layer.mask != nil, (cut.animationKeys() ?? []).isEmpty else { return }
+    layer.mask = nil
+  }
+
+  /// Under the floating panel: faded out on the change's curve, and nothing in it takes the pointer.
+  func setCovered(_ covered: Bool, motion: Animation?) {
+    self.covered = covered
+    guard let layer else { return }
+    TwinLayerMotion.set(layer, "opacity", to: covered ? 0 : 1, animation: motion)
+  }
+
+  /// Shows or hides it in `way` (`width`: its laid-out width, for `.moveLeading`), on `motion`.
+  func show(_ shown: Bool, way: Way, width: CGFloat, motion: Animation?) {
+    guard shown != isShown else { return }
+    isShown = shown
+    generation += 1
+    let current = generation
+    let motion = motion.flatMap { AnimationPolicy.app($0) }
+    if shown {
+      // Turned back while leaving: from where it shows now (the additive motions sum), not from the away state at once.
+      let leaving = !isHidden
+      isHidden = false
+      guard let motion else { return rest() }
+      if !leaving { apply(way, progress: 0, arriving: true, width: width, animation: nil) }
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak self] in
+        MainActor.assumeIsolated {
+          // The cut goes once nothing moves it (a departure's wipe still running under a shorter arrival keeps it).
+          guard let self, self.generation == current, self.isShown, (self.cut.animationKeys() ?? []).isEmpty else { return }
+          self.content.layer?.mask = nil
+        }
+      }
+      apply(way, progress: 1, arriving: true, width: width, animation: motion)
+      CATransaction.commit()
+    } else {
+      guard let motion else {
+        isHidden = true
+        return rest()
+      }
+      // Hidden when its motions end; if nothing moves (already away), at once.
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.generation == current, !self.isShown else { return }
+          self.isHidden = true
+          self.rest()
+        }
+      }
+      apply(way, progress: 0, arriving: false, width: width, animation: motion)
+      CATransaction.commit()
+    }
+  }
+
+  /// `TopBarLeftSegmentMotion.apply`: one chain for every way, `progress` 0 (away) → 1 (in place).
+  private func apply(_ way: Way, progress: CGFloat, arriving: Bool, width: CGFloat, animation: Animation?) {
+    guard let layer = content.layer else { return }
+    let away = 1 - progress
+    var shift: CGFloat = 0, widths: CGFloat = 0, alpha: CGFloat = 1, below: CGFloat?, whole: CGFloat = 0
+    switch way {
+    case .slide(let distance):
+      shift = away * distance
+    case .wipe(let range):
+      below = range.lowerBound + progress * (range.upperBound - range.lowerBound)
+      whole = range.upperBound
+      wipeWhole = range.upperBound
+    case .moveLeading:
+      widths = away
+    case .handoff(let from, let slide):
+      if arriving {
+        alpha = progress
+        shift = away * from
+      } else {
+        shift = away * slide
+      }
+    }
+    TwinLayerMotion.set(layer, "sublayerTransform.translation.x", to: shift - widths * width, animation: animation)
+    TwinLayerMotion.set(layer, "opacity", to: alpha, animation: animation)
+    if below == nil, layer.mask != nil {
+      // Another way after a wipe (left by the wipe, back with a docked sidebar's slide): the cut opens to the whole bar on
+      // the same curve (at once without one), so what was wiped away doesn't pop back on the first frame.
+      if animation == nil {
+        TwinLayerMotion.stop(cut, "bounds.size")
+        TwinLayerMotion.stop(cut, "position")
+        layer.mask = nil
+      } else {
+        TwinLayerMotion.set(cut, frame: cutRect(below: wipeWhole, in: layer), animation: animation)
+      }
+    }
+    if let below {
+      if layer.mask == nil {
+        // From where it shows now: the whole bar, the wipe's end (TopBarWipe's identity), so a departure cuts from its first frame.
+        cut.frame = cutRect(below: whole, in: layer)
+        layer.mask = cut
+      }
+      TwinLayerMotion.set(cut, frame: cutRect(below: max(0, below), in: layer), animation: animation)
+    }
+  }
+
+  /// Everything above `below` points from the top, in the content layer's own coordinates.
+  private func cutRect(below: CGFloat, in layer: CALayer) -> CGRect {
+    let reach: CGFloat = 4000
+    let height = reach + below
+    let y = layer.contentsAreFlipped() ? -reach : bounds.height - below
+    return CGRect(x: -reach, y: y, width: bounds.width + 2 * reach, height: height)
+  }
+
+  /// In place, whole, unclipped.
+  private func rest() {
+    guard let layer = content.layer else { return }
+    // Any motion still running ends here (setting a value already at its end leaves a motion of it going).
+    TwinLayerMotion.stop(layer, "sublayerTransform.translation.x")
+    TwinLayerMotion.stop(layer, "opacity")
+    TwinLayerMotion.stop(cut, "bounds.size")
+    TwinLayerMotion.stop(cut, "position")
+    TwinLayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: nil)
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+    layer.mask = nil
+  }
+
+  /// The segment's moving content: the pointer passes through where there's no control.
+  final class Passthrough: NSView {
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let hit = super.hitTest(point)
+      return hit === self ? nil : hit
+    }
   }
 }
