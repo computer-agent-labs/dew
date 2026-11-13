@@ -56,7 +56,11 @@ final class TwinPreferences: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  override var fittingSize: NSSize { NSSize(width: 784 + 30, height: 15 + 22 + 12 + 60 + 12 + Self.pageHeight + 15) }
+  override var fittingSize: NSSize {
+    let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
+    let tabHeight = 7 + 26 + 3 + Self.lineHeight(.systemFont(ofSize: 11)) + 5
+    return NSSize(width: 784 + 30, height: 15 + header + 12 + tabHeight + 12 + Self.pageHeight + 15)
+  }
 
   /// Tweaks shows once there's a tweak, and stays while it's open.
   private func isAvailable(_ category: PreferencesCategory) -> Bool {
@@ -119,19 +123,44 @@ final class TwinPreferences: NSView {
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     var y: CGFloat = 15
-    close.frame = CGRect(x: 15, y: y + 5, width: 12, height: 12)
+    // The header row is as tall as its text (Text 15 pt semibold), the close button centred on it (it was 22 pt: the
+    // tabs and the page sat 4 pt low).
     let ts = title.intrinsicContentSize
-    title.frame = CGRect(x: (bounds.width - ts.width) / 2, y: y + (22 - ts.height) / 2, width: ts.width, height: ts.height)
-    y += 22 + 12
+    let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
+    close.frame = CGRect(x: 15, y: y + (header - 12) / 2, width: 12, height: 12)
+    title.frame = CGRect(x: (bounds.width - ts.width) / 2, y: y + (header - ts.height) / 2, width: ts.width, height: ts.height)
+    y += header + 12
+    // `HStack(spacing: 4)` of `.frame(maxWidth: .infinity)` tabs whose names don't shrink: a tab whose name is wider than
+    // its share keeps the name's width, the others share what's left equally (they were all equal: "Passwords &
+    // AutoFill" was cut to "sswords & Auto"); each is as tall as its glyph and name (7 + 26 + 3 + name + 5, not 60).
     let tabsWidth: CGFloat = 744
-    let tabWidth = (tabsWidth - CGFloat(max(0, tabs.count - 1)) * 4) / CGFloat(max(1, tabs.count))
+    let widths = Self.shareWidths(tabs.map { $0.nameWidth }, total: tabsWidth - CGFloat(max(0, tabs.count - 1)) * 4)
+    let tabHeight = 7 + 26 + 3 + Self.lineHeight(.systemFont(ofSize: 11)) + 5
     var x = (bounds.width - tabsWidth) / 2
-    for tab in tabs {
-      tab.frame = CGRect(x: x, y: y, width: tabWidth, height: 60)
-      x += tabWidth + 4
+    for (tab, width) in zip(tabs, widths) {
+      tab.frame = CGRect(x: x, y: y, width: width, height: tabHeight)
+      x += width + 4
     }
-    y += 60 + 12
+    y += tabHeight + 12
     page?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
+  }
+
+  /// A line of text's height as SwiftUI's Text lays it out (ascender, descender and leading).
+  static func lineHeight(_ font: NSFont) -> CGFloat { font.ascender - font.descender + font.leading }
+
+  /// SwiftUI's HStack sharing for children that fill (`maxWidth: .infinity`) but won't go under `minimums`: the least
+  /// flexible first, each offered an equal share of what's left and taking at least its minimum.
+  static func shareWidths(_ minimums: [CGFloat], total: CGFloat) -> [CGFloat] {
+    var widths = Array(repeating: CGFloat(0), count: minimums.count)
+    var remaining = total
+    var left = minimums.count
+    for i in minimums.indices.sorted(by: { minimums[$0] > minimums[$1] }) {
+      let share = remaining / CGFloat(max(1, left))
+      widths[i] = max(share, minimums[i])
+      remaining -= widths[i]
+      left -= 1
+    }
+    return widths
   }
 
   /// A tab: its glyph over its name.
@@ -144,6 +173,8 @@ final class TwinPreferences: NSView {
     private let name = TwinLabel(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
+    /// The name's own width (`fixedSize`): the least the tab takes.
+    var nameWidth: CGFloat { max(0, name.intrinsicContentSize.width - 4) }
 
     init(app: AppState, category: PreferencesCategory) {
       self.app = app

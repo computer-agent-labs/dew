@@ -5,11 +5,11 @@ import DewCore
 /// modes: SwiftUI's `blendMode` is a compositing filter on a layer here).
 @MainActor
 enum TwinCommandSurfaces {
-  private static func fill(_ color: NSColor, _ alpha: CGFloat, blend: String?, appearance: NSAppearance) -> CALayer {
+  private static func fill(_ color: NSColor, _ alpha: CGFloat, blend: String?, appearance: NSAppearance, rawBlend: Bool = false) -> CALayer {
     let layer = TwinStillLayer()
     layer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer.backgroundColor = color.opacity(alpha).cgColor(in: appearance)
-    if let blend { layer.compositingFilter = ciName(blend) }
+    if let blend { layer.compositingFilter = rawBlend ? blend : ciName(blend) }
     return layer
   }
 
@@ -108,7 +108,9 @@ enum TwinCommandSurfaces {
   /// `ModalBackdrop` without the blur: grey (0.6 light, 0.4 dark) at 30 % in luminosity, then `DarkerSurface`.
   static func backdropTone(appearance: NSAppearance) -> [CALayer] {
     let grey = NSColor(white: ColorMath.isDark(appearance) ? 0.4 : 0.6, alpha: 1)
-    return [fill(grey, 0.3, blend: "luminosityBlendMode", appearance: appearance)] + darker(appearance: appearance)
+    // Over the whole window Core Image's own luminosity reproduces today's `.blendMode(.luminosity)` (the shell prompts'
+    // identical tone matched it exactly); the swapped name washed the window light where today's dims it (in Settings).
+    return [fill(grey, 0.3, blend: "luminosityBlendMode", appearance: appearance, rawBlend: true)] + darker(appearance: appearance)
   }
 }
 
