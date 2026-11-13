@@ -433,6 +433,7 @@ extension CommandTrackSuites {
       guard app.showsTypingIndicator else { try ctx.skip("the typing ring is off in this mapping") }
       await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)  // past the person's last input
       let before = PeekCardEdgesView.lookSpringsStarted
+      ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "the outline at rest (1 pt) before the focus")
       try await ctx.focusField("plain", in: b, window: w)  // by script: no key or click
       try await ctx.waitUntil("the engine reports the field focused", timeout: 4) { b.state.isEditableFocused }
       await ctx.sleep(0.3)

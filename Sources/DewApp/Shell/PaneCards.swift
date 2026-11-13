@@ -300,7 +300,8 @@ final class PeekCardEdgesView: NSView {
         // Each change from what shows now, on the spring, when the person caused it; at once otherwise, any spring still
         // running from an earlier change ending where the new look is.
         var glowFades = false
-        let typingLookChanges = old.map { $0.lineWidth != new.lineWidth || $0.glow != new.glow } ?? false
+        // The typing look itself: the width, or the glow coming or going (its colour follows the appearance, which eases).
+        let typingLookChanges = old.map { $0.lineWidth != new.lineWidth || ($0.glow.alpha > 0) != (new.glow.alpha > 0) } ?? false
         let eases = animates && (!typingLookChanges || Self.personJustActed)
         if !eases, shape.animationKeys()?.isEmpty == false {
           for key in Self.lookKeys { shape.removeAnimation(forKey: key) }
