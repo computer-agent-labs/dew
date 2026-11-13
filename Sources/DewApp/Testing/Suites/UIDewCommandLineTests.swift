@@ -1350,18 +1350,26 @@ extension UISuites {
     }
     try? handle.close()
     guard status == 0, let text = try? String(contentsOf: out, encoding: .utf8) else { return nil }
-    // The thief is on a line of its own, after the message's first line, which has the time.
-    var at: Date?
+    // The thief is on a line of its own, after the message's first line, which has the time. That time is cut to the
+    // millisecond, and a menu takes the keyboard within the millisecond `start` was taken in: compared in whole
+    // milliseconds, `start` rounded down, or that line reads as before it (taken: 0 on a test Mac and in the macOS 15
+    // VM, 2026-11-13, with WindowServer's line there).
+    let from = Self.milliseconds(start, rounding: .down)
+    var at: Int?
     var taken = 0
     var back = true
     for line in text.split(separator: "\n") {
-      if let time = stamp.date(from: String(line.prefix(23))) { at = time }
-      guard let at, at >= start, line.hasPrefix("} for reason: key thief updated") else { continue }
+      if let time = stamp.date(from: String(line.prefix(23))) { at = Self.milliseconds(time, rounding: .toNearestOrAwayFromZero) }
+      guard let at, at >= from, line.hasPrefix("} for reason: key thief updated") else { continue }
       let ours = line.contains(" \(asn) (")
       if ours { taken += 1 }
       back = !ours
     }
     return (taken, back)
+  }
+
+  nonisolated static func milliseconds(_ date: Date, rounding: FloatingPointRoundingRule) -> Int {
+    Int((date.timeIntervalSince1970 * 1000).rounded(rounding))
   }
 
   /// This process's ASN as WindowServer's log writes it ("0x0-0x676676"), from `lsappinfo`.
