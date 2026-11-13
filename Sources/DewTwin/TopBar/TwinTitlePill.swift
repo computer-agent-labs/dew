@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import DewCore
 
 /// A page's title pill (TopBarView.swift's `TitleBarPill` with `BackForwardButtons`, in AppKit): back / forward at its
@@ -268,15 +269,30 @@ final class TwinTitlePill: NSView {
     // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
     let opacity = ink?.textOpacity(0.8) ?? 0.8
     let textOpacity = ink?.textOpacity(hoveringTitle ? 1 : 0.8) ?? (hoveringTitle ? 1 : 0.8)
-    let text = app.preferences.showURLInTitleBar ? (tab.url?.absoluteString ?? "") : (tab.userFacingTitle ?? "")
     // Set and measured only when the words change: a page loading lays the top bar out many times a second.
-    if text != title.stringValue || measuredTitle == nil {
-      title.stringValue = text
-      let size = title.intrinsicContentSize
-      measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
+    title.wantsLayer = true
+    if app.preferences.showURLInTitleBar {
+      let url = urlTitle(tab.url, hovering: hoveringTitle)
+      if url != shownURLTitle || measuredTitle == nil {
+        shownURLTitle = url
+        title.attributedStringValue = url
+        let size = title.intrinsicContentSize
+        measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
+      }
+      if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: layoutMotion) }
+    } else {
+      let text = tab.userFacingTitle ?? ""
+      if shownURLTitle != nil || text != title.stringValue || measuredTitle == nil {
+        shownURLTitle = nil
+        title.font = .systemFont(ofSize: 13, weight: .medium)
+        title.stringValue = text
+        let size = title.intrinsicContentSize
+        measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
+      }
+      title.textColor = .labelColor
+      // The primary at 80 %, all of it hovered, eased with the hover (`.animationWrapper(.fastSnap, value: hoveringTitle)`).
+      if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: CGFloat(textOpacity), animation: layoutMotion) }
     }
-    if app.preferences.showURLInTitleBar { TwinStub.notBuilt("URL title") }
-    title.textColor = NSColor.labelColor.opacity(textOpacity)
     titleGroup.alphaValue = opacity
     let textWidth = measuredTitle?.width ?? 0
     // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the title), 5 pt before the favicon.
@@ -316,7 +332,7 @@ final class TwinTitlePill: NSView {
       if strike.bar.superlayer == nil { titleGroup.layer?.addSublayer(strike.bar) }
       title.wantsLayer = true
       strike.update(strikethrough, over: title, color: NSColor.labelColor.opacity(0.7), appearance: appearance)
-      if strikethrough { TwinStub.notBuilt("mini-window favicon's desaturation under Done") }
+      layoutFaviconSaturation(struck: strikethrough)
     }
     // `MiniWindowPillHover`.
     hoverFill.isHidden = !miniWindow
@@ -344,7 +360,7 @@ final class TwinTitlePill: NSView {
   override func mouseExited(with event: NSEvent) {
     hoveringPill = false
     hoveringTitle = false
-    needsLayout = true
+    hoverLaidOut()
   }
 
   private func setHover(_ event: NSEvent) {
@@ -355,7 +371,17 @@ final class TwinTitlePill: NSView {
     guard !hoveringPill || overTitle != hoveringTitle else { return }
     hoveringPill = true
     hoveringTitle = overTitle
+    hoverLaidOut()
+  }
+
+  /// A hover change lays the title out on `.animationWrapper(showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)`:
+  /// the scheme coming in re-centres the address slowly; the title's 80 → 100 % quickly.
+  private func hoverLaidOut() {
+    let previous = layoutMotion
+    layoutMotion = AnimationPolicy.app(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap)
     needsLayout = true
+    layoutSubtreeIfNeeded()
+    layoutMotion = previous
   }
 
   private var pressingTitle = false
@@ -450,6 +476,60 @@ final class TwinTitlePill: NSView {
       sitePopover = nil
       sitePopoverFor = nil
     }
+  }
+
+  /// The mini-window's favicon under Done: `.saturation(strikethrough ? 0.2 : 1)` on `.easeInOut(duration: 0.2)
+  /// .delay(strikethrough ? 0.2 : 0)`, after the line is drawn through the title.
+  private var faviconStruck: Bool?
+  private var faviconSaturationWork: DispatchWorkItem?
+
+  private func layoutFaviconSaturation(struck: Bool) {
+    guard struck != faviconStruck, let layer = favicon.layer else { return }
+    let first = faviconStruck == nil
+    faviconStruck = struck
+    favicon.layerUsesCoreImageFilters = true
+    if layer.filters == nil, let filter = CIFilter(name: "CIColorControls") {
+      filter.name = "colors"
+      filter.setValue(1, forKey: kCIInputSaturationKey)
+      layer.filters = [filter]
+    }
+    faviconSaturationWork?.cancel()
+    let apply = { [weak layer] in
+      guard let layer else { return }
+      TwinLayerMotion.replace(layer, "filters.colors.inputSaturation", to: struck ? 0.2 : 1,
+                              animation: first ? nil : AnimationPolicy.app(.easeInOut(duration: 0.2)))
+    }
+    if struck, !first {
+      let work = DispatchWorkItem(block: apply)
+      faviconSaturationWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    } else {
+      apply()
+    }
+  }
+
+  /// The URL title as last set (nil: the page's title shows).
+  private var shownURLTitle: NSAttributedString?
+
+  /// `URLTitle` ("Show website address"): the scheme only while the pointer is on the title (60 %), the host medium at
+  /// 80 %, the path at 60 %, the query and fragment at 62.5 % of that; body, one line.
+  private func urlTitle(_ url: URL?, hovering: Bool) -> NSAttributedString {
+    let regular = NSFont.systemFont(ofSize: 13), medium = NSFont.systemFont(ofSize: 13, weight: .medium)
+    func ink(_ opacity: CGFloat) -> NSColor { NSColor.labelColor.opacity(self.ink?.textOpacity(opacity) ?? opacity) }
+    let out = NSMutableAttributedString()
+    guard let url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+      out.append(NSAttributedString(string: url?.absoluteString ?? "", attributes: [.font: regular, .foregroundColor: NSColor.labelColor]))
+      return out
+    }
+    if hovering, let scheme = comps.scheme { out.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
+    out.append(NSAttributedString(string: comps.host ?? "", attributes: [.font: medium, .foregroundColor: ink(0.8)]))
+    if !comps.path.isEmpty && comps.path != "/" { out.append(NSAttributedString(string: comps.path, attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
+    if let q = comps.query { out.append(NSAttributedString(string: "?\(q)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    if let f = comps.fragment { out.append(NSAttributedString(string: "#\(f)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingMiddle
+    out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
+    return out
   }
 
   private func copyLinkNow() {
