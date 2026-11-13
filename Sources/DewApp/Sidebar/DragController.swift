@@ -116,6 +116,7 @@ final class DragController {
     // events, so a key press can't reach any monitor until mouse-up anyway.
     // A mouse-down too: with the button held none comes, so one means the mouse-up went elsewhere (a hot corner's Mission
     // Control, a system sheet). The drag ends there with no drop; it stayed on, and the next click anywhere was its drop.
+    // Pointer action: none — ends a drag whose mouse-up was lost
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
       nonisolated(unsafe) let event = event
       let consumed = MainActor.assumeIsolated { self?.process(event) ?? false }
@@ -1007,6 +1008,7 @@ struct TabDragSourceModifier: ViewModifier {
   let tab: BrowserTab
   @Environment(AppState.self) private var app
   func body(content: Content) -> some View {
+    // Pointer action: page-drag, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
     content.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
       app.dragController.beginTabDrag(tab)
     })

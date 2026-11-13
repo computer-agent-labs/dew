@@ -280,7 +280,10 @@ struct TidyBroomButton: View {
       .disabled(!enabled)
       .allowsHitTesting(!busy)
       .opacity(enabled ? 1 : 0.45)
-      .dewToolTip(underRow ? [] : [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")], side: .trailing)
+      .dewToolTip(underRow ? [] : [DewToolTip(busy ? (workspace.isQuick ? "Organizing…" : "Tidying…")
+                                                   : workspace.isQuick ? "Organize: find these pages a home" : "Tidy: put related pages together")],
+                  side: .trailing)
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 && enabled && !app.sidebar.isDragging && !underRow }
       .onChange(of: underRow) { _, covered in if covered { hovering = false } }
       // Pressed, it takes no more pointer events while Tidy runs: the exit may never come.
@@ -347,6 +350,7 @@ struct ClearWorkspaceButton: View {
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.45)
     .dewToolTip(underRow ? [] : [DewToolTip("Close the unlocked pages under this line")], side: .trailing)
+    // Pointer action: clear-hover
     .onHover { inside in setHovering(inside && enabled && !app.sidebar.isDragging && !underRow) }
     .onChange(of: underRow) { _, covered in if covered { setHovering(false) } }
     .animationWrapper(.easeInOut(duration: 0.15), value: hovering)

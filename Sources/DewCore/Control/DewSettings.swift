@@ -25,14 +25,19 @@ public struct DewSetting {
   public var inCommandSettings = false
   /// A text setting's own check (`DewSettings.check`): the value as kept, or why not. Without it, any text but none.
   public var clean: (@Sendable (String) throws -> String)?
+  /// Words it's asked for by that its title and section don't say, as `CommandRow.keywords`: Help's search
+  /// (`HelpCatalogue`) weighs them below the title.
+  public var keywords: String
 
-  init(_ key: String, section: String, title: String, kind: Kind,
+  init(_ key: String, section: String, title: String, kind: Kind, keywords: String = "",
        get: @escaping @MainActor (CommandEnvironment) -> String, set: @escaping @MainActor (CommandEnvironment, String) throws -> Void) {
-    self.key = key; self.section = section; self.title = title; self.kind = kind; self.get = get; self.set = set
+    self.key = key; self.section = section; self.title = title; self.kind = kind; self.keywords = keywords
+    self.get = get; self.set = set
   }
 
-  static func bool(_ key: String, section: String, title: String, _ preference: AppPreference, inverted: Bool = false) -> DewSetting {
-    var setting = DewSetting(key, section: section, title: title, kind: .bool,
+  static func bool(_ key: String, section: String, title: String, _ preference: AppPreference, inverted: Bool = false,
+                   keywords: String = "") -> DewSetting {
+    var setting = DewSetting(key, section: section, title: title, kind: .bool, keywords: keywords,
                              get: { String($0.context.boolPreference(preference) != inverted) },
                              set: { env, value in env.context.setBoolPreference(preference, (value == "true") != inverted) })
     setting.preference = preference
@@ -70,7 +75,10 @@ public enum DewSettings {
 
   public static let all: [DewSetting] = [
     // General
+    // Without it, "dark mode" finds only Change color scheme, a command the person runs, so Dew Agent tells them to run it
+    // instead of offering this on a card.
     DewSetting("theme", section: "General", title: "Theme", kind: .choice(ColorSchemeSetting.allCases.map(\.rawValue)),
+               keywords: "dark mode light night appearance colours colors",
                get: { $0.context.colorScheme.rawValue },
                set: { env, value in env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic }),
     // The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
@@ -109,7 +117,9 @@ public enum DewSettings {
                get: { $0.context.notificationSetting.rawValue },
                set: { env, value in env.context.notificationSetting = WebNotificationSetting(rawValue: value) ?? .all }),
     // Websites
-    .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover),
+    // Without it, "Show a link's address when I hover" finds only its command, which the person runs.
+    .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover,
+          keywords: "address status bar pointing"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("peek-applet-links", section: "Websites", title: "Peek links from applets", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),

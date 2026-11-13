@@ -69,6 +69,7 @@ struct FindBarView: View {
             guard hasQuery else { return }
             // Not searched yet (typed within the debounce, or the bar opened with a query): search now, from the top.
             if pendingFind != nil || find.findResult == nil { return findNow() }
+            // Pointer action: find-shift-click
             step(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
           }
           .accessibilityIdentifier("findBar.field")

@@ -222,6 +222,7 @@ final class MiniWindowRegistry {
         self.endBringForward()
       }
     }
+    // Pointer action: none — a click or key stops bringing the window forward
     let input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
       MainActor.assumeIsolated {
         if let self, self.frontRequest == request { self.endBringForward() }
@@ -712,6 +713,7 @@ final class ExitKeyKeeper {
     armingEvent = current.flatMap { $0.window === window ? $0.timestamp : nil }
     armedAt = armingEvent ?? ProcessInfo.processInfo.systemUptime
     let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown]
+    // Pointer action: none — input while a mini-window question is up
     monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
       nonisolated(unsafe) let event = event
       MainActor.assumeIsolated {
@@ -842,6 +844,7 @@ final class MiniWindow: NSWindow {
   /// See `MainWindow.keyEventFallback` (a pop-out leaves full screen after HTML fullscreen too).
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
+  // Pointer action: none — keys only
   override func sendEvent(_ event: NSEvent) {
     ExitKeyKeeper.noteInput(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }

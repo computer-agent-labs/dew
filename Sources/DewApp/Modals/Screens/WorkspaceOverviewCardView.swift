@@ -83,6 +83,7 @@ struct WorkspaceOverviewCardView: View {
     .contentShape(shape)
     .dewPointerStyle(state.dragging == nil ? .link : nil)
     // Every move, not only its entry: a hover held back while the pointer rested counts once it moves on the card.
+    // Pointer action: none — raises the card under the pointer
     .onContinuousHover { phase in
       if case .active = phase { state.hover(workspace.id, true) } else { state.hover(workspace.id, false) }
     }
@@ -307,11 +308,13 @@ struct WorkspaceOverviewPageRow: View {
      // No fill of its own, hovered or shown: the card is what rises.
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
+     // Pointer action: page-drag-to-workspace
      .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { state.beginDrag(tab, at: $0.location) },
               isEnabled: canMove)
     }
     .buttonStyle(WorkspaceOverviewLabelButtonStyle(dims: false))
     .opacity(dragged ? 0.35 : 1)
+    // Pointer action: page-drag-to-workspace
     .contextMenu {
       if canMove {
         let targets = moveTargets.filter { $0 !== tab.workspace }

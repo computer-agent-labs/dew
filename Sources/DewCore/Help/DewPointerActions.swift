@@ -1,0 +1,203 @@
+import Foundation
+
+/// Something the person does with the pointer rather than the keyboard: a click with keys held, a double-click, a
+/// right-click, a drag, a drop, a swipe, resting the pointer somewhere. Help lists them (its search finds each), so
+/// Dew Agent can answer "how do I peek a link?" or "can I drag a page to another workspace?" from what Dew does.
+///
+/// The list follows the code: every place Dew handles one says which in a comment (`Pointer action: <id>`, or `none`
+/// and why for plumbing such as a press animation), and `DewPointerActionsTests` reads Sources and fails when a click,
+/// drag, drop, swipe, hover, menu or event-monitor handler has no mark, a mark names an action that isn't here, or an
+/// action here is marked nowhere. What Chromium or AppKit handle themselves (a file dropped onto a page) has no Swift
+/// handler for the test to find: those are `native` here, listed by hand, and the test can't say one is missing.
+public struct DewPointerAction: Sendable, Equatable {
+  public var id: String
+  /// What the person does, as Help says it ("⌘⌥-click a link").
+  public var how: String
+  /// What it does, in a sentence or two.
+  public var does: String
+  /// Commands that do the same from the keyboard (their shortcuts come from the person's settings).
+  public var commands: [CommandID]
+  /// Settings that turn it on or off, or change it.
+  public var settings: [String]
+  public var keywords: String
+  /// Handled by Chromium or AppKit, not by Dew's code: no mark to find.
+  public var native: Bool
+
+  public init(_ id: String, how: String, does: String, commands: [CommandID] = [], settings: [String] = [], keywords: String = "",
+              native: Bool = false) {
+    self.id = id; self.how = how; self.does = does; self.commands = commands; self.settings = settings; self.keywords = keywords
+    self.native = native
+  }
+}
+
+public enum DewPointerActions {
+  public static let all: [DewPointerAction] = [
+    // Links in a page
+    .init("link-command-click", how: "⌘-click or middle-click a link",
+          does: "Opens it as a subpage of the page it's on, in the background. ⌘⇧-click opens it and goes to it.",
+          commands: [.openLinkAsSubpage], keywords: "open link new tab background subpage command click middle wheel button"),
+    .init("link-shift-click", how: "⇧-click a link",
+          does: "Opens it on the other side of split screen and goes to it.",
+          commands: [.openLinkInSplitScreen], keywords: "open link split screen side page shift click"),
+    .init("link-peek", how: "⌘⌥-click a link",
+          does: "Opens it in Peek, a big card over the page; close it with Esc or a click beside it. Links to other sites from a locked page or an applet open in Peek with a plain click.",
+          settings: ["peek-locked-page-links", "peek-applet-links"], keywords: "peek glance preview link popup command option click"),
+    .init("link-right-click", how: "Right-click a link",
+          does: "The link's menu adds Open Link as Subpage, as Side Page and in Separate Page.",
+          commands: [.openLinkInSeparatePage], keywords: "link menu context separate page subpage side page"),
+    .init("image-right-click", how: "Right-click an image in a page",
+          does: "The image's menu adds Open Image as Subpage, as Side Page or in Separate Page, Set as Workspace Icon and Set as Profile Photo.",
+          keywords: "image picture menu context workspace icon profile photo"),
+    .init("page-right-click", how: "Right-click in a page",
+          does: "The page's menu adds Ask Dew (about the selected text, when there is some), Send to Agent and Hide This.",
+          commands: [.sendToAgent, .hideOnPage], keywords: "page menu context ask dew selection agent hide element"),
+    .init("link-hover", how: "Point at a link",
+          does: "Shows its address at the bottom left when Preview URL on hover is on; holding ⌘ or ⇧ says it'll open as a subpage or a side page.",
+          commands: [.toggleShowLinksOnHover], settings: ["preview-links"], keywords: "url"),
+    .init("link-magic-preview", how: "Hold ⌘ while pointing at a link",
+          does: "After a moment, Dew Agent's Magic Preview card shows what the link is about (Settings › Dew Agent › Magic Previews).",
+          keywords: "magic command hold dewAgent summary card"),
+    .init("agent-pick", how: "Click or drag over a page while choosing for Send to Agent or Hide This",
+          does: "A click picks the part under the pointer; a drag picks an area.",
+          commands: [.sendToAgent, .hideOnPage], keywords: "agent hide pick element area select"),
+    .init("agent-takeover", how: "Move the pointer, click or scroll in a page an agent is using",
+          does: "Pauses the agent. Moving the pointer away lets it go on; after a click or scroll, choose Resume agent.",
+          keywords: "agent pause stop take over resume pointer"),
+    .init("link-drag-out", how: "Drag a link out of a page",
+          does: "Dropped on the sidebar it opens as a page; dropped in another app it goes there as a link.",
+          keywords: "drag link out page sidebar another app", native: true),
+    .init("page-drop", how: "Drop a file onto a page",
+          does: "The page gets it, as in any browser (an upload area takes it).", keywords: "drop file upload page", native: true),
+    .init("backdrop-click", how: "Click beside a Peek, pop-up or card",
+          does: "Closes it (Undo brings a Peek back); a pop-up asks first.",
+          commands: [.closePeek], keywords: "close peek popup dismiss outside backdrop"),
+
+    // Pages in the sidebar
+    .init("page-command-click", how: "⌘-click a page in the sidebar",
+          does: "Picks it, or unpicks it, so several pages can be moved or closed at once.",
+          commands: [.selectMainPage], keywords: "select multiple pages several multi-select pick command click"),
+    .init("page-shift-click", how: "⇧-click a page in the sidebar",
+          does: "Picks every page from the last one picked to this one.",
+          commands: [.selectMainPage], keywords: "select range multiple pages several multi-select shift click"),
+    .init("page-double-click", how: "Double-click a page in the sidebar",
+          does: "Renames it.", commands: [.renameMainPage], keywords: "rename page title name double click"),
+    .init("page-middle-click", how: "Middle-click a page in the sidebar",
+          does: "Marks it done (closes it).", commands: [.doneMainPage], keywords: "close page done middle click wheel button"),
+    .init("page-menu", how: "Right-click a page in the sidebar, or click its ⋯",
+          does: "The page's menu: rename, duplicate, mark done, move to another workspace, pin as an applet, open in a mini-window, mute, copy its link and more.",
+          keywords: "page menu context options duplicate mute move pin applet"),
+    .init("page-drag", how: "Drag a page in the sidebar",
+          does: "Moves it in the list. Dragged right under a page it becomes that page's subpage, left it comes back out; dropped on a folder or divider it goes in.",
+          commands: [.moveMainPageUp, .makeSubpage], keywords: "drag reorder move page subpage indent folder"),
+    .init("page-drag-to-workspace", how: "Drag a page onto another workspace",
+          does: "Moves it there with its subpages: onto a workspace in the sidebar, or onto a workspace in All workspaces. With the workspace row, hold the page on the workspace's name a moment to open the row.",
+          commands: [.moveMainPage, .showAllWorkspaces], keywords: "drag move page another workspace"),
+    .init("page-drag-lock", how: "Drag a page above the line in the sidebar",
+          does: "Locks it; dragged below the line it's unlocked. (With the Locked section: Classic sidebar off.)",
+          commands: [.lockMainPage], settings: ["classic-sidebar"], keywords: "drag lock unlock page locked section line"),
+    .init("page-drag-split", how: "Drag a page to the right side of the window",
+          does: "A drop area appears there; dropping it opens the page in split screen.",
+          commands: [.sendToSideView], keywords: "drag split screen side page right"),
+    .init("page-drag-applets", how: "Drag a page onto the applets",
+          does: "Pins it as an applet.", commands: [.pinPageAsApplet], keywords: "drag pin applet"),
+    .init("page-drag-new-workspace", how: "Drag a page onto the sidebar's +",
+          does: "Makes a new workspace with it.", keywords: "drag new workspace plus"),
+    .init("page-drag-out", how: "Drag a page out of the window",
+          does: "Opens it in a mini-window (more than three pages asks first).",
+          commands: [.toggleMainPagePopOut], keywords: "drag out mini window pop out separate window"),
+    .init("page-hover-card", how: "Rest the pointer on a page in the sidebar",
+          does: "Shows a preview card of that page beside the sidebar.",
+          settings: ["page-previews"], keywords: "hover preview card page thumbnail"),
+    .init("sidebar-drop", how: "Drop links or files from another app onto the sidebar",
+          does: "Opens each as a page in that workspace.", keywords: "drop drag link file finder open"),
+    .init("clear-hover", how: "Point at Clear in the sidebar",
+          does: "Strikes through every page it would close; a click asks first.", commands: [.clearWorkspace],
+          keywords: "clear close pages strike through"),
+    .init("list-right-click", how: "Right-click empty space in the sidebar's page list",
+          does: "New Page, New Folder or New Locked Folder.", commands: [.newFolder], keywords: "new folder menu empty space"),
+
+    // Folders and dividers
+    .init("folder-double-click", how: "Double-click a folder or divider",
+          does: "Renames it.", keywords: "rename folder divider double click"),
+    .init("folder-menu", how: "Right-click a folder or divider, or click its ⋯",
+          does: "Its menu: rename, change icon, new page in it, copy all links, mark its pages done, turn a divider into a folder, remove it.",
+          keywords: "folder divider menu context icon"),
+    .init("folder-drag", how: "Drag a folder or divider",
+          does: "Moves it with its pages. A folder dropped in a folder becomes a divider; a divider dropped outside one becomes a folder.",
+          keywords: "drag folder divider move nest"),
+    .init("folder-peek", how: "Rest the pointer on a closed folder",
+          does: "Folder Peek shows its pages, with a search field; click one to open it.", keywords: "hover folder peek pages closed"),
+
+    // Applets
+    .init("applet-drag", how: "Drag an applet",
+          does: "Moves it among the applets; dragged onto the page list it's unpinned there.", keywords: "drag applet reorder unpin"),
+    .init("applet-menu", how: "Right-click an applet",
+          does: "Unpin, Reload, Free or Copy Link.", keywords: "applet menu context unpin reload"),
+
+    // Workspaces
+    .init("workspace-drag", how: "Drag a workspace in the sidebar",
+          does: "Moves it among the workspaces.", commands: [.moveWorkspaceUp], keywords: "drag reorder workspace"),
+    .init("workspace-menu", how: "Right-click a workspace",
+          does: "Rename, change icon, more settings, clean up, archive, delete, or show all workspaces.",
+          commands: [.editWorkspaceSettings], keywords: "workspace menu context rename icon archive delete"),
+    .init("workspace-swipe", how: "Swipe sideways with two fingers on the sidebar",
+          does: "Goes to the next or previous workspace (trackpad or Magic Mouse). With the workspace row: Classic sidebar off.",
+          commands: [.nextWorkspace, .previousWorkspace], settings: ["classic-sidebar"], keywords: "swipe two fingers trackpad gesture switch workspace"),
+    .init("workspace-row-hover", how: "Rest the pointer on the workspace's name or icon at the top of the sidebar",
+          does: "Opens the workspace row; a click keeps it open. (Classic sidebar off.)", settings: ["classic-sidebar"],
+          keywords: "workspace row hover open"),
+    .init("workspace-icon-drop", how: "Drop an image onto a workspace's icon picker (Custom)",
+          does: "Makes it the workspace's icon.", keywords: "workspace icon image custom drop"),
+    .init("new-workspace-click-outside", how: "Click outside a new workspace's settings",
+          does: "Cancels the workspace you just made, as Esc does: it's deleted and you're back in the one you were in. Only while its settings are the ones that opened with it and nothing's in it yet (no name, icon or other change, only its first New Page). The click does nothing else, wherever it lands.",
+          keywords: "new workspace cancel undo outside settings escape"),
+
+    // Window edges, split screen, top bar
+    .init("sidebar-edge", how: "Move the pointer to the window's left edge while the sidebar is hidden",
+          does: "Shows the sidebar until the pointer leaves it.", commands: [.toggleLeftPanel], keywords: "show hidden sidebar edge reveal"),
+    .init("top-bar-edge", how: "Move the pointer to the window's top edge while the top bar is hidden",
+          does: "Shows the top bar until the pointer moves away.", commands: [.autoHideTopbar], keywords: "show hidden top bar edge reveal"),
+    .init("sidebar-resize", how: "Drag the sidebar's right edge",
+          does: "Resizes the sidebar; dragged narrow enough, it hides. Double-click the edge to hide or show it.",
+          commands: [.toggleLeftPanel], keywords: "resize sidebar width edge hide"),
+    .init("split-resize", how: "Drag the handle between split pages",
+          does: "Resizes split screen, or opens it by dragging left; dragged small enough, it closes. Double-click the handle to open or close it.",
+          commands: [.toggleRightPanel], keywords: "resize split screen divider handle width"),
+    .init("top-bar-drag", how: "Drag the top bar's empty space",
+          does: "Moves the window. Double-click it to zoom the window.", keywords: "move window drag zoom title bar"),
+    .init("top-bar-menu", how: "Right-click the top bar or the page's title",
+          does: "The top bar: Always show top bar. The title: copy or edit its link, settings for the site.",
+          commands: [.autoHideTopbar, .editMainPageLink], keywords: "top bar title menu always show copy link"),
+    .init("history-hold", how: "Press and hold the back or forward button",
+          does: "Shows the page's history to go back or forward several steps.", commands: [.goBack],
+          keywords: "back forward history long press hold"),
+
+    // Lazy Search, find, the rest
+    .init("dialog-blur", how: "Rest the pointer beside an open dialog",
+          does: "The blur behind it clears, so you can see the page under it.", keywords: "dialog modal blur behind see page"),
+    .init("toast-hover", how: "Point at a notice Dew shows (a toast)",
+          does: "Keeps it from going away, and shows Clear all.", keywords: "notice toast notification keep clear all"),
+    .init("lazy-search-click", how: "⇧-, ⌥- or ⌘-click a row in Lazy Search",
+          does: "⇧ opens it as a side page, ⌥ replaces the current page, ⌘ does the row's other action (like Duplicate). In History, ⌘- and ⇧-click pick rows to delete.",
+          keywords: "lazy search command bar row click side page replace duplicate history delete"),
+    .init("find-shift-click", how: "⇧-click the find bar's arrow",
+          does: "Goes to the previous match.", keywords: "find previous match arrow"),
+    .init("extension-drag", how: "Drag an extension in the extensions manager",
+          does: "Moves it between all workspaces, this workspace and Disabled.", keywords: "extension drag disable workspace global"),
+    .init("extension-menu", how: "Right-click an extension",
+          does: "Its options; on an extension pinned by the workspace's name: Pin, Unpin or Manage extensions.", keywords: "extension menu context pin unpin"),
+    .init("shortcut-row-menu", how: "Right-click a shortcut in Settings › Shortcuts",
+          does: "Duplicate adds a second shortcut for that command.", keywords: "shortcut second another duplicate settings"),
+    .init("profile-double-click", how: "Double-click a profile's name in Settings › Profiles",
+          does: "Renames it.", keywords: "rename profile"),
+    .init("theme-drag", how: "Drag in the theme picker",
+          does: "Moves a colour's dot on the canvas, sets the intensity on the wave, turns the grain knob.",
+          settings: ["theme"], keywords: "theme colour color picker grain intensity"),
+    .init("permission-drag", how: "Drag Dew's icon from a permission guide",
+          does: "Drops Dew into that list in System Settings (like Full Disk Access).", keywords: "permission system settings full disk access drag"),
+    .init("sign-in-drop", how: "Drop a sign-in link onto Dew's sign-in",
+          does: "Signs in with it.", keywords: "sign in magic link drop email"),
+  ]
+
+  public static func action(_ id: String) -> DewPointerAction? { all.first { $0.id == id } }
+}
