@@ -95,7 +95,8 @@ final class TwinTopBarButton: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    updateLook(animated: false)
+    // A move to a band of the other scheme under a shell change fades on its curve, as its ink would (LayerSymbol).
+    updateLook(animated: changeMotion != nil)
   }
 
   override func viewDidChangeBackingProperties() {

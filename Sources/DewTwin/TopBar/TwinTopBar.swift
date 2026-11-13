@@ -209,7 +209,7 @@ final class TwinTopBar: NSView {
   /// The row's top in the strip (TopBarView's `rowTop`).
   /// `DownloadsGlyph`: arrow.down.circle (a globe while the downloads show beside side pages), a progress bar under it
   /// while downloads run, in the accent the band's ink allows.
-  private func placeDownloads(_ right: inout CGFloat, shown: Bool, ink: ToolbarInk?, rowTop: CGFloat) {
+  private func placeDownloads(_ right: inout CGFloat, shown: Bool, ink: ToolbarInk?, look: NSAppearance?, rowTop: CGFloat) {
     let has = shown && app.downloads.hasDownloads
     downloads.isHidden = !has
     downloadsDivider.isHidden = !has
@@ -219,10 +219,10 @@ final class TwinTopBar: NSView {
     downloads.symbol = showing && app.currentWorkspace?.secondaryTabs.isEmpty == false ? "globe" : "arrow.down.circle"
     downloads.ink = ink
     downloads.progress = app.downloads.aggregateProgress
-    downloads.progressTint = TwinInk.accent(app.palette.accent, on: ink, appearance: effectiveAppearance)
+    downloads.progressTint = TwinInk.accent(app.palette.accent, on: ink, appearance: look ?? effectiveAppearance)
     right -= 1
     downloadsDivider.frame = CGRect(x: right, y: rowTop + 5, width: 1, height: rowHeight - 10)
-    downloadsDivider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: effectiveAppearance)
+    downloadsDivider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: look ?? effectiveAppearance)
     let size = downloads.intrinsicContentSize
     right -= size.width
     put(downloads, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
@@ -230,6 +230,12 @@ final class TwinTopBar: NSView {
 
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
+  }
+
+  /// A control's appearance: its band's colour scheme (nil: the window's), set only when it changes (setting it lays
+  /// the view out again).
+  private static func look(_ view: NSView, _ appearance: NSAppearance?) {
+    if view.appearance?.name != appearance?.name { view.appearance = appearance }
   }
 
   /// Every view of `type` under `view`.
@@ -255,7 +261,11 @@ final class TwinTopBar: NSView {
     guard let geometry else { return }
     let rowTop = Self.rowTop(geometry)
     let rowHeight = Metrics.topBarRowHeight
-    let mainInk = PaneToolbarTint.main(app, palette: app.palette).ink
+    let mainTint = PaneToolbarTint.main(app, palette: app.palette)
+    let mainInk = mainTint.ink
+    // `.toolbarBand(tint)`: the controls on a card's band take its colour scheme (nil: the window's), so a light page's
+    // band in the Dark theme has dark ink, as today's (drawn in the window's appearance it was white on white).
+    let mainLook = mainTint.colorScheme?.appearance
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
 
     leftSegment.frame = bounds
@@ -286,6 +296,7 @@ final class TwinTopBar: NSView {
       let segmentInk = sidebarVisible ? nil : mainInk
       sidebarToggle.ink = segmentInk
       lazySearch.ink = segmentInk
+      for view in [lights, sidebarToggle, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
       let toggleSize = sidebarToggle.intrinsicContentSize
       put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
       let searchSize = lazySearch.intrinsicContentSize
@@ -342,8 +353,17 @@ final class TwinTopBar: NSView {
 
     // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
     let showsMain = !ModalLayerTwin.peekShown(app)
-    let sideInk = PaneToolbarTint.side(app, palette: app.palette).ink
-    let rightInk = geometry.sideCard != nil && !geometry.input.rightPanelOverlay ? sideInk : mainInk
+    let sideTint = PaneToolbarTint.side(app, palette: app.palette)
+    let sideInk = sideTint.ink
+    let sideLook = sideTint.colorScheme?.appearance
+    let onSide = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    let rightInk = onSide ? sideInk : mainInk
+    let rightLook = onSide ? sideLook : mainLook
+    // On the shell's curve: a button moving to a band of the other scheme fades its glyph over (`changeMotion`).
+    for button in [splitScreen, dewAgent, focusMode, downloads] {
+      button.changeMotion = layoutMotion
+      Self.look(button, rightLook)
+    }
     // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
     focusMode.changeMotion = layoutMotion
     focusMode.symbol = app.focus.focusMode ? "target" : "circle.circle"
@@ -354,7 +374,7 @@ final class TwinTopBar: NSView {
     // it pulses).
     dewAgent.changeMotion = layoutMotion
     dewAgent.symbol = (dewAgentActive || rewording ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
-    dewAgent.tint = dewAgentActive || rewording ? TwinInk.accent(BrandColor.fig.nsColor, on: rightInk, appearance: effectiveAppearance) : nil
+    dewAgent.tint = dewAgentActive || rewording ? TwinInk.accent(BrandColor.fig.nsColor, on: rightInk, appearance: rightLook ?? effectiveAppearance) : nil
     splitScreen.isEnabled = app.currentWorkspace != nil
     var right = bounds.width - 15
     for (button, shown) in [(splitScreen, true), (dewAgent, showsDewAgent), (focusMode, true)] {
@@ -365,11 +385,11 @@ final class TwinTopBar: NSView {
       right -= size.width
       put(button, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       // Downloads and its hairline (`Divider`, 5 pt off the row's top and bottom, at 50 %) share split screen's group.
-      if button === splitScreen { placeDownloads(&right, shown: showsMain, ink: rightInk, rowTop: rowTop) }
+      if button === splitScreen { placeDownloads(&right, shown: showsMain, ink: rightInk, look: rightLook, rowTop: rowTop) }
       // The two groups (focus + Dew Agent, then split screen) are 8 pt apart (SwiftUI's HStack spacing).
       if button === splitScreen { right -= 8 }
     }
-    focusMode.changeMotion = nil
+    for button in [splitScreen, dewAgent, focusMode, downloads] { button.changeMotion = nil }
     dewAgent.pulsing = rewording
     // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons.
     // Split screen: the main page's (its side row is not built yet).
@@ -385,13 +405,17 @@ final class TwinTopBar: NSView {
           extensionTitle?.view.removeFromSuperview()
           extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in mainSegment.addSubview(view); return (id, view) }
         }
-        if let view = extensionTitle?.view { put(view, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)) }
+        if let view = extensionTitle?.view {
+          Self.look(view, sideLook)
+          put(view, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight))
+        }
       } else if let old = extensionTitle {
         old.view.removeFromSuperview()
         extensionTitle = nil
       }
       sidePill.tab = sideTab
       sidePill.ink = sideInk
+      Self.look(sidePill, sideLook)
       put(sidePill, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight))
     }
     if !(showsMain && split), let old = extensionTitle {
@@ -407,6 +431,7 @@ final class TwinTopBar: NSView {
       let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
       mainPill.tab = mainTab
       mainPill.ink = mainInk
+      Self.look(mainPill, mainLook)
       put(mainPill, CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight))
     }
   }
