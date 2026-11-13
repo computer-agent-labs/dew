@@ -59,6 +59,12 @@ final class TwinWorkspaceActions: NSView {
     E2EViewFramesTwin.tag(clear, "sidebar.cleanUp")
     clear.setAccessibilityIdentifier("sidebar.cleanUp")
     E2EViewFramesTwin.tag(self, "sidebar.workspaceActions")
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    // `.onHover { … && !app.sidebar.isDragging && !underRow }`: no hover while a page is dragged or under the panel.
+    for button in [broom, clear] {
+      button.canHover = { [weak app] in app.map { !$0.sidebar.isDragging && !$0.workspaceRow.coversActionsRow } ?? false }
+    }
     toolTips = [
       TwinToolTip(on: broom, app: app, side: .trailing) { [weak self] in
         guard let self, !self.app.workspaceRow.coversActionsRow else { return [] }
@@ -84,6 +90,8 @@ final class TwinWorkspaceActions: NSView {
       _ = AppExtras.sidebar?.isTidying(ws, app: self.app)
       _ = self.app.preferences.lockedSectionEnabled
       _ = self.app.sidebar.tabDrag?.hoveredTarget
+      _ = self.app.sidebar.isDragging
+      _ = self.app.workspaceRow.coversActionsRow
       _ = self.app.palette.accent
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
@@ -101,22 +109,29 @@ final class TwinWorkspaceActions: NSView {
     let trailing = bounds.width - (Metrics.tabContentInset - 10)
     let lockedSection = app.preferences.lockedSectionEnabled
     // (Unnamed with Classic sidebar on, as before the Locked section.)
-    setAccessibilityElement(true)
-    setAccessibilityRole(.group)
     setAccessibilityLabel(app.preferences.lockedSectionEnabled ? "Locked pages are above this line" : "")
+    // A drag starting, or the panel covering the line: no exit comes for a still pointer.
+    if app.sidebar.isDragging || app.workspaceRow.coversActionsRow {
+      clear.endHover()
+      broom.endHover()
+    }
     // A page dragged from under the line: "Drop above to lock" in the line's place (not for one above it already).
     if let drag = app.sidebar.tabDrag, lockedSection, !SidebarRowsBuilder.startsAboveHairline(drag) {
       dropHint.isHidden = false
       dropHint.frame = bounds
       dropHint.show(targeted: drag.hoveredTarget == .lockedSection, accent: app.palette.accent)
-      // No exit comes when a drag starts under the pointer: the preview would strike through the next pages.
-      clear.endHover()
-      broom.endHover()
       for view in [broom, clear, lockMark] as [NSView] { view.isHidden = true }
+      // Today's hint takes the wave's and the broom's place: they're made again after the drag (the wave draws in again
+      // if Tidy still works; a plain line if it finished meanwhile, with no ring-down).
       wave.layer.isHidden = true
+      wave.stop()
+      waveWorkspaceID = nil
+      broom.sweeping = false
       hairline.isHidden = true
       return
     }
+    // Each drag makes today's hint anew: it starts from its resting look.
+    if !dropHint.isHidden { dropHint.reset() }
     dropHint.isHidden = true
     clear.isHidden = false
     // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
@@ -169,6 +184,8 @@ final class TwinWorkspaceActions: NSView {
     let kind: Kind
     var action: (() -> Void)?
     var onHover: ((Bool) -> Void)?
+    /// Whether the pointer may light it now.
+    var canHover: (() -> Bool)?
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; if !isEnabled { setHover(false) } } }
     private let chip = TwinStillLayer()
     private let glyph = TwinStillLayer()
@@ -273,11 +290,16 @@ final class TwinWorkspaceActions: NSView {
       tracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) { if isEnabled, !sweeping { setHover(true) } }
+    override func mouseEntered(with event: NSEvent) { if isEnabled, !sweeping, canHover?() ?? true { setHover(true) } }
     override func mouseExited(with event: NSEvent) { setHover(false) }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { setHover(false) }
+    }
+    /// Hidden (itself, the line, or the sidebar): no exit comes.
+    override func viewDidHide() {
+      super.viewDidHide()
+      setHover(false)
     }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {

@@ -82,6 +82,9 @@ private final class TwinLockLine {
   let layer = TwinStillLayer()
   private var shownTargeted: Bool?
 
+  /// Made anew: the next place shows its state at once.
+  func reset() { shownTargeted = nil }
+
   func place(from minX: CGFloat, to maxX: CGFloat, row: (minY: CGFloat, height: CGFloat), targeted: Bool, color: NSColor,
              appearance: NSAppearance) {
     let thickness: CGFloat = targeted ? 1.5 : 0.5
@@ -122,6 +125,15 @@ final class TwinLockDropHint: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// (`.accessibilityHidden(true)`.)
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  /// Back to its resting look while hidden (today's is made anew for each drag, with nothing to animate from).
+  func reset() {
+    targeted = false
+    line.reset()
+  }
 
   func show(targeted: Bool, accent: NSColor) {
     if targeted != self.targeted, !isHidden { twinLockFade([label.layer, glyph]) }
@@ -240,6 +252,9 @@ final class TwinSideLockLine: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// (`.accessibilityElement(children: .ignore)`: one element, its label only.)
+  override func accessibilityChildren() -> [Any]? { [] }
+
   /// The line's own 22 pt (the plate and its e2e frame), without the room above and below.
   private var lineRect: CGRect {
     CGRect(x: 0, y: TabListRowMetrics.actionsRoomBelow, width: bounds.width, height: TabListRowMetrics.actionsHeight)
@@ -263,7 +278,27 @@ final class TwinSideLockLine: NSView {
     mark.ink = targeted ? color : NSColor.labelColor.opacity(0.65)
     mark.frame = CGRect(x: start, y: rect.minY, width: Metrics.faviconSize, height: rect.height)
     var lineEnd = end
-    label.isHidden = drag == nil
+    let showsLabel = drag != nil
+    if showsLabel {
+      if let labelLayer = label.layer { TwinLayerMotion.set(labelLayer, "opacity", to: 1, animation: nil) }
+      label.isHidden = false
+    } else if !label.isHidden {
+      if motion != nil, let labelLayer = label.layer {
+        // A drop on it ends the drag as it stops being the target: "Drop to lock" fades out on the same 0.12 s ease while
+        // the line grows back, then goes.
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+          guard let self, self.app.sidebar.tabDrag == nil, let layer = self.label.layer, layer.opacity == 0 else { return }
+          self.label.isHidden = true
+          TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+        }
+        TwinLayerMotion.set(labelLayer, "opacity", to: 0, animation: motion)
+        CATransaction.commit()
+      } else if label.layer?.opacity != 0 {
+        // (Fading out: it goes when the fade ends.)
+        label.isHidden = true
+      }
+    }
     if drag != nil {
       let size = label.intrinsicContentSize
       let textWidth = ceil(size.width) - 4
@@ -319,6 +354,9 @@ final class TwinLockDropArea: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// (`.accessibilityHidden(true)`.)
+  override func accessibilityChildren() -> [Any]? { [] }
 
   override func layout() {
     super.layout()
