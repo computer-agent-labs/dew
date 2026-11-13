@@ -8,9 +8,9 @@ import DewCore
 ///
 /// In Magic + focus mode with the chrome hidden (`focusGlass`), it fades (slowSmooth) to the accent at 35 % in Liquid
 /// Glass: on the glass frame the frame colour fades out under it; on a solid frame the glass comes in behind the colour as
-/// it fades.
+/// it fades. A Custom theme's gradient and grain are in the frame colour, in the glass or solid (`ThemeFrameFill`).
 ///
-/// Not built yet: the Custom theme's gradient and grain, focus glass before macOS 26 (`TwinStub`).
+/// Not built yet: focus glass before macOS 26 (`TwinStub`).
 ///
 /// `DEW_TWIN_BARE=1` in the environment: no glass, the frame's colour solid (scored bare and with
 /// glass; the gap between the two is AppKit glass's cost). A measuring switch only.
@@ -86,7 +86,6 @@ final class TwinFrameBackground: NSView {
   override func layout() {
     super.layout()
     let palette = app.palette
-    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: effectiveAppearance)
     let dark = ColorMath.isDark(effectiveAppearance)
     if palette.glassFrame, !Self.bare, #available(macOS 26, *) {
       let glassView: NSGlassEffectView
@@ -128,6 +127,8 @@ final class TwinFrameBackground: NSView {
       layOutSolidFocusGlass(palette)
       TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : 1, animation: motion)
     }
+    // Once `fill` is in its place and frame: the gradient and grain lay out in its bounds.
+    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: effectiveAppearance)
     motion = nil
     glassMotion = nil
     glassChanged = false

@@ -3,9 +3,8 @@ import DewCore
 
 /// The floating sidebar panel's ground (LiquidGlass.swift's `FloatingSidebarBackground`, in AppKit): on the glass frame,
 /// the frame colour at the frame's glass fill in Liquid Glass; else the frame colour; either way in the window's corner
-/// style, with a 1 pt primary 5 % line just inside the edge. Takes the panel's clicks (`contentShape`).
-///
-/// Not built yet: the Custom theme's gradient and grain in it (`TwinStub`).
+/// style, with a 1 pt primary 5 % line just inside the edge; a Custom theme's gradient and grain in the frame colour
+/// (`ThemeFrameFill`). Takes the panel's clicks (`contentShape`).
 @MainActor
 final class TwinFloatingPanel: NSView {
   private let app: AppState
@@ -27,6 +26,7 @@ final class TwinFloatingPanel: NSView {
       _ = self?.app.palette.glassFrame
       _ = self?.app.palette.background
       _ = self?.app.palette.frameGradient
+      _ = self?.app.palette.frameGrain
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
@@ -39,7 +39,6 @@ final class TwinFloatingPanel: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let palette = app.palette
-    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
     if palette.glassFrame, #available(macOS 26, *) {
       let view = (glass as? NSGlassEffectView) ?? {
         let view = NSGlassEffectView()
@@ -64,6 +63,8 @@ final class TwinFloatingPanel: NSView {
     fill.layer?.cornerCurve = WindowCorners.layerCurve
     fill.layer?.masksToBounds = true
     fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+    // Once `fill` is in its place and frame: the gradient and grain lay out in its bounds.
+    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
     if outline.superlayer == nil { layer?.addSublayer(outline) }
     outline.zPosition = 5
     outline.frame = bounds
