@@ -10,8 +10,10 @@ import DewCore
 ///
 /// While the sidebar is hidden by choice (and always in a mini-window's pill), the workspace leads the title.
 ///
-/// Not built yet: the incognito tag, picture in picture and passwords buttons, the URL title, the right-click menu, the
-/// site settings popover, tooltips (`TwinStub`).
+/// A right-click: Copy link, Edit link, "Settings for <site>…" (the site's settings in a popover under the pill, 350 pt
+/// wide) and Preferences (Always show top bar, Show website address).
+///
+/// Not built yet: the incognito tag, picture in picture and passwords buttons, the URL title, tooltips (`TwinStub`).
 @MainActor
 final class TwinTitlePill: NSView {
   private let app: AppState
@@ -159,6 +161,7 @@ final class TwinTitlePill: NSView {
     _ = tab.liveState.pageLanguage
     _ = tab.liveState.isDewAgentRewording
     _ = app.layout.showingTranslatorPopover
+    _ = tab.url?.host()  // the site's settings popover closes on another site
   }
 
   /// TitleBarPill's `showsSummaryButton`: not in a mini-window, not on a private page (its incognito tag's place); a
@@ -196,6 +199,7 @@ final class TwinTitlePill: NSView {
 
   override func layout() {
     super.layout()
+    closeSitePopoverIfMoved()
     guard let tab else { return }
     let height = bounds.height
     let appearance = effectiveAppearance
@@ -377,6 +381,75 @@ final class TwinTitlePill: NSView {
     if translatorTab != nil { translatorPopover?.detach() }
     translatorTab = nil
     super.removeFromSuperview()
+  }
+
+  // MARK: The right-click menu and the site's settings (`.contextMenu`, `.popover(isPresented: $showingSitePreferences)`)
+
+  private var sitePopover: NSPopover?
+  /// The page and site the popover is about: another page or site closes it (`.onChange(of: tab.url?.host())`, `tab.id`).
+  private var sitePopoverFor: (tab: UUID, host: String?)?
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard let tab else { return nil }
+    let host = tab.url?.host()
+    let app = self.app
+    return TwinMenus.menu([
+      .button("Copy link" + (side ? " (side)" : "")) { [weak self] in self?.copyLinkNow() },
+      .button("Edit link" + (side ? " (side)" : "")) { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
+      .divider,
+      .button("Settings for \(host ?? "this website")…", enabled: host != nil && app.commandSystem?.sitePreferences != nil) { [weak self] in
+        self?.showSitePreferences()
+      },
+      .divider,
+      .menu("Preferences", [
+        .button("Always show top bar", checked: !app.preferences.enableAutoHideTopBar) { [weak app] in
+          guard let app else { return }
+          app.preferences.enableAutoHideTopBar.toggle()
+          app.layout.autoHideTopBar = app.preferences.enableAutoHideTopBar
+        },
+        .button("Show website address", checked: app.preferences.showURLInTitleBar) { [weak app] in app?.preferences.showURLInTitleBar.toggle() },
+      ]),
+    ])
+  }
+
+  /// `commands.sitePreferencesPopover(host:isSideTab:privateProfile:pageProfile:pageURL:tabID:)`: the site's settings with
+  /// its page tweaks and Website data, 350 pt wide, under the pill (`arrowEdge: .bottom`).
+  private func showSitePreferences() {
+    guard let tab, let host = tab.url?.host(), let commands = app.commandSystem, let sites = commands.sitePreferences, window != nil else { return }
+    // `sitePreferenceEditor(host:privateProfile:pageProfile:pageURL:)`: a private page's edits stay in memory for the
+    // session, in its off-the-record context; a "separate cookies" workspace's page gets its own profile's.
+    let editor: SitePreferenceEditor
+    if let privateProfile = app.privateProfile(of: tab) {
+      guard let privateStore = sites.privateStore else { return }
+      editor = SitePreferenceEditor(host: host, store: privateStore, engine: sites.engine, profile: privateProfile, pageURL: tab.url)
+    } else {
+      editor = SitePreferenceEditor(host: host, store: sites.store, engine: sites.engine, pageProfile: app.pageProfile(of: tab), pageURL: tab.url)
+    }
+    sitePopover?.close()
+    let content = TwinSitePreferencesView(editor: editor, env: commands.env, app: app, showsWebsiteData: true, tabID: tab.id)
+    content.setAccessibilityIdentifier("topbar.sitePreferences")
+    let size = CGSize(width: 350, height: content.height(width: 350))
+    content.frame = CGRect(origin: .zero, size: size)
+    let controller = NSViewController()
+    controller.view = content
+    let popover = NSPopover()
+    popover.behavior = .transient
+    popover.contentViewController = controller
+    popover.contentSize = size
+    content.dismiss = { [weak popover] in popover?.close() }
+    popover.show(relativeTo: bounds, of: self, preferredEdge: isFlipped ? .maxY : .minY)
+    sitePopover = popover
+    sitePopoverFor = (tab.id, host)
+  }
+
+  /// Another page, or the page on another site: the popover goes.
+  private func closeSitePopoverIfMoved() {
+    guard let shown = sitePopoverFor else { return }
+    if sitePopover?.isShown != true || tab?.id != shown.tab || tab?.url?.host() != shown.host {
+      sitePopover?.close()
+      sitePopover = nil
+      sitePopoverFor = nil
+    }
   }
 
   private func copyLinkNow() {

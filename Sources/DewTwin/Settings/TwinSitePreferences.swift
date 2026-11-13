@@ -310,14 +310,19 @@ final class TwinSitePreferenceStoreObserver: SitePreferenceStore {
 
 /// A site's settings (`SitePreferencesView`, as Settings shows it): its icon and "Settings for …" (13 pt semibold) with
 /// Reset; Preferences (Dew Ad Blocker, Zoom), Permissions, Compatibility ("Load page as"), each under an 11 pt semibold
-/// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below.
-///
-/// Not built yet: the site menu's tweaks and Website data sections (`TwinStub`).
+/// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below. In the site menu (`tabID`) the site's
+/// page tweaks follow, each with its switch, and "Hide something…"; with `showsWebsiteData`, Website data's Clear.
 @MainActor
 final class TwinSitePreferencesView: NSView {
   private let editor: SitePreferenceEditor
   private let env: CommandEnvironment
   private let app: AppState
+  private let showsWebsiteData: Bool
+  private let tabID: UUID?
+  /// `@Environment(\.dismiss)`: the site menu's popover closes ("Hide something…").
+  var dismiss: (() -> Void)?
+  private var clearedWebsiteData = false
+  private var shownTweaks: [UUID] = []
   private let favicon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let reset = TwinStandardButton()
@@ -328,12 +333,21 @@ final class TwinSitePreferencesView: NSView {
   private enum Item {
     case section(NSTextField)
     case row(NSTextField, NSView, CGFloat)
+    /// A page tweak: its emoji in 16 pt, its name (13 pt, one line) over "Stopped working" (11 pt, secondary) 1 pt apart,
+    /// its switch at the end; 8 pt apart.
+    case tweak(emoji: NSTextField, name: NSTextField, note: NSTextField?, toggle: NSSwitch, id: UUID)
+    /// A line of words across the row ("Tweaks are off in incognito").
+    case text(NSTextField)
+    /// Words at the start (or none) and a button at the end ("Hide something…", Website data's Clear).
+    case trailing(NSTextField?, TwinStandardButton, NSTextField)
   }
 
-  init(editor: SitePreferenceEditor, env: CommandEnvironment, app: AppState) {
+  init(editor: SitePreferenceEditor, env: CommandEnvironment, app: AppState, showsWebsiteData: Bool = false, tabID: UUID? = nil) {
     self.editor = editor
     self.env = env
     self.app = app
+    self.showsWebsiteData = showsWebsiteData
+    self.tabID = tabID
     super.init(frame: .zero)
     wantsLayer = true
     favicon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -352,8 +366,138 @@ final class TwinSitePreferencesView: NSView {
       guard let self else { return }
       _ = self.editor.revision
       _ = self.editor.preference
-    }, changed: { [weak self] _ in self?.refresh() })
+      if let library = self.tweakLibrary, let host = self.editor.host {
+        let tweaks = library.pageTweaks(forHost: host)
+        _ = library.tweaksAllOff
+        for tweak in tweaks { _ = library.tweakShowsOn(tweak) }
+      }
+    }, changed: { [weak self] _ in self?.changed() })
     build()
+  }
+
+  /// The site menu's tweak library (only with a page to point at).
+  private var tweakLibrary: BrowserLibrary? { tabID == nil ? nil : env.context.tweakLibrary }
+
+  /// A new or gone tweak builds the rows again; anything else refreshes the values.
+  private func changed() {
+    let ids = tweakLibrary.flatMap { library in editor.host.map { library.pageTweaks(forHost: $0).map(\.id) } } ?? []
+    guard ids != shownTweaks, !editor.isPrivate else { refresh(); return }
+    for item in items {
+      switch item {
+      case let .section(l): l.removeFromSuperview()
+      case let .row(l, c, _): l.removeFromSuperview(); c.removeFromSuperview()
+      case let .tweak(e, n, note, t, _): e.removeFromSuperview(); n.removeFromSuperview(); note?.removeFromSuperview(); t.removeFromSuperview()
+      case let .text(l): l.removeFromSuperview()
+      case let .trailing(l, b, _): l?.removeFromSuperview(); b.removeFromSuperview()
+      }
+    }
+    items = []
+    build()
+    superview?.needsLayout = true
+  }
+
+  /// `SitePreferencesView.profileID(of:)`: the profile Website data's Clear clears (`.some(nil)`: Personal's).
+  static func profileID(of profile: ProfileKind) -> UUID?? {
+    switch profile {
+    case .shared: return .some(nil)
+    case .isolated(let id): return UUID(uuidString: id).map { .some($0) }
+    case .incognito: return nil
+    }
+  }
+
+  private func textLabel(_ text: String, size: CGFloat = 13, color: NSColor = .labelColor) -> TwinLabel {
+    let label = TwinLabel(labelWithString: text)
+    label.font = .systemFont(ofSize: size)
+    label.textColor = color
+    label.lineBreakMode = .byTruncatingTail
+    addSubview(label)
+    return label
+  }
+
+  /// `.simple(color, slim: true)` with a callout label 3 pt further in either side.
+  private func slimButton(_ text: String, color: NSColor, id: String?, action: @escaping () -> Void) -> (TwinStandardButton, NSTextField) {
+    let button = TwinStandardButton()
+    let label = TwinLabel(labelWithString: text)
+    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+    label.textColor = .labelColor
+    button.content.addSubview(label)
+    button.color = color.opacity(0.3)
+    button.hoveredColor = color.opacity(0.2)
+    button.action = action
+    button.setAccessibilityLabel(text)
+    if let id {
+      button.setAccessibilityIdentifier(id)
+      E2EViewFramesTwin.tag(button, id)
+    }
+    addSubview(button)
+    return (button, label)
+  }
+
+  /// The site's page tweaks (`tweaksSection`): none on a private page.
+  private func buildTweaks(library: BrowserLibrary, host: String, tabID: UUID) {
+    if editor.isPrivate {
+      section("Tweaks")
+      let label = textLabel("Tweaks are off in incognito", color: .secondaryLabelColor)
+      label.setAccessibilityIdentifier("sitePreferences.tweaks.incognito")
+      E2EViewFramesTwin.tag(label, "sitePreferences.tweaks.incognito")
+      items.append(.text(label))
+      shownTweaks = []
+      return
+    }
+    let tweaks = library.pageTweaks(forHost: host)
+    shownTweaks = tweaks.map(\.id)
+    let site = TweakCheck.site(host) ?? host
+    section(tweaks.isEmpty ? "Tweaks" : "\(tweaks.count) \("tweak".pluralize(count: tweaks.count)) on \(site)")
+    for tweak in tweaks {
+      let emoji = textLabel(tweak.recipe.emoji)
+      emoji.alignment = .center
+      let name = textLabel(tweak.recipe.name)
+      var note: NSTextField?
+      if let text = TweaksSettingsText.troubleNote(library, tweak) {
+        let label = textLabel(text, size: 11, color: .secondaryLabelColor)
+        label.setAccessibilityIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)")
+        note = label
+      }
+      let toggle = NSSwitch()
+      toggle.controlSize = .small
+      TwinAccent.apply(app.palette.accent, to: toggle)  // `.tint(theme.accent)`
+      toggle.state = library.tweakShowsOn(tweak) ? .on : .off
+      toggle.isEnabled = !library.tweaksAllOff
+      let id = tweak.id
+      let target = TwinSettingsRowView.ActionTarget { [weak toggle, weak library] in library?.setTweak(id, on: toggle?.state == .on) }
+      toggle.target = target
+      toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)
+      objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+      toggle.setAccessibilityLabel(tweak.recipe.name)
+      toggle.setAccessibilityIdentifier("sitePreferences.tweak.\(id.uuidString)")
+      E2EViewFramesTwin.tag(toggle, "sitePreferences.tweak.\(id.uuidString)")
+      addSubview(toggle)
+      items.append(.tweak(emoji: emoji, name: name, note: note, toggle: toggle, id: id))
+    }
+    let allOff = library.tweaksAllOff && !tweaks.isEmpty ? textLabel("All tweaks are off", color: .secondaryLabelColor) : nil
+    let (hide, label) = slimButton("Hide something…", color: app.palette.accent, id: "sitePreferences.hideSomething") { [weak self, env] in
+      self?.dismiss?()
+      env.context.startHidePick(tabID)
+    }
+    items.append(.trailing(allOff, hide, label))
+  }
+
+  /// Website data: "Cookies, cache & local storage" and Clear, which stays "Cleared" at full strength, without hover.
+  private func buildWebsiteData(host: String, profileID: UUID?) {
+    section("Website data")
+    let text = textLabel("Cookies, cache & local storage")
+    let (clear, label) = slimButton(clearedWebsiteData ? "Cleared" : "Clear", color: app.palette.accent, id: nil) {}
+    clear.action = { [weak self, weak clear, weak label, env] in
+      guard let self, !self.clearedWebsiteData else { return }
+      self.clearedWebsiteData = true
+      label?.stringValue = "Cleared"
+      clear?.animatesHover = false
+      clear?.scaleAmount = nil
+      clear?.hoveredColor = self.app.palette.accent.opacity(0.3)
+      self.needsLayout = true
+      Task { await env.context.clearWebsiteData(domains: [host], profileID: profileID) }
+    }
+    items.append(.trailing(text, clear, label))
   }
 
   @available(*, unavailable)
@@ -392,7 +536,6 @@ final class TwinSitePreferencesView: NSView {
   }
 
   private func build() {
-    TwinStub.notBuilt("site settings' tweaks and website data sections")
     title.stringValue = editor.title
     section("Preferences")
     let provider = env.extensions as? any ExtensionDefaultsProviding
@@ -424,6 +567,10 @@ final class TwinSitePreferencesView: NSView {
     row("Load page as", control: popup(agents.map { $0 ?? "Dew" }, selected: agents.firstIndex(of: editor.userAgent) ?? 0, label: "Load page as") { [editor] in
       editor.setUserAgent(agents[$0])
     }, width: 120)
+    if let tabID, let host = editor.host, let library = tweakLibrary { buildTweaks(library: library, host: host, tabID: tabID) }
+    if showsWebsiteData, let host = editor.host, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
+      buildWebsiteData(host: host, profileID: profileID)
+    }
     refresh()
   }
 
@@ -431,6 +578,13 @@ final class TwinSitePreferencesView: NSView {
   private func refresh() {
     let zooms = Array(5..<21).map { $0 * 10 }
     let agents: [String?] = [nil] + SiteUserAgent.titles.map { $0 as String? }
+    if let library = tweakLibrary {
+      for item in items {
+        guard case let .tweak(_, _, _, toggle, id) = item, let tweak = library.pageTweaks(forHost: editor.host ?? "").first(where: { $0.id == id }) else { continue }
+        toggle.state = library.tweakShowsOn(tweak) ? .on : .off
+        toggle.isEnabled = !library.tweaksAllOff
+      }
+    }
     for item in items {
       guard case let .row(_, control, _) = item else { continue }
       if let toggle = control as? NSSwitch { toggle.state = editor.adBlockOn ? .on : .off; continue }
@@ -447,12 +601,26 @@ final class TwinSitePreferencesView: NSView {
     needsLayout = true
   }
 
+  /// A tweak's, a line's or a trailing button's row height (no 26 pt floor: only `row` has one).
+  private func itemHeight(_ item: Item) -> CGFloat {
+    switch item {
+    case let .tweak(_, name, note, toggle, _):
+      let block = ceil(name.intrinsicContentSize.height) + (note.map { 1 + ceil($0.intrinsicContentSize.height) } ?? 0)
+      return max(block, toggle.intrinsicContentSize.height)
+    case let .text(label): return ceil(label.intrinsicContentSize.height)
+    case let .trailing(label, _, buttonLabel):
+      return max(label.map { ceil($0.intrinsicContentSize.height) } ?? 0, buttonLabel.intrinsicContentSize.height + 4)
+    case .section, .row: return 0
+    }
+  }
+
   func height(width: CGFloat) -> CGFloat {
     var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), 15)
     for item in items {
       switch item {
       case let .section(label): h += 10 + 10 + ceil(label.intrinsicContentSize.height)
       case let .row(_, control, _): h += 10 + max(26, control.intrinsicContentSize.height)
+      case .tweak, .text, .trailing: h += 10 + itemHeight(item)
       }
     }
     // Rows under one section title are 10 pt apart too (one VStack's spacing): counted above.
@@ -505,6 +673,42 @@ final class TwinSitePreferencesView: NSView {
         label.textColor = .labelColor
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, control.frame.minX - 10 - 14 + 4)), height: ls.height)
+        y += h
+      case let .tweak(emoji, name, note, toggle, _):
+        y += 10
+        let h = itemHeight(item)
+        let ts = toggle.intrinsicContentSize
+        toggle.frame = CGRect(x: 14 + inner - ts.width, y: y + (h - ts.height) / 2, width: ts.width, height: ts.height)
+        let es = emoji.intrinsicContentSize
+        emoji.frame = CGRect(x: 14 + (16 - es.width) / 2, y: y + (h - es.height) / 2, width: es.width, height: es.height)
+        let textX: CGFloat = 14 + 16 + 8
+        let textWidth = max(0, toggle.frame.minX - 8 - textX)
+        let ns = name.intrinsicContentSize
+        let nh = ceil(ns.height), noteH = note.map { ceil($0.intrinsicContentSize.height) } ?? 0
+        let block = nh + (note == nil ? 0 : 1 + noteH)
+        name.frame = CGRect(x: textX - 2, y: y + (h - block) / 2, width: min(ns.width, textWidth + 4), height: nh)
+        if let note {
+          let s = note.intrinsicContentSize
+          note.frame = CGRect(x: textX - 2, y: name.frame.maxY + 1, width: min(s.width, textWidth + 4), height: noteH)
+        }
+        y += h
+      case let .text(label):
+        y += 10
+        let s = label.intrinsicContentSize
+        label.frame = CGRect(x: 14 - 2, y: y, width: min(s.width, inner + 4), height: ceil(s.height))
+        y += ceil(s.height)
+      case let .trailing(label, button, buttonLabel):
+        y += 10
+        let h = itemHeight(item)
+        let bl = buttonLabel.intrinsicContentSize
+        let bs = CGSize(width: bl.width - 4 + 6 + 20, height: bl.height + 4)
+        button.frame = CGRect(x: 14 + inner - bs.width, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
+        buttonLabel.frame = CGRect(x: (bs.width - bl.width) / 2, y: 2, width: bl.width, height: bl.height)
+        buttonLabel.textColor = .labelColor
+        if let label {
+          let s = label.intrinsicContentSize
+          label.frame = CGRect(x: 14 - 2, y: y + (h - s.height) / 2, width: min(s.width, max(0, button.frame.minX - 14 + 4)), height: s.height)
+        }
         y += h
       }
     }
