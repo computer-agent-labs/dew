@@ -18,6 +18,7 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
         #else
         ctx.log("build: Release")
         #endif
+        ctx.log("switch fixes off: \(SidebarSwitchFixes.off.sorted())")
         @MainActor func pages(_ count: Int, _ tag: String) -> [BrowserTab] {
           (0..<count).map { i in
             BrowserTab(url: URL(string: "https://example.com/\(tag)/\(i)")!,

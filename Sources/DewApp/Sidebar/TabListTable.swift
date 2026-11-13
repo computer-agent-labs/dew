@@ -103,9 +103,11 @@ final class TabListNSTableView: NSTableView {
   }
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 
-  /// While set, scrolling and resizing prepare no rows (`TabListController.setWorkspace`: the list swaps its rows and
-  /// scrolls to the active page, then prepares the rows in view once).
+  /// While set, nothing of the table is in view, so inserting, scrolling and resizing make no rows
+  /// (`TabListController.setWorkspace`: the list swaps its rows and scrolls to the active page, then prepares the rows
+  /// in view once).
   var holdsContent = false
+  override var visibleRect: NSRect { holdsContent ? .zero : super.visibleRect }
   override func prepareContent(in rect: NSRect) {
     guard !holdsContent else { return }
     super.prepareContent(in: rect)
@@ -491,12 +493,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // The rows in view are made once, where the list ends up: at the active page. Scrolled there a turn later, the
     // rows where the last workspace was scrolled to were made and laid out first (and, a shorter list clamping that
     // place, the rows at its end too), then the rows around the active page again.
-    let held = tables.compactMap { $0 as? TabListNSTableView }
+    let held = SidebarSwitchFixes.scrollsFirst ? tables.compactMap { $0 as? TabListNSTableView } : []
     for table in held { table.holdsContent = true }
     rebuild(animated: false)
     // Before the scroll: where it stops depends on whether the New Page row pins under the active page.
     trackNewPageButtons()
-    if container?.window != nil {
+    if SidebarSwitchFixes.scrollsFirst, container?.window != nil {
       for table in tables { table.tile() }
       scrollToActive()
     }
@@ -671,6 +673,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     let state = signposter.beginInterval("applyRows")
     defer { signposter.endInterval("applyRows", state) }
+    if update == .reload, !SidebarSwitchFixes.reusesCells {
+      rows = newRows
+      table.reloadData()
+      sideTable.reloadData()
+      return
+    }
     if update == .reload {
       // Every row goes and the new ones come in, at once, without `reloadData`: that purged the tables' cells, and a
       // workspace switch tore down every row's hosting view and made new ones (on a 491-page workspace the teardown
@@ -1833,6 +1841,20 @@ enum EmptyAreaCopy {
     case .side: return "Drop a page here to send it to the split screen"
     }
   }
+}
+
+/// The workspace switch's list work, each part on unless turned off at launch to measure its share alone
+/// (`--sidebar-switch-off=reuse,scroll`, or `DEW_SIDEBAR_SWITCH_OFF=reuse,scroll`): `reuse`, the rows swapped without
+/// `reloadData` so their cells are reused; `scroll`, the list at the active page before its rows are made.
+enum SidebarSwitchFixes {
+  static let off: Set<String> = {
+    let info = ProcessInfo.processInfo
+    let flag = info.arguments.first { $0.hasPrefix("--sidebar-switch-off=") }.map { String($0.dropFirst("--sidebar-switch-off=".count)) }
+    let words = (flag ?? info.environment["DEW_SIDEBAR_SWITCH_OFF"] ?? "").split(separator: ",")
+    return Set(words.map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+  }()
+  static var reusesCells: Bool { !off.contains("reuse") }
+  static var scrollsFirst: Bool { !off.contains("scroll") }
 }
 
 /// Perf counters (read by `UIPerf`): row layouts and row-view configurations.
