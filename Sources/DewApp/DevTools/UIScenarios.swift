@@ -198,6 +198,7 @@ enum UIScenarios {
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
+      themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -645,12 +646,14 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(500))
         UIScenarios.scrollToBottom(in: window.contentView)
         try? await Task.sleep(for: .milliseconds(300))
-      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
+      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
         // The Custom theme (Arc's picker on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
-        // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards.
+        // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards;
+        // or its fill on the solid frame, or in the floating sidebar's panel (ThemeFrameFill's other two places).
         var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
         theme.grain = 0.35
-        theme.appearance = [.themepickerdark, .themegradientdark].contains(self) ? .dark : .light
+        theme.appearance = [.themepickerdark, .themegradientdark, .themesoliddark, .themefloatingdark].contains(self) ? .dark : .light
         app.preferences.customTheme = theme
         app.preferences.colorScheme = .custom
         app.updatePalette()
@@ -661,6 +664,13 @@ enum UIScenarios {
           app.commandSystem?.env.modals.present(.accountPreferences(.general))
           try? await Task.sleep(for: .milliseconds(500))
           UIScenarios.scrollToBottom(in: window.contentView)
+        case .themesolid, .themesoliddark:
+          app.forcesSolidFrame = true
+        case .themefloating, .themefloatingdark:
+          app.layout.toggleLeftPanel(focusMode: false)
+          try? await Task.sleep(for: .milliseconds(400))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+          try? await Task.sleep(for: .milliseconds(400))
         default: break
         }
         try? await Task.sleep(for: .milliseconds(600))
@@ -1421,9 +1431,15 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
+      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
         app.commandSystem?.env.modals.dismiss()
         app.showsThemePicker = false
+        if [.themesolid, .themesoliddark].contains(self) { app.forcesSolidFrame = false }
+        if [.themefloating, .themefloatingdark].contains(self) {
+          app.layout.showLeftPanel = false
+          app.layout.toggleLeftPanel(focusMode: false)
+        }
         app.preferences.customTheme = .default
         app.preferences.colorScheme = .magic
         app.updatePalette()
