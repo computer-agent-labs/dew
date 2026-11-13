@@ -114,6 +114,20 @@ final class TwinRootView: NSView {
   // MARK: Layout
 
   /// Counted as today's root host counts its passes (`RootHostingView`), so the shell-perf trials read both the same.
+  /// SwiftUI's default insertion (`.opacity`) on `motion`: from clear to full; at once without one.
+  private static func fadeIn(_ view: NSView, motion: Animation?) {
+    guard let layer = view.layer else { return }
+    guard let motion else {
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+      return
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    CATransaction.commit()
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+  }
+
   override func layout() {
     let t0 = CACurrentMediaTime()
     layoutShell()
@@ -148,17 +162,27 @@ final class TwinRootView: NSView {
     let peek = ModalLayerTwin.peekShown(app)
     var shadows = [Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)]
     if let card = geo.sideCard, let content = geo.sideContent, !app.rightPanel.showHover {
+      // `if let sideCard { SidePaneCard(…) }`: coming in, SwiftUI's default insertion: at its place, fading in on the
+      // change's curve (it was shown at once: the first frame of a side panel or split opening already showed half the
+      // move, the 120 Hz check).
+      let cardComes = sideShowsPage && sideCard.isHidden
+      let panelComes = !sideShowsPage && sidePanel.isHidden
       sideCard.isHidden = !sideShowsPage
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
       if sideShowsPage {
-        sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, motion: motion)
+        sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, motion: cardComes ? nil : motion)
+        if cardComes { Self.fadeIn(sideCard, motion: motion) }
         shadows.append(Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius))
       } else {
         sidePanel.cornerRadius = geo.cornerRadius
-        TwinLayerMotion.set(sidePanel, frame: card, animation: motion)
+        TwinLayerMotion.set(sidePanel, frame: card, animation: panelComes ? nil : motion)
         shadows.append(TwinCardShadow.Card(rect: card, cornerRadius: geo.cornerRadius, coverRadius: geo.cornerRadius))
-        sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: motion)
+        sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: panelComes ? nil : motion)
+        if panelComes {
+          Self.fadeIn(sidePanel, motion: motion)
+          Self.fadeIn(sideViews, motion: motion)
+        }
       }
     } else {
       sideCard.isHidden = true
