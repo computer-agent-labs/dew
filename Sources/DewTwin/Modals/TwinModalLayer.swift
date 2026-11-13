@@ -32,6 +32,7 @@ final class TwinModalLayer: NSView {
     backdrop.alphaValue = 0
     backdrop.isHidden = true
     backdrop.tap = { [weak system] in system?.env.modals.clickOut(keyboardShortcut: false) }
+    backdrop.app = app
     addSubview(backdrop)
     addSubview(panelShadow)
     system.modalHostingView = self
@@ -181,7 +182,11 @@ final class TwinModalLayer: NSView {
   /// The backdrop (`ModalBackdrop`): the luminosity tone and the darker surface; a click on it clicks out.
   final class Backdrop: NSView {
     var tap: (() -> Void)?
+    weak var app: AppState?
     private let surface = TwinSurfaceLayer()
+    /// `PageFrost` (blur behind the modal, macOS 26): the frame's glass over the whole window, the theme's frame colour at
+    /// its glass fill, no rim (it was the tone instead: the rename modal's backdrop 182 against today's 189).
+    private var frost: TwinPanelGlass?
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -195,13 +200,31 @@ final class TwinModalLayer: NSView {
     override var isFlipped: Bool { true }
 
     func restart(blur: Bool) {
-      if blur { TwinStub.notBuilt("blurred backdrop behind Lazy Search and its peek") }
+      if blur, LiquidGlass.isAvailable, let app {
+        let view = frost ?? {
+          let view = TwinPanelGlass(app: app)
+          view.cornerRadius = 0
+          view.showsRim = false
+          addSubview(view, positioned: .below, relativeTo: nil)
+          frost = view
+          return view
+        }()
+        view.isHidden = false
+        surface.isHidden = true
+        needsLayout = true
+        TwinStub.notBuilt("blurred backdrop's peek (Lazy Search's hover-to-peek fade)")
+        return
+      }
+      if blur { TwinStub.notBuilt("blurred backdrop before macOS 26") }
+      frost?.isHidden = true
+      surface.isHidden = false
       surface.show(TwinCommandSurfaces.backdropTone(appearance: effectiveAppearance))
     }
 
     override func layout() {
       super.layout()
       surface.frame = bounds
+      frost?.frame = bounds
     }
 
     override func mouseDown(with event: NSEvent) {}
