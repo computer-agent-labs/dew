@@ -416,9 +416,15 @@ enum TwinPrompts {
     let dismiss: () -> Void = { [weak presenter] in presenter?.remove(id: modal.id) }
     switch modal {
     case .confirmation(let request):
-      if !request.items.isEmpty { TwinStub.notBuilt("confirmation items") }
       let buttons = request.buttons.map { button in
         TwinPromptCard.Button(title: button.title, role: role(for: button.style), keys: button.keyboardShortcut ?? [], action: button.action)
+      }
+      if !request.items.isEmpty {
+        let shown = request.shownItems
+        return TwinPromptCard(app: app, title: request.title, icon: request.icon, iconFlipped: request.flipsIcon,
+                              text: request.message.isEmpty ? nil : request.message, buttons: buttons,
+                              content: TwinConfirmationItems(items: shown.items, more: shown.more), contentSpacing: 12,
+                              identifier: "modal.confirmation")
       }
       return TwinPromptCard(app: app, title: request.title, icon: request.icon, iconFlipped: request.flipsIcon,
                             text: request.message.isEmpty ? nil : request.message, buttons: buttons, identifier: "modal.confirmation")
@@ -582,6 +588,94 @@ final class TwinPermissionRows: NSView {
       let ch = check.intrinsicContentSize.height
       if apply { check.frame = CGRect(x: 0, y: y, width: width, height: ch) }
       y += ch
+    }
+    return y
+  }
+}
+
+/// `ConfirmationItemsView`: each item's symbol (13 pt medium, secondary) in a 20 × 18 box, its title (body, secondary, one
+/// line) and detail (callout, tertiary, 2 pt under), 8 pt apart; past the limit "and N more" (body, tertiary) 28 pt in.
+@MainActor
+final class TwinConfirmationItems: NSView {
+  private let items: [ConfirmationRequest.Item]
+  private var titles: [NSTextField] = []
+  private var details: [NSTextField?] = []
+  private var icons: [CALayer] = []
+  private let moreLabel: NSTextField?
+
+  init(items: [ConfirmationRequest.Item], more: Int) {
+    self.items = items
+    moreLabel = more > 0 ? TwinLabel(labelWithString: "and \(more) more") : nil
+    super.init(frame: .zero)
+    wantsLayer = true
+    for item in items {
+      let title = TwinLabel(labelWithString: item.title)
+      title.font = .systemFont(ofSize: 13)
+      title.textColor = .secondaryLabelColor
+      title.lineBreakMode = .byTruncatingTail
+      addSubview(title)
+      titles.append(title)
+      let detail: NSTextField? = item.detail.map {
+        let label = TwinWrapLabel(wrappingLabelWithString: $0)
+        label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+        label.textColor = .tertiaryLabelColor
+        label.isSelectable = false
+        return label
+      }
+      if let detail { addSubview(detail) }
+      details.append(detail)
+      let icon = TwinStillLayer()
+      layer?.addSublayer(icon)
+      icons.append(icon)
+    }
+    if let moreLabel {
+      moreLabel.font = .systemFont(ofSize: 13)
+      moreLabel.textColor = .tertiaryLabelColor
+      moreLabel.setAccessibilityIdentifier("modal.confirmation.more")
+      addSubview(moreLabel)
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { NSSize(width: TwinPromptCard.width - 40, height: place(width: TwinPromptCard.width - 40, apply: false)) }
+
+  override func layout() {
+    super.layout()
+    _ = place(width: bounds.width, apply: true)
+  }
+
+  private func place(width: CGFloat, apply: Bool) -> CGFloat {
+    var y: CGFloat = 0
+    let x: CGFloat = 28
+    for (index, title) in titles.enumerated() {
+      if index > 0 { y += 8 }
+      let top = y
+      let th = ceil(title.intrinsicContentSize.height)
+      if apply { title.frame = CGRect(x: x - 2, y: y, width: min(title.intrinsicContentSize.width, width - x + 4), height: th) }
+      y += th
+      if let detail = details[index] {
+        detail.preferredMaxLayoutWidth = width - x
+        let dh = ceil(detail.intrinsicContentSize.height)
+        y += 2
+        if apply { detail.frame = CGRect(x: x - 2, y: y, width: width - x + 4, height: dh) }
+        y += dh
+      }
+      y = max(y, top + 18)
+      if apply, let image = TwinSymbols.image(items[index].icon, pointSize: 13, weight: .medium, color: .secondaryLabelColor,
+                                              appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        icons[index].contents = image.image
+        icons[index].contentsScale = image.scale
+        icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      }
+    }
+    if let moreLabel {
+      if !titles.isEmpty { y += 8 }
+      let s = moreLabel.intrinsicContentSize
+      if apply { moreLabel.frame = CGRect(x: x - 2, y: y, width: s.width, height: s.height) }
+      y += ceil(s.height)
     }
     return y
   }
