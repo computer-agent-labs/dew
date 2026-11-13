@@ -21,9 +21,9 @@ final class TwinFolderRow: NSView {
   private var pointer: TwinPointer?
   private let app: AppState
   private(set) var folder: PageFolder
-  private let fill = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
-  private let caret = CALayer()
+  private let caret = TwinStillLayer()
   private let icon = TwinFolderIcon()
   private let title = TwinLabel(labelWithString: "")
   private let count = TwinLabel(labelWithString: "")
@@ -330,8 +330,8 @@ final class TwinFolderRow: NSView {
 /// closed (`FolderOutline`, stroked 1.3 pt, round) in the tint, else its SF Symbol two points under the box, medium.
 @MainActor
 final class TwinFolderIcon: NSView {
-  private let outline = CAShapeLayer()
-  private let glyph = CALayer()
+  private let outline = TwinStillShapeLayer()
+  private let glyph = TwinStillLayer()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -431,12 +431,12 @@ final class TwinFolderIcon: NSView {
 /// A divider's rows draw their part of its box over it.
 @MainActor
 final class TwinCardSlice: NSView {
-  private let shape = CAShapeLayer()
-  private let carve = CAShapeLayer()
-  private let carveMask = CAShapeLayer()
-  private let light = CAGradientLayer()
-  private let lightMask = CAShapeLayer()
-  private let box = CAShapeLayer()
+  private let shape = TwinStillShapeLayer()
+  private let carve = TwinStillShapeLayer()
+  private let carveMask = TwinStillShapeLayer()
+  private let light = TwinStillGradientLayer()
+  private let lightMask = TwinStillShapeLayer()
+  private let box = TwinStillShapeLayer()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -660,9 +660,9 @@ final class TwinTabActionButton: NSView {
   private let symbol: String
   private let rotation: CGFloat
   private let managesTransform: Bool
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   /// The glyph, for a row that turns it itself (a caret).
-  var glyphLayer: CALayer { glyph }
+  var glyphLayer: TwinStillLayer { glyph }
   private var hovering = false
   private var tracking: NSTrackingArea?
 
@@ -689,7 +689,7 @@ final class TwinTabActionButton: NSView {
   }
 
   /// Holds the glyph: its press scale, apart from the glyph's own turn or mirror.
-  private let pressLayer = CALayer()
+  private let pressLayer = TwinStillLayer()
   /// The glyph mirrored left to right (`scaleEffect(x: -1)`: the pop-in icon).
   var mirrored = false { didSet { needsLayout = true } }
 

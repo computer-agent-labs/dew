@@ -13,12 +13,12 @@ final class TwinAddressManager: NSView {
   private let system: AutofillSystem
   private let search: TwinPrefSearchField
   private let newButton = TwinStandardButton()
-  private let newGlyph = CALayer()
+  private let newGlyph = TwinStillLayer()
   private let card = NSView()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved addresses")
-  private let headerFill = CALayer()
+  private let headerFill = TwinStillLayer()
   private let empty = TwinWrapLabel(wrappingLabelWithString: "")
   private var rows: [TwinAddressRow] = []
   private var selection: UUID?
@@ -211,7 +211,7 @@ final class TwinAddressRow: NSView {
   private let app: AppState
   private let isSelected: Bool
   private let action: () -> Void
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let rowSymbol: String
   private let title = TwinLabel(labelWithString: "")
   private let summary = TwinLabel(labelWithString: "")
@@ -311,7 +311,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
   private var draft: SavedAddress
   private var status: String?
   private var deleteIntention = false
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let heading = TwinLabel(labelWithString: "")
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
@@ -377,11 +377,11 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
     for specs in specLines {
       var line: [(spec: Spec, chrome: CALayer, iconLayer: CALayer, text: NSTextField)] = []
       for spec in specs where editing || !draft[keyPath: spec.key].isEmpty {
-        let chrome = CALayer()
+        let chrome = TwinStillLayer()
         chrome.cornerRadius = 7
         chrome.cornerCurve = .continuous
         column.layer?.addSublayer(chrome)
-        let iconLayer = CALayer()
+        let iconLayer = TwinStillLayer()
         column.layer?.addSublayer(iconLayer)
         let value = draft[keyPath: spec.key]
         let text: NSTextField

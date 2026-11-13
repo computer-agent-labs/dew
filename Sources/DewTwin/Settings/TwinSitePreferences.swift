@@ -72,7 +72,7 @@ final class TwinSitePreferencesList: NSView {
   private let showsTitle: Bool
   private let side = NSView()
   private let title = TwinLabel(labelWithString: "All websites")
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
   private var defaultRow: TwinSitePreferenceRow?
@@ -224,8 +224,8 @@ final class TwinSitePreferenceRow: NSView {
   private let host: String
   private let selected: Bool
   private let select: () -> Void
-  private let fill = CALayer()
-  private let icon = CALayer()
+  private let fill = TwinStillLayer()
+  private let icon = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -318,7 +318,7 @@ final class TwinSitePreferencesView: NSView {
   private let editor: SitePreferenceEditor
   private let env: CommandEnvironment
   private let app: AppState
-  private let favicon = CALayer()
+  private let favicon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let reset = TwinStandardButton()
   private let resetLabel = TwinLabel(labelWithString: "Reset")

@@ -9,14 +9,14 @@ import QuartzCore
 /// around the top-right corner. Layers of their own, added under and over a pill.
 @MainActor
 final class TwinEmboss {
-  let shadow = CALayer()
-  let light = CALayer()
-  private let shadowShape = CAShapeLayer()
-  private let shadowMask = CAShapeLayer()
-  private let lineGradient = CAGradientLayer()
-  private let lineMask = CAShapeLayer()
-  private let cornerGradient = CAGradientLayer()
-  private let cornerMask = CAShapeLayer()
+  let shadow = TwinStillLayer()
+  let light = TwinStillLayer()
+  private let shadowShape = TwinStillShapeLayer()
+  private let shadowMask = TwinStillShapeLayer()
+  private let lineGradient = TwinStillGradientLayer()
+  private let lineMask = TwinStillShapeLayer()
+  private let cornerGradient = TwinStillGradientLayer()
+  private let cornerMask = TwinStillShapeLayer()
 
   init() {
     for layer in [shadow, light, shadowShape, shadowMask, lineGradient, lineMask, cornerGradient, cornerMask] {

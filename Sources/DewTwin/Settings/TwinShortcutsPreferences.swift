@@ -12,7 +12,7 @@ final class TwinShortcutsPage: NSView {
   private let app: AppState
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
-  private let fade = CAGradientLayer()
+  private let fade = TwinStillGradientLayer()
   private var parts: [NSView] = []
   private var observation: TwinObservation?
   private let search: TwinPrefSearchField
@@ -310,7 +310,7 @@ final class TwinPrefSectionLabel: NSView {
 @MainActor
 final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
   private let app: AppState
-  private let glass = CALayer()
+  private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let clear = TwinBasicButton(symbol: "xmark.circle.fill")
   var changed: (() -> Void)?
@@ -380,7 +380,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 /// `.buttonStyle(.basic)`: what's in it at 70 %, 90 % while hovered, 100 % pressed (interactive spring).
 @MainActor
 final class TwinBasicButton: NSView {
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private var symbol: String?
   private let pointSize: CGFloat
@@ -499,7 +499,7 @@ final class TwinShortcutRemapRow: NSView {
   private weak var page: TwinShortcutsPage?
   let command: PaletteCommand
   private let conflicting: Set<Shortcut>
-  private let warning = CALayer()
+  private let warning = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let revert = TwinBasicButton(title: "Revert to Default", font: TwinSettings.subtitleFont)
   private var boxes: [KeyBox] = []
@@ -642,7 +642,7 @@ final class TwinShortcutRemapRow: NSView {
   final class KeyBox: NSView {
     private weak var row: TwinShortcutRemapRow?
     let shortcut: Shortcut?
-    private let edge = CAShapeLayer()
+    private let edge = TwinStillShapeLayer()
     private var caps: [CALayer] = []
 
     init(row: TwinShortcutRemapRow, shortcut: Shortcut?) {
@@ -692,7 +692,7 @@ final class TwinShortcutRemapRow: NSView {
       let w = d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2
       var x = (bounds.width - w) / 2
       for cap in d {
-        let l = CALayer()
+        let l = TwinStillLayer()
         l.contents = cap.image
         l.contentsScale = window?.backingScaleFactor ?? 2
         l.frame = CGRect(x: x - cap.margin, y: (bounds.height - cap.layout.height) / 2 - cap.margin,
@@ -827,7 +827,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       let w = d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2
       var x = (bounds.width - w) / 2
       for cap in d {
-        let l = CALayer()
+        let l = TwinStillLayer()
         l.contents = cap.image
         l.contentsScale = window?.backingScaleFactor ?? 2
         l.frame = CGRect(x: x - cap.margin, y: 15 + ls.height + 8 - cap.margin, width: cap.layout.width + 2 * cap.margin,

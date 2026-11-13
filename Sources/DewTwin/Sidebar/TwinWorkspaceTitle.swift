@@ -14,13 +14,13 @@ import DewCore
 @MainActor
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
-  private let fill = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
   private let title = TwinLabel(labelWithString: "")
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   /// Incognito's hat and glasses before the name (14 pt, primary at 80 %).
-  private let hat = CALayer()
+  private let hat = TwinStillLayer()
   private var iconSize = CGSize.zero
-  private let more = CALayer()
+  private let more = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?

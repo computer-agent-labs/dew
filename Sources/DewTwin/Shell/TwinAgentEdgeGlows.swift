@@ -70,8 +70,8 @@ final class TwinAgentEdgeGlows: NSView {
 /// One card's glow (`AgentEdgeGlow`).
 @MainActor
 final class TwinAgentEdgeGlow: NSView {
-  private let band = CAShapeLayer()
-  private let clip = CAShapeLayer()
+  private let band = TwinStillShapeLayer()
+  private let clip = TwinStillShapeLayer()
   private var shownColour: NSColor?
 
   override init(frame: NSRect) {

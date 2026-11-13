@@ -10,7 +10,7 @@ final class TwinStandInDesktop: NSView {
   /// Drawn by Core Graphics in points, as SwiftUI's `LinearGradient` is: its lines of one colour square to the diagonal on
   /// the screen. A `CAGradientLayer` squares them in its unit space, which on a wide window turned the bottom-left corner
   /// green where today's is yellow.
-  private let gradient = CALayer()
+  private let gradient = TwinStillLayer()
   private static let colors = [NSColor(srgbRed: 0.12, green: 0.44, blue: 0.85, alpha: 1), NSColor(srgbRed: 0.95, green: 0.69, blue: 0.20, alpha: 1),
                                NSColor(srgbRed: 0.17, green: 0.71, blue: 0.45, alpha: 1), NSColor(srgbRed: 0.91, green: 0.25, blue: 0.18, alpha: 1)]
   private var stripes: [CALayer] = []
@@ -22,7 +22,7 @@ final class TwinStandInDesktop: NSView {
     layer?.addSublayer(gradient)
     layer?.masksToBounds = true
     for _ in 0..<40 {
-      let stripe = CALayer()
+      let stripe = TwinStillLayer()
       stripe.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
       stripe.actions = ["bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(stripe)

@@ -17,12 +17,12 @@ final class TwinCardManager: NSView {
   private let lockView: TwinPasswordsLock
   private let caption = TwinWrapLabel(wrappingLabelWithString: "Filled at checkout after Touch ID. On this Mac only; security codes are never saved.")
   private let newButton = TwinStandardButton()
-  private let newGlyph = CALayer()
+  private let newGlyph = TwinStillLayer()
   private let card = NSView()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved cards")
-  private let headerFill = CALayer()
+  private let headerFill = TwinStillLayer()
   private let empty = TwinWrapLabel(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [TwinAddressRow] = []
   private var selection: UUID?
@@ -247,7 +247,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
   private var values: [String: String]
   private var status: String?
   private var deleteIntention = false
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let heading = TwinLabel(labelWithString: "")
   private var views: [[(field: Field, chrome: CALayer, iconLayer: CALayer, text: NSTextField, copy: TwinBasicButton)]] = []
   private let statusLabel = TwinLabel(labelWithString: "")
@@ -304,11 +304,11 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
     for fields in Self.layout {
       var line: [(field: Field, chrome: CALayer, iconLayer: CALayer, text: NSTextField, copy: TwinBasicButton)] = []
       for field in fields where editing || !value(field.title).isEmpty {
-        let chrome = CALayer()
+        let chrome = TwinStillLayer()
         chrome.cornerRadius = 7
         chrome.cornerCurve = .continuous
         layer?.addSublayer(chrome)
-        let iconLayer = CALayer()
+        let iconLayer = TwinStillLayer()
         layer?.addSublayer(iconLayer)
         let v = value(field.title)
         let text: NSTextField

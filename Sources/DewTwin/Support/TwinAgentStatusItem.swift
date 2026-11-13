@@ -123,7 +123,7 @@ final class TwinAgentsPanel: NSView {
   }
 
   private func line(y: CGFloat, from x: CGFloat) {
-    let l = CALayer()
+    let l = TwinStillLayer()
     l.backgroundColor = NSColor.separatorColor.cgColor(in: effectiveAppearance)
     l.frame = CGRect(x: x, y: y, width: bounds.width - x, height: 1 / max(1, window?.backingScaleFactor ?? 2))
     layer?.addSublayer(l)
@@ -162,7 +162,7 @@ final class TwinAgentsPanel: NSView {
 @MainActor
 final class TwinAgentsPanelRow: NSView {
   private let agent: AgentPresence.Agent
-  private let dot = CALayer()
+  private let dot = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private let status = TwinWrapLabel(wrappingLabelWithString: "")
   private var buttons: [NSButton] = []

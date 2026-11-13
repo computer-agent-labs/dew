@@ -14,13 +14,13 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private let session: WorkspaceListSession
   private let go: (Workspace, Bool) -> Void
   private let cancel: () -> Void
-  private let fill = CALayer()
-  private let glass = CALayer()
+  private let fill = TwinStillLayer()
+  private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let scroll = NSScrollView()
   private let rowsView = FlippedRows()
   private var rows: [Row] = []
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
   private let remember = TwinLabel(labelWithString: "")
   private let toggle = NSSwitch()
   private var observation: TwinObservation?
@@ -197,10 +197,10 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   /// hovered or lit, on the accent at 10 % (r6); 10 pt in.
   final class Row: NSView {
     private let app: AppState
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
     private let goLabel = TwinLabel(labelWithString: "")
-    private let arrow = CALayer()
+    private let arrow = TwinStillLayer()
     private var tracking: NSTrackingArea?
     var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
     private var action: (() -> Void)?

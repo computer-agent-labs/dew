@@ -12,7 +12,7 @@ final class TwinFavicon: NSView {
   var tab: BrowserTab? { didSet { if tab !== oldValue { observe() } } }
   var size: CGFloat = 15 { didSet { needsLayout = true } }
   var cornerRadius: CGFloat = 3.2 { didSet { needsLayout = true } }
-  private let imageLayer = CALayer()
+  private let imageLayer = TwinStillLayer()
   private var observation: TwinObservation?
 
   init(app: AppState) {

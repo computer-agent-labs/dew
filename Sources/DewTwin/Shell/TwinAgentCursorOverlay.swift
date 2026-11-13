@@ -102,9 +102,9 @@ final class TwinAgentCursorOverlay: NSView {
 /// Motion: it appears and fades without moving.
 @MainActor
 final class TwinAgentTargetBox: NSView {
-  private let fill = CAShapeLayer()
-  private let edge = CAShapeLayer()
-  private let brackets = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
+  private let edge = TwinStillShapeLayer()
+  private let brackets = TwinStillShapeLayer()
   private var fadeTimer: Timer?
 
   override init(frame: NSRect) {
@@ -189,15 +189,15 @@ final class TwinAgentTargetBox: NSView {
 final class TwinAgentPointer: NSView {
   private let app: AppState
   /// Sways while it waits.
-  private let sway = CALayer()
+  private let sway = TwinStillLayer()
   /// Leans and presses.
-  private let glyph = CALayer()
-  private let dartEdge = CAShapeLayer()
-  private let dart = CAShapeLayer()
+  private let glyph = TwinStillLayer()
+  private let dartEdge = TwinStillShapeLayer()
+  private let dart = TwinStillShapeLayer()
   private let tagView = NSView()
-  private let tagGlass = CALayer()
-  private let tagTint = CALayer()
-  private let dot = CALayer()
+  private let tagGlass = TwinStillLayer()
+  private let tagTint = TwinStillLayer()
+  private let dot = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private var tip: CGPoint?
   private var serial: Int?

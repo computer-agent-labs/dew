@@ -7,8 +7,8 @@ import DewCore
 /// at once (its transition runs with no animation around it).
 @MainActor
 final class TwinNumberBadge: NSView {
-  private let disc = CALayer()
-  private let digit = CALayer()
+  private let disc = TwinStillLayer()
+  private let digit = TwinStillLayer()
   private(set) var number = 0
   private var size: CGSize = .zero
 

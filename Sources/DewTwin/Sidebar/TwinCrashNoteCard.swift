@@ -178,7 +178,7 @@ final class TwinCrashNoteCard: NSView {
   /// ✕: 18 pt, its glyph (9.5 pt bold) in the secondary colour at 90 %, a faint chip under it on hover (r5).
   final class CloseButton: NSView {
     var action: (() -> Void)?
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
 

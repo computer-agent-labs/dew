@@ -103,7 +103,7 @@ enum TwinAccountPreferences {
 final class TwinAccountProfileRow: NSView {
   private let app: AppState
   private let profile: DewAccount.Profile
-  private let avatar = CALayer()
+  private let avatar = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private let email: TwinCopyField
   private let method = TwinLabel(labelWithString: "")
@@ -253,8 +253,8 @@ enum TwinAvatarImages {
 @MainActor
 final class TwinCopyField: NSView {
   private let label = TwinLabel(labelWithString: "")
-  private let icon = CALayer()
-  private let fill = CALayer()
+  private let icon = TwinStillLayer()
+  private let fill = TwinStillLayer()
   private var hovering = false
   private var copied = false
   private var tracking: NSTrackingArea?
@@ -405,9 +405,9 @@ final class TwinAutoSyncGrid: NSView {
     private let app: AppState
     private let selected: Bool
     private let action: (() -> Void)?
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     /// The accent over the background while chosen or hovered.
-    private let tint = CALayer()
+    private let tint = TwinStillLayer()
     private let iconSpec: Icon
     private let title = TwinWrapLabel(wrappingLabelWithString: "")
     private let text = TwinWrapLabel(wrappingLabelWithString: "")

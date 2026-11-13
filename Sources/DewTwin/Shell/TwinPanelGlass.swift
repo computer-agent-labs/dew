@@ -18,9 +18,9 @@ final class TwinPanelGlass: NSView {
   /// The view the glass's fill is: what's drawn over it blends with the fill, as SwiftUI's views over a `PanelGlass` do.
   var contentView: NSView { fill }
   private var glass: NSView?
-  private let darkRim = CAShapeLayer()
-  private let lightRim = CAGradientLayer()
-  private let lightRimMask = CAShapeLayer()
+  private let darkRim = TwinStillShapeLayer()
+  private let lightRim = TwinStillGradientLayer()
+  private let lightRimMask = TwinStillShapeLayer()
   private var observation: TwinObservation?
 
   init(app: AppState) {

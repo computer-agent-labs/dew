@@ -143,7 +143,7 @@ final class TwinShellModalLayer: NSView {
   /// The backdrop: clear for a Peek, else grey at 30 % in luminosity with its hole; a click on it (outside the hole) taps.
   final class Backdrop: NSView {
     var tap: (() -> Void)?
-    private let tone = CAShapeLayer()
+    private let tone = TwinStillShapeLayer()
     private var hole = CGRect.zero
 
     override init(frame: NSRect) {
@@ -252,8 +252,8 @@ final class TwinPeek: NSView {
   let handle: any BrowserHandle
   private let sourceTabID: UUID
   private let presenter: ModalPresenter
-  private let ground = CALayer()
-  private let outline = CAShapeLayer()
+  private let ground = TwinStillLayer()
+  private let outline = TwinStillShapeLayer()
   private let page = BrowserContainerView()
   private let buttons: TwinPeekButtons
   private var opened = false
@@ -347,7 +347,7 @@ final class TwinPeek: NSView {
   private static func openLikeAnEye(_ layer: CALayer, size: CGSize, cornerRadius: CGFloat) {
     let full = CGRect(origin: .zero, size: size)
     let slit = CGRect(x: 0, y: 0, width: size.width * slitWidthShare, height: slitHeight)
-    let mask = CALayer()
+    let mask = TwinStillLayer()
     mask.backgroundColor = NSColor.black.cgColor
     mask.cornerRadius = cornerRadius
     mask.cornerCurve = .continuous
@@ -488,11 +488,11 @@ final class TwinPeekButtons: NSView {
     private let app: AppState
     private let symbol: String
     private let action: () -> Void
-    private let fill = CAShapeLayer()
-    private let tint = CAShapeLayer()
-    private let hover = CAShapeLayer()
+    private let fill = TwinStillShapeLayer()
+    private let tint = TwinStillShapeLayer()
+    private let hover = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
@@ -673,9 +673,9 @@ final class TwinPopupStack: NSView {
     private let presenter: ModalPresenter
     private let handle: any BrowserHandle
     private let page = BrowserContainerView()
-    private let ground = CALayer()
-    private let outline = CAShapeLayer()
-    private let dim = CALayer()
+    private let ground = TwinStillLayer()
+    private let outline = TwinStillShapeLayer()
+    private let dim = TwinStillLayer()
 
     init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
       self.app = app
@@ -742,7 +742,7 @@ final class TwinPopupStack: NSView {
     private let done = TwinTopBarButton(symbol: "checkmark", identifier: "popup.done")
     private let popOut = TwinTopBarButton(symbol: "pip.exit", identifier: "popup.popOut")
     private let side = TwinTopBarButton(symbol: "rectangle.righthalf.inset.fill.arrow.right", identifier: "popup.sendToSide")
-    private let dividers = [CALayer(), CALayer()]
+    private let dividers = [TwinStillLayer(), TwinStillLayer()]
     private var toolTips: [TwinToolTip] = []
     private var entrance: BrowserID?
 

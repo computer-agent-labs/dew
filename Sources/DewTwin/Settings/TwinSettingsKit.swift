@@ -53,7 +53,7 @@ final class TwinSettingsPage: NSView {
   private let app: AppState
   private let scroll = NSScrollView()
   private let column = Flipped()
-  private let fade = CAGradientLayer()
+  private let fade = TwinStillGradientLayer()
   private let build: () -> [TwinSettings.Group]
   private var groups: [TwinSettingsGroupView] = []
   /// What the groups were built from: a change to it builds them again (SwiftUI's body re-reading what it shows).
@@ -124,8 +124,8 @@ final class TwinSettingsGroupView: NSView {
   private let group: TwinSettings.Group
   private let label = TwinLabel(labelWithString: "")
   private let footer = TwinWrapLabel(wrappingLabelWithString: "")
-  private let card = CALayer()
-  private let edge = CAShapeLayer()
+  private let card = TwinStillLayer()
+  private let edge = TwinStillShapeLayer()
   private var rows: [TwinSettingsRowView] = []
   private var hairlines: [CALayer] = []
 
@@ -152,7 +152,7 @@ final class TwinSettingsGroupView: NSView {
     rows = group.rows.map { TwinSettingsRowView(app: app, row: $0, changed: changed) }
     for row in rows { addSubview(row) }
     for _ in rows.dropFirst() {
-      let line = CALayer()
+      let line = TwinStillLayer()
       layer?.addSublayer(line)
       hairlines.append(line)
     }
@@ -218,7 +218,7 @@ final class TwinSettingsRowView: NSView {
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
   private var control: NSView?
   private var custom: NSView?
-  private let chevron = CALayer()
+  private let chevron = TwinStillLayer()
   private let value = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?

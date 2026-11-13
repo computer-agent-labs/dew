@@ -20,7 +20,7 @@ final class TwinTabRow: NSView {
   private(set) var tab: BrowserTab
   private var section: TabListSection
   private var isSubTab: Bool
-  private let fill = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
@@ -28,14 +28,14 @@ final class TwinTabRow: NSView {
   /// Rename (TabRowView's `SidebarTextField`): the field over the title, and what's typed.
   private var renameField: SidebarNSTextField?
   /// The dragged page's place in the list (TabRowCell): a dashed outline, lit where it lands.
-  private let dropOutline = CAShapeLayer()
+  private let dropOutline = TwinStillShapeLayer()
   private var mouseDownPoint: CGPoint?
   private var renameText = ""
   /// `SubTabIndicator`: a sub-page's L of 2 pt dots in the 25 pt slot before its pill.
-  private let subTabDots = CAShapeLayer()
+  private let subTabDots = TwinStillShapeLayer()
   /// `LockToggle` on a locked page (closed, filled): bold 13 pt, primary at 60 %, the box at 85 %, half that on a row
   /// that isn't active.
-  private let lock = CALayer()
+  private let lock = TwinStillLayer()
   /// The favicon's look by the page's state (`TabRowIcon`): faded and greyed while unloaded, a touch more saturated once
   /// it shows (`.saturation(showActive ? 1.1 : 0.2)`).
   private let faviconSaturation: CIFilter? = {

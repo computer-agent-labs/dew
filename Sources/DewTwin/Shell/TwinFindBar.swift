@@ -21,7 +21,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private let field = NSTextField()
   private let previous = TwinTopBarButton(symbol: "chevron.left", identifier: "findBar.previous")
   private let next = TwinTopBarButton(symbol: "chevron.right", identifier: "findBar.next")
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
   private let done = DoneButton()
   private var pendingFind: DispatchWorkItem?
   private var observation: TwinObservation?

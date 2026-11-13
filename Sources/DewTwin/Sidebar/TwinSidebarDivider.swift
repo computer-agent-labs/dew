@@ -9,7 +9,7 @@ import DewCore
 @MainActor
 final class TwinSidebarDivider: NSView {
   private let app: AppState
-  private let bar = CALayer()
+  private let bar = TwinStillLayer()
   private var showBar = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
   private var hoverWork: DispatchWorkItem?

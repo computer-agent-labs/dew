@@ -22,8 +22,8 @@ final class TwinLazySearch: NSView {
   private let sessionID: UUID?
   private let clip = TwinSettingsPage.Flipped()  // top-down: its children are framed from the top
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
-  private let headerIcon = CALayer()
+  private let outline = TwinStillShapeLayer()
+  private let headerIcon = TwinStillLayer()
   private let field: TwinNavigableField
   private let ghost = TwinLabel(labelWithString: "")
   private var chips: [ModifierChipView] = []
@@ -525,13 +525,13 @@ final class TwinLazySearch: NSView {
     private var option: LazySearchOption?
     private var index = 0
     private let surface = TwinSurfaceLayer()
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let subtitle = TwinLabel(labelWithString: "")
     private let right = TwinLabel(labelWithString: "")
     private let action = TwinLabel(labelWithString: "")
-    private let chevron = CALayer()
-    private let subtitleIcon = CALayer()
+    private let chevron = TwinStillLayer()
+    private let subtitleIcon = TwinStillLayer()
     private var caps: [CALayer] = []
     private var tracking: NSTrackingArea?
     private var surfaceKey = ""
@@ -728,8 +728,8 @@ final class TwinLazySearch: NSView {
   final class FilterChip: NSView {
     private let remove: () -> Void
     private let label = TwinLabel(labelWithString: "")
-    private let glyph = CALayer()
-    private let fill = CALayer()
+    private let glyph = TwinStillLayer()
+    private let fill = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -792,8 +792,8 @@ final class TwinLazySearch: NSView {
   /// type or open here is saved." (12 pt, secondary), 8 pt apart, 16 pt in and 8 above and below, on the incognito
   /// frame's lavender at 14 % in the card's top corners.
   final class IncognitoBanner: NSView {
-    private let fill = CALayer()
-    private let hat = CALayer()
+    private let fill = TwinStillLayer()
+    private let hat = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "Incognito")
     private let note = TwinLabel(labelWithString: "Nothing you type or open here is saved.")
 
@@ -859,7 +859,7 @@ final class TwinLazySearch: NSView {
   /// ⌥⌘N's ×: 11 pt bold, primary at 45 % (70 % hovered) on primary 7 % (12 %), 24 pt, r6; closes the bar as Esc does.
   final class CloseButton: NSView {
     var action: (() -> Void)?
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -917,13 +917,13 @@ final class TwinLazySearch: NSView {
     private var option: LazySearchOption?
     private var index = 0
     private let surface = TwinSurfaceLayer()
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let site = TwinLabel(labelWithString: "")
     private let passage = TwinLabel(labelWithString: "")
     private let right = TwinLabel(labelWithString: "")
     private let action = TwinLabel(labelWithString: "")
-    private let chevron = CALayer()
+    private let chevron = TwinStillLayer()
     private var tracking: NSTrackingArea?
     private var surfaceKey = ""
 
@@ -1077,8 +1077,8 @@ final class TwinLazySearch: NSView {
   final class SecondaryPill: NSView {
     private let model: LazySearchModel
     private let label = TwinLabel(labelWithString: "")
-    private let command = CALayer()
-    private let ret = CALayer()
+    private let command = TwinStillLayer()
+    private let ret = TwinStillLayer()
     private var tracking: NSTrackingArea?
 
     init(model: LazySearchModel) {
@@ -1248,15 +1248,15 @@ extension TwinLazySearch {
     private var option: LazySearchOption?
     private var index = 0
     private let surface = TwinSurfaceLayer()
-    private let picked = CALayer()
+    private let picked = TwinStillLayer()
     private let content = NSView()
-    private let icon = CALayer()
-    private let box = CALayer()
+    private let icon = TwinStillLayer()
+    private let box = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let site = TwinLabel(labelWithString: "")
     private let time = TwinLabel(labelWithString: "")
     private let action = TwinLabel(labelWithString: "")
-    private let chevron = CALayer()
+    private let chevron = TwinStillLayer()
     private var surfaceKey = ""
     private var slidOut = false
     private var tracking: NSTrackingArea?

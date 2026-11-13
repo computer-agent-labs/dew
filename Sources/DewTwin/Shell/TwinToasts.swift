@@ -280,11 +280,11 @@ final class TwinToasts: NSView {
     private let app: AppState
     private var toast: Toast?
     private var glass: NSView?
-    private let fill = CALayer()
-    private let hairline = CAShapeLayer()
+    private let fill = TwinStillLayer()
+    private let hairline = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
     private let content = FlippedView()
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let text = TwinWrapLabel(wrappingLabelWithString: "")
     private let struck = TwinLabel(labelWithString: "")
@@ -292,8 +292,8 @@ final class TwinToasts: NSView {
     private let dismiss = PillButton()
     private let primary = PillButton()
     private let secondary = PillButton()
-    private let progressTrack = CALayer()
-    private let progressBar = CALayer()
+    private let progressTrack = TwinStillLayer()
+    private let progressBar = TwinStillLayer()
     private var caps: [CALayer] = []
     private var scale: CGFloat = 1
 
@@ -509,7 +509,7 @@ final class TwinToasts: NSView {
   final class PillButton: NSView {
     var action: (() -> Void)?
     private let label = TwinLabel(labelWithString: "")
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)

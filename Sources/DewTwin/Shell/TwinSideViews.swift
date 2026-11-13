@@ -12,7 +12,7 @@ final class TwinSideViews: NSView {
   private var current: (type: String, view: NSView)?
   /// The band's hairline over the view (`ToolbarBandDivider`): primary at 5 %, one pixel, at the band's edge (and the
   /// card's outline inset) as it opens or closes, never fading.
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
 
   init(app: AppState) {
     self.app = app

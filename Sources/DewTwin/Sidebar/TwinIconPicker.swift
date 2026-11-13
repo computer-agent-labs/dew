@@ -19,8 +19,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private var query = ""
   private var tabButtons: [TabButton] = []
   private let defaultButton = NSButton()
-  private let searchBox = CALayer()
-  private let glass = CALayer()
+  private let searchBox = TwinStillLayer()
+  private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let scroll = NSScrollView()
   private let grid: Grid

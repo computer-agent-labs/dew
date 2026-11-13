@@ -175,7 +175,7 @@ final class TwinPasswordManager: NSView {
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved credentials")
-  private let headerFill = CALayer()
+  private let headerFill = TwinStillLayer()
   private let empty = TwinWrapLabel(wrappingLabelWithString: "")
   private var rows: [TwinCredentialRow] = []
   private var selection: SavedCredential?
@@ -199,7 +199,7 @@ final class TwinPasswordManager: NSView {
       let button = TwinStandardButton()
       button.scaleAmount = 0.97
       button.content.wantsLayer = true
-      let glyph = CALayer()
+      let glyph = TwinStillLayer()
       glyph.name = icon
       button.content.layer?.addSublayer(glyph)
       button.setAccessibilityLabel(label)
@@ -421,7 +421,7 @@ final class TwinPasswordManager: NSView {
 @MainActor
 final class TwinPasswordsLock: NSView {
   private let app: AppState
-  private let key = CALayer()
+  private let key = TwinStillLayer()
   private let title: NSTextField
   private let text: NSTextField
   private let symbol: String
@@ -503,7 +503,7 @@ final class TwinCredentialRow: NSView {
   private let credential: SavedCredential
   private let isSelected: Bool
   private let action: () -> Void
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let site = TwinLabel(labelWithString: "")
   private let user = TwinLabel(labelWithString: "")
   private var hovering = false
@@ -595,13 +595,13 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private var password: String
   private var status: String?
   private var deleteIntention = false
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let heading = TwinLabel(labelWithString: "")
   private let statusLabel = TwinLabel(labelWithString: "")
   private let warning = TwinLabel(labelWithString: "⚠️ Deleting credentials can not be reverted.")
   private var fields: [Field] = []
   private let generator = TwinBasicButton(symbol: "slider.horizontal.3")
-  private let generatorFill = CALayer()
+  private let generatorFill = TwinStillLayer()
   private var buttons: [TwinStandardButton] = []
   private var popover: NSPopover?
 
@@ -669,10 +669,10 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     ]
     if editing { specs.append(("Label", "tag.fill", "label (optional)", label, false)) }
     for (title, symbol, placeholder, value, secure) in specs {
-      let iconLayer = CALayer()
+      let iconLayer = TwinStillLayer()
       iconLayer.name = symbol
       layer?.addSublayer(iconLayer)
-      let chrome = CALayer()
+      let chrome = TwinStillLayer()
       chrome.cornerRadius = 7
       chrome.cornerCurve = .continuous
       layer?.addSublayer(chrome)
@@ -934,7 +934,7 @@ final class TwinPasswordGenerator: NSView {
   private let minLabel = TwinLabel(labelWithString: "\(PasswordGenerator.lengthRange.lowerBound)")
   private let maxLabel = TwinLabel(labelWithString: "\(PasswordGenerator.lengthRange.upperBound)")
   private var toggles: [(NSTextField, NSSwitch, WritableKeyPath<PasswordGenerator, Bool>)] = []
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
   private let output = TwinLabel(labelWithString: "")
   private let cancel = TwinStandardButton()
   private let save = TwinStandardButton()

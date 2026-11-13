@@ -9,11 +9,11 @@ import DewCore
 /// keyframes made once. Reduced motion: the trace still and drawn at once, the broom at rest.
 @MainActor
 final class TwinTidyWave {
-  let layer = CALayer()
-  private let glow = CAShapeLayer()
-  private let line = CAShapeLayer()
-  private let rest = CALayer()
-  private let ahead = CALayer()
+  let layer = TwinStillLayer()
+  private let glow = TwinStillShapeLayer()
+  private let line = TwinStillShapeLayer()
+  private let rest = TwinStillLayer()
+  private let ahead = TwinStillLayer()
   private var startedAt: CFTimeInterval?
   private var width: CGFloat = 0
   private var settleToken = 0
@@ -171,9 +171,9 @@ final class TwinTidyWave {
 /// 24 pt drawing) runs 85 % of the way up the swoosh's curve and back, the broom leaning up to 17° about it.
 @MainActor
 final class TwinTidyBroom {
-  let layer = CALayer()
-  private let swoosh = CALayer()
-  private let body = CALayer()
+  let layer = TwinStillLayer()
+  private let swoosh = TwinStillLayer()
+  private let body = TwinStillLayer()
   static let glyph: CGFloat = 15
 
   init() {

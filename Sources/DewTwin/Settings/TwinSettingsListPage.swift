@@ -40,8 +40,8 @@ final class TwinSettingsListPage: NSView {
   private let loading = TwinLoadingText(text: "loading")
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
-  private let card = CALayer()
-  private let edge = CAShapeLayer()
+  private let card = TwinStillLayer()
+  private let edge = TwinStillShapeLayer()
   private var rows: [TwinListRow] = []
   private var hairlines: [CALayer] = []
   private let actionButton = TwinStandardButton()
@@ -125,7 +125,7 @@ final class TwinSettingsListPage: NSView {
     hairlines = []
     for r in rows { column.addSubview(r) }
     for _ in rows.dropFirst() {
-      let line = CALayer()
+      let line = TwinStillLayer()
       column.layer?.addSublayer(line)
       hairlines.append(line)
     }
@@ -218,7 +218,7 @@ final class TwinSettingsListPage: NSView {
 /// `SettingsBackLink`: a 11 pt semibold ‹ and the tab's title in grey, 14 pt in.
 @MainActor
 final class TwinBackLink: NSView {
-  private let chevron = CALayer()
+  private let chevron = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
 
@@ -327,11 +327,11 @@ final class TwinLoadingText: NSView {
 @MainActor
 final class TwinSelectableRow: NSView, TwinListRow {
   private let app: AppState
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let iconSpec: IconSpec
   private let title = TwinLabel(labelWithString: "")
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
-  private let check = CALayer()
+  private let check = TwinStillLayer()
   private let selected: Bool
   private let hoverEnabled: () -> Bool
   private let toggle: () -> Void
@@ -459,8 +459,8 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
 
   private let app: AppState
   private let label = TwinLabel(labelWithString: "")
-  private let chevron = CALayer()
-  private let hover = CALayer()
+  private let chevron = TwinStillLayer()
+  private let hover = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var popover: NSPopover?
@@ -591,7 +591,7 @@ final class TwinMenuCellList: NSView {
     private let cell: TwinSettingsMenuButton.Cell
     private let close: () -> Void
     private let label = TwinLabel(labelWithString: "")
-    private let badge = CALayer()
+    private let badge = TwinStillLayer()
     private let initial = TwinLabel(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -730,8 +730,8 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
   private let emoji = TwinLabel(labelWithString: "")
   private let title = TwinLabel(labelWithString: "")
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
-  private let check = CALayer()
-  private let versions = CALayer()
+  private let check = TwinStillLayer()
+  private let versions = TwinStillLayer()
   private let toggleSwitch = NSSwitch()
   private var hovering = false
   private var tracking: NSTrackingArea?

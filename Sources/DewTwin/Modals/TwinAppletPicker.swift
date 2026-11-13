@@ -17,12 +17,12 @@ final class TwinAppletPicker: NSView {
   private var restingPointer: CGPoint?
   private let visited: [AppletChoice]
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
-  private let titleIcon = CALayer()
+  private let outline = TwinStillShapeLayer()
+  private let titleIcon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "Add an applet")
   private let subtitle = TwinLabel(labelWithString: "")
-  private let fieldBox = CAShapeLayer()
-  private let glassGlyph = CALayer()
+  private let fieldBox = TwinStillShapeLayer()
+  private let glassGlyph = TwinStillLayer()
   private var navigable: TwinNavigableField!
   private let scroll = NSScrollView()
   private let content = FlippedContent()
@@ -291,12 +291,12 @@ final class TwinAppletPicker: NSView {
     private let app: AppState
     let choice: AppletChoice
     private let address: Bool
-    private let shape = CAShapeLayer()
-    private let favicon = CALayer()
+    private let shape = TwinStillShapeLayer()
+    private let favicon = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
     private let pin = TwinLabel(labelWithString: "")
-    private let pinBox = CAShapeLayer()
-    private let check = CALayer()
+    private let pinBox = TwinStillShapeLayer()
+    private let check = TwinStillLayer()
     private var highlighted = false
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?

@@ -11,7 +11,7 @@ import DewCore
 @MainActor
 final class TwinNewPage: NSView {
   private let app: AppState
-  private let gradient = CAGradientLayer()
+  private let gradient = TwinStillGradientLayer()
   private var look: NewPageBackdrop.Look?
   private var timer: Timer?
   private var observation: TwinObservation?

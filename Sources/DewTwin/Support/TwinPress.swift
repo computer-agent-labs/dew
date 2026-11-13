@@ -45,7 +45,7 @@ final class TwinPress {
 /// from its start as the text fades to 50 %, easing over 0.2 s (after 0.2 s when it comes), and back.
 @MainActor
 final class TwinStrikethrough {
-  let bar = CALayer()
+  let bar = TwinStillLayer()
   private var shown = false
 
   init() {

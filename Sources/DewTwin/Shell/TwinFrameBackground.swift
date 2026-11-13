@@ -20,7 +20,7 @@ final class TwinFrameBackground: NSView {
   private let fill = NSView()
   private var glass: NSView?
   /// The accent at 35 % over the frame colour, inside the glass frame (focus glass).
-  private let accent = CALayer()
+  private let accent = TwinStillLayer()
   /// The glass frame's content: the frame colour and the accent over it.
   private let glassContent = NSView()
   /// A solid frame's focus glass, behind the colour.

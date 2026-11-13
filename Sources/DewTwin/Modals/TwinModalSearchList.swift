@@ -70,7 +70,7 @@ final class TwinModalSearchList: NSView {
   private let iconColorOverride: ((TwinModalOption?) -> NSColor?)?
   private let showSettingsOverride: ((TwinModalOption?) -> Bool?)?
   private let settingsView: NSView?
-  private let settingsDivider = CALayer()
+  private let settingsDivider = TwinStillLayer()
   private var showSettings: Bool
   private var text: String
   private var highlight = 0
@@ -83,8 +83,8 @@ final class TwinModalSearchList: NSView {
   }
   private var flagsMonitor: Any?
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
-  private let headerIcon = CALayer()
+  private let outline = TwinStillShapeLayer()
+  private let headerIcon = TwinStillLayer()
   private let fixed = TwinLabel(labelWithString: "")
   private var navigable: TwinNavigableField!
   private let done = TwinLabel(labelWithString: "Done 🎉")
@@ -434,7 +434,7 @@ final class TwinModalSearchList: NSView {
     var onClick: (() -> Void)?
     private let app: AppState
     private let surface = TwinSurfaceLayer()
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let subtitle = TwinLabel(labelWithString: "")
     private let right = TwinLabel(labelWithString: "")
@@ -526,7 +526,7 @@ final class TwinModalSearchList: NSView {
       let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
       if highlighted, key != surfaceKey {
         surfaceKey = key
-        let flat = CALayer()
+        let flat = TwinStillLayer()
         flat.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
         flat.backgroundColor = TwinCommandSurfaces.hoveredColor(tint: tint, over: app.palette.background, appearance: appearance).cgColor
         surface.show([flat])
@@ -594,7 +594,7 @@ final class TwinModalSearchList: NSView {
   /// coming up 50 pt and fading in after `showAfter`.
   final class HintPill: NSView {
     private let glass: TwinPanelGlass
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
     private let hint: Hint
 
@@ -795,9 +795,9 @@ final class TwinRenameTabModal: NSView {
   private let tabID: UUID
   private var text: String
   private var taskComplete = false
-  private let well = CALayer()
-  private let icon = CALayer()
-  private let outline = CAShapeLayer()
+  private let well = TwinStillLayer()
+  private let icon = TwinStillLayer()
+  private let outline = TwinStillShapeLayer()
   private let done = TwinLabel(labelWithString: "Done 🎉")
   private var navigable: TwinNavigableField!
 
@@ -908,7 +908,7 @@ final class TwinSpinner: NSView {
   private let reason: SpinnerReason
   private let fill = NSView()
   private var glass: NSView?
-  private let emoji = CALayer()
+  private let emoji = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private let note = TwinWrapLabel(wrappingLabelWithString: "This could take up to a few minutes.")
   private var dots = 0

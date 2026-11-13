@@ -22,10 +22,10 @@ final class TwinDividerRow: NSView {
   private(set) var folder: PageFolder
   private var card: SidebarRow.CardEdges?
   private let slice = TwinCardSlice()
-  private let fill = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
-  private let dropOutline = CAShapeLayer()
-  private let dashes = CAShapeLayer()
+  private let dropOutline = TwinStillShapeLayer()
+  private let dashes = TwinStillShapeLayer()
   private let icon = TwinFolderIcon()
   private let title = TwinLabel(labelWithString: "")
   private let count = TwinLabel(labelWithString: "")

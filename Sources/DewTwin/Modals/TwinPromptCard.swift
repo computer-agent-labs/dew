@@ -37,8 +37,8 @@ final class TwinPromptCard: NSView {
 
   private let app: AppState
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
-  private let icon = CALayer()
+  private let outline = TwinStillShapeLayer()
+  private let icon = TwinStillLayer()
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private var buttons: [ActionButton] = []
@@ -256,7 +256,7 @@ final class TwinPromptCard: NSView {
     private let app: AppState
     private let spec: Button
     private let label = TwinLabel(labelWithString: "")
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
@@ -341,7 +341,7 @@ final class TwinPromptCard: NSView {
           let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc", "shift"]
           if !special.contains(symbol), symbol != "/", !(symbol.count == 1 || symbol.allSatisfy(\.isNumber)),
              let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: effectiveAppearance, scale: scale) {
-            let l = CALayer()
+            let l = TwinStillLayer()
             l.contents = image.image
             l.contentsScale = image.scale
             l.frame = CGRect(x: x, y: (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -495,7 +495,7 @@ final class TwinPermissionRows: NSView {
       label.isSelectable = false
       addSubview(label)
       labels.append(label)
-      let icon = CALayer()
+      let icon = TwinStillLayer()
       layer?.addSublayer(icon)
       icons.append(icon)
     }

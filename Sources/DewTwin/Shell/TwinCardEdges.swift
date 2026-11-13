@@ -9,7 +9,7 @@ import QuartzCore
 /// over on the Peek's spring, as today's.
 @MainActor
 final class TwinCardEdges {
-  let layer = CALayer()
+  let layer = TwinStillLayer()
   private var look: PeekCardEdgesView.Look?
 
   init() {

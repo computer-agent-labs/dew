@@ -183,7 +183,7 @@ final class TwinCheatSheet: NSView {
           let rowHeight = max(capsHeight, ls.height)
           label.frame.origin.y = y + (rowHeight - ls.height) / 2
           let cx = width - max(keycapWidth, capsWidth)
-          let line = CALayer()
+          let line = TwinStillLayer()
           line.backgroundColor = NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance)
           line.cornerRadius = 1
           line.frame = CGRect(x: label.frame.maxX + 8 + 5, y: y + rowHeight / 2 - 0.5, width: max(0, cx - 8 - 5 - (label.frame.maxX + 8 + 5)), height: 1)

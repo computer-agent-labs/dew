@@ -191,7 +191,7 @@ final class TwinContentNavigationButton: NSView {
 final class TwinIncognitoNewPage: NSView {
   private let fill = NSView()
   private var glass: NSView?
-  private let hat = CALayer()
+  private let hat = TwinStillLayer()
   private let line = TwinWrapLabel(wrappingLabelWithString: "")
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 

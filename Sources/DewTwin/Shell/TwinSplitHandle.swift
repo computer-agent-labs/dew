@@ -10,7 +10,7 @@ import DewCore
 @MainActor
 final class TwinSplitHandle: NSView {
   private let app: AppState
-  private let pill = CAShapeLayer()
+  private let pill = TwinStillShapeLayer()
   private var hovering = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
   private var tracking: NSTrackingArea?

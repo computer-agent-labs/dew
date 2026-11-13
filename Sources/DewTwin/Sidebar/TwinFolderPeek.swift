@@ -179,8 +179,8 @@ final class TwinFolderPeekBubble: NSView {
   private let shadowView = TwinCardShadow(style: .glassPanel)
   private let fill = NSView()
   private var glass: NSView?
-  private let glassMask = CAShapeLayer()
-  private let solid = CAShapeLayer()
+  private let glassMask = TwinStillShapeLayer()
+  private let solid = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let resized: () -> Void
   var layoutBubble: TwinPeekBubble.Layout? { didSet { if layoutBubble != oldValue { needsLayout = true } } }
@@ -287,9 +287,9 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   private var query = ""
   private var selected: Int?
   private var hoveredID: UUID?
-  private let glassGlyph = CALayer()
+  private let glassGlyph = TwinStillLayer()
   private let field = NSTextField()
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
   private let scroll = NSScrollView()
   private let content = Flipped()
   private let empty = TwinLabel(labelWithString: "No pages match")
@@ -475,7 +475,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     private let divider: PageDivider
     private let icon = TwinFolderIcon()
     private let name = TwinLabel(labelWithString: "")
-    private let dashes = CAShapeLayer()
+    private let dashes = TwinStillShapeLayer()
 
     init(app: AppState, divider: PageDivider) {
       self.app = app
@@ -519,9 +519,9 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   final class PageRow: NSView {
     let page: BrowserTab
     private let app: AppState
-    private let fill = CAShapeLayer()
-    private let shine = CAGradientLayer()
-    private let shineMask = CAShapeLayer()
+    private let fill = TwinStillShapeLayer()
+    private let shine = TwinStillGradientLayer()
+    private let shineMask = TwinStillShapeLayer()
     private let favicon: TwinFavicon
     private let title = TwinLabel(labelWithString: "")
     private let subtitle = TwinLabel(labelWithString: "")

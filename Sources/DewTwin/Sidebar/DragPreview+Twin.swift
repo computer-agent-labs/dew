@@ -137,11 +137,11 @@ final class TwinTabDragPreview: NSView {
   private let session: TabDragSession
   private let rowWidth: CGFloat
   private let row = NSView()
-  private let stackRow = CALayer()
+  private let stackRow = TwinStillLayer()
   private let badge = TwinLabel(labelWithString: "")
   private let badgeView = NSView()
   private let mini = NSView()
-  private let stackMini = CALayer()
+  private let stackMini = TwinStillLayer()
   private let favicon: TwinFavicon
   private let miniFavicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
@@ -227,7 +227,7 @@ final class TwinTabDragPreview: NSView {
     shadow(mini.layer!, appearance: appearance, opacity: 0.2)
     if mini.layer?.sublayers?.contains(where: { $0.name == "light" }) != true {
       for (index, color) in [NSColor.accentComplement, .accentMain, .accentSide].enumerated() {
-        let light = CALayer()
+        let light = TwinStillLayer()
         light.name = "light"
         light.backgroundColor = color.cgColor(in: appearance)
         light.cornerRadius = 3.5

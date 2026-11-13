@@ -14,7 +14,7 @@ final class TwinPreferences: NSView {
   private let app: AppState
   private var selected: PreferencesCategory
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
+  private let outline = TwinStillShapeLayer()
   private let close = CloseButton()
   private let title = TwinLabel(labelWithString: "Dew Settings")
   private var tabs: [Tab] = []
@@ -140,7 +140,7 @@ final class TwinPreferences: NSView {
     var action: (() -> Void)?
     var isSelected = false { didSet { needsLayout = true } }
     private let app: AppState
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -203,8 +203,8 @@ final class TwinPreferences: NSView {
   /// `PrefCloseButton`: a 12 pt mild-danger light, its × (8 pt bold, black at 50 % multiplied) on hover.
   final class CloseButton: NSView {
     var action: (() -> Void)?
-    private let fill = CALayer()
-    private let glyph = CALayer()
+    private let fill = TwinStillLayer()
+    private let glyph = TwinStillLayer()
     private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {

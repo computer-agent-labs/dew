@@ -530,8 +530,8 @@ final class TwinSignInColumn: NSView {
 /// 9 pt after it, its capitals centred on the tile.
 @MainActor
 final class TwinSignInLogo: NSView {
-  private let tile = CALayer()
-  private let edge = CAShapeLayer()
+  private let tile = TwinStillLayer()
+  private let edge = TwinStillShapeLayer()
   private let label = TwinLabel(labelWithString: "Dew")
 
   override init(frame: NSRect) {
@@ -605,7 +605,7 @@ final class TwinSignInWelcomeTitle: NSView, TwinListRow {
     addSubview(label)
     for color in [NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1), NSColor(srgbRed: 1, green: 0.3, blue: 0.439, alpha: 1),
                   NSColor(srgbRed: 1, green: 0.588, blue: 0.22, alpha: 1)] {
-      let s = CAShapeLayer()
+      let s = TwinStillShapeLayer()
       s.fillColor = color.cgColor
       layer?.addSublayer(s)
       strokes.append(s)
@@ -655,11 +655,11 @@ final class TwinSignInButton: NSView, TwinListRow {
 
   private let kind: Kind
   private let label = TwinLabel(labelWithString: "")
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let image: NSImage?
   private let symbol: String?
   private let action: () -> Void
-  private let edge = CAShapeLayer()
+  private let edge = TwinStillShapeLayer()
   var isEnabledButton = true { didSet { needsLayout = true } }
   private var pressed = false
 
@@ -762,7 +762,7 @@ final class TwinSignInButton: NSView, TwinListRow {
 @MainActor
 final class TwinSignInField: NSView {
   let field = NSTextField()
-  private let edge = CAShapeLayer()
+  private let edge = TwinStillShapeLayer()
   var isEnabled = true { didSet { field.isEnabled = isEnabled } }
 
   var value: String {
@@ -814,8 +814,8 @@ final class TwinSignInField: NSView {
 @MainActor
 final class TwinSignInFieldRow: NSView, TwinListRow {
   private let fieldView: TwinSignInField
-  private let arrow = CALayer()
-  private let glyph = CALayer()
+  private let arrow = TwinStillLayer()
+  private let glyph = TwinStillLayer()
   private let disabled: Bool
   private let submit: () -> Void
   private let arrowBox = NSView()
@@ -882,8 +882,8 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
 @MainActor
 final class TwinSignInOrDivider: NSView, TwinListRow {
   private let label = TwinLabel(labelWithString: "or")
-  private let left = CALayer()
-  private let right = CALayer()
+  private let left = TwinStillLayer()
+  private let right = TwinStillLayer()
 
   override init(frame: NSRect) {
     super.init(frame: frame)

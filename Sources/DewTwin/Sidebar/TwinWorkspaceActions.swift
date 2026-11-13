@@ -11,7 +11,7 @@ import DewCore
 @MainActor
 final class TwinWorkspaceActions: NSView {
   private let app: AppState
-  private let hairline = CALayer()
+  private let hairline = TwinStillLayer()
   /// Tidy at work: the hairline's trace and the broom's sweep.
   private let wave = TwinTidyWave()
   private var waveWorkspaceID: UUID?
@@ -114,8 +114,8 @@ final class TwinWorkspaceActions: NSView {
     var action: (() -> Void)?
     var onHover: ((Bool) -> Void)?
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; if !isEnabled { setHover(false) } } }
-    private let chip = CALayer()
-    private let glyph = CALayer()
+    private let chip = TwinStillLayer()
+    private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Clear")
     private var hovering = false
     private var tracking: NSTrackingArea?

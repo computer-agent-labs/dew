@@ -462,10 +462,10 @@ final class TwinPageCard: NSView {
 final class TwinPoppedOutPlaceholder: NSView {
   private let app: AppState
   let tab: BrowserTab
-  private let tint = CALayer()
+  private let tint = TwinStillLayer()
   /// The icon and the words, breathing together.
   private let stack = NSView()
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?

@@ -9,11 +9,11 @@ final class TwinEmbossedCard: NSView {
   private let app: AppState
   private let fill = NSView()
   private var glass: NSView?
-  private let chip = CAShapeLayer()
+  private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { needsLayout = true } }
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
-  private let wash = CAShapeLayer()
+  private let wash = TwinStillShapeLayer()
   var washColor: NSColor? { didSet { needsLayout = true } }
 
   init(app: AppState) {
@@ -281,7 +281,7 @@ final class TwinUpdateReadyCard: NSView {
 
   /// "You're up to date"'s mark in the button's place: a check, 12 pt bold, in the secondary colour, not a button.
   final class UpToDateCheck: NSView {
-    private let mark = CALayer()
+    private let mark = TwinStillLayer()
 
     init() {
       super.init(frame: .zero)
@@ -361,7 +361,7 @@ final class TwinUpdateReadyCard: NSView {
     var symbol = "arrow.up" { didSet { if symbol != oldValue { needsLayout = true } } }
     private let app: AppState
     private let circle: TwinEmbossedCard
-    private let arrow = CALayer()
+    private let arrow = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
 
@@ -427,13 +427,13 @@ final class TwinUpdateReadyCard: NSView {
 final class TwinUpdateReadyIcon: NSView {
   private static let scale: CGFloat = 19 / 52
   static let size = CGSize(width: 52 * scale, height: 40 * scale)
-  private let page = CAShapeLayer()
-  private let windowShape = CAShapeLayer()
-  private let dots = CAShapeLayer()
-  private let pane = CAShapeLayer()
-  private let badge = CALayer()
-  private let circle = CAShapeLayer()
-  private let arrowLayer = CAShapeLayer()
+  private let page = TwinStillShapeLayer()
+  private let windowShape = TwinStillShapeLayer()
+  private let dots = TwinStillShapeLayer()
+  private let pane = TwinStillShapeLayer()
+  private let badge = TwinStillLayer()
+  private let circle = TwinStillShapeLayer()
+  private let arrowLayer = TwinStillShapeLayer()
 
   private static let mandarin = CGColor(red: 1, green: 0.588, blue: 0.22, alpha: 1)
   private static let fig = CGColor(red: 0.573, green: 0.447, blue: 1, alpha: 1)

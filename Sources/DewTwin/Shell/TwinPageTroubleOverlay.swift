@@ -9,9 +9,9 @@ import DewCore
 final class TwinPageTroubleOverlay: NSView {
   private let app: AppState
   let tab: BrowserTab
-  private let picture = CALayer()
+  private let picture = TwinStillLayer()
   private let frost: TwinPanelGlass
-  private let plainFill = CALayer()
+  private let plainFill = TwinStillLayer()
   private var card: NSView?
   private var cardShadow = TwinCardShadow()
   private var shown: PageTrouble?

@@ -5,7 +5,7 @@ import DewCore
 /// on its colour at 12 %).
 @MainActor
 final class TwinDropOutline {
-  let layer = CAShapeLayer()
+  let layer = TwinStillShapeLayer()
 
   init() {
     layer.lineWidth = 2
@@ -33,7 +33,7 @@ final class TwinEmptyDropArea: NSView {
   private(set) var section: TabListSection
   private let outline = TwinDropOutline()
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private var observation: TwinObservation?
   private var wasTargeted = false
 

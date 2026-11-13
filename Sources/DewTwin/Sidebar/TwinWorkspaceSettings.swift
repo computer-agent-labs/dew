@@ -16,8 +16,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private let app: AppState
   let workspace: Workspace
   private let iconButton = TwinStandardButton()
-  private let iconLayer = CALayer()
-  private let nameBox = CALayer()
+  private let iconLayer = TwinStillLayer()
+  private let nameBox = TwinStillLayer()
   private let field: SidebarNSTextField
   private let action = TwinRenameButton()
   private let preferences = TwinLabel(labelWithString: "Preferences")
@@ -312,7 +312,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
 
   /// "?" (secondary at 50 %) whose tooltip says what the row does.
   final class HelpIcon: NSView {
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
@@ -338,10 +338,10 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   final class ProfileButton: NSView {
     var action: (() -> Void)?
     var isEnabledButton = true { didSet { alphaValue = isEnabledButton ? 1 : 0.5 } }
-    private let badge = CALayer()
+    private let badge = TwinStillLayer()
     private let initial = TwinLabel(labelWithString: "")
     private let name = TwinLabel(labelWithString: "")
-    private let chevron = CALayer()
+    private let chevron = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
 

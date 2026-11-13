@@ -190,7 +190,7 @@ final class TwinSplitHome: NSView {
     private let app: AppState
     private let icon: String
     private let title = TwinLabel(labelWithString: "")
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private let keys: () -> [String]?
     private var caps: [CALayer] = []
 
@@ -357,8 +357,8 @@ final class TwinDownloadsSide: NSView {
     private let undo = NSButton()
     private let keep = NSButton()
     private let cancel = NSButton()
-    private let track = CALayer()
-    private let bar = CALayer()
+    private let track = TwinStillLayer()
+    private let bar = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
     private var undoTip: TwinToolTip?

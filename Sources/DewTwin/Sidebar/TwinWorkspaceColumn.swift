@@ -140,10 +140,10 @@ final class TwinWorkspaceColumn: NSView {
   final class Tile: NSView {
     private let app: AppState
     let workspace: Workspace
-    private let fill = CAShapeLayer()
+    private let fill = TwinStillShapeLayer()
     /// Open in another window, pressed into the glass (`PressedInGlass`; group 2's, as the row's tile).
     private let glass = TwinPressedInGlass()
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
@@ -155,11 +155,11 @@ final class TwinWorkspaceColumn: NSView {
     private var mouseDownPoint: CGPoint?
     /// The top-right corner's badge (an incognito workspace's hat and glasses), its glow, the
     /// unread dot, and the icon's box (scaled with the badge's hover).
-    private let iconBox = CALayer()
-    private let corner = CALayer()
-    private let cornerGlow = CALayer()
-    private let cornerHalo = CALayer()
-    private let dot = CALayer()
+    private let iconBox = TwinStillLayer()
+    private let corner = TwinStillLayer()
+    private let cornerGlow = TwinStillLayer()
+    private let cornerHalo = TwinStillLayer()
+    private let dot = TwinStillLayer()
     private var wasLit: Bool?
 
     init(app: AppState, workspace: Workspace) {
@@ -398,8 +398,8 @@ final class NewWorkspaceTile: NSView {
   var action: (() -> Void)?
   var palette: Palette?
   var pulse = false
-  private let chip = CAShapeLayer()
-  private let glyph = CALayer()
+  private let chip = TwinStillShapeLayer()
+  private let glyph = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
 

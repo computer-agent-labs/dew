@@ -21,7 +21,7 @@ final class TwinNowPlayingCard: NSView {
   let cardID: UUID
   private let glassFill = NSView()
   private var glass: NSView?
-  private let chip = CAShapeLayer()
+  private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let restIcon: IconButton
   private let firstControl = TwinTabActionButton(symbol: "arrow.uturn.left")

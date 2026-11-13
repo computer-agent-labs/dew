@@ -244,14 +244,14 @@ final class TwinAgentPointing: NSView {
   /// (5 %) and a soft light of the colour (35 %, radius 4).
   private func drawBox(_ box: CGRect, colour: NSColor, lightEdge: Bool) {
     let radius = min(8, box.height / 2)
-    let holder = CALayer()
+    let holder = TwinStillLayer()
     holder.frame = box
     holder.shadowColor = colour.cgColor
     holder.shadowOpacity = 0.35
     holder.shadowRadius = 4
     holder.shadowOffset = .zero
     let local = CGRect(origin: .zero, size: box.size)
-    let fill = CAShapeLayer()
+    let fill = TwinStillShapeLayer()
     fill.path = TwinShapes.continuous(local, radius: radius)
     fill.fillColor = colour.withAlphaComponent(0.05).cgColor
     holder.addSublayer(fill)
@@ -267,7 +267,7 @@ final class TwinAgentPointing: NSView {
   }
 
   private func stroke(_ path: CGPath, color: CGColor, width: CGFloat) -> CAShapeLayer {
-    let s = CAShapeLayer()
+    let s = TwinStillShapeLayer()
     s.path = path
     s.fillColor = nil
     s.strokeColor = color
@@ -314,7 +314,7 @@ final class TwinAgentPointing: NSView {
     head.addLine(to: end)
     head.addLine(to: CGPoint(x: end.x - length * cos(angle + Self.headSpread), y: end.y - length * sin(angle + Self.headSpread)))
     let size = CGSize(width: max(1, viewSize.width), height: max(1, viewSize.height))
-    let group = CALayer()
+    let group = TwinStillLayer()
     group.frame = CGRect(origin: .zero, size: size)
     group.opacity = 0.9
     let dark = ColorMath.isDark(effectiveAppearance)
@@ -334,7 +334,7 @@ final class TwinAgentPointing: NSView {
       heads.append(h)
     }
     // The ink: a gradient from the start (clear when it fades in) to the end, through the line's stroke.
-    let ink = CAGradientLayer()
+    let ink = TwinStillGradientLayer()
     ink.frame = group.bounds
     ink.colors = [colour.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, colour.cgColor, colour.cgColor]
     ink.locations = [0, arrow.fades ? 0.35 : 0, 1]
@@ -390,13 +390,13 @@ final class TwinAgentPointing: NSView {
     case .bottom: degrees = 225
     case .left: degrees = -45
     }
-    let dart = CALayer()
+    let dart = TwinStillLayer()
     dart.bounds = CGRect(origin: .zero, size: TwinAgentShapes.dartSize)
     dart.position = CGPoint(x: 9 + Self.edgeMark / 2, y: height / 2)
     dart.transform = CATransform3DScale(CATransform3DMakeRotation(degrees * .pi / 180, 0, 0, 1), 0.62, 0.62, 1)
     let path = TwinAgentShapes.dart(at: .zero)
     if lightEdge { dart.addSublayer(stroke(path, color: NSColor.black.withAlphaComponent(0.4).cgColor, width: TwinAgentShapes.dartEdge + 1.5)) }
-    let fill = CAShapeLayer()
+    let fill = TwinStillShapeLayer()
     fill.path = path
     fill.fillColor = colour.cgColor
     dart.addSublayer(fill)
@@ -419,7 +419,7 @@ final class TwinAgentPointing: NSView {
 @MainActor
 final class TwinAgentPointLabel: NSView {
   private let glass: TwinAgentGlass
-  private let dot = CALayer()
+  private let dot = TwinStillLayer()
   private let label: NSTextField
   private let padding: CGFloat
   private let vertical: CGFloat

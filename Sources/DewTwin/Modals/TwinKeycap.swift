@@ -207,7 +207,7 @@ enum TwinKeycap {
   static func place(_ drawn: [Drawn], in layers: inout [CALayer], parent: CALayer, x: CGFloat, midY: CGFloat, scale: CGFloat) -> CGFloat {
     var cx = x
     for cap in drawn {
-      let layer = CALayer()
+      let layer = TwinStillLayer()
       layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer.contents = cap.image
       layer.contentsScale = scale

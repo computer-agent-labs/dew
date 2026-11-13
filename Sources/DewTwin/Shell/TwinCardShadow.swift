@@ -48,7 +48,7 @@ final class TwinCardShadow: NSView {
   private var reach: CGFloat { style.reach }
 
   private var sliceLayers: [CALayer] = []
-  private let maskLayer = CAShapeLayer()
+  private let maskLayer = TwinStillShapeLayer()
   private var cards: [Card] = []
 
   init(style: Style = .levitation) {
@@ -73,7 +73,7 @@ final class TwinCardShadow: NSView {
     let dark = ColorMath.isDark(effectiveAppearance)
     let scale = window?.backingScaleFactor ?? 2
     while sliceLayers.count < cards.count {
-      let slice = CALayer()
+      let slice = TwinStillLayer()
       slice.actions = ["contents": NSNull()]
       layer.addSublayer(slice)
       sliceLayers.append(slice)

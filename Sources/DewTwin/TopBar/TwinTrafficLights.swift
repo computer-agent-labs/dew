@@ -89,9 +89,9 @@ final class TwinTrafficLights: NSView {
     private let color: NSColor
     private let symbol: String
     private let action: (() -> Void)?
-    private let fill = CAShapeLayer()
-    private let ring = CAShapeLayer()
-    private let glyph = CALayer()
+    private let fill = TwinStillShapeLayer()
+    private let ring = TwinStillShapeLayer()
+    private let glyph = TwinStillLayer()
     private let zoom: NativeZoomButtonNSView?
     var isKey = true { didSet { if isKey != oldValue { needsLayout = true } } }
     /// The curve the next layout's colours run on (the window becoming key or not), nil otherwise.

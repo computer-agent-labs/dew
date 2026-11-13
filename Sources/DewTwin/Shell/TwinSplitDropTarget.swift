@@ -10,8 +10,8 @@ import DewCore
 final class TwinSplitDropTarget: NSView {
   private let app: AppState
   private let glass: TwinPanelGlass
-  private let tint = CALayer()
-  private let arrow = CALayer()
+  private let tint = TwinStillLayer()
+  private let arrow = TwinStillLayer()
   private var observation: TwinObservation?
   private var shownTarget: Bool?
 

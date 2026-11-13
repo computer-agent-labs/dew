@@ -21,7 +21,7 @@ final class TwinTitlePill: NSView {
 
   private let back = TwinNavButton(forward: false)
   private let forward = TwinNavButton(forward: true)
-  private let focusIndicator = CALayer()
+  private let focusIndicator = TwinStillLayer()
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
   /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
@@ -44,7 +44,7 @@ final class TwinTitlePill: NSView {
   /// A mini-window's pill (`MiniWindowHeaderView`): the breadcrumb always (with `showsWorkspace`), no focus indicator,
   /// and a fill under the title while it's hovered (6 %, 10 % held).
   var miniWindow = false { didSet { needsLayout = true } }
-  private let hoverFill = CAShapeLayer()
+  private let hoverFill = TwinStillShapeLayer()
   /// The mini-window's Done hovered: the title struck through (primary at 70 %).
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
   private let strike = TwinStrikethrough()
@@ -394,7 +394,7 @@ final class TwinNavButton: NSView {
   var action: (() -> Void)?
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   private let forward: Bool
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private var tracking: NSTrackingArea?
   private var hovering = false
   private var pressing = false
@@ -474,7 +474,7 @@ final class TwinPillIconButton: NSView {
   var accent: NSColor = .accentMain { didSet { needsLayout = true } }
   /// In the accent at rest too (`TitleBarIconButton.highlighted`: the translator).
   var highlighted = false { didSet { if highlighted != oldValue { needsLayout = true } } }
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private var tracking: NSTrackingArea?
   private var hovering = false
   /// `PressShrinkButtonStyle()`: held, the glyph shrinks to 85 % and springs back.
@@ -546,7 +546,7 @@ enum TwinInk {
 @MainActor
 final class TwinBreadcrumb: NSView {
   var action: (() -> Void)?
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private let slash = TwinLabel(labelWithString: "/")
   private let press = TwinPress(scale: 0.95)

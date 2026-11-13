@@ -385,7 +385,7 @@ final class TwinAgentGlass: NSView {
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { needsLayout = true } }
   private var glass: NSView?
   private let fill = NSView()
-  private let tint = CALayer()
+  private let tint = TwinStillLayer()
   private let emboss = TwinEmboss()
 
   static func appearance(_ app: AppState) -> NSAppearance? {
@@ -503,10 +503,10 @@ final class TwinAgentMarkerLabel: NSView {
   var showsName = true { didSet { if showsName != oldValue { needsLayout = true } } }
   var showsPaused = true { didSet { if showsPaused != oldValue { needsLayout = true } } }
   private let glass: TwinAgentGlass
-  private let dot = CALayer()
+  private let dot = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private let pausedText = TwinLabel(labelWithString: "Paused")
-  private let dividers = [CALayer(), CALayer()]
+  private let dividers = [TwinStillLayer(), TwinStillLayer()]
   private let stop: TwinAgentWordButton
   private let resume: TwinAgentWordButton
 
@@ -653,7 +653,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   /// It marks a place on the page (`--point`): VoiceOver's hint.
   var pointsOut = false { didSet { setAccessibilityHelp(pointsOut ? "\(question.label) marked the place on the page" : "") } }
   private let glass: TwinAgentGlass
-  private let hand = CALayer()
+  private let hand = TwinStillLayer()
   private let header = TwinLabel(labelWithString: "")
   private let message = TwinWrapLabel(wrappingLabelWithString: "")
   private let scroll = NSScrollView()
@@ -851,7 +851,7 @@ final class TwinAgentBannerButton: NSView {
   static let height: CGFloat = 28
   private let main: Bool
   private let label = TwinLabel(labelWithString: "")
-  private let fill = CALayer()
+  private let fill = TwinStillLayer()
   private let action: () -> Void
   private var hovering = false
   private var pressed = false

@@ -19,8 +19,8 @@ final class TwinMiniWindowRoot: NSView {
   private let background: TwinMiniWindowBackground
   private let header: TwinMiniWindowHeader
   private let host: TwinBrowserHost
-  private let ground = CALayer()
-  private let outline = CAShapeLayer()
+  private let ground = TwinStillLayer()
+  private let outline = TwinStillShapeLayer()
   private var tip: TwinMiniWindowTip?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
@@ -370,7 +370,7 @@ final class TwinMiniWindowActions: NSView {
   private let keep: KeepButton
   private let chevron = TwinTabActionButton(symbol: "chevron.down")
   private let chevronSurface = WorkspaceListChevronNSView()
-  private let dividers = [CALayer(), CALayer()]
+  private let dividers = [TwinStillLayer(), TwinStillLayer()]
   private var tips: [TwinToolTip] = []
   private var hovered: Set<ObjectIdentifier> = []
   private var observation: TwinObservation?
@@ -542,7 +542,7 @@ final class TwinMiniWindowActions: NSView {
     private let app: AppState
     private let tab: BrowserTab
     private let lead = TwinLabel(labelWithString: "Keep in")
-    private let icon = CALayer()
+    private let icon = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
     private var iconSize = CGSize(width: 13, height: 13)
     private var hovering = false

@@ -160,8 +160,8 @@ final class TwinApplets: NSView {
     private let app: AppState
     let tab: BrowserTab
     private let workspace: Workspace
-    private let chip = CAShapeLayer()
-    private let tint = CAShapeLayer()
+    private let chip = TwinStillShapeLayer()
+    private let tint = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
     private let favicon: TwinFavicon
     private var hovered = false
@@ -283,7 +283,7 @@ final class TwinApplets: NSView {
   /// The dashed outline (`AppletDashedShape`): primary at 20 %, 1 pt, 3 on 3 off; solid at 32 % while hovered.
   class Dashed: NSView {
     var action: (() -> Void)?
-    let outline = CAShapeLayer()
+    let outline = TwinStillShapeLayer()
     var hovered = false
     private var tracking: NSTrackingArea?
 
@@ -346,7 +346,7 @@ final class TwinApplets: NSView {
 
   /// A free place (`AppletSlot`): "+", 13 pt, primary at 28 % (50 % hovered).
   final class Slot: Dashed {
-    private let plus = CALayer()
+    private let plus = TwinStillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -378,7 +378,7 @@ final class TwinApplets: NSView {
     var isDropTarget = false
     private let first = TwinLabel(labelWithString: "Add applets")
     private let second = TwinLabel(labelWithString: "")
-    private let plus = CALayer()
+    private let plus = TwinStillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)

@@ -183,8 +183,8 @@ final class TwinToolTipWindow: NSPanel {
 @MainActor
 final class TwinToolTipBubble: NSView {
   private var glass: NSView?
-  private let fill = CALayer()
-  private let hairline = CAShapeLayer()
+  private let fill = TwinStillLayer()
+  private let hairline = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let content = NSView()
   private static let fontSize: CGFloat = 13
@@ -296,7 +296,7 @@ final class TwinToolTipBubble: NSView {
     for row in rows {
       var x: CGFloat = 10
       if let icon = row.icon {
-        let l = CALayer()
+        let l = TwinStillLayer()
         l.contents = icon.image
         l.contentsScale = icon.scale
         l.frame = CGRect(x: x + (20 - icon.size.width) / 2, y: y + (row.size.height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)

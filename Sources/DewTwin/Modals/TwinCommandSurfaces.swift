@@ -6,7 +6,7 @@ import DewCore
 @MainActor
 enum TwinCommandSurfaces {
   private static func fill(_ color: NSColor, _ alpha: CGFloat, blend: String?, appearance: NSAppearance) -> CALayer {
-    let layer = CALayer()
+    let layer = TwinStillLayer()
     layer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer.backgroundColor = color.opacity(alpha).cgColor(in: appearance)
     if let blend { layer.compositingFilter = ciName(blend) }
@@ -113,7 +113,7 @@ enum TwinCommandSurfaces {
 }
 
 /// A layer that holds surface layers and keeps them at its bounds.
-final class TwinSurfaceLayer: CALayer {
+final class TwinSurfaceLayer: TwinStillLayer {
   override init() {
     super.init()
     actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]

@@ -11,7 +11,7 @@ final class TwinFloatingPanel: NSView {
   private let app: AppState
   private var glass: NSView?
   private let fill = NSView()
-  private let outline = CAShapeLayer()
+  private let outline = TwinStillShapeLayer()
   private var observation: TwinObservation?
   var cornerRadius: CGFloat = 16 { didSet { needsLayout = true } }
 

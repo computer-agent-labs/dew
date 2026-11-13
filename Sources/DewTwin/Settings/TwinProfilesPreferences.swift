@@ -18,7 +18,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
   private let profilesLabel = TwinLabel(labelWithString: "Profiles")
   private let workspacesLabel = TwinLabel(labelWithString: "Workspaces")
   private let newProfile = TwinStandardButton()
-  private let newIcon = CALayer()
+  private let newIcon = TwinStillLayer()
   private let newLabel = TwinLabel(labelWithString: "New Profile")
   private let profilesCard = TwinScrollingCard()
   private let workspacesCard = TwinScrollingCard()
@@ -68,7 +68,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
       label.font = TwinSettings.subtitleFont
       column.addSubview(label)
       noteLabels.append(label)
-      let icon = CALayer()
+      let icon = TwinStillLayer()
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       column.wantsLayer = true
       column.layer?.addSublayer(icon)
@@ -288,7 +288,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
 final class TwinScrollingCard: NSView {
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
-  private let edge = CAShapeLayer()
+  private let edge = TwinStillShapeLayer()
   private var rows: [TwinListRow] = []
   private var hairlines: [CALayer] = []
 
@@ -322,7 +322,7 @@ final class TwinScrollingCard: NSView {
     hairlines = []
     for r in rows { column.addSubview(r) }
     for _ in rows.dropFirst() {
-      let line = CALayer()
+      let line = TwinStillLayer()
       column.layer?.addSublayer(line)
       hairlines.append(line)
     }
@@ -361,11 +361,11 @@ final class TwinProfileRow: NSView, TwinListRow {
   private let isDefault: Bool
   private let menuItems: () -> [DewMenuItem]
   private let rename: () -> Void
-  private let badge = CALayer()
+  private let badge = TwinStillLayer()
   private let initial = TwinLabel(labelWithString: "")
   private let name = TwinLabel(labelWithString: "")
   private let chip = TwinLabel(labelWithString: "Default")
-  private let chipFill = CALayer()
+  private let chipFill = TwinStillLayer()
   private let summary = TwinLabel(labelWithString: "")
   private var icons: [CALayer] = []
   private let more = TwinBasicButton(symbol: "ellipsis.circle.fill", pointSize: 17, color: .secondaryLabelColor, weight: .semibold)
@@ -401,7 +401,7 @@ final class TwinProfileRow: NSView, TwinListRow {
     self.summary.lineBreakMode = .byTruncatingTail
     addSubview(self.summary)
     for _ in workspaces.prefix(4) {
-      let icon = CALayer()
+      let icon = TwinStillLayer()
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(icon)
       icons.append(icon)
@@ -502,7 +502,7 @@ final class TwinProfileRow: NSView, TwinListRow {
 final class TwinProfileWorkspaceRow: NSView, TwinListRow {
   private let app: AppState
   private let workspace: Workspace
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let picker = TwinWorkspaceSettings.ProfileButton()
 
