@@ -24,9 +24,9 @@ public final class TwinToolTipState {
   public var instant: Bool { session.instant }
   public var retries: Int { session.retries }
 
-  /// `DewToolTipModifier.shouldShow`.
-  public func shouldShow(rows: [DewToolTip], hidden: Bool, showWhen: Bool? = nil) -> Bool {
-    (showWhen ?? session.hovering) && session.ready && !session.expired && !rows.isEmpty && !hidden
+  /// `DewToolTipModifier.shouldShow`: `rowHovered` false (the list row it's in has lost the list's hover) keeps it down.
+  public func shouldShow(rows: [DewToolTip], hidden: Bool, showWhen: Bool? = nil, rowHovered: Bool? = nil) -> Bool {
+    (showWhen ?? session.hovering) && session.ready && !session.expired && !rows.isEmpty && !hidden && rowHovered != false
   }
 
   public var presented: Bool {
@@ -43,6 +43,16 @@ public final class TwinToolTipState {
     get { session.leftPointer }
     set { session.leftPointer = newValue }
   }
+
+  /// The pointer is on the control itself (`DewToolTipAnchor.Coordinator.pointerIsOnAnchor`): which of two bubbles stays.
+  public var pointerIsOver: (() -> Bool)? {
+    get { session.pointerIsOver }
+    set { session.pointerIsOver = newValue }
+  }
+
+  /// One bubble at a time (`DewToolTipCenter.mayPresent`): this one is about to show while another is up. False: the
+  /// other's control has the pointer and this one's doesn't, so this one doesn't show; true: the others go.
+  public func mayPresent() -> Bool { DewToolTipCenter.shared.mayPresent(session) }
 
   /// Gone with no hover change (hidden, its window moved it from under the pointer).
   public func dismiss() { DewToolTipCenter.shared.dismiss(session) }

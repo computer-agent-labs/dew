@@ -54,9 +54,14 @@ final class TwinDividerRow: NSView {
     wantsLayer = true
     nameTip = TwinToolTip(on: title, app: app, side: .trailing, kind: .reveal) { [weak self] in
       guard let self, !self.divider.name.isEmpty, !self.title.isHidden else { return [] }
-      // `.dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)`.
-      if self.divider.isCollapsed && !FolderLayout.pages(under: self.divider).isEmpty { return [] }
       return self.title.intrinsicContentSize.width > self.title.frame.width + 0.5 ? [DewToolTip(self.divider.name)] : []
+    }
+    // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
+    nameTip?.rowHovered = { [weak self] in self?.hovered }
+    // `.dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)`.
+    nameTip?.hiddenWhen = { [weak self] in
+      guard let self else { return false }
+      return self.divider.isCollapsed && !FolderLayout.pages(under: self.divider).isEmpty
     }
     addSubview(slice)
     for l in [fill, dropOutline, dashes] {

@@ -172,6 +172,8 @@ final class TwinTabRow: NSView {
       return [DewToolTip("Go back to locked page",
                          shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
     }]
+    // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
+    for tip in slotTips { tip.rowHovered = { [weak self] in self?.hovered } }
     moreButton.setAccessibilityLabel("Page options")
     moreButton.setAccessibilityIdentifier("tabRow.options")
     moreButton.action = { [weak self] in
@@ -223,6 +225,7 @@ final class TwinTabRow: NSView {
                            shortcut: self.tab.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
       },
     ]
+    for tip in actionTips { tip.rowHovered = { [weak self] in self?.hovered } }
   }
 
   /// `previewsDone` (✓ hovered while it shows): the title struck through, and the sub-pages' too (`setDonePreview`).

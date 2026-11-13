@@ -90,6 +90,8 @@ final class TwinFolderRow: NSView {
       FolderPeek.hoverChanged(self.app)
     }
     doneTip = TwinToolTip(on: doneButton, app: app, text: { "Mark the folder's pages as done" }, side: .trailing)
+    // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
+    doneTip?.rowHovered = { [weak self] in self?.hovered }
     save.action = { [weak self] in self?.commitRename() }
     observe()
   }

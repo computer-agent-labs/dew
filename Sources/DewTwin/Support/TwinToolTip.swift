@@ -9,6 +9,10 @@ import DewCore
 ///
 /// A cut-off text's reveal (`dewToolTipReveal`) is `TwinToolTip.reveal(on:…)`.
 ///
+/// One bubble at a time (`DewToolTipCenter.mayPresent`): when a second would show, the one whose control is exactly under
+/// the pointer, uncovered, stays. Inside a sidebar list row, `rowHovered` (`dewToolTipRowHovered`) keeps it to while the
+/// list's own hover has the row. Its host hidden (`dewToolTipsHidden`), it goes.
+///
 /// Not built yet: a lane (a row's controls keeping clear of the row), markdown titles (`TwinStub`).
 @MainActor
 final class TwinToolTip: NSResponder {
@@ -21,6 +25,28 @@ final class TwinToolTip: NSResponder {
   var lines = 8
   /// Extra gate replacing the hover for showing (`showWhen`).
   var showWhen: (() -> Bool)?
+  /// In a page, folder or divider row: whether the list's hover tracking has the row (`dewToolTipRowHovered`); nil: not
+  /// in one. Read under observation, so the row's hover state is followed: setting it takes the row's state now as where
+  /// it starts (SwiftUI's `onChange` doesn't fire for the first value) and observes again with it.
+  var rowHovered: (() -> Bool?)? {
+    didSet {
+      lastRowHovered = .some(rowHovered?())
+      observe()
+    }
+  }
+  /// Hidden by what it's in (`dewToolTipsHidden`: a closed divider's name): no tooltip, and turning true takes one
+  /// away until the pointer comes back. Read under observation; setting it observes again with it.
+  var hiddenWhen: (() -> Bool)? {
+    didSet {
+      lastHiddenWhen = hiddenWhen?() ?? false
+      observe()
+    }
+  }
+  private var lastHiddenWhen = false
+  /// The row's hover went while the control still had the pointer (`DewToolTipModifier.droppedByRow`).
+  private var droppedByRow = false
+  private var lastRowHovered: Bool??
+  private var hiddenObservation: NSKeyValueObservation?
   private let state = TwinToolTipState()
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
@@ -40,6 +66,18 @@ final class TwinToolTip: NSResponder {
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     host.addTrackingArea(area)
     tracking = area
+    observe()
+    // Hidden under a still pointer (the applets' column no longer fits): no exit comes (`dewToolTipsHidden`). Only as it
+    // becomes hidden (`onChange`): KVO tells every set, and a dismiss resets the shared timing.
+    hiddenObservation = host.observe(\.isHidden, options: [.old, .new]) { [weak self] _, change in
+      guard change.oldValue == false, change.newValue == true else { return }
+      MainActor.assumeIsolated { self?.state.dismiss() }
+    }
+  }
+
+  /// What it shows and when, followed: the hover's state, its rows, the row's hover, the frame's scheme.
+  private func observe() {
+    observation?.cancel()
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.state.hovering
@@ -47,8 +85,14 @@ final class TwinToolTip: NSResponder {
       _ = self.state.expired
       _ = self.state.retries
       _ = self.rows()
+      _ = self.rowHovered?()
+      _ = self.hiddenWhen?()
       _ = self.app?.palette.resolvedColorScheme
-    }, changed: { [weak self] _ in self?.update() })
+    }, changed: { [weak self] _ in
+      self?.hiddenChanged()
+      self?.rowChanged()
+      self?.update()
+    })
   }
 
   @available(*, unavailable)
@@ -63,8 +107,42 @@ final class TwinToolTip: NSResponder {
     }
   }
 
-  override func mouseEntered(with event: NSEvent) { state.hover(true, kind: kind, layer: layer, inLane: false, hidden: false) }
-  override func mouseExited(with event: NSEvent) { state.hover(false, kind: kind, layer: layer, inLane: false, hidden: false) }
+  override func mouseEntered(with event: NSEvent) {
+    droppedByRow = false
+    state.hover(true, kind: kind, layer: layer, inLane: false, hidden: hiddenWhen?() == true)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    droppedByRow = false
+    state.hover(false, kind: kind, layer: layer, inLane: false, hidden: false)
+  }
+
+  /// `DewToolTipModifier`'s `onChange(of: hidden)`: hidden under a still pointer, no exit comes, and it would be back as
+  /// it shows again.
+  private func hiddenChanged() {
+    let now = hiddenWhen?() ?? false
+    guard now != lastHiddenWhen else { return }
+    lastHiddenWhen = now
+    if now { state.dismiss() }
+  }
+
+  /// `DewToolTipModifier`'s `onChange(of: rowHovered)`: the row lost the list's hover with the control still hovered, so
+  /// it isn't any more; back on the row with that still so, hovered again. (Not the other way: the control's own enter
+  /// starts the wait, whichever of the two hears the pointer first.)
+  private func rowChanged() {
+    let now = rowHovered?()
+    guard lastRowHovered.map({ $0 != now }) ?? true else { return }
+    let first = lastRowHovered == nil
+    lastRowHovered = .some(now)
+    guard !first else { return }
+    if now == false, state.hovering {
+      state.hover(false, kind: kind, layer: layer, inLane: false, hidden: false)
+      droppedByRow = true
+    } else if now == true, droppedByRow {
+      droppedByRow = false
+      state.hover(true, kind: kind, layer: layer, inLane: false, hidden: hiddenWhen?() == true)
+    }
+  }
 
   /// The control went away or was hidden under the pointer.
   func dismiss() { state.dismiss() }
@@ -76,8 +154,10 @@ final class TwinToolTip: NSResponder {
       while ObjectIdentifier(window) != moved, let parent = window.parent { window = parent }
       return ObjectIdentifier(window) == moved && !self.pointerIsOverHost
     }
+    state.pointerIsOver = { [weak self] in self?.pointerIsOnHost ?? false }
     let rows = self.rows()
-    let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor, showWhen: showWhen?())
+    let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor || hiddenWhen?() == true, showWhen: showWhen?(),
+                                 rowHovered: rowHovered?())
     guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, layer) else {
       close(animated: AnimationPolicy.app.enabled)
       return
@@ -94,6 +174,11 @@ final class TwinToolTip: NSResponder {
       return
     }
     if let shown, shown.rows == rows, shown.layout == layout, shown.dark == dark, window != nil { return }
+    // One bubble at a time: another up whose control the pointer is on keeps it, and this one doesn't show.
+    if window == nil, !state.mayPresent() {
+      Task { @MainActor [weak self] in self?.state.dismiss() }
+      return
+    }
     shown = (rows, layout, dark)
     let isNew = window == nil
     let window = self.window ?? TwinToolTipWindow()
@@ -135,6 +220,15 @@ final class TwinToolTip: NSResponder {
     state.presented = false
     window.parent?.removeChildWindow(window)
     if animated { TwinToolTipState.fadeOut(window) } else { window.orderOut(nil) }
+  }
+
+  /// The pointer is on the control itself, nothing over it there (which of two bubbles stays, `mayPresent`): no slack, or
+  /// two neighbours (a title and its row's lock) would both claim it.
+  private var pointerIsOnHost: Bool {
+    guard let host, let window = host.window, window.isVisible, !host.isHiddenOrHasHiddenAncestor else { return false }
+    let point = NSEvent.mouseLocation
+    guard window.convertToScreen(host.convert(host.bounds, to: nil)).contains(point) else { return false }
+    return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber
   }
 
   private var pointerIsOverHost: Bool {
