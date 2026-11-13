@@ -10,8 +10,8 @@ import DewCore
 /// 10 % scrim on the page, fading over 0.2 s.
 ///
 /// A stuck or crashed page frosts over with its card; the page's pop-ups show over it at its size, and a Peek of its links
-/// over the card (the page cut back and blurred). Not built yet: "Still waiting for…",
-/// the command modals (`TwinStub`). The toasts show over the card while it's key.
+/// over the card (the page cut back and blurred); the command modals presented while it was key over the page. Not built
+/// yet: "Still waiting for…" (`TwinStub`). The toasts show over the card while it's key.
 @MainActor
 final class TwinMiniWindowRoot: NSView {
   private let app: AppState
@@ -33,6 +33,8 @@ final class TwinMiniWindowRoot: NSView {
   private var questionKey: String?
   /// "Copied link" and co. over the page while this is the key window (the main window hides its own then).
   private let toasts: TwinToasts
+  /// Command modals presented while this was the key mini-window, over the page (clipped to its corners).
+  private var commandModals: TwinModalLayer?
   private var observation: TwinObservation?
   private var wasFullscreen: Bool?
   private var wasQuestion = false
@@ -67,6 +69,14 @@ final class TwinMiniWindowRoot: NSView {
     outline.zPosition = 5
     layer?.addSublayer(outline)
     addSubview(questionLayer)
+    if let system = app.commandSystem {
+      let layer = TwinModalLayer(app: app, system: system, miniWindowTabID: tab.id)
+      layer.wantsLayer = true
+      layer.layer?.masksToBounds = true
+      layer.layer?.cornerCurve = .continuous
+      addSubview(layer)
+      commandModals = layer
+    }
     addSubview(toasts)
     questionLayer.tap = { [weak self] in
       guard let self else { return }
@@ -86,6 +96,7 @@ final class TwinMiniWindowRoot: NSView {
       _ = self.controller.state.looksKey
       _ = self.controller.prompt.request != nil
       _ = self.controller.modals.current != nil
+      if let modals = self.app.commandSystem?.env.modals { _ = modals.modal; _ = modals.showingInMiniWindowTabID }
       _ = self.app.layout.windowCornerRadius
       _ = self.app.palette.resolvedColorScheme
       _ = self.app.showsStandInDesktop
@@ -102,12 +113,17 @@ final class TwinMiniWindowRoot: NSView {
     super.viewDidMoveToWindow()
     if window != nil {
       app.refreshDisplayedTabs(immediately: true)
-      if pageQuestionShowing { controller.questionDidChange(showing: true) }
+      if pageQuestionShowing || commandModalShowing { controller.questionDidChange(showing: true) }
     }
   }
 
   /// "Open subpage?" or a question of the page.
   private var pageQuestionShowing: Bool { controller.prompt.request != nil || controller.modals.current != nil }
+
+  /// A command modal presented while this was the key mini-window shows over its page.
+  private var commandModalShowing: Bool {
+    app.commandSystem.map { CommandModalLayer.showsContent($0.env.modals, miniWindowTabID: tab.id) } ?? false
+  }
 
   private func update() {
     // The chrome, toasts and lists follow the theme like the main window.
@@ -117,7 +133,7 @@ final class TwinMiniWindowRoot: NSView {
       window.toggleFullScreen(nil)
     }
     wasFullscreen = fullscreen
-    let question = pageQuestionShowing
+    let question = pageQuestionShowing || commandModalShowing
     if question != wasQuestion {
       wasQuestion = question
       controller.questionDidChange(showing: question)
@@ -290,6 +306,11 @@ final class TwinMiniWindowRoot: NSView {
     toasts.place(size: card.size, origin: card.origin)
     questionLayer.frame = page
     questionLayer.cornerRadius = max(0, radius - inset)
+    if let commandModals {
+      commandModals.place(size: page.size, topBarHeight: 0)
+      commandModals.frame = page
+      commandModals.layer?.cornerRadius = max(0, radius - inset)
+    }
     if let popups = question as? TwinPopupStack, case .popup(let handle, let sourceID)? = controller.modals.current {
       popups.frame = questionLayer.bounds
       popups.show(front: handle, sourceTabID: sourceID)
@@ -301,7 +322,7 @@ final class TwinMiniWindowRoot: NSView {
     layoutPeek()
     // The first link from another app: under the header's right end, pointing at its ways out.
     let state = controller.state
-    let showsTip = state.showsTip && !fullscreen && !pageQuestionShowing && !state.showWorkspaceList
+    let showsTip = state.showsTip && !fullscreen && !pageQuestionShowing && !commandModalShowing && !state.showWorkspaceList
     if showsTip, tip == nil {
       let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
       addSubview(view)

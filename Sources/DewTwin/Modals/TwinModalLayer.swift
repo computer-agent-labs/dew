@@ -23,10 +23,14 @@ final class TwinModalLayer: NSView {
   private var fade = 0
   private var topBarHeight: CGFloat = 0
   private var observation: TwinObservation?
+  /// A mini-window's own layer (`CommandModalLayer(miniWindowTabID:)`): the command modals presented while it was key
+  /// (Save password?, credentials, …), over its page; nil, the main window's.
+  private let miniWindowTabID: UUID?
 
-  init(app: AppState, system: CommandSystem) {
+  init(app: AppState, system: CommandSystem, miniWindowTabID: UUID? = nil) {
     self.app = app
     self.system = system
+    self.miniWindowTabID = miniWindowTabID
     super.init(frame: .zero)
     wantsLayer = true
     backdrop.alphaValue = 0
@@ -35,7 +39,7 @@ final class TwinModalLayer: NSView {
     backdrop.app = app
     addSubview(backdrop)
     addSubview(panelShadow)
-    system.modalHostingView = self
+    if miniWindowTabID == nil { system.modalHostingView = self }
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       let modals = self.system.env.modals
@@ -54,7 +58,7 @@ final class TwinModalLayer: NSView {
 
   /// `CommandModalHostingView.hitTest`: only while a command modal shows.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    CommandModalLayer.showsContent(system.env.modals) ? super.hitTest(point) : nil
+    CommandModalLayer.showsContent(system.env.modals, miniWindowTabID: miniWindowTabID) ? super.hitTest(point) : nil
   }
 
   /// The key that opened the command bar lays it out at once (`KeyboardMonitor.layOutCommandBar`), so its field takes the
@@ -73,7 +77,7 @@ final class TwinModalLayer: NSView {
 
   private func sync() {
     let modals = system.env.modals
-    let shows = modals.modal != nil && CommandModalLayer.showsContent(modals)
+    let shows = modals.modal != nil && CommandModalLayer.showsContent(modals, miniWindowTabID: miniWindowTabID)
     // The backdrop, faded by the render server.
     if shows != shown {
       shown = shows
