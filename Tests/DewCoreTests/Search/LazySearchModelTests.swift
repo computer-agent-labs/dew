@@ -330,18 +330,18 @@ final class LazySearchModelTests: XCTestCase {
   /// engine limited to the site isn't its search.
   func testOnlySitesWithTheirOwnSearchHaveASiteSearch() {
     context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/search?query=pricing&tab=posts")!,
-                                        lastVisitTitle: "Search | Bookface", visitScore: 300))
-    context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/posts/1")!,
-                                        lastVisitTitle: "Demo Day RSVP | Bookface", visitScore: 500))
+                                        lastVisitTitle: "Search | Founders Forum", visitScore: 300))
+    context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/posts/123")!,
+                                        lastVisitTitle: "Demo Day RSVP | Founders Forum", visitScore: 500))
     context.history.append(HistoryEntry(url: URL(string: "https://blog.example.org/a-post")!, lastVisitTitle: "A post", visitScore: 400))
-    // Another site calling itself Bookface: still one "Search Bookface" row.
-    context.history.append(HistoryEntry(url: URL(string: "https://investors.ycombinator.com/search?q=a")!, lastVisitTitle: "Search | Bookface", visitScore: 50))
-    context.history.append(HistoryEntry(url: URL(string: "https://investors.ycombinator.com/x")!, lastVisitTitle: "X | Bookface", visitScore: 50))
+    // Another site calling itself Founders Forum: still one "Search Founders Forum" row.
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.example.com/search?q=a")!, lastVisitTitle: "Search | Founders Forum", visitScore: 50))
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.example.com/x")!, lastVisitTitle: "X | Founders Forum", visitScore: 50))
     let model = makeModel()
-    model.searchText = "bookface"
-    XCTAssertEqual(model.flatOptions.filter { $0.title == "Search Bookface" }.count, 1, "a site searched on is offered by name, once")
-    // ("bookface" is that site's keyword: its own row takes the tab key. A page of it, found by its title:)
-    XCTAssertEqual(model.tabTarget.map { model.flatOptions[$0.index].title }, "Search Bookface")
+    model.searchText = "foundersforum"
+    XCTAssertEqual(model.flatOptions.filter { $0.title == "Search Founders Forum" }.count, 1, "a site searched on is offered by name, once")
+    // ("foundersforum" is that site's keyword: its own row takes the tab key. A page of it, found by its title:)
+    XCTAssertEqual(model.tabTarget.map { model.flatOptions[$0.index].title }, "Search Founders Forum")
     model.searchText = "demo day"
     let page = try! XCTUnwrap(model.flatOptions.first { $0.url?.host() == "forum.example.com" && $0.style != .command })
     XCTAssertEqual(model.siteSearch(forPage: page)?.engine.searchURLTemplate,
@@ -349,7 +349,7 @@ final class LazySearchModelTests: XCTestCase {
     model.highlightedIndex = model.flatOptions.firstIndex(of: page)!
     XCTAssertEqual(model.tabTargetIndex, model.highlightedIndex)
     XCTAssertTrue(model.handleTab())
-    XCTAssertEqual(model.siteSearch?.name, "Bookface")
+    XCTAssertEqual(model.siteSearch?.name, "Founders Forum")
     model.stepBack()
     model.searchText = "a post"
     let other = try! XCTUnwrap(model.flatOptions.first { $0.url?.host() == "blog.example.org" })
@@ -358,7 +358,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertNil(model.tabTargetIndex, "no tab key on it")
     XCTAssertFalse(model.handleTab(), "Tab completes or moves on instead")
     XCTAssertNil(model.siteSearch)
-    XCTAssertEqual(SiteSearch.learned(from: context.history).map(\.keyword), ["bookface", "investorsycombinator"])
+    XCTAssertEqual(SiteSearch.learned(from: context.history).map(\.keyword), ["foundersforum", "investorsexample"])
     XCTAssertNil(SiteSearch.searchTemplate(in: URL(string: "https://www.google.com/search?q=x")!), "a search engine isn't a site")
     XCTAssertNil(SiteSearch.searchTemplate(in: URL(string: "https://example.com/item?s=5")!), "a weak key off a search page")
     XCTAssertEqual(SiteSearch.searchTemplate(in: URL(string: "https://example.org:8443/find?s=old%20news&action=search&page=3&utm_source=x")!),
@@ -369,21 +369,21 @@ final class LazySearchModelTests: XCTestCase {
       HistoryEntry(url: URL(string: "https://docs.beta.com/search?q=b")!, lastVisitTitle: "B", visitScore: 100),
     ])
     XCTAssertEqual(docs.map(\.keyword), ["docs", "docsbeta"])
-    // The second Bookface has no row of its own: its keyword's tab key shows on the highlighted row, and says so.
+    // The second Founders Forum has no row of its own: its keyword's tab key shows on the highlighted row, and says so.
     let second = makeModel()
-    second.searchText = "investorsycombinator"
+    second.searchText = "investorsexample"
     let target = try! XCTUnwrap(second.tabTarget)
     XCTAssertEqual(target.index, second.highlightedIndex)
     guard case .site(let site) = target.mode else { return XCTFail("a keyword's Site Search: \(target.mode)") }
-    XCTAssertEqual(site.keyword, "investorsycombinator")
+    XCTAssertEqual(site.keyword, "investorsexample")
     XCTAssertTrue(second.handleTab())
-    XCTAssertEqual(second.siteSearch?.keyword, "investorsycombinator")
+    XCTAssertEqual(second.siteSearch?.keyword, "investorsexample")
     // Whatever is highlighted, the key shows on a row that draws it (not a passage of a page you read).
     let probe = makeModel()
-    probe.searchText = "investorsycombinator"
+    probe.searchText = "investorsexample"
     for index in probe.flatOptions.indices {
       let model = makeModel()
-      model.searchText = "investorsycombinator"
+      model.searchText = "investorsexample"
       model.highlightedIndex = index
       let row = try! XCTUnwrap(model.tabTarget.flatMap { model.flatOptions[safe: $0.index] })
       XCTAssertTrue(row.style != .passage && row.style != .history, "highlighted \(index): the key on \(row.title)")
