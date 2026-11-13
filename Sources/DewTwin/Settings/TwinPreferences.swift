@@ -59,8 +59,16 @@ final class TwinPreferences: NSView {
   override var fittingSize: NSSize {
     let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
     let tabHeight = 7 + 26 + 3 + Self.lineHeight(.systemFont(ofSize: 11)) + 5
-    return NSSize(width: 784 + 30, height: 15 + header + 12 + tabHeight + 12 + Self.pageHeight + 15)
+    return NSSize(width: 784 + 30, height: 15 + Self.titleDrop + header + 12 + Self.tabsDrop + tabHeight + 12 + Self.pageDrop + Self.pageHeight + 15)
   }
+
+  /// Measured against today's (captured pairs at 2×, 2026-11-13, light and dark alike): the stack from the title
+  /// on sits 0.5 pt lower than the text's own sums give, the tabs' icons 1 pt lower still and their names 0.5 pt above
+  /// that, and the page 1 pt lower again under the tabs (2.5 pt in all; the page itself matched exactly once moved).
+  static let titleDrop: CGFloat = 0.5
+  static let tabsDrop: CGFloat = 1
+  static let pageDrop: CGFloat = 1
+  static let tabNameRaise: CGFloat = 0.5
 
   /// Tweaks shows once there's a tweak, and stays while it's open.
   private func isAvailable(_ category: PreferencesCategory) -> Bool {
@@ -122,14 +130,14 @@ final class TwinPreferences: NSView {
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    var y: CGFloat = 15
+    var y: CGFloat = 15 + Self.titleDrop
     // The header row is as tall as its text (Text 15 pt semibold), the close button centred on it (it was 22 pt: the
     // tabs and the page sat 4 pt low).
     let ts = title.intrinsicContentSize
     let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
     close.frame = CGRect(x: 15, y: y + (header - 12) / 2, width: 12, height: 12)
     title.frame = CGRect(x: (bounds.width - ts.width) / 2, y: y + (header - ts.height) / 2, width: ts.width, height: ts.height)
-    y += header + 12
+    y += header + 12 + Self.tabsDrop
     // `HStack(spacing: 4)` of `.frame(maxWidth: .infinity)` tabs whose names don't shrink: a tab whose name is wider than
     // its share keeps the name's width, the others share what's left equally (they were all equal: "Passwords &
     // AutoFill" was cut to "sswords & Auto"); each is as tall as its glyph and name (7 + 26 + 3 + name + 5, not 60).
@@ -141,7 +149,7 @@ final class TwinPreferences: NSView {
       tab.frame = CGRect(x: x, y: y, width: width, height: tabHeight)
       x += width + 4
     }
-    y += tabHeight + 12
+    y += tabHeight + 12 + Self.pageDrop
     page?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
   }
 
@@ -212,7 +220,7 @@ final class TwinPreferences: NSView {
       }
       name.textColor = color
       let ns = name.intrinsicContentSize
-      name.frame = CGRect(x: (bounds.width - ns.width) / 2, y: 7 + 26 + 3, width: ns.width, height: ns.height)
+      name.frame = CGRect(x: (bounds.width - ns.width) / 2, y: 7 + 26 + 3 - TwinPreferences.tabNameRaise, width: ns.width, height: ns.height)
     }
 
     override func updateTrackingAreas() {
