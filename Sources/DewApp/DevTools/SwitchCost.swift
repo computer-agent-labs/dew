@@ -16,8 +16,9 @@ enum SwitchCost {
   nonisolated static let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "switch")
   private(set) static var stats: [String: Stat] = [:]
 
-  /// The parts added during the turn a switch is in (`untilEndOfTurn`), nil outside one.
-  private static var turnParts: [String: Stat]?
+  /// The parts added during each switch's turn still open (`untilEndOfTurn`), by the switch.
+  private static var turnParts: [Int: [String: Stat]] = [:]
+  private static var nextTurn = 0
   /// The last switch turn's "turn.parts" line (the perf harness logs it).
   private(set) static var lastTurnLine: String?
 
@@ -27,12 +28,12 @@ enum SwitchCost {
     stat.ms += ms
     stat.max = Swift.max(stat.max, ms)
     stats[name] = stat
-    if turnParts != nil {
-      var part = turnParts?[name] ?? Stat()
+    for turn in turnParts.keys {
+      var part = turnParts[turn]?[name] ?? Stat()
       part.count += 1
       part.ms += ms
       part.max = Swift.max(part.max, ms)
-      turnParts?[name] = part
+      turnParts[turn]?[name] = part
     }
   }
 
@@ -75,7 +76,9 @@ enum SwitchCost {
   static func untilEndOfTurn(_ name: String) {
     let t0 = CACurrentMediaTime()
     let state = signposter.beginInterval("turn", id: signposter.makeSignpostID(), "\(name, privacy: .public)")
-    turnParts = [:]
+    nextTurn += 1
+    let turn = nextTurn
+    turnParts[turn] = [:]
     final class Marks: @unchecked Sendable { var firstObserver: CFTimeInterval? }
     let marks = Marks()
     // Runs once, the first observer of any kind after the call: the switch itself (its events) ends there, and the
@@ -95,10 +98,10 @@ enum SwitchCost {
         let split = marks.firstObserver ?? end
         var line = String(format: "%@ %.1f call %.1f observers %.1f", name, (end - t0) * 1000, (split - t0) * 1000,
                           (end - split) * 1000)
-        for (part, stat) in (turnParts ?? [:]).sorted(by: { $0.value.ms > $1.value.ms }) where part != name {
+        for (part, stat) in (turnParts[turn] ?? [:]).sorted(by: { $0.value.ms > $1.value.ms }) where part != name {
           line += String(format: " | %@ %.1f/%d", part, stat.ms, stat.count)
         }
-        turnParts = nil
+        turnParts[turn] = nil
         lastTurnLine = line
         signposter.emitEvent("turn.parts", "\(line, privacy: .public)")
       }

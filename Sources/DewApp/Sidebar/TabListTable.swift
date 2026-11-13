@@ -299,6 +299,14 @@ final class TabListContainerView: NSView {
     onResize?()
   }
 
+  /// Called after each layout pass, once the list has its size for it (a workspace switch finishes there,
+  /// `TabListController.finishSwitchScroll`).
+  var onLayout: (() -> Void)?
+  override func layout() {
+    super.layout()
+    onLayout?()
+  }
+
   /// The Side section's mark is measured on the window: placed again once the list is in one.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -395,6 +403,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: part.scroll.contentView)
       }
       guard let container else { return }
+      container.onLayout = { [weak self] in self?.finishSwitchScroll() }
       container.onResize = { [weak self] in
         self?.placeSideSection(animated: false)
         self?.updatePinnedRow()
@@ -494,22 +503,43 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     container?.dropCopies()
     // The rows in view are made once, where the list ends up: at the active page. Scrolled there a turn later, the
     // rows where the last workspace was scrolled to were made and laid out first (and, a shorter list clamping that
-    // place, the rows at its end too), then the rows around the active page again.
+    // place, the rows at its end too), then the rows around the active page again. The tables hold their rows until
+    // the list's next layout pass, when it has the new workspace's height (its applets, its title's room), and it's
+    // scrolled there then (`finishSwitchScroll`).
     let held = SidebarSwitchFixes.scrollsFirst ? tables.compactMap { $0 as? TabListNSTableView } : []
     for table in held { table.holdsContent = true }
     rebuild(animated: false)
-    // Before the scroll: where it stops depends on whether the New Page row pins under the active page.
     trackNewPageButtons()
-    if SidebarSwitchFixes.scrollsFirst, container?.window != nil {
+    if !held.isEmpty {
+      pendingSwitchScroll = true
+      container?.needsLayout = true
+    }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        // The list wasn't laid out by now (not in a window yet, or no layout pass this turn): its rows aren't held any
+        // longer, and it scrolls from where it is, as before the switch was made to wait for the layout pass.
+        self?.finishSwitchScroll()
+        self?.scrollToActive()
+      }
+    }
+    trackActiveTab()
+  }
+
+  /// A switch's rows wait for the list's layout pass (`setWorkspace`).
+  private var pendingSwitchScroll = false
+
+  /// The list has the new workspace's size: scrolled to the active page, then the rows in view are made, once.
+  private func finishSwitchScroll() {
+    guard pendingSwitchScroll else { return }
+    pendingSwitchScroll = false
+    if container?.window != nil {
       for table in tables { table.tile() }
       scrollToActive()
     }
-    for table in held {
+    for table in tables.compactMap({ $0 as? TabListNSTableView }) where table.holdsContent {
       table.holdsContent = false
       table.prepareContent(in: table.visibleRect)
     }
-    DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.scrollToActive() } }
-    trackActiveTab()
   }
 
   /// Stops a scroll still sliding to the previous workspace's active page (`scrollRowToVisible(animated:)`, 0.2 s): it
@@ -688,7 +718,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // rows take them, as rows scrolled into view do.
       let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
       rows = newRows
-      for (part, before, after) in [(table, oldStart, newStart), (sideTable, old.count - oldStart, newRows.count - newStart)] {
+      for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
+        let before = part.numberOfRows
         NSAnimationContext.runAnimationGroup { ctx in
           ctx.duration = 0
           ctx.allowsImplicitAnimation = false
@@ -1740,9 +1771,20 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func configure(_ cell: HostingCellView, for row: SidebarRow, atTop: Bool) {
     // A reused cell (scrolling, or a drag move handing the cell another row) must not animate from the previous
     // row's values (indent, progress pill, hover) to this row's.
+    // A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New Page, a drop
+    // area) starts afresh in another workspace's list, as a new cell did: no state, hover or animation carried over
+    // from the last workspace's row in the cell it reuses.
+    let switchKey = row.id.tabID == nil ? generation : 0
     cell.set(AnyView(content(for: row, atTop: atTop)
-      .transaction(value: row.id) { $0.disablesAnimations = true }
+      .id(switchKey)
+      .transaction(value: RowKey(id: row.id, switchKey: switchKey)) { $0.disablesAnimations = true }
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app)))
+  }
+
+  /// A row's identity in its cell (`configure`).
+  private struct RowKey: Hashable {
+    let id: SidebarRow.RowID
+    let switchKey: Int
   }
 
   @ViewBuilder

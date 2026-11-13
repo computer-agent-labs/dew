@@ -514,7 +514,6 @@ final class MainWindow: NSWindow {
 
   override func invalidateCursorRects(for view: NSView) {
     if ShellPerfCounters.enabled { ShellPerfCounters.cursorRectInvalidations += 1 }
-    SwitchCost.count("cursor.invalidate")
     super.invalidateCursorRects(for: view)
   }
 

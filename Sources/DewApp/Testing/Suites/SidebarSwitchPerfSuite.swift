@@ -75,6 +75,29 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
           app.setLeftPanel(showing: true, floating: false)
           await ctx.sleep(1)
         }
+
+        // Lists of different heights: the big workspace with applets above its pages, a private one without (it shows
+        // only the shared set's). Where the list stops after each switch must be where main's stops.
+        app.preferences.enableWorkspaceRow = true
+        app.workspaceRowSettingChanged()
+        app.actions.goToWorkspace(big)
+        DemoContent.seedApplets(app: app, count: 4)
+        let bare = app.actions.createWorkspace(title: "Switch 72 private", icon: "", tabs: pages(72, "bare"), isPrivate: true,
+                                               goTo: false)
+        ctx.onCleanup {
+          DemoContent.clearApplets(app: app)
+          app.deleteWorkspace(bare.id, undoable: false)
+        }
+        app.actions.goToWorkspace(bare)
+        app.actions.goToTab(bare.primaryTabs[60])
+        app.actions.goToWorkspace(big)
+        app.actions.goToTab(big.primaryTabs[12])
+        await ctx.sleep(1.5)
+        for k in 0..<8 {
+          let to = k % 2 == 0 ? bare : big
+          let m = await SidebarSwitchPerfSuites.measure(ctx, app, w, settle: 1.5) { app.actions.goToWorkspace(to) }
+          SidebarSwitchPerfSuites.log(ctx, "heights.\(to === big ? "into500+applets" : "into72private")#\(k)", m)
+        }
       }
     }]
   }
