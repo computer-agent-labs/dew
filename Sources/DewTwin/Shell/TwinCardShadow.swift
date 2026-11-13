@@ -116,13 +116,26 @@ final class TwinCardShadow: NSView {
     small = CATransform3DScale(small, scale, scale, 1)
     small = CATransform3DTranslate(small, -dx, -dy, 0)
     if inserting {
+      // A reused shadow may still be running its last card's leaving fade and shrink, and its presentation is that
+      // card's last frame: both are stopped, and the new card's comes in from `scale` and clear explicitly (
+      // it didn't scale in at all, or from the old anchor, part-visible).
       CATransaction.begin()
       CATransaction.setDisableActions(true)
+      TwinLayerMotion.stop(layer, "opacity")
+      layer.removeAnimation(forKey: "twin.transform")
       layer.opacity = 0
       layer.transform = small
       CATransaction.commit()
       TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation, gated: gated)
-      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), animation: animation, gated: gated)
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.transform = CATransform3DIdentity
+      CATransaction.commit()
+      if !gated || AnimationPolicy.app.enabled, let grow = animation.caAnimation(keyPath: "transform") as? CABasicAnimation {
+        grow.fromValue = NSValue(caTransform3D: small)
+        grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        layer.add(grow, forKey: "twin.transform")
+      }
     } else {
       TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation, gated: gated)
       TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: small), animation: animation, gated: gated)
