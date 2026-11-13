@@ -180,9 +180,18 @@ final class TwinCheatSheet: NSView {
             TwinKeycap.image(key, poppedOut: true, size: 20, style: key == "shift" ? .secondary : .plain, filled: true,
                              palette: palette, appearance: appearance, scale: scale)
           }
-          if name == "Split Screen Action" { drawn = Array(drawn.prefix(1)); TwinStub.notBuilt("cheat sheet \" + key\" text") }
-          let capsWidth = drawn.reduce(0) { $0 + $1.layout.width }
-          let capsHeight = drawn.map(\.layout.height).max() ?? 0
+          // "Split Screen Action": ⇧ then " + key" (body, secondary).
+          var plusKey: TwinLabel?
+          if name == "Split Screen Action" {
+            drawn = Array(drawn.prefix(1))
+            let text = TwinLabel(labelWithString: " + key")
+            text.font = .systemFont(ofSize: 13)
+            text.textColor = .secondaryLabelColor
+            plusKey = text
+          }
+          let plusWidth = plusKey.map { $0.intrinsicContentSize.width - 4 } ?? 0
+          let capsWidth = drawn.reduce(0) { $0 + $1.layout.width } + plusWidth
+          let capsHeight = max(drawn.map(\.layout.height).max() ?? 0, plusKey.map { $0.intrinsicContentSize.height } ?? 0)
           let rowHeight = max(capsHeight, ls.height)
           label.frame.origin.y = y + (rowHeight - ls.height) / 2
           let cx = width - max(keycapWidth, capsWidth)
@@ -193,6 +202,12 @@ final class TwinCheatSheet: NSView {
           layer?.addSublayer(line)
           lines.append(line)
           if let host = layer { TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + rowHeight / 2, scale: scale) }
+          if let plusKey {
+            let ps = plusKey.intrinsicContentSize
+            plusKey.frame = CGRect(x: cx + drawn.reduce(0) { $0 + $1.layout.width } - 2, y: y + (rowHeight - ps.height) / 2, width: ps.width, height: ps.height)
+            addSubview(plusKey)
+            labels.append(plusKey)
+          }
           y += rowHeight + 2
         }
       }
