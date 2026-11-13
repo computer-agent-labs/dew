@@ -54,7 +54,7 @@ struct SidebarContainer: View {
     .nativeZoomButtonHost()
     // Not clipped: the docked column's applets reach 1 pt above it, and the panel's insets keep its rows off its corners.
     .frame(width: frame.width, height: frame.height, alignment: .top)
-    .e2eFrame("sidebar")
+    .uiAnchor("sidebar")
     .background {
       if panel != nil { FloatingSidebarBackground(cornerRadius: geometry.sidebarPanelCornerRadius) }
     }
@@ -380,7 +380,7 @@ struct AllWorkspacesButton: View {
     .onHover { hovering = $0 }
     .accessibilityLabel("All workspaces")
     .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
-    .e2eFrame("sidebar.allWorkspaces")
+    .uiAnchor("sidebar.allWorkspaces")
     .padding(compact ? 0 : 3)
   }
 }

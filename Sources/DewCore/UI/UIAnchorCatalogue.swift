@@ -3,10 +3,10 @@ import Foundation
 /// The anchors Help's guides may point at, each with a line on what it is: what Dew Agent reads when it writes a guide, and
 /// what a guide is checked against before it plays.
 ///
-/// An id's part in `<…>` varies: `tabRow.lock.<page>` is `tabRow.lock.` and a page's id. Every other anchor in the app is
-/// for E2E tests only, under one of `UIAnchors.testOnlyPrefixes`. `UIAnchorCatalogueTests` checks both against the
-/// sources: each entry here is still tagged somewhere, and each tag in the sources is either here or test-only, so a
-/// renamed control breaks the build, not a guide.
+/// An id's part in `<…>` varies: `tabRow.lock.<page>` is `tabRow.lock.` and a page's id. Each is tagged with `.uiAnchor`
+/// (on in every build); `.e2eFrame` tags are for E2E tests only. `UIAnchorCatalogueTests` checks both ways against the
+/// sources: each entry here is still tagged, and each `.uiAnchor` is described here, so a renamed control breaks the
+/// build, not a guide.
 extension UIAnchors {
   public struct Entry: Equatable, Sendable {
     /// The id, or its pattern with the varying part in `<…>` at the end.
@@ -48,7 +48,6 @@ extension UIAnchors {
     Entry("tabRow.lock.<page>", "A page's lock, in its sidebar row: a locked page stays, keeps its address, and comes back to it."),
     Entry("tabRow.done.<page>", "Mark as done, in a page's sidebar row: closes the page."),
     Entry("tabRow.options.<page>", "Page options (⋯), in a page's sidebar row."),
-    Entry("folderRow.<folder>", "A folder's row in the sidebar."),
     Entry("applets", "The applets at the top of the sidebar: sites pinned there, one click away."),
     Entry("applets.add", "Add applets, at the top of the sidebar while there are none: pin a site there to keep it one click away."),
     // Workspaces
@@ -91,23 +90,4 @@ extension UIAnchors {
   public static func describe(_ id: String) -> String? {
     catalogue.first { $0.matches(id) }?.description
   }
-
-  /// Anchors that only E2E tests use: the sheets, prompts and inner parts guides don't point at. A new anchor goes in
-  /// `shellAnchors` with a description, or under one of these.
-  public static let testOnlyPrefixes: [String] = [
-    "account.", "agent.", "agentPermission.", "agentPick.", "agents.", "dewAgent.", "dewAgentReport.", "appletPicker.",
-    "applets.dropZone", "applets.number.", "archivedWorkspaces.", "autofill.", "content.", "contentModal.",
-    "dividerRow.", "extension.", "extensions.", "findBar.done.", "folderDropArea.", "folderRow.caret.",
-    "folderRow.done.", "folderRow.icon.", "folderRow.options.", "import.", "lazySearch.", "miniWindow.", "modal.",
-    "moveLinkRules.", "page.linkPreview", "pageTrouble.", "permissionGuide.", "preferences.ai.", "preferences.dewAgent.",
-    "preferences.appIcon.", "preferences.externalLinks.", "preferences.hindsight.", "preferences.link.",
-    "preferences.linkRules.", "preferences.menu.", "preferences.menuCell.", "preferences.profiles.", "preferences.row.",
-    "preferences.siteSearch.", "preferences.sync.", "preferences.theme.", "preferences.toggle.",
-    "preferences.versions.", "profilePicker.", "report.", "reports.", "setup.", "sidebar.crashNote", "sidebar.lockDrop",
-    "sidebar.nowPlaying", "sidebar.sideLockLine", "sidebar.updateReady", "signin.", "sitePreferences.", "slowPage.",
-    "tabRow.grip.", "themePicker", "toast.", "workspaceOverview.archived", "workspaceOverview.dragPreview",
-    "workspaceOverview.header.", "workspaceOverview.noMatch", "workspaceOverview.page.", "workspaceOverview.snoozed.",
-    "workspaceOverview.strip", "workspaceSettings.addExtension", "workspaceSettings.extension",
-    "workspaceSettings.iconCell.", "workspaceSettings.iconPicker",
-  ]
 }

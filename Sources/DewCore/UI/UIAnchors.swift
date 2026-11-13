@@ -4,13 +4,14 @@ import SwiftUI
 /// Where Dew's own controls are on screen, by a stable id: what Help's guides point at and what E2E tests click with
 /// real posted events.
 ///
-/// Views tag themselves with `.uiAnchor("id")` (`.e2eFrame("id")` is the same, its older name). That installs a
-/// background `NSView` that takes no clicks and doesn't affect layout; the view's window frame is read only when asked.
+/// Views tag themselves with `.uiAnchor("id")` (what guides may point at, in every build) or `.e2eFrame("id")` (what
+/// E2E tests click, under `--e2e` only). Either installs a background `NSView` that takes no clicks and doesn't affect
+/// layout; the view's window frame is read only when asked.
 /// Several live views may carry one id (e.g. a row rendered twice during an animation): the one in the requested window,
 /// on screen, wins. The ids guides may name, and what each is, are `UIAnchors.catalogue`.
 ///
-/// On in every build since P4 (it was `E2EViewFrames`, under `--e2e` only). `--ui-anchors=off` (or the older
-/// `--e2e-frames=off`) leaves the probes out, for measuring their cost and for perf runs that compare against builds
+/// `uiAnchor`s are on in every build (this was `E2EViewFrames`, under `--e2e` only). `--ui-anchors=off` (or
+/// the older `--e2e-frames=off`) leaves them out, for measuring their cost and for perf runs that compare against builds
 /// from before.
 ///
 /// In DewCore so the views that live here (Preferences, the link pill, …) can be tagged too. The accessibility tree
@@ -24,6 +25,20 @@ public enum UIAnchors {
   /// separate from the anchors'.
   public static let underE2E = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
     && !ProcessInfo.processInfo.arguments.contains("--e2e-frames=off")
+
+  /// Anchors found by code instead of a probe view, by the fixed part of their id: given the rest and the window, the
+  /// frame. For what every row would otherwise carry a probe for: a probe on each page's row cost the sidebar's drag
+  /// frames 0.7 ms (300 pages, Release, a test Mac), and a resolver costs nothing until a guide asks.
+  public static var resolvers: [String: @MainActor (String, NSWindow) -> NSRect?] = [:]
+  /// The ids `resolvers` answer, for the catalogue's check against the sources (the app registers them at launch).
+  public static let resolvedPrefixes: Set<String> = ["tabRow.row."]
+
+  private static func resolved(_ id: String, in window: NSWindow) -> NSRect? {
+    for (prefix, resolve) in resolvers where id.hasPrefix(prefix) && id.count > prefix.count {
+      return resolve(String(id.dropFirst(prefix.count)), window)
+    }
+    return nil
+  }
 
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var views: [String: [Weak]] = [:]
@@ -61,7 +76,7 @@ public enum UIAnchors {
       let rect = view.convert(view.bounds, to: nil)
       if rect.width > 0, rect.height > 0, pastLeftEdge || rect.maxX > 0 { return rect }
     }
-    return nil
+    return resolved(id, in: window)
   }
 
   /// The part of the tagged view inside the visible part of its scroll view (and of the window), in `window`
@@ -79,7 +94,9 @@ public enum UIAnchors {
       if let content = window.contentView { rect = rect.intersection(content.convert(content.bounds, to: nil)) }
       if !rect.isNull, rect.width > 0, rect.height > 0 { return rect }
     }
-    return nil
+    guard let rect = resolved(id, in: window), let content = window.contentView else { return nil }
+    let visible = rect.intersection(content.convert(content.bounds, to: nil))
+    return visible.isNull || visible.isEmpty ? nil : visible
   }
 
   /// Window frame of the visible part of the scroll view the tagged view is in (nil when it isn't in one): where a
@@ -126,7 +143,9 @@ private struct UIAnchorProbe: NSViewRepresentable {
 public typealias E2EViewFrames = UIAnchors
 
 extension View {
-  /// Records where this view is, under `id` (`UIAnchors.frame(_:in:)`). A no-op with `--ui-anchors=off`.
+  /// An anchor Help's guides may point at (described in `UIAnchors.catalogue`): records where this view is, under `id`
+  /// (`UIAnchors.frame(_:in:)`), in every build. A no-op with `--ui-anchors=off`. Keep these off views every row has:
+  /// a page's row is found through the sidebar's table instead (`UIAnchors.resolvers`).
   @ViewBuilder
   public func uiAnchor(_ id: String) -> some View {
     if UIAnchors.enabled {
@@ -136,6 +155,22 @@ extension View {
     }
   }
 
-  /// `uiAnchor`'s older name.
-  public func e2eFrame(_ id: String) -> some View { uiAnchor(id) }
+  /// `uiAnchor` only while `shown` (a row's buttons: the row in front or under the pointer), so a long list doesn't carry
+  /// a probe per row. The view keeps its identity either way: only the background's content comes and goes.
+  public func uiAnchor(_ id: String, when shown: Bool) -> some View {
+    background {
+      if UIAnchors.enabled && shown { UIAnchorProbe(id: id).allowsHitTesting(false) }
+    }
+  }
+
+  /// For E2E tests only (`--e2e`): records where this view is, under `id`, for tests to click it. A no-op in a normal
+  /// launch, so tests can tag what they like at no cost; what guides point at uses `uiAnchor`.
+  @ViewBuilder
+  public func e2eFrame(_ id: String) -> some View {
+    if UIAnchors.underE2E {
+      background(UIAnchorProbe(id: id).allowsHitTesting(false))
+    } else {
+      self
+    }
+  }
 }

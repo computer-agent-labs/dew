@@ -34,11 +34,10 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no AI, no password manager, no profiles, no tweaks yet) opens General instead.
+    // A tab this build leaves out (no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
       || (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
-      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -97,7 +96,7 @@ public struct PreferencesModalView: View {
     .smoothCornerRadius(8)
     .cmdHover { hovered = $0 ? category : nil }
     .accessibilityIdentifier("preferences.category.\(category.name)")
-    .e2eFrame("preferences.category.\(category.name)")
+    .uiAnchor("preferences.category.\(category.name)")
   }
 
   /// Passwords and Profiles come from the app; a build (or test) without them has no tab for them. Tweaks shows once

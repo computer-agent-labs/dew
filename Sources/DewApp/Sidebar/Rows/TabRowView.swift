@@ -161,7 +161,6 @@ struct TabRowView: View {
           app.actions.removeTab(tab)
         })
         .accessibilityIdentifier("tabRow.\(tab.id.uuidString)")
-        .uiAnchor("tabRow.row.\(tab.id.uuidString)")
       }
       if isDragPlaceholder {
         // Where the page lands: dashed like a section's drop area, lit, in its section's colour (2026-10-08); its
@@ -379,13 +378,13 @@ struct TabRowView: View {
           .transition(.offset(x: 10).combined(with: .opacity))
           .accessibilityLabel("Page options")
           .accessibilityIdentifier("tabRow.options")
-          .e2eFrame("tabRow.options.\(tab.id.uuidString)")
+          .uiAnchor("tabRow.options.\(tab.id.uuidString)", when: isActiveRow || hovered)
         }
         if showsLock {
           // Quieter on rows that aren't active, but there: at 0.2 an unselected locked row's lock all but vanished.
           let opacity: Double = isActiveRow || hovered ? 1 : 0.5
           LockToggle(tab: tab)
-            .e2eFrame("tabRow.lock.\(tab.id.uuidString)")
+            .uiAnchor("tabRow.lock.\(tab.id.uuidString)", when: isActiveRow || hovered)
             .zIndex(3)
             .opacity(opacity)
             .animationWrapper(.easeInOut(duration: 0.1), value: opacity)
@@ -402,7 +401,7 @@ struct TabRowView: View {
             .zIndex(4)
             .accessibilityLabel("Mark as done")
             .accessibilityIdentifier("tabRow.done")
-            .e2eFrame("tabRow.done.\(tab.id.uuidString)")
+            .uiAnchor("tabRow.done.\(tab.id.uuidString)", when: isActiveRow || hovered)
         }
         if tab.liveState.isAudible || tab.liveState.isMuted {
           Button {

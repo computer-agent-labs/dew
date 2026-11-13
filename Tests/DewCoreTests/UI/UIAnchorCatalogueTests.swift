@@ -1,14 +1,17 @@
 import XCTest
 @testable import DewCore
 
-/// `UIAnchors.catalogue` against the sources: what guides may point at still exists, every anchor is described or
-/// marked test-only, and every setting has its `settings.<key>` anchor (or says where it's changed instead).
+/// `UIAnchors.catalogue` against the sources: what guides may point at is still tagged with `.uiAnchor`, every
+/// `.uiAnchor` is described (anything else is `.e2eFrame`, for tests only), and every setting has its `settings.<key>`
+/// anchor (or says where it's changed instead).
 @MainActor
 final class UIAnchorCatalogueTests: XCTestCase {
-  /// One `.uiAnchor("…")` / `.e2eFrame("…")` in `Sources/`: its fixed part, and whether more follows it (`"tabRow.lock.\(id)"`).
+  /// One `.uiAnchor("…")` / `.e2eFrame("…")` in `Sources/`: its fixed part, whether more follows it
+  /// (`"tabRow.lock.\(id)"`), and whether it's a guide's `.uiAnchor` (on in every build) or a test's `.e2eFrame`.
   struct Tag: Hashable {
     let fixed: String
     let varies: Bool
+    var guide = true
     var shown: String { varies ? fixed + "…" : fixed }
   }
 
@@ -19,7 +22,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
 
   /// Every string-literal anchor in the app's sources, comments left out.
   static let tags: Set<Tag> = {
-    let regex = try! NSRegularExpression(pattern: #"\.(?:uiAnchor|e2eFrame)\("((?:[^"\\]|\\.)*)""#)
+    let regex = try! NSRegularExpression(pattern: #"\.(uiAnchor|e2eFrame)\("((?:[^"\\]|\\.)*)""#)
     var tags = Set<Tag>()
     let sources = repositoryRoot.appendingPathComponent("Sources")
     let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
@@ -29,45 +32,55 @@ final class UIAnchorCatalogueTests: XCTestCase {
         let line = String(line)
         guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
         for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
-          guard let range = Range(match.range(at: 1), in: line) else { continue }
+          guard let kind = Range(match.range(at: 1), in: line), let range = Range(match.range(at: 2), in: line) else { continue }
           let literal = String(line[range])
           let fixed = literal.range(of: "\\(").map { String(literal[..<$0.lowerBound]) } ?? literal
           guard !fixed.isEmpty else { continue }
-          tags.insert(Tag(fixed: fixed, varies: fixed != literal))
+          tags.insert(Tag(fixed: fixed, varies: fixed != literal, guide: line[kind] == "uiAnchor"))
         }
       }
     }
     return tags
   }()
 
+  /// An app source sets `UIAnchors.resolvers["<prefix>"]`.
+  static func resolverRegistered(_ prefix: String) -> Bool {
+    let needle = "UIAnchors.resolvers[\"\(prefix)\"] ="
+    let sources = repositoryRoot.appendingPathComponent("Sources")
+    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+    return files.contains { $0.pathExtension == "swift" && ((try? String(contentsOf: $0, encoding: .utf8))?.contains(needle) ?? false) }
+  }
+
   func testTheSourcesAreRead() {
     XCTAssertGreaterThan(Self.tags.count, 200, "the scan finds the app's anchors")
     XCTAssertTrue(Self.tags.contains(Tag(fixed: "topbar.lazySearch", varies: false)))
     XCTAssertTrue(Self.tags.contains(Tag(fixed: "tabRow.lock.", varies: true)))
+    XCTAssertTrue(Self.tags.contains(Tag(fixed: "setup.card", varies: false, guide: false)), "test-only tags are read too")
   }
 
-  /// A guide can only point at what's there: an entry whose control was renamed or removed fails here.
+  /// A guide can only point at what's there, in every build: an entry whose control was renamed or removed, or is
+  /// tagged for tests only (`.e2eFrame`), fails here.
   func testEveryEntryIsStillTagged() {
     let featureAnchors = Set(AIFeature.synced.map { "settings.\($0.settingKey)" })
     for entry in UIAnchors.catalogue {
       let tagged = Self.tags.contains { tag in
-        entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
+        tag.guide && (entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id)
       } || (featureAnchors.contains(entry.id) && Self.tags.contains(Tag(fixed: "settings.", varies: true)))
-      XCTAssertTrue(tagged, "\(entry.id) is in the catalogue but nothing in Sources/ is tagged with it")
+        || (entry.isPattern && UIAnchors.resolvedPrefixes.contains(entry.prefix) && Self.resolverRegistered(entry.prefix))
+      XCTAssertTrue(tagged, "\(entry.id) is in the catalogue but nothing in Sources/ is tagged .uiAnchor with it")
     }
   }
 
-  /// A new anchor is either described for guides or marked test-only, never left unknown.
-  func testEveryTagIsDescribedOrTestOnly() {
+  /// Every anchor that's on in every build is described for guides: an undescribed one is cost with no use. A control
+  /// only tests click takes `.e2eFrame`.
+  func testEveryUIAnchorIsDescribed() {
     let catalogued = UIAnchors.catalogue
     // `settings.…` anchors are checked against the settings themselves (below).
-    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) where !tag.fixed.hasPrefix("settings.") {
+    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) where tag.guide && !tag.fixed.hasPrefix("settings.") {
       let described = catalogued.contains { entry in
         entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
       }
-      let testOnly = UIAnchors.testOnlyPrefixes.contains { tag.fixed.hasPrefix($0) }
-      XCTAssertTrue(described || testOnly,
-                    "\(tag.shown) has no description in UIAnchors.shellAnchors and isn't under UIAnchors.testOnlyPrefixes")
+      XCTAssertTrue(described, "\(tag.shown) is a .uiAnchor with no description in UIAnchors.shellAnchors (or make it .e2eFrame)")
     }
   }
 
@@ -79,6 +92,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     let featuresTagged = Self.tags.contains(Tag(fixed: "settings.", varies: true))
     for key in keys.sorted() {
       let tagged = Self.tags.contains(Tag(fixed: "settings.\(key)", varies: false)) || (featureKeys.contains(key) && featuresTagged)
+      XCTAssertFalse(Self.tags.contains(Tag(fixed: "settings.\(key)", varies: false, guide: false)), "settings.\(key) is a guide's anchor: .uiAnchor")
       if let elsewhere = UIAnchors.settingsWithoutAnchor[key] {
         XCTAssertFalse(tagged, "\(key) has settings.\(key) now: take it out of settingsWithoutAnchor")
         XCTAssertFalse(elsewhere.isEmpty)
@@ -102,7 +116,6 @@ final class UIAnchorCatalogueTests: XCTestCase {
       XCTAssertFalse(entry.description.isEmpty, entry.id)
       XCTAssertFalse(entry.description.contains("\n"), entry.id)
       XCTAssertLessThanOrEqual(entry.description.count, 140, "\(entry.id)'s description is long for Dew Agent to read")
-      XCTAssertFalse(UIAnchors.testOnlyPrefixes.contains { entry.prefix.hasPrefix($0) }, "\(entry.id) is both described and test-only")
     }
   }
 
