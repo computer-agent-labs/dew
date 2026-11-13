@@ -102,6 +102,12 @@ final class TwinPageCard: NSView {
   private var updateGeneration = 0
   /// How far the card is cut back behind a Peek.
   private var peekInset: CGFloat = 0
+  /// A swipe chain under way: the page waits under the landed page's colour (PaneContent's `PresentationCover`, the shared
+  /// `PresentationCoverView`), over the page and what's drawn on it (each comes in under the cover, which never moves), under
+  /// the band. Cut to the page's rounded shape: today's isn't cut, so its square corners can show past the card's.
+  private let cover = PresentationCoverView()
+  private let coverShape = TwinStillShapeLayer()
+  private var coverObservation: TwinObservation?
 
   init(app: AppState, pane: Pane) {
     self.app = app
@@ -117,6 +123,14 @@ final class TwinPageCard: NSView {
     addSubview(container)
     addSubview(reportLayer)
     addSubview(band)
+    addSubview(cover, positioned: .below, relativeTo: band)
+    cover.layer?.mask = coverShape
+    coverObservation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.app.presentationHold
+      _ = self.app.presentationRevealFades
+      _ = self.app.palette.background
+    }, changed: { [weak self] _ in self?.updateCover() })
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
     layer?.addSublayer(outline.layer)
@@ -207,9 +221,27 @@ final class TwinPageCard: NSView {
       (agentPoint, contentInClip, motion), (suggestions, contentInClip, motion), (agentPage, inside, motion),
     ]
     for case let (view?, frame, animation) in moving { TwinLayerMotion.set(view, frame: frame, animation: animation) }
+    // The cover: from the band's edge down (`.padding(.top, topInset)`), cut to the page's rounded shape.
+    let coverFrame = CGRect(x: 0, y: bandHeight, width: inside.width, height: max(0, inside.height - bandHeight))
+    TwinLayerMotion.set(cover, frame: coverFrame, animation: motion)
+    let flipped = cover.layer?.contentsAreFlipped() ?? false
+    let page = CGRect(x: 0, y: flipped ? -bandHeight : 0, width: inside.width, height: inside.height)
+    TwinLayerMotion.set(coverShape, path: CGPath(roundedRect: page, cornerWidth: min(contentRadius, page.width / 2, page.height / 2),
+                                                 cornerHeight: min(contentRadius, page.width / 2, page.height / 2), transform: nil),
+                        animation: motion)
+    updateCover()
     updateBand()
     updateEdges()
     updatePage(animated: motion != nil)
+  }
+
+  /// PaneContent's `PresentationCover`: shown at once while a swipe chain holds the page, in the landed page's colour (its
+  /// background without one); it goes on a 0.12 s fade when the chain settles, at once for a click or key or with Reduce Motion.
+  private func updateCover() {
+    let color = app.presentationHold.map { hold in
+      hold.cover?.nsColor ?? NSColor(cgColor: app.palette.background.cgColor(in: effectiveAppearance)) ?? .windowBackgroundColor
+    }
+    cover.update(color: color, fade: app.presentationRevealFades && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
   }
 
   private func updateBand() {
@@ -267,7 +299,7 @@ final class TwinPageCard: NSView {
       if findBar == nil || findBar.map({ $0.tab !== tab }) == true {
         findBar?.removeFromSuperview()
         let bar = TwinFindBar(app: app, tab: tab)
-        addSubview(bar, positioned: .below, relativeTo: band)
+        addSubview(bar, positioned: .below, relativeTo: cover)
         findBar = bar
       }
       findBar?.frame = CGRect(x: 0, y: bandHeight, width: bounds.width, height: TwinFindBar.height)
@@ -300,7 +332,7 @@ final class TwinPageCard: NSView {
     if agentCursor?.tab !== tab {
       agentCursor?.removeFromSuperview()
       let view = TwinAgentCursorOverlay(app: app, tab: tab)
-      addSubview(view, positioned: .below, relativeTo: band)
+      addSubview(view, positioned: .below, relativeTo: cover)
       agentCursor = view
     }
     agentCursor?.frame = frame
@@ -327,7 +359,7 @@ final class TwinPageCard: NSView {
     if agentPage?.overlayTab !== tab {
       agentPage?.removeFromSuperview()
       let view = TwinAgentPageOverlay(app: app, tab: tab)
-      addSubview(view, positioned: .below, relativeTo: band)
+      addSubview(view, positioned: .below, relativeTo: cover)
       agentPage = view
     }
     agentPage?.frame = bounds
@@ -389,7 +421,7 @@ final class TwinPageCard: NSView {
     if shown, app.palette.incognito {
       let view = incognitoPage ?? {
         let view = TwinIncognitoNewPage()
-        addSubview(view, positioned: .below, relativeTo: band)
+        addSubview(view, positioned: .below, relativeTo: cover)
         incognitoPage = view
         return view
       }()
@@ -401,7 +433,7 @@ final class TwinPageCard: NSView {
     }
     if wanted, newPage == nil {
       let view = TwinNewPage(app: app)
-      addSubview(view, positioned: .below, relativeTo: band)
+      addSubview(view, positioned: .below, relativeTo: cover)
       newPage = view
       view.place(CGRect(origin: .zero, size: bounds.size), cornerRadius: contentRadius, animation: nil)
     } else if !wanted, let view = newPage {
@@ -453,7 +485,7 @@ final class TwinPageCard: NSView {
       let view = poppedOut.flatMap { $0.tab === tab ? $0 : nil } ?? {
         poppedOut?.removeFromSuperview()
         let view = TwinPoppedOutPlaceholder(app: app, tab: tab)
-        addSubview(view, positioned: .below, relativeTo: band)
+        addSubview(view, positioned: .below, relativeTo: cover)
         poppedOut = view
         return view
       }()
@@ -467,7 +499,7 @@ final class TwinPageCard: NSView {
       if errorPage?.tab != ObjectIdentifier(tab) || errorPage?.code != error.code {
         errorPage?.view.removeFromSuperview()
         let view = TwinErrorPage(app: app, tab: tab, error: error)
-        addSubview(view, positioned: .below, relativeTo: band)
+        addSubview(view, positioned: .below, relativeTo: cover)
         errorPage = (ObjectIdentifier(tab), error.code, view)
       }
       let frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
