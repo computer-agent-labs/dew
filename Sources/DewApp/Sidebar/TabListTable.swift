@@ -672,9 +672,22 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let state = signposter.beginInterval("applyRows")
     defer { signposter.endInterval("applyRows", state) }
     if update == .reload {
+      // Every row goes and the new ones come in, at once, without `reloadData`: that purged the tables' cells, and a
+      // workspace switch tore down every row's hosting view and made new ones (on a 491-page workspace the teardown
+      // alone was ~11 % of the main thread's switch time). Removed this way, the cells wait for reuse and the new
+      // rows take them, as rows scrolled into view do.
+      let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
       rows = newRows
-      table.reloadData()
-      sideTable.reloadData()
+      for (part, before, after) in [(table, oldStart, newStart), (sideTable, old.count - oldStart, newRows.count - newStart)] {
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0
+          ctx.allowsImplicitAnimation = false
+          part.beginUpdates()
+          if before > 0 { part.removeRows(at: IndexSet(integersIn: 0..<before), withAnimation: []) }
+          if after > 0 { part.insertRows(at: IndexSet(integersIn: 0..<after), withAnimation: []) }
+          part.endUpdates()
+        }
+      }
       return
     }
     let animate = update == .animated && app.preferences.enableAnimations
@@ -1829,6 +1842,8 @@ enum EmptyAreaCopy {
   static var hoverMs = 0.0
   static var layouts = 0
   static var configures = 0
+  /// Row cells made (each one a hosting view and its SwiftUI graph).
+  static var cellsMade = 0
   /// Main-thread time (ms) spent in row hosting-view layout passes (perf harness).
   static var layoutMs = 0.0
   /// The main window's root hosting view: layout passes and their time (perf harness).
@@ -1931,6 +1946,7 @@ final class HostingCellView: NSTableCellView {
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
     self.identifier = identifier
+    SidebarCellCounters.cellsMade += 1
     hosting.sizingOptions = []
     hosting.translatesAutoresizingMaskIntoConstraints = true
     hosting.autoresizingMask = [.width, .height]

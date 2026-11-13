@@ -87,6 +87,9 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     var distinctRows = 0
     var rowLayoutMs = 0.0
     var configures = 0
+    var cellsMade = 0
+    /// Where Main's part is scrolled to afterwards.
+    var scrollY = 0.0
     var rootLayoutMs = 0.0
     var rowViews: [Int] = []
     var visibleRows: [Int] = []
@@ -99,6 +102,7 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     var m = Measure()
     let layouts0 = SidebarCellCounters.layouts, ms0 = SidebarCellCounters.layoutMs
     let configures0 = SidebarCellCounters.configures, root0 = SidebarCellCounters.rootLayoutMs
+    let made0 = SidebarCellCounters.cellsMade
     SidebarCellCounters.distinct = []
     // Call stacks cost milliseconds each: only when asked (`--extra --sidebar-stacks`), and that run's times
     // are not the list's.
@@ -123,6 +127,7 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     m.rowLayouts = SidebarCellCounters.layouts - layouts0
     m.rowLayoutMs = SidebarCellCounters.layoutMs - ms0
     m.configures = SidebarCellCounters.configures - configures0
+    m.cellsMade = SidebarCellCounters.cellsMade - made0
     m.rootLayoutMs = SidebarCellCounters.rootLayoutMs - root0
     m.distinctRows = SidebarCellCounters.distinct?.count ?? 0
     SidebarCellCounters.distinct = nil
@@ -131,14 +136,15 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     if let list = app.dragController.tabList {
       m.rowViews = list.tables.map(\.subviews.count)
       m.visibleRows = list.tables.map { $0.rows(in: $0.visibleRect).length }
+      m.scrollY = Double(list.table?.enclosingScrollView?.contentView.bounds.minY ?? -1)
     }
     return m
   }
 
   @MainActor private static func log(_ ctx: E2EContext, _ name: String, _ m: Measure) {
-    ctx.log(String(format: "%@: turn %.0f ms, cpu %.0f ms, row layouts %d (distinct %d, %.0f ms), configures %d, root layout %.0f ms, row views %@, visible %@",
-                   name, m.turnMs, m.cpuMs, m.rowLayouts, m.distinctRows, m.rowLayoutMs, m.configures, m.rootLayoutMs,
-                   "\(m.rowViews)", "\(m.visibleRows)"))
+    ctx.log(String(format: "%@: turn %.0f ms, cpu %.0f ms, row layouts %d (distinct %d, %.0f ms), configures %d, cells made %d, root layout %.0f ms, row views %@, visible %@, scrolled to %.0f",
+                   name, m.turnMs, m.cpuMs, m.rowLayouts, m.distinctRows, m.rowLayoutMs, m.configures, m.cellsMade, m.rootLayoutMs,
+                   "\(m.rowViews)", "\(m.visibleRows)", m.scrollY))
     let parts = SwitchCost.stats.sorted { $0.value.ms > $1.value.ms }.prefix(8)
       .map { "\($0.key) \(Int($0.value.ms))ms/\($0.value.count)" }.joined(separator: ", ")
     ctx.log("  switch parts: \(parts)")
@@ -155,5 +161,6 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     ctx.metric("\(prefix).distinct_rows", Double(m.distinctRows), unit: "count")
     ctx.metric("\(prefix).row_layout_ms", m.rowLayoutMs)
     ctx.metric("\(prefix).row_views", Double(m.rowViews.reduce(0, +)), unit: "count")
+    ctx.metric("\(prefix).cells_made", Double(m.cellsMade), unit: "count")
   }
 }
