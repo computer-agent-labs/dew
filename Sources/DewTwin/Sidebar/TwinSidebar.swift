@@ -410,7 +410,9 @@ final class TwinSidebar: NSView {
     rowTitle?.frame = workspaceTitle.frame
     y += Metrics.tabPillHeight + 2
     TwinLayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)
-    y += 22 + (8 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    // `actionsToFirstPage` (`titleToFirstPage` 12 − 4 = 8 pt) under the 22 pt row, less the first row's 2 pt above its
+    // pill (it was 4: the list sat 4 pt high).
+    y += 22 + (12 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let bleed = TabListContainerView.bleed
     // The player card under the list, 8 pt below it.
     var bottom = c.maxY - 8

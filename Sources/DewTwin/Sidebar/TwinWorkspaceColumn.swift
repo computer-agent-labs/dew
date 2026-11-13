@@ -87,17 +87,18 @@ final class TwinWorkspaceColumn: NSView {
       tile.isPlaceholder = app.sidebar.workspaceDrag?.draggingWorkspace === ws
       tile.needsLayout = true
     }
-    // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the column starts 3 pt up.
+    // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the column starts 3 pt up, so the first tile is 3 pt
+    // into it (at 0 every tile and the "+" sat 3 pt above today's).
     var y: CGFloat = 0
     for (index, ws) in regular.enumerated() {
-      place(ws, y: y, number: app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil)
+      place(ws, y: y + 3, number: app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil)
       y += Metrics.workspaceTilePitch
     }
     // NewWorkspaceButton: 1 pt above and below its 3 pt padding; always there (no quick workspace
     // stands for it any more).
     do {
       plus.isHidden = false
-      TwinLayerMotion.set(plus, frame: CGRect(x: 3, y: y + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
+      TwinLayerMotion.set(plus, frame: CGRect(x: 3, y: y + 3 + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
                           animation: motion)
       plus.palette = app.palette
       plus.pulse = regular.isEmpty
