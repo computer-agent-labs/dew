@@ -201,6 +201,22 @@ enum UIScenarios {
     editor.insertText(text, replacementRange: editor.selectedRange())
   }
 
+  /// Scrolls every scroll view taller than 200 pt that starts right of `minX` in the window down by `amount` (the side
+  /// panel's list: SwiftUI's ScrollView is an NSScrollView underneath too).
+  @MainActor
+  static func scrollDown(in view: NSView?, by amount: CGFloat, rightOf minX: CGFloat) {
+    guard let view else { return }
+    if let scroll = view as? NSScrollView, scroll.bounds.height > 200, scroll.convert(scroll.bounds, to: nil).minX > minX,
+       let document = scroll.documentView {
+      let clip = scroll.contentView
+      let limit = max(0, document.frame.height - clip.bounds.height)
+      let y = document.isFlipped ? min(limit, clip.bounds.minY + amount) : max(0, clip.bounds.minY - amount)
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+      scroll.reflectScrolledClipView(clip)
+    }
+    view.subviews.forEach { scrollDown(in: $0, by: amount, rightOf: minX) }
+  }
+
   /// Posts a key down/up pair through `NSApp` (seen by the local monitors like real input).
   @MainActor
   static func postKey(_ characters: String, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) {
@@ -221,7 +237,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
@@ -615,6 +631,12 @@ enum UIScenarios {
           UIScenarios.insertText("window", into: CommandBarFieldRegistry.field, window: window)
         }
         try? await Task.sleep(for: .milliseconds(600))
+      case .cheatsheetscrolled:
+        // The cheat sheet scrolled 120 pt: its rows under the scroll's top edge (soft from macOS 26).
+        app.toggleSideView(.cheatSheet)
+        try? await Task.sleep(for: .milliseconds(600))
+        UIScenarios.scrollDown(in: window.contentView, by: 120, rightOf: (window.contentView?.bounds.width ?? 0) / 2)
+        try? await Task.sleep(for: .milliseconds(400))
       case .onboarding:
         // The setup's first page in the card.
         if let system = SetupSnapshots.makeSystem(app: app) {
@@ -1697,7 +1719,7 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
+      case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet, .cheatsheetscrolled:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
         }
