@@ -66,6 +66,12 @@ public enum MaxGlassDesktop {
   /// screen saver doesn't count; a missing one is `$null`; anything else is unreadable.
   public static func resolve(store: [String: Any]?, display: String?, space: String?, workspaceURL: URL?,
                              fileExists: (String) -> Bool, imageCount: (URL) -> Int) -> Source {
+    // The system names a real, still picture: that's what the desktop shows, whatever the settings file holds (macOS can
+    // leave an older or "default" entry newer in it: seen on a test machine). The file is needed only when the
+    // system names its stock stand-in (a colour, a system-drawn wallpaper).
+    if let named = workspaceURL?.standardizedFileURL, named.path != stockPicture, imageCount(named) == 1 {
+      return named.path.hasPrefix(solidColours + "/") ? .swatch(named) : .file(named)
+    }
     let source = pick(store: store, display: display, space: space, workspaceURL: workspaceURL, fileExists: fileExists,
                       imageCount: imageCount)
     // What the system says it shows: a real picture file, or nothing it names (the stock stand-in, or none).
@@ -176,6 +182,8 @@ public enum MaxGlassDesktop {
   /// Which wallpaper setting `screen`'s desktop was read from, for the proof line (`Displays 2025-08-21 over
   /// Spaces/Displays 2024-11-18`); empty when there's none.
   @MainActor public static func setting(for screen: NSScreen) -> String {
+    if let named = NSWorkspace.shared.desktopImageURL(for: screen)?.standardizedFileURL, named.path != stockPicture,
+       imageCount(named) == 1 { return "named by the system" }
     let display = displayUUID(screen)
     guard let store = loadStore(), case let .chosen(_, setting) = choose(store: store, display: display, space: display.flatMap { currentSpace(of: $0) })
     else { return "" }

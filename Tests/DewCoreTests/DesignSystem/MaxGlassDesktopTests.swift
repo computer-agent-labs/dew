@@ -62,17 +62,32 @@ final class MaxGlassDesktopTests: XCTestCase {
     XCTAssertEqual(resolve(store, workspace: URL(string: file)!, images: 16), .unreadable("dynamic picture coast.jpg"))
   }
 
-  /// The pick is checked against what the system says it shows: a disagreement is never drawn.
-  func testThePickMustAgreeWithTheSystem() {
+  /// A real still picture the system names is what the desktop shows, whatever the settings file holds; a dynamic one
+  /// (several images) still goes by the file.
+  func testTheSystemsStillPictureWins() {
     let file = "file:///Users/me/Pictures/coast.jpg"
     let picture: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.image", files: [["relative": file]])]]
     let other = URL(fileURLWithPath: "/Users/me/Pictures/forest.jpg")
-    XCTAssertEqual(resolve(picture, workspace: other), .unreadable("the system shows forest.jpg"))
+    XCTAssertEqual(resolve(picture, workspace: other), .file(other))
     XCTAssertEqual(resolve(picture), .file(URL(string: file)!), "the stock stand-in names nothing")
     let blue: [String: Any] = ["Displays": [display: colour("electricBlue")]]
-    XCTAssertEqual(resolve(blue, workspace: other, existing: [swatch("Electric Blue")]), .unreadable("the system shows forest.jpg"))
+    XCTAssertEqual(resolve(blue, workspace: other, existing: [swatch("Electric Blue")]), .file(other))
     XCTAssertEqual(resolve(blue, workspace: URL(fileURLWithPath: swatch("Electric Blue")), existing: [swatch("Electric Blue")]),
                    .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
+  }
+
+  /// Seen on a test machine: Mac Blue set through NSWorkspace, while the newest entry for this Space and screen
+  /// still says "default". The picture the system names wins.
+  func testADefaultEntryDoesntHideTheSystemsPicture() {
+    let mac = URL(fileURLWithPath: "/System/Library/Desktop Pictures/Mac Blue.heic")
+    let newer = Date(timeIntervalSince1970: 1_794_560_000), older = Date(timeIntervalSince1970: 1_794_550_000)
+    let store: [String: Any] = ["Spaces": [space: ["Displays": [display: entry("default", set: newer)],
+                                                   "Default": entry("default", set: older)]],
+                                "Displays": [display: entry("com.apple.wallpaper.choice.image",
+                                                            config: ["type": "imageFile", "url": ["relative": mac.absoluteString]],
+                                                            set: older)]]
+    XCTAssertEqual(resolve(store, space: space, workspace: mac), .file(mac))
+    XCTAssertEqual(resolve(store, space: space), .unreadable("default"), "without the system naming it: never a guess")
   }
 
   func testMalformedEntriesAreUnreadable() {
