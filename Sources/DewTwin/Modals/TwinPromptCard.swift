@@ -450,12 +450,12 @@ enum TwinPrompts {
                             identifier: "modal.permission")
     case .mediaCapture(let request, _, let isPrivate):
       let screen = PromptCopy.isScreenShare(request.kinds)
-      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: screen, note: nil)
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: screen,
+                                    note: TwinMediaNote.note(for: request, screenShare: screen))
       let respond = { (allow: Bool) in
         request.respond(allowed: allow ? request.kinds : [], remember: screen && rows.remember)
         dismiss()
       }
-      TwinStub.notBuilt("media capture's macOS note")
       let buttons = screen
         ? [TwinPromptCard.Button(title: "Allow", role: .mainAction) { respond(true) },
            TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { respond(false) }]
@@ -484,34 +484,47 @@ enum TwinPrompts {
   }
 }
 
-/// `PermissionRowsView`: each kind's symbol in a 20 pt column, its label (body, secondary) and detail (callout, tertiary),
-/// 8 pt apart; "Remember for this site" under them.
+/// `PermissionRowsView`: each kind's symbol in a 20 pt column, its label (body, secondary) and detail (callout, tertiary,
+/// 2 pt under it), 8 pt apart; the macOS note under them (callout, tertiary, in the text column, 4 pt up); "Remember for
+/// this site" 4 pt further down.
 @MainActor
 final class TwinPermissionRows: NSView {
   private var labels: [NSTextField] = []
+  private var details: [NSTextField?] = []
   private var icons: [CALayer] = []
   private let rows: [PromptCopy.Row]
   private let check: NSButton?
+  private let note: NSTextField?
   var remember: Bool { check?.state == .on }
+  private static let column: CGFloat = 20 + 8
 
   init(rows: [PromptCopy.Row], remember: Bool, note: String?) {
     self.rows = rows
     check = remember ? NSButton(checkboxWithTitle: "Remember for this site", target: nil, action: nil) : nil
+    self.note = note.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
     super.init(frame: .zero)
     wantsLayer = true
     for row in rows {
-      let label = TwinWrapLabel(wrappingLabelWithString: row.label + (row.detail.map { "\n" + $0 } ?? ""))
-      label.font = .systemFont(ofSize: 13)
-      label.textColor = .secondaryLabelColor
-      label.isSelectable = false
+      let label = Self.text(row.label, size: 13, color: .secondaryLabelColor)
       addSubview(label)
       labels.append(label)
+      let detail = row.detail.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
+      if let detail { addSubview(detail) }
+      details.append(detail)
       let icon = TwinStillLayer()
       layer?.addSublayer(icon)
       icons.append(icon)
     }
-    if rows.contains(where: { $0.detail != nil }) { TwinStub.notBuilt("permission row details' callout style") }
+    if let note = self.note { addSubview(note) }
     if let check { check.font = .systemFont(ofSize: 13); addSubview(check) }
+  }
+
+  private static func text(_ string: String, size: CGFloat, color: NSColor) -> NSTextField {
+    let label = TwinWrapLabel(wrappingLabelWithString: string)
+    label.font = .systemFont(ofSize: size)
+    label.textColor = color
+    label.isSelectable = false
+    return label
   }
 
   @available(*, unavailable)
@@ -519,35 +532,77 @@ final class TwinPermissionRows: NSView {
 
   override var isFlipped: Bool { true }
 
-  override var fittingSize: NSSize {
-    var h: CGFloat = 0
-    for label in labels {
-      label.preferredMaxLayoutWidth = TwinPromptCard.width - 40 - 28
-      h += max(18, ceil(label.intrinsicContentSize.height)) + 8
-    }
-    if let check { h += 4 + check.intrinsicContentSize.height } else if h > 0 { h -= 8 }
-    return NSSize(width: TwinPromptCard.width - 40, height: h)
-  }
+  override var fittingSize: NSSize { NSSize(width: TwinPromptCard.width - 40, height: place(width: TwinPromptCard.width - 40, apply: false)) }
 
   override func layout() {
     super.layout()
+    _ = place(width: bounds.width, apply: true)
+  }
+
+  /// Lays the rows out at `width` (or only measures them) and returns their height.
+  private func place(width: CGFloat, apply: Bool) -> CGFloat {
     var y: CGFloat = 0
+    var first = true
+    func height(_ label: NSTextField, _ w: CGFloat) -> CGFloat {
+      label.preferredMaxLayoutWidth = w
+      return ceil(label.intrinsicContentSize.height)
+    }
+    let textWidth = width - Self.column
     for (index, label) in labels.enumerated() {
-      label.preferredMaxLayoutWidth = bounds.width - 28
-      let h = max(18, ceil(label.intrinsicContentSize.height))
-      label.frame = CGRect(x: 28 - 2, y: y, width: bounds.width - 28 + 4, height: h)
-      if let image = TwinSymbols.image(rows[index].icon, pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
+      if !first { y += 8 }
+      first = false
+      let top = y
+      let lh = height(label, textWidth)
+      if apply { label.frame = CGRect(x: Self.column - 2, y: y, width: textWidth + 4, height: lh) }
+      y += lh
+      if let detail = details[index] {
+        y += 2
+        let dh = height(detail, textWidth)
+        if apply { detail.frame = CGRect(x: Self.column - 2, y: y, width: textWidth + 4, height: dh) }
+        y += dh
+      }
+      y = max(y, top + 18)
+      if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                                              scale: window?.backingScaleFactor ?? 2) {
         icons[index].contents = image.image
         icons[index].contentsScale = image.scale
-        icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: y + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
-      y += h + 8
+    }
+    if let note {
+      let x = labels.isEmpty ? 0 : Self.column
+      if !first { y += 8 - 4 }
+      first = false
+      let nh = height(note, width - x)
+      if apply { note.frame = CGRect(x: x - 2, y: y, width: width - x + 4, height: nh) }
+      y += nh
     }
     if let check {
-      if !labels.isEmpty { y += 4 - 8 + 8 }
-      check.frame = CGRect(x: 0, y: y, width: bounds.width, height: check.intrinsicContentSize.height)
+      if !first { y += 8 + (labels.isEmpty ? 0 : 4) }
+      let ch = check.intrinsicContentSize.height
+      if apply { check.frame = CGRect(x: 0, y: y, width: width, height: ch) }
+      y += ch
     }
+    return y
+  }
+}
+
+/// What macOS keeps from Dew of a media request, said under its rows (MediaCaptureModalView's `macOSNote`).
+@MainActor
+enum TwinMediaNote {
+  static func note(for request: any MediaCaptureRequest, screenShare: Bool) -> String? {
+    let kinds = request.kinds
+    let turnedOff = request.macOSTurnedOff
+    let camera = turnedOff.contains(.camera) || kinds.contains(.camera) && SystemPermission.camera.status() == .denied
+    let microphone = turnedOff.contains(.microphone) || kinds.contains(.microphone) && SystemPermission.microphone.status() == .denied
+    switch (camera, microphone) {
+    case (true, true): return "Camera and microphone are off for Dew in System Settings."
+    case (true, false): return "Camera is off for Dew in System Settings."
+    case (false, true): return "Microphone is off for Dew in System Settings."
+    default: break
+    }
+    if screenShare, SystemPermission.screenRecording.status() != .granted { return "Screen Recording is off for Dew in System Settings." }
+    return nil
   }
 }
 
