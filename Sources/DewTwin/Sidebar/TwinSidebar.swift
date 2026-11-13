@@ -102,7 +102,8 @@ final class TwinSidebar: NSView {
     lockedObservation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.preferences.lockedSectionEnabled
-      if let ws = self.app.currentWorkspace { _ = Self.titleToList(of: ws) }
+      // (What `titleToList` reads matters only with the Locked section, as today's body reads it only then.)
+      if self.app.preferences.lockedSectionEnabled, let ws = self.app.currentWorkspace { _ = Self.titleToList(of: ws) }
     }, changed: { [weak self] _ in self?.needsLayout = true })
     cardObservation = TwinObservation(read: { [weak self] in
       _ = self?.app.nowPlaying.cardID
@@ -428,8 +429,9 @@ final class TwinSidebar: NSView {
       o = swipeView.frame.origin
       rowView?.frame = app.workspaceRow.rowFrame
     }
-    // TabColumnView: the applets (when shown) and 16 pt, the title (36), 2 pt, the actions row (22), then 8 − 2 pt to the
-    // list (its rows' pills are 2 pt inside them).
+    // TabColumnView: the applets (when shown) and 16 pt, the title (36), then with Classic sidebar on 2 pt, the actions row
+    // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Locked section, `titleToList` to the
+    // list.
     if let workspace = app.currentWorkspace, app.actions.showsApplets(in: workspace) {
       // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 16 pt above the title.
       applets.isHidden = false
