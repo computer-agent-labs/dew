@@ -7,7 +7,9 @@ import DewCore
 /// caps, 10 pt in, on the frame's glass (the frame colour at the glass fill) with the page rows' emboss, or on the solid
 /// frame colour with a 0.5 pt hairline; in a click-through child window above the control's, fading in over 0.12 s.
 ///
-/// Not built yet: a lane (a row's controls keeping clear of the row), cut-off text reveals, markdown titles (`TwinStub`).
+/// A cut-off text's reveal (`dewToolTipReveal`) is `TwinToolTip.reveal(on:…)`.
+///
+/// Not built yet: a lane (a row's controls keeping clear of the row), markdown titles (`TwinStub`).
 @MainActor
 final class TwinToolTip: NSResponder {
   private weak var host: NSView?
@@ -153,6 +155,32 @@ final class TwinToolTip: NSResponder {
         }
       })
     }
+  }
+}
+
+extension TwinToolTip {
+  /// A cut-off text's reveal (DewToolTip.swift's `dewToolTipReveal(_:shown:font:lines:side:)`): the whole of `text` in a
+  /// tooltip (`.reveal`: after 0.8 s, 1.5 s with "Reduce hints", up to `lines` lines) while `shown`, set in `font` at the
+  /// text's width, runs taller than the host shows it (by more than 1 pt, as today's hidden measuring `Text` compares), or
+  /// whenever `shown` isn't `text`. Measured each time the tooltip's state changes (only a hover's result shows, as today's
+  /// measures while it hovers). A label's text is 4 pt narrower than its frame (its cell pads 2 pt each side).
+  static func reveal(on host: NSView, app: AppState?, text: @escaping () -> String, shown: (() -> String)? = nil, font: @escaping () -> NSFont?,
+                     lines: Int = 3, side: DewToolTipSide = .below) -> TwinToolTip {
+    let tip = TwinToolTip(on: host, app: app, side: side, kind: .reveal) { [weak host] in
+      guard let host else { return [] }
+      let whole = text()
+      guard !whole.isEmpty else { return [] }
+      let visible = shown?() ?? whole
+      if visible != whole { return [DewToolTip(whole)] }
+      let width = max(0, host.bounds.width - (host is NSTextField ? 4 : 0))
+      var attributes: [NSAttributedString.Key: Any] = [:]
+      if let font = font() { attributes[.font] = font }
+      let height = (visible as NSString).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+                                                      options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attributes).height
+      return ceil(height) > host.bounds.height + 1 ? [DewToolTip(whole)] : []
+    }
+    tip.lines = lines
+    return tip
   }
 }
 
