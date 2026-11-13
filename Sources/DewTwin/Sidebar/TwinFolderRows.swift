@@ -40,6 +40,7 @@ final class TwinFolderRow: NSView {
   private var renameText = ""
   private let save = TwinRenameButton()
   private var doneTip: TwinToolTip?
+  private var nameTip: TwinToolTip?
   private var actionsShown: Bool?
   private let press = TwinPress.tab
   private var mouseDownPoint: CGPoint?
@@ -92,6 +93,12 @@ final class TwinFolderRow: NSView {
     doneTip = TwinToolTip(on: doneButton, app: app, text: { "Mark the folder's pages as done" }, side: .trailing)
     // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
     doneTip?.rowHovered = { [weak self] in self?.hovered }
+    // `dewToolTipReveal(folder.displayName, font: .body.weight(.semibold), side: .trailing)`, hidden while it's closed with
+    // pages (`dewToolTipsHidden`: the peek names the folder).
+    nameTip = TwinToolTip.reveal(on: title, app: app, text: { [weak self] in self?.folder.displayName ?? "" },
+                                 font: { .systemFont(ofSize: 13, weight: .semibold) }, side: .trailing)
+    nameTip?.rowHovered = { [weak self] in self?.hovered }
+    nameTip?.hiddenWhen = { [weak self] in self.map { $0.folder.isCollapsed && !FolderLayout.pages(in: $0.folder).isEmpty } ?? false }
     save.action = { [weak self] in self?.commitRename() }
     observe()
   }

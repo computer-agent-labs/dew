@@ -60,6 +60,7 @@ final class TwinTabRow: NSView {
   private let audioButton = TwinTabActionButton(symbol: "speaker.wave.2.fill")
   private let miniButton = TwinTabActionButton(symbol: "pip")
   private var actionTips: [TwinToolTip] = []
+  private var titleTip: TwinToolTip?
   /// `isLongHovered`: 0.3 s into the hover (⋯ and the lock come).
   private var isLongHovered = false
   private var longHoverWork: DispatchWorkItem?
@@ -226,6 +227,16 @@ final class TwinTabRow: NSView {
       },
     ]
     for tip in actionTips { tip.rowHovered = { [weak self] in self?.hovered } }
+    // `TabRowTitle`'s `dewToolTipReveal(revealsTitle ? tab.title ?? tab.urlString : "", shown: report title ?? titleForTabRow,
+    // side: .trailing)`: the page's title while the row cuts it off or shows another name; not beside the rename nudge,
+    // nor for a page off screen while page previews are on (its card shows the whole title).
+    titleTip = TwinToolTip.reveal(on: title, app: app, text: { [weak self] in
+      guard let self, !self.nudgeShown,
+            !(self.app.preferences.pagePreviews && !self.app.runtime.visibleTabIDs.contains(self.tab.id)) else { return "" }
+      return self.tab.title ?? self.tab.urlString
+    }, shown: { [weak self] in self.map { $0.tab.liveState.pageReport?.title ?? $0.tab.titleForTabRow } ?? "" },
+       font: { [weak self] in self?.title.font }, side: .trailing)
+    titleTip?.rowHovered = { [weak self] in self?.hovered }
   }
 
   /// `previewsDone` (✓ hovered while it shows): the title struck through, and the sub-pages' too (`setDonePreview`).
