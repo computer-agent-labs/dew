@@ -1,20 +1,28 @@
 import AppKit
 import SwiftUI
 
-/// Where SwiftUI controls are on screen, so E2E tests can click them with real posted events.
+/// Where Dew's own controls are on screen, by a stable id: what Help's guides point at and what E2E tests click with
+/// real posted events.
 ///
-/// Views tag themselves with `.e2eFrame("id")`. Only under `--e2e` does that install a background `NSView` (it takes
-/// no clicks and doesn't affect layout); the view's window frame is read when a test asks. Several live views may
-/// carry one id (e.g. a row rendered twice during an animation): the one in the requested window, on screen, wins.
+/// Views tag themselves with `.uiAnchor("id")` (`.e2eFrame("id")` is the same, its older name). That installs a
+/// background `NSView` that takes no clicks and doesn't affect layout; the view's window frame is read only when asked.
+/// Several live views may carry one id (e.g. a row rendered twice during an animation): the one in the requested window,
+/// on screen, wins. The ids guides may name, and what each is, are `UIAnchors.catalogue`.
+///
+/// On in every build since P4 (it was `E2EViewFrames`, under `--e2e` only). `--ui-anchors=off` (or the older
+/// `--e2e-frames=off`) leaves the probes out, for measuring their cost and for perf runs that compare against builds
+/// from before.
 ///
 /// In DewCore so the views that live here (Preferences, the link pill, …) can be tagged too. The accessibility tree
 /// is no substitute: SwiftUI builds its accessibility elements for assistive clients only, and a walk of the window's
 /// accessibility children finds none of the identifiers.
 @MainActor
-public enum E2EViewFrames {
-  /// `--e2e-frames=off` (perf runs: `UIShellPerfTests`) leaves the probes out, so the measured shell has only the views a
-  /// real launch has; tests that click tagged controls can't run then.
-  public static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
+public enum UIAnchors {
+  public static let enabled = !ProcessInfo.processInfo.arguments.contains { $0 == "--ui-anchors=off" || $0 == "--e2e-frames=off" }
+
+  /// Launched by the E2E runner (`--e2e…`), and not a perf run (`--e2e-frames=off`): the test-only traces' switch,
+  /// separate from the anchors'.
+  public static let underE2E = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
     && !ProcessInfo.processInfo.arguments.contains("--e2e-frames=off")
 
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
@@ -36,8 +44,13 @@ public enum E2EViewFrames {
   }
 
   fileprivate static func unregister(_ view: NSView, id: String) {
-    views[id] = views[id]?.filter { $0.view != nil && $0.view !== view }
+    let left = views[id]?.filter { $0.view != nil && $0.view !== view } ?? []
+    // Ids with a page's or row's id in them come and go all day: an id with no view left goes, so the table stays small.
+    views[id] = left.isEmpty ? nil : left
   }
+
+  /// How many probe views are registered (the cost measurement, `UIPerf`).
+  public static var registeredCount: Int { views.values.reduce(0) { $0 + $1.filter { $0.view != nil }.count } }
 
   /// Frame of the tagged view in `window` coordinates; nil when it isn't in that window, hidden or zero-sized, or past
   /// the window's left edge (a hidden sidebar stays mounted there) unless `pastLeftEdge`. Above or below the window
@@ -53,7 +66,7 @@ public enum E2EViewFrames {
 
   /// The part of the tagged view inside the visible part of its scroll view (and of the window), in `window`
   /// coordinates; nil when none of it is visible. Use it before clicking a control inside a scroll view. (Computed from
-  /// the clip view: `visibleRect` of a view SwiftUI hosts in a scroll view reported the whole list.)
+  /// the clip view: `visibleRect` of a view hosted in a scroll view reported the whole list.)
   public static func visibleFrame(_ id: String, in window: NSWindow) -> NSRect? {
     for entry in (views[id] ?? []).reversed() {
       guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
@@ -85,38 +98,44 @@ public enum E2EViewFrames {
   }
 }
 
-private final class E2EFrameProbeView: NSView {
+private final class UIAnchorProbeView: NSView {
   var id = ""
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window != nil { E2EViewFrames.register(self, id: id) } else { E2EViewFrames.unregister(self, id: id) }
+    if window != nil { UIAnchors.register(self, id: id) } else { UIAnchors.unregister(self, id: id) }
   }
 }
 
-private struct E2EFrameProbe: NSViewRepresentable {
+private struct UIAnchorProbe: NSViewRepresentable {
   let id: String
-  func makeNSView(context: Context) -> E2EFrameProbeView {
-    let view = E2EFrameProbeView()
+  func makeNSView(context: Context) -> UIAnchorProbeView {
+    let view = UIAnchorProbeView()
     view.id = id
     return view
   }
-  func updateNSView(_ view: E2EFrameProbeView, context: Context) {
+  func updateNSView(_ view: UIAnchorProbeView, context: Context) {
     guard view.id != id else { return }
-    E2EViewFrames.unregister(view, id: view.id)
+    UIAnchors.unregister(view, id: view.id)
     view.id = id
-    if view.window != nil { E2EViewFrames.register(view, id: id) }
+    if view.window != nil { UIAnchors.register(view, id: id) }
   }
 }
 
+/// The older name, kept so tests and branches written against it build.
+public typealias E2EViewFrames = UIAnchors
+
 extension View {
-  /// E2E only (`--e2e`): records where this view is, under `id` (`E2EViewFrames.frame(_:in:)`). No-op otherwise.
+  /// Records where this view is, under `id` (`UIAnchors.frame(_:in:)`). A no-op with `--ui-anchors=off`.
   @ViewBuilder
-  public func e2eFrame(_ id: String) -> some View {
-    if E2EViewFrames.enabled {
-      background(E2EFrameProbe(id: id).allowsHitTesting(false))
+  public func uiAnchor(_ id: String) -> some View {
+    if UIAnchors.enabled {
+      background(UIAnchorProbe(id: id).allowsHitTesting(false))
     } else {
       self
     }
   }
+
+  /// `uiAnchor`'s older name.
+  public func e2eFrame(_ id: String) -> some View { uiAnchor(id) }
 }

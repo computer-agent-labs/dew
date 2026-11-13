@@ -1,0 +1,113 @@
+import XCTest
+@testable import DewCore
+
+/// `UIAnchors.catalogue` against the sources: what guides may point at still exists, every anchor is described or
+/// marked test-only, and every setting has its `settings.<key>` anchor (or says where it's changed instead).
+@MainActor
+final class UIAnchorCatalogueTests: XCTestCase {
+  /// One `.uiAnchor("…")` / `.e2eFrame("…")` in `Sources/`: its fixed part, and whether more follows it (`"tabRow.lock.\(id)"`).
+  struct Tag: Hashable {
+    let fixed: String
+    let varies: Bool
+    var shown: String { varies ? fixed + "…" : fixed }
+  }
+
+  static var repositoryRoot: URL {
+    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+  }
+
+  /// Every string-literal anchor in the app's sources, comments left out.
+  static let tags: Set<Tag> = {
+    let regex = try! NSRegularExpression(pattern: #"\.(?:uiAnchor|e2eFrame)\("((?:[^"\\]|\\.)*)""#)
+    var tags = Set<Tag>()
+    let sources = repositoryRoot.appendingPathComponent("Sources")
+    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+    for file in files where file.pathExtension == "swift" {
+      guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+      for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        let line = String(line)
+        guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
+        for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+          guard let range = Range(match.range(at: 1), in: line) else { continue }
+          let literal = String(line[range])
+          let fixed = literal.range(of: "\\(").map { String(literal[..<$0.lowerBound]) } ?? literal
+          guard !fixed.isEmpty else { continue }
+          tags.insert(Tag(fixed: fixed, varies: fixed != literal))
+        }
+      }
+    }
+    return tags
+  }()
+
+  func testTheSourcesAreRead() {
+    XCTAssertGreaterThan(Self.tags.count, 200, "the scan finds the app's anchors")
+    XCTAssertTrue(Self.tags.contains(Tag(fixed: "topbar.lazySearch", varies: false)))
+    XCTAssertTrue(Self.tags.contains(Tag(fixed: "tabRow.lock.", varies: true)))
+  }
+
+  /// A guide can only point at what's there: an entry whose control was renamed or removed fails here.
+  func testEveryEntryIsStillTagged() {
+    for entry in UIAnchors.catalogue {
+      let tagged = Self.tags.contains { tag in
+        entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
+      }
+      XCTAssertTrue(tagged, "\(entry.id) is in the catalogue but nothing in Sources/ is tagged with it")
+    }
+  }
+
+  /// A new anchor is either described for guides or marked test-only, never left unknown.
+  func testEveryTagIsDescribedOrTestOnly() {
+    let catalogued = UIAnchors.catalogue
+    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) {
+      let described = catalogued.contains { entry in
+        entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
+      }
+      let testOnly = UIAnchors.testOnlyPrefixes.contains { tag.fixed.hasPrefix($0) }
+      XCTAssertTrue(described || testOnly,
+                    "\(tag.shown) has no description in UIAnchors.shellAnchors and isn't under UIAnchors.testOnlyPrefixes")
+    }
+  }
+
+  /// Every setting `dew settings` and Dew Agent change can be pointed at where the person changes it.
+  func testEverySettingHasItsAnchorOrSaysWhereItsChanged() {
+    let keys = Set(DewSettings.all.map(\.key))
+    for key in keys.sorted() {
+      let tagged = Self.tags.contains(Tag(fixed: "settings.\(key)", varies: false))
+      if let elsewhere = UIAnchors.settingsWithoutAnchor[key] {
+        XCTAssertFalse(tagged, "\(key) has settings.\(key) now: take it out of settingsWithoutAnchor")
+        XCTAssertFalse(elsewhere.isEmpty)
+      } else {
+        XCTAssertTrue(tagged, "no control is tagged settings.\(key)")
+      }
+    }
+    for key in UIAnchors.settingsWithoutAnchor.keys {
+      XCTAssertTrue(keys.contains(key), "settingsWithoutAnchor names \(key), which isn't a setting")
+    }
+    // No anchor names a setting that doesn't exist.
+    for tag in Self.tags where tag.fixed.hasPrefix("settings.") {
+      XCTAssertTrue(keys.contains(String(tag.fixed.dropFirst("settings.".count))), "\(tag.shown) names no setting")
+    }
+  }
+
+  func testDescriptionsAreOneShortLineEach() {
+    var seen = Set<String>()
+    for entry in UIAnchors.catalogue {
+      XCTAssertTrue(seen.insert(entry.id).inserted, "\(entry.id) is in the catalogue twice")
+      XCTAssertFalse(entry.description.isEmpty, entry.id)
+      XCTAssertFalse(entry.description.contains("\n"), entry.id)
+      XCTAssertLessThanOrEqual(entry.description.count, 140, "\(entry.id)'s description is long for Dew Agent to read")
+      XCTAssertFalse(UIAnchors.testOnlyPrefixes.contains { entry.prefix.hasPrefix($0) }, "\(entry.id) is both described and test-only")
+    }
+  }
+
+  func testDescribe() {
+    XCTAssertNotNil(UIAnchors.describe("topbar.splitScreen"))
+    XCTAssertNotNil(UIAnchors.describe("tabRow.lock.6F9619FF-8B86-D011-B42D-00C04FC964FF"))
+    XCTAssertNil(UIAnchors.describe("tabRow.lock."), "a pattern needs its varying part")
+    XCTAssertNil(UIAnchors.describe("setup.card"), "test-only anchors aren't for guides")
+    XCTAssertEqual(UIAnchors.describe("settings.animations"), "Allow animations, in Settings › General.")
+    XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Cheat sheet expert mode, in the Shortcuts cheat sheet.")
+    XCTAssertNil(UIAnchors.describe("settings.glass-background"), "a setting without a control has no anchor")
+  }
+}
