@@ -424,6 +424,8 @@ enum TwinCommandDialogs {
       return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
     case .askForName:
       return askForName(env: env, app: app)
+    case .signIn:
+      return TwinSignInModal(app: app, env: env)
     case .profileView:
       return TwinProfileModal.view(env: env, app: app)
     case .autoSyncPreferences:
