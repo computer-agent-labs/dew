@@ -67,7 +67,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
       _ = self.tab.liveState.findFocusRequests
       _ = self.tint.color
     }, changed: { [weak self] _ in self?.update() })
-    TwinStub.notBuilt("find bar's slide in")
+    // No slide: today's `.transition(.move(edge: .top))` runs under no animation (⌘F sets isFinding outside one), so the
+    // bar comes and goes at once there too.
   }
 
   @available(*, unavailable)
