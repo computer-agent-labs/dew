@@ -703,6 +703,8 @@ extension AppState: CommandContext {
     Task { @MainActor in
       try? await history.clear()
       liveSync?.historyCleared(since: nil)
+      // What suggestions saw goes with history.
+      services.suggestions.clearLog()
       await historyIndex.reload(from: history)
     }
   }

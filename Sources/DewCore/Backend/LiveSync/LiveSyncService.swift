@@ -18,6 +18,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// Last time a push or a pull went through.
   public private(set) var lastSynced: Date?
   public private(set) var lastError: String?
+  /// Told when another Mac's Clear history comes in (suggestions forget what they saw too, c1).
+  @ObservationIgnored public var onHistoryCleared: (@MainActor () -> Void)?
   /// The WebSocket doorbell answers (else polling).
   public private(set) var isDoorbellConnected = false
 
@@ -827,6 +829,7 @@ public final class LiveSyncService: LiveSyncTap {
                                             until: Date(timeIntervalSince1970: until))
       }
       if inserted > 0 || !clears.isEmpty { historyTaken = true }
+      if !clears.isEmpty { onHistoryCleared?() }
     }
     // This Mac's own keyboard settings came back as the account's: they met (its remaps, waiting, go up now). Its own
     // also when another Mac wrote the row last but it holds a value this Mac sent (a push whose answer was lost).

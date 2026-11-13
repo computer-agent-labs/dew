@@ -113,6 +113,8 @@ final class AppState {
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
   @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
+  /// A site's suggestion as a toast, when that's the style (c1, for the pick).
+  @ObservationIgnored private(set) var siteSuggestionToaster: SiteSuggestionToaster!
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -190,6 +192,7 @@ final class AppState {
     commandHold = CommandHoldMonitor(app: self)
     workspaceRow = WorkspaceRowController(app: self)
     nowPlaying = NowPlayingController(app: self)
+    siteSuggestionToaster = SiteSuggestionToaster(app: self)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -240,6 +243,7 @@ final class AppState {
     // dropped against the closed window's targets). First, while the window still counts as open.
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
+    siteSuggestionToaster?.stop()
     isActiveWindow = false
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
@@ -641,7 +645,7 @@ final class AppState {
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks:
+         .peekLockedPageLinks, .suggestions:
       break
     case .allowCommandLineControl:
       services.commandLine?.update()

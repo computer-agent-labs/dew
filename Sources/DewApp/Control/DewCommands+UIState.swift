@@ -118,7 +118,9 @@ extension DewCommands {
     if forAgentTool, case .history = model.filter { history = true }
     var unlisted = 0
     let rows: [DewUIState.Row] = options.prefix(DewUIState.maxRows).enumerated().compactMap { i, option in
-      if option.fromHindsight || history {
+      // A suggestion says what the person keeps doing (c1): not for agent tools either.
+      let suggestion: Bool = if forAgentTool, case .suggestion = option.action { true } else { false }
+      if option.fromHindsight || history || suggestion {
         unlisted += 1
         return nil
       }
@@ -127,7 +129,8 @@ extension DewCommands {
                             url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
                             disabled: option.disabled, selected: i == selected)
     }
-    let why = history ? "History is the person's (dew history isn't open to dew mcp either)" : "what Hindsight kept of pages the person read"
+    let why = history ? "History is the person's (dew history isn't open to dew mcp either)"
+      : "what Hindsight kept of pages the person read, or Dew's suggestion from what they do"
     let completion = model.ghostText.completion
     var filter: String?
     switch model.filter {

@@ -134,6 +134,8 @@ public final class CommandEnvironment {
   public var lazySearchStopAgent: (@MainActor (String, Bool) -> Void)?
   /// An agent's scope: answers its open question, Done (with the reply, when it takes one) or Can't.
   public var lazySearchAnswerAgent: (@MainActor (_ id: String, _ done: Bool, _ reply: String?) -> Void)?
+  /// Suggestions (`Suggestions`): the one the bar offers on its empty list; nil: none.
+  public var suggestions: Suggestions?
   /// Paste and Go: the clipboard copy last seen (its change count), when it was first seen, and whether its row was used
   /// or the copy came from Dew itself (Copy link): then it isn't offered again.
   public var copySeen: (count: Int, at: Date, done: Bool)?
