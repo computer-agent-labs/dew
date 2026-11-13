@@ -827,6 +827,7 @@ final class UISuites: E2ESuiteProvider {
         let (d, w) = try await ctx.shell()
         let editable = try ctx.fixture("/focus/editable.html")
         let b = try await ctx.workspace(d, "Focus B", tree: [("b", [])], urls: [editable])
+        try await ctx.clickRow(d, w, b["b"])  // shown only once it's the active page (readyBrowser waits for that)
         let brB = try await ctx.readyBrowser(d, w, b["b"])
         let a = try await ctx.workspace(d, "Focus A", tree: [("a", []), ("a2", [])], urls: [editable, try ctx.fixture("/tab", ["n": "61"])])
         ctx.onCleanup {
@@ -864,6 +865,7 @@ final class UISuites: E2ESuiteProvider {
         let (d, w) = try await ctx.shell()
         let editable = try ctx.fixture("/focus/editable.html")
         let b = try await ctx.workspace(d, "Back B", tree: [("b", [])], urls: [editable])
+        try await ctx.clickRow(d, w, b["b"])  // shown only once it's the active page (readyBrowser waits for that)
         _ = try await ctx.readyBrowser(d, w, b["b"])
         let a = try await ctx.workspace(d, "Back A", tree: [("a", [])], urls: [editable])
         let other = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 320, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
