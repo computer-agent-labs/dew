@@ -1066,7 +1066,7 @@ extension UISuites {
         env.modals.dismiss()
         if wasActive { NSApp.activate() }
       }
-      if wasActive { NSApp.deactivate() }
+      if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
 
       // The check itself: a menu Dew opens in the background shows up as Dew taking the keyboard.
@@ -1150,7 +1150,7 @@ extension UISuites {
         slider.removeFromSuperview()
         if wasActive { NSApp.activate() }
       }
-      if wasActive { NSApp.deactivate() }
+      if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
       await ctx.sleep(0.2)
 
@@ -1225,7 +1225,7 @@ extension UISuites {
         env.modals.dismiss()
         if wasActive { NSApp.activate() }
       }
-      if wasActive { NSApp.deactivate() }
+      if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
 
       // An AppKit pop-up button: picked as a choice, its action sent and its binding following.
