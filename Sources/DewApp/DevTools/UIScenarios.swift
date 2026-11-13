@@ -185,7 +185,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
-      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark,
+      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -1106,6 +1106,14 @@ enum UIScenarios {
         if self == .foldershover || self == .foldershoverdark { app.sidebar.hoveredFolderItemID = DemoContent.sceneFolders.first?.id }
         // `dividerhover…`: the open "Planning" divider's row.
         if self == .dividerhover || self == .dividerhoverdark { app.sidebar.hoveredFolderItemID = DemoContent.sceneFolders.first?.dividers.first?.id }
+      case .extghost:
+        // The "New extension!" ghost on the workspace title row: an installed extension, not pinned here, marked as just
+        // installed (what a fresh install leaves), the same in both builds.
+        if let ws, let model = app.extensions?.model,
+           let info = model.installed.first(where: { $0.isEnabled && !model.isPinned($0.id, in: ws.id) && !model.isDefault($0.id) }) {
+          model.newlyInstalledID = info.id
+        }
+        try? await Task.sleep(for: .milliseconds(800))
       case .wsextensions:
         // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
         DemoContent.seedApplets(app: app, count: 6)
@@ -1464,6 +1472,8 @@ enum UIScenarios {
       case .peekframes:
         app.layout.toggleLeftPanel(focusMode: false)
         DemoContent.clearApplets(app: app)
+      case .extghost:
+        app.extensions?.model.newlyInstalledID = nil
       case .nowplaying, .nowplayingdark:
         if let yt = app.currentWorkspace?.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }),
            let page = app.runtime.browser(for: yt) as? MockBrowserHandle {
