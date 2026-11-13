@@ -53,6 +53,8 @@ enum UIScenarios {
   static var pinnedByScenario: [String] = []
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
   static var sidebarWidthBefore: CGFloat?
+  /// The workspace `extghostswitch` left (its reset goes back).
+  static var extGhostHome: Workspace?
   /// The Side pages `toolbarrowplain` / `toolbarrowext` / `toolbarrownarrow` moved to Main (their reset moves them back).
   static var sideTabsMoved: [BrowserTab] = []
   /// The importer's locator before `importoptions*` pointed it at an empty home, and that home (their reset puts the
@@ -186,6 +188,7 @@ enum UIScenarios {
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
+      extghostback, extghostfloat, extghostinstall, extghostswitch,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -1114,6 +1117,44 @@ enum UIScenarios {
           model.newlyInstalledID = info.id
         }
         try? await Task.sleep(for: .milliseconds(800))
+      case .extghostback, .extghostfloat, .extghostinstall, .extghostswitch:
+        // The ghost against the sidebar: `extghostback` marks the extension, hides the sidebar and brings it back (the
+        // ghost shows again); `extghostfloat` marks it with the sidebar hidden and floating, not shown (no ghost);
+        // `extghostinstall` hides the sidebar, marks it while hidden, then brings the sidebar back (the ghost shows);
+        // `extghostswitch` marks it, then goes to another workspace, whose title row is made after the ghost (as at
+        // launch): the ghost shows there. The same in both builds.
+        guard let model = app.extensions?.model else { break }
+        var target = ws
+        if self == .extghostswitch {
+          UIScenarios.extGhostHome = ws
+          target = app.library.visibleWorkspacesInThisWindow.first { !$0.isSpecial && $0.id != ws?.id }
+        }
+        guard let target,
+              let info = model.installed.first(where: { $0.isEnabled && !model.isPinned($0.id, in: target.id) && !model.isDefault($0.id) })
+        else { break }
+        switch self {
+        case .extghostback:
+          model.newlyInstalledID = info.id
+          try? await Task.sleep(for: .milliseconds(600))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = false }
+          try? await Task.sleep(for: .milliseconds(600))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        case .extghostfloat:
+          app.layout.showLeftPanel = false
+          try? await Task.sleep(for: .milliseconds(400))
+          model.newlyInstalledID = info.id
+        case .extghostinstall:
+          app.layout.showLeftPanel = false
+          try? await Task.sleep(for: .milliseconds(400))
+          model.newlyInstalledID = info.id
+          try? await Task.sleep(for: .milliseconds(600))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        default:
+          model.newlyInstalledID = info.id
+          try? await Task.sleep(for: .milliseconds(600))
+          app.actions.goToWorkspace(target)
+        }
+        try? await Task.sleep(for: .milliseconds(1000))
       case .wsextensions:
         // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
         DemoContent.seedApplets(app: app, count: 6)
@@ -1474,6 +1515,11 @@ enum UIScenarios {
         DemoContent.clearApplets(app: app)
       case .extghost:
         app.extensions?.model.newlyInstalledID = nil
+      case .extghostback, .extghostfloat, .extghostinstall, .extghostswitch:
+        app.extensions?.model.newlyInstalledID = nil
+        app.layout.showLeftPanel = true
+        if let home = UIScenarios.extGhostHome { app.actions.goToWorkspace(home) }
+        UIScenarios.extGhostHome = nil
       case .nowplaying, .nowplayingdark:
         if let yt = app.currentWorkspace?.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }),
            let page = app.runtime.browser(for: yt) as? MockBrowserHandle {
