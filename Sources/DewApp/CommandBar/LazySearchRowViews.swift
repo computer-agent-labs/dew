@@ -560,32 +560,18 @@ private struct BarKeycap: View {
   /// How tall the key's side shows under its top: the travel a press takes up.
   private static let travel: CGFloat = 2
 
-  private var symbol: String? {
-    switch token {
-    case "command", "⌘": return "command"
-    case "option", "⌥": return "option"
-    case "shift", "⇧": return "shift"
-    case "control", "⌃": return "control"
-    case "\r", "return": return "return"
-    case "\u{7F}", "delete": return "delete.left"
-    case "→", "\u{F703}": return "arrow.right"
-    case "←", "\u{F702}": return "arrow.left"
-    case "↑", "\u{F700}": return "arrow.up"
-    case "↓", "\u{F701}": return "arrow.down"
-    case "function": return "globe"
-    default: return nil
-    }
-  }
+  /// The shared key table (`KeyGlyph`): a saved "arrow.right" draws a right arrow, never the name.
+  private var face: KeyGlyph.Face { KeyGlyph.face(for: token) }
 
   var body: some View {
     let dark = colorScheme == .dark
     let top = RoundedRectangle(cornerRadius: 5, style: .continuous)
     Group {
-      if let symbol {
+      switch face {
+      case .symbol(let symbol):
         Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-      } else {
-        Text(token == "\t" ? "tab" : token.count == 1 ? token.uppercased() : token)
-          .font(.system(size: 11, weight: .medium, design: .rounded))
+      case .text(let text):
+        Text(text).font(.system(size: 11, weight: .medium, design: .rounded))
       }
     }
     .foregroundStyle(emphasized ? Color.primary.opacity(0.85) : Color.secondary)

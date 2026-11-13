@@ -18,36 +18,16 @@ public struct DewKeyCap: View {
 
   private enum Kind { case singleCharacter, slash, symbol, specialCharacter }
 
-  private var symbol: String {
-    switch key {
-    case " ": return "space"
-    case "\t": return "tab"
-    case "\r": return "return"
-    case "delete", "\u{7F}": return "delete.left"
-    case "function": return "globe"
-    case ">": return "chevron.right"
-    case "<": return "chevron.left"
-    case "→": return "arrow.right"
-    case "←": return "arrow.left"
-    case "↑": return "arrow.up"
-    case "↓": return "arrow.down"
-    case "+": return "plus"
-    case "-": return "minus"
-    case "?": return "questionmark"
-    case "!": return "exclamationmark"
-    case "$": return "dollarsign"
-    case "@": return "at"
-    case "click": return "cursorarrow.rays"
-    default: return key.lowercased()
-    }
-  }
+  /// The shared key table (`KeyGlyph`): "arrow.right" draws a right arrow, never the name.
+  private var symbol: String { KeyGlyph.symbol(for: key) }
 
   private var kind: Kind {
     let s = symbol
-    if [";", "[", "]", ",", "space", "tab", "esc"].contains(s) { return .specialCharacter }
+    if [";", "[", "]", ","].contains(s) || KeyGlyph.words.contains(s) { return .specialCharacter }
     if s == "/" { return .slash }
+    if KeyGlyph.symbolNames.contains(s) { return .symbol }
     if s.count == 1 || s.allSatisfy(\.isNumber) { return .singleCharacter }
-    return .symbol
+    return .specialCharacter
   }
 
   private var fontSize: CGFloat {

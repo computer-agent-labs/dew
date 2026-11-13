@@ -4,8 +4,8 @@ import SwiftUI
 /// Key cap.
 ///
 /// Tokens: modifiers ("command", "option", "control", "shift", "function"), named keys ("return", "esc", "space",
-/// "arrow.right", …) or a character. Single characters are upper-cased rounded text, a few words are drawn as text
-/// ("space", "esc", …), everything else is an SF Symbol ("command" → ⌘, "shift" → ⇧).
+/// "arrow.right", …) or a character, drawn from the shared table (`KeyGlyph`): single characters are upper-cased
+/// rounded text, a few words are drawn as text ("space", "esc", …), keys with an icon are SF Symbols ("command" → ⌘).
 struct ContentKeyCapView: View {
   enum Style: Equatable {
     case primary, secondary, plain, text
@@ -23,37 +23,17 @@ struct ContentKeyCapView: View {
   var style: Style = .primary
   var filled = true
 
-  static let specialCharacters: Set<String> = [";", "[", "]", ",", "space", "tab", "esc"]
+  static let specialCharacters: Set<String> = [";", "[", "]", ","]
 
-  static func symbol(for token: String) -> String {
-    switch token {
-    case " ": return "space"
-    case "\t": return "tab"
-    case "\r": return "return"
-    case "\u{7F}": return "delete.left"
-    case "function": return "globe"
-    case ">": return "chevron.right"
-    case "<": return "chevron.left"
-    case "→", "\u{F703}": return "arrow.right"
-    case "←", "\u{F702}": return "arrow.left"
-    case "↑", "\u{F700}": return "arrow.up"
-    case "↓", "\u{F701}": return "arrow.down"
-    case "+": return "plus"
-    case "-": return "minus"
-    case "?": return "questionmark"
-    case "!": return "exclamationmark"
-    case "$": return "dollarsign"
-    case "@": return "at"
-    case "click": return "cursorarrow.rays"
-    default: return token.lowercased()
-    }
-  }
+  /// The shared key table (`KeyGlyph`): "arrow.right" draws a right arrow, never the name.
+  static func symbol(for token: String) -> String { KeyGlyph.symbol(for: token) }
 
   static func characterType(of symbol: String) -> CharacterType {
-    if specialCharacters.contains(symbol) { return .specialCharacter }
+    if specialCharacters.contains(symbol) || KeyGlyph.words.contains(symbol) { return .specialCharacter }
     if symbol == "/" { return .slash }
+    if KeyGlyph.symbolNames.contains(symbol) { return .symbol }
     if symbol.count == 1 || symbol.allSatisfy(\.isNumber) { return .singleCharacter }
-    return .symbol
+    return .specialCharacter
   }
 
   private var symbol: String { Self.symbol(for: keyboardShortcut) }
