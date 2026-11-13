@@ -269,7 +269,10 @@ final class TwinPreviewWindow: NSView {
   private let marks = TwinPreviewCanvas()
   private var alert: TwinDefaultBrowserAlert?
   private var asking: TwinMacOSAskingOverlay?
-  private var blurGeneration = 0
+  /// The stage is the blurred copy (`PreviewBlur` on), and the old copy fading out over it in a swap.
+  private var blurred = false
+  private var blurScale: CGFloat = 0
+  private var ghosts: [TwinPreviewGhost] = []
 
   private let layers = TwinPreviewLayers()
   private var targets: [(part: IntroPart, layer: CALayer)] = []
@@ -340,6 +343,7 @@ final class TwinPreviewWindow: NSView {
   override func layout() {
     super.layout()
     stage.frame = bounds
+    for copy in ghosts { copy.frame = bounds }
     asking?.frame = bounds
     for canvas in [base, veil, marks] {
       canvas.frame = bounds
@@ -349,6 +353,7 @@ final class TwinPreviewWindow: NSView {
       build(nil)
     } else {
       placePanes(nil)
+      placeAsking(nil)
     }
   }
 
@@ -357,11 +362,22 @@ final class TwinPreviewWindow: NSView {
   private func build(_ animation: Animation?) {
     needsBuild = false
     builtInk = inkScale
+    // While macOS asks the window is blurred (`PreviewBlur`): `if on { content.blur(radius: 6) } else { content }`, two
+    // branches, so turning it on or off swaps the whole window for a new copy (SwiftUI's `_ConditionalContent`): under
+    // the change's animation the old copy, as it was, fades out while the new one, drawn whole in the new spec, fades in
+    // (`.opacity` both ways, the same curve). The swap's animation is the transaction's: none when macOS's prompt comes
+    // up or is answered on the page (it snaps), the page's `.easeInOut(duration: 0.3)` when Not now or the answer moves
+    // the setup on.
+    let blurs = spec.overlay == .macOSAsking
+    let swaps = blurs != blurred
+    let fades = swaps && AnimationPolicy.app(animation) != nil && window != nil && stage.bounds.width > 0
+    let oldCopy = fades ? stageCopy() : nil
+    let inner = fades ? nil : animation
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let t = TwinPreviewTheme(dark: dark)
     let d = TwinPreviewDraw(layers: layers, appearance: appearance, dark: dark, ink: inkScale)
-    layers.begin(animation)
+    layers.begin(inner)
     targets = []
     titleBar(d, t)
     workspaces(d, t)
@@ -372,9 +388,76 @@ final class TwinPreviewWindow: NSView {
     pageVeil(d, t)
     highlights(d, t)
     layers.end()
-    placePanes(animation)
+    placePanes(inner)
+    placeAsking(animation)
+    if swaps {
+      swapBlur(blurs, oldCopy: oldCopy, animation: fades ? animation : nil)
+    } else if blurred, blurScale != scale {
+      // The picture drawn at another scale: the blur's radius with it.
+      blurScale = scale
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      stage.layer?.filters = TwinPreviewInk.blur(6 * scale).map { [$0] }
+      CATransaction.commit()
+    }
     applied = [:]
     applyReveal()
+  }
+
+  /// The window as it is now, sharp, for the old copy of a swap: the stage's layers drawn into a bitmap at the screen's
+  /// scale (`render(in:)` draws contents, sublayers, transforms and shadows, and leaves filters out, so the blur isn't in
+  /// it). The panes' glass draws as its fill.
+  private func stageCopy() -> CGImage? {
+    guard let layer = stage.layer else { return nil }
+    let size = stage.bounds.size
+    let pixels = window?.backingScaleFactor ?? 2
+    let width = Int((size.width * pixels).rounded()), height = Int((size.height * pixels).rounded())
+    guard width > 0, height > 0,
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+    context.scaleBy(x: pixels, y: pixels)
+    // The stage is flipped: it draws top-down.
+    context.translateBy(x: 0, y: size.height)
+    context.scaleBy(x: 1, y: -1)
+    layer.render(in: context)
+    return context.makeImage()
+  }
+
+  /// The stage takes the blur (6 pt in the window's points: the blur is inside the `scaleEffect`) or loses it at once:
+  /// it's the new copy, shown whole at once without an animation. With one it fades in from 0 while `oldCopy`, over it,
+  /// fades out (blurred too if the old copy was) from where it shows, then goes. A swap during another's fade leaves that
+  /// fade's old copy fading out to its end (SwiftUI drops neither early).
+  private func swapBlur(_ on: Bool, oldCopy: CGImage?, animation: Animation?) {
+    blurred = on
+    blurScale = scale
+    guard let layer = stage.layer else { return }
+    let shownOpacity = layer.presentation()?.opacity ?? layer.opacity
+    TwinLayerMotion.stop(layer, "opacity")
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.filters = on ? TwinPreviewInk.blur(6 * scale).map { [$0] } : nil
+    layer.opacity = 1
+    CATransaction.commit()
+    guard let animation, let oldCopy else { return }
+    let copy = TwinPreviewGhost(image: oldCopy)
+    copy.frame = stage.frame
+    copy.layer?.filters = on ? nil : TwinPreviewInk.blur(6 * scale).map { [$0] }
+    // Over the stage and any older copy still fading.
+    addSubview(copy, positioned: .above, relativeTo: ghosts.last ?? stage)
+    ghosts.append(copy)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    copy.layer?.opacity = shownOpacity
+    CATransaction.commit()
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
+    if let copyLayer = copy.layer { TwinLayerMotion.set(copyLayer, "opacity", to: 0, animation: animation) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self, weak copy] in
+      guard let copy else { return }
+      copy.removeFromSuperview()
+      self?.ghosts.removeAll { $0 === copy }
+    }
   }
 
   private func accent(_ t: TwinPreviewTheme) -> NSColor {
@@ -718,11 +801,13 @@ final class TwinPreviewWindow: NSView {
       alert = nil
     }
 
-    // While macOS's own prompt is up: the window blurs (6 pt, as behind a sheet) under "Answer macOS's prompt", dimmed.
-    // Only then: a blur, even at 0, draws the whole picture offscreen.
-    let asks = spec.overlay == .macOSAsking
-    let radius = 6 * scale
-    if asks {
+  }
+
+  /// While macOS's own prompt is up, "Answer macOS's prompt" over the window, dimmed (its own `.overlay { if … }`: faded
+  /// in and out on the change's animation, whatever the window under it does).
+  private func placeAsking(_ animation: Animation?) {
+    let motion = AnimationPolicy.app(animation)
+    if spec.overlay == .macOSAsking {
       let view = asking ?? insert(TwinMacOSAskingOverlay(), animation: motion)
       asking = view
       view.frame = bounds
@@ -730,43 +815,6 @@ final class TwinPreviewWindow: NSView {
     } else if let view = asking {
       remove(view, animation: motion)
       asking = nil
-    }
-    applyBlur(asks ? radius : nil, animation: motion)
-  }
-
-  /// The stage's blur: on at `radius` (view points), or off. SwiftUI swaps the sharp window for the blurred one under the
-  /// change's animation (`PreviewBlur`'s two branches crossfading); here the radius moves from 0 on the same curve, then
-  /// the filter goes once it's back to 0.
-  private func applyBlur(_ radius: CGFloat?, animation: Animation?) {
-    guard let layer = stage.layer else { return }
-    // A blur back on before the last fade-out ended keeps the filter (that fade's timer finds a later call).
-    blurGeneration &+= 1
-    let generation = blurGeneration
-    let path = "filters.askingBlur.inputRadius"
-    let current = layer.filters == nil ? nil : layer.value(forKeyPath: path) as? CGFloat
-    if let radius {
-      if current == nil {
-        guard let blur = TwinPreviewInk.blur(animation == nil ? radius : 0) else { return }
-        blur.name = "askingBlur"
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.filters = [blur]
-        CATransaction.commit()
-        if animation == nil { return }
-      } else if current == radius {
-        return
-      }
-      TwinLayerMotion.replace(layer, path, to: radius, animation: animation)
-    } else if current != nil {
-      guard let animation else {
-        layer.filters = nil
-        return
-      }
-      TwinLayerMotion.replace(layer, path, to: CGFloat(0), animation: animation)
-      DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self, weak layer] in
-        guard let self, let layer, self.blurGeneration == generation else { return }
-        layer.filters = nil
-      }
     }
   }
 
@@ -1071,6 +1119,33 @@ enum TwinPreviewNewPage {
 final class TwinPreviewFlipped: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// An old copy of the window fading out in a blur swap (`TwinPreviewWindow.swapBlur`): its bitmap on a layer of its own
+/// (AppKit owns the view's own layer's contents), the blur, if any, on the view's layer.
+@MainActor
+final class TwinPreviewGhost: NSView {
+  private let picture = TwinStillLayer()
+
+  init(image: CGImage) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layerUsesCoreImageFilters = true
+    picture.contents = image
+    picture.contentsGravity = .resize
+    layer?.addSublayer(picture)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    picture.frame = bounds
+  }
 }
 
 /// A layer tree in the window's points, scaled to the view (SwiftUI's `scaleEffect(_, anchor: .topLeading)`): `content`
