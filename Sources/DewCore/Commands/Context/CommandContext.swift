@@ -14,6 +14,9 @@ public protocol CommandContext: AnyObject {
 
   /// Non-archived workspaces in sidebar order.
   var workspaces: [WorkspaceSummary] { get }
+  /// The workspaces ⌘1…⌘9 go to, in order: the ones this window's sidebar draws (`SidebarWorkspaces`; a quick
+  /// workspace another window shows as its "+" isn't one of them).
+  var numberedWorkspaceIDs: [UUID] { get }
   /// Archived workspaces, newest archive first.
   var archivedWorkspaces: [WorkspaceSummary] { get }
   /// The sidebar folders of the open workspaces, in sidebar order.
@@ -383,6 +386,7 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  var numberedWorkspaceIDs: [UUID] { visibleWorkspaces.map(\.id) }
   var linkRules: [LinkRule] { [] }
   var linkPreviewMode: LinkPreviewMode {
     get { .always }

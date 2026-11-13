@@ -445,9 +445,9 @@ extension Commands {
     var list: [CommandDefinition] = []
     for index in 0..<9 {
       list.append(CommandDefinition(.goToWorkspace(index)) { inv in
-        let visible = inv.context.visibleWorkspaces
-        guard index < visible.count else { return }
-        inv.context.goToWorkspace(visible[index].id)
+        let numbered = inv.context.numberedWorkspaceIDs
+        guard index < numbered.count else { return }
+        inv.context.goToWorkspace(numbered[index])
       })
     }
     list += goToApplets
