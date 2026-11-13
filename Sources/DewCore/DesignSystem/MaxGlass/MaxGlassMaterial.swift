@@ -72,7 +72,7 @@ public final class MaxGlassMaterialView: NSView {
   public init(material: MaxGlassMaterial, behindWindow: Bool = false) {
     self.material = material
     self.behindWindow = behindWindow
-    backdrop = MaxGlassRecipe.makeBackdrop(windowServerAware: behindWindow)
+    backdrop = MaxGlassRecipe.makeBackdrop(windowServerAware: behindWindow && !MaxGlass.tests.contains("noaware"))
     super.init(frame: .zero)
     layer = root
     wantsLayer = true

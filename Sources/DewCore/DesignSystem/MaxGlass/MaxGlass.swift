@@ -62,6 +62,7 @@ public enum MaxGlass {
     let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
     return "DewMaxGlass=1 glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
       + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
+      + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
   }
 
   /// The backdrop part of `arm`: the one asked for and the main screen's desktop (each window then logs what it shows,
@@ -82,6 +83,14 @@ public enum MaxGlass {
   /// Measurement only (`--dew-glass-proof=<file>`, `DEW_GLASS_PROOF`): every `MaxGlass:` line is appended there too,
   /// for runners that don't keep the app's output.
   public static let proofFile: String? = value("--dew-glass-proof=")
+
+  /// Measurement only (`--dew-glass-test=a,b`, `DEW_GLASS_TEST`): switches that take one piece out of the desktop
+  /// picture, to find what makes its ⌘T/⌘K close a frame or two later:
+  /// - `seethrough`: the desktop picture drawn, the window left see-through (not opaque);
+  /// - `nopicture`: the window opaque, its desktop layer empty (the plain window colour under the clear glass);
+  /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers).
+  /// Never set in normal use; the arm line names them.
+  public static let tests: Set<String> = Set((value("--dew-glass-test=") ?? "").split(separator: ",").map(String.init))
 
   /// Logs a `MaxGlass:` line, and appends it to the proof file when one is asked for.
   public static func log(_ line: String) {

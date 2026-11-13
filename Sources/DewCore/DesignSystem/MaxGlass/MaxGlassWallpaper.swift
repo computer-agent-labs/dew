@@ -286,7 +286,7 @@ public final class MaxGlassWallpaperView: NSView {
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    picture.contents = image
+    picture.contents = MaxGlass.tests.contains("nopicture") ? nil : image
     picture.backgroundColor = reduce ? MaxGlassRecipe.reducedFill(dark: dark) : nil
     CATransaction.commit()
     shownKey = (screen.displayID, dark)
@@ -306,8 +306,9 @@ public final class MaxGlassWallpaperView: NSView {
     let nowBacked = shows != "live" && shows != "apple"   // both see-through
     if nowBacked != backed {
       backed = nowBacked
-      window.isOpaque = nowBacked
-      window.backgroundColor = nowBacked ? .windowBackgroundColor : .clear
+      let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
+      window.isOpaque = opaque
+      window.backgroundColor = opaque ? .windowBackgroundColor : .clear
       let tell = onBacked
       DispatchQueue.main.async { tell?(nowBacked) }   // a SwiftUI state write, after this update
     }
