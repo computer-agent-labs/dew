@@ -419,6 +419,36 @@ extension CommandTrackSuites {
       }
     }
 
+    // The typing look eases in on its spring only after the person's own key, click or scroll: a field the page focuses
+    // by script gets the ring at once, with no spring (a spring redraws the window every frame beside the page's own).
+    // The ring itself shows either way.
+    s.test("typing ring: a field focused by the page's script shows it at once, one the person clicks into eases it in",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing ring is off in this mapping") }
+      await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)  // past the person's last input
+      let before = PeekCardEdgesView.lookSpringsStarted
+      try await ctx.focusField("plain", in: b, window: w)  // by script: no key or click
+      try await ctx.waitUntil("the engine reports the field focused", timeout: 4) { b.state.isEditableFocused }
+      await ctx.sleep(0.3)
+      ctx.expect(app.isEditableFocused, "the ring shows for the script-focused field")
+      ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for a focus change made by the page")
+      ctx.capture(w, "typing-ring-script-focus")
+      // Out by script too, then in by the person's click: the spring, as before.
+      _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+      try await ctx.waitUntil("the field lost the focus", timeout: 4) { !b.state.isEditableFocused }
+      let clicked = PeekCardEdgesView.lookSpringsStarted
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
+      try await ctx.waitUntil("the clicked field has the focus", timeout: 4) { b.state.isEditableFocused }
+      await ctx.sleep(0.3)
+      ctx.expect(PeekCardEdgesView.lookSpringsStarted > clicked, "the person's click into a field eases the ring in")
+    }
+
     // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
     // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too since 2026-10-24), and its handler
     // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.

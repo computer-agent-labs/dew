@@ -238,6 +238,8 @@ final class PeekCardEdgesView: NSView {
   /// Bumped on every change of glow: a fade's end only takes the shadow away if no later change came.
   private var glowGeneration = 0
   private static let keys = ["dew.peek.cutBack", "dew.peek.borderColor", "dew.peek.borderWidth", "dew.peek.shadowColor"]
+  /// The typing look's own springs (not the Peek's cut-back).
+  private static let lookKeys = ["dew.peek.borderColor", "dew.peek.borderWidth", "dew.peek.shadowColor"]
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -264,6 +266,17 @@ final class PeekCardEdgesView: NSView {
     Self.withoutActions { self.shape.frame = frame }
   }
 
+  /// The typing look eases in and out on the spring only when the person just pressed a key, clicked or scrolled
+  /// (`PageComebacks.lastInputAt`): a field focused by their own hand. A page moving the focus by script (autofocus, an
+  /// editor, a test suite: Speedometer does it constantly) gets the look at once. A spring redraws the window on every
+  /// frame while it runs, beside the page's own frames, about 1.3 Speedometer points on the M4.
+  /// `DEW_SHELL_TYPING_SPRING_ALWAYS=1` brings back the spring on every change, for measuring.
+  static let lookSpringAfterInput: TimeInterval = 0.5
+  private static let springAlways = ProcessInfo.processInfo.environment["DEW_SHELL_TYPING_SPRING_ALWAYS"] != nil
+  private static var personJustActed: Bool {
+    springAlways || ProcessInfo.processInfo.systemUptime - PageComebacks.lastInputAt < lookSpringAfterInput
+  }
+
   func show(_ new: Look, inset newInset: CGFloat) {
     let animates = AnimationPolicy.app.enabled
     // Animations turned off while something moves: where it ends, at once.
@@ -282,9 +295,14 @@ final class PeekCardEdgesView: NSView {
         shape.backgroundColor = new.color
         shape.shadowOpacity = 0
       } else {
-        // Each change from what shows now, on the spring.
+        // Each change from what shows now, on the spring, when the person caused it; at once otherwise, any spring still
+        // running from an earlier change ending where the new look is.
         var glowFades = false
-        if animates, let old, !old.filled {
+        let eases = animates && Self.personJustActed
+        if !eases, shape.animationKeys()?.isEmpty == false {
+          for key in Self.lookKeys { shape.removeAnimation(forKey: key) }
+        }
+        if eases, let old, !old.filled {
           let shown = shape.presentation() ?? shape
           if old.color != new.color { ease("borderColor", from: shown.borderColor, to: new.color) }
           if old.lineWidth != new.lineWidth { ease("borderWidth", from: shown.borderWidth, to: new.lineWidth) }
@@ -330,7 +348,11 @@ final class PeekCardEdgesView: NSView {
 
   private func ease(_ keyPath: String, from: Any?, to: Any) {
     shape.add(PeekSpring.animation(keyPath, from: from, to: to), forKey: "dew.peek.\(keyPath)")
+    if keyPath == "borderWidth" { Self.lookSpringsStarted += 1 }
   }
+
+  /// The typing look's springs started so far (E2E: a field focused by the page's script starts none).
+  static var lookSpringsStarted = 0
 
   private static func withoutActions(_ body: () -> Void) {
     CATransaction.begin()
