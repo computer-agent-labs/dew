@@ -77,6 +77,7 @@ final class TwinSettingsPage: NSView {
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       self.built = self.build()
+      _ = self.app.palette.accent // the switches' colour
     }, changed: { [weak self] _ in self?.show() })
     show()
   }
@@ -242,6 +243,8 @@ final class TwinSettingsRowView: NSView {
     case let .toggle(id, disabled, disabledValue, get, set):
       let toggle = NSSwitch()
       toggle.controlSize = .small
+      // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`.
+      TwinAccent.apply(disabled ? .secondaryLabelColor : app.palette.accent, to: toggle)
       toggle.state = (disabled ? disabledValue : get()) ? .on : .off
       toggle.isEnabled = !disabled
       let target = ActionTarget { [weak toggle] in
@@ -255,7 +258,6 @@ final class TwinSettingsRowView: NSView {
       toggle.setAccessibilityLabel(row.title)
       toggle.setAccessibilityIdentifier("preferences.toggle.\(id ?? row.title)")
       E2EViewFramesTwin.tag(toggle, "preferences.toggle.\(id ?? row.title)")
-      if !disabled { TwinStub.notBuilt("settings switch tint in the accent") }
       control = toggle
     case let .picker(id, titles, selected, pick):
       let popup = NSPopUpButton(frame: .zero, pullsDown: false)

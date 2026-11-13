@@ -1332,8 +1332,9 @@ final class TwinSimpleButton: TwinStandardButton, TwinGuidePiece {
 /// The options popover (SyncBrowserViews.swift's `ImportOptionsView`, in AppKit; old: profile picker "Import from:" and
 /// a switch per kind of data), 320 pt wide, 16 pt in, 14 pt apart, on the theme's background (`popoverFill`, 60 pt past
 /// its edges). Each kind shows how much there is ("None" greyed out) and what macOS asks for it. Esc closes it.
+/// The switches are in the accent (`PrefToggleRow`'s `.tint(theme.accent)`, `TwinAccent`).
 ///
-/// Not built yet: the picker and the switches in the accent (`.accentColor` / `.tint`) (`TwinStub`).
+/// Not built yet: the picker in the accent (`.accentColor`) (`TwinStub`).
 @MainActor
 final class TwinImportOptionsView: NSView {
   private let app: AppState
@@ -1354,7 +1355,7 @@ final class TwinImportOptionsView: NSView {
     layer?.masksToBounds = false
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(fill)
-    TwinStub.notBuilt("import options' picker and switches in the accent")
+    TwinStub.notBuilt("import options' picker in the accent")
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.flow.profiles
@@ -1363,6 +1364,7 @@ final class TwinImportOptionsView: NSView {
       _ = self.flow.selectedTypes
       _ = self.flow.keychainAllowed
       _ = self.app.palette.background
+      _ = self.app.palette.accent // the switches' colour
     }, changed: { [weak self] _ in self?.rebuild() })
     rebuild()
   }
@@ -1393,7 +1395,10 @@ final class TwinImportOptionsView: NSView {
     // clicked keeps sliding (today's `Toggle` is the same switch from frame to frame).
     let key = "\(flow.profiles.map(\.id))|\(String(describing: flow.profile?.id))|\(flow.kinds)|\(flow.keychainAllowed)"
     if key == builtKey {
-      for case let row as TwinPrefToggleRow in rows { if let type = row.type { row.isOn = flow.selectedTypes.contains(type) } }
+      for case let row as TwinPrefToggleRow in rows {
+        if let type = row.type { row.isOn = flow.selectedTypes.contains(type) }
+        row.accent = app.palette.accent
+      }
     } else {
       builtKey = key
       for row in rows { row.removeFromSuperview() }
@@ -1412,6 +1417,7 @@ final class TwinImportOptionsView: NSView {
           if on { self.flow.selectedTypes.insert(type) } else { self.flow.selectedTypes.remove(type) }
         }
         row.type = type
+        row.accent = app.palette.accent
         rows.append(row)
       }
       for row in rows { addSubview(row) }
@@ -1513,6 +1519,10 @@ final class TwinPrefToggleRow: NSView {
   private var target: TwinImportAction?
   /// The kind it turns on (the import's options).
   var type: ImportDataType?
+  /// The switch's colour when on (`.tint(disabled ? .secondary : theme.accent)`).
+  var accent: NSColor = .accentMain {
+    didSet { TwinAccent.apply(disabled ? .secondaryLabelColor : accent, to: toggle) }
+  }
   /// On or off (set from the state: the switch already shows a click's).
   var isOn: Bool {
     get { toggle.state == .on }
@@ -1545,6 +1555,7 @@ final class TwinPrefToggleRow: NSView {
     toggle.controlSize = .small
     toggle.state = (disabled ? false : isOn) ? .on : .off
     toggle.isEnabled = !disabled
+    TwinAccent.apply(disabled ? .secondaryLabelColor : accent, to: toggle)
     let target = TwinImportAction { [weak toggle] in
       guard let toggle else { return }
       set(toggle.state == .on)
